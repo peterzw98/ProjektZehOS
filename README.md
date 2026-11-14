@@ -324,3 +324,7 @@ Beim Ersetzen bleibt der alte Kernel als `/boot/ProjektZeh.elf.bak` erhalten. De
 `scripts/build-release.sh 0.2.0 [Ausgabeverzeichnis]` baut Live-ISO, Setup-ISO, Kernel und Update-Manifest. Zum Signieren erzeugt `python3 scripts/sign-update.py <Manifest> <privater-Ed25519-PEM>` die rohe Datei `update-manifest.sig` neben dem Manifest. Mit `python3 scripts/sign-update.py verify <Manifest> <Signatur> <öffentlicher-Schlüssel-base64>` lässt sich die Signatur prüfen. Der private Schlüssel bleibt außerhalb des Repositories; der Release-Workflow verwendet das Secret `ZEHOS_UPDATE_SIGNING_KEY`.
 
 Für Online-Updates stellt `python3 scripts/update-mirror.py --repo owner/name` das neueste GitHub-Release bereit; `GITHUB_TOKEN` ist optional. Alternativ dient `--dir <Releaseverzeichnis>` für lokale Dateien. Der Spiegel bindet standardmäßig an `0.0.0.0:8080`; QEMU erreicht ihn über `10.0.2.2:8080`. `--bind` und `--port` ändern diese Werte. Der Gast verwendet HTTP; die Signatur schützt die Echtheit des Manifests. Der Spiegel lädt die Dateien beim Start und muss für ein neues Release neu gestartet werden.
+
+## Lizenz
+
+ZehOS steht unter der GNU General Public License, Version 2 oder (nach Wahl) jeder späteren Version (GPL-2.0-or-later); der Text der Version 2 liegt in [LICENSE](LICENSE). Drittanbieterquellen unter `ProjektZeh/ThirdParty/` behalten ihre eigenen Lizenz- und Herkunftsdateien. Die Doom-Spieldaten (Freedoom, BSD-Lizenz) werden nur im ausdrücklich angeforderten Doom-Build heruntergeladen und nicht im Repository abgelegt.
