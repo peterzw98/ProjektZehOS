@@ -76,7 +76,13 @@ Gewählt vom Nutzer: **A**. Auslieferung nur als **Opt-in-Build** (vom Nutzer en
 - **Beenden:** Doom-Quit (`UpdateResult.Completed`) oder Fensterschließen geben `GameContent`/`Wad` per `Dispose` frei und lösen das Schließen des Fensters aus. Neustart erzeugt alles neu.
 - **Konsole:** `Console.Write` aus Upstream bleibt zunächst unverändert; im Gast wird geprüft, ob es die Anzeige stört (sonst Ausweichweg).
 - **Hosttests:** Plattformunabhängige Hilfslogik (Pixelumrechnung spaltenweise → zeilenweise mit Skalierung, Tastenzustand aus ZehOS-Ereignissen, Tic-Berechnung) wird eigenständig ohne Übernahme von GPL-Code geschrieben, liegt unter `ProjektZeh/Apps/Doom/Host/` außerhalb des GPL-Ordners und wird im Testprojekt eingebunden. Nur die Übersetzung in Upstream-Typen (`TicCmd`, `DoomKey`, `IVideo`) liegt im GPL-Ordner `ProjektZeh/Apps/Doom/ManagedDoom/` und wird ausschließlich im Opt-in-Build kompiliert.
-- **Skript:** `scripts/build-doom.ps1` (Klonen in einen angegebenen Ordner außerhalb des Repos, Commit prüfen, Opt-in-Build) und eine Anleitung zum Kopieren von Freedoom auf eine **Kopie** des Datenimages.
+- **Visual-Studio-Startprofil (Nutzerwunsch):** Neues Profil „Doom (QEMU)“ in `ProjektZeh/Properties/launchSettings.json` nach dem Muster des VMware-Profils. Es ruft `scripts/start-doom.ps1` auf, das
+  1. die Managed-Doom-Quellen unter `.tools/managed-doom` bereitstellt (fehlend → Klon am festen Commit; vorhanden → Commit prüfen, bei Abweichung Abbruch statt Überschreiben),
+  2. den Opt-in-Kernel mit `cosmos build ... -p:ZehOSDoom=true -p:ManagedDoomSource=...` in ein eigenes Ausgabeverzeichnis baut, damit das normale ISO unberührt bleibt,
+  3. ein eigenes Doom-Datenimage `.tools/qemu/doom-data-fat32.img` verwendet: beim ersten Mal als **Kopie** des vorhandenen, im Gast mit `disk init` formatierten `data-fat32.img` (fehlt es oder ist es unformatiert, Abbruch mit Hinweis); das Original bleibt unverändert,
+  4. die WAD aus `-WadPath` (Standard `.tools/doom/freedoom1.wad`) nach `/doom/freedoom1.wad` in dieses Doom-Image schreibt, falls sie dort fehlt – über ein neues kleines Python-Werkzeug `scripts/fat32-put.py`, das eine Datei in ein bestehendes FAT32-Image einträgt (eigene Prüfungen für Platz, Namen und Vorhandensein; es überschreibt nie vorhandene Dateien),
+  5. QEMU mit Doom-ISO und Doom-Image über den vorhandenen Helfer startet (`start-qemu.ps1` erhält dafür einen optionalen `-DiskPath`; ohne Angabe bleibt sein Verhalten unverändert).
+  Fehlt die WAD, bricht das Skript mit Hinweis auf die Freedoom-Releases ab; es lädt nichts selbst herunter. Das Profil startet ohne Debugger; `-WaitForDebugger` wird durchgereicht. Die einmaligen Schritte im Gast (`security adopt` für `/data/doom`) stehen in der Anleitung.
 
 ## Abnahme und Prüfung
 
