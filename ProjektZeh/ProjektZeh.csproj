@@ -54,6 +54,10 @@
     <CCCompilerFlags>$(CCCompilerFlags) -DZEHOS_WASM_AOT -DBH_PLATFORM_ZEHOS -DBUILD_TARGET_X86_64 -DBH_MALLOC=wasm_runtime_malloc -DBH_FREE=wasm_runtime_free -DWASM_ENABLE_AOT=1 -DWASM_ENABLE_INTERP=0 -DWASM_ENABLE_FAST_INTERP=0 -DWASM_ENABLE_JIT=0 -DWASM_ENABLE_FAST_JIT=0 -DWASM_ENABLE_LIBC_BUILTIN=0 -DWASM_ENABLE_LIBC_WASI=0 -DWASM_ENABLE_THREAD_MGR=0 -DWASM_ENABLE_SHARED_MEMORY=0 -DWASM_ENABLE_MULTI_MODULE=0 -DWASM_ENABLE_SIMD=0 -DWASM_ENABLE_BULK_MEMORY=1 -DWASM_ENABLE_REF_TYPES=1 -DWASM_ENABLE_AOT_INTRINSICS=1 -DWASM_ENABLE_QUICK_AOT_ENTRY=1 -DWASM_ENABLE_SHRUNK_MEMORY=1 -DWASM_ENABLE_MINI_LOADER=0 -DWASM_ENABLE_EXTENDED_CONST_EXPR=0 -DWASM_DISABLE_HW_BOUND_CHECK=1 -DWASM_DISABLE_STACK_HW_BOUND_CHECK=1 -DWASM_DISABLE_WAKEUP_BLOCKING_OP=0 -DWASM_DISABLE_WRITE_GS_BASE=1 -DWASM_GLOBAL_HEAP_SIZE=10485760 -Dstatic_assert=_Static_assert</CCCompilerFlags>
   </PropertyGroup>
   <!-- Nur fuer die SIMD-Probe: ILC-Befehlssatz ausdruecklich vorgeben (z. B. x86-64-v3, native). Ohne Angabe bleibt der Cosmos-Standard. -->
+  <!-- Nur Diagnose (nie mergen): ganzer Kernel mit x86-64-v2 (SSE3 bis SSE4.2, POPCNT, ohne VEX) fuer die ClassiCube-Messung. -->
+  <ItemGroup Condition="'$(ZehOSIsaV2)' == 'true'">
+    <IlcArg Include="--instruction-set:x86-64-v2" />
+  </ItemGroup>
   <ItemGroup Condition="'$(ZehOSSimdProbe)' == 'true' and '$(ZehOSSimdInstructionSet)' != ''">
     <IlcArg Include="--instruction-set:$(ZehOSSimdInstructionSet)" />
   </ItemGroup>
