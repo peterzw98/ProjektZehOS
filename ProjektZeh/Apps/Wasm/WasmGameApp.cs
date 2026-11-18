@@ -312,6 +312,9 @@ internal sealed class WasmGameApp(PackageStore store, string packageId, UiPainte
             log?.Invoke($"{frameReport} heap={GC.GetGCMemoryInfo().HeapSizeBytes / 1024} KiB");
             if (profile.Enabled) log?.Invoke(profile.TakeSummary());
         }
+        // Nach jedem Bild abgeben: Die Hauptschleife (Desktop, Eingabe) kommt dann beim naechsten Interrupt dran statt erst
+        // nach der 20-ms-Scheibe des Workers. Vor presentReturned, damit die Wartezeit nicht als Rechenzeit der App zaehlt.
+        Thread.Yield();
         presentReturned = profile.Enabled ? Stopwatch.GetTimestamp() : 0;
         sleptAtReturn = WasmRuntime.WaitedTicks;
     }
