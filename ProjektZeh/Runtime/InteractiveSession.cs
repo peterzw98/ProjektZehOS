@@ -142,8 +142,11 @@ internal sealed class InteractiveSession(ShellService shell, Func<ShellService> 
                 dirty = false;
                 nextFrame = FrameTiming.NextDeadline(now);
             }
-            // Der HAL-Wartetimer tickt im Referenzgast nur mit 18 Hz; der Scheduler weckt feiner auf.
-            Thread.Sleep(1);
+            // Wartet ein anderer Thread (etwa der Wasm-Worker), sofort abgeben: Als Idle-Thread wuerde die Hauptschleife in
+            // Thread.Sleep sonst bis zum naechsten Tick halten, ohne zu wechseln. Sonst kurz schlafen; der HAL-Wartetimer tickt
+            // im Referenzgast nur mit 18 Hz, der Scheduler weckt feiner auf.
+            if (Scheduling.CosmosRoundRobinScheduler.OthersReady) Scheduling.CosmosRoundRobinScheduler.YieldToReady();
+            else Thread.Sleep(1);
         }
     }
 

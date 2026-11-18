@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+using System.Threading;
 using Cosmos.Kernel.Core.Scheduler;
 
 #pragma warning disable COSMOS0001
@@ -12,8 +14,27 @@ internal sealed class CosmosRoundRobinScheduler : IScheduler
     private int traceCount;
     private ulong preemptions;
     public string Name => "ZehOS RoundRobin";
+    // Run-Queue der einen CPU (Cosmos 3.0.97 nutzt nur CPU 0); die Hauptschleife fragt sie vor dem Warten.
+    private static RoundRobinCore<SchedulerThread>? cpu0;
+    private const string InterruptManagerType = "Cosmos.Kernel.Core.CPU.InterruptManager, Cosmos.Kernel.Core";
 
-    public void InitializeCpu(PerCpuState state) => state.SchedulerData =
+    /// <summary>Wartet ein anderer Thread auf die CPU? Ohne Maske gelesen: nur ein Hinweis fuer die Hauptschleife.</summary>
+    internal static bool OthersReady => Volatile.Read(ref cpu0) is { Count: > 0 };
+
+    /// <summary>
+    /// Gibt die CPU sofort ab. Die Hauptschleife ist der Idle-Thread: Thread.Sleep wartet dort in WaitPolling, ohne zu
+    /// wechseln. Thread.Yield setzt nur den Wunsch zum Wechsel; erst der Reschedule-Interrupt fuehrt ihn sofort aus.
+    /// </summary>
+    internal static void YieldToReady()
+    {
+        Thread.Yield();
+        TryRaiseReschedule(null);
+    }
+
+    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "TryRaiseReschedule")]
+    private static extern bool TryRaiseReschedule([UnsafeAccessorType(InterruptManagerType)] object? owner);
+
+    public void InitializeCpu(PerCpuState state) => state.SchedulerData = cpu0 =
         new RoundRobinCore<SchedulerThread>(SchedulerThread.MaxThreadCount, thread => thread.SchedulerData as SchedulerTimeSlice, thread => thread.IsIdle);
     public void ShutdownCpu(PerCpuState state) => state.SchedulerData = null;
     public void OnThreadCreate(PerCpuState state, SchedulerThread thread) => thread.SchedulerData = new SchedulerTimeSlice(QuantumNs);
