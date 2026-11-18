@@ -18,10 +18,21 @@ internal sealed class CosmosRoundRobinScheduler : IScheduler
     public void OnThreadCreate(PerCpuState state, SchedulerThread thread) => thread.SchedulerData = new SchedulerTimeSlice(QuantumNs);
     public void OnThreadReady(PerCpuState state, SchedulerThread thread)
     {
+#if ZEHOS_IRQ_COUNT
+        ProjektZeh.Runtime.BurstCounters.WorkerReady(thread.Id);
+#endif
+#if !ZEHOS_SCHED_FIX
         (thread.SchedulerData as SchedulerTimeSlice)?.Reset();
+#endif
         (state.SchedulerData as RoundRobinQueue<SchedulerThread>)?.Add(thread);
     }
-    public void OnThreadBlocked(PerCpuState state, SchedulerThread thread) => (state.SchedulerData as RoundRobinQueue<SchedulerThread>)?.Remove(thread);
+    public void OnThreadBlocked(PerCpuState state, SchedulerThread thread)
+    {
+#if ZEHOS_IRQ_COUNT
+        ProjektZeh.Runtime.BurstCounters.WorkerBlocked(thread.Id);
+#endif
+        (state.SchedulerData as RoundRobinQueue<SchedulerThread>)?.Remove(thread);
+    }
     public void OnThreadYield(PerCpuState state, SchedulerThread thread) => OnThreadReady(state, thread);
     public void OnThreadExit(PerCpuState state, SchedulerThread thread)
     {
@@ -35,6 +46,12 @@ internal sealed class CosmosRoundRobinScheduler : IScheduler
         {
 #if ZEHOS_IRQ_COUNT
             ProjektZeh.Runtime.BurstCounters.Switches++;
+            ProjektZeh.Runtime.BurstCounters.WorkerPicked(next.Id);
+#endif
+#if ZEHOS_SCHED_FIX
+            // Diagnose: die Scheibe beginnt bei der Auswahl. Ein Thread, den jeder Tick aus dem Schlaf weckt (Idle-Thread
+            // ohne echten Wechsel), bekommt sonst bei jedem Tick eine volle Scheibe und wird nie verdraengt.
+            (next.SchedulerData as SchedulerTimeSlice)?.Reset();
 #endif
             selectedThreads[traceNext] = next.Id;
             traceNext = (traceNext + 1) % selectedThreads.Length;
@@ -47,9 +64,15 @@ internal sealed class CosmosRoundRobinScheduler : IScheduler
     {
 #if ZEHOS_IRQ_COUNT
         ProjektZeh.Runtime.BurstCounters.Ticks++;
+        if (current != null && current.Id < ProjektZeh.Runtime.BurstCounters.TicksByThread.Length)
+            ProjektZeh.Runtime.BurstCounters.TicksByThread[current.Id]++;
 #endif
         var queue = state.SchedulerData as RoundRobinQueue<SchedulerThread>;
         if (queue is null || current is null) return false;
+#if ZEHOS_SCHED_FIX
+        // Cosmos parkt den Idle-Thread ohne Wechsel (nur Halt); wartet etwas, gehoert die CPU ihm.
+        if (current.IsIdle && queue.Count > 0) { preemptions++; return true; }
+#endif
         current.TotalRuntime += elapsedNs;
         var slice = current.SchedulerData as SchedulerTimeSlice;
         if (slice != null && !slice.Charge(elapsedNs)) return false;
