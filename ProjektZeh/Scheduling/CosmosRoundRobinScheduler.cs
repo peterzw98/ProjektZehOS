@@ -33,6 +33,9 @@ internal sealed class CosmosRoundRobinScheduler : IScheduler
         var next = (state.SchedulerData as RoundRobinQueue<SchedulerThread>)?.Take();
         if (next != null)
         {
+#if ZEHOS_IRQ_COUNT
+            ProjektZeh.Runtime.BurstCounters.Switches++;
+#endif
             selectedThreads[traceNext] = next.Id;
             traceNext = (traceNext + 1) % selectedThreads.Length;
             if (traceCount < selectedThreads.Length) traceCount++;
@@ -42,6 +45,9 @@ internal sealed class CosmosRoundRobinScheduler : IScheduler
     public void OnPickFailed(PerCpuState state, SchedulerThread thread) => (state.SchedulerData as RoundRobinQueue<SchedulerThread>)?.AddFirst(thread);
     public bool OnTick(PerCpuState state, SchedulerThread current, ulong elapsedNs)
     {
+#if ZEHOS_IRQ_COUNT
+        ProjektZeh.Runtime.BurstCounters.Ticks++;
+#endif
         var queue = state.SchedulerData as RoundRobinQueue<SchedulerThread>;
         if (queue is null || current is null) return false;
         current.TotalRuntime += elapsedNs;

@@ -256,6 +256,10 @@ internal sealed class WasmGameApp(PackageStore store, string packageId, UiPainte
             profile.Record(WasmFramePhase.App, WasmFrameProfile.Microseconds(presentReturned + slept, entered));
         }
         string? frameReport = null;
+#if ZEHOS_IRQ_COUNT
+        string? burst = ProjektZeh.Runtime.BurstCounters.Frame();
+        if (burst != null) log?.Invoke(burst);
+#endif
         lock (gate)
         {
             // Eine nicht sichtbare oder nicht aktive App haelt hier an; ihre Uhr steht in dieser Zeit still,
