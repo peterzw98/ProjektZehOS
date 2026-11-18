@@ -39,6 +39,8 @@ def main() -> int:
     parser.add_argument("--raster-toggle", action="store_true")
     # Nur fuer Gastpruefungen: feste Welt statt Zufallsseed; wirkt ueber den Gen_Start-Messpunkt.
     parser.add_argument("--world-seed", type=int)
+    # Nur Diagnose: Laub blendet Flaechen zu gleichem Laub aus (patches/0005, ZEHOS_FAST_LEAVES).
+    parser.add_argument("--fast-leaves", action="store_true")
     args = parser.parse_args()
     if args.world_seed is not None and args.no_measure:
         parser.error("--world-seed braucht die Messpunkte (ohne --no-measure)")
@@ -83,6 +85,7 @@ def main() -> int:
                *(["-DZEHOS_RASTER_SOFT"] if args.raster == "soft" else []),
                *(["-DZEHOS_RASTER_TOGGLE"] if args.raster_toggle else []), "-D_WASI_EMULATED_SIGNAL", "-D_WASI_EMULATED_PROCESS_CLOCKS",
                *([f"-DZEHOS_WORLD_SEED={args.world_seed}"] if args.world_seed is not None else []),
+               *(["-DZEHOS_FAST_LEAVES"] if args.fast_leaves else []),
                "-Wno-everything", "-I", str(build / "src"),
                # Ohne Abbildung landen absolute Baupfade (Benutzername) ueber __FILE__ im Paket.
                f"-ffile-prefix-map={build}=/classicube", f"-ffile-prefix-map={HERE}=/zehos",

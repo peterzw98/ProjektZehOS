@@ -1,0 +1,16 @@
+diff --git a/src/Block.c b/src/Block.c
+--- a/src/Block.c
++++ b/src/Block.c
+@@ -335,7 +335,12 @@ static cc_bool Block_MightCull(BlockID block, BlockID other) {
+ 		return true;
+ 
+ 	/* All blocks (except for say leaves) cull with themselves */
++#ifdef ZEHOS_FAST_LEAVES
++	/* ZehOS: schnelles Laub - auch Laub blendet die Flaechen zu gleichem Laub aus (weniger Quads in Waeldern). */
++	if (block == other) return true;
++#else
+ 	if (block == other) return Blocks.Draw[block] != DRAW_TRANSPARENT_THICK;
++#endif
+ 
+ 	/* An opaque neighbour (asides from lava) culls this block. */
+ 	if (Blocks.Draw[other] == DRAW_OPAQUE && !Blocks.IsLiquid[other]) return true;
