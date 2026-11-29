@@ -69,7 +69,16 @@ def parse_args(argv=None) -> argparse.Namespace:
     return args
 
 
-def evaluate(log: str, expect: list[str], require_offered: list[str] | None = None) -> list[str]:
+def host_has_umip(cpuinfo: Path = Path("/proc/cpuinfo")) -> bool:
+    """Meldet die Host-CPU UMIP? Ohne lesbare Datei (etwa unter Windows) gilt nein."""
+    try:
+        text = cpuinfo.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return any(line.startswith("flags") and "umip" in line.partition(":")[2].split() for line in text.splitlines())
+
+
+def evaluate(log: str, expect: list[str], require_offered: list[str] | None = None, host_umip: bool = False) -> list[str]:
     """Fehlende Belege eines Laufs; leer heisst bestanden. Andere Zeilen des Logs zaehlen nicht."""
     results: dict[str, list[bool]] = {}
     for name, ok in CASE.findall(log):
@@ -88,6 +97,9 @@ def evaluate(log: str, expect: list[str], require_offered: list[str] | None = No
         values = [value for case, value in offered if case == name]
         if not values or "0" in values:
             missing.append(f"CPU bietet {name} nicht an oder Fall {name} fehlt")
+    # Nur ein nachgebildetes UMIP darf smsw offen lassen; mit UMIP in der Host-CPU muss auch smsw trappen.
+    if host_umip and SMSW_OPEN.search(log):
+        missing.append("smsw lief trotz CR4.UMIP, obwohl die Host-CPU UMIP hat")
     done = DONE.findall(log)
     if not done:
         missing.append("Schlusszeile 'USER_PROBE done' fehlt")
@@ -223,7 +235,7 @@ def run(args: argparse.Namespace, number: int) -> bool:
 
         finished = wait_for_done(read, args.timeout, sleep=lambda _: time.sleep(0.2), alive=lambda: vm.poll() is None)
         log = text()
-        missing = evaluate(log, args.expect, args.require_offered)
+        missing = evaluate(log, args.expect, args.require_offered, host_has_umip())
         if not finished:
             why = "QEMU vorzeitig beendet" if vm.poll() is not None else f"Zeitlimit {args.timeout:g} s"
             missing.insert(0, f"{why} ohne Schlusszeile")

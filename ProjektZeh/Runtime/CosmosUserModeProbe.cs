@@ -569,7 +569,11 @@ internal static unsafe partial class CosmosUserModeProbe
 
     /// <summary>
     /// #PF aus Ring 0 waehrend <see cref="Smep"/>. Nur der erwartete Befehlsabruf am Ziel wird abgefangen: Die Rueckkehr
-    /// geht wie dessen <c>ret</c> zum Aufrufer. Jeder andere Fehler wiederholt sich mit dem Handler von Cosmos und haelt an.
+    /// geht wie dessen <c>ret</c> zum Aufrufer. Bei jedem anderen Fehler kommt der Handler von Cosmos zurueck, und die Anweisung
+    /// wiederholt sich mit ihm; einen Kernelfehler beantwortet er mit der Panik oder dem Ausnahme-Hook. Grenzen, nur in diesem
+    /// Probebau hingenommen: <c>Initialize</c> allokiert im Ausnahmekontext und kann bei einem Fehler in Heap oder GC selbst
+    /// scheitern. Behandelt Cosmos den Fehler regulaer und laeuft der Fall weiter, fehlt dieser Handler, und der naechste
+    /// SMEP-Aufruf endet als Kernelpanik statt mit <c>ok=0</c>.
     /// </summary>
     private static void OnKernelPageFault(ref UserFrame frame)
     {

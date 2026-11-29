@@ -89,6 +89,22 @@ class OfferedTests(unittest.TestCase):
         self.assertIn('smsw', probe.notes(line)[0])
         self.assertEqual(probe.notes(line.replace('smsw_open=4', 'smsw_open=0')), [])
 
+    def test_open_smsw_fails_only_on_host_with_umip(self):
+        log = 'USER_PROBE umip ok=1 offered=1 smsw_open=4 kvm=1\nUSER_PROBE done failed=0'
+        self.assertEqual(probe.evaluate(log, ['umip'], host_umip=False), [])
+        self.assertEqual(probe.evaluate(log, ['umip'], host_umip=True),
+                         ['smsw lief trotz CR4.UMIP, obwohl die Host-CPU UMIP hat'])
+        self.assertEqual(probe.evaluate(log.replace('smsw_open=4', 'smsw_open=0'), ['umip'], host_umip=True), [])
+
+    def test_host_umip_is_read_from_cpu_flags(self):
+        with tempfile.TemporaryDirectory() as root:
+            cpuinfo = Path(root) / 'cpuinfo'
+            cpuinfo.write_text('model name\t: x umip\nflags\t\t: fpu smep umip\n')
+            self.assertTrue(probe.host_has_umip(cpuinfo))
+            cpuinfo.write_text('model name\t: x umip\nflags\t\t: fpu smep umip_emulated\n')
+            self.assertFalse(probe.host_has_umip(cpuinfo))
+            self.assertFalse(probe.host_has_umip(Path(root) / 'fehlt'))
+
     def test_unknown_requirement_is_rejected(self):
         with self.assertRaises(SystemExit):
             probe.parse_args(['--iso', 'x', '--require-offered', 'smap'])

@@ -9,7 +9,8 @@ sonst bricht das Skript ab. Den Lock gegen parallele Laeufe haelt der Aufrufer (
 
 --results sammelt die Starts in einer JSON-Datei; lange Reihen lassen sich so ueber mehrere Aufrufe verteilen
 (--first-pair). --summary wertet nur diese Datei aus. "irq" ist eine Diagnose (Kosten je Software-Interrupt), keine
-Rechenlast, und zaehlt nicht fuer die 5-%-Regel.
+Rechenlast; die 5-%-Zeile am Ende wertet nur die Rechenlasten. Ob "irq" unter die Rueckfallbedingung des A7-Urteils
+faellt, entscheidet das Skript nicht.
 """
 
 import argparse
@@ -142,12 +143,13 @@ def boot(args: argparse.Namespace, iso: Path) -> dict:
 
 
 def summarize(runs: list[dict]) -> tuple[list[str], bool]:
-    """Tabelle je CPU-Zahl und Last; der zweite Wert ist falsch, wenn eine Rechenlast mehr als LIMIT verliert."""
-    lines = ["| CPUs | Last | Starts ohne/mit | ohne: Median s (min–max) | mit: Median s (min–max) | Verlust |",
-             "| --- | --- | --- | --- | --- | --- |"]
+    """Tabelle je Beschleuniger, CPU-Zahl und Last; der zweite Wert ist falsch, wenn eine Rechenlast mehr als LIMIT verliert."""
+    lines = ["| Beschleuniger | CPUs | Last | Starts ohne/mit | ohne: Median s (min–max) | mit: Median s (min–max) | Verlust |",
+             "| --- | --- | --- | --- | --- | --- | --- |"]
     holds = True
-    for smp in sorted({run["smp"] for run in runs}):
-        selected = [run for run in runs if run["smp"] == smp]
+    # Zeiten verschiedener Beschleuniger sind nicht vergleichbar und duerfen keinen gemeinsamen Median bilden.
+    for accel, smp in sorted({(run["accel"], run["smp"]) for run in runs}):
+        selected = [run for run in runs if (run["accel"], run["smp"]) == (accel, smp)]
         names = list(selected[0]["loads"])
         for name in names:
             seconds = {side: [statistics.median(run["loads"][name]["ticks"]) / run["tsc_hz"]
@@ -160,7 +162,7 @@ def summarize(runs: list[dict]) -> tuple[list[str], bool]:
                 holds = False
             cells = [f"{medians[side]:.3f} ({min(seconds[side]):.3f}–{max(seconds[side]):.3f})" for side in SIDES]
             label = name + (" (Diagnose)" if name in DIAGNOSTIC else "")
-            lines.append(f"| {smp} | {label} | {len(seconds['base'])}/{len(seconds['patched'])} | {cells[0]} | {cells[1]} "
+            lines.append(f"| {accel} | {smp} | {label} | {len(seconds['base'])}/{len(seconds['patched'])} | {cells[0]} | {cells[1]} "
                          f"| {loss:+.2f} % |")
     return lines, holds
 

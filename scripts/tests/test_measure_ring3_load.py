@@ -15,8 +15,8 @@ LOG = ('LOAD_PROBE info cpus=1 tsc_hz=1000\n'
        'LOAD_PROBE done\n')
 
 
-def run(side, smp=1, int_ticks=1000, irq_ticks=1000, check='AB'):
-    return {'side': side, 'smp': smp, 'tsc_hz': 1000,
+def run(side, smp=1, int_ticks=1000, irq_ticks=1000, check='AB', accel='kvm'):
+    return {'side': side, 'smp': smp, 'accel': accel, 'tsc_hz': 1000,
             'loads': {'int': {'ticks': [int_ticks], 'checks': [check]}, 'irq': {'ticks': [irq_ticks], 'checks': ['1']}}}
 
 
@@ -50,6 +50,18 @@ class SummaryTests(unittest.TestCase):
         lines, holds = load.summarize([run('base', irq_ticks=500), run('patched', irq_ticks=1000)])
         self.assertTrue(holds)
         self.assertIn('irq (Diagnose)', lines[3])
+
+    def test_accelerators_are_not_mixed(self):
+        # Gemeinsam gemittelt laege der Verlust unter der Grenze; je Beschleuniger verletzt TCG die Regel.
+        runs = [run('base', int_ticks=1000), run('patched', int_ticks=1000),
+                run('base', int_ticks=1000), run('patched', int_ticks=1000),
+                run('base', int_ticks=9000, accel='tcg'), run('patched', int_ticks=10000, accel='tcg')]
+        lines, holds = load.summarize(runs)
+        self.assertFalse(holds)
+        rows = [line for line in lines if '| int |' in line]
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(rows[0].startswith('| kvm | 1 |') and '| 2/2 |' in rows[0] and '+0.00 %' in rows[0])
+        self.assertTrue(rows[1].startswith('| tcg | 1 |') and '| 1/1 |' in rows[1] and '+10.00 %' in rows[1])
 
     def test_different_work_is_reported(self):
         self.assertEqual(load.checks_differ([run('base'), run('patched', check='CD')]), ['int mit 1 CPUs: 2 Pruefwerte'])
