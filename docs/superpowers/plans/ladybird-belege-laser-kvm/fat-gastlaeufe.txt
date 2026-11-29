@@ -1,0 +1,18 @@
+# test-linux-all, Zusammenfassung je Aufruf (Kopf 863d2e1f, linuxsmp 0)
+fat s1 rc=0 2/2 Laeufe PASS in 181 s; Logs: s1
+fat s3 rc=0 2/2 Laeufe PASS in 28 s; Logs: s3
+fat [v3 v7b v9 v10] rc=0 8/8 Laeufe PASS in 477 s; Logs: v3-v7b-v9-v10
+fat [v11 v14 v15 v16] rc=0 8/8 Laeufe PASS in 110 s; Logs: v11-v14-v15-v16
+fat [v17 v18 v29c] rc=0 6/6 Laeufe PASS in 68 s; Logs: v17-v18-v29c
+fat [v7bfull v50 n4smp] rc=0 6/6 Laeufe PASS in 365 s; Logs: v7bfull-v50-n4smp
+fat fertig
+
+# test-package2-all kvm:4 (Kopf 863d2e1f)
+ISO gebaut: package2.iso
+guest kvm4: PASS
+dyn kvm4: PASS
+live kvm4: PASS
+| guest | PASS |
+| dyn | PASS |
+| live | PASS |
+3/3 Laeufe PASS in 662 s; Logs: p2
