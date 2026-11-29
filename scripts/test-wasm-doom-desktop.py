@@ -301,6 +301,9 @@ def start_qemu(iso: Path, disk: Path, work: Path, port: int, accel: str, loadvm:
     # Kennwortanlage und TLS brauchen RDSEED/RDRAND, die das Standardmodell nicht bietet. Unter WHPX bricht der
     # Gast mit -cpu max oder host jedoch sofort ab (Unexpected VP exit code 4); dort bleibt das Standardmodell.
     cpu = {"tcg": ["-cpu", "max"], "kvm": ["-cpu", "qemu64,+rdrand,+rdseed"]}.get(accel, [])
+    # ZEHOS_QEMU_CPU ersetzt das CPU-Modell, etwa "host" fuer SMEP in der Ring-3-Probe (qemu64 bietet es nicht an).
+    if os.environ.get("ZEHOS_QEMU_CPU"):
+        cpu = ["-cpu", os.environ["ZEHOS_QEMU_CPU"]]
     arguments = [str(qemu), "-L", str(share), "-accel", accel, *cpu, *machine, "-cdrom", str(iso),
                  "-serial", f"file:{work / 'serial.log'}", "-qmp", f"tcp:127.0.0.1:{port},server=on,wait=off",
                  "-drive", f"file={disk},format=qcow2,if=none,id=appdisk" + disk_cache_option(),

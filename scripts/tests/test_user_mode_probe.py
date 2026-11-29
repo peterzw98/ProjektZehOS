@@ -64,6 +64,44 @@ class EvaluateTests(unittest.TestCase):
         self.assertIn("Schlusszeile 'USER_PROBE done' fehlt", result)
 
 
+class OfferedTests(unittest.TestCase):
+    LOG = ('USER_PROBE smep ok=1 offered=1 cpus=4 set=4\n'
+           'USER_PROBE umip ok=1 offered=0 cpus=4 set=0\n'
+           'USER_PROBE done failed=0')
+
+    def test_offered_feature_passes(self):
+        self.assertEqual(probe.evaluate(self.LOG, [], ['smep']), [])
+
+    def test_feature_not_offered_fails_only_when_required(self):
+        self.assertEqual(probe.evaluate(self.LOG, ['smep', 'umip']), [])
+        self.assertEqual(probe.evaluate(self.LOG, [], ['smep', 'umip']), ['CPU bietet umip nicht an oder Fall umip fehlt'])
+
+    def test_missing_case_fails_when_required(self):
+        self.assertEqual(probe.evaluate('USER_PROBE loop ok=1\nUSER_PROBE done failed=0', [], ['smep']),
+                         ['CPU bietet smep nicht an oder Fall smep fehlt'])
+
+    def test_note_for_feature_not_offered(self):
+        self.assertEqual(probe.notes(self.LOG), ['umip ohne Aussage (CPUID bietet es nicht an)'])
+
+    def test_note_for_smsw_open_under_kvm(self):
+        line = 'USER_PROBE umip ok=1 offered=1 cpus=4 set=4 gp=16 expected=20 ran_with_umip=0x10 smsw_open=4 kvm=1\n'
+        self.assertEqual(len(probe.notes(line)), 1)
+        self.assertIn('smsw', probe.notes(line)[0])
+        self.assertEqual(probe.notes(line.replace('smsw_open=4', 'smsw_open=0')), [])
+
+    def test_unknown_requirement_is_rejected(self):
+        with self.assertRaises(SystemExit):
+            probe.parse_args(['--iso', 'x', '--require-offered', 'smap'])
+
+    def test_cpu_model_is_set_only_for_the_start(self):
+        fake = mock.Mock()
+        with mock.patch.object(probe, 'tools', return_value=fake), mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop('ZEHOS_QEMU_CPU', None)
+            with probe.own_session(1, 'host'):
+                self.assertEqual(os.environ['ZEHOS_QEMU_CPU'], 'host')
+            self.assertNotIn('ZEHOS_QEMU_CPU', os.environ)
+
+
 class NegativeTests(unittest.TestCase):
     START = 'USER_PROBE gegenprobe pf in kernel thread ring3=1\n'
     # Ausschnitt aus dem Seriallog eines echten Laufs (KVM, 1 CPU, Pin 4027f1c9).
@@ -157,7 +195,7 @@ class RunTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root, \
                 mock.patch.object(probe, 'ROOT', Path(root)), \
                 mock.patch.object(probe, 'tools', lambda: fake), \
-                mock.patch.object(probe, 'own_session', lambda smp: mock.MagicMock()), \
+                mock.patch.object(probe, 'own_session', lambda smp, cpu=None: mock.MagicMock()), \
                 mock.patch.object(probe, 'terminate') as terminate, \
                 mock.patch.object(probe.time, 'sleep', lambda _: None), \
                 mock.patch('builtins.print', out):
@@ -229,7 +267,8 @@ class RunTests(unittest.TestCase):
 class ProbeImageTests(unittest.TestCase):
     NAMES = ['loop', 'spin', 'fpu', 'fault_de', 'fault_ud', 'fault_gp_cli', 'fault_gp_hlt', 'fault_gp_in',
              'fault_pf_read', 'fault_pf_write', 'fault_pf_exec', 'badret', 'leave', 'fault_avx', 'fpu2', 'switch',
-             'isolate', 'readat', 'execat', 'sparse', 'device', 'aswitch', 'pfault', 'sysmed']
+             'isolate', 'readat', 'execat', 'sparse', 'device', 'aswitch', 'pfault', 'sysmed', 'umip_sgdt', 'umip_sidt', 'umip_sldt',
+             'umip_str', 'umip_smsw', 'smep_target']
 
     def test_entry_table_is_fixed_and_position_independent(self):
         build = SCRIPTS.parent / 'ProjektZeh/Native/UserProbe/build.sh'
