@@ -196,8 +196,9 @@ internal static class CosmosNetworkProbe
     private static void CheckWasmTls(byte[] probeCa)
     {
         var anchors = TlsTransport.LoadAnchors(probeCa);
-        var network = new ProjektZeh.Runtime.Wasm.WasmNetworkSession(new ProjektZeh.Runtime.Wasm.CosmosWasmNetworkConnector(host =>
-            TlsTransport.CreateClient(host, ProjektZeh.Security.CosmosSaltSource.Fill, anchors, ProjektZeh.SystemServices.SystemClock.UtcNow, true)), true);
+        var network = new ProjektZeh.Runtime.Wasm.WasmNetworkSession(new ProjektZeh.Runtime.Wasm.CosmosWasmNetworkConnector((host, deadline) =>
+            TlsTransport.CreateClient(host, ProjektZeh.Security.CosmosSaltSource.Fill, anchors, ProjektZeh.SystemServices.SystemClock.UtcNow, true,
+                deadline)), true);
         int tls = ProjektZeh.Runtime.Wasm.WasmNetworkSession.FlagTls;
         int status;
         // Der eine Netzwerkworker kann noch im blockierenden Cosmos-Connect zu 10.0.2.200 aus CheckWasmNetwork haengen;

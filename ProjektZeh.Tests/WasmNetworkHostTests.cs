@@ -262,8 +262,8 @@ namespace ProjektZeh.Tests
         private static WasmNetworkSession TlsSession(byte[] trustedPem)
         {
             var anchors = TlsTransport.LoadAnchors(trustedPem);
-            return new(new CosmosWasmNetworkConnector(host => CosmosWasmNetworkConnector.CreateAppClient(host,
-                bytes => RandomNumberGenerator.Fill(bytes), () => anchors, DateTime.UtcNow)), true);
+            return new(new CosmosWasmNetworkConnector((host, deadline) => CosmosWasmNetworkConnector.CreateAppClient(host,
+                bytes => RandomNumberGenerator.Fill(bytes), () => anchors, DateTime.UtcNow, deadline)), true);
         }
 
         // Antwortet nach der Anfrage mit response und beendet mit oder ohne close_notify.
@@ -447,6 +447,34 @@ namespace ProjektZeh.Tests
         }
 
         [TestMethod]
+        public void TlsCertificateCheckLongerThanTheDeadlineDoesNotTimeOut()
+        {
+            // Block #761: unter TCG mit 1 CPU dauerte die Kettenpruefung laenger als die Frist; die App fragt den Status
+            // waehrend der Pruefung ab (Handshake), die Frist muss dabei stillstehen und danach weiterlaufen.
+            using var authority = new TestAuthority("ZehOS Test-CA");
+            using X509Certificate2 certificate = authority.Issue("127.0.0.1");
+            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            var (port, done) = TlsServer(listener, certificate, "pong"u8.ToArray(), true);
+            var anchors = new SlowAnchorList(TlsTransport.LoadAnchors(authority.Pem), TimeSpan.FromMilliseconds(4000));
+            CosmosWasmNetworkConnector.TimeoutMs = 1500;
+            try
+            {
+                var session = new WasmNetworkSession(new CosmosWasmNetworkConnector((host, deadline) => CosmosWasmNetworkConnector.CreateAppClient(host,
+                    bytes => RandomNumberGenerator.Fill(bytes), () => anchors, DateTime.UtcNow, deadline)), true);
+                Assert.AreEqual(WasmNetworkError.Success, Handshake(session, port, out int handle));
+                Assert.AreEqual(1, anchors.Delays, "Die Pruefung lief einmal und laenger als die Frist.");
+                Assert.AreEqual(WasmNetworkError.Success, session.Send(handle, "ping"u8, out int written));
+                Assert.AreEqual(4, written);
+                CollectionAssert.AreEqual("pong"u8.ToArray(), ReadAll(session, handle, out int result));
+                Assert.AreEqual(WasmNetworkError.Success, result);
+                Assert.IsTrue(done.Wait(5000));
+                Assert.AreEqual(WasmNetworkError.Success, session.Close(handle));
+            }
+            finally { CosmosWasmNetworkConnector.TimeoutMs = 10000; }
+        }
+
+        [TestMethod]
         public void TlsSendsHostAsSniAndChecksDnsName()
         {
             using var authority = new TestAuthority("ZehOS Test-CA");
@@ -505,11 +533,11 @@ namespace ProjektZeh.Tests
             using var authority = new TestAuthority("ZehOS Test-CA");
             var anchors = TlsTransport.LoadAnchors(authority.Pem);
             Action<byte[]> random = bytes => RandomNumberGenerator.Fill(bytes);
-            var cases = new Func<string, Org.BouncyCastle.Tls.TlsClient>[]
+            var cases = new Func<string, NetworkDeadline, Org.BouncyCastle.Tls.TlsClient>[]
             {
-                host => CosmosWasmNetworkConnector.CreateAppClient(host, random, () => anchors, new DateTime(2025, 6, 1, 0, 0, 0, DateTimeKind.Utc)),
-                host => CosmosWasmNetworkConnector.CreateAppClient(host, _ => throw new InvalidOperationException("kein RDRAND"), () => anchors, DateTime.UtcNow),
-                host => CosmosWasmNetworkConnector.CreateAppClient(host, random, () => throw new InvalidOperationException("Bundle fehlt"), DateTime.UtcNow),
+                (host, deadline) => CosmosWasmNetworkConnector.CreateAppClient(host, random, () => anchors, new DateTime(2025, 6, 1, 0, 0, 0, DateTimeKind.Utc), deadline),
+                (host, deadline) => CosmosWasmNetworkConnector.CreateAppClient(host, _ => throw new InvalidOperationException("kein RDRAND"), () => anchors, DateTime.UtcNow, deadline),
+                (host, deadline) => CosmosWasmNetworkConnector.CreateAppClient(host, random, () => throw new InvalidOperationException("Bundle fehlt"), DateTime.UtcNow, deadline),
             };
             foreach (var factory in cases)
             {
@@ -517,8 +545,8 @@ namespace ProjektZeh.Tests
                 Assert.AreEqual(WasmNetworkError.NoSystem, session.Open("127.0.0.1", 443, WasmNetworkSession.FlagTls, out int handle));
                 Assert.AreEqual(0, handle);
             }
-            var ready = new WasmNetworkSession(new CosmosWasmNetworkConnector(host =>
-                CosmosWasmNetworkConnector.CreateAppClient(host, random, () => anchors, DateTime.UtcNow)), true);
+            var ready = new WasmNetworkSession(new CosmosWasmNetworkConnector((host, deadline) =>
+                CosmosWasmNetworkConnector.CreateAppClient(host, random, () => anchors, DateTime.UtcNow, deadline)), true);
             Assert.AreEqual(WasmNetworkError.Success, ready.Open("127.0.0.1", 9, WasmNetworkSession.FlagTls, out _));
             ready.CloseAll();
         }

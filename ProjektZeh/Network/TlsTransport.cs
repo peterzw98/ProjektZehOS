@@ -19,11 +19,12 @@ internal sealed class TlsCertificateRejectedException(short alert, string? detai
 
 internal static class TlsTransport
 {
-    internal static Stream Open(Stream transport, string host, Action<byte[]> fillRandom, byte[] trustedPem, DateTime utcNow)
+    internal static Stream Open(Stream transport, string host, Action<byte[]> fillRandom, byte[] trustedPem, DateTime utcNow,
+        NetworkDeadline? deadline = null)
     {
         CheckClock(utcNow);
         var protocol = new TlsClientProtocol(transport);
-        protocol.Connect(CreateClient(host, fillRandom, CachedAnchors(trustedPem), utcNow, false));
+        protocol.Connect(CreateClient(host, fillRandom, CachedAnchors(trustedPem), utcNow, false, deadline));
         return protocol.Stream;
     }
 
@@ -38,10 +39,10 @@ internal static class TlsTransport
     /// dem Boot dauerte das laenger als die ganze Frist (CosmosNetworkService.FetchTimeoutMilliseconds), danach traf der
     /// Abruf den Cache.
     /// </summary>
-    internal static System.Diagnostics.Stopwatch StartDeadline(Uri url, byte[] trustedPem)
+    internal static NetworkDeadline StartDeadline(Uri url, byte[] trustedPem, long limitMilliseconds)
     {
         if (url.Scheme == Uri.UriSchemeHttps) CachedAnchors(trustedPem);
-        return System.Diagnostics.Stopwatch.StartNew();
+        return NetworkDeadline.StartNew(limitMilliseconds);
     }
 
     internal static IList<X509Certificate> CachedAnchors(byte[] trustedPem)
@@ -60,6 +61,10 @@ internal static class TlsTransport
             throw new InvalidOperationException("Ungueltige UTC-Uhr; TLS ist gesperrt.");
     }
 
+    /// <summary>
+    /// Parst das Bundle und behaelt die als Anker zulaessigen Wurzeln. Shell und Wasm-Apps nutzen dafuer
+    /// <see cref="CachedAnchors"/>; direkt nur Proben und Tests mit eigener CA.
+    /// </summary>
     internal static IList<X509Certificate> LoadAnchors(byte[] trustedPem)
     {
         var roots = new X509CertificateParser().ReadCertificates(trustedPem);
@@ -74,14 +79,18 @@ internal static class TlsTransport
 
     // Shell und Wasm-Apps teilen Suiten, Grenzen und Pruefung. Apps verlangen close_notify, damit eine Antwort ohne
     // Laenge nicht unbemerkt abgeschnitten wird; die Shell liest nur laengengepruefte Antworten.
+    // deadline erhaelt die Rechenzeit der Zertifikatspruefung gutgeschrieben (NetworkDeadline); ohne Frist entfaellt das.
     internal static TlsClient CreateClient(string host, Action<byte[]> fillRandom, IList<X509Certificate> anchors, DateTime utcNow,
-        bool requireCloseNotify) =>
-        new Client(new BcTlsCrypto(new HardwareSecureRandom(fillRandom)), host, anchors, utcNow, requireCloseNotify);
+        bool requireCloseNotify, NetworkDeadline? deadline = null) =>
+        new Client(new BcTlsCrypto(new HardwareSecureRandom(fillRandom)), host, anchors, utcNow, requireCloseNotify, deadline);
 
     private static bool IsUsableAnchor(X509Certificate root)
     {
-        // Etappe 12.2: Wurzeln mit schwachem Schluessel (RSA < 2048, fremde Kurve) nicht laden.
-        if (!CertificateVerifier.HasStrongKey(root)) return false;
+        // Etappe 12.2: Wurzeln mit schwachem Schluessel (RSA < 2048, fremde Kurve) nicht laden. Nur die Groesse aus der
+        // Schluesselstruktur: GetPublicKey prueft den RSA-Modulus (Miller-Rabin) und kostete fuer die 80 RSA-Wurzeln
+        // 24 s unter KVM und fast 5 Minuten unter TCG (Spec 2026-11-29 §4). Den Schluessel des verwendeten Ankers liest
+        // CertificateVerifier.Verify vollstaendig und prueft seine Staerke dort noch einmal.
+        if (!CertificateVerifier.HasStrongKeySize(root)) return false;
         var critical = root.GetCriticalExtensionOids();
         if (critical != null)
         {
@@ -138,8 +147,8 @@ internal static class TlsTransport
         }
     }
 
-    private sealed class Client(BcTlsCrypto crypto, string host, IList<X509Certificate> roots, DateTime utcNow, bool requireCloseNotify)
-        : DefaultTlsClient(crypto)
+    private sealed class Client(BcTlsCrypto crypto, string host, IList<X509Certificate> roots, DateTime utcNow, bool requireCloseNotify,
+        NetworkDeadline? deadline) : DefaultTlsClient(crypto)
     {
         protected override int[] GetSupportedCipherSuites() => TlsUtilities.GetSupportedCipherSuites(Crypto,
         [CipherSuite.TLS_CHACHA20_POLY1305_SHA256, CipherSuite.TLS_AES_128_GCM_SHA256,
@@ -157,7 +166,7 @@ internal static class TlsTransport
             StrongHandshakeSignatures(base.GetSupportedSignatureAlgorithms());
         protected override IList<ServerName>? GetSniServerNames() => CertificateVerifier.ParseIPv4(host) == null
             ? [new ServerName(NameType.host_name, Encoding.ASCII.GetBytes(host))] : null;
-        public override TlsAuthentication GetAuthentication() => new Authentication(host, roots, utcNow);
+        public override TlsAuthentication GetAuthentication() => new Authentication(host, roots, utcNow, deadline);
         public override bool RequiresCloseNotify() => requireCloseNotify;
     }
 
@@ -177,9 +186,18 @@ internal static class TlsTransport
         algorithm.Signature != SignatureAlgorithm.dsa &&
         (algorithm.Hash is HashAlgorithm.sha256 or HashAlgorithm.sha384 or HashAlgorithm.sha512 || algorithm.Hash == HashAlgorithm.Intrinsic);
 
-    private sealed class Authentication(string host, IList<X509Certificate> roots, DateTime utcNow) : TlsAuthentication
+    private sealed class Authentication(string host, IList<X509Certificate> roots, DateTime utcNow, NetworkDeadline? deadline)
+        : TlsAuthentication
     {
         public void NotifyServerCertificate(TlsServerCertificate serverCertificate)
+        {
+            // Rechenzeit, kein Warten auf den Server: Die Kette liegt schon vollstaendig vor.
+            deadline?.BeginComputation();
+            try { Check(serverCertificate); }
+            finally { deadline?.EndComputation(); }
+        }
+
+        private void Check(TlsServerCertificate serverCertificate)
         {
             var chain = serverCertificate.Certificate;
             if (chain == null || chain.Length == 0 || chain.Length > 8)

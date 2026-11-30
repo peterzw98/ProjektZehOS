@@ -6,7 +6,6 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using Org.BouncyCastle.Tls;
-using Org.BouncyCastle.X509;
 using ProjektZeh.Graphics.Raster;
 using ProjektZeh.Network;
 using ProjektZeh.Scheduling;
@@ -44,7 +43,6 @@ internal static unsafe partial class WasmRuntime
     private static bool workerRetired;
     private static bool cleaningUp;
     private static WasmNetworkSession? network;
-    private static IList<X509Certificate>? tlsAnchors;
     private static WasmSaveStore? save;
 
     /// <summary>Waechter fuer Symlinks und Mountgrenzen des App-Speichers; der Kernel setzt ihn beim Start.</summary>
@@ -533,10 +531,10 @@ internal static unsafe partial class WasmRuntime
         throw new InvalidOperationException("WAMR-AOT ist in diesem Kernel nicht enthalten.");
 #endif
 
-    // Das Bundle wird nur einmal je Kernellauf geparst. Es laeuft hoechstens eine Paket-App, daher greift nur ein
-    // Thread auf den Zwischenspeicher zu.
-    private static TlsClient CreateTlsClient(string host) => CosmosWasmNetworkConnector.CreateAppClient(host, CosmosSaltSource.Fill,
-        () => tlsAnchors ??= TlsTransport.LoadAnchors(TlsRoots.Load()), ProjektZeh.SystemServices.SystemClock.UtcNow);
+    // Derselbe Ankerspeicher wie fuer pkg und fetch: Das Bundle wird einmal je Kernellauf geparst, auch wenn zuerst eine
+    // App HTTPS nutzt; der Schluessel des verwendeten Ankers bleibt danach fuer beide gelesen.
+    private static TlsClient CreateTlsClient(string host, NetworkDeadline deadline) => CosmosWasmNetworkConnector.CreateAppClient(host,
+        CosmosSaltSource.Fill, () => TlsTransport.CachedAnchors(TlsRoots.Load()), ProjektZeh.SystemServices.SystemClock.UtcNow, deadline);
 
     // Hostrueckrufe der C-Schicht. Ausnahmen duerfen die native Grenze nicht ueberqueren.
 

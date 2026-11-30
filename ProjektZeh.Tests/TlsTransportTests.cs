@@ -45,11 +45,12 @@ public sealed class TlsTransportTests
         // Eigene Kopie: so ist der Cache vor dem Aufruf sicher leer fuer genau dieses Array.
         byte[] bundle = (byte[])TlsRoots.Load().Clone();
         var parse = System.Diagnostics.Stopwatch.StartNew();
-        var deadline = TlsTransport.StartDeadline(new Uri("https://packages.example/catalog"), bundle);
-        long total = parse.ElapsedTicks;
+        var deadline = TlsTransport.StartDeadline(new Uri("https://packages.example/catalog"), bundle, 10000);
+        long total = parse.ElapsedMilliseconds;
 
         // Die Frist-Uhr laeuft erst nach dem Parsen an: sie hat hoechstens den Bruchteil seit der Rueckkehr gesehen.
-        Assert.IsTrue(deadline.ElapsedTicks < total / 2, $"Die Uhr lief schon waehrend des Wurzelparsens ({deadline.ElapsedTicks} von {total} Ticks).");
+        Assert.IsTrue(total >= 20, $"Das Parsen der Wurzeln war zu kurz fuer diesen Vergleich ({total} ms).");
+        Assert.IsTrue(deadline.ElapsedMilliseconds < total / 2, $"Die Uhr lief schon waehrend des Wurzelparsens ({deadline.ElapsedMilliseconds} von {total} ms).");
         var probe = System.Diagnostics.Stopwatch.StartNew();
         TlsTransport.CachedAnchors(bundle);
         Assert.IsTrue(probe.ElapsedMilliseconds < 50, "Nach StartDeadline muss der Abruf den Cache treffen.");
@@ -60,7 +61,7 @@ public sealed class TlsTransportTests
     {
         byte[] invalid = [1, 2, 3];
         // HTTP braucht keine Wurzeln; ungueltige Bytes duerfen deshalb nicht geparst werden.
-        Assert.IsTrue(TlsTransport.StartDeadline(new Uri("http://10.0.2.2/"), invalid).IsRunning);
+        Assert.IsTrue(TlsTransport.StartDeadline(new Uri("http://10.0.2.2/"), invalid, 10000).IsRunning);
     }
 
     [TestMethod]
@@ -95,6 +96,111 @@ public sealed class TlsTransportTests
         otherRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
         using X509Certificate2 other = otherRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-10), DateTimeOffset.UtcNow.AddDays(30));
         await Check(serverCert, Encoding.ASCII.GetBytes(other.ExportCertificatePem()), "localhost", DateTime.UtcNow, false);
+    }
+
+    [TestMethod]
+    public async Task CertificateCheckDoesNotCountAgainstTheFetchDeadline()
+    {
+        // Block #761, Gegenprobe der Spec 2026-11-29 §4.3: Die Kettenpruefung dauert laenger als die Frist. Ohne
+        // Gutschrift scheitert der Handshake wie im Gast mit "Netzwerk-Zeitlimit erreicht", mit ihr gelingt er.
+        using X509Certificate2 serverCert = CreateServerCertificate(out byte[] roots);
+        var anchors = new SlowAnchorList(TlsTransport.LoadAnchors(roots), TimeSpan.FromMilliseconds(5000));
+
+        // Die Frist laesst dem uebrigen Handshake (JIT beim ersten Lauf) Zeit; die Pruefung allein dauert mehr als das Doppelte.
+        var credited = NetworkDeadline.StartNew(2000);
+        Exception? failure = await Handshake(serverCert, anchors, credited, credited);
+        Assert.IsNull(failure, $"Verzoegerungen {anchors.Delays}, Gutschrift {credited.CreditedMilliseconds} ms: {failure}");
+        Assert.IsTrue(credited.CreditedMilliseconds >= 4900, $"Gutschrift {credited.CreditedMilliseconds} ms");
+
+        anchors.Rearm();
+        var uncredited = NetworkDeadline.StartNew(2000);
+        StringAssert.Contains((await Handshake(serverCert, anchors, uncredited, null))?.ToString(), "Netzwerk-Zeitlimit");
+        Assert.AreEqual(2, anchors.Delays);
+    }
+
+    private static X509Certificate2 CreateServerCertificate(out byte[] roots)
+    {
+        using RSA caKey = RSA.Create(2048);
+        var caRequest = new CertificateRequest("CN=ZehOS Test CA", caKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        caRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        caRequest.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
+        using X509Certificate2 ca = caRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-10), DateTimeOffset.UtcNow.AddDays(30));
+        using RSA key = RSA.Create(2048);
+        var request = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var san = new SubjectAlternativeNameBuilder();
+        san.AddDnsName("localhost");
+        request.CertificateExtensions.Add(san.Build());
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
+        using X509Certificate2 unsigned = request.Create(ca, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1), [1, 2, 3]);
+        using X509Certificate2 withKey = unsigned.CopyWithPrivateKey(key);
+        roots = Encoding.ASCII.GetBytes(ca.ExportCertificatePem());
+        return X509CertificateLoader.LoadPkcs12(withKey.Export(X509ContentType.Pfx), null);
+    }
+
+    // Blockierender Handshake wie CosmosNetworkService.Exchange: jedes Lesen und Schreiben prueft die Frist.
+    private static async Task<Exception?> Handshake(X509Certificate2 certificate, System.Collections.Generic.IList<Org.BouncyCastle.X509.X509Certificate> anchors,
+        NetworkDeadline streamDeadline, NetworkDeadline? clientDeadline)
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        Task server = Task.Run(async () =>
+        {
+            using TcpClient accepted = await listener.AcceptTcpClientAsync();
+            using var ssl = new SslStream(accepted.GetStream());
+            try
+            {
+                await ssl.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = certificate, EnabledSslProtocols = SslProtocols.Tls13 });
+                await ssl.WriteAsync(new byte[] { 42 });
+            }
+            catch (Exception exception) when (exception is IOException or AuthenticationException) { }
+        });
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, port);
+        client.ReceiveTimeout = 5000;
+        Exception? failure = null;
+        try
+        {
+            var protocol = new Org.BouncyCastle.Tls.TlsClientProtocol(new DeadlineStream(client.GetStream(), streamDeadline));
+            protocol.Connect(TlsTransport.CreateClient("localhost", bytes => RandomNumberGenerator.Fill(bytes), anchors, DateTime.UtcNow, false, clientDeadline));
+            Assert.AreEqual(42, protocol.Stream.ReadByte());
+        }
+        catch (IOException exception) { failure = exception; }
+        client.Close();
+        listener.Stop();
+        await server.WaitAsync(TimeSpan.FromSeconds(10));
+        return failure;
+    }
+
+    private sealed class DeadlineStream(Stream inner, NetworkDeadline deadline) : Stream
+    {
+        private void CheckDeadline()
+        {
+            if (deadline.Expired) throw new IOException("Netzwerk-Zeitlimit erreicht.");
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            CheckDeadline();
+            int read = inner.Read(buffer, offset, count);
+            CheckDeadline();
+            return read;
+        }
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            CheckDeadline();
+            inner.Write(buffer, offset, count);
+        }
+
+        public override void Flush() => CheckDeadline();
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
     }
 
     private static async Task Check(X509Certificate2 certificate, byte[] roots, string host, DateTime now, bool expected, SslProtocols protocols = SslProtocols.Tls13)

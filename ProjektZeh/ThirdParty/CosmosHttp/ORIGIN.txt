@@ -9,5 +9,8 @@ EC P-256/P-384/P-521, Ed25519/Ed448), CheckStrength; NamesHost ohne CN-Rueckfall
 Etappe 12.2 PR B: nameConstraints (dNSName, IPv4) jeder Stelle im Pfad werden
 ausgewertet (CheckNameConstraints) statt die kritische Erweiterung abzulehnen;
 andere Namensformen in einer Beschraenkung lehnen die Kette ab.
+Block #761: HasStrongKeySize liest die RSA-Groesse ohne Modulus-Pruefung (fuer das
+Laden der Anker); Verify prueft den Schluessel des Ankers, der die Kette abschliesst
+(CheckAnchorKey), auch wenn das Zertifikat selbst vertraut ist.
 cacert.pem ist das im selben Commit enthaltene Mozilla-Rootbundle.
 Die zugehoerigen Lizenz- und Drittanbieterhinweise liegen hier bei.

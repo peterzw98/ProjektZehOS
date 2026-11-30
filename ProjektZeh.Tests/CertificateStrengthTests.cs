@@ -194,6 +194,69 @@ public sealed class CertificateStrengthTests
     }
 
     [TestMethod]
+    public void WeakAnchorIsRejectedWhereItEndsTheChain()
+    {
+        // Block #761: Verify prueft den Anker selbst, auch fuer eine Liste, die nicht durch LoadAnchors lief.
+        var weakKey = Rsa(1024);
+        var weakRoot = Issue("CN=Weak Root", weakKey, "CN=Weak Root", weakKey.Private, "SHA256WITHRSA", ca: true);
+        var leaf = Issue("CN=www.example.com", Rsa(2048), "CN=Weak Root", weakKey.Private, "SHA256WITHRSA", ca: false, "www.example.com");
+        StringAssert.Contains(CertificateVerifier.Verify([leaf], "www.example.com", [weakRoot], Now), "weak key", "Anker als Aussteller");
+        StringAssert.Contains(CertificateVerifier.Verify([leaf, weakRoot], "www.example.com", [weakRoot], Now), "weak key",
+            "Anker vom Server mitgesendet");
+
+        var curveKey = Ec(SecObjectIdentifiers.SecP256k1);
+        var curveRoot = Issue("CN=Curve Root", curveKey, "CN=Curve Root", curveKey.Private, "SHA256WITHECDSA", ca: true);
+        var curveLeaf = Issue("CN=www.example.com", Rsa(2048), "CN=Curve Root", curveKey.Private, "SHA256WITHECDSA", ca: false, "www.example.com");
+        StringAssert.Contains(CertificateVerifier.Verify([curveLeaf], "www.example.com", [curveRoot], Now), "weak key", "secp256k1-Anker");
+
+        // Das Zertifikat selbst liegt in trusted (Zweig Contains): auch dann nur mit starkem Schluessel.
+        var selfKey = Rsa(1024);
+        var self = Issue("CN=www.example.com", selfKey, "CN=www.example.com", selfKey.Private, "SHA256WITHRSA", ca: false, "www.example.com");
+        StringAssert.Contains(CertificateVerifier.Verify([self], "www.example.com", [self], Now), "weak key", "vertrautes Blatt");
+        var intermediateKey = Rsa(1024);
+        var intermediate = Issue("CN=Intermediate", intermediateKey, "CN=Test Root", RootKey.Private, "SHA256WITHRSA", ca: true);
+        var below = Issue("CN=www.example.com", Rsa(2048), "CN=Intermediate", intermediateKey.Private, "SHA256WITHRSA", ca: false, "www.example.com");
+        StringAssert.Contains(CertificateVerifier.Verify([below, intermediate], "www.example.com", [intermediate, Root], Now), "weak key",
+            "schwache Zwischenstelle in trusted");
+
+        // Gegenprobe: starke Anker in beiden Zweigen.
+        var strongKey = Rsa(2048);
+        var strongSelf = Issue("CN=www.example.com", strongKey, "CN=www.example.com", strongKey.Private, "SHA256WITHRSA", ca: false, "www.example.com");
+        Assert.IsNull(CertificateVerifier.Verify([strongSelf], "www.example.com", [strongSelf], Now));
+        Assert.IsNull(Verify(Leaf()));
+    }
+
+    [TestMethod]
+    public void KeySizeCheckForAnchorsMatchesTheFullCheck()
+    {
+        var edGenerator = new Ed25519KeyPairGenerator();
+        edGenerator.Init(new Ed25519KeyGenerationParameters(Random));
+        var keys = new[]
+        {
+            Rsa(1024), Rsa(2047), Rsa(2048), Rsa(3072), Ec(SecObjectIdentifiers.SecP256r1), Ec(SecObjectIdentifiers.SecP384r1),
+            Ec(SecObjectIdentifiers.SecP256k1), Ec(SecObjectIdentifiers.SecP224r1), edGenerator.GenerateKeyPair(),
+        };
+        foreach (var key in keys)
+        {
+            var certificate = Issue("CN=Root", key, "CN=Test Root", RootKey.Private, "SHA256WITHRSA", ca: true);
+            Assert.AreEqual(CertificateVerifier.HasStrongKey(certificate), CertificateVerifier.HasStrongKeySize(certificate), key.Public.GetType().Name);
+        }
+    }
+
+    [TestMethod]
+    public void LoadingTheShippedBundleSkipsTheModulusCheck()
+    {
+        // Urspruenglicher Fehler (Spec 2026-11-29 §4): GetPublicKey fuer die 80 RSA-Wurzeln kostete am Host 23 s, im Gast
+        // 24 s (KVM) bis 285 s (TCG). Eigene Kopie, damit der gemeinsame Cache nicht vorher greift.
+        byte[] bundle = (byte[])TlsRoots.Load().Clone();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var anchors = TlsTransport.LoadAnchors(bundle);
+        Assert.IsTrue(clock.ElapsedMilliseconds < 5000, $"Laden der Wurzeln dauerte {clock.ElapsedMilliseconds} ms.");
+        int shipped = System.Text.RegularExpressions.Regex.Count(Encoding.ASCII.GetString(bundle), "-----BEGIN CERTIFICATE-----");
+        Assert.AreEqual(shipped, anchors.Count, "keine Wurzel faellt heraus");
+    }
+
+    [TestMethod]
     public void HandshakeListKeepsCommonSchemesAndDropsWeakOnes()
     {
         var offered = new List<SignatureAndHashAlgorithm>

@@ -13,6 +13,7 @@ using Org.BouncyCastle.Asn1.Nist;
 using Org.BouncyCastle.Asn1.Sec;
 using Org.BouncyCastle.Asn1.X9;
 using Org.BouncyCastle.Crypto.Parameters;
+using Org.BouncyCastle.Math;
 using Org.BouncyCastle.X509;
 using Org.BouncyCastle.X509.Extension;
 using BcCertificate = Org.BouncyCastle.X509.X509Certificate;
@@ -79,11 +80,13 @@ namespace Cosmos.Network.Http
                 // A certificate trusted as such: the end of the chain.
                 if (Contains(trusted, current))
                 {
-                    return CheckNameConstraints(chain[0], authorities);
+                    // ZehOS (Etappe 12.2): a trust anchor's key must be strong too. The loader only reads its size
+                    // (TlsTransport.LoadAnchors); the anchor that ends the chain is read in full here.
+                    return CheckAnchorKey(current) ?? CheckNameConstraints(chain[0], authorities);
                 }
 
                 // ZehOS (Etappe 12.2): every certificate below the trust anchor is signed with a current algorithm and
-                // carries a strong key; the anchors' keys are checked when they are loaded.
+                // carries a strong key; an anchor's key is checked where it ends the chain.
                 error = CheckStrength(current);
                 if (error != null)
                 {
@@ -95,7 +98,7 @@ namespace Cosmos.Network.Http
                 if (anchor != null)
                 {
                     authorities.Add(anchor);
-                    return CheckNameConstraints(chain[0], authorities);
+                    return CheckAnchorKey(anchor) ?? CheckNameConstraints(chain[0], authorities);
                 }
 
                 // Signed by an intermediate the peer sent.
@@ -419,6 +422,15 @@ namespace Cosmos.Network.Http
             return null;
         }
 
+        /// <summary>
+        /// ZehOS (Etappe 12.2): why the trust anchor that ends a chain has a weak key, or null. Its signature algorithm
+        /// doesn't matter: nothing verifies the anchor's own signature.
+        /// </summary>
+        private static string CheckAnchorKey(BcCertificate anchor)
+        {
+            return HasStrongKey(anchor) ? null : "The trusted certificate of " + Name(anchor) + " has a weak key.";
+        }
+
         internal static bool HasStrongSignature(BcCertificate certificate)
         {
             AlgorithmIdentifier algorithm = certificate.CertificateStructure.SignatureAlgorithm;
@@ -458,6 +470,22 @@ namespace Cosmos.Network.Http
         /// </summary>
         internal static bool HasStrongKey(BcCertificate certificate)
         {
+            return HasStrongKey(certificate, true);
+        }
+
+        /// <summary>
+        /// ZehOS (Etappe 12.2): the rule of <see cref="HasStrongKey(BcCertificate)"/>, but an RSA key's size is read from
+        /// its encoding without BouncyCastle's checks of the modulus (GetPublicKey: Miller-Rabin rounds, about 0.3 s for a
+        /// 4096-bit key on the host, seconds under TCG). For loading trust anchors, of which a handshake uses one: that
+        /// one's key is read in full when it verifies a signature, and <see cref="Verify"/> checks it again.
+        /// </summary>
+        internal static bool HasStrongKeySize(BcCertificate certificate)
+        {
+            return HasStrongKey(certificate, false);
+        }
+
+        private static bool HasStrongKey(BcCertificate certificate, bool readKey)
+        {
             if (!HasReadableKey(certificate))
             {
                 return false;
@@ -473,7 +501,10 @@ namespace Cosmos.Network.Http
             {
                 try
                 {
-                    return ((RsaKeyParameters)certificate.GetPublicKey()).Modulus.BitLength >= MinimumRsaBits;
+                    BigInteger modulus = readKey
+                        ? ((RsaKeyParameters)certificate.GetPublicKey()).Modulus
+                        : RsaPublicKeyStructure.GetInstance(certificate.SubjectPublicKeyInfo.ParsePublicKey()).Modulus;
+                    return modulus.BitLength >= MinimumRsaBits;
                 }
                 catch
                 {
