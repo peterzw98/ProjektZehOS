@@ -26,6 +26,9 @@ internal sealed class CosmosWasmNetworkConnector(Func<string, NetworkDeadline, T
 #if ZEHOS_NETWORK_TEST
     internal static Action? BeforeConnect;
     internal static Action? AfterConnect;
+    // #770: markiert Socketschritte, damit Hosttests pruefen, dass keiner in der angehobenen Klasse liegt.
+    internal static Action? BeforeTransfer;
+    internal static int OpenConnections { get { lock (Gate) return Connections.Count; } }
     // Hosttests pruefen die Fristen mit kurzer Dauer statt 10 s zu warten; der Kernel kennt nur den festen Wert.
     internal static int TimeoutMs = 10000;
 #else
@@ -206,6 +209,9 @@ internal sealed class CosmosWasmNetworkConnector(Func<string, NetworkDeadline, T
                 if (!Monitor.TryEnter(CosmosNetworkService.Gate)) return;
                 try
                 {
+#if ZEHOS_NETWORK_TEST
+                    BeforeTransfer?.Invoke();
+#endif
                     if (tls == null) Transfer();
                     else TransferCipher(tls);
                 }
@@ -229,7 +235,8 @@ internal sealed class CosmosWasmNetworkConnector(Func<string, NetworkDeadline, T
         // ueberschritten jede Frist. Deshalb laufen nur die reinen Rechenschritte des Handshakes (ClientHello, Decrypt bis zum
         // Handshake-Ende) als Interaktiv und teilen sich die CPU dann im Wechsel mit der Hauptschleife. Darin liegt kein
         // Socketaufruf und kein Warten auf das Netz: DNS, Connect, Send und Receive bleiben Normal. Der Klassenwechsel des
-        // laufenden Threads wirkt ab dem naechsten Tick oder der naechsten Auswahl (ClassRunQueues.SetClass).
+        // laufenden Threads wirkt ab dem naechsten Tick oder der naechsten Auswahl (ClassRunQueues.SetClass); eine laufende
+        // Normal-Scheibe rechnet er dann als Interaktiv-Thread weiter, ohne erst neu eingereiht zu werden.
         private static void BeginCompute() => ThreadStarter.ApplyClass(ThreadClass.Interactive);
 
         private static void EndCompute() => ThreadStarter.ApplyClass(ThreadClass.Normal);

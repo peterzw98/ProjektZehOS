@@ -377,27 +377,51 @@ namespace ProjektZeh.Tests
         }
 
         // #770: Der Worker hebt seine Klasse nur fuer die Rechenschritte des Handshakes an und setzt sie immer zurueck,
-        // auch bei abgelehnter Kette. ApplyClass ist global; ohne Parallelitaet ueberschreibt kein anderer Test den Rekorder.
-        private static System.Collections.Generic.List<(int Thread, Scheduling.ThreadClass Class)> RecordClasses(Action body)
+        // auch bei abgelehnter Kette; Socketaufrufe (Connect, Transfer) liegen ausserhalb. ApplyClass ist global, der Worker
+        // ein Singleton: Aufgezeichnet wird erst ohne offene Verbindung und bis keine mehr offen ist, damit Restarbeit
+        // frueherer Tests weder hinein- noch abgeschnitten wird. null markiert einen Socketschritt.
+        private static System.Collections.Generic.List<(int Thread, Scheduling.ThreadClass? Class)> RecordClasses(Action body)
         {
-            var calls = new System.Collections.Generic.List<(int, Scheduling.ThreadClass)>();
+            var calls = new System.Collections.Generic.List<(int, Scheduling.ThreadClass?)>();
+            void Add(Scheduling.ThreadClass? value) { lock (calls) calls.Add((Environment.CurrentManagedThreadId, value)); }
+            WaitFor(() => CosmosWasmNetworkConnector.OpenConnections == 0);
             var original = Scheduling.ThreadStarter.ApplyClass;
-            Scheduling.ThreadStarter.ApplyClass = threadClass => { lock (calls) calls.Add((Environment.CurrentManagedThreadId, threadClass)); };
-            try { body(); }
-            finally { Scheduling.ThreadStarter.ApplyClass = original; }
+            Scheduling.ThreadStarter.ApplyClass = threadClass => Add(threadClass);
+            CosmosWasmNetworkConnector.BeforeConnect = () => Add(null);
+            CosmosWasmNetworkConnector.BeforeTransfer = () => Add(null);
+            try
+            {
+                body();
+                WaitFor(() => CosmosWasmNetworkConnector.OpenConnections == 0);
+            }
+            finally
+            {
+                Scheduling.ThreadStarter.ApplyClass = original;
+                CosmosWasmNetworkConnector.BeforeConnect = null;
+                CosmosWasmNetworkConnector.BeforeTransfer = null;
+            }
             lock (calls) return [.. calls];
         }
 
-        private static void AssertBoostsArePaired(System.Collections.Generic.List<(int Thread, Scheduling.ThreadClass Class)> calls)
+        private static void AssertBoostsArePaired(System.Collections.Generic.List<(int Thread, Scheduling.ThreadClass? Class)> calls)
         {
             Assert.IsTrue(calls.Exists(call => call.Class == Scheduling.ThreadClass.Interactive), "keine Anhebung im Handshake");
+            Assert.IsTrue(calls.Exists(call => call.Class == null), "kein Socketschritt aufgezeichnet");
             Assert.IsFalse(calls.Exists(call => call.Thread == Environment.CurrentManagedThreadId), "nur der Worker wechselt die Klasse");
             foreach (var thread in calls.ConvertAll(call => call.Thread).Distinct())
             {
-                var own = calls.FindAll(call => call.Thread == thread);
-                for (int i = 0; i < own.Count; i++)
-                    Assert.AreEqual(i % 2 == 0 ? Scheduling.ThreadClass.Interactive : Scheduling.ThreadClass.Normal, own[i].Class, $"Aufruf {i}");
-                Assert.AreEqual(Scheduling.ThreadClass.Normal, own[^1].Class, "Worker bleibt nicht in Interaktiv");
+                Scheduling.ThreadClass current = Scheduling.ThreadClass.Normal;
+                foreach (var (_, value) in calls.FindAll(call => call.Thread == thread))
+                {
+                    if (value == null)
+                    {
+                        Assert.AreEqual(Scheduling.ThreadClass.Normal, current, "Socketschritt in Klasse Interaktiv");
+                        continue;
+                    }
+                    Assert.AreNotEqual(current, value.Value, "Wechsel nicht paarig");
+                    current = value.Value;
+                }
+                Assert.AreEqual(Scheduling.ThreadClass.Normal, current, "Worker bleibt nicht in Interaktiv");
             }
         }
 
