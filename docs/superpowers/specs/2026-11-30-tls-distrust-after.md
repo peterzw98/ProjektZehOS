@@ -4,7 +4,7 @@ Stand: 30. November 2026, Block [#762](https://github.com/peterzw98/ProjektZehOS
 
 ## Ergebnis
 
-**Empfehlung: umsetzen, mit niedriger Priorität und als eigener Block; bis dahin als Grenze G2 führen.** Der Nutzen ist heute klein (eine betroffene Wurzel im eingebetteten Bundle), wächst aber mit dem nächsten Mozilla-Stand auf vier. Die Datei zu tauschen löst das nicht, weil das PEM-Format die Angabe nicht trägt. Die Entscheidung trifft ein Projektbenutzer.
+**Empfehlung: umsetzen, mit niedriger Priorität und als eigener Block; bis dahin als Grenze G2 führen.** Der Nutzen ist heute klein (eine betroffene Wurzel im eingebetteten Bundle), wächst aber, wenn der NSS-Entwicklungsstand vom 13. November so in ein Bundle gelangt, auf vier. Die Datei zu tauschen löst das nicht, weil das PEM-Format die Angabe nicht trägt. Die Entscheidung trifft ein Projektbenutzer.
 
 ## Was distrust-after bedeutet
 
