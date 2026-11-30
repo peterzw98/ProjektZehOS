@@ -1,0 +1,28 @@
+name: TLS root bundle age
+
+# Das Bundle altert auch ohne Commit, deshalb ein eigener Zeitplan. Bei Pushes und PRs warnt derselbe Check im Job lint (ci.yml).
+on:
+  schedule:
+    - cron: '40 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  age:
+    name: TLS root bundle age
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Nur der Zeitplanlauf scheitert: Eine Warnung in einem gruenen Lauf, den niemand oeffnet, bliebe unbemerkt. Er haengt an
+      # keinem PR und blockiert nichts. Regel: docs/regeln/VERSION.md.
+      - name: Check age of the embedded root bundle
+        env:
+          FAIL_ON: ${{ github.event_name == 'schedule' && 'any' || 'never' }}
+        run: python3 scripts/check-tls-roots-age.py --fail-on "$FAIL_ON"
