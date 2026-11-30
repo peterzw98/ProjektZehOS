@@ -174,6 +174,65 @@ public sealed class LinuxMemFileTests
     }
 
     [TestMethod]
+    public void VorhandenerFrameOhneTabellenreserveWirdNichtAbgebildet()
+    {
+        // #735 Re-Review P2-1: Auch ein privater Frame ohne Abbildung (nach fork im Kind für PROT_NONE-Seiten, nach PROT_NONE) belegt
+        // beim Abbilden keinen neuen Frame, legt aber vielleicht Tabellen an. mprotect meldet ohne Reserve ENOMEM und bildet nichts ab,
+        // der Seitenfehler ist Speichermangel (SIGKILL); mit Reserve geht beides wieder, Inhalt und Frame bleiben.
+        const long ENOMEM = 12;
+        const ulong NotPresentRead = 0x4;
+        var term = new TerminalDescriptor(new Lines());
+        var pages = new ReservePages(_store);
+        var p = new LinuxUserProcess(pages, term, 1, 64 << 20, null, new LinuxFileSystem(new MemoryFileStore(), term), _open, _ids);
+        ulong mem = p.MapAnonymous(2 * Page, ProtRw);
+        Assert.IsTrue(p.TryWrite(mem, [42]));
+        Assert.AreEqual(0, Call(p, Mprotect, mem, Page, ProtNone));
+        pages.TablesMayGrow = false;
+        int maps = pages.Maps;
+        Assert.AreEqual(-ENOMEM, Call(p, Mprotect, mem, Page, ProtRw), "mprotect ohne Reserve");
+        Assert.IsFalse(p.HandlePageFault(mem, NotPresentRead, out bool bus, out bool noMemory), "Seitenfehler ohne Reserve");
+        Assert.IsTrue(noMemory);
+        Assert.IsFalse(bus);
+        Assert.AreEqual(maps, pages.Maps, "nichts abgebildet");
+        pages.TablesMayGrow = true;
+        Assert.IsTrue(p.HandlePageFault(mem, NotPresentRead), "mit Reserve bildet der Seitenfehler nach");
+        Assert.AreEqual(42, Get(p, mem, 1)[0], "Inhalt bleibt");
+        Assert.AreEqual(0, Call(p, Mprotect, mem, Page, ProtRw));
+        p.Destroy();
+        Assert.AreEqual(0, _store.Live.Count, "alle Frames frei");
+    }
+
+    [TestMethod]
+    public void TeilenGeteilterBereicheHaeltDieGrenze()
+    {
+        // #735 Re-Review P3-1: Ein Loch mitten in einer geteilten Abbildung (munmap oder MAP_FIXED) teilt ihren Eintrag; die Karte
+        // verschmilzt ein gleichartig gefülltes Loch wieder, die Liste wuchs ohne Grenze. Jetzt scheitert das Teilen vor jeder Änderung.
+        const long ENOMEM = 12;
+        const ulong MapFixedAnon = 0x10 | 0x20 | MapPrivate;
+        var (p, _, mem) = NewProcess(1);
+        p.SharedRegionLimit = 4;
+        int fd = Memfd(p, mem);
+        Assert.AreEqual(0, Call(p, Ftruncate, (ulong)fd, 16 * Page));
+        ulong at = MapSharedFd(p, fd, 16 * Page);
+        Assert.IsTrue(p.TryWrite(at + 12 * Page, [7]));
+        for (ulong hole = 1; hole <= 3; hole++)
+        {
+            Assert.AreEqual((long)(at + 2 * hole * Page), Call(p, Mmap, at + 2 * hole * Page, Page, ProtRw, MapFixedAnon, ulong.MaxValue, 0));
+        }
+
+        Assert.AreEqual(4, p.SharedRegionCount);
+        Assert.AreEqual(-ENOMEM, Call(p, Mmap, at + 10 * Page, Page, ProtRw, MapFixedAnon, ulong.MaxValue, 0), "MAP_FIXED teilte noch einmal");
+        // Fehlernummer wie bei der Kartengrenze (V48) -EINVAL; Linux meldet hier ENOMEM (man munmap), siehe LINUX_ABI.md.
+        Assert.AreEqual(-EINVAL, Call(p, Munmap, at + 10 * Page, Page), "munmap teilte noch einmal");
+        Assert.AreEqual(4, p.SharedRegionCount);
+        Assert.AreEqual(7, Get(p, at + 12 * Page, 1)[0], "nichts geändert");
+        Assert.AreEqual(0, Call(p, Munmap, at + 15 * Page, Page), "am Rand kürzt ohne Teilen");
+        Assert.AreEqual(0, Call(p, Close, (ulong)fd));
+        p.Destroy();
+        Assert.AreEqual(0, _store.Live.Count, "alle Frames frei");
+    }
+
+    [TestMethod]
     public void GeteilteBereicheHabenDieAbbildungsgrenze()
     {
         // #735 Review P3-3: Gleichartige Nachbarn verschmelzen in der Karte (V48-Grenze greift nicht), die Liste der geteilten Bereiche

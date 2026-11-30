@@ -1087,6 +1087,18 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
         // zweite Abbilden ab (Cosmos TryMap: schon vorhanden); ist sie mit demselben Frame da, ist der Fehler erledigt.
         if (_frames.TryGetValue(page, out ulong held))
         {
+            // #735 Re-Review P2-1: Abbilden ohne neuen Frame kann Tabellen anlegen (etwa im fork-Kind für PROT_NONE-Seiten); ohne
+            // Reserve Speichermangel wie ohne Frame. Ist die Seite schon da (V38), braucht es keine Tabelle.
+            if (_pages is IUserPagesQuery mapped && mapped.MapsTo(page, held, write: false))
+            {
+                return true;
+            }
+
+            if (!TablesMayGrow())
+            {
+                return false;
+            }
+
             return _pages.Map(page, held, access) || (_pages is IUserPagesQuery query && query.MapsTo(page, held, write: false));
         }
 
@@ -1420,7 +1432,8 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
 
         // Scheitert das neue Abbilden, bleibt der Frame beim Prozess und die Seite unabgebildet: Karte und Tabelle widersprechen
         // sich nicht, der nächste Zugriff des Programms bildet über HandlePageFault nach, der Kernel liest über den Frame.
-        if (access != MapAccess.None && !_pages.Map(page, _frames[page], access))
+        // #735 Re-Review P2-1: ohne Kernel-Reserve ebenso (mprotect meldet ENOMEM wie Linux bei fehlendem Kernelspeicher).
+        if (access != MapAccess.None && (!TablesMayGrow() || !_pages.Map(page, _frames[page], access)))
         {
             return false;
         }
@@ -1695,6 +1708,24 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
     /// <summary>V43b: meldet <see cref="PrivateFrames"/> an die Grenze, nach jeder Änderung von <c>_frames</c>; unter <c>_memGate</c>.</summary>
     private void SyncBudget() => _budget.SetPrivate(PrivateFrames);
 
+    /// <summary>
+    /// #735 Review P2-1: Darf ein Abbilden ohne vorheriges <see cref="NewFrame"/> noch Seitentabellen anlegen (<see cref="IUserPagesReserve"/>)?
+    /// Sonst Speichermangel wie ohne Frame (<c>_noFrame</c>, mit GC-Versuch). Jedes <c>Map</c> ohne neuen Frame geht hier durch:
+    /// PopulateShared, der Seitenfehler auf einen vorhandenen Frame und ProtectPage. Load, Populate und das fork-Kind belegen vorher
+    /// einen Frame, dessen Allokation die Reserve schon prüft.
+    /// </summary>
+    private bool TablesMayGrow()
+    {
+        if (_pages is not IUserPagesReserve reserve || reserve.TablesMayGrow)
+        {
+            return true;
+        }
+
+        _noFrame = true;
+        _frameShort = true;
+        return false;
+    }
+
     private ulong NewFrame()
     {
         if (!_budget.AllowsPrivate(PrivateFrames))
@@ -1716,6 +1747,13 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
     /// <summary>Gibt [start, end) frei; start und end ausgerichtet und im Adressraum der Karte.</summary>
     private bool Release(ulong start, ulong end)
     {
+        // #735 Re-Review P3-1: Teilt die Freigabe einen geteilten Bereich in der Mitte, wächst dessen Liste; über der Grenze scheitert
+        // sie vor jeder Änderung (Linux: ENOMEM, auch für munmap).
+        if (SharedSplitExceedsLimit(start, end))
+        {
+            return false;
+        }
+
         // Bleibt eine Seite abgebildet (die Tabelle lehnt ab), darf der Frame nicht frei werden: er bleibt beim Prozess,
         // bis Destroy die Tabelle aufgelöst hat.
         List<ulong> stuck = new();

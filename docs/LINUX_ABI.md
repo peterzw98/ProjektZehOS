@@ -102,12 +102,14 @@ Grenzen (Review V2, bewusst offen):
   Anonyme Abbildungen ab 16 TiB (`MmapBase`), `brk` wächst bis an die nächste Belegung; höchstens 512 MiB Frames je Prozess, darüber Abbruch.
   Grenze (#735 P3-2, offen): Die Frames der Seitentabellen zählen nicht gegen die 512 MiB. Cosmos legt sie beim Abbilden selbst an (`PageTables`, ohne
   Kernel-Reserve) und gibt leere Tabellen erst mit der ganzen Tabelle am Prozessende frei. Dicht belegter Speicher braucht etwa 1/512 dazu; wer Seiten
-  verstreut abbildet (auch nach `munmap` an immer neuen Adressen), sammelt Tabellen ohne lebende Frames, die die 512 MiB nicht begrenzen. Was sie begrenzt,
-  ist die Kernel-Reserve (V43): Ein neuer Nutzer-Frame entsteht nur, solange mehr als die Reserve frei ist, und eine Seite mit vorhandenem Frame
-  (geteilte Abbildung, memfd, Datei) wird nur abgebildet, solange mehr als die Reserve plus drei Seiten frei sind (#735 Review P2-1, sonst Speichermangel,
-  SIGKILL). Ein Prozess kann also mit Tabellen den freien Speicher bis an die Reserve füllen (mit `fork` mehrere), danach scheitern weitere Programme,
-  nicht der Kernel; die Prüfung ist ein Schnappschuss, gleichzeitige Seitenfehler greifen mit wenigen Seiten je Thread in die Reserve. Die Tabellen in die
-  Grenze je Prozess einzurechnen braucht einen Cosmos-Patch.
+  verstreut abbildet (auch nach `munmap` an immer neuen Adressen), sammelt Tabellen ohne lebende Frames, die die 512 MiB nicht begrenzen. Gebremst werden
+  sie nur durch die Kernel-Reserve (V43): Ein neuer Nutzer-Frame entsteht nur, solange mehr als die Reserve frei ist; ein Abbilden ohne neuen Frame
+  (geteilter Frame von memfd oder Datei, Seitenfehler auf einen vorhandenen, nicht abgebildeten Frame, etwa im `fork`-Kind nach `PROT_NONE`, und
+  `mprotect`) nur, solange mehr als die Reserve plus drei Seiten frei sind (#735 Review P2-1; sonst Seitenfehler als Speichermangel, SIGKILL, und
+  `mprotect` `-ENOMEM`, die Seite bleibt dann unabgebildet und wird beim nächsten Zugriff nachgeholt). Die Prüfung ist ein Schnappschuss ohne Sperre:
+  gleichzeitige Seitenfehler mehrerer Threads oder Prozesse können je bis zu drei Tabellen in die Reserve legen. Ob der Kernel nach dem Füllen bis an die
+  Reserve bedienbar bleibt, ist nicht im Gast geprüft (kein Gastprogramm treibt Tabellen bis dorthin). Die Tabellen in die Grenze je Prozess einzurechnen
+  braucht einen Cosmos-Patch.
 - Deskriptoren 0–2: `TerminalDescriptor` schreibt zeilenweise ins Terminal (UTF-8 erst am Zeilenende, Zeilen über 4096 Bytes werden geteilt); weitere Nummern sind Dateien (V8).
   Lesen (fd 0) über `LinuxTerminalSession`: Enter-Zeilen des Fensters mit `\n`, Strg+D Eingabeende; ohne Sitzung (Gastprobe) leer wie `/dev/null`.
   Wartet das Programm auf Eingabe, wird die angefangene Zeile (`> `) zur Eingabeaufforderung im Fenster. Ausgabe: ANSI-Folgen fallen weg (auch ESC mit
@@ -464,8 +466,9 @@ Plattformunabhängig in `ProjektZeh/Processes/Syscalls/LinuxMemFile.cs` und `Pro
 Gastprogramm `experiments/LinuxAbi/src/v17/shm.c`, Erwartung Linux 6.12 in `expected/v17/shm.txt`). Anlass: Ladybird teilt Bitmaps zwischen Prozessen über
 `AnonymousBuffer` (`memfd_create`, `ftruncate`, `mmap(MAP_SHARED)`, Weitergabe der Datei über `SCM_RIGHTS`).
 Geteilte Abbildungen zählen je Prozess höchstens 65530 Bereiche wie `vm.max_map_count` (`AddressSpaceMap.MaxRegions`), darüber `mmap` `-ENOMEM`
-(#735 Review P3-3: in der Karte verschmelzen gleichartige Nachbarn, die Liste der geteilten Bereiche wuchs sonst ohne Grenze). Bereiche, die `munmap`
-in der Mitte teilt, prüft die Grenze der Karte, nicht diese.
+(#735 Review P3-3: in der Karte verschmelzen gleichartige Nachbarn, die Liste der geteilten Bereiche wuchs sonst ohne Grenze). Auch ein Loch mitten in
+einem geteilten Bereich (`munmap`, `mmap` mit `MAP_FIXED`) teilt ihn; über der Grenze scheitert das vor jeder Änderung: `mmap` `-ENOMEM`, `munmap`
+`-EINVAL` (Abweichung, wie an der Grenze der Karte; Linux meldet `ENOMEM`).
 
 | Nr. | Aufruf | Verhalten |
 | --- | --- | --- |

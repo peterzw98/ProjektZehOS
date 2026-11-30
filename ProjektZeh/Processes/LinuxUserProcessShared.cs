@@ -34,6 +34,9 @@ internal sealed partial class LinuxUserProcess : ILinuxSharedMemory
     /// <summary>Anzahl geteilter Bereiche (für Tests).</summary>
     public int SharedRegionCount => _vforkOf?.SharedRegionCount ?? _regions.Count;
 
+    /// <summary>Höchstzahl geteilter Bereiche (#735 Review P3-3, wie vm.max_map_count); nur Hosttests setzen einen kleineren Wert.</summary>
+    internal int SharedRegionLimit { get; set; } = AddressSpaceMap.MaxRegions;
+
     private int _memFiles;
 
     // Inode: Prozessnummer und laufende Nummer, eindeutig unter den lebenden Prozessen eines Laufs; Threads zählen atomar hoch.
@@ -68,7 +71,7 @@ internal sealed partial class LinuxUserProcess : ILinuxSharedMemory
 
             // #735 Review P3-3: Gleichartige Nachbarn verschmelzen in der Karte, ihre Grenze (V48) greift dann nicht; die Liste der
             // geteilten Bereiche bekommt dieselbe Grenze wie vm.max_map_count (Linux: ENOMEM).
-            if (_regions.Count >= AddressSpaceMap.MaxRegions)
+            if (_regions.Count >= SharedRegionLimit)
             {
                 return -LinuxSyscalls.ENOMEM;
             }
@@ -151,10 +154,8 @@ internal sealed partial class LinuxUserProcess : ILinuxSharedMemory
 
             // #735 Review P2-1: Der Frame kann schon da sein (kein AllocateFrame, das die Kernel-Reserve prüft), das Abbilden legt aber
             // vielleicht Seitentabellen an, die Cosmos ohne Reserve nimmt. Ist die Reserve erreicht, Speichermangel wie ohne Frame.
-            if (_pages is IUserPagesReserve reserve && !reserve.TablesMayGrow)
+            if (!TablesMayGrow())
             {
-                _noFrame = true;
-                _frameShort = true;
                 return 0;
             }
 
@@ -263,6 +264,21 @@ internal sealed partial class LinuxUserProcess : ILinuxSharedMemory
         ulong from = start > r.Start ? start : r.Start;
         ulong to = end < r.End ? end : r.End;
         return r.Mem.Flush(r.FirstIndex + (long)((from - r.Start) / Page), (long)((to - from + Page - 1) / Page));
+    }
+
+    /// <summary>true, wenn das Kürzen um [start, end) Bereiche in der Mitte teilte und die Liste damit über <see cref="SharedRegionLimit"/> brächte.</summary>
+    private bool SharedSplitExceedsLimit(ulong start, ulong end)
+    {
+        int growth = 0;
+        foreach (SharedRegion r in _regions)
+        {
+            if (r.Start < start && r.End > end)
+            {
+                growth++;
+            }
+        }
+
+        return growth > 0 && _regions.Count + growth > SharedRegionLimit;
     }
 
     /// <summary>Kürzt geteilte Bereiche um [start, end); Reststücke links und rechts bleiben eigene Bereiche derselben Datei.</summary>
