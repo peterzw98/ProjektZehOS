@@ -1964,8 +1964,11 @@ internal static unsafe class CosmosLinuxRun
     }
 
     /// <summary>Seiten über eine <see cref="UserPageTable"/>; Frames liest und schreibt der Kernel über das HHDM.</summary>
-    private sealed class CosmosUserPages : IUserPages, IUserPagesQuery, IUserPagesRange
+    private sealed class CosmosUserPages : IUserPages, IUserPagesQuery, IUserPagesRange, IUserPagesReserve
     {
+        /// <summary>Höchstens so viele Tabellen legt ein Abbilden an (PDPT, PD, PT; die PML4 entsteht mit der Tabelle).</summary>
+        private const ulong TablesPerMap = 3;
+
         private readonly UserPageTable _table;
 
         public CosmosUserPages(UserPageTable table) => _table = table;
@@ -1981,6 +1984,17 @@ internal static unsafe class CosmosLinuxRun
 
         public bool Map(ulong page, ulong frame, MapAccess access) =>
             access != MapAccess.None && _table.TryMap(page, frame, access == MapAccess.ReadWrite, access == MapAccess.ReadExecute);
+
+        // #735 Review P2-1: wie AllocateFrame (Cosmos aKeepFree) die Kernel-Reserve freihalten, hier für die Tabellen eines Abbildens ohne
+        // neuen Frame. Schnappschuss ohne Sperre wie TakeSlot: hält die Reserve von vielen Abbildungen frei, garantiert sie nicht.
+        public bool TablesMayGrow
+        {
+            get
+            {
+                ulong reserved = UserPageTable.ReservedPages;
+                return reserved == 0 || UserPageTable.FreePages >= reserved + TablesPerMap;
+            }
+        }
 
         public bool Unmap(ulong page) => _table.Unmap(page) != 0 || !_table.TryTranslate(page, false, out _);
 

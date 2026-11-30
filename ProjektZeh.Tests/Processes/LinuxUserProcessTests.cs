@@ -1376,6 +1376,53 @@ public sealed class TerminalDescriptorTests
     }
 
     [TestMethod]
+    public void FormatZeichenUndZeichensatzFolgenFallenWeg()
+    {
+        // Issue #735 P3-4: Bidi-Steuerzeichen, Nullbreiten und Zeilentrenner zeigt das Fenster nicht (sie verschleierten Text).
+        Assert.AreEqual("abcdefgh", TerminalDescriptor.Printable("a\u200Bb\u200Fc\u2028d\u202Ee\u2066f\u2069g\uFEFFh\u061C"));
+        Assert.AreEqual("[exit 0] x", TerminalDescriptor.Printable("[exit 0] \u202Ex"));
+        Assert.AreEqual("äöü€", TerminalDescriptor.Printable("äöü€"), "gewöhnliche Zeichen bleiben");
+        // ESC mit Zwischenbytes (ECMA-35, etwa ESC ( B aus tput sgr0) endet erst mit dem Endbyte; das B war sichtbar.
+        Assert.AreEqual("rot", TerminalDescriptor.Printable("\x1b(Brot\x1b[m"));
+        Assert.AreEqual("ok", TerminalDescriptor.Printable("\x1b)0\x1b#8ok"));
+        Assert.AreEqual("x", TerminalDescriptor.Printable("x\x1b("), "abgeschnittene Folge");
+        Assert.AreEqual(2, TerminalDescriptor.IncompleteTail("ab\x1b("u8.ToArray(), 4));
+        Assert.AreEqual(2, TerminalDescriptor.IncompleteTail("ab\x1b%"u8.ToArray(), 4));
+        Assert.AreEqual(-1, TerminalDescriptor.IncompleteTail("ab\x1b(B"u8.ToArray(), 5));
+    }
+
+    [TestMethod]
+    public void ZeichensatzFolgeEndetNurMitEndbyte()
+    {
+        // #735 Review P3-1: Endbyte ist nur 0x30 bis 0x7E (ECMA-35). Jedes andere Zeichen bricht die Folge ab und wirkt normal: ESC, CR,
+        // BS, BEL, Zeichen ab 0x80 (auch ein Surrogatpaar bleibt ganz).
+        Assert.AreEqual("ax", TerminalDescriptor.Printable("a\x1b(\x1b[31mx"), "folgende CSI bleibt Steuerfolge");
+        Assert.AreEqual("ab", TerminalDescriptor.Printable("a\x1b \x1b]0;T\ab"), "folgende OSC bleibt Steuerfolge");
+        Assert.AreEqual("xy", TerminalDescriptor.Printable("abc\x1b(\rxy"), "CR wirkt");
+        Assert.AreEqual("ab", TerminalDescriptor.Printable("abc\x1b(\b"), "BS wirkt");
+        Assert.AreEqual("ab", TerminalDescriptor.Printable("a\x1b(\ab"), "BEL faellt weg, b bleibt");
+        Assert.AreEqual("a\U0001F600b", TerminalDescriptor.Printable("a\x1b(\U0001F600b"), "kein halbes Surrogatpaar");
+
+        // Auch über Schreibgrenzen: Die Zeile sammelt die Bytes, die Auswertung sieht die ganze Folge.
+        var lines = new Lines();
+        var terminal = new TerminalDescriptor(lines);
+        terminal.Write("a\x1b("u8);
+        terminal.Write("\x1b[31mx\n"u8);
+        terminal.Write("abc\x1b("u8);
+        terminal.Write("\rxy\n"u8);
+        Assert.AreEqual("ax|xy", string.Join("|", lines.Text));
+    }
+
+    [TestMethod]
+    public void WeitereUnsichtbareZeichenFallenWeg()
+    {
+        // #735 Review P3-2: weiches Trennzeichen, mongolischer Vokaltrenner, unsichtbare Operatoren, veraltete Formatzeichen,
+        // Interlinear-Anmerkungen und Tag-Zeichen (außerhalb der BMP, als Surrogatpaar).
+        Assert.AreEqual("abcdefgh", TerminalDescriptor.Printable("a\u00ADb\u180Ec\u2062d\u206Ae\uFFF9f\U000E0041g\U000E007Fh"));
+        Assert.AreEqual("a\U0001F600", TerminalDescriptor.Printable("a\U0001F600"), "andere Zeichen außerhalb der BMP bleiben");
+    }
+
+    [TestMethod]
     public void ClosedTerminalDropsOutput()
     {
         var lines = new Lines();
