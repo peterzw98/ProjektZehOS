@@ -149,20 +149,23 @@ public sealed class TlsTransportTests
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         int port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        Task server = Task.Run(async () =>
+        // Eigener Thread statt Threadpool: Unter paralleler Testlast startete ein Pool-Server zu spaet (EmptyKeyHandshakeTests).
+        var server = new System.Threading.Thread(() =>
         {
-            using TcpClient accepted = await listener.AcceptTcpClientAsync();
+            using TcpClient accepted = listener.AcceptTcpClient();
             using var ssl = new SslStream(accepted.GetStream());
             try
             {
-                await ssl.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = certificate, EnabledSslProtocols = SslProtocols.Tls13 });
-                await ssl.WriteAsync(new byte[] { 42 });
+                ssl.AuthenticateAsServer(new SslServerAuthenticationOptions { ServerCertificate = certificate, EnabledSslProtocols = SslProtocols.Tls13 });
+                ssl.Write([42]);
             }
             catch (Exception exception) when (exception is IOException or AuthenticationException) { }
-        });
+        }) { IsBackground = true };
+        server.Start();
         using var client = new TcpClient();
         await client.ConnectAsync(IPAddress.Loopback, port);
-        client.ReceiveTimeout = 5000;
+        // Nur Schutz gegen einen Haenger; die Frist prueft DeadlineStream.
+        client.ReceiveTimeout = 30000;
         Exception? failure = null;
         try
         {
@@ -173,7 +176,7 @@ public sealed class TlsTransportTests
         catch (IOException exception) { failure = exception; }
         client.Close();
         listener.Stop();
-        await server.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.IsTrue(server.Join(TimeSpan.FromSeconds(30)), "Der Testserver endete nicht.");
         return failure;
     }
 

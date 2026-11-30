@@ -455,7 +455,27 @@ namespace ProjektZeh.Tests
             using X509Certificate2 certificate = authority.Issue("127.0.0.1");
             using var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
-            var (port, done) = TlsServer(listener, certificate, "pong"u8.ToArray(), true);
+            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            // Eigener Thread statt TlsServer (Threadpool): Ein unter Testlast spaet startender Server verbraeuchte die
+            // 4-s-Frist mit Warten, nicht mit der Pruefung (vgl. EmptyKeyHandshakeTests).
+            var done = new Thread(() =>
+            {
+                using Socket peer = listener.AcceptSocket();
+                using var stream = new SslStream(new NetworkStream(peer, false));
+                try
+                {
+                    stream.AuthenticateAsServer(certificate);
+                    stream.ReadTimeout = 30000;
+                    stream.ReadExactly(new byte[4]);
+                    stream.Write("pong"u8);
+                    stream.ShutdownAsync().GetAwaiter().GetResult();
+                    var rest = new byte[4];
+                    while (stream.Read(rest) != 0) { }
+                }
+                catch (AuthenticationException) { }
+                catch (IOException) { }
+            }) { IsBackground = true };
+            done.Start();
             var anchors = new SlowAnchorList(TlsTransport.LoadAnchors(authority.Pem), TimeSpan.FromMilliseconds(8000));
             // 4 s fuer DNS, TCP und den uebrigen Handshake auch auf langsamen Runnern; die Pruefung dauert doppelt so lang.
             CosmosWasmNetworkConnector.TimeoutMs = 4000;
@@ -473,7 +493,7 @@ namespace ProjektZeh.Tests
                 Assert.AreEqual(4, written);
                 CollectionAssert.AreEqual("pong"u8.ToArray(), ReadAll(session, handle, out int result));
                 Assert.AreEqual(WasmNetworkError.Success, result);
-                Assert.IsTrue(done.Wait(5000));
+                Assert.IsTrue(done.Join(30000));
                 Assert.AreEqual(WasmNetworkError.Success, session.Close(handle));
             }
             finally { CosmosWasmNetworkConnector.TimeoutMs = 10000; }

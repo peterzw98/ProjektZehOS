@@ -32,7 +32,7 @@ public sealed class EmptyKeyHandshakeTests
     private static readonly SecureRandom Random = new();
 
     [TestMethod]
-    public async Task ServerCertificateWithEmptyRsaKeyIsRejectedBeforeItsKeyIsRead()
+    public void ServerCertificateWithEmptyRsaKeyIsRejectedBeforeItsKeyIsRead()
     {
         var generator = new RsaKeyPairGenerator();
         generator.Init(new RsaKeyGenerationParameters(BigInteger.ValueOf(65537), Random, 2048, 25));
@@ -42,14 +42,17 @@ public sealed class EmptyKeyHandshakeTests
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         int port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        Task server = Task.Run(() =>
+        // Eigener Thread statt Task.Run: Unter paralleler Testlast war der Threadpool belegt, der Server begann erst nach
+        // der Lesefrist des Clients (CI Windows: IOException 10060 nach 7 s; nachgestellt mit blockiertem Pool).
+        var server = new Thread(() =>
         {
             using Socket peer = listener.AcceptSocket();
             using var stream = new NetworkStream(peer, true);
             var crypto = new BcTlsCrypto(Random);
             try { new TlsServerProtocol(stream).Accept(new Server(crypto, empty, key.Private)); }
             catch (Exception exception) when (exception is System.IO.IOException or SocketException) { }
-        });
+        }) { IsBackground = true };
+        server.Start();
 
         int thread = Environment.CurrentManagedThreadId;
         int nullDereferences = 0;
@@ -59,7 +62,8 @@ public sealed class EmptyKeyHandshakeTests
         };
         using var client = new TcpClient();
         client.Connect(IPAddress.Loopback, port);
-        client.ReceiveTimeout = 5000;
+        // Nur Schutz gegen einen Haenger; der Server laeuft auf eigenem Thread und antwortet sofort.
+        client.ReceiveTimeout = 30000;
         Exception? failure = null;
         AppDomain.CurrentDomain.FirstChanceException += count;
         try
@@ -70,7 +74,7 @@ public sealed class EmptyKeyHandshakeTests
         catch (Exception exception) { failure = exception; }
         finally { AppDomain.CurrentDomain.FirstChanceException -= count; }
         client.Close();
-        await server.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.IsTrue(server.Join(TimeSpan.FromSeconds(30)), "Der Testserver endete nicht.");
 
         Assert.IsInstanceOfType<TlsCertificateRejectedException>(failure, failure?.ToString());
         Assert.AreEqual(AlertDescription.unsupported_certificate, ((TlsFatalAlert)failure!).AlertDescription);
