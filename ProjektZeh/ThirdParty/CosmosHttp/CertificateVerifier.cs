@@ -363,15 +363,45 @@ namespace Cosmos.Network.Http
                 return false;
             }
 
+            // ZehOS (#766): an empty key, of any kind, reads as nothing; BouncyCastle dereferences null for an empty RSA key.
+            DerBitString key = certificate.SubjectPublicKeyInfo.PublicKey;
+            if (key == null || key.PadBits != 0 || key.GetOctets().Length == 0)
+            {
+                return false;
+            }
+
             DerObjectIdentifier oid = algorithm.Algorithm;
-            if (oid.Equals(PkcsObjectIdentifiers.RsaEncryption) || oid.Equals(PkcsObjectIdentifiers.IdRsassaPss)
-                || oid.Equals(EdECObjectIdentifiers.id_Ed25519) || oid.Equals(EdECObjectIdentifiers.id_Ed448))
+            if (oid.Equals(PkcsObjectIdentifiers.RsaEncryption) || oid.Equals(PkcsObjectIdentifiers.IdRsassaPss))
+            {
+                return HasRsaKeyStructure(certificate.SubjectPublicKeyInfo);
+            }
+
+            if (oid.Equals(EdECObjectIdentifiers.id_Ed25519) || oid.Equals(EdECObjectIdentifiers.id_Ed448))
             {
                 return true;
             }
 
             // A named curve: an OID, as parsed, or as wrapped in X962Parameters in a certificate BouncyCastle made.
             return oid.Equals(X9ObjectIdentifiers.IdECPublicKey) && algorithm.Parameters?.ToAsn1Object() is DerObjectIdentifier;
+        }
+
+        /// <summary>
+        /// ZehOS (#766): whether an RSA key is the SEQUENCE of two INTEGERs (RFC 8017 A.1.1) BouncyCastle reads it as.
+        /// Malformed DER is caught here once, so no later read of the modulus meets it.
+        /// </summary>
+        private static bool HasRsaKeyStructure(SubjectPublicKeyInfo info)
+        {
+            Asn1Object key;
+            try
+            {
+                key = info.ParsePublicKey();
+            }
+            catch
+            {
+                return false;
+            }
+
+            return key is Asn1Sequence sequence && sequence.Count == 2 && sequence[0] is DerInteger && sequence[1] is DerInteger;
         }
 
         // ZehOS (Etappe 12.2): signature algorithms accepted below a trust anchor. SHA-1, MD5 and anything unknown are

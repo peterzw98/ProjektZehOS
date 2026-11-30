@@ -12,5 +12,7 @@ andere Namensformen in einer Beschraenkung lehnen die Kette ab.
 Block #761: HasStrongKeySize liest die RSA-Groesse ohne Modulus-Pruefung (fuer das
 Laden der Anker); Verify prueft den Schluessel des Ankers, der die Kette abschliesst
 (CheckAnchorKey), auch wenn das Zertifikat selbst vertraut ist.
+Block #766: HasReadableKey lehnt einen leeren Schluessel jeder Art und einen RSA-Schluessel
+ab, der keine Folge zweier INTEGER ist (BouncyCastle dereferenzierte bei leerem RSA-Schluessel null).
 cacert.pem ist das im selben Commit enthaltene Mozilla-Rootbundle.
 Die zugehoerigen Lizenz- und Drittanbieterhinweise liegen hier bei.
