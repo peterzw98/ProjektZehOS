@@ -85,6 +85,15 @@ class QemuToolTests(unittest.TestCase):
                 self.assertEqual(arguments[start:start + len(cpu)], cpu)
                 self.assertEqual(arguments.count('-cpu'), len(cpu) // 2)
 
+    def test_cpu_model_override(self):
+        tools = self.cosmos_linux()
+        (tools / 'qemu-system-x86_64').touch()
+        with mock.patch.dict('os.environ', {'ZEHOS_QEMU_CPU': 'host,+umip'}), mock.patch.object(guest.subprocess, 'Popen') as popen:
+            guest.start_qemu(Path('z.iso'), Path('d.qcow2'), self.home, 1234, 'kvm', None)
+        arguments = popen.call_args.args[0]
+        self.assertEqual(arguments[arguments.index('-cpu') + 1], 'host,+umip')
+        self.assertEqual(arguments.count('-cpu'), 1)
+
 class FreePortTests(unittest.TestCase):
     def test_ports_are_distinct_within_process(self):
         ports = {guest.free_port() for _ in range(20)}

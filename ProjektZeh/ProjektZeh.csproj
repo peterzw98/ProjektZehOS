@@ -38,6 +38,8 @@
     <ZehOSUserModeProbe Condition="'$(ZehOSUserModeProbeNegative)' == 'true'">true</ZehOSUserModeProbe>
     <DefineConstants Condition="'$(ZehOSUserModeProbe)' == 'true'">$(DefineConstants);ZEHOS_USER_MODE_PROBE</DefineConstants>
     <DefineConstants Condition="'$(ZehOSUserModeProbeNegative)' == 'true'">$(DefineConstants);ZEHOS_USER_MODE_PROBE_NEGATIVE</DefineConstants>
+    <!-- Ladybird N1-A (#733): rechengebundene Lasten fuer den Vergleich mit und ohne Ring-3-Patches; nur Messbau. -->
+    <DefineConstants Condition="'$(ZehOSLoadProbe)' == 'true'">$(DefineConstants);ZEHOS_LOAD_PROBE</DefineConstants>
     <!-- Ladybird V3: Befehl run fuer statische Linux-Programme, nur Testbau. Die Probe startet beim Boot ein eingebettetes Buendel und haelt an. -->
     <ZehOSLinuxRun Condition="'$(ZehOSLinuxRunProbe)' == 'true'">true</ZehOSLinuxRun>
     <DefineConstants Condition="'$(ZehOSLinuxRun)' == 'true'">$(DefineConstants);ZEHOS_LINUX_RUN</DefineConstants>
@@ -102,6 +104,9 @@
   <!-- Nur fuer die SIMD-Probe: ILC-Befehlssatz ausdruecklich vorgeben (z. B. x86-64-v3, native). Ohne Angabe bleibt der Cosmos-Standard. -->
   <ItemGroup Condition="'$(ZehOSSimdProbe)' == 'true' and '$(ZehOSSimdInstructionSet)' != ''">
     <IlcArg Include="--instruction-set:$(ZehOSSimdInstructionSet)" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(ZehOSLoadProbe)' == 'true'">
+    <AsmFiles Include="$(MSBuildThisFileDirectory)Native/LoadProbe/breakpoints.s" />
   </ItemGroup>
   <ItemGroup Condition="'$(ZehOSUserModeProbe)' == 'true'">
     <AsmFiles Include="$(MSBuildThisFileDirectory)Native/UserProbe/probe.S;$(MSBuildThisFileDirectory)Native/UserProbe/entry.s" />
