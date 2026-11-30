@@ -32,6 +32,15 @@ public sealed class TerminalLineTests
     }
 
     [TestMethod]
+    public void FormatZeichenUndZeichensatzFolgenFallenWeg()
+    {
+        // Issue #735 P3-4: wie TerminalDescriptor.Printable, auch in der Rohmodus-Zeile; die Zeichen belegen keine Spalte.
+        Assert.AreEqual(("> ab", 4), Render("\x1b(B> a\u200B\u202Eb\u2028"));
+        Assert.AreEqual(("ab", 2), Render("a\x1b)0\x1b#8b"));
+        Assert.AreEqual(("a", 1), Render("a\x1b("), "angefangene Folge kommt mit dem naechsten write");
+    }
+
+    [TestMethod]
     public void FarbenPrivateFolgenUndTitelFallenWeg()
     {
         Assert.AreEqual(("> 1+1", 5), Render("\x1b[?25l\x1b[32m> \x1b[0m1+1\x1b[?25h"));

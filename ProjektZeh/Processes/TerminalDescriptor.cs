@@ -286,6 +286,20 @@ internal sealed class TerminalDescriptor : ILinuxInput, ILinuxTerminal
             return esc;
         }
 
+        if (TerminalLine.IsIntermediate((char)kind))
+        {
+            // ESC ( B und ähnliche: fertig erst mit dem Byte nach den Zwischenbytes.
+            for (int i = esc + 2; i < length; i++)
+            {
+                if (!TerminalLine.IsIntermediate((char)line[i]))
+                {
+                    return -1;
+                }
+            }
+
+            return esc;
+        }
+
         if (kind == (byte)']')
         {
             for (int i = esc + 2; i < length; i++)
@@ -312,9 +326,10 @@ internal sealed class TerminalDescriptor : ILinuxInput, ILinuxTerminal
 
     /// <summary>
     /// Was ein Zeilenterminal von einer Zeile zeigen kann (V3-Review P3 c): Die Terminals von ZehOS kennen keine Steuerfolgen und
-    /// zeigten ESC und andere Steuerzeichen als Zeichen. ANSI-Folgen (CSI <c>ESC [ … Endbyte</c>, OSC <c>ESC ] … BEL|ST</c>, sonst
-    /// ESC und ein Zeichen) fallen weg, Backspace löscht das Zeichen davor, ein <c>\r</c> mitten in der Zeile beginnt sie neu
-    /// (Fortschrittsanzeigen), eines am Ende gehört zum Zeilenende. Tab bleibt, die übrigen Steuerzeichen fallen weg.
+    /// zeigten ESC und andere Steuerzeichen als Zeichen. ANSI-Folgen (CSI <c>ESC [ … Endbyte</c>, OSC <c>ESC ] … BEL|ST</c>, ESC mit
+    /// Zwischenbytes und Endbyte wie <c>ESC ( B</c>, sonst ESC und ein Zeichen) und unsichtbare Formatzeichen
+    /// (<see cref="TerminalLine.IsHiddenFormat"/>) fallen weg, Backspace löscht das Zeichen davor, ein <c>\r</c> mitten in der Zeile
+    /// beginnt sie neu (Fortschrittsanzeigen), eines am Ende gehört zum Zeilenende. Tab bleibt, die übrigen Steuerzeichen fallen weg.
     /// Das Neubeginnen geschieht erst beim nächsten sichtbaren Zeichen (V3-Review P3 a): Nach "ab\r" nur noch Steuerfolgen
     /// (etwa "\x1b[0m") ist das <c>\r</c> noch Zeilenende, die Zeile bleibt "ab".
     /// </summary>
@@ -347,7 +362,7 @@ internal sealed class TerminalDescriptor : ILinuxInput, ILinuxTerminal
                 continue;
             }
 
-            if ((c < ' ' && c != '\t') || c == '\x7f' || (c >= '\x80' && c < '\xa0'))
+            if ((c < ' ' && c != '\t') || c == '\x7f' || (c >= '\x80' && c < '\xa0') || TerminalLine.IsHiddenFormat(c))
             {
                 continue;
             }
@@ -402,6 +417,18 @@ internal sealed class TerminalDescriptor : ILinuxInput, ILinuxTerminal
             }
 
             return text.Length - 1;
+        }
+
+        if (TerminalLine.IsIntermediate(kind))
+        {
+            // ESC, Zwischenbytes, Endbyte (ECMA-35, etwa ESC ( B aus tput sgr0): sonst bliebe das Endbyte sichtbar (Issue #735 P3-4).
+            int i = at + 2;
+            while (i < text.Length && TerminalLine.IsIntermediate(text[i]))
+            {
+                i++;
+            }
+
+            return Math.Min(i, text.Length - 1);
         }
 
         return at + 1;

@@ -1376,6 +1376,22 @@ public sealed class TerminalDescriptorTests
     }
 
     [TestMethod]
+    public void FormatZeichenUndZeichensatzFolgenFallenWeg()
+    {
+        // Issue #735 P3-4: Bidi-Steuerzeichen, Nullbreiten und Zeilentrenner zeigt das Fenster nicht (sie verschleierten Text).
+        Assert.AreEqual("abcdefgh", TerminalDescriptor.Printable("a\u200Bb\u200Fc\u2028d\u202Ee\u2066f\u2069g\uFEFFh\u061C"));
+        Assert.AreEqual("[exit 0] x", TerminalDescriptor.Printable("[exit 0] \u202Ex"));
+        Assert.AreEqual("äöü€", TerminalDescriptor.Printable("äöü€"), "gewöhnliche Zeichen bleiben");
+        // ESC mit Zwischenbytes (ECMA-35, etwa ESC ( B aus tput sgr0) endet erst mit dem Endbyte; das B war sichtbar.
+        Assert.AreEqual("rot", TerminalDescriptor.Printable("\x1b(Brot\x1b[m"));
+        Assert.AreEqual("ok", TerminalDescriptor.Printable("\x1b)0\x1b#8ok"));
+        Assert.AreEqual("x", TerminalDescriptor.Printable("x\x1b("), "abgeschnittene Folge");
+        Assert.AreEqual(2, TerminalDescriptor.IncompleteTail("ab\x1b("u8.ToArray(), 4));
+        Assert.AreEqual(2, TerminalDescriptor.IncompleteTail("ab\x1b%"u8.ToArray(), 4));
+        Assert.AreEqual(-1, TerminalDescriptor.IncompleteTail("ab\x1b(B"u8.ToArray(), 5));
+    }
+
+    [TestMethod]
     public void ClosedTerminalDropsOutput()
     {
         var lines = new Lines();
