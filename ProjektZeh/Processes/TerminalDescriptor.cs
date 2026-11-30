@@ -328,7 +328,7 @@ internal sealed class TerminalDescriptor : ILinuxInput, ILinuxTerminal
     /// Was ein Zeilenterminal von einer Zeile zeigen kann (V3-Review P3 c): Die Terminals von ZehOS kennen keine Steuerfolgen und
     /// zeigten ESC und andere Steuerzeichen als Zeichen. ANSI-Folgen (CSI <c>ESC [ … Endbyte</c>, OSC <c>ESC ] … BEL|ST</c>, ESC mit
     /// Zwischenbytes und Endbyte wie <c>ESC ( B</c>, sonst ESC und ein Zeichen) und unsichtbare Formatzeichen
-    /// (<see cref="TerminalLine.IsHiddenFormat"/>) fallen weg, Backspace löscht das Zeichen davor, ein <c>\r</c> mitten in der Zeile
+    /// (<see cref="TerminalLine.Hidden"/>) fallen weg, Backspace löscht das Zeichen davor, ein <c>\r</c> mitten in der Zeile
     /// beginnt sie neu (Fortschrittsanzeigen), eines am Ende gehört zum Zeilenende. Tab bleibt, die übrigen Steuerzeichen fallen weg.
     /// Das Neubeginnen geschieht erst beim nächsten sichtbaren Zeichen (V3-Review P3 a): Nach "ab\r" nur noch Steuerfolgen
     /// (etwa "\x1b[0m") ist das <c>\r</c> noch Zeilenende, die Zeile bleibt "ab".
@@ -362,8 +362,15 @@ internal sealed class TerminalDescriptor : ILinuxInput, ILinuxTerminal
                 continue;
             }
 
-            if ((c < ' ' && c != '\t') || c == '\x7f' || (c >= '\x80' && c < '\xa0') || TerminalLine.IsHiddenFormat(c))
+            if ((c < ' ' && c != '\t') || c == '\x7f' || (c >= '\x80' && c < '\xa0'))
             {
+                continue;
+            }
+
+            int hidden = TerminalLine.Hidden(text, i);
+            if (hidden > 0)
+            {
+                i += hidden - 1;
                 continue;
             }
 
@@ -428,7 +435,14 @@ internal sealed class TerminalDescriptor : ILinuxInput, ILinuxTerminal
                 i++;
             }
 
-            return Math.Min(i, text.Length - 1);
+            // Nur 0x30 bis 0x7E beendet die Folge; jedes andere Zeichen (ESC, CR, BS, ab 0x80) bricht sie ab und wird normal
+            // verarbeitet (#735 Review P3-1), sonst würde eine folgende CSI sichtbar oder ein Surrogatpaar halbiert.
+            if (i >= text.Length)
+            {
+                return text.Length - 1;
+            }
+
+            return TerminalLine.IsFinal(text[i]) ? i : i - 1;
         }
 
         return at + 1;

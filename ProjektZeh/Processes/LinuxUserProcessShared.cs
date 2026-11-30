@@ -66,6 +66,13 @@ internal sealed partial class LinuxUserProcess : ILinuxSharedMemory
                 return -LinuxSyscalls.EINVAL;
             }
 
+            // #735 Review P3-3: Gleichartige Nachbarn verschmelzen in der Karte, ihre Grenze (V48) greift dann nicht; die Liste der
+            // geteilten Bereiche bekommt dieselbe Grenze wie vm.max_map_count (Linux: ENOMEM).
+            if (_regions.Count >= AddressSpaceMap.MaxRegions)
+            {
+                return -LinuxSyscalls.ENOMEM;
+            }
+
             long r = file.AddMapping((prot & ProtWrite) != 0, allowWrite, out bool mayWrite);
             if (r < 0)
             {
@@ -139,6 +146,15 @@ internal sealed partial class LinuxUserProcess : ILinuxSharedMemory
             if (!r.Mem.Budgeted && !_budget.AllowsPrivate(PrivateFrames))
             {
                 _noFrame = true; // V43-Review P2: wie bei privaten Seiten SIGKILL
+                return 0;
+            }
+
+            // #735 Review P2-1: Der Frame kann schon da sein (kein AllocateFrame, das die Kernel-Reserve prüft), das Abbilden legt aber
+            // vielleicht Seitentabellen an, die Cosmos ohne Reserve nimmt. Ist die Reserve erreicht, Speichermangel wie ohne Frame.
+            if (_pages is IUserPagesReserve reserve && !reserve.TablesMayGrow)
+            {
+                _noFrame = true;
+                _frameShort = true;
                 return 0;
             }
 

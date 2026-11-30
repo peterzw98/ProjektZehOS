@@ -41,6 +41,16 @@ public sealed class TerminalLineTests
     }
 
     [TestMethod]
+    public void ZeichensatzFolgeEndetNurMitEndbyte()
+    {
+        // #735 Review P3-1: wie TerminalDescriptor.Printable; ein Zeichen außerhalb 0x30-0x7E bricht die Folge ab und wirkt normal.
+        Assert.AreEqual(("ax", 2), Render("a\x1b(\x1b[31mx"));
+        Assert.AreEqual(("xyc", 2), Render("abc\x1b(\rxy"), "CR setzt den Cursor zurueck");
+        Assert.AreEqual(("ab\U0001F600", 4), Render("ab\x1b(\U0001F600"));
+        Assert.AreEqual(("ab", 2), Render("a\u00AD\U000E0041\u2063b"), "weitere unsichtbare Zeichen (Review P3-2)");
+    }
+
+    [TestMethod]
     public void FarbenPrivateFolgenUndTitelFallenWeg()
     {
         Assert.AreEqual(("> 1+1", 5), Render("\x1b[?25l\x1b[32m> \x1b[0m1+1\x1b[?25h"));

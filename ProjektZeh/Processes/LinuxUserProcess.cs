@@ -57,6 +57,17 @@ internal interface IUserPagesRange
 }
 
 /// <summary>
+/// Issue #735 (Review P2-1), optional neben <see cref="IUserPages"/>: Darf das Abbilden einer Seite, für die kein neuer Frame belegt wird
+/// (geteilter Frame einer memfd oder Datei), noch Seitentabellen anlegen? Cosmos legt Tabellen ohne die Kernel-Reserve an; nur
+/// <see cref="IUserPages.AllocateFrame"/> hält sie frei. Ohne diese Prüfung füllte ein Programm, das einen geteilten Frame an immer neuen
+/// Adressen abbildet, den Speicher samt Reserve mit Tabellen. false heißt Speichermangel wie ein fehlender Frame.
+/// </summary>
+internal interface IUserPagesReserve
+{
+    bool TablesMayGrow { get; }
+}
+
+/// <summary>
 /// Ein Linux-Prozess mit einem Thread (V3 des Plans <c>2026-11-26-ladybird-vorstellung.md</c>): Speicher, brk, anonyme
 /// Abbildungen, Deskriptoren 0 bis 2 auf das Terminal und Dateien über ein <see cref="ILinuxFileSystem"/> (V8: Deskriptortabelle und
 /// Arbeitsverzeichnis, <see cref="ILinuxFiles"/>). Die Bereiche führt <see cref="AddressSpaceMap"/>; Frames kommen erst bei

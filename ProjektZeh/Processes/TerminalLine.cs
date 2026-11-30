@@ -9,7 +9,7 @@ namespace ProjektZeh.Processes;
 /// ZehOS haben nur fertige Zeilen und eine Eingabezeile; deshalb wird hier nur diese eine Zeile ausgewertet: Zeichen überschreiben
 /// an der Cursorspalte, <c>\r</c>, Backspace, Tab, CSI <c>K J C D G H f s u</c> und <c>ESC 7</c>/<c>ESC 8</c>. Zeilenwechsel
 /// (<c>A</c>, <c>B</c>, die Zeile von <c>H</c>), Farben, private Folgen (<c>ESC [ ? …</c>), Zeichensatzfolgen (<c>ESC ( B</c>) und
-/// unsichtbare Formatzeichen (<see cref="IsHiddenFormat"/>) fallen weg.
+/// unsichtbare Formatzeichen (<see cref="Hidden"/>) fallen weg.
 /// </summary>
 internal static class TerminalLine
 {
@@ -74,7 +74,8 @@ internal static class TerminalLine
                         break;
                     }
 
-                    i = end;
+                    // Nur 0x30 bis 0x7E beendet die Folge; jedes andere Zeichen bricht sie ab und wirkt normal (#735 Review P3-1).
+                    i = IsFinal(text[end]) ? end : end - 1;
                 }
                 else
                 {
@@ -106,8 +107,15 @@ internal static class TerminalLine
                     continue;
             }
 
-            if (c < ' ' || c == '\x7f' || (c >= '\x80' && c < '\xa0') || IsHiddenFormat(c))
+            if (c < ' ' || c == '\x7f' || (c >= '\x80' && c < '\xa0'))
             {
+                continue;
+            }
+
+            int hidden = Hidden(text, i);
+            if (hidden > 0)
+            {
+                i += hidden - 1;
                 continue;
             }
 
@@ -120,14 +128,29 @@ internal static class TerminalLine
     /// <summary>Zwischenbyte einer ESC-Folge (0x20 bis 0x2F, ECMA-35): danach kommt noch ein Endbyte.</summary>
     internal static bool IsIntermediate(char c) => c is >= ' ' and <= '/';
 
+    /// <summary>Endbyte einer ESC-Folge mit Zwischenbytes (0x30 bis 0x7E, ECMA-35).</summary>
+    internal static bool IsFinal(char c) => c is >= '0' and <= '~';
+
     /// <summary>
-    /// Unsichtbare Formatzeichen, die das Fenster nicht zeigt (Issue #735 P3-4): Bidi-Steuerzeichen (U+061C, U+200E/F, U+202A bis U+202E,
-    /// U+2066 bis U+2069), Nullbreiten (U+200B bis U+200D, U+2060, U+FEFF) und Zeilen-/Absatztrenner (U+2028/9). Mit ihnen kann ein
-    /// Programm Text anders aussehen lassen, als er ist (umgedrehte oder versteckte Teile); ein Gewinn für die Anzeige im Fenster sind sie nicht.
+    /// Länge eines unsichtbaren Formatzeichens bei <paramref name="at"/> (0: sichtbar oder anderes Zeichen), das das Fenster nicht zeigt
+    /// (Issue #735 P3-4 und Review P3-2): Bidi-Steuerzeichen (U+061C, U+200E/F, U+202A bis U+202E, U+2066 bis U+2069), Nullbreiten und
+    /// unsichtbare Operatoren (U+00AD, U+180E, U+200B bis U+200D, U+2060 bis U+2064, U+FEFF), veraltete Formatzeichen (U+206A bis U+206F),
+    /// Interlinear-Anmerkungen (U+FFF9 bis U+FFFB), Zeilen-/Absatztrenner (U+2028/9) und Tag-Zeichen (U+E0000 bis U+E007F, zwei
+    /// UTF-16-Einheiten). Mit ihnen kann ein Programm Text anders aussehen lassen, als er ist (umgedrehte oder versteckte Teile).
+    /// U+200C/U+200D fallen mit weg; Schriften, die sie für Ligaturen oder Emoji-Folgen brauchen, hat das Fenster nicht.
     /// </summary>
-    internal static bool IsHiddenFormat(char c) =>
-        c == '\u061C' || c is >= '\u200B' and <= '\u200F' || c is >= '\u2028' and <= '\u202E' || c == '\u2060' || c is >= '\u2066' and <= '\u2069'
-        || c == '\uFEFF';
+    internal static int Hidden(string text, int at)
+    {
+        char c = text[at];
+        if (c == '\u00AD' || c == '\u061C' || c == '\u180E' || c is >= '\u200B' and <= '\u200F' || c is >= '\u2028' and <= '\u202E'
+            || c is >= '\u2060' and <= '\u2064' || c is >= '\u2066' and <= '\u206F' || c == '\uFEFF' || c is >= '\uFFF9' and <= '\uFFFB')
+        {
+            return 1;
+        }
+
+        // Tag-Zeichen U+E0000 bis U+E007F: hohes Surrogat U+DB40, tiefes U+DC00 bis U+DC7F.
+        return c == '\uDB40' && at + 1 < text.Length && text[at + 1] is >= '\uDC00' and <= '\uDC7F' ? 2 : 0;
+    }
 
     private static void Put(StringBuilder cells, ref int cursor, char c)
     {

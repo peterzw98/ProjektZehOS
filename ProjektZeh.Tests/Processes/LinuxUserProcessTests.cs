@@ -1392,6 +1392,37 @@ public sealed class TerminalDescriptorTests
     }
 
     [TestMethod]
+    public void ZeichensatzFolgeEndetNurMitEndbyte()
+    {
+        // #735 Review P3-1: Endbyte ist nur 0x30 bis 0x7E (ECMA-35). Jedes andere Zeichen bricht die Folge ab und wirkt normal: ESC, CR,
+        // BS, BEL, Zeichen ab 0x80 (auch ein Surrogatpaar bleibt ganz).
+        Assert.AreEqual("ax", TerminalDescriptor.Printable("a\x1b(\x1b[31mx"), "folgende CSI bleibt Steuerfolge");
+        Assert.AreEqual("ab", TerminalDescriptor.Printable("a\x1b \x1b]0;T\ab"), "folgende OSC bleibt Steuerfolge");
+        Assert.AreEqual("xy", TerminalDescriptor.Printable("abc\x1b(\rxy"), "CR wirkt");
+        Assert.AreEqual("ab", TerminalDescriptor.Printable("abc\x1b(\b"), "BS wirkt");
+        Assert.AreEqual("ab", TerminalDescriptor.Printable("a\x1b(\ab"), "BEL faellt weg, b bleibt");
+        Assert.AreEqual("a\U0001F600b", TerminalDescriptor.Printable("a\x1b(\U0001F600b"), "kein halbes Surrogatpaar");
+
+        // Auch über Schreibgrenzen: Die Zeile sammelt die Bytes, die Auswertung sieht die ganze Folge.
+        var lines = new Lines();
+        var terminal = new TerminalDescriptor(lines);
+        terminal.Write("a\x1b("u8);
+        terminal.Write("\x1b[31mx\n"u8);
+        terminal.Write("abc\x1b("u8);
+        terminal.Write("\rxy\n"u8);
+        Assert.AreEqual("ax|xy", string.Join("|", lines.Text));
+    }
+
+    [TestMethod]
+    public void WeitereUnsichtbareZeichenFallenWeg()
+    {
+        // #735 Review P3-2: weiches Trennzeichen, mongolischer Vokaltrenner, unsichtbare Operatoren, veraltete Formatzeichen,
+        // Interlinear-Anmerkungen und Tag-Zeichen (außerhalb der BMP, als Surrogatpaar).
+        Assert.AreEqual("abcdefgh", TerminalDescriptor.Printable("a\u00ADb\u180Ec\u2062d\u206Ae\uFFF9f\U000E0041g\U000E007Fh"));
+        Assert.AreEqual("a\U0001F600", TerminalDescriptor.Printable("a\U0001F600"), "andere Zeichen außerhalb der BMP bleiben");
+    }
+
+    [TestMethod]
     public void ClosedTerminalDropsOutput()
     {
         var lines = new Lines();

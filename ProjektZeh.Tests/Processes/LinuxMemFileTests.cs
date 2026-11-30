@@ -39,6 +39,20 @@ public sealed class LinuxMemFileTests
         public void DestroyTable() => Mapped.Clear();
     }
 
+    /// <summary>Wie <see cref="Pages"/>, dazu die Kernel-Reserve für Seitentabellen (#735 Review P2-1).</summary>
+    private sealed class ReservePages(Frames store) : IUserPages, IUserPagesReserve
+    {
+        private readonly Pages _inner = new(store);
+        public bool TablesMayGrow { get; set; } = true;
+        public int Maps { get; private set; }
+        public ulong AllocateFrame() => _inner.AllocateFrame();
+        public void FreeFrame(ulong frame) => _inner.FreeFrame(frame);
+        public Span<byte> Frame(ulong frame) => _inner.Frame(frame);
+        public bool Map(ulong page, ulong frame, MapAccess access) { Maps++; return _inner.Map(page, frame, access); }
+        public bool Unmap(ulong page) => _inner.Unmap(page);
+        public void DestroyTable() => _inner.DestroyTable();
+    }
+
     private sealed class Lines : ITextOutput
     {
         public void WriteLine(string text) { }
@@ -124,6 +138,58 @@ public sealed class LinuxMemFileTests
         // Kürzen gibt die Frames zurück; danach geht die private Seite wieder.
         Assert.AreEqual(0, Call(p, Ftruncate, (ulong)fd, 0));
         Assert.IsTrue(p.HandlePageFault(mem + Page, NotPresentWrite, out _, out noMemory));
+        Assert.AreEqual(0, Call(p, Close, (ulong)fd));
+        p.Destroy();
+        Assert.AreEqual(0, _store.Live.Count, "alle Frames frei");
+    }
+
+    [TestMethod]
+    public void GeteilteSeiteOhneTabellenreserveIstSpeichermangel()
+    {
+        // #735 Review P2-1: Eine geteilte Seite mit vorhandenem Frame belegt keinen neuen Frame, ihr Abbilden kann aber Seitentabellen
+        // anlegen, die Cosmos ohne Kernel-Reserve nimmt. Ist die Reserve erreicht, endet der Zugriff als Speichermangel (SIGKILL) und
+        // bildet nichts ab; vorher bildete jede neue Adresse ab, bis Tabellen den Speicher samt Reserve füllten.
+        const ulong NotPresentWrite = 0x6;
+        var term = new TerminalDescriptor(new Lines());
+        var pages = new ReservePages(_store);
+        var p = new LinuxUserProcess(pages, term, 1, 64 << 20, null, new LinuxFileSystem(new MemoryFileStore(), term), _open, _ids);
+        ulong mem = p.MapAnonymous(4 * Page, ProtRw);
+        int fd = Memfd(p, mem);
+        Assert.AreEqual(0, Call(p, Ftruncate, (ulong)fd, Page));
+        ulong first = MapSharedFd(p, fd, Page);
+        Assert.IsTrue(p.HandlePageFault(first, NotPresentWrite), "Frame der memfd entsteht");
+        ulong second = MapSharedFd(p, fd, Page);
+        pages.TablesMayGrow = false;
+        int maps = pages.Maps;
+        Assert.IsFalse(p.HandlePageFault(second, NotPresentWrite, out bool bus, out bool noMemory), "vorhandener Frame, aber keine Reserve");
+        Assert.IsTrue(noMemory);
+        Assert.IsFalse(bus);
+        Assert.AreEqual(maps, pages.Maps, "nichts abgebildet");
+        Assert.IsFalse(p.TryWrite(second, [1]), "auch der Kernelzugriff bildet nicht ab");
+        pages.TablesMayGrow = true;
+        Assert.IsTrue(p.HandlePageFault(second, NotPresentWrite), "mit Reserve wieder");
+        Assert.AreEqual(0, Call(p, Close, (ulong)fd));
+        p.Destroy();
+        Assert.AreEqual(0, _store.Live.Count, "alle Frames frei");
+    }
+
+    [TestMethod]
+    public void GeteilteBereicheHabenDieAbbildungsgrenze()
+    {
+        // #735 Review P3-3: Gleichartige Nachbarn verschmelzen in der Karte (V48-Grenze greift nicht), die Liste der geteilten Bereiche
+        // wuchs aber je mmap ohne Grenze. Jetzt wie vm.max_map_count: höchstens MaxRegions geteilte Bereiche, darüber ENOMEM.
+        const long ENOMEM = 12;
+        var (p, _, mem) = NewProcess(1);
+        int fd = Memfd(p, mem);
+        long r = 0;
+        int mapped = 0;
+        while (mapped <= AddressSpaceMap.MaxRegions && (r = Call(p, Mmap, 0, Page, ProtRw, MapShared, (ulong)fd, 0)) > 0)
+        {
+            mapped++;
+        }
+
+        Assert.AreEqual(-ENOMEM, r);
+        Assert.AreEqual(AddressSpaceMap.MaxRegions, p.SharedRegionCount);
         Assert.AreEqual(0, Call(p, Close, (ulong)fd));
         p.Destroy();
         Assert.AreEqual(0, _store.Live.Count, "alle Frames frei");
