@@ -21,7 +21,7 @@ jobs:
           persist-credentials: false
 
       # Nur der Zeitplanlauf scheitert: Eine Warnung in einem gruenen Lauf, den niemand oeffnet, bliebe unbemerkt. Er haengt an
-      # keinem PR und blockiert nichts. Regel: docs/regeln/VERSION.md.
+      # keinem PR und blockiert nichts. Wen GitHub benachrichtigt (nur eine Person): docs/regeln/VERSION.md.
       - name: Check age of the embedded root bundle
         env:
           FAIL_ON: ${{ github.event_name == 'schedule' && 'any' || 'never' }}

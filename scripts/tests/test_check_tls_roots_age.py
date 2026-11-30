@@ -93,7 +93,8 @@ class TlsRootsAgeTests(unittest.TestCase):
         for text in ('', 'gestern', 'Fri Sep 25 03:12:01 2026', 'Fri Sep 25 03:12:01 2026 CET',
                      'Fri Foo 25 03:12:01 2026 GMT', 'Fri SepOct 25 03:12:01 2026 GMT', 'Fri Sep xx 03:12:01 2026 GMT',
                      'Fri Sep -5 03:12:01 2026 GMT', 'Fri Feb 30 03:12:01 2026 GMT', 'Fri Sep 25 03:12 2026 GMT',
-                     'Fri Sep 25 24:00:00 2026 GMT', '2026-09-25'):
+                     'Fri Sep 25 24:00:00 2026 GMT', '2026-09-25',
+                     'Fri Sep 25 03:12:01 99999999999999999999 GMT'):
             with self.subTest(text=text):
                 self.path.write_bytes(bundle(text))
                 self.assert_finding(DATE + timedelta(days=1), 'invalid', 'unlesbar')

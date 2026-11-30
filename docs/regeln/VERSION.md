@@ -24,7 +24,7 @@ PRs ändern die ZehOS-Version nicht. Der Bau leitet sie aus Git ab (`ProjektZeh/
 2. Gegen Mozilla prüfen: Die Zeile `## SHA256:` in der Kopfzeile ist die Prüfsumme der zugrunde liegenden `security/nss/lib/ckfw/builtins/certdata.txt`. Dieselbe Prüfsumme muss ein Stand dieser Datei in [mozilla-firefox/firefox](https://github.com/mozilla-firefox/firefox/commits/release/security/nss/lib/ckfw/builtins/certdata.txt) (Branch `release`) haben, und die Wurzeln des Bundles müssen den dort für Server vertrauten (`CKA_TRUST_SERVER_AUTH`, `CKT_NSS_TRUSTED_DELEGATOR`) entsprechen. Abgelaufene Wurzeln lässt das Werkzeug von curl weg.
 3. Unverändert als `cacert.pem` übernehmen, mit LF-Zeilenenden: `git show HEAD:ProjektZeh/ThirdParty/CosmosHttp/cacert.pem | sha256sum` ergibt die veröffentlichte Prüfsumme.
 4. `ORIGIN.txt` daneben (Stand, Prüfsummen, `certdata.txt`-Commit) anpassen. Im PR die entfernten und neuen Wurzeln nennen, ebenso neue `CKA_NSS_SERVER_DISTRUST_AFTER`-Einträge ([Bewertung](../superpowers/specs/2026-11-30-tls-distrust-after.md); ZehOS wertet sie nicht aus).
-5. Prüfen: Hosttests (das Bundle muss unter 256 KiB bleiben und über 100 nutzbare Wurzeln liefern), nativer Bau und HTTPS-Abruf im Gast (`docs/regeln/PRUEFEN.md`). Das neue Standdatum ist zugleich die Untergrenze der TLS-Uhr.
+5. Prüfen: Hosttests (das Bundle muss unter 256 KiB bleiben und über 100 nutzbare Wurzeln liefern), nativer Bau und HTTPS-Abruf im Gast (`docs/regeln/PRUEFEN.md`). Das neue Standdatum ist zugleich die Untergrenze der TLS-Uhr; `ProjektZeh.Tests/SystemClockTests.cs` nennt es fest: `Bound` auf das neue Standdatum setzen und `Server` mindestens zwei Tage danach legen, falls es das nicht mehr ist.
 
 **CI-Prüfung** (`scripts/check-tls-roots-age.py`, liest nur die Kopfzeile, ohne Netzzugriff):
 
@@ -34,6 +34,6 @@ PRs ändern die ZehOS-Version nicht. Der Bau leitet sie aus Git ab (`ProjektZeh/
 | wöchentlich (`tls-roots.yml`) | Lauf scheitert | Lauf scheitert |
 | Release (`release.yml`) | Warnung | Release bricht ab: HTTPS wäre im Kernel gesperrt |
 
-Der wöchentliche Lauf hängt an keinem PR und blockiert nichts; er scheitert, damit GitHub das Alter auch ohne neue Commits meldet. GitHub schaltet Zeitpläne in öffentlichen Repositorys nach 60 Tagen ohne Aktivität ab.
+Der wöchentliche Lauf hängt an keinem PR und blockiert nichts; er scheitert, damit das Alter auch ohne neue Commits auffällt. Eine Benachrichtigung erhält laut [GitHub-Doku](https://docs.github.com/en/actions/concepts/workflows-and-actions/notifications-for-workflow-runs) nicht das Team, sondern nur die Person, die den Workflow angelegt hat, beziehungsweise zuletzt die `cron`-Zeile geändert oder den Workflow wieder aktiviert hat (nach deren Einstellungen). GitHub schaltet Zeitpläne in öffentlichen Repositorys nach 60 Tagen ohne Aktivität ab.
 
 **Warum 120 Tage.** curl.se prüft Mozillas Datei täglich und erzeugt nur bei Änderungen einen neuen Stand. Die am 30. November 2026 gelisteten zehn Stände (9. September 2025 bis 5. November 2026) liegen 16 bis 107 Tage auseinander (Median 43). 120 Tage liegen über dem größten beobachteten Abstand: Wer die Warnung sieht, findet nach diesem Verlauf einen neueren Stand vor. **Grenze:** Das Alter erkennt nicht, ob es einen neueren Stand gibt; auch ein junges Bundle kann zurückgezogene Wurzeln enthalten. Deshalb die Prüfung vor jedem Release.

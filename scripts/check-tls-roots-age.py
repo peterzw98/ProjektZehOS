@@ -38,7 +38,7 @@ def parse_bundle_date(data):
             raise ValueError
         year, day, hour, minute, second = (int(number) for number in numbers)
         date = datetime(year, MONTHS.index(parts[1]) + 1, day, hour, minute, second, tzinfo=timezone.utc)
-    except ValueError:
+    except (ValueError, OverflowError):
         raise ValueError(f'Standdatum unlesbar: "{text.strip()}".') from None
     return date, head.count('\n', 0, start) + 1
 
