@@ -477,7 +477,9 @@ namespace Cosmos.Network.Http
         /// ZehOS (Etappe 12.2): the rule of <see cref="HasStrongKey(BcCertificate)"/>, but an RSA key's size is read from
         /// its encoding without BouncyCastle's checks of the modulus (GetPublicKey: Miller-Rabin rounds, about 0.3 s for a
         /// 4096-bit key on the host, seconds under TCG). For loading trust anchors, of which a handshake uses one: that
-        /// one's key is read in full when it verifies a signature, and <see cref="Verify"/> checks it again.
+        /// one's key is read in full when it verifies a signature, and <see cref="Verify"/> checks it again. It equals the
+        /// full check for valid keys only: an anchor whose modulus BouncyCastle refuses (even, prime) is loaded, but can
+        /// neither verify a signature (IsSignedBy) nor end a chain as itself (CheckAnchorKey).
         /// </summary>
         internal static bool HasStrongKeySize(BcCertificate certificate)
         {

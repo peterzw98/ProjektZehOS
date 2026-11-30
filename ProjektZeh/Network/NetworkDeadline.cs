@@ -19,7 +19,7 @@ namespace ProjektZeh.Network;
 /// </remarks>
 internal sealed class NetworkDeadline
 {
-    /// <summary>Hoechste Gutschrift je Frist; gut das Doppelte der laengsten gemessenen Pruefung (11 s, TCG mit 1 CPU).</summary>
+    /// <summary>Hoechste Gutschrift je Frist; knapp das Dreifache der laengsten gemessenen Pruefung (11 s, TCG mit 1 CPU).</summary>
     internal const long MaximumCreditMilliseconds = 30000;
 
     private static readonly Stopwatch Monotonic = Stopwatch.StartNew();

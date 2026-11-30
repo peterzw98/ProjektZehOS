@@ -229,6 +229,8 @@ public sealed class CertificateStrengthTests
     [TestMethod]
     public void KeySizeCheckForAnchorsMatchesTheFullCheck()
     {
+        // Gleichheit nur fuer gueltige Schluessel; einen Modulus, den BouncyCastle ablehnt, faengt Verify ab (Kommentar an
+        // HasStrongKeySize).
         var edGenerator = new Ed25519KeyPairGenerator();
         edGenerator.Init(new Ed25519KeyGenerationParameters(Random));
         var keys = new[]
