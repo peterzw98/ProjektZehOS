@@ -44,16 +44,21 @@ public sealed class TlsTransportTests
     {
         // Eigene Kopie: so ist der Cache vor dem Aufruf sicher leer fuer genau dieses Array.
         byte[] bundle = (byte[])TlsRoots.Load().Clone();
-        var parse = System.Diagnostics.Stopwatch.StartNew();
-        var deadline = TlsTransport.StartDeadline(new Uri("https://packages.example/catalog"), bundle, 10000);
-        long total = parse.ElapsedMilliseconds;
+        Assert.IsFalse(TlsTransport.HasCachedAnchors(bundle));
+        // Die Zeitquelle haelt fest, ob die Wurzeln schon geparst waren, als die Frist ihren Startwert las (#227); das
+        // haengt nicht von der Rechnergeschwindigkeit ab.
+        int reads = 0;
+        bool parsedBeforeStart = false;
+        var deadline = TlsTransport.StartDeadline(new Uri("https://packages.example/catalog"), bundle, 10000, () =>
+        {
+            if (reads++ == 0) parsedBeforeStart = TlsTransport.HasCachedAnchors(bundle);
+            return 0;
+        });
 
-        // Die Frist-Uhr laeuft erst nach dem Parsen an: sie hat hoechstens den Bruchteil seit der Rueckkehr gesehen.
-        Assert.IsTrue(total >= 20, $"Das Parsen der Wurzeln war zu kurz fuer diesen Vergleich ({total} ms).");
-        Assert.IsTrue(deadline.ElapsedMilliseconds < total / 2, $"Die Uhr lief schon waehrend des Wurzelparsens ({deadline.ElapsedMilliseconds} von {total} ms).");
-        var probe = System.Diagnostics.Stopwatch.StartNew();
-        TlsTransport.CachedAnchors(bundle);
-        Assert.IsTrue(probe.ElapsedMilliseconds < 50, "Nach StartDeadline muss der Abruf den Cache treffen.");
+        Assert.IsTrue(deadline.IsRunning);
+        Assert.IsTrue(reads > 0, "Die Frist hat ihre Zeitquelle nicht gelesen.");
+        Assert.IsTrue(parsedBeforeStart, "Die Frist begann vor dem Parsen der Wurzeln.");
+        Assert.AreSame(TlsTransport.CachedAnchors(bundle), TlsTransport.CachedAnchors(bundle), "Nach StartDeadline trifft der Abruf den Cache.");
     }
 
     [TestMethod]
@@ -104,16 +109,16 @@ public sealed class TlsTransportTests
         // Block #761, Gegenprobe der Spec 2026-11-29 §4.3: Die Kettenpruefung dauert laenger als die Frist. Ohne
         // Gutschrift scheitert der Handshake wie im Gast mit "Netzwerk-Zeitlimit erreicht", mit ihr gelingt er.
         using X509Certificate2 serverCert = CreateServerCertificate(out byte[] roots);
-        var anchors = new SlowAnchorList(TlsTransport.LoadAnchors(roots), TimeSpan.FromMilliseconds(5000));
+        var anchors = new SlowAnchorList(TlsTransport.LoadAnchors(roots), TimeSpan.FromMilliseconds(8000));
 
-        // Die Frist laesst dem uebrigen Handshake (JIT beim ersten Lauf) Zeit; die Pruefung allein dauert mehr als das Doppelte.
-        var credited = NetworkDeadline.StartNew(2000);
+        // Die Frist laesst dem uebrigen Handshake (JIT beim ersten Lauf, langsame Runner) 4 s; die Pruefung allein dauert doppelt so lang.
+        var credited = NetworkDeadline.StartNew(4000);
         Exception? failure = await Handshake(serverCert, anchors, credited, credited);
         Assert.IsNull(failure, $"Verzoegerungen {anchors.Delays}, Gutschrift {credited.CreditedMilliseconds} ms: {failure}");
-        Assert.IsTrue(credited.CreditedMilliseconds >= 4900, $"Gutschrift {credited.CreditedMilliseconds} ms");
+        Assert.IsTrue(credited.CreditedMilliseconds >= 7900, $"Gutschrift {credited.CreditedMilliseconds} ms");
 
         anchors.Rearm();
-        var uncredited = NetworkDeadline.StartNew(2000);
+        var uncredited = NetworkDeadline.StartNew(4000);
         StringAssert.Contains((await Handshake(serverCert, anchors, uncredited, null))?.ToString(), "Netzwerk-Zeitlimit");
         Assert.AreEqual(2, anchors.Delays);
     }

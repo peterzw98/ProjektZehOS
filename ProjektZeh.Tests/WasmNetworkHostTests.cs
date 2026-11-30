@@ -456,13 +456,18 @@ namespace ProjektZeh.Tests
             using var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
             var (port, done) = TlsServer(listener, certificate, "pong"u8.ToArray(), true);
-            var anchors = new SlowAnchorList(TlsTransport.LoadAnchors(authority.Pem), TimeSpan.FromMilliseconds(4000));
-            CosmosWasmNetworkConnector.TimeoutMs = 1500;
+            var anchors = new SlowAnchorList(TlsTransport.LoadAnchors(authority.Pem), TimeSpan.FromMilliseconds(8000));
+            // 4 s fuer DNS, TCP und den uebrigen Handshake auch auf langsamen Runnern; die Pruefung dauert doppelt so lang.
+            CosmosWasmNetworkConnector.TimeoutMs = 4000;
             try
             {
                 var session = new WasmNetworkSession(new CosmosWasmNetworkConnector((host, deadline) => CosmosWasmNetworkConnector.CreateAppClient(host,
                     bytes => RandomNumberGenerator.Fill(bytes), () => anchors, DateTime.UtcNow, deadline)), true);
-                Assert.AreEqual(WasmNetworkError.Success, Handshake(session, port, out int handle));
+                // Eigenes Warten statt Handshake(): dessen 5 s reichen fuer eine 8-s-Pruefung nicht.
+                Assert.AreEqual(WasmNetworkError.Success, session.Open("127.0.0.1", port, WasmNetworkSession.FlagTls, out int handle));
+                var waited = Stopwatch.StartNew();
+                while (session.Status(handle) == WasmNetworkError.Again && waited.ElapsedMilliseconds < 30000) Thread.Sleep(10);
+                Assert.AreEqual(WasmNetworkError.Success, session.Status(handle));
                 Assert.AreEqual(1, anchors.Delays, "Die Pruefung lief einmal und laenger als die Frist.");
                 Assert.AreEqual(WasmNetworkError.Success, session.Send(handle, "ping"u8, out int written));
                 Assert.AreEqual(4, written);

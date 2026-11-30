@@ -250,10 +250,20 @@ public sealed class CertificateStrengthTests
     {
         // Urspruenglicher Fehler (Spec 2026-11-29 §4): GetPublicKey fuer die 80 RSA-Wurzeln kostete am Host 23 s, im Gast
         // 24 s (KVM) bis 285 s (TCG). Eigene Kopie, damit der gemeinsame Cache nicht vorher greift.
+        // Statt einer festen Zeitschranke ein Vergleich auf demselben Rechner: Das Laden aller 121 Wurzeln muss schneller
+        // sein als das volle Lesen von acht RSA-Wurzelschluesseln (am Host rund 0,2 s gegen 2 s; mit der Modulus-Pruefung
+        // beim Laden waeren es 80 Schluessel, also das Zehnfache).
         byte[] bundle = (byte[])TlsRoots.Load().Clone();
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var anchors = TlsTransport.LoadAnchors(bundle);
-        Assert.IsTrue(clock.ElapsedMilliseconds < 5000, $"Laden der Wurzeln dauerte {clock.ElapsedMilliseconds} ms.");
+        long load = clock.ElapsedTicks;
+        var sample = new X509CertificateParser().ReadCertificates(bundle).Cast<X509Certificate>()
+            .Where(root => root.SubjectPublicKeyInfo.Algorithm.Algorithm.Equals(PkcsObjectIdentifiers.RsaEncryption)).Take(8).ToList();
+        Assert.AreEqual(8, sample.Count);
+        clock.Restart();
+        foreach (var root in sample) root.GetPublicKey();
+        long full = clock.ElapsedTicks;
+        Assert.IsTrue(load < full, $"Laden aller Wurzeln {load} Ticks, volles Lesen von 8 RSA-Schluesseln {full} Ticks.");
         int shipped = System.Text.RegularExpressions.Regex.Count(Encoding.ASCII.GetString(bundle), "-----BEGIN CERTIFICATE-----");
         Assert.AreEqual(shipped, anchors.Count, "keine Wurzel faellt heraus");
     }
