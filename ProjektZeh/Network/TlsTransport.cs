@@ -39,11 +39,18 @@ internal static class TlsTransport
     /// dem Boot dauerte das laenger als die ganze Frist (CosmosNetworkService.FetchTimeoutMilliseconds), danach traf der
     /// Abruf den Cache.
     /// </summary>
-    internal static NetworkDeadline StartDeadline(Uri url, byte[] trustedPem, long limitMilliseconds)
+    /// <remarks><paramref name="milliseconds"/> ersetzt in Hosttests die Zeitquelle der Frist.</remarks>
+    internal static NetworkDeadline StartDeadline(Uri url, byte[] trustedPem, long limitMilliseconds, Func<long>? milliseconds = null)
     {
         if (url.Scheme == Uri.UriSchemeHttps) CachedAnchors(trustedPem);
-        return NetworkDeadline.StartNew(limitMilliseconds);
+        var deadline = milliseconds == null ? new NetworkDeadline(limitMilliseconds) : new NetworkDeadline(limitMilliseconds, milliseconds);
+        deadline.Start();
+        return deadline;
     }
+
+    /// <summary>Ob die Anker genau dieses Bundle-Arrays schon im Zwischenspeicher liegen.</summary>
+    internal static bool HasCachedAnchors(byte[] trustedPem) =>
+        Volatile.Read(ref cachedAnchors) is { } cached && ReferenceEquals(cached.Pem, trustedPem);
 
     internal static IList<X509Certificate> CachedAnchors(byte[] trustedPem)
     {
