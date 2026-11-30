@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Security;
 using System.Security.Authentication;
@@ -373,6 +374,73 @@ namespace ProjektZeh.Tests
                 Assert.IsTrue(done.Wait(5000));
                 Assert.AreEqual(WasmNetworkError.Success, session.Close(handle));
             }
+        }
+
+        // #770: Der Worker hebt seine Klasse nur fuer die Rechenschritte des Handshakes an und setzt sie immer zurueck,
+        // auch bei abgelehnter Kette. ApplyClass ist global; ohne Parallelitaet ueberschreibt kein anderer Test den Rekorder.
+        private static System.Collections.Generic.List<(int Thread, Scheduling.ThreadClass Class)> RecordClasses(Action body)
+        {
+            var calls = new System.Collections.Generic.List<(int, Scheduling.ThreadClass)>();
+            var original = Scheduling.ThreadStarter.ApplyClass;
+            Scheduling.ThreadStarter.ApplyClass = threadClass => { lock (calls) calls.Add((Environment.CurrentManagedThreadId, threadClass)); };
+            try { body(); }
+            finally { Scheduling.ThreadStarter.ApplyClass = original; }
+            lock (calls) return [.. calls];
+        }
+
+        private static void AssertBoostsArePaired(System.Collections.Generic.List<(int Thread, Scheduling.ThreadClass Class)> calls)
+        {
+            Assert.IsTrue(calls.Exists(call => call.Class == Scheduling.ThreadClass.Interactive), "keine Anhebung im Handshake");
+            Assert.IsFalse(calls.Exists(call => call.Thread == Environment.CurrentManagedThreadId), "nur der Worker wechselt die Klasse");
+            foreach (var thread in calls.ConvertAll(call => call.Thread).Distinct())
+            {
+                var own = calls.FindAll(call => call.Thread == thread);
+                for (int i = 0; i < own.Count; i++)
+                    Assert.AreEqual(i % 2 == 0 ? Scheduling.ThreadClass.Interactive : Scheduling.ThreadClass.Normal, own[i].Class, $"Aufruf {i}");
+                Assert.AreEqual(Scheduling.ThreadClass.Normal, own[^1].Class, "Worker bleibt nicht in Interaktiv");
+            }
+        }
+
+        [TestMethod]
+        [DoNotParallelize]
+        public void TlsHandshakeRaisesWorkerClassOnlyWhileComputingAndResetsIt()
+        {
+            using var authority = new TestAuthority("ZehOS Test-CA");
+            using X509Certificate2 certificate = authority.Issue("127.0.0.1");
+            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            var (port, done) = TlsServer(listener, certificate, "pong"u8.ToArray(), true);
+            var session = TlsSession(authority.Pem);
+            var calls = RecordClasses(() =>
+            {
+                Assert.AreEqual(WasmNetworkError.Success, Handshake(session, port, out int handle));
+                Assert.AreEqual(WasmNetworkError.Success, session.Send(handle, "ping"u8, out _));
+                CollectionAssert.AreEqual("pong"u8.ToArray(), ReadAll(session, handle, out int result));
+                Assert.AreEqual(WasmNetworkError.Success, result);
+                Assert.AreEqual(WasmNetworkError.Success, session.Close(handle));
+                Assert.IsTrue(done.Wait(5000));
+            });
+            AssertBoostsArePaired(calls);
+        }
+
+        [TestMethod]
+        [DoNotParallelize]
+        public void RejectedCertificateResetsWorkerClass()
+        {
+            using var authority = new TestAuthority("ZehOS Test-CA");
+            using var foreign = new TestAuthority("Fremde CA");
+            using X509Certificate2 certificate = foreign.Issue("127.0.0.1");
+            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            var (port, done) = TlsServer(listener, certificate, [], true);
+            var session = TlsSession(authority.Pem);
+            var calls = RecordClasses(() =>
+            {
+                Assert.AreEqual(WasmNetworkError.NotPermitted, Handshake(session, port, out int handle));
+                Assert.IsTrue(done.Wait(5000));
+                Assert.AreEqual(WasmNetworkError.Success, session.Close(handle));
+            });
+            AssertBoostsArePaired(calls);
         }
 
         [TestMethod]

@@ -92,11 +92,8 @@ internal sealed class CosmosWasmNetworkConnector(Func<string, NetworkDeadline, T
     private static ResultErr StartWorkerLocked()
     {
         if (worker != null) return ResultErr.CreateSuccess();
-        // Klasse Interaktiv wie die Hauptschleife (#770): Unter TCG mit einer CPU belegte die Hauptschleife bei laufendem
-        // NetSurf rund 85 % der CPU; ein Worker der Klasse Normal bekam nur ueber die Aushungerungsgrenze Rechenzeit und
-        // brauchte fuer 8 s Zertifikatspruefung 92 s, laenger als jede Frist. Der Worker schlaeft nach jeder Runde 10 ms und
-        // rechnet nur im Handshake laenger; dann teilt die Hauptschleife die CPU im Wechsel mit ihm, statt ihn zu verdraengen.
-        var started = ThreadStarter.TryStart(Work, threadClass: ThreadClass.Interactive, placement: ThreadPlacement.Workers);
+        // Klasse Normal; nur die Rechenschritte des Handshakes laufen als Interaktiv (Connection.BeginCompute, #770).
+        var started = ThreadStarter.TryStart(Work, placement: ThreadPlacement.Workers);
         if (!started.IsOK()) return started.Status;
         worker = started.Value;
 #if ZEHOS_NETWORK_TEST
@@ -217,11 +214,25 @@ internal sealed class CosmosWasmNetworkConnector(Func<string, NetworkDeadline, T
             }
             if (failure == null && tls != null)
             {
+                // Waehrend des Handshakes rechnet Decrypt Schluesselaustausch und Zertifikatspruefung (OfferInput).
+                bool computing = !tls.IsConnected;
+                if (computing) BeginCompute();
                 try { Decrypt(tls); }
                 catch (Exception exception) { failure = exception; }
+                finally { if (computing) EndCompute(); }
             }
             if (failure != null) { lock (gate) { error = MapError(failure); closing = true; } Finish(); }
         }
+
+        // #770: Unter TCG mit einer CPU belegte die Hauptschleife (Interaktiv) bei laufendem NetSurf im gemessenen Lauf 78 von
+        // 92 s; der Worker (Normal) bekam daneben nur Restzeit und Aushungerungsscheiben, 8 s Pruefung dauerten 92 s und
+        // ueberschritten jede Frist. Deshalb laufen nur die reinen Rechenschritte des Handshakes (ClientHello, Decrypt bis zum
+        // Handshake-Ende) als Interaktiv und teilen sich die CPU dann im Wechsel mit der Hauptschleife. Darin liegt kein
+        // Socketaufruf und kein Warten auf das Netz: DNS, Connect, Send und Receive bleiben Normal. Der Klassenwechsel des
+        // laufenden Threads wirkt ab dem naechsten Tick oder der naechsten Auswahl (ClassRunQueues.SetClass).
+        private static void BeginCompute() => ThreadStarter.ApplyClass(ThreadClass.Interactive);
+
+        private static void EndCompute() => ThreadStarter.ApplyClass(ThreadClass.Normal);
 
         private void Connect()
         {
@@ -283,6 +294,7 @@ internal sealed class CosmosWasmNetworkConnector(Func<string, NetworkDeadline, T
             if (tlsClient != null)
             {
                 // ClientHello entsteht hier ausserhalb der Sperren; der Status bleibt EAGAIN bis zum Handshake-Ende.
+                BeginCompute();
                 try
                 {
                     tls = new TlsClientProtocol();
@@ -292,6 +304,10 @@ internal sealed class CosmosWasmNetworkConnector(Func<string, NetworkDeadline, T
                 {
                     tls = null;
                     lock (gate) { error = MapError(exception); closing = true; }
+                }
+                finally { EndCompute(); }
+                if (tls == null)
+                {
                     Finish();
                     return;
                 }
