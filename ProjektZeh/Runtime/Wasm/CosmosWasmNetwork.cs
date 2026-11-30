@@ -92,7 +92,11 @@ internal sealed class CosmosWasmNetworkConnector(Func<string, NetworkDeadline, T
     private static ResultErr StartWorkerLocked()
     {
         if (worker != null) return ResultErr.CreateSuccess();
-        var started = ThreadStarter.TryStart(Work, placement: ThreadPlacement.Workers);
+        // Klasse Interaktiv wie die Hauptschleife (#770): Unter TCG mit einer CPU belegte die Hauptschleife bei laufendem
+        // NetSurf rund 85 % der CPU; ein Worker der Klasse Normal bekam nur ueber die Aushungerungsgrenze Rechenzeit und
+        // brauchte fuer 8 s Zertifikatspruefung 92 s, laenger als jede Frist. Der Worker schlaeft nach jeder Runde 10 ms und
+        // rechnet nur im Handshake laenger; dann teilt die Hauptschleife die CPU im Wechsel mit ihm, statt ihn zu verdraengen.
+        var started = ThreadStarter.TryStart(Work, threadClass: ThreadClass.Interactive, placement: ThreadPlacement.Workers);
         if (!started.IsOK()) return started.Status;
         worker = started.Value;
 #if ZEHOS_NETWORK_TEST
