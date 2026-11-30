@@ -2,6 +2,8 @@ name: TLS root bundle age
 
 # Das Bundle altert auch ohne Commit, deshalb ein eigener Zeitplan. Bei Pushes und PRs warnt derselbe Check im Job lint (ci.yml).
 on:
+  push:
+    branches: [task/762-bundle-alter] # voruebergehender Nachweis
   schedule:
     - cron: '40 4 * * 1'
   workflow_dispatch:
@@ -26,3 +28,6 @@ jobs:
         env:
           FAIL_ON: ${{ github.event_name == 'schedule' && 'any' || 'never' }}
         run: python3 scripts/check-tls-roots-age.py --fail-on "$FAIL_ON"
+
+      - name: TEMP proof with a test date
+        run: python3 scripts/check-tls-roots-age.py --now 2027-03-01
