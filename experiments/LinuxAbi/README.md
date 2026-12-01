@@ -36,8 +36,9 @@ Baut je Satz mit `build.sh`, packt das Bündel, baut den Kernel (`-warnaserror`,
 `--work`-Ordner (Standard `.tools/linux-all/<Zeit>`). Besonderheiten (spin aus `v3neg`, `v7b` nur mit Status, `v7bfull` mit Füllplatte nur KVM) stehen in
 `SPECIAL` des Skripts. Aufräumen: Datenplatten (`data.qcow2` unter `.tools/linux-run/`) und Satz-ISOs werden nach jedem Lauf gelöscht (`--keep-images` behält sie); Strg+C gibt die Tabelle der bisherigen Läufe aus (Exit 130); build.sh und dotnet haben ein Zeitlimit von 3600 s. Nicht enthalten: Desktop-Terminal-Tests (`test-linux-stdin.py`, `test-linux-js.py`) und der Satz `tools`.
 
-`--linuxsmp 1` baut alle Sätze zusätzlich mit `-p:ZehOSLinuxRunSmp=true`: Die Probe verhält sich wie mit `zehos.linuxsmp=1` (Threads eines Programms
-auf allen CPUs des Laufs), ohne `Bootloader/limine.conf` zu ändern. Der Satz `n4smp` läuft immer so. Nach jedem Programm schreibt die Probe
+Vorgabe ist `--linuxsmp 1` wie die Kernel-Vorgabe seit Tor N4-Z (Threads eines Programms auf allen CPUs des Laufs). `--linuxsmp 0` baut alle Sätze
+zusätzlich mit `-p:ZehOSLinuxRunSmp=false`: Die Probe verhält sich wie mit `zehos.linuxsmp=0` (Bindung an eine CPU), ohne `Bootloader/limine.conf` zu ändern.
+Der Satz `n4smp` läuft immer mit `-p:ZehOSLinuxRunSmp=true`. Nach jedem Programm schreibt die Probe
 `LINUX_RUN time <name> ms=<n> shootdowns=<n> longest_us=<n>` (Laufzeit, TLB-Abschüsse des Programms, längste Wartezeit eines Abschusses seit dem Boot);
 `test-linux-run.py` zeigt sie im Log hinter der Ausgabe, verglichen wird sie nicht.
 
