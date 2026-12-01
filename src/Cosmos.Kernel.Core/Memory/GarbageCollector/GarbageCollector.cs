@@ -299,6 +299,12 @@ internal static unsafe partial class GarbageCollector
     /// </summary>
     private static int s_budgetCollections;
 
+    /// <summary>
+    /// Whether allocations collect for the growth budget. On by default; the suites turn it off to
+    /// build a heap full of dead objects without a collection, as before the budget.
+    /// </summary>
+    internal static bool GrowthBudgetEnabled { get; set; } = true;
+
     /// <summary>Times an allocation went to collect for the growth budget (for the suites).</summary>
     internal static int BudgetCollections => Volatile.Read(ref s_budgetCollections);
 
@@ -586,7 +592,7 @@ internal static unsafe partial class GarbageCollector
         // collect for the growth budget. With them off the caller is an interrupt handler or a
         // section that masked them on purpose; it grows the heap as before and collects only
         // when the pages run out.
-        bool mayCollect = InternalCpu.InterruptsEnabled;
+        bool mayCollect = GrowthBudgetEnabled && InternalCpu.InterruptsEnabled;
         using (InternalCpu.DisableInterruptsScope())
         {
             GCObject* result = AllocObjectCore(size, flags, mayCollect);

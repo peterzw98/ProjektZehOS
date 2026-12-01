@@ -582,11 +582,16 @@ public class Kernel : Sys.Kernel
         const uint SegmentSize = 4 * 1024 * 1024;
         CoreGC.Collect();
         int collections = GC.CollectionCount(0);
+
+        // ZehOS patch gc-freelist: the growth budget would collect long before the pages run out
+        CoreGC.GrowthBudgetEnabled = false;
         while (PageAllocator.FreePageCount >= 512 && GC.CollectionCount(0) == collections)
         {
             byte[] garbage = new byte[OpaqueLength(4096)];
             garbage[0] = 1;
         }
+
+        CoreGC.GrowthBudgetEnabled = true;
 
         Assert.True(GC.CollectionCount(0) == collections, "GC: the heap filled without a collection");
         byte* plain = Heap.Alloc(SegmentSize);
@@ -678,6 +683,22 @@ public class Kernel : Sys.Kernel
     }
 
     private static void TestGCRefillFreeListServesExhaustedHeap()
+    {
+        // ZehOS patch gc-freelist: without the growth budget, as the test was written for. With it the
+        // fill collects some 25 times, and fewer gaps are left whole for the count (1873 arrays served
+        // for 18 free pages and 2000 gaps): the gaps the fill's own small nodes take are not lost.
+        CoreGC.GrowthBudgetEnabled = false;
+        try
+        {
+            RefillFreeListServesExhaustedHeap();
+        }
+        finally
+        {
+            CoreGC.GrowthBudgetEnabled = true;
+        }
+    }
+
+    private static void RefillFreeListServesExhaustedHeap()
     {
         CoreGC.Collect();
         object[] survivors = FragmentHeap();
