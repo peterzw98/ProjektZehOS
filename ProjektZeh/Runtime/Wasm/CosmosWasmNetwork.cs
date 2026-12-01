@@ -1,7 +1,6 @@
 #if ZEHOS_WASM || ZEHOS_NETWORK_TEST
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading;
@@ -16,9 +15,10 @@ namespace ProjektZeh.Runtime.Wasm;
 /// <summary>Ein langlebiger Worker kapselt die in Cosmos teilweise blockierenden Netzwerkaufrufe.</summary>
 /// <remarks>
 /// <paramref name="createTls"/> erzeugt den TLS-Client im App-Thread und meldet fehlende Voraussetzungen als
-/// <see cref="WasmNetworkUnavailableException"/>; ohne Fabrik ist TLS nicht verfuegbar.
+/// <see cref="WasmNetworkUnavailableException"/>; ohne Fabrik ist TLS nicht verfuegbar. Sie erhaelt die Frist der
+/// Verbindung, damit der Client ihr die Rechenzeit der Zertifikatspruefung gutschreibt (<see cref="NetworkDeadline"/>).
 /// </remarks>
-internal sealed class CosmosWasmNetworkConnector(Func<string, TlsClient>? createTls = null) : IWasmNetworkConnector
+internal sealed class CosmosWasmNetworkConnector(Func<string, NetworkDeadline, TlsClient>? createTls = null) : IWasmNetworkConnector
 {
     private static readonly object Gate = new();
     private static readonly List<Connection> Connections = [];
@@ -26,6 +26,9 @@ internal sealed class CosmosWasmNetworkConnector(Func<string, TlsClient>? create
 #if ZEHOS_NETWORK_TEST
     internal static Action? BeforeConnect;
     internal static Action? AfterConnect;
+    // #770: markiert Socketschritte, damit Hosttests pruefen, dass keiner in der angehobenen Klasse liegt.
+    internal static Action? BeforeTransfer;
+    internal static int OpenConnections { get { lock (Gate) return Connections.Count; } }
     // Hosttests pruefen die Fristen mit kurzer Dauer statt 10 s zu warten; der Kernel kennt nur den festen Wert.
     internal static int TimeoutMs = 10000;
 #else
@@ -35,7 +38,7 @@ internal sealed class CosmosWasmNetworkConnector(Func<string, TlsClient>? create
     // Vorbedingungen fuer App-TLS im Gastthread: Uhr und Hardwarezufall kosten wenig, die Anker liefert der Aufrufer
     // (im Kernel einmal je Kernellauf geparst). Jeder Fehler hier ist ENOSYS, nie ein spaeterer Protokollfehler.
     internal static TlsClient CreateAppClient(string host, Action<byte[]> fillRandom, Func<IList<Org.BouncyCastle.X509.X509Certificate>> anchors,
-        DateTime utcNow)
+        DateTime utcNow, NetworkDeadline deadline)
     {
         IList<Org.BouncyCastle.X509.X509Certificate> trusted;
         try
@@ -45,18 +48,21 @@ internal sealed class CosmosWasmNetworkConnector(Func<string, TlsClient>? create
             trusted = anchors();
         }
         catch (Exception exception) { throw new WasmNetworkUnavailableException(exception); }
-        return TlsTransport.CreateClient(host, fillRandom, trusted, utcNow, true);
+        return TlsTransport.CreateClient(host, fillRandom, trusted, utcNow, true, deadline);
     }
 
     public IWasmNetworkConnection Open(string host, int port, bool tls)
     {
         TlsClient? client = null;
+        var deadline = new NetworkDeadline(TimeoutMs);
         if (tls)
         {
             if (createTls == null) throw new WasmNetworkUnavailableException(new NotSupportedException("TLS fehlt."));
-            client = createTls(host);
+            client = createTls(host, deadline);
         }
-        var connection = new Connection(host, port, client);
+        // Erst nach der Fabrik: Uhr, Zufall und Anker zaehlen nicht zur Frist des Verbindungsaufbaus.
+        deadline.Start();
+        var connection = new Connection(host, port, client, deadline);
         Exception? failure = null;
         lock (Gate)
         {
@@ -89,6 +95,7 @@ internal sealed class CosmosWasmNetworkConnector(Func<string, TlsClient>? create
     private static ResultErr StartWorkerLocked()
     {
         if (worker != null) return ResultErr.CreateSuccess();
+        // Klasse Normal; nur die Rechenschritte des Handshakes laufen als Interaktiv (Connection.BeginCompute, #770).
         var started = ThreadStarter.TryStart(Work, placement: ThreadPlacement.Workers);
         if (!started.IsOK()) return started.Status;
         worker = started.Value;
@@ -123,11 +130,10 @@ internal sealed class CosmosWasmNetworkConnector(Func<string, TlsClient>? create
 
     // Mit TLS laufen Handshake und Entschluesselung nur im Worker und ausserhalb beider Sperren; unter
     // CosmosNetworkService.Gate stehen ausschliesslich Socketaufrufe, damit die Shell nicht auf einen Handshake wartet.
-    private sealed class Connection(string host, int port, TlsClient? tlsClient) : IWasmNetworkConnection
+    private sealed class Connection(string host, int port, TlsClient? tlsClient, NetworkDeadline clock) : IWasmNetworkConnection
     {
         private const int Limit = WasmNetworkSession.MaximumTransferBytes;
         private readonly object gate = new();
-        private readonly Stopwatch clock = Stopwatch.StartNew();
         private readonly Queue<byte> input = new();
         private readonly Queue<byte> output = new();
         private readonly byte[] scratch = new byte[4096];
@@ -148,7 +154,7 @@ internal sealed class CosmosWasmNetworkConnector(Func<string, TlsClient>? create
         {
             lock (gate)
             {
-                if (error == WasmNetworkError.Again && clock.ElapsedMilliseconds >= TimeoutMs)
+                if (error == WasmNetworkError.Again && clock.Expired)
                 {
                     error = WasmNetworkError.TimedOut;
                     closing = true;
@@ -203,6 +209,9 @@ internal sealed class CosmosWasmNetworkConnector(Func<string, TlsClient>? create
                 if (!Monitor.TryEnter(CosmosNetworkService.Gate)) return;
                 try
                 {
+#if ZEHOS_NETWORK_TEST
+                    BeforeTransfer?.Invoke();
+#endif
                     if (tls == null) Transfer();
                     else TransferCipher(tls);
                 }
@@ -211,11 +220,26 @@ internal sealed class CosmosWasmNetworkConnector(Func<string, TlsClient>? create
             }
             if (failure == null && tls != null)
             {
+                // Waehrend des Handshakes rechnet Decrypt Schluesselaustausch und Zertifikatspruefung (OfferInput).
+                bool computing = !tls.IsConnected;
+                if (computing) BeginCompute();
                 try { Decrypt(tls); }
                 catch (Exception exception) { failure = exception; }
+                finally { if (computing) EndCompute(); }
             }
             if (failure != null) { lock (gate) { error = MapError(failure); closing = true; } Finish(); }
         }
+
+        // #770: Unter TCG mit einer CPU belegte die Hauptschleife (Interaktiv) bei laufendem NetSurf im gemessenen Lauf 78 von
+        // 92 s; der Worker (Normal) bekam daneben nur Restzeit und Aushungerungsscheiben, 8 s Pruefung dauerten 92 s und
+        // ueberschritten jede Frist. Deshalb laufen nur die reinen Rechenschritte des Handshakes (ClientHello, Decrypt bis zum
+        // Handshake-Ende) als Interaktiv und teilen sich die CPU dann im Wechsel mit der Hauptschleife. Darin liegt kein
+        // Socketaufruf und kein Warten auf das Netz: DNS, Connect, Send und Receive bleiben Normal. Der Klassenwechsel des
+        // laufenden Threads wirkt ab dem naechsten Tick oder der naechsten Auswahl (ClassRunQueues.SetClass); eine laufende
+        // Normal-Scheibe rechnet er dann als Interaktiv-Thread weiter, ohne erst neu eingereiht zu werden.
+        private static void BeginCompute() => ThreadStarter.ApplyClass(ThreadClass.Interactive);
+
+        private static void EndCompute() => ThreadStarter.ApplyClass(ThreadClass.Normal);
 
         private void Connect()
         {
@@ -236,7 +260,7 @@ internal sealed class CosmosWasmNetworkConnector(Func<string, TlsClient>? create
                         catch (Exception exception) { throw new DnsFailureException(exception); }
                         lock (gate)
                         {
-                            if (clock.ElapsedMilliseconds >= TimeoutMs) { error = WasmNetworkError.TimedOut; closing = true; }
+                            if (clock.Expired) { error = WasmNetworkError.TimedOut; closing = true; }
                             cancelled = closing;
                         }
                         if (!cancelled)
@@ -277,6 +301,7 @@ internal sealed class CosmosWasmNetworkConnector(Func<string, TlsClient>? create
             if (tlsClient != null)
             {
                 // ClientHello entsteht hier ausserhalb der Sperren; der Status bleibt EAGAIN bis zum Handshake-Ende.
+                BeginCompute();
                 try
                 {
                     tls = new TlsClientProtocol();
@@ -286,13 +311,17 @@ internal sealed class CosmosWasmNetworkConnector(Func<string, TlsClient>? create
                 {
                     tls = null;
                     lock (gate) { error = MapError(exception); closing = true; }
+                }
+                finally { EndCompute(); }
+                if (tls == null)
+                {
                     Finish();
                     return;
                 }
             }
             lock (gate)
             {
-                if (clock.ElapsedMilliseconds >= TimeoutMs) { error = WasmNetworkError.TimedOut; closing = true; }
+                if (clock.Expired) { error = WasmNetworkError.TimedOut; closing = true; }
                 else if (tls == null) error = WasmNetworkError.Success;
             }
         }
@@ -353,7 +382,7 @@ internal sealed class CosmosWasmNetworkConnector(Func<string, TlsClient>? create
             lock (gate)
             {
                 // Die Frist gilt auch ohne Status-Aufruf der App: ein zu spaeter Handshake ist kein Erfolg.
-                if (error == WasmNetworkError.Again && clock.ElapsedMilliseconds >= TimeoutMs)
+                if (error == WasmNetworkError.Again && clock.Expired)
                 {
                     error = WasmNetworkError.TimedOut;
                     closing = true;
