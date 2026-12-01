@@ -111,6 +111,16 @@ internal static partial class LinuxSyscalls
         object? owner = ofd ? file : null;
         if (!get)
         {
+            if (type != LinuxFileLocks.Unlock && locking.FileLocks.NearLimit)
+            {
+                return -FileENOLCK; // F4: Tabelle voll
+            }
+
+            if (type == LinuxFileLocks.Unlock && locking.FileLocks.UnlockSplitWouldOverflow(st.Dev, st.Ino, locking.LockOwner, owner, first, last))
+            {
+                return -FileENOLCK; // Unlock mitten in einem Bereich braucht einen zweiten Eintrag (Linux: ENOLCK)
+            }
+
             return locking.FileLocks.TrySet(st.Dev, st.Ino, locking.LockOwner, owner, type, first, last) ? 0 : -EAGAIN;
         }
 
@@ -137,6 +147,8 @@ internal static partial class LinuxSyscalls
     /// fällt die eigene alte Sperre vor dem neuen Versuch; ein Umstufen ist also nicht atomar, und zwei Leser, die gleichzeitig auf LOCK_EX
     /// umstufen, verklemmen sich nicht. Konflikt: -EAGAIN (= EWOULDBLOCK); ohne LOCK_NB wartet <see cref="DoFcntlLockWait"/>.
     /// Freigabe beim letzten close der offenen Datei (<see cref="LinuxFileLocks.ReleaseOfd"/>).
+    /// Grenze: je offene Datei höchstens ein flock-Eintrag (Wechsel ersetzt ihn); die Einträge zählen in der Sperrtabelle, DoFlock prüft aber
+    /// keine eigene Grenze (NearLimit), die Zahl ist nur durch die offenen Dateien begrenzt.
     /// </summary>
     private static long DoFlock(ILinuxProcess p, int fd, int op)
     {

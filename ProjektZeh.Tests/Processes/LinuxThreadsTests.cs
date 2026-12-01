@@ -150,6 +150,14 @@ public sealed class LinuxThreadsTests
     }
 
     [TestMethod]
+    public void CloneMitNichtkanonischemTlsScheitertMitEPERM()
+    {
+        var f = new Fixture();
+        Assert.AreEqual(-LinuxSyscalls.EPERM, f.Call(LinuxSyscalls.Clone, Musl, f.Mem + 8 * Page, 0, 0, 0xFFFF_8000_0000_0000UL));
+        Assert.AreEqual(-LinuxSyscalls.EPERM, f.Call(LinuxSyscalls.Clone, 0x80000UL | 17, 0, 0, 0, 0x0000_8000_0000_0000UL), "fork mit SETTLS");
+    }
+
+    [TestMethod]
     public void CloneOhneThreadBitsOderOhneMittelScheitert()
     {
         var f = new Fixture();
