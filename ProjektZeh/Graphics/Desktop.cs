@@ -192,6 +192,13 @@ internal sealed class Desktop
     // Installierte Paket-Apps: ein offenes Fenster derselben App wird nach vorn geholt statt eine zweite Instanz zu starten.
     private bool OpenExternal(ExternalApplication app)
     {
+        if (app.Launch != null)
+        {
+            // N3-F: natives Programm; seine Fenster stellt Update auf, sobald es ein Bild zeigt (NativeWindows).
+            string? error = app.Launch(NativeWindows);
+            menuStatus = error ?? "";
+            return error == null;
+        }
         for (int index = 0; index < Windows.Count; index++)
         {
             Window window = Windows.GetWindow(index);
@@ -634,8 +641,27 @@ internal sealed class Desktop
     internal UiRect PagerBounds(int index) =>
         new(width - ClockWidth - TrayWidth - (WindowManager.WorkspaceCount - index) * PagerSlot - 8, height - 46, PagerSlot, 36);
 
+    /// <summary>N3-F: Fensterhost für <c>/dev/zehos</c>; native Programme dieses Desktops legen ihre Fenster hier an.</summary>
+    public Apps.Native.NativeWindowHost NativeWindows { get; } = new();
+
+    // Fenster nativer Programme, die seit dem letzten Durchlauf ihr erstes Bild gezeigt haben. Ohne Platz gilt das Fenster für das
+    // Programm als geschlossen (POLLHUP), statt dass sein Present ewig auf ein Zeichnen wartet.
+    private void ShowNativeWindows()
+    {
+        foreach (Apps.Native.NativeWindowApp app in NativeWindows.TakePending())
+        {
+            if (app.IsCloseRequested) continue;
+            if (!OpenApplication(app.Title, AppIcon.Pong, app, 320, 240 + Window.TitleHeight, app.Width, app.Height + Window.TitleHeight))
+            {
+                menuStatus = "Kein Platz fuer ein weiteres Fenster.";
+                app.Refuse();
+            }
+        }
+    }
+
     public void Update(long milliseconds)
     {
+        ShowNativeWindows();
         if (getNetwork != null && milliseconds / 500 != networkSample)
         {
             networkSample = milliseconds / 500;

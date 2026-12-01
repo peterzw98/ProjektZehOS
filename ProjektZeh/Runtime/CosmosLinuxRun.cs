@@ -156,6 +156,12 @@ internal static unsafe class CosmosLinuxRun
         /// </summary>
         public Cosmos.Kernel.System.Threading.CpuSet Cpus = Cosmos.Kernel.System.Threading.CpuSet.Single(0);
 
+        /// <summary>N3-F: Gerät <c>/dev/zehos</c> des Laufs (nur beim Start aus dem Desktop); ohne Hub liefert open -ENODEV.</summary>
+        public ZehosDeviceHub? Hub;
+
+        /// <summary>N3-F: true, sobald der Lauf ganz beendet ist; die Frist nach dem Schließen eines Fensters endet dann ohne Signal.</summary>
+        public volatile bool Finished;
+
         public Running(TerminalDescriptor terminal) => Terminal = terminal;
     }
 
@@ -531,6 +537,180 @@ internal static unsafe class CosmosLinuxRun
         }
     }
 
+    /// <summary>N3-F: Frist nach dem Schließen eines Fensters durch den Benutzer, bis SIGTERM an alle Prozesse des Laufs (Vertrag im N5-Plan).</summary>
+    internal const int WindowCloseGraceMs = 5000;
+
+    /// <summary>N3-F: weitere Frist nach SIGTERM bis SIGKILL.</summary>
+    internal const int WindowKillGraceMs = 2000;
+
+    private const int SigTerm = 15, SigKill = 9;
+
+    /// <summary>
+    /// N3-F: startet die native App eines Pakets v2 aus dem Startmenü (<c>entry</c> des aktiven, geprüften Bestands) mit demselben Weg wie
+    /// <c>run --pkg</c>, aber ohne Terminal: Ausgaben gehen ins serielle Protokoll, Fenster über <paramref name="windows"/> (<c>/dev/zehos</c>).
+    /// Liefert null oder eine Fehlermeldung für die Statuszeile des Menüs. Es läuft höchstens ein Programm zugleich (wie <c>run</c>).
+    /// </summary>
+    public static string? StartFromMenu(ProjektZeh.Packages.PackageService2 packages, string packageId, IZehosWindowHost windows)
+    {
+        packages.CollectUnused();
+        ResultObject<ProjektZeh.Packages.PackageIndexLease> bound = packages.Bind();
+        if (!bound.IsOK())
+        {
+            return bound.Status.Message;
+        }
+
+        ProjektZeh.Packages.PackageIndexLease? lease = bound.Value!;
+        try
+        {
+            string? entry = EntryOf(lease.Index, packageId);
+            if (entry == null)
+            {
+                return "Paket " + packageId + " hat keinen Starteintrag.";
+            }
+
+            var resolved = lease.Index.Resolve(entry);
+            if (!resolved.IsOK() || resolved.Value!.Kind != ProjektZeh.Packages.PackageIndexKind.File || !resolved.Value.Executable)
+            {
+                return "Starteintrag " + entry + " ist keine ausfuehrbare Paketdatei.";
+            }
+
+            var store = new PackageRootStore(lease.Index, new MemoryFileStore());
+            ResultObject<byte[]> elf = ReadPackageFile(store, resolved.Value.Path);
+            if (!elf.IsOK())
+            {
+                return elf.Status.Message;
+            }
+
+            string exe = "/" + resolved.Value.Path;
+            string? error = StartDetached(elf.Value!, [exe], [.. Environment], exe, store, lease, windows);
+            if (error == null)
+            {
+                lease = null; // gehört jetzt dem Lauf
+            }
+
+            return error;
+        }
+        finally
+        {
+            lease?.Dispose();
+        }
+    }
+
+    /// <summary>Pfad aus <c>entry</c> des Pakets im gebundenen Index; null ohne Paket oder Starteintrag.</summary>
+    private static string? EntryOf(ProjektZeh.Packages.PackageIndex2 index, string packageId)
+    {
+        foreach (ProjektZeh.Packages.ActivePackage2 package in index.Packages)
+        {
+            if (package.Manifest.Id == packageId)
+            {
+                // entry steht im Manifest ohne führenden Schrägstrich wie die Dateipfade; der Index löst Pfade ab "/" auf.
+                return package.Manifest.Entry is string entry ? "/" + entry.TrimStart('/') : null;
+            }
+        }
+
+        return null;
+    }
+
+    private static string? StartDetached(byte[] elf, string[] argv, string[] envp, string exePath, ILinuxFileStore store, IDisposable lease,
+        IZehosWindowHost windows)
+    {
+        if (Interlocked.CompareExchange(ref busy, 1, 0) != 0)
+        {
+            Serial("LINUXRUN REFUSED busy");
+            return "Es laeuft schon ein Programm; zuerst beenden.";
+        }
+
+        bool started = false;
+        try
+        {
+            ReserveKernelPages();
+            if (!Prepare(elf, argv, envp, null, store, out UserImage? image, out string why))
+            {
+                return why;
+            }
+
+            var run = new Running(new TerminalDescriptor(new SerialOutput()) { Mirror = data => Serial("LINUXRUN OUT " + Convert.ToHexString(data)) })
+            {
+                Store = store,
+                Lease = lease,
+                Envp = envp,
+                ExePath = exePath,
+                StartPath = exePath,
+                Hub = new ZehosDeviceHub(windows),
+                Owners = 1,
+            };
+            Running target = run;
+            run.Hub.WindowClosed = pid => StartCloseDeadline(target, pid);
+            Serial("LINUXRUN BEGIN " + argv[0]);
+            var thread = new Thread(() => Body(target, image!, elf));
+            thread.Start();
+            started = true;
+            return null;
+        }
+        finally
+        {
+            if (!started)
+            {
+                Volatile.Write(ref busy, 0);
+            }
+        }
+    }
+
+    /// <summary>Ausgabe eines Laufs ohne Terminal: Zeilen ins serielle Protokoll (die Rohbytes spiegelt Mirror schon).</summary>
+    private sealed class SerialOutput : ITextOutput
+    {
+        public void WriteLine(string text)
+        {
+        }
+
+        public void Clear()
+        {
+        }
+    }
+
+    /// <summary>
+    /// N3-F: Der Benutzer hat ein Fenster des Prozesses <paramref name="pid"/> geschlossen (Desktopthread). Ein eigener Kernelthread wartet
+    /// <see cref="WindowCloseGraceMs"/>; lebt der Prozess dann noch, bekommen alle Prozesse des Laufs SIGTERM und nach
+    /// <see cref="WindowKillGraceMs"/> SIGKILL. Sonst blieben Hilfsprozesse (Ladybird-Dienste) ohne Fenster zurück.
+    /// </summary>
+    private static void StartCloseDeadline(Running run, int pid)
+    {
+        Serial("LINUXRUN WINDOW CLOSED pid=" + pid);
+        new Thread(() => CloseDeadline(run, pid)).Start();
+    }
+
+    private static void CloseDeadline(Running run, int pid)
+    {
+        if (WaitFinished(run, WindowCloseGraceMs) || Volatile.Read(ref run.Process) is not LinuxUserProcess first || !first.IsLiveInRun(pid))
+        {
+            return;
+        }
+
+        Serial("LINUXRUN WINDOW SIGTERM " + first.SignalWholeRun(SigTerm));
+        if (WaitFinished(run, WindowKillGraceMs) || Volatile.Read(ref run.Process) is not LinuxUserProcess still)
+        {
+            return;
+        }
+
+        Serial("LINUXRUN WINDOW SIGKILL " + still.SignalWholeRun(SigKill));
+    }
+
+    /// <summary>Wartet in Scheiben bis zum Ende des Laufs; true, wenn er innerhalb von <paramref name="ms"/> endete.</summary>
+    private static bool WaitFinished(Running run, int ms)
+    {
+        for (int waited = 0; waited < ms; waited += SleepSlice)
+        {
+            if (run.Finished)
+            {
+                return true;
+            }
+
+            Thread.Sleep(SleepSlice);
+        }
+
+        return run.Finished;
+    }
+
     /// <summary>Lässt das Programm den Ring 3 verlassen (Zeitlimit oder Strg+C); Schlafen und Lesen im Kernel enden mit der nächsten Scheibe.</summary>
     private static void Abort(Running run, ulong result)
     {
@@ -848,6 +1028,15 @@ internal static unsafe class CosmosLinuxRun
                 }
             }
 
+            if (run.Session == null && run.Hub != null)
+            {
+                // N3-F: Start aus dem Desktop ohne Terminalsitzung; das Ende steht nur im seriellen Protokoll.
+                Outcome outcome = Describe(run, false);
+                Serial("LINUXRUN END " + (outcome.Ran ? outcome.Status : "notrun " + outcome.Detail));
+            }
+
+            run.Finished = true;
+
             // Zuletzt: danach darf ein neues run beginnen.
             Release(run);
         }
@@ -906,6 +1095,11 @@ internal static unsafe class CosmosLinuxRun
         run.ThreadsUsed = 1;
         run.KernelThreads = 1;
         run.Process = process;
+        if (run.Hub != null && process.FileSystem is LinuxFileSystem withDevice)
+        {
+            // Alle Prozesse des Laufs teilen dieses Dateisystem (fork, spawn): ein Hub, eine Fenstergrenze je Prozess.
+            withDevice.ZehosHub = run.Hub;
+        }
 
         // V37: Standardordner der Umgebung (TMPDIR, XDG_*) beschreibbar anlegen; ein vorhandener Ordner bleibt, wie er ist.
         foreach ((string path, uint mode) in LinuxRunEnvironment.DirectoriesFor(run.Envp))
