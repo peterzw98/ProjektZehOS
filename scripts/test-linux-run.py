@@ -34,6 +34,8 @@ OUT = re.compile(r"LINUX_RUN out (.*)$")
 STATUS = re.compile(r"LINUX_RUN status (\S+) (exit \d+|signal \d+|notrun)(?: \((.*)\))?\s*$")
 DONE = re.compile(r"LINUX_RUN done count=(\d+)")
 TIME = re.compile(r"LINUX_RUN time (\S+) (.*)$")  # N4-S5: Laufzeit und TLB-Abschuesse je Programm, nicht verglichen
+# N5-J F1 (Review P3): Threads mit Kernelstapel-Waechter je Programm; armed=0 heisst, die Probe haette nichts geprueft -> Fehler.
+CANARY = re.compile(r"LINUX_RUN canary (\S+) armed=(\d+) failed=(\d+)")
 _probe = None
 
 
@@ -82,6 +84,9 @@ def parse(log: str) -> tuple[dict[str, dict], bool]:
             entry["status"] = m.group(2)
             entry["detail"] = m.group(3) or ""
             current = None
+        elif m := CANARY.search(line):
+            entry = results.setdefault(m.group(1), {"out": [], "status": None, "detail": ""})
+            entry["canary"] = (int(m.group(2)), int(m.group(3)))
     return results, DONE.search(log) is not None
 
 
@@ -112,6 +117,8 @@ def evaluate(results: dict[str, dict], done: bool, wanted: dict) -> list[str]:
             continue
         if got["status"] != status:
             problems.append(f"{name}: Status {got['status']!r} statt {status!r} {got['detail']}".rstrip())
+        if "canary" in got and got["canary"][0] == 0:
+            problems.append(f"{name}: Kernelstapel-Waechter in keinem Thread angelegt (failed={got['canary'][1]})")
         if lines is not None and got["out"] != lines:
             problems.append(f"{name}: Ausgabe {got['out']!r} statt {lines!r}")
     for name in results:
@@ -153,6 +160,8 @@ def run_once(args, number: int, wanted: dict) -> bool:
         times = {m.group(1): m.group(2).strip() for m in (TIME.search(l) for l in text().splitlines()) if m}
         for name, got in results.items():
             extra = f" [{times[name]}]" if name in times else ""
+            if "canary" in got:
+                extra += f" [canary armed={got['canary'][0]} failed={got['canary'][1]}]"
             print(f"  {name}: {got['status']} {got['detail']} out={got['out']!r}{extra}".rstrip(), flush=True)
         verdict = "PASS" if not problems else "FAIL " + "; ".join(problems)
         print(f"Lauf {number} {args.accel} smp={args.smp}: {verdict} ({time.monotonic() - started:.0f} s, {work})", flush=True)

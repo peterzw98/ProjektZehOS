@@ -47,7 +47,14 @@ internal sealed class LinuxSocketRelease
     /// <summary>Ein Socket ohne Verweis mehr (etwa eine nicht angenommene Verbindung), später zu schließen.</summary>
     public void Add(LinuxUnixSocket socket) => (_sockets ??= new List<LinuxUnixSocket>()).Add(socket);
 
-    /// <summary>Arbeitet die Liste ab, bis nichts mehr frei wird. Der Aufrufer hält keine Sperre außer höchstens einer Dateisperre (FileGate vor Gate).</summary>
+    /// <summary>
+    /// Arbeitet die Liste ab, bis nichts mehr frei wird. Der Aufrufer hält keine Sperre außer höchstens einer Dateisperre (FileGate vor Gate).
+    /// Haltedauer (Review F1 P3): Kommt der Aufruf aus close (ReleaseIfUnused unter dem FileGate des Aufrufers), hält dieser sein FileGate für
+    /// die ganze Kette (Zehntausende Glieder: Sekundenbruchteile bis Sekunden, LinuxOpenFiles sucht linear) und nimmt darin das FileGate der
+    /// Lauf-Eigentümer der Nachrichten (<see cref="LinuxSocketFds.ReleaseInto"/>). Das war vor F1 rekursiv genauso (gleiche Sperren, gleiche
+    /// Reihenfolge, auch die mögliche Kreuzung zweier Läufe), jetzt nur ohne Stapelüberlauf; F3 begrenzt die Länge je Lauf auf 1024 Dateien
+    /// unterwegs.
+    /// </summary>
     public void Run()
     {
         while (true)

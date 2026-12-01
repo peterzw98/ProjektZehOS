@@ -4,6 +4,7 @@ using System.Buffers.Binary;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using Cosmos.Kernel.System.Diagnostics;
 using Cosmos.Kernel.System.FileSystem;
 using ProjektZeh.Storage;
@@ -131,6 +132,7 @@ internal static unsafe partial class CosmosLinuxRunProbe
 
                 long started = System.Diagnostics.Stopwatch.GetTimestamp();
                 long shootdowns = ShootdownCount();
+                int canaryArmed = Volatile.Read(ref CosmosKernelStackCanary.Armed), canaryFailed = Volatile.Read(ref CosmosKernelStackCanary.Failed);
                 CosmosLinuxRun.Outcome outcome = CosmosLinuxRun.Run(elf, [name, "a1", "b 2"], CosmosLinuxRun.Environment, new SerialOutput(), TimeoutSeconds,
                     root: root, cwd: ProbeCwd, exePath: exePath);
                 Write(outcome.Ran
@@ -141,6 +143,9 @@ internal static unsafe partial class CosmosLinuxRunProbe
                 long elapsedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000 / System.Diagnostics.Stopwatch.Frequency;
                 Write("time " + name + " ms=" + elapsedMs + " shootdowns=" + (ShootdownCount() - shootdowns)
                     + " longest_us=" + LongestShootdownMicroseconds());
+                // Review F1 P3: Zahl der Threads mit Stapelwächter je Programm; test-linux-run.py wertet armed=0 als Fehler (sonst grün ohne Prüfung).
+                Write("canary " + name + " armed=" + (Volatile.Read(ref CosmosKernelStackCanary.Armed) - canaryArmed)
+                    + " failed=" + (Volatile.Read(ref CosmosKernelStackCanary.Failed) - canaryFailed));
                 count++;
             }
         }

@@ -63,6 +63,18 @@ public sealed class LinuxUnixSocketTests
         public ulong Ctrl => Mem + 0x300;
         public ulong Data => Mem + 0x1000;
         public ulong RBuf => Mem + 0x2000;
+        public ulong Addr => Mem + 0x600;
+
+        /// <summary>Abstrakter sockaddr_un (führendes Nullbyte) bei <paramref name="at"/>; liefert die Länge.</summary>
+        public ulong PutAbstractName(ulong at, string name)
+        {
+            byte[] n = System.Text.Encoding.ASCII.GetBytes(name);
+            var b = new byte[3 + n.Length];
+            b[0] = 1; // AF_UNIX
+            n.CopyTo(b, 3);
+            Put(at, b);
+            return (ulong)b.Length;
+        }
 
         public Fixture()
         {
@@ -442,7 +454,45 @@ public sealed class LinuxUnixSocketTests
     {
         // N5-J F1: Je Runde trägt ein neues Paar das alte; das letzte close gab früher Glied für Glied rekursiv frei und lief über den
         // Stapel. Ein Thread mit kleinem Stapel macht den Überlauf auf dem Host sichtbar (ohne Fix stürzt der Testprozess ab). Seit F3
-        // endet die Kette nach gut 1024 Gliedern mit ETOOMANYREFS; 64 KiB Stapel reichen dafür ohne Fix nicht.
+        // endet die Kette nach gut 512 Gliedern (zwei Dateien je Nachricht, 1024 unterwegs) mit ETOOMANYREFS; 64 KiB Stapel reichen dafür
+        // ohne Fix nicht.
+        ScmChainOnSmallStack(f => f.SocketPair(Stream));
+    }
+
+    [TestMethod]
+    public void LangeDgramScmRightsKetteWirdOhneRekursionFreigegeben()
+    {
+        // Review F1 P3: dieselbe Kette über Datagramm-Paare (eigene Warteschlange, gleicher Freigabeweg über LinuxSocketFds).
+        ScmChainOnSmallStack(f => f.SocketPair(Dgram));
+    }
+
+    [TestMethod]
+    public void ScmRightsKetteUeberListenerRueckstandWirdOhneRekursionFreigegeben()
+    {
+        // Review F1 P3: Glied = Listener L mit einer nicht angenommenen Verbindung von C. C schickt das alte Glied (C, L) an sein noch nicht
+        // angenommenes Gegenende, das nur der Rückstand von L hält. Das letzte close von L verwirft den Rückstand (OnLastClose), das
+        // verworfene Ende seine Nachricht, die das nächste L trägt. Vor F1 schloss OnLastClose die Enden direkt: wieder Rekursion je Glied.
+        int round = 0;
+        ScmChainOnSmallStack(f =>
+        {
+            int l = (int)Fixture.Call(f.Parent, LinuxSyscalls.Socket, 1, Stream, 0);
+            Assert.IsTrue(l >= 0, "socket " + l);
+            ulong len = f.PutAbstractName(f.Addr, "kette" + round++);
+            Assert.AreEqual(0, Fixture.Call(f.Parent, LinuxSyscalls.Bind, (ulong)l, f.Addr, len));
+            Assert.AreEqual(0, Fixture.Call(f.Parent, LinuxSyscalls.Listen, (ulong)l, 1));
+            int c = (int)Fixture.Call(f.Parent, LinuxSyscalls.Socket, 1, Stream, 0);
+            Assert.IsTrue(c >= 0, "socket " + c);
+            Assert.AreEqual(0, Fixture.Call(f.Parent, LinuxSyscalls.Connect, (ulong)c, f.Addr, len), "connect in den Rückstand");
+            return (c, l); // gesendet wird über C; zuletzt geschlossen wird L (gibt die Kette frei)
+        });
+    }
+
+    /// <summary>
+    /// Baut eine SCM_RIGHTS-Kette aus Gliedern von <paramref name="link"/> (A sendet, B wird zuletzt geschlossen) auf einem Thread mit
+    /// 64 KiB Stapel, bis F3 sie mit ETOOMANYREFS beendet, und prüft, dass das letzte close alles bis zur Pipe am Ende freigibt.
+    /// </summary>
+    private static void ScmChainOnSmallStack(Func<Fixture, (int A, int B)> link)
+    {
         Exception? error = null;
         var t = new System.Threading.Thread(() =>
         {
@@ -450,13 +500,13 @@ public sealed class LinuxUnixSocketTests
             {
                 var f = new Fixture();
                 var (r, w) = f.MakePipe();
-                var (a, b) = f.SocketPair(Stream);
+                var (a, b) = link(f);
                 Assert.AreEqual(1, f.SendMsg(a, B("p"), [w]));
                 Assert.AreEqual(0, Fixture.Call(f.Parent, Close, (ulong)w));
                 int links = 0;
                 for (int i = 0; i < 20000; i++)
                 {
-                    var (x, y) = f.SocketPair(Stream);
+                    var (x, y) = link(f);
                     long sent = f.SendMsg(x, B("s"), [a, b]);
                     if (sent == -ETOOMANYREFS)
                     {
