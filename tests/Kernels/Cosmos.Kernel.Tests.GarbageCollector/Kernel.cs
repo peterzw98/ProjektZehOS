@@ -29,7 +29,7 @@ public class Kernel : Sys.Kernel
         Serial.WriteString("[GarbageCollector] BeforeRun() reached!\n");
         Serial.WriteString("[GarbageCollector] Starting tests...\n");
 
-        TR.Start("GarbageCollector Tests", expectedTests: 64 + FinalizerTests.TestCount + FinalizerThreadTests.TestCount);
+        TR.Start("GarbageCollector Tests", expectedTests: 65 + FinalizerTests.TestCount + FinalizerThreadTests.TestCount);
 
         // First: Kernel.Start turned the finalizer thread on, CosmosEnableFinalizerThread being on
         // in this kernel. The cells below check the collector with the finalizers run inline, on
@@ -128,6 +128,9 @@ public class Kernel : Sys.Kernel
         {
             TR.Skip("GC_LargeArrays_SmallSurvivorsDoNotFragment", "load is sized for a 512 MB guest, the page allocator manages a different amount of memory");
         }
+
+        // Sparse survivors of short-lived churn must not spread the heap over memory (ZehOS patch gc-freelist)
+        TR.Run("GC_Heap_SparseSurvivorsStayNearLive", TestGCHeapSparseSurvivorsStayNearLive);
 
         // GC Info & Configuration Tests
         TR.Run("GC_Info_SimpleMemoryInfo", TestGCInfoSimpleMemoryInfo);
@@ -729,6 +732,70 @@ public class Kernel : Sys.Kernel
         byte[] after = new byte[OpaqueLength(1 << 20)];
         after[after.Length - 1] = 0x3C;
         Assert.Equal((byte)0x3C, after[after.Length - 1], "GC: allocation after the exhausted heap was released");
+    }
+
+    // ZehOS patch gc-freelist: each round allocates a 16 KiB array and twenty small arrays that die,
+    // every sixteenth round one small array survives (the pattern of the ZehOS N5 fuzz loop: sockets
+    // and pipes die, a few objects stay). 40000 rounds are about 700 MB, more than the 512 MB guest.
+    // The collector used to run only when the pages ran out, so the survivors landed all over memory,
+    // a few per segment, and kept their segments after the collection. With the growth budget the
+    // heap stays near what lives in it.
+    private const int SparseRounds = 40000;
+    private const ulong SparseMaxGrowthMiB = 48;
+
+    private static void TestGCHeapSparseSurvivorsStayNearLive()
+    {
+        CoreGC.Collect();
+        ulong heapBefore = CoreGC.GetGenerationSize(0);
+        int budgetBefore = CoreGC.BudgetCollections;
+        CoreGC.GetStats(out int collsBefore, out _);
+
+        object?[] survivors = new object?[SparseRounds / 16 + 1];
+        int kept = 0;
+        object? sink = null;
+        for (int i = 1; i <= SparseRounds; i++)
+        {
+            sink = new byte[OpaqueLength(16384)];
+            for (int k = 0; k < 20; k++)
+            {
+                sink = new object[OpaqueLength(4)];
+            }
+
+            if ((i & 15) == 0)
+            {
+                survivors[kept++] = new object[OpaqueLength(2)];
+            }
+        }
+
+        GC.KeepAlive(sink);
+        CoreGC.Collect();
+        ulong heapAfter = CoreGC.GetGenerationSize(0);
+        ulong free = CoreGC.GetCurrentFragmentation(0);
+        CoreGC.GetStats(out int collsAfter, out _);
+        int budget = CoreGC.BudgetCollections - budgetBefore;
+        ulong growthMiB = heapAfter > heapBefore ? (heapAfter - heapBefore) >> 20 : 0;
+
+        Serial.WriteString("[GarbageCollector] sparse survivors: heap ");
+        Serial.WriteNumber(heapBefore >> 10);
+        Serial.WriteString(" -> ");
+        Serial.WriteNumber(heapAfter >> 10);
+        Serial.WriteString(" KiB, free ");
+        Serial.WriteNumber(free >> 10);
+        Serial.WriteString(" KiB, collections ");
+        Serial.WriteNumber((ulong)(collsAfter - collsBefore));
+        Serial.WriteString(", for the budget ");
+        Serial.WriteNumber((ulong)budget);
+        Serial.WriteString("\n");
+
+        Assert.Equal(SparseRounds / 16, kept, "GC: every sixteenth round kept a survivor");
+        for (int i = 0; i < kept; i++)
+        {
+            Assert.True(survivors[i] is object[] { Length: 2 }, "GC: the survivors are intact");
+        }
+
+        Assert.True(budget > 0, "GC: the churn collected for the growth budget before the pages ran out");
+        Assert.True(growthMiB <= SparseMaxGrowthMiB, "GC: 2500 small survivors keep the heap near its live size");
+        GC.KeepAlive(survivors);
     }
 
     // ZehOS patch page-alloc-split: memory the page allocator may manage for the fragmentation test

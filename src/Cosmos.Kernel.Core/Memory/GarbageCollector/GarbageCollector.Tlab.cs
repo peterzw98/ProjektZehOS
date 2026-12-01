@@ -58,12 +58,16 @@ internal static unsafe partial class GarbageCollector
     /// </summary>
     /// <param name="ac">The allocation context to refill.</param>
     /// <param name="size">Minimum allocation size that must fit in the new TLAB.</param>
+    /// <param name="mayCollect">Whether the caller collects and retries when the refill fails. Such a
+    /// refill takes no new segment once the heap has grown by <see cref="s_heapGrowthBudget"/> since the
+    /// last collection (ZehOS patch gc-freelist, see PATCHES.md).</param>
     /// <returns><c>true</c> if the TLAB was successfully refilled; otherwise, <c>false</c>.</returns>
-    internal static bool RefillAllocContext(ref AllocContext ac, uint size)
+    internal static bool RefillAllocContext(ref AllocContext ac, uint size, bool mayCollect = false)
     {
         using (s_heapLock.AcquireCollectorLock())
         {
             s_refillCount++;
+            bool mayGrow = !mayCollect || s_heapGrowthSinceCollection < s_heapGrowthBudget;
 
             // Return unused portion of old TLAB
             StampUnusedTlab(ref ac);
@@ -101,7 +105,7 @@ internal static unsafe partial class GarbageCollector
             }
 
             // Try slow path: walk segments, allocate new segment if needed
-            buffer = AllocateObjectSlowRaw(requestSize);
+            buffer = AllocateObjectSlowRaw(requestSize, mayGrow);
             if (buffer != null)
             {
                 MemoryOp.MemSet((byte*)buffer, 0, (int)requestSize);
@@ -117,7 +121,7 @@ internal static unsafe partial class GarbageCollector
                     return SetupTlab(ref ac, buffer, size);
                 }
 
-                buffer = AllocateObjectSlowRaw(size);
+                buffer = AllocateObjectSlowRaw(size, mayGrow);
                 if (buffer != null)
                 {
                     MemoryOp.MemSet((byte*)buffer, 0, (int)size);
