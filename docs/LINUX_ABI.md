@@ -424,7 +424,10 @@ Plattformunabhängig in `ProjektZeh/Processes/Syscalls/LinuxUnixSocket.cs` und `
 | 5 | `fstat` | `S_IFSOCK` mit 0777, Größe 0 |
 
 Grenzen: Ein Socket, das sich selbst (oder einen Kreis von Sockets) in einer ungelesenen Nachricht trägt, wird nie geschlossen (Linux räumt solche Kreise mit
-einem Garbage Collector ab). Der Puffer zählt Nutzbytes, nicht den Verwaltungsaufwand je Nachricht wie Linux; wie viele Bytes bis `-EAGAIN` passen, weicht ab.
+einem Garbage Collector ab). Deshalb gilt wie in Linux 6.12 (`too_many_unix_fds`) eine Grenze: Sind im Lauf mehr als 1024 Dateien
+(RLIMIT_NOFILE) in Nachrichten unterwegs, lehnt `sendmsg` mit `SCM_RIGHTS` mit `-ETOOMANYREFS` ab (geprüft nach den Nummern, also `-EBADF` zuerst, und vor dem Anhängen, wie Linux). Abweichung: Linux nimmt Prozesse mit `CAP_SYS_RESOURCE` oder `CAP_SYS_ADMIN` (root) aus, hier gilt die Grenze auch für uid 0 (ohne GC wäre sie sonst wirkungslos); ohne GC bleibt
+ein Lauf mit verwaisten Kreisen danach an der Grenze, Linux gibt sie nach `unix_gc` wieder frei (N5-J F3). Das letzte `close` einer langen Kette
+(Socket in Socket) gibt iterativ frei, nicht rekursiv (N5-J F1). Der Puffer zählt Nutzbytes, nicht den Verwaltungsaufwand je Nachricht wie Linux; wie viele Bytes bis `-EAGAIN` passen, weicht ab.
 Rechte: `bind` legt die Socketdatei mit 0755 an, ohne `umask` (es gibt keine), und `connect` prüft nur, dass der Pfad ein Socket ist, nicht das
 Schreibrecht darauf (Linux verlangt `w`); da alle Prozesse eines Laufs eine UID haben, weicht nur ein bewusst schreibgeschützter Socketpfad ab. Pfadnamen
 werden als UTF-8 gelesen: ungültige Bytefolgen werden zu U+FFFD, zwei solche Namen können zusammenfallen. Die Socket-Sperre ist eine Blattsperre (Dateisperre vor Socket-Sperre); Senden und Empfangen warten ohne Dateisperre. Pipes und Sockets warten seit V16 mit dem
@@ -457,7 +460,9 @@ Empfänger (Linux: `ECONNREFUSED` nach ICMP). Kein `SO_LINGER`, `SO_RCVTIMEO`, `
 V27b (Review-Nachträge): `connect` mit `AF_UNSPEC` löst bei UDP die Gegenstelle (`udp_disconnect`: ohne `bind` mit Adresse wird sie 0.0.0.0, ohne `bind` mit
 Port ungleich 0 wird der Port frei) und lässt ein unverbundenes TCP-Socket ein verweigertes `connect` vergessen; ein lauschendes oder verbundenes TCP-Socket
 trennt Linux (Rückstand verwerfen, RST), hier `-EOPNOTSUPP`. Ein nichtblockierendes `connect` bei vollem Rückstand wird hier sofort angestellt (früher
-schreibbereit als bei Linux, das das SYN verwirft und wiederholt; kein `ETIMEDOUT`, wenn nie jemand `accept` ruft). `bind`, automatisches Binden und
+schreibbereit als bei Linux, das das SYN verwirft und wiederholt), aber höchstens 128 über den Rückstand hinaus: Danach verwirft der Lauschende das
+`connect` (`-EINPROGRESS`, dann `SO_ERROR` 110 `ETIMEDOUT` und `POLLERR`), sofort statt nach den SYN-Wiederholungen wie Linux, wenn nie jemand
+`accept` ruft (N5-J F2: geschlossene Verbinder ließen ihr Ende sonst ohne Grenze im Rückstand). `bind`, automatisches Binden und
 UDP-Trennen laufen unter einer Sperre je Socket (kein kurzes `-EINVAL` von `listen` neben einem `bind`); das letzte `close` gibt nur den eigenen Port frei,
 ohne die Porttabellen zu durchsuchen.
 

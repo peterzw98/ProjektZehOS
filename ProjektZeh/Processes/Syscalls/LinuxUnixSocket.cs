@@ -16,8 +16,68 @@ internal interface ILinuxInFlight
     /// <summary>Ein Verweis mehr auf <paramref name="d"/> (die Nachricht hält die Datei offen).</summary>
     void HoldInFlight(ILinuxDescriptor d);
 
-    /// <summary>Ein Verweis weniger; war es der letzte im Lauf, wird die Datei geschlossen (wie close der letzten Nummer).</summary>
-    void ReleaseInFlight(ILinuxDescriptor d);
+    /// <summary>
+    /// N5-J F3: Dateien, die Nachrichten dieses Laufs gerade halten (wie Linux' user-&gt;unix_inflight; ein Lauf gehört einem Benutzer).
+    /// Der Aufrufer hält <see cref="FileGate"/>.
+    /// </summary>
+    int InFlightCount { get; }
+
+    /// <summary>
+    /// Ein Verweis weniger; war es der letzte im Lauf, wird die Datei geschlossen (wie close der letzten Nummer). Ein so geschlossenes
+    /// Unix-Socket legt seine eigenen unterwegs gehaltenen Dateien in <paramref name="work"/> ab, statt sie hier freizugeben (N5-J F1).
+    /// </summary>
+    void ReleaseInFlight(ILinuxDescriptor d, LinuxSocketRelease work);
+}
+
+/// <summary>
+/// N5-J F1: Arbeitsliste für das Freigeben über SCM_RIGHTS-Ketten. Ein Socket kann in seiner Warteschlange ein Socket tragen, das wieder
+/// eines trägt; ein Programm baut so mit vier offenen Nummern eine Kette beliebiger Länge (je Runde socketpair, altes Paar hineinschicken,
+/// altes Paar schließen). Rekursiv freigegeben (Close → Release → ReleaseInFlight → Close) brauchte das letzte close je Glied mehrere
+/// Kernel-Stapelrahmen und lief bei langen Ketten über. Close und Release legen deshalb nur ab, was als Nächstes frei wird; Run arbeitet die
+/// Liste in einer Schleife ab, die Stapeltiefe bleibt fest. Die Liste lebt auf dem Heap des Aufrufers (Systemaufruf, kein Interruptkontext).
+/// </summary>
+internal sealed class LinuxSocketRelease
+{
+    private List<LinuxSocketFds>? _fds;
+    private List<LinuxUnixSocket>? _sockets;
+
+    /// <summary>Unterwegs gehaltene Dateien einer verworfenen Nachricht, später freizugeben.</summary>
+    public void Add(LinuxSocketFds fds) => (_fds ??= new List<LinuxSocketFds>()).Add(fds);
+
+    /// <summary>Ein Socket ohne Verweis mehr (etwa eine nicht angenommene Verbindung), später zu schließen.</summary>
+    public void Add(LinuxUnixSocket socket) => (_sockets ??= new List<LinuxUnixSocket>()).Add(socket);
+
+    /// <summary>
+    /// Arbeitet die Liste ab, bis nichts mehr frei wird. Der Aufrufer hält keine Sperre außer höchstens einer Dateisperre (FileGate vor Gate).
+    /// Haltedauer (Review F1 P3): Kommt der Aufruf aus close (ReleaseIfUnused unter dem FileGate des Aufrufers), hält dieser sein FileGate für
+    /// die ganze Kette (Zehntausende Glieder: Sekundenbruchteile bis Sekunden, LinuxOpenFiles sucht linear) und nimmt darin das FileGate der
+    /// Lauf-Eigentümer der Nachrichten (<see cref="LinuxSocketFds.ReleaseInto"/>). Das war vor F1 rekursiv genauso (gleiche Sperren, gleiche
+    /// Reihenfolge, auch die mögliche Kreuzung zweier Läufe), jetzt nur ohne Stapelüberlauf; F3 begrenzt die Länge je Lauf auf 1024 Dateien
+    /// unterwegs.
+    /// </summary>
+    public void Run()
+    {
+        while (true)
+        {
+            if (_sockets is { Count: > 0 } sockets)
+            {
+                LinuxUnixSocket s = sockets[sockets.Count - 1];
+                sockets.RemoveAt(sockets.Count - 1);
+                s.Close(this);
+                continue;
+            }
+
+            if (_fds is { Count: > 0 } fds)
+            {
+                LinuxSocketFds f = fds[fds.Count - 1];
+                fds.RemoveAt(fds.Count - 1);
+                f.ReleaseInto(0, this);
+                continue;
+            }
+
+            return;
+        }
+    }
 }
 
 /// <summary>Dateien einer Nachricht samt dem Lauf, dessen Zähler sie hält; das Freigeben braucht dessen Dateisperre.</summary>
@@ -36,11 +96,19 @@ internal sealed class LinuxSocketFds
     /// <summary>Gibt die unterwegs gehaltenen Verweise ab <paramref name="from"/> frei (verworfen oder nicht zugestellt). Nimmt die Dateisperre.</summary>
     public void Release(int from = 0)
     {
+        var work = new LinuxSocketRelease();
+        ReleaseInto(from, work);
+        work.Run();
+    }
+
+    /// <summary>Wie <see cref="Release"/>, legt aber ab, was dadurch selbst frei wird (N5-J F1: keine Rekursion über Socket-Ketten).</summary>
+    internal void ReleaseInto(int from, LinuxSocketRelease work)
+    {
         lock (Owner.FileGate)
         {
             for (int i = from; i < Files.Length; i++)
             {
-                Owner.ReleaseInFlight(Files[i]);
+                Owner.ReleaseInFlight(Files[i], work);
             }
         }
     }
@@ -163,7 +231,7 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
     public bool IsMessage => Type != SockStream;
 
     /// <summary>Beim letzten close vor dem Schließen der Kanäle; ohne Umsetzung entfällt der Aufruf.</summary>
-    partial void OnLastClose();
+    partial void OnLastClose(LinuxSocketRelease work);
 
     /// <summary>poll eines lauschenden Sockets: setzt <paramref name="listening"/> und die Ereignisse; ohne Umsetzung entfällt der Aufruf.</summary>
     partial void ListenEvents(short events, ref short result, ref bool listening);
@@ -457,12 +525,23 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
     /// </summary>
     public void Close()
     {
+        var work = new LinuxSocketRelease();
+        Close(work);
+        work.Run();
+    }
+
+    /// <summary>
+    /// Wie <see cref="Close()"/>, gibt aber nichts weiter frei: Mitgeschickte Dateien und nicht angenommene Verbindungen landen in
+    /// <paramref name="work"/> (N5-J F1). So bleibt die Stapeltiefe fest, wie lang die Kette aus Sockets in Sockets auch ist.
+    /// </summary>
+    internal void Close(LinuxSocketRelease work)
+    {
         if (Interlocked.Exchange(ref _closed, 1) != 0)
         {
             return;
         }
 
-        OnLastClose(); // V16 senior2 (LinuxUnixSocket.Listen.cs): Namen freigeben, Wartende eines Listeners wecken
+        OnLastClose(work); // V16 senior2 (LinuxUnixSocket.Listen.cs): Namen freigeben, Wartende eines Listeners wecken
 
         Link? l = Volatile.Read(ref _link);
         if (l == null)
@@ -495,14 +574,14 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
             Monitor.PulseAll(l.Gate);
         }
 
-        // Außerhalb von Gate (Reihenfolge FileGate vor Gate): Ein freigegebenes Socket kann selbst Dateien halten, die Kette endet bei
-        // Dateien ohne weitere Verweise. Zyklen (ein Socket trägt sich selbst) bleiben offen: Linux räumt sie per Garbage Collector ab,
-        // hier nicht (LINUX_ABI.md).
+        // Erst der Aufrufer gibt frei (LinuxSocketRelease.Run, außerhalb von Gate, Reihenfolge FileGate vor Gate): Ein freigegebenes Socket
+        // kann selbst Dateien halten, die Kette endet bei Dateien ohne weitere Verweise. Zyklen (ein Socket trägt sich selbst) bleiben offen:
+        // Linux räumt sie per Garbage Collector ab, hier nicht (LINUX_ABI.md).
         if (dropped != null)
         {
             foreach (LinuxSocketFds f in dropped)
             {
-                f.Release();
+                work.Add(f);
             }
         }
     }
