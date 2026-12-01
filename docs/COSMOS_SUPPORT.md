@@ -873,6 +873,12 @@ Beleg: Das rekursive Freigeben einer SCM_RIGHTS-Kette (Linux-Lauf, Probe `n5fix/
 
 Folge für Kernelcode: Rekursion, deren Tiefe ein Benutzerprogramm bestimmt, ist ein Fehler (Ketten iterativ mit Arbeitsliste abarbeiten, wie `LinuxSocketRelease`). Große Stapelpuffer (`stackalloc`) in Systemaufrufen klein halten. ZehOS hat keinen Umweg für die fehlende Schutzseite; ein Cosmos-Patch (Stapel aus Seiten mit ungemappter Seite darunter, IST-Stapel für #DF) ist nicht geplant. Nicht geprüft: VMware, echte Hardware.
 
+## GC sammelt vor dem Heapwachstum (Patch `gc-freelist`, N5, 1. Dezember 2026)
+
+Bis Cosmos `5f4a517` sammelte der GC nur, wenn ein TLAB-Refill keine Seiten mehr bekam (`GarbageCollector.AllocObjectSlow`). Bis dahin nahm jeder Refill nach der Freiliste ein neues Segment (16 Seiten oder mehr); die Löcher des letzten Sweeps wurden nur einmal je Speicherfüllung genutzt. Objekte, die eine Folge kurzlebiger Allokationen überleben, lagen danach über den ganzen Speicher verteilt, und der Sweep gibt nur ganz leere Segmente frei. Folge im Fuzz (N5, `setup_fds`-Schleife mit Sockets und Pipes, alle sterben): bei 2048 Runden „Mark stack overflow“, dann `OutOfMemoryException` in `SyncTable.Grow`, obwohl live nur etwa 9 MiB waren (WeakRef-Probe, Diag-Branch `task/lb-n5-fix-oom`, nie mergen).
+
+Der Patch `gc-freelist` (Branch `cosmos-patch/gc-freelist`, `patches/gc-freelist.md`) gibt dem Heap ein Wachstumsbudget: Live-Größe nach der letzten Sammlung, mindestens 16 MiB. Ist es verbraucht, sammelt die Allokation, bevor sie ein neues Segment nimmt. Allokationen mit gesperrten Interrupts sammeln dafür nicht. Testkern GarbageCollector (512 MB, KVM): 40000 Runden mit 16-KiB-Array, 20 Kleinobjekten und jedem 16. Kleinobjekt überlebend; Spitze des Heaps 55 bis 59 MiB statt 359 bis 379 MiB, 26 bis 27 Sammlungen statt 3. ZehOS-Fuzz-Repro (16384 Runden, alle sechs Objektarten): ohne Patch Hänger bei Runde 2048, mit Patch Ende mit Exit 0 bei 1 und 4 CPUs (388 Sammlungen). Folge für ZehOS: mehr, dafür kleinere Sammlungen; Pausenzeiten und Desktop-Bildzeit sind mit dem Patch nicht gemessen.
+
 ## Pin `3.0.97-zehos.6-smp.13` (25. November 2026)
 
 Cosmos `6b28fc44` bringt sechs Patches gegenüber `smp.12` (`fbb5e340`). Einzelheiten und Prüfungen stehen in `patches/<Kurzname>.md` des Branches `cosmos`.
