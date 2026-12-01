@@ -1,0 +1,55 @@
+#!/bin/bash
+set -euo pipefail
+
+if [[ $# != 2 || ! "$2" =~ ^[1-9][0-9]*$ ]]; then
+    echo "Aufruf: $0 <vorbereiteter Arbeitsordner> <Baujobs>" >&2
+    exit 2
+fi
+
+work=$(realpath -- "$1")
+jobs=$2
+src="$work/source"
+build="$work/build"
+toolchain="$work/project/deploy/native-builder/zehos-x86_64-linux-musl.cmake"
+sysroot="$work/sysroot"
+export HOME="$work/host-home"
+export LADYBIRD_SOURCE_DIR="$src" LADYBIRD_MAIN_SOURCE_DIR="$src"
+export VCPKG_ROOT="$src/Build/vcpkg-distribution" VCPKG_FORCE_SYSTEM_BINARIES=1
+export CARGO_HOME="$work/vendor-bundle/.cargo" CARGO_NET_OFFLINE=true CARGO_BUILD_JOBS="$jobs"
+export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=gcc
+export RUSTFLAGS="-C link-arg=--sysroot=$sysroot -C link-arg=-B$sysroot/usr/lib -C link-arg=-L$sysroot/usr/lib"
+export ZEHOS_SYSROOT="$sysroot"
+
+cd "$src"
+cmake --preset Distribution -S "$src" -B "$build" \
+    -DVCPKG_MANIFEST_INSTALL=OFF -DVCPKG_TARGET_TRIPLET=x64-linux -DVCPKG_HOST_TRIPLET=x64-linux \
+    -DVCPKG_INSTALLED_DIR="$build/vcpkg_installed" -DVCPKG_CHAINLOAD_TOOLCHAIN_FILE="$toolchain" \
+    -DZEHOS_SYSROOT="$sysroot" -DLADYBIRD_CACHE_DIR="$work/cache" -DENABLE_NETWORK_DOWNLOADS=OFF \
+    -DENABLE_GUI_TARGETS=ON -DENABLE_QT_FRONTEND=OFF -DENABLE_JS_JIT=OFF -DBUILD_TESTING=OFF \
+    -DLADYBIRD_ENABLE_CCACHE=OFF -DLADYBIRD_ENABLE_LTO=OFF -DLADYBIRD_GENERATE_SYMBOL_FILES=OFF \
+    -DLADYBIRD_ENABLE_CPPTRACE=OFF -DENABLE_INSTALL_FREEDESKTOP_FILES=OFF \
+    -DBUILD_SHARED_LIBS=OFF -DCMAKE_SKIP_RPATH=ON \
+    -DOPENSSL_SSL_LIBRARY:FILEPATH="$sysroot/usr/lib/libssl.so.3" \
+    -DOPENSSL_CRYPTO_LIBRARY:FILEPATH="$sysroot/usr/lib/libcrypto.so.3" \
+    -DOPENSSL_INCLUDE_DIR:PATH="$sysroot/usr/include"
+
+# Das Linkziel prüfen, da vcpkg beim normalen find_package seine eigene curl-Bibliothek liefert.
+link=$(ninja -C "$build" -t commands RequestServer | tail -n 1)
+if [[ "$link" != *"$sysroot/usr/lib/libcurl.so.4"* || "$link" == *libcurl.a* ]]; then
+    echo 'RequestServer muss die gemeinsame N5-C-libcurl linken.' >&2
+    exit 1
+fi
+
+if [[ ${N6_CONFIGURE_ONLY:-0} == 1 ]]; then
+    exit 0
+fi
+
+# Einzelprozess-Spitze und, falls verfügbar, Speichermaximum des Containers protokollieren.
+rc=0
+/usr/bin/time -v cmake --build "$build" --parallel "$jobs" --target \
+    AudioServer Compositor Hub ImageDecoder MediaServer RequestServer SystemProbe \
+    VideoDecoderServer WebContent WebDriver WebRTCClient js || rc=$?
+if [[ -r /sys/fs/cgroup/memory.peak ]]; then
+    cat /sys/fs/cgroup/memory.peak > "$build/memory-peak-bytes.txt"
+fi
+exit "$rc"
