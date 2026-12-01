@@ -19,6 +19,8 @@ assert c("agent-peter-senior", f"{NICK}: [FRAGE] z")[0] == "sofort"
 assert c("agent-peter-engineer", f"{NICK}: [FERTIG] task/x @abc mergebereit")[0] == "sofort"
 assert c("discord", "<Peter> hallo", target="#general")[0] == "sofort"
 assert c("agent-peter-review", "agent-peter-senior: [FERTIG] Review, an lead1 nur zur Info") is None
+assert c("agent-laser-dispatch", f"{NICK}: [FERTIG] Check")[0] == "sofort"
+assert c("agent-laser-dispatch", "agent-peter-senior: intern") is None
 assert c(NICK, f"{NICK}: eigene Zeile") is None
 assert lw.classify("2026-12-01 20:00:00 -- Verbindung vom Server geschlossen", NICK, P)[0] == "sofort"
 assert lw.classify("2026-12-01 20:00:00 << :srv 353 x = #first :a b", NICK, P) is None

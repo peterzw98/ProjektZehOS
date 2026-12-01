@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Beobachter für einen interaktiven Lead (Monitor-Werkzeug): jede ausgegebene Zeile weckt die Sitzung und kostet einen
-# Zug mit dem ganzen Kontext. Deshalb sofort nur, was eine Entscheidung braucht ([BLOCKER], [FRAGE], [FREIGABE?],
+# Zug mit dem ganzen Kontext. Deshalb sofort nur, was eine Entscheidung braucht ([BLOCKER], [FRAGE], [FREIGABE?], Nachrichten anderer Leads (agent-laser-dispatch),
 # „mergebereit“, Discord-Zeilen, Verbindungsabbruch); alle anderen Nennungen sammelt er und gibt sie gebündelt alle
 # --interval Sekunden aus, Teilzeilen „(i/n)“ zu einer Nachricht zusammengefügt.
 #   lead-watch.py --log <channel.log|log.txt> --nick <lead-nick> [--interval 900]
@@ -29,6 +29,8 @@ except ImportError:
 
 LINE = re.compile(r"^\S+ (\S+) << :([^!\s]+)!\S* PRIVMSG (\S+) :(.*)$")
 URGENT = re.compile(r"\[(BLOCKER|FRAGE|FREIGABE\?)\]|mergebereit", re.IGNORECASE)
+# Andere Leads (kein Untergebener): ihre Nachrichten an uns brauchen eine Antwort, also nie gesammelt
+PEER_LEADS = {"agent-laser-dispatch"}
 PART = re.compile(r"\s*\((\d+)/(\d+)\)\s*$")
 MAX_OUT = 400
 
@@ -48,7 +50,7 @@ def classify(raw, nick, pattern):
         return ("sofort", ts, sender, target, text)
     if not addressed(text, target, nick, pattern):
         return None
-    return ("sofort" if URGENT.search(text) else "sammeln", ts, sender, target, text)
+    return ("sofort" if URGENT.search(text) or sender.lower() in PEER_LEADS else "sammeln", ts, sender, target, text)
 
 
 def digest(items):
