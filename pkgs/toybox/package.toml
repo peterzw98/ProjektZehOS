@@ -1,0 +1,9 @@
+# Builder-Image aus deploy/native-builder/Containerfile; Platzhalter bis zum ersten Bau, dann lokalen Digest eintragen (alle Rezepte gemeinsam).
+image = "localhost/zehos-native-builder@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+# Befehlsliste, gegen die der Bau die tatsaechlich eingebauten Befehle prueft (Grundlage der [link]-Eintraege).
+local = ["commands.txt"]
+
+[[source]]
+name = "toybox-0.8.15.tar.gz"
+url = "https://landley.net/toybox/downloads/toybox-0.8.15.tar.gz"
+sha256 = "44e2bab43dfe2c171743297631ce558c6d9ed38b87a66fd751cef617574b375e"

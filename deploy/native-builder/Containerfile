@@ -6,13 +6,15 @@
 # Index-Digest von alpine:3.24.4 (Registry, 1.12.2026); amd64-Manifest sha256:0f49f331…f52b.
 FROM docker.io/library/alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
+# bash nur für die Bauskripte von toybox (#!/bin/bash); ins Sysroot gelangt es nicht.
 # Versionen fest, damit ein Neubau dieselben Werkzeuge bekommt oder sichtbar scheitert
 # (Alpine ersetzt Revisionen im Stable-Zweig; dann neue Revision mit Rückfrage eintragen).
 RUN apk add --no-cache \
         musl-dev=1.2.6-r3 \
         gcc=15.2.0-r5 g++=15.2.0-r5 libstdc++-dev=15.2.0-r5 \
         binutils=2.45.1-r1 make=4.4.1-r4 cmake=4.2.3-r0 samurai=1.2-r8 pkgconf=2.5.1-r0 \
-        linux-headers=7.0.0-r1 patch=2.8.1-r0 xz=5.8.4-r0
+        linux-headers=7.0.0-r1 patch=2.8.1-r0 xz=5.8.4-r0 \
+        bash=5.3.9-r1
 
 # Rust 1.98.0 aus dem offiziellen Dist-Archiv statt Alpines rust 1.96.1; Prüfsumme fest.
 ARG RUST_SHA256=6c4f5a01b2189bd65c62a57db6b1cf41186381e01fce39f7f5182a97ebde4d44

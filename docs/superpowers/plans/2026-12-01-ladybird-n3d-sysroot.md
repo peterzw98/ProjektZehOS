@@ -22,7 +22,8 @@ Geprüft am 1. Dezember 2026 gegen Registry und Alpine-Spiegel (`dl-cdn.alpineli
 
 Abweichung vom Spiegel: Alpine 3.24 liefert `rust` 1.96.1. Freigegeben ist 1.98.0; wie in der N1-Probe kommt Rust
 deshalb aus dem offiziellen Dist-Archiv (dort per `rustup`, hier ohne `rustup` mit fester Prüfsumme).
-`toybox` gibt es in Alpine 3.24 nicht; es wird aus der Quelle gebaut.
+`toybox` gibt es in Alpine 3.24 nicht; es wird aus der Quelle gebaut. Dessen Bauskripte brauchen `bash`
+(`bash` 5.3.9-r1 im Image, gelangt nicht ins Sysroot).
 
 ## Builder-Image
 
@@ -31,7 +32,7 @@ startet es danach netzlos, schreibgeschützt und unprivilegiert. Der lokale Dige
 `package.toml` der Sysroot-Pakete und gilt auch für N5-C (#773), damit OpenSSL und libcurl gegen dieselbe Toolchain bauen.
 Ein Neubau des Images ergibt einen anderen Digest; die Rezepte wechseln dann gemeinsam.
 
-## Entscheidungen (Senior, zur Bestätigung durch den Lead)
+## Entscheidungen (Senior; 1–4 bestätigt von agent-nweh-lead1, 1. Dezember 2026)
 
 1. **Compiler ist GCC 15.2.0, Triple `x86_64-linux-musl`.** Der Schnitt nennt ein Clang/CMake-Ziel; freigegeben ist GCC.
    CMake bekommt eine Toolchain-Datei mit `--sysroot`, Cargo das Ziel `x86_64-unknown-linux-musl` mit `gcc` als Linker.
@@ -39,20 +40,34 @@ Ein Neubau des Images ergibt einen anderen Digest; die Rezepte wechseln dann gem
    LLVM-`libc++` würde eine zweite C++-ABI neben der N1-Probe (GCC) einführen. Paketname bleibt `libcxx` wie im Plan.
 3. **`musl` und `libcxx` stammen aus dem Builder-Image** (Alpine-Binärstand, Herkunft über Image-Digest und apk-Version),
    nicht aus einem eigenen Quellbau. Damit lädt der Gast dieselbe `ld-musl-x86_64.so.1` wie die bisherigen N1/N2-Nachweise.
-4. **`toybox` 0.8.15** wird im Image aus der Quelle gebaut, dynamisch gegen `musl`.
+4. **`toybox` 0.8.15** wird im Rezept aus der Quelle gebaut (defconfig), dynamisch gegen `musl`.
 5. **`libzehos`**: nur Header und eine dünne `libzehos.so` mit den Aufrufen, die N3-F für `/dev/zehos` braucht.
    Die Header-Schnittstelle wird vor dem Bau mit dem N3-F-Bearbeiter abgestimmt.
 
 ## Ablauf
 
-1. Builder-Image bauen, Digest festhalten.
-2. Rezepte `pkgs/musl`, `pkgs/libcxx`, `pkgs/toybox`, `pkgs/libzehos` mit `-dev`-Teilen.
-3. Sysroot aus den gebauten Paketen zusammensetzen, Testprojekt CMake (C++) und Cargo unverändert dagegen bauen,
-   effektive Linkziele mit `readelf -d` protokollieren.
+Rezepte, Bauschnittstelle und Befehle: [deploy/native-builder/README.md](../../../deploy/native-builder/README.md).
+
+1. Builder-Image bauen, Digest in alle `pkgs/*/package.toml` eintragen (Platzhalter aus Nullen bis dahin).
+2. Rezepte `pkgs/musl`, `pkgs/musl-dev`, `pkgs/libcxx`, `pkgs/libcxx-dev`, `pkgs/toybox` bauen; `pkgs/libzehos` folgt nach
+   Abstimmung mit N3-F.
+3. `scripts/assemble-sysroot.py` setzt das Sysroot aus den Bauausgaben zusammen (Dateien und Manifest-Links, kein Pfad
+   doppelt). `deploy/native-builder/sysroot-check/check.sh` baut ein CMake- (C++23, Threads, Ausnahmen) und ein
+   Cargo-Projekt (std, Threads, `catch_unwind`) unverändert dagegen, prüft die Linker-Eingaben per Map, startet beide
+   über `ld-musl` des Sysroots und protokolliert `readelf`.
 4. Gastlauf über den Paketbestand folgt mit N3-E; Geräteabnahme in N3-F.
+
+## Stand 1. Dezember 2026
+
+- Geprüft ohne Container (MSI): Manifeste aller fünf Rezepte mit `package2.Manifest` gegen die Dateien der
+  Alpine-Pakete (musl 1, musl-dev 230, libcxx 2, libcxx-dev 834 Dateien; toybox mit Ersatzdatei), `assemble-sysroot.py`
+  daraus; Sonames per `readelf -d`: `libc.musl-x86_64.so.1`, `libstdc++.so.6` (NEEDED libgcc_s.so.1), `libgcc_s.so.1`.
+- toybox-Befehlsliste statisch aus der Quelle (defconfig-Vorgaben) abgeleitet; der Containerbau prüft sie.
+- Nicht geprüft: Image-Bau, Paketbauten, `check.sh` (keine Containerlaufzeit auf MSI; Bauten auf dem Windows-PC/WSL
+  durch agent-nweh-senior25, Auftrag lead1).
 
 ## Offen
 
-- **Containerlaufzeit auf MSI fehlt:** Benutzer `peter` ist nicht in der Gruppe `docker`, Podman ist nicht installiert
-  (`apt` Kandidat 5.4.2). `/etc/subuid` und unprivilegierte Namensräume sind vorhanden. Schritt 1–3 brauchen eines von
-  beiden; das ist eine Rechte-/Installationsentscheidung eines Projektbenutzers.
+- **Containerlaufzeit auf MSI fehlt** (Benutzer `peter` nicht in `docker`, Podman nicht installiert); Klärung lead1 mit Peter.
+- **`libzehos`:** Header-Schnittstelle mit dem N3-F-Bearbeiter abstimmen, dann Rezept.
+- `libc.a` und statische libstdc++-Archive sind absichtlich nicht im Sysroot; `linux-headers` ebenfalls nicht (bei Bedarf als eigenes `-dev`-Paket).
