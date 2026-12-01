@@ -17,6 +17,12 @@ internal interface ILinuxInFlight
     void HoldInFlight(ILinuxDescriptor d);
 
     /// <summary>
+    /// N5-J F3: Dateien, die Nachrichten dieses Laufs gerade halten (wie Linux' user-&gt;unix_inflight; ein Lauf gehört einem Benutzer).
+    /// Der Aufrufer hält <see cref="FileGate"/>.
+    /// </summary>
+    int InFlightCount { get; }
+
+    /// <summary>
     /// Ein Verweis weniger; war es der letzte im Lauf, wird die Datei geschlossen (wie close der letzten Nummer). Ein so geschlossenes
     /// Unix-Socket legt seine eigenen unterwegs gehaltenen Dateien in <paramref name="work"/> ab, statt sie hier freizugeben (N5-J F1).
     /// </summary>

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -20,7 +21,7 @@ public sealed class LinuxUnixSocketTests
     private const int Stream = 1, Seqpacket = 5, Dgram = 2, SockNonblock = 0x800, SockCloexec = 0x80000;
     private const int MsgPeek = 2, MsgCtrunc = 8, MsgTrunc = 0x20, MsgDontwait = 0x40, MsgWaitall = 0x100;
     private const long EBADF = 9, EAGAIN = 11, EFAULT = 14, EINVAL = 22, EPIPE = 32, ENOTSOCK = 88, EMSGSIZE = 90, ESOCKTNOSUPPORT = 94,
-        EAFNOSUPPORT = 97, EISCONN = 106, ECONNREFUSED = 111;
+        EAFNOSUPPORT = 97, EISCONN = 106, ETOOMANYREFS = 109, ECONNREFUSED = 111;
 
     private sealed class Pages : IUserPages
     {
@@ -440,7 +441,8 @@ public sealed class LinuxUnixSocketTests
     public void LangeScmRightsKetteWirdOhneRekursionFreigegeben()
     {
         // N5-J F1: Je Runde trägt ein neues Paar das alte; das letzte close gab früher Glied für Glied rekursiv frei und lief über den
-        // Stapel. Ein Thread mit kleinem Stapel macht den Überlauf auf dem Host sichtbar (ohne Fix stürzt der Testprozess ab).
+        // Stapel. Ein Thread mit kleinem Stapel macht den Überlauf auf dem Host sichtbar (ohne Fix stürzt der Testprozess ab). Seit F3
+        // endet die Kette nach gut 1024 Gliedern mit ETOOMANYREFS; 64 KiB Stapel reichen dafür ohne Fix nicht.
         Exception? error = null;
         var t = new System.Threading.Thread(() =>
         {
@@ -451,15 +453,26 @@ public sealed class LinuxUnixSocketTests
                 var (a, b) = f.SocketPair(Stream);
                 Assert.AreEqual(1, f.SendMsg(a, B("p"), [w]));
                 Assert.AreEqual(0, Fixture.Call(f.Parent, Close, (ulong)w));
+                int links = 0;
                 for (int i = 0; i < 20000; i++)
                 {
                     var (x, y) = f.SocketPair(Stream);
-                    Assert.AreEqual(1, f.SendMsg(x, B("s"), [a, b]));
+                    long sent = f.SendMsg(x, B("s"), [a, b]);
+                    if (sent == -ETOOMANYREFS)
+                    {
+                        Assert.AreEqual(0, Fixture.Call(f.Parent, Close, (ulong)x));
+                        Assert.AreEqual(0, Fixture.Call(f.Parent, Close, (ulong)y));
+                        break;
+                    }
+
+                    Assert.AreEqual(1, sent);
+                    links++;
                     Assert.AreEqual(0, Fixture.Call(f.Parent, Close, (ulong)a));
                     Assert.AreEqual(0, Fixture.Call(f.Parent, Close, (ulong)b));
                     (a, b) = (x, y);
                 }
 
+                Assert.IsTrue(links >= 500, "Kette: " + links);
                 Assert.AreEqual(0, Fixture.Call(f.Parent, Close, (ulong)a));
                 Assert.AreEqual(0, Fixture.Call(f.Parent, Close, (ulong)b), "letztes close gibt die ganze Kette frei");
                 Assert.AreEqual(0, f.ReadBytes(r, 16, out _), "die Pipe am Ende der Kette ist zu: EOF");
@@ -468,13 +481,49 @@ public sealed class LinuxUnixSocketTests
             {
                 error = e;
             }
-        }, 256 * 1024);
+        }, 64 * 1024);
         t.Start();
         t.Join();
         if (error != null)
         {
             throw error;
         }
+    }
+
+    [TestMethod]
+    public void DateienUnterwegsSindAufRlimitNofileBegrenzt()
+    {
+        // N5-J F3: wie Linux too_many_unix_fds: Sind mehr als RLIMIT_NOFILE (1024) Dateien unterwegs, lehnt sendmsg mit ETOOMANYREFS ab;
+        // geprüft vor dem Anhängen. Fünf Nachrichten zu je 250 Dateien: die fünfte geht noch (1000 unterwegs), die sechste nicht (1250).
+        var f = new Fixture();
+        var (a, b) = f.SocketPair(Seqpacket);
+        var (r, w) = f.MakePipe();
+        int[] many = Enumerable.Repeat(w, 250).ToArray();
+        for (int i = 0; i < 5; i++)
+        {
+            Assert.AreEqual(1, f.SendMsg(a, B("m"), many), "Nachricht " + i);
+        }
+
+        Assert.AreEqual(-ETOOMANYREFS, f.SendMsg(a, B("m"), many));
+        Assert.AreEqual(-ETOOMANYREFS, f.SendMsg(a, B("m"), [w]), "auch eine einzelne Datei");
+        Assert.AreEqual(1, f.SendMsg(a, B("n")), "ohne Dateien geht es weiter");
+
+        // Empfangen gibt die Verweise der Nachricht ab: 1000 unterwegs, wieder erlaubt.
+        Assert.AreEqual(1, f.RecvMsg(b, 16, 2048, out _, out int[] got, out _));
+        Assert.AreEqual(250, got.Length);
+        foreach (int fd in got)
+        {
+            Assert.AreEqual(0, Fixture.Call(f.Parent, Close, (ulong)fd));
+        }
+
+        Assert.AreEqual(1, f.SendMsg(a, B("m"), [w]));
+
+        // Schließen verwirft alles Ungelesene; danach ist kein Schreiber der Pipe mehr offen.
+        Assert.AreEqual(0, Fixture.Call(f.Parent, Close, (ulong)w));
+        Assert.AreEqual(0, Fixture.Call(f.Parent, Close, (ulong)b));
+        Assert.AreEqual(0, Fixture.Call(f.Parent, Close, (ulong)a));
+        Assert.AreEqual(0, f.ReadBytes(r, 16, out _), "alle Verweise frei: EOF");
+        Assert.AreEqual(1, f.SendMsg(f.SocketPair(Stream).A, B("m"), [r]), "Zähler wieder bei 0");
     }
 
     [TestMethod]

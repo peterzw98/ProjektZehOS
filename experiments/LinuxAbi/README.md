@@ -67,6 +67,8 @@ Gegenprobe `futex_stress` (Host, Linux): mit `-DFUTEX_STRESS_NOLOCK` fehlt der M
 | Programm | prüft |
 | --- | --- |
 | `scm_chain` | F1 (N5-J Teil 2, Branch `task/lb-n5-fuzz`, `docs/N5J_PRUEFSTELLEN.md`): Kette aus 10000 Unix-Sockets, je eines per `SCM_RIGHTS` im nächsten, nur vier Nummern offen; das letzte `close` gibt die Kette frei (Pipe am Ende sieht EOF). Ohne Fix rekursiv, Stapelüberlauf; mit Grenze für Dateien unterwegs endet die Kette früher mit `ETOOMANYREFS` |
+| `scm_cycle` | F3: 5000 Paare, die ihre eigenen Enden tragen (Zyklen ohne GC nie frei); das erste `ETOOMANYREFS` kommt nach 400 bis 1100 Runden (Grenze RLIMIT_NOFILE 1024 wie Linux' `too_many_unix_fds`) |
+| `tcp_backlog` | F2: 3000 nichtblockierende `connect` auf `listen(l, 0)`, je gleich geschlossen, ohne `accept`: danach warten höchstens 131 Verbindungen (ZehOS: 1 + 128 Überhang, Linux: 1), der Lauschende arbeitet weiter |
 
 ## Satz S1
 
