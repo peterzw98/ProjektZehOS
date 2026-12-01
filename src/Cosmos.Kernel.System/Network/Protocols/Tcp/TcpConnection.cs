@@ -100,6 +100,14 @@ internal class TcpConnection : IDisposable
     public Status Status { get; set; }
 
     /// <summary>
+    /// ZehOS patch tcp-synsent-rst, see PATCHES.md: set when the peer
+    /// answered our SYN with an acceptable RST, so connect can report
+    /// ConnectionRefused instead of waiting for its timeout. Whoever sends a
+    /// new SYN clears it.
+    /// </summary>
+    public bool Refused { get; set; }
+
+    /// <summary>
     /// Whether the connection has been detached from its owning socket:
     /// Close() already returned but the peer has not finished the FIN
     /// handshake yet. A detached state machine keeps processing packets in
@@ -465,6 +473,27 @@ internal class TcpConnection : IDisposable
     /// </summary>
     public void ProcessSynSent(TcpPacket packet)
     {
+        // ZehOS patch tcp-synsent-rst, see PATCHES.md: RFC 9293 section
+        // 3.10.7.3 checks the ACK, then RST, before SYN. A closed port answers
+        // the SYN with RST|ACK; the ACK branch below used to take that for the
+        // handshake's last step and reported ESTABLISHED. An RST counts only
+        // with an acceptable ACK, otherwise it is dropped (blind reset).
+        if (packet._rst)
+        {
+            if (packet._ack && IsSynSentAckAcceptable(packet.AckNumber))
+            {
+                // Before Status: a waiter that sees CLOSED reads the reason.
+                Refused = true;
+                Status = Status.CLOSED;
+                Serial.WriteString("[TCP] Connection refused by remote computer.\n");
+            }
+            else
+            {
+                Serial.WriteString("[TCP] RST without acceptable ACK at SYN_SENT, dropped.\n");
+            }
+            return;
+        }
+
         if (packet._syn)
         {
             TCB.IRS = packet.SequenceNumber;
@@ -513,11 +542,16 @@ internal class TcpConnection : IDisposable
             Status = Status.CLOSED;
             Serial.WriteString("[TCP] Connection closed! (FIN received on SYN_SENT state).\n");
         }
-        else if (packet._rst)
-        {
-            Status = Status.CLOSED;
-            Serial.WriteString("[TCP] Connection refused by remote computer.\n");
-        }
+    }
+
+    /// <summary>
+    /// ZehOS patch tcp-synsent-rst, see PATCHES.md: whether an ACK in
+    /// SYN_SENT acknowledges our SYN, ISS &lt; ack &lt;= SndNxt in sequence
+    /// space (RFC 9293 section 3.10.7.3, SND.UNA equals ISS here).
+    /// </summary>
+    internal bool IsSynSentAckAcceptable(uint ackNumber)
+    {
+        return (int)(ackNumber - TCB.ISS) > 0 && (int)(ackNumber - TCB.SndNxt) <= 0;
     }
 
     /// <summary>
