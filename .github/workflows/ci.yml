@@ -134,6 +134,10 @@ jobs:
       - name: Check relative Markdown links and anchors
         run: python3 scripts/check-doc-links.py
 
+      # Warnt nur: Das Alter des Bundles ist kein Fehler des geprueften PRs (docs/regeln/VERSION.md; Zeitplan: tls-roots.yml).
+      - name: Check age of the embedded TLS root bundle
+        run: python3 scripts/check-tls-roots-age.py
+
       # shellcheck ist auf dem Runner vorinstalliert. Fehler und Warnungen brechen ab, Hinweise (info/style) nicht.
       - name: Lint shell scripts
         run: git ls-files '*.sh' ':!:**/ThirdParty/**' | xargs shellcheck --severity=warning

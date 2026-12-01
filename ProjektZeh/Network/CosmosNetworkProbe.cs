@@ -151,9 +151,9 @@ internal static class CosmosNetworkProbe
         var allowedSession = new NetworkProbeSession(true);
         Check(ProjektZeh.Runtime.Wasm.WasmRuntime.Run(module, "run", 100000, deniedSession, out int deniedStatus, out _) == ProjektZeh.Runtime.Wasm.WasmStatus.Ok && deniedStatus == 2, "Wasm import denies network");
         Check(ProjektZeh.Runtime.Wasm.WasmRuntime.Run(module, "run", 100000, allowedSession, out int allowedStatus, out _) == ProjektZeh.Runtime.Wasm.WasmStatus.Ok && allowedStatus == 0, "Wasm import allows network");
-        var denied = new ProjektZeh.Runtime.Wasm.WasmNetworkSession(new ProjektZeh.Runtime.Wasm.CosmosWasmNetworkConnector(), false);
+        var denied = new ProjektZeh.Runtime.Wasm.WasmNetworkSession(new ProjektZeh.Network.CosmosAppNetworkConnector(ProjektZeh.Runtime.Wasm.WasmNetworkSession.Quota), false);
         Check(denied.Open("10.0.2.2", 18080, 0, out _) == 2, "Wasm network capability");
-        var network = new ProjektZeh.Runtime.Wasm.WasmNetworkSession(new ProjektZeh.Runtime.Wasm.CosmosWasmNetworkConnector(), true);
+        var network = new ProjektZeh.Runtime.Wasm.WasmNetworkSession(new ProjektZeh.Network.CosmosAppNetworkConnector(ProjektZeh.Runtime.Wasm.WasmNetworkSession.Quota), true);
         Check(network.Open("10.0.2.2", 18080, 0, out int handle) == 0, "Wasm net open");
         var clock = Stopwatch.StartNew();
         int status;
@@ -177,7 +177,7 @@ internal static class CosmosNetworkProbe
         string response = System.Text.Encoding.ASCII.GetString(data, 0, total);
         Check(eof && response.Contains("ZehOS network probe", StringComparison.Ordinal), "Wasm net response");
         Check(network.Close(handle) == 0 && network.CloseAll() == 0, "Wasm net close");
-        var pending = new ProjektZeh.Runtime.Wasm.WasmNetworkSession(new ProjektZeh.Runtime.Wasm.CosmosWasmNetworkConnector(), true);
+        var pending = new ProjektZeh.Runtime.Wasm.WasmNetworkSession(new ProjektZeh.Network.CosmosAppNetworkConnector(ProjektZeh.Runtime.Wasm.WasmNetworkSession.Quota), true);
         Check(pending.Open("10.0.2.200", 18080, 0, out int blocked) == 0, "Wasm blocked open");
         Thread.Sleep(300);
         Check(pending.Status(blocked) == 6, "Wasm connect did not remain pending");
@@ -196,8 +196,9 @@ internal static class CosmosNetworkProbe
     private static void CheckWasmTls(byte[] probeCa)
     {
         var anchors = TlsTransport.LoadAnchors(probeCa);
-        var network = new ProjektZeh.Runtime.Wasm.WasmNetworkSession(new ProjektZeh.Runtime.Wasm.CosmosWasmNetworkConnector(host =>
-            TlsTransport.CreateClient(host, ProjektZeh.Security.CosmosSaltSource.Fill, anchors, ProjektZeh.SystemServices.SystemClock.UtcNow, true)), true);
+        var network = new ProjektZeh.Runtime.Wasm.WasmNetworkSession(new ProjektZeh.Network.CosmosAppNetworkConnector(ProjektZeh.Runtime.Wasm.WasmNetworkSession.Quota, (host, deadline) =>
+            TlsTransport.CreateClient(host, ProjektZeh.Security.CosmosSaltSource.Fill, anchors, ProjektZeh.SystemServices.SystemClock.UtcNow, true,
+                deadline)), true);
         int tls = ProjektZeh.Runtime.Wasm.WasmNetworkSession.FlagTls;
         int status;
         // Der eine Netzwerkworker kann noch im blockierenden Cosmos-Connect zu 10.0.2.200 aus CheckWasmNetwork haengen;

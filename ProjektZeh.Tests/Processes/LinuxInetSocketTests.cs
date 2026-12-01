@@ -422,6 +422,44 @@ public sealed class LinuxInetSocketTests
     }
 
     [TestMethod]
+    public void UeberlaufDesRueckstandsIstBegrenzt()
+    {
+        // N5-J F2: nichtblockierende Verbinder, die gleich wieder schließen, ließen ihr angestelltes Ende ohne Grenze im Rückstand.
+        // Rückstand 0 nimmt eine Verbindung, darüber MaxOverfill; danach verworfen: EINPROGRESS, dann SO_ERROR ETIMEDOUT.
+        int ls = Sock(Stream | SockNonblock);
+        Assert.AreEqual(0, Call(LinuxSyscalls.Listen, (ulong)ls, 0));
+        int port = PortOf(ls);
+        int queued = LinuxUnixSocket.MaxOverfill + 1;
+        for (int i = 0; i < queued; i++)
+        {
+            int c = Sock(Stream | SockNonblock);
+            Assert.AreEqual(i == 0 ? 0 : -EINPROGRESS, Connect(c, LinuxUnixSocket.Loopback, port), "Verbinder " + i);
+            Assert.AreEqual(0, Call(Close, (ulong)c));
+        }
+
+        int dropped = Sock(Stream | SockNonblock);
+        Assert.AreEqual(-EINPROGRESS, Connect(dropped, LinuxUnixSocket.Loopback, port));
+        Assert.AreEqual(4 | 8 | 0x10, PollEvents(dropped, 4), "POLLOUT|POLLERR|POLLHUP");
+        Assert.AreEqual(0, GetOpt(dropped, 1, 4 /* SO_ERROR */, out int err));
+        Assert.AreEqual(110, err, "ETIMEDOUT");
+
+        int accepted = 0;
+        long a;
+        while ((a = Call(LinuxSyscalls.Accept, (ulong)ls, 0, 0)) >= 0)
+        {
+            _ = ReadBytes((int)a, out long r);
+            Assert.AreEqual(0, r, "Verbinder schon zu: EOF");
+            Assert.AreEqual(0, Call(Close, (ulong)a));
+            accepted++;
+        }
+
+        Assert.AreEqual(-11, a, "leer: EAGAIN");
+        Assert.AreEqual(queued, accepted, "Rückstand begrenzt");
+        int again = Sock(Stream | SockNonblock);
+        Assert.AreEqual(0, Connect(again, LinuxUnixSocket.Loopback, port), "nach accept wieder Platz");
+    }
+
+    [TestMethod]
     public void ConnectAufLauschendesOderVerbundenesIstEisconn()
     {
         int ls = Listener(out int port);

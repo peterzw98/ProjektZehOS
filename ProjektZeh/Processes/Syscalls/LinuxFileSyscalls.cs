@@ -125,8 +125,10 @@ internal static partial class LinuxSyscalls
     /// <summary>
     /// Schließt eine Datei erst, wenn keine Nummer mehr auf sie zeigt (dup teilt die offene Datei wie bei Linux). Der Aufrufer hält FileGate.
     /// Die Tabelle hat keine Aufzählung; FileMaxFds Abfragen je close sind billig gegenüber einer Datei-I/O.
+    /// Mit <paramref name="work"/> (Freigabe aus einer SCM_RIGHTS-Nachricht) gibt ein Unix-Socket seine eigenen Nachrichten nicht hier frei,
+    /// sondern legt sie dort ab (N5-J F1: Socket-Ketten ohne Rekursion).
     /// </summary>
-    internal static long ReleaseIfUnused(ILinuxProcess p, ILinuxDescriptor d)
+    internal static long ReleaseIfUnused(ILinuxProcess p, ILinuxDescriptor d, LinuxSocketRelease? work = null)
     {
         if (d is not ILinuxFile and not LinuxPipeEnd and not LinuxUnixSocket and not ILinuxAnonFile)
         {
@@ -154,6 +156,12 @@ internal static partial class LinuxSyscalls
 
         if (d is LinuxUnixSocket socket)
         {
+            if (work != null)
+            {
+                socket.Close(work); // N5-J F1: der Aufrufer arbeitet die Liste ab
+                return 0;
+            }
+
             socket.Close(); // V16: Gegenseite sieht EOF/EPIPE, Ungelesenes und mitgeschickte Dateien verfallen
             return 0;
         }
