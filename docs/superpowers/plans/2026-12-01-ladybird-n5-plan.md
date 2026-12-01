@@ -69,7 +69,7 @@ Gerät `/dev/zehos` (Zeichengerät, je `open` ein unsichtbares Fenster bis zum e
 
 - **Inhalt:** Zuerst `master` in `story/ladybird` mergen (#752, #761, #770 ändern `CosmosWasmNetwork.cs`, `WasmRuntime*.cs`, `zehos_host_wamr.c`). Danach ohne Verhaltensänderung verschieben:
   - TCP-Verbindungsaufbau und DNS aus `CosmosWasmNetwork.cs` nach `ProjektZeh/Network/` (neutraler Connector, Wasm nutzt ihn weiter, Grenze 4 bleibt im Wasm-Teil).
-  - `SavePathGuard`, `SaveDiskSpace` und die Wurzel aus `WasmSaveStore.CreateRoot` nach `ProjektZeh/Storage/AppSave/`; die WASI-Fehlercodes bleiben in `WasmSaveStore`.
+  - Die statischen Delegates `SavePathGuard` und `SaveDiskSpace` (`WasmRuntime.cs`, gesetzt in `Kernel.cs`) und die Wurzel aus `WasmSaveStore.CreateRoot` in eine neutrale Klasse `ProjektZeh/Storage/AppSave/AppSaveEnvironment.cs`; `WasmRuntime` liest sie von dort, die WASI-Fehlercodes bleiben in `WasmSaveStore`.
 - **Fertig:** Hosttests unverändert grün, Desktop mit Doom und NetSurf (Wasm) im Gast wie vorher, Review ohne P1/P2. Ohne N5-0 würde N5-K Stufe 2 Code löschen, den A und B brauchen.
 
 ### N5-A Netz für native Programme
