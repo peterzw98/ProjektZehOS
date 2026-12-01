@@ -763,6 +763,7 @@ public class Kernel : Sys.Kernel
     // heap stays near what lives in it.
     private const int SparseRounds = 40000;
     private const ulong SparseMaxGrowthMiB = 48;
+    private const ulong SparseMaxPeakGrowthMiB = 64;
 
     private static void TestGCHeapSparseSurvivorsStayNearLive()
     {
@@ -774,8 +775,15 @@ public class Kernel : Sys.Kernel
         object?[] survivors = new object?[SparseRounds / 16 + 1];
         int kept = 0;
         object? sink = null;
+        ulong peak = heapBefore;
         for (int i = 1; i <= SparseRounds; i++)
         {
+            if (i % 1000 == 0)
+            {
+                ulong size = CoreGC.GetGenerationSize(0);
+                peak = size > peak ? size : peak;
+            }
+
             sink = new byte[OpaqueLength(16384)];
             for (int k = 0; k < 20; k++)
             {
@@ -795,11 +803,14 @@ public class Kernel : Sys.Kernel
         CoreGC.GetStats(out int collsAfter, out _);
         int budget = CoreGC.BudgetCollections - budgetBefore;
         ulong growthMiB = heapAfter > heapBefore ? (heapAfter - heapBefore) >> 20 : 0;
+        ulong peakGrowthMiB = (peak - heapBefore) >> 20;
 
         Serial.WriteString("[GarbageCollector] sparse survivors: heap ");
         Serial.WriteNumber(heapBefore >> 10);
         Serial.WriteString(" -> ");
         Serial.WriteNumber(heapAfter >> 10);
+        Serial.WriteString(" KiB, peak ");
+        Serial.WriteNumber(peak >> 10);
         Serial.WriteString(" KiB, free ");
         Serial.WriteNumber(free >> 10);
         Serial.WriteString(" KiB, collections ");
@@ -814,6 +825,7 @@ public class Kernel : Sys.Kernel
             Assert.True(survivors[i] is object[] { Length: 2 }, "GC: the survivors are intact");
         }
 
+        Assert.True(peakGrowthMiB <= SparseMaxPeakGrowthMiB, "GC: the heap does not grow over memory between collections");
         Assert.True(growthMiB <= SparseMaxGrowthMiB, "GC: 2500 small survivors keep the heap near its live size");
         Assert.True(budget > 0, "GC: the churn collected for the growth budget before the pages ran out");
         GC.KeepAlive(survivors);
