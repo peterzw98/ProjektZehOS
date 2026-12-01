@@ -116,6 +116,11 @@ internal static partial class LinuxSyscalls
                 return -FileENOLCK; // F4: Tabelle voll
             }
 
+            if (type == LinuxFileLocks.Unlock && locking.FileLocks.UnlockSplitWouldOverflow(st.Dev, st.Ino, locking.LockOwner, owner, first, last))
+            {
+                return -FileENOLCK; // Unlock mitten in einem Bereich braucht einen zweiten Eintrag (Linux: ENOLCK)
+            }
+
             return locking.FileLocks.TrySet(st.Dev, st.Ino, locking.LockOwner, owner, type, first, last) ? 0 : -EAGAIN;
         }
 
@@ -138,6 +143,7 @@ internal static partial class LinuxSyscalls
 
     /// <summary>
     /// flock(2) mit gehaltener FileGate: LOCK_SH/LOCK_EX/LOCK_UN auf die ganze Datei, Besitzer ist die offene Datei (dup und fork teilen sie, ein
+    /// Grenze: je offene Datei höchstens ein flock-Eintrag (Wechsel ersetzt ihn), flock braucht deshalb keine eigene Tabellengrenze.
     /// zweites open ist ein anderer Besitzer). flock- und fcntl-Sperren sehen einander nicht (Linux seit 2.0). Wie Linux <c>flock_lock_inode</c>
     /// fällt die eigene alte Sperre vor dem neuen Versuch; ein Umstufen ist also nicht atomar, und zwei Leser, die gleichzeitig auf LOCK_EX
     /// umstufen, verklemmen sich nicht. Konflikt: -EAGAIN (= EWOULDBLOCK); ohne LOCK_NB wartet <see cref="DoFcntlLockWait"/>.

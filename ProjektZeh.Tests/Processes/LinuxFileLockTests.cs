@@ -116,6 +116,26 @@ public sealed class LinuxFileLockTests
     }
 
     [TestMethod]
+    public void UnlockMitteTeiltNichtUeberDieGrenzeHinaus()
+    {
+        var (a, ma) = NewProcess(1);
+        int fa = OpenFile(a, ma);
+        const long ENOLCK = 37;
+        Assert.AreEqual(0, Lock(a, ma, fa, SetLk, Wr, 0, 1_000_000_000));
+        long r = 0;
+        int i = 0;
+        // Einzel-Unlocks mitten im grossen Bereich teilen ihn; die Tabelle darf nicht ueber MaxRanges wachsen.
+        for (; i < LinuxFileLocks.MaxRanges + 10 && r == 0; i++)
+        {
+            r = Lock(a, ma, fa, SetLk, Un, 10L * (i + 1), 1);
+        }
+
+        Assert.AreEqual(-ENOLCK, r);
+        Assert.IsTrue(i <= LinuxFileLocks.MaxRanges, $"Versuche {i}");
+        Assert.AreEqual(0, Lock(a, ma, fa, SetLk, Un, 0, 1), "Lösen am Rand teilt nicht und geht immer");
+    }
+
+    [TestMethod]
     public void WriteLockBlocksOtherProcessUntilClose()
     {
         var (a, ma) = NewProcess(1);

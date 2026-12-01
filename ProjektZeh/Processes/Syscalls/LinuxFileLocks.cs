@@ -48,6 +48,29 @@ internal sealed class LinuxFileLocks
     /// <summary>true, wenn ein weiteres Setzen die Grenze <see cref="MaxRanges"/> sprengen könnte (ein Setzen fügt höchstens zwei Bereiche hinzu).</summary>
     public bool NearLimit => _ranges.Count + 2 > MaxRanges;
 
+    /// <summary>
+    /// true, wenn Lösen von [start, end] einen eigenen Bereich in zwei Stücke teilte und die Tabelle dafür voll ist (Linux: -ENOLCK beim
+    /// Teilen in <c>posix_lock_inode</c>, wenn kein Ersatzeintrag mehr zu bekommen ist). Lösen ohne Teilen gelingt immer.
+    /// </summary>
+    public bool UnlockSplitWouldOverflow(ulong dev, ulong ino, int pid, object? ofd, long start, long end)
+    {
+        if (_ranges.Count + 1 <= MaxRanges)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < _ranges.Count; i++)
+        {
+            Range r = _ranges[i];
+            if (r.Dev == dev && r.Ino == ino && !r.Flock && SameOwner(r, pid, ofd) && r.Start < start && end < r.End)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>Anzahl gehaltener Bereiche (Tests).</summary>
     public int Count => _ranges.Count;
 
