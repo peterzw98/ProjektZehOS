@@ -168,6 +168,11 @@ internal static unsafe class CosmosLinuxRun
         public required LinuxUserProcess Process;
         public SchedulerThread? Sched;
         public int Slot;
+#if ZEHOS_LINUX_RUN_PROBE
+
+        /// <summary>Probe N5-J F1: Wächtermuster am Boden des Kernelstapels angelegt (<see cref="CosmosKernelStackCanary"/>).</summary>
+        public bool StackCanary;
+#endif
 
         /// <summary>Frame des laufenden Aufrufs (nur auf dem eigenen Kernelstack gültig, nur dort gelesen).</summary>
         public UserFrame* Frame;
@@ -1252,6 +1257,13 @@ internal static unsafe class CosmosLinuxRun
         me.Frame = frame;
         try
         {
+#if ZEHOS_LINUX_RUN_PROBE
+            if (!me.StackCanary)
+            {
+                me.StackCanary = CosmosKernelStackCanary.Arm(me.Sched);
+            }
+
+#endif
             if (me.FaultReportPending)
             {
                 me.FaultReportPending = false;
@@ -1271,6 +1283,13 @@ internal static unsafe class CosmosLinuxRun
             var args = call;
             long takenBefore = me.Process.SignalsTaken;
             long result = LinuxSyscalls.Dispatch(ref args, me.Process);
+#if ZEHOS_LINUX_RUN_PROBE
+            if (me.StackCanary && !CosmosKernelStackCanary.Intact(me.Sched!))
+            {
+                throw new InvalidOperationException("Kernelstapel übergelaufen (Probe)"); // beendet den Lauf, nicht den Kernel
+            }
+
+#endif
             if (me.Resume)
             {
                 ResumeParent(me, frame);

@@ -68,9 +68,11 @@ SPECIAL = {
     # N5-J: Fuzz mit fester Saat (10^6 Aufrufe, rund 6 s; Waechterprozess daneben), danach zz_alive. Nur KVM (Plan: KVM 1 und 4 CPUs); die
     # Ausgabe ist deterministisch, geprueft wird der Status (Fehler enden mit Exit 1, ein Haenger mit signal 9).
     "fuzz": {"expected": None, "accel": {"kvm"}, "status": {"syscall_fuzz": "exit 0", "zz_alive": "exit 0"}},
+    # N5-J Fixproben (Socket-Dateien): selbstpruefend, Exit 0 (scm_chain: F1, lange SCM_RIGHTS-Kette).
+    "n5fix": {"expected": None, "status": {"scm_chain": "exit 0"}},
     "v50": {"expected": None, "status": {"oom_brk": "exit 0", "oom_mmap": "signal 9", "oom_big": "signal 9", "oom_shared": "signal 9", "oom_small": "exit 0", "oom_fork": "exit 0", "oom_thr": "signal 9", "oom_memfd": "exit 0", "oom_edge": "signal 9", "oom_loop": "exit 0", "oom_probe": "exit 0", "zz_alive": "exit 0"}},
 }
-DEFAULT_SETS = ["s1", "s3", "v3", "v7b", "v9", "v10", "v11", "v14", "v15", "v16", "v17", "v18", "v29c", "v7bfull", "v50", "n4smp", "fuzz"]
+DEFAULT_SETS = ["s1", "s3", "v3", "v7b", "v9", "v10", "v11", "v14", "v15", "v16", "v17", "v18", "v29c", "v7bfull", "v50", "n4smp", "n5fix", "fuzz"]
 # Saetze ohne Gast-Lauf ueber das Buendel (Hilfsprogramme anderer Saetze oder eigener Bau)
 SKIPPED = {"v3neg": "Hilfsprogramme fuer v3 (spin)", "v3stdin": "Desktop-Terminal: scripts/test-linux-stdin.py",
            "tools": "eigener Bau (toybox/Rust), kein Buendellauf"}
