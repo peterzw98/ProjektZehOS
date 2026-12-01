@@ -1,0 +1,11 @@
+image = "docker.io/library/alpine@sha256:0f49f331d9212aff11b932863be4eb01cdf962969aa86dab7d1ee21ac6f5f52b"
+
+[[source]]
+name = "ca-certificates-bundle-20261020-r0.apk"
+url = "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/ca-certificates-bundle-20261020-r0.apk"
+sha256 = "bb008f6d214b6af7576324659856fb63dc8dcb4373f8345ff706388696f1254d"
+
+[[source]]
+name = "MPL-2.0.txt"
+url = "https://www.mozilla.org/MPL/2.0/index.txt"
+sha256 = "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04"
