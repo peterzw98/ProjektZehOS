@@ -100,10 +100,25 @@ Grenzen (Review V2, bewusst offen):
   `brk`, `mmap`) entstehen genullt beim ersten Zugriff (Seitenfehler oder Kernelzugriff über `IUserMemory`, der dieselben Rechte prüft und alles oder nichts kopiert).
   `mprotect` behält Frame und Inhalt (auch über `PROT_NONE`). `PROT_WRITE|PROT_EXEC` scheitert (W^X: `mmap` `-ENOMEM`, `mprotect` `-ENOMEM`; Abweichung von Linux, bewusst: Ladybird läuft ohne JIT, ein Programm mit JIT bräuchte einen Cosmos-Patch).
   Anonyme Abbildungen ab 16 TiB (`MmapBase`), `brk` wächst bis an die nächste Belegung; höchstens 512 MiB Frames je Prozess, darüber Abbruch.
+  Grenze (#735 P3-2, offen): Die Frames der Seitentabellen zählen nicht gegen die 512 MiB. Cosmos legt sie beim Abbilden selbst an (`PageTables`, ohne
+  Kernel-Reserve) und gibt leere Tabellen erst mit der ganzen Tabelle am Prozessende frei. Dicht belegter Speicher braucht etwa 1/512 dazu; wer Seiten
+  verstreut abbildet (auch nach `munmap` an immer neuen Adressen), sammelt Tabellen ohne lebende Frames, die die 512 MiB nicht begrenzen. Gebremst werden
+  sie nur durch die Kernel-Reserve (V43): Ein neuer Nutzer-Frame entsteht nur, solange mehr als die Reserve frei ist; ein Abbilden ohne neuen Frame
+  (geteilter Frame von memfd oder Datei, Seitenfehler auf einen vorhandenen, nicht abgebildeten Frame, etwa im `fork`-Kind nach `PROT_NONE`, und
+  `mprotect`) nur, solange mehr als die Reserve plus drei Seiten frei sind (#735 Review P2-1; sonst Seitenfehler als Speichermangel, SIGKILL, und
+  `mprotect` `-ENOMEM`, die Seite bleibt dann unabgebildet und wird beim nächsten Zugriff nachgeholt). Die Prüfung ist ein Schnappschuss ohne Sperre:
+  gleichzeitige Seitenfehler mehrerer Threads oder Prozesse können je bis zu drei Tabellen in die Reserve legen. Ob der Kernel nach dem Füllen bis an die
+  Reserve bedienbar bleibt, ist nicht im Gast geprüft (kein Gastprogramm treibt Tabellen bis dorthin). Die Tabellen in die Grenze je Prozess einzurechnen
+  braucht einen Cosmos-Patch.
 - Deskriptoren 0–2: `TerminalDescriptor` schreibt zeilenweise ins Terminal (UTF-8 erst am Zeilenende, Zeilen über 4096 Bytes werden geteilt); weitere Nummern sind Dateien (V8).
   Lesen (fd 0) über `LinuxTerminalSession`: Enter-Zeilen des Fensters mit `\n`, Strg+D Eingabeende; ohne Sitzung (Gastprobe) leer wie `/dev/null`.
-  Wartet das Programm auf Eingabe, wird die angefangene Zeile (`> `) zur Eingabeaufforderung im Fenster. Ausgabe: ANSI-Folgen fallen weg, `\r` beginnt die
-  Zeile erst beim nächsten sichtbaren Zeichen neu, die Teilung nach 4096 Bytes trennt keine ESC-Folge und kein UTF-8-Zeichen.
+  Wartet das Programm auf Eingabe, wird die angefangene Zeile (`> `) zur Eingabeaufforderung im Fenster. Ausgabe: ANSI-Folgen fallen weg (auch ESC mit
+  Zwischenbytes wie `ESC ( B` samt Endbyte), `\r` beginnt die Zeile erst beim nächsten sichtbaren Zeichen neu, die Teilung nach 4096 Bytes trennt keine
+  ESC-Folge und kein UTF-8-Zeichen. Unsichtbare Formatzeichen zeigt das Fenster nicht (#735 P3-4): U+00AD, U+061C, U+180E, U+200B–U+200F,
+  U+2028–U+202E, U+2060–U+2064, U+2066–U+206F, U+FEFF, U+FFF9–U+FFFB und die Tag-Zeichen U+E0000–U+E007F (Bidi-Steuerung, Nullbreiten, Zeilentrenner);
+  U+200C/U+200D fallen mit weg (Ligaturen und Emoji-Folgen zeigt das Fenster ohnehin nicht). Eine ESC-Folge mit Zwischenbytes endet nur mit einem Endbyte
+  0x30–0x7E; jedes andere Zeichen (ESC, CR, BS, Zeichen ab 0x80) bricht sie ab und wirkt normal. Grenze: Programmausgabe und Statuszeile (`[exit 0]`) teilen sich das Fenster; ein
+  Programm kann eine solche Zeile als gewöhnlichen Text ausgeben, wie an jedem Terminal. Der serielle Spiegel (`LINUXRUN OUT`) bleibt ungefiltert.
 - termios (V3 termios): Mit Sitzung (Fenster) sind fd 0–2 ein Terminal, `isatty` ist wahr und musl puffert stdout zeilenweise (musl prüft `TIOCGWINSZ`).
   `TCGETS` liefert die Kernelstruktur (36 Bytes) eines frischen Linux-Terminals: kanonisch mit Echo (`ICANON ECHO ISIG IEXTEN …`, `OPOST ONLCR`, `^C ^D`, VMIN 1).
   `TCSETS*` setzt den Zustand für fd 0–2; davon wirken `ICANON`, `ISIG` und `ICRNL` (V3 raw), der Rest wird nur gespeichert;
@@ -126,7 +141,12 @@ Grenzen (Review V2, bewusst offen):
 - Brücke im Kernel: `ProjektZeh/Runtime/CosmosLinuxRun.cs`, nur mit `-p:ZehOSLinuxRun=true`; dann gibt es `run [NAME=WERT...] <datei> [argumente...]` (ladbarer Teil des ELF bis 128 MiB,
   ein Programm zugleich, eigener Kernelthread mit eigener `UserPageTable`). Aus der Shell läuft es neben der Ereignisschleife (V3 stdin): der Befehl kehrt
   sofort zurück, die Shell holt die Ausgabe je Bild ab, Enter-Zeilen gehen an fd 0, Strg+C oder Esc bricht ab (`signal 2`), ein zweites Strg+C gibt das
-  Fenster frei, falls das Programm nicht endet; ohne Zeitgrenze. Die Gastprobe läuft weiter synchron mit Zeitgrenze (120 s, danach `signal 9`). AT_RANDOM aus `HardwareRandom` (ohne Ersatz),
+  Fenster frei, falls das Programm nicht endet; ohne Zeitgrenze. Jeder Schreibaufruf auf fd 1/2 geht zusätzlich hexadezimal ins serielle Protokoll
+  (`LINUXRUN OUT <hex>`, ein Stück zu höchstens 4 KiB je Zeile, auch im Fenster); die Gastskripte vergleichen darüber Bytes. Grenze (#735 P3-5): Der
+  Spiegel ist nicht begrenzt und kostet an einer echten seriellen Schnittstelle Zeit (115200 Baud: etwa 0,7 s je 4 KiB), aber keinen bleibenden Speicher
+  (je Zeile kurzlebige Zeichenketten). Cosmos `Serial.WriteString` sperrt dabei die Interrupts der CPU und den Port für die ganze Zeile, an einer echten
+  Schnittstelle also bis etwa 0,7 s. Es gibt ihn nur
+  im Testbau mit `ZehOSLinuxRun`, das Produkt ohne diesen Schalter hat weder `run` noch Spiegel. Die Gastprobe läuft weiter synchron mit Zeitgrenze (120 s, danach `signal 9`). AT_RANDOM aus `HardwareRandom` (ohne Ersatz),
   AT_HWCAP aus CPUID. Ein Fehler im Ring 3, den der Prozess nicht als Seitenfehler bedient, beendet nur das Programm (Status `signal <n>` wie Linux: #PF/#GP 11,
   #UD 4, #DE 8, #SS/#NP/#AC 7), seit V24 nur noch, wenn kein Handler ihn nimmt (Abschnitt „Ausnahmen als Signal (V24)“); eine Ausnahme in der Brücke ebenso (`signal 9`).
 - Gastprobe: `-p:ZehOSLinuxRunProbe=true -p:ZehOSLinuxRunBundle=<bündel>` startet beim Boot die Programme eines Bündels (`scripts/test-linux-run.py`).
@@ -445,6 +465,10 @@ ohne die Porttabellen zu durchsuchen.
 Plattformunabhängig in `ProjektZeh/Processes/Syscalls/LinuxMemFile.cs` und `ProjektZeh/Processes/LinuxUserProcessShared.cs` (Hosttests `LinuxMemFileTests`,
 Gastprogramm `experiments/LinuxAbi/src/v17/shm.c`, Erwartung Linux 6.12 in `expected/v17/shm.txt`). Anlass: Ladybird teilt Bitmaps zwischen Prozessen über
 `AnonymousBuffer` (`memfd_create`, `ftruncate`, `mmap(MAP_SHARED)`, Weitergabe der Datei über `SCM_RIGHTS`).
+Geteilte Abbildungen zählen je Prozess höchstens 65530 Bereiche wie `vm.max_map_count` (`AddressSpaceMap.MaxRegions`), darüber `mmap` `-ENOMEM`
+(#735 Review P3-3: in der Karte verschmelzen gleichartige Nachbarn, die Liste der geteilten Bereiche wuchs sonst ohne Grenze). Auch ein Loch mitten in
+einem geteilten Bereich (`munmap`, `mmap` mit `MAP_FIXED`) teilt ihn; über der Grenze scheitert das vor jeder Änderung: `mmap` `-ENOMEM`, `munmap`
+`-EINVAL` (Abweichung, wie an der Grenze der Karte; Linux meldet `ENOMEM`).
 
 | Nr. | Aufruf | Verhalten |
 | --- | --- | --- |

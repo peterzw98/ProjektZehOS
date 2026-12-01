@@ -32,6 +32,21 @@ zehos_user_probe_cr4:
     mov     rax, cr4
     ret
 
+// uint64_t zehos_user_probe_call(uint64_t address): ruft die Adresse in Ring 0 (SMEP-Fall) und liefert deren rax. Faengt
+// der Handler der Probe den #PF des Ziels ab, kehrt er wie dessen `ret` hierher zurueck.
+.global zehos_user_probe_call
+zehos_user_probe_call:
+    sub     rsp, 8
+    call    rdi
+    add     rsp, 8
+    ret
+
+// void zehos_user_probe_write_cr4(uint64_t value): nur fuer die Gegenproben ohne SMEP oder UMIP.
+.global zehos_user_probe_write_cr4
+zehos_user_probe_write_cr4:
+    mov     cr4, rdi
+    ret
+
 // Maskiert Interrupts und liefert die alten RFLAGS.
 .global zehos_user_probe_mask
 zehos_user_probe_mask:
