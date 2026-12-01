@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Security;
 using System.Security.Authentication;
@@ -373,6 +374,97 @@ namespace ProjektZeh.Tests
                 Assert.IsTrue(done.Wait(5000));
                 Assert.AreEqual(WasmNetworkError.Success, session.Close(handle));
             }
+        }
+
+        // #770: Der Worker hebt seine Klasse nur fuer die Rechenschritte des Handshakes an und setzt sie immer zurueck,
+        // auch bei abgelehnter Kette; Socketaufrufe (Connect, Transfer) liegen ausserhalb. ApplyClass ist global, der Worker
+        // ein Singleton: Aufgezeichnet wird erst ohne offene Verbindung und bis keine mehr offen ist, damit Restarbeit
+        // frueherer Tests weder hinein- noch abgeschnitten wird. null markiert einen Socketschritt.
+        private static System.Collections.Generic.List<(int Thread, Scheduling.ThreadClass? Class)> RecordClasses(Action body)
+        {
+            var calls = new System.Collections.Generic.List<(int, Scheduling.ThreadClass?)>();
+            void Add(Scheduling.ThreadClass? value) { lock (calls) calls.Add((Environment.CurrentManagedThreadId, value)); }
+            WaitFor(() => CosmosWasmNetworkConnector.OpenConnections == 0);
+            var original = Scheduling.ThreadStarter.ApplyClass;
+            Scheduling.ThreadStarter.ApplyClass = threadClass => Add(threadClass);
+            CosmosWasmNetworkConnector.BeforeConnect = () => Add(null);
+            CosmosWasmNetworkConnector.BeforeTransfer = () => Add(null);
+            try
+            {
+                body();
+                WaitFor(() => CosmosWasmNetworkConnector.OpenConnections == 0);
+            }
+            finally
+            {
+                Scheduling.ThreadStarter.ApplyClass = original;
+                CosmosWasmNetworkConnector.BeforeConnect = null;
+                CosmosWasmNetworkConnector.BeforeTransfer = null;
+            }
+            lock (calls) return [.. calls];
+        }
+
+        private static void AssertBoostsArePaired(System.Collections.Generic.List<(int Thread, Scheduling.ThreadClass? Class)> calls)
+        {
+            Assert.IsTrue(calls.Exists(call => call.Class == Scheduling.ThreadClass.Interactive), "keine Anhebung im Handshake");
+            Assert.IsTrue(calls.Exists(call => call.Class == null), "kein Socketschritt aufgezeichnet");
+            Assert.IsFalse(calls.Exists(call => call.Thread == Environment.CurrentManagedThreadId), "nur der Worker wechselt die Klasse");
+            foreach (var thread in calls.ConvertAll(call => call.Thread).Distinct())
+            {
+                Scheduling.ThreadClass current = Scheduling.ThreadClass.Normal;
+                foreach (var (_, value) in calls.FindAll(call => call.Thread == thread))
+                {
+                    if (value == null)
+                    {
+                        Assert.AreEqual(Scheduling.ThreadClass.Normal, current, "Socketschritt in Klasse Interaktiv");
+                        continue;
+                    }
+                    Assert.AreNotEqual(current, value.Value, "Wechsel nicht paarig");
+                    current = value.Value;
+                }
+                Assert.AreEqual(Scheduling.ThreadClass.Normal, current, "Worker bleibt nicht in Interaktiv");
+            }
+        }
+
+        [TestMethod]
+        [DoNotParallelize]
+        public void TlsHandshakeRaisesWorkerClassOnlyWhileComputingAndResetsIt()
+        {
+            using var authority = new TestAuthority("ZehOS Test-CA");
+            using X509Certificate2 certificate = authority.Issue("127.0.0.1");
+            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            var (port, done) = TlsServer(listener, certificate, "pong"u8.ToArray(), true);
+            var session = TlsSession(authority.Pem);
+            var calls = RecordClasses(() =>
+            {
+                Assert.AreEqual(WasmNetworkError.Success, Handshake(session, port, out int handle));
+                Assert.AreEqual(WasmNetworkError.Success, session.Send(handle, "ping"u8, out _));
+                CollectionAssert.AreEqual("pong"u8.ToArray(), ReadAll(session, handle, out int result));
+                Assert.AreEqual(WasmNetworkError.Success, result);
+                Assert.AreEqual(WasmNetworkError.Success, session.Close(handle));
+                Assert.IsTrue(done.Wait(5000));
+            });
+            AssertBoostsArePaired(calls);
+        }
+
+        [TestMethod]
+        [DoNotParallelize]
+        public void RejectedCertificateResetsWorkerClass()
+        {
+            using var authority = new TestAuthority("ZehOS Test-CA");
+            using var foreign = new TestAuthority("Fremde CA");
+            using X509Certificate2 certificate = foreign.Issue("127.0.0.1");
+            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            var (port, done) = TlsServer(listener, certificate, [], true);
+            var session = TlsSession(authority.Pem);
+            var calls = RecordClasses(() =>
+            {
+                Assert.AreEqual(WasmNetworkError.NotPermitted, Handshake(session, port, out int handle));
+                Assert.IsTrue(done.Wait(5000));
+                Assert.AreEqual(WasmNetworkError.Success, session.Close(handle));
+            });
+            AssertBoostsArePaired(calls);
         }
 
         [TestMethod]
