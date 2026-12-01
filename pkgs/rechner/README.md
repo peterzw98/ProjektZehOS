@@ -1,0 +1,13 @@
+# Rechner nativ (N5-D)
+
+Native Fassung des Rechners (`rechner` 2.0.0-r1, `runtime=linux-x64-v1`, `entry=usr/bin/rechner`, Name „Rechner“, `memory-mib=8`). Gleiche `id` wie das Wasm-Paket im
+Katalog v1 (1.0.0); die Kataloge sind getrennt. Oberfläche und Rechenlogik sind unverändert (`calc.c`); `app_native.c` ersetzt `app.c` und nutzt `libzehos`
+(`/dev/zehos`) statt `zehos_v1`. `libzehos.c` ist in das Programm eingebunden (statisch); zur Laufzeit wird nur musl dynamisch geladen (`depends musl`).
+`memory-mib=8` ist geschätzt (Bild 1,6 MiB, zweimal durch `libzehos`-memfd), nicht gemessen.
+
+Quellen sind Kopien (`scripts/tests/test_rechner_pkg.py` prüft Gleichheit mit `experiments/Rechner.Wasi/src`, `tests/calc_test.c` und `pkgs/libzehos`).
+Der Bau führt `calc_test.c` im Builder aus. Bauen wie in `pkgs/README.md` (Builder-Image, Digest in `package.toml` eintragen, zweimal bauen und vergleichen); Gastprobe:
+
+```sh
+python3 scripts/test-rechner-native-guest.py --iso <iso> --key <private.pem> --build <ordner mit rechner/ und musl/> --accel kvm
+```
