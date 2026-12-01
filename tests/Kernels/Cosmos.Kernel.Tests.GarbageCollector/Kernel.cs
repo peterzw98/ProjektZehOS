@@ -814,8 +814,8 @@ public class Kernel : Sys.Kernel
             Assert.True(survivors[i] is object[] { Length: 2 }, "GC: the survivors are intact");
         }
 
-        Assert.True(budget > 0, "GC: the churn collected for the growth budget before the pages ran out");
         Assert.True(growthMiB <= SparseMaxGrowthMiB, "GC: 2500 small survivors keep the heap near its live size");
+        Assert.True(budget > 0, "GC: the churn collected for the growth budget before the pages ran out");
         GC.KeepAlive(survivors);
     }
 
