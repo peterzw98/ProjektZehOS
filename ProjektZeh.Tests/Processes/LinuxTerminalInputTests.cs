@@ -157,6 +157,27 @@ public sealed class LinuxTerminalInputTests
     }
 
     [TestMethod]
+    public void KillBeendetWartendesReadAufDemTerminalMitEintr()
+    {
+        // N5-J F6: kill/exit_group des wartenden Prozesses (Abbruch des Aufrufers, nicht der Sitzung) weckt read(0) ohne Tastendruck.
+        var (_, _, clock, p) = Program();
+        clock.OnSleep = n => { if (n == 3) p.IsAborted = true; };
+        Assert.AreEqual(-LinuxSyscalls.EINTR, Call(p, LinuxSyscalls.Read, 0, Base, 10));
+        Assert.AreEqual(3, clock.Sleeps, "höchstens eine Scheibe nach dem Abbruch");
+    }
+
+    [TestMethod]
+    public void KillBeendetWartendesPollAufDemTerminal()
+    {
+        var (_, _, clock, p) = Program();
+        BitConverter.TryWriteBytes(p.Mem.Data.AsSpan(0, 4), 0);
+        BitConverter.TryWriteBytes(p.Mem.Data.AsSpan(4, 2), (short)1);
+        clock.OnSleep = n => { if (n == 3) p.IsAborted = true; };
+        Assert.AreEqual(0, Call(p, LinuxSyscalls.Poll, Base, 1, unchecked((ulong)-1)), "nichts bereit, aber das Warten endet");
+        Assert.AreEqual(3, clock.Sleeps);
+    }
+
+    [TestMethod]
     public void AbbruchBeendetWartendesReadMitEintr()
     {
         var (session, _, clock, p) = Program();

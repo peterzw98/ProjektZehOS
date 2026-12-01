@@ -171,6 +171,25 @@ public sealed class LinuxProcessWaitTests
     }
 
     [TestMethod]
+    public void WaisenhalterBleibenNichtFuerImmerInDerListe()
+    {
+        // N5-J F7: Schleife fork; Kind forkt Enkel und endet; Eltern ernten. Tote Halter ohne laufendes Kind dürfen nicht anwachsen.
+        var r = new Root();
+        for (int i = 0; i < 12; i++)
+        {
+            (LinuxUserProcess mid, LinuxUserProcess grand) = SpawnGrandchild(r);
+            mid.ReportEnd(LinuxWaitStatus.Exited(0));
+            mid.Destroy();
+            Assert.AreEqual((long)mid.Pid, r.Wait4(mid.Pid, 0, 0));
+            Assert.AreEqual(1, r.P.OrphanHolders.Length, "Halter, solange der Enkel läuft");
+            grand.ReportEnd(LinuxWaitStatus.Exited(0));
+            grand.Destroy();
+        }
+
+        Assert.IsTrue(r.P.OrphanHolders.Length <= 1, "höchstens der letzte Halter; war: " + r.P.OrphanHolders.Length);
+    }
+
+    [TestMethod]
     public void KillErreichtDenWaisenHinterEinemZombie()
     {
         var r = new Root();

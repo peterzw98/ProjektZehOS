@@ -209,8 +209,31 @@ internal sealed partial class LinuxUserProcess : ILinuxUnixNames
             root = root.Parent;
         }
 
+        // N5-J F7: Halter, deren Kinder inzwischen alle beendet sind, haben nichts mehr, das kill finden müsste. Sie blieben sonst samt
+        // fd-Tabelle und Adresskarte für immer in der Liste (Schleife fork, Kind forkt Enkel und endet) und Contains wuchs mit O(n).
+        // Die Kinderlisten werden außerhalb der Sperre des ersten Prozesses gelesen (Lockreihenfolge: seine Liste zuunterst).
+        LinuxUserProcess[] snapshot;
         lock (root._orphanHolders)
         {
+            snapshot = root._orphanHolders.ToArray();
+        }
+
+        List<LinuxUserProcess>? finished = null;
+        foreach (LinuxUserProcess holder in snapshot)
+        {
+            if (!Array.Exists(holder.Children, c => c.WaitStatus == null))
+            {
+                (finished ??= new List<LinuxUserProcess>()).Add(holder);
+            }
+        }
+
+        lock (root._orphanHolders)
+        {
+            if (finished != null)
+            {
+                root._orphanHolders.RemoveAll(h => finished.Contains(h));
+            }
+
             if (!root._orphanHolders.Contains(dead))
             {
                 root._orphanHolders.Add(dead);
