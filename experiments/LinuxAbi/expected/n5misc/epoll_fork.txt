@@ -1,0 +1,3 @@
+child exit=0
+parent epoll_wait after child close=1
+parent data=77
