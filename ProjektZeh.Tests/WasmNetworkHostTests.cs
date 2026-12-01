@@ -58,12 +58,12 @@ namespace ProjektZeh.Tests
             using var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
             int port = ((IPEndPoint)listener.LocalEndpoint).Port;
-            var session = new WasmNetworkSession(new CosmosWasmNetworkConnector(), true);
+            var session = new WasmNetworkSession(new CosmosAppNetworkConnector(WasmNetworkSession.Quota), true);
             lock (ProjektZeh.Network.CosmosNetworkService.Gate)
             {
-                Assert.AreEqual(WasmNetworkError.Success, session.Open("127.0.0.1", port, 0, out int handle));
-                Assert.AreEqual(WasmNetworkError.Again, session.Status(handle));
-                Assert.AreEqual(WasmNetworkError.Success, session.Close(handle));
+                Assert.AreEqual(AppNetworkError.Success, session.Open("127.0.0.1", port, 0, out int handle));
+                Assert.AreEqual(AppNetworkError.Again, session.Status(handle));
+                Assert.AreEqual(AppNetworkError.Success, session.Close(handle));
             }
             Thread.Sleep(100);
             Assert.IsFalse(listener.Pending(), "Eine geschlossene ausstehende Verbindung darf nicht starten.");
@@ -81,11 +81,11 @@ namespace ProjektZeh.Tests
             ProjektZeh.Network.CosmosNetworkService.ResolveContinue = proceed;
             try
             {
-                var session = new WasmNetworkSession(new CosmosWasmNetworkConnector(), true);
-                Assert.AreEqual(WasmNetworkError.Success, session.Open("127.0.0.1", port, 0, out int handle));
+                var session = new WasmNetworkSession(new CosmosAppNetworkConnector(WasmNetworkSession.Quota), true);
+                Assert.AreEqual(AppNetworkError.Success, session.Open("127.0.0.1", port, 0, out int handle));
                 Assert.IsTrue(entered.Wait(5000));
                 var clock = Stopwatch.StartNew();
-                Assert.AreEqual(WasmNetworkError.Success, session.Close(handle));
+                Assert.AreEqual(AppNetworkError.Success, session.Close(handle));
                 Assert.IsTrue(clock.ElapsedMilliseconds < 500, "Close darf nicht auf DNS warten.");
                 proceed.Set();
                 Thread.Sleep(100);
@@ -107,13 +107,13 @@ namespace ProjektZeh.Tests
             int port = ((IPEndPoint)listener.LocalEndpoint).Port;
             using var entered = new ManualResetEventSlim();
             using var proceed = new ManualResetEventSlim();
-            CosmosWasmNetworkConnector.BeforeConnect = () => { entered.Set(); proceed.Wait(5000); };
+            CosmosAppNetworkConnector.BeforeConnect = () => { entered.Set(); proceed.Wait(5000); };
             try
             {
-                var session = new WasmNetworkSession(new CosmosWasmNetworkConnector(), true);
-                Assert.AreEqual(WasmNetworkError.Success, session.Open("127.0.0.1", port, 0, out int handle));
+                var session = new WasmNetworkSession(new CosmosAppNetworkConnector(WasmNetworkSession.Quota), true);
+                Assert.AreEqual(AppNetworkError.Success, session.Open("127.0.0.1", port, 0, out int handle));
                 Assert.IsTrue(entered.Wait(5000));
-                Assert.AreEqual(WasmNetworkError.Success, session.Close(handle));
+                Assert.AreEqual(AppNetworkError.Success, session.Close(handle));
                 proceed.Set();
                 Thread.Sleep(100);
                 Assert.IsFalse(listener.Pending());
@@ -121,7 +121,7 @@ namespace ProjektZeh.Tests
             finally
             {
                 proceed.Set();
-                CosmosWasmNetworkConnector.BeforeConnect = null;
+                CosmosAppNetworkConnector.BeforeConnect = null;
             }
         }
 
@@ -133,14 +133,14 @@ namespace ProjektZeh.Tests
             int port = ((IPEndPoint)listener.LocalEndpoint).Port;
             using var entered = new ManualResetEventSlim();
             using var proceed = new ManualResetEventSlim();
-            CosmosWasmNetworkConnector.AfterConnect = () => { entered.Set(); proceed.Wait(5000); };
+            CosmosAppNetworkConnector.AfterConnect = () => { entered.Set(); proceed.Wait(5000); };
             try
             {
-                var session = new WasmNetworkSession(new CosmosWasmNetworkConnector(), true);
-                Assert.AreEqual(WasmNetworkError.Success, session.Open("127.0.0.1", port, 0, out int handle));
+                var session = new WasmNetworkSession(new CosmosAppNetworkConnector(WasmNetworkSession.Quota), true);
+                Assert.AreEqual(AppNetworkError.Success, session.Open("127.0.0.1", port, 0, out int handle));
                 Assert.IsTrue(entered.Wait(5000));
                 var clock = Stopwatch.StartNew();
-                Assert.AreEqual(WasmNetworkError.Success, session.Close(handle));
+                Assert.AreEqual(AppNetworkError.Success, session.Close(handle));
                 Assert.IsTrue(clock.ElapsedMilliseconds < 500, "Close darf nicht auf Connect warten.");
                 proceed.Set();
                 WaitFor(listener.Pending);
@@ -152,7 +152,7 @@ namespace ProjektZeh.Tests
             finally
             {
                 proceed.Set();
-                CosmosWasmNetworkConnector.AfterConnect = null;
+                CosmosAppNetworkConnector.AfterConnect = null;
             }
         }
 
@@ -162,33 +162,65 @@ namespace ProjektZeh.Tests
             using var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
             int port = ((IPEndPoint)listener.LocalEndpoint).Port;
-            var session = new WasmNetworkSession(new CosmosWasmNetworkConnector(), true);
+            var session = new WasmNetworkSession(new CosmosAppNetworkConnector(WasmNetworkSession.Quota), true);
             // Kurze Frist statt der 10 s des Kernels; geprueft wird das Verhalten nach Ablauf, nicht die Dauer.
-            CosmosWasmNetworkConnector.TimeoutMs = 1000;
+            CosmosAppNetworkConnector.TimeoutMs = 1000;
             try
             {
                 lock (ProjektZeh.Network.CosmosNetworkService.Gate)
                 {
-                    Assert.AreEqual(WasmNetworkError.Success, session.Open("127.0.0.1", port, 0, out int handle));
+                    Assert.AreEqual(AppNetworkError.Success, session.Open("127.0.0.1", port, 0, out int handle));
                     var clock = Stopwatch.StartNew();
-                    while (session.Status(handle) == WasmNetworkError.Again && clock.ElapsedMilliseconds < 5000) Thread.Sleep(50);
-                    Assert.AreEqual(WasmNetworkError.TimedOut, session.Status(handle));
-                    Assert.AreEqual(WasmNetworkError.Success, session.Close(handle));
+                    while (session.Status(handle) == AppNetworkError.Again && clock.ElapsedMilliseconds < 5000) Thread.Sleep(50);
+                    Assert.AreEqual(AppNetworkError.TimedOut, session.Status(handle));
+                    Assert.AreEqual(AppNetworkError.Success, session.Close(handle));
                 }
             }
-            finally { CosmosWasmNetworkConnector.TimeoutMs = 10000; }
+            finally { CosmosAppNetworkConnector.TimeoutMs = 10000; }
             Thread.Sleep(100);
             Assert.IsFalse(listener.Pending(), "Ein abgelaufener Verbindungsversuch darf nicht spaeter starten.");
+        }
+
+        // N5-0: Wasm und native Laeufe teilen den Worker, zaehlen aber je Kontingent; der Puffer folgt dem Kontingent.
+        [TestMethod]
+        public void ConnectorCountsAndBuffersPerQuota()
+        {
+            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            var first = new CosmosAppNetworkConnector(new AppNetworkQuota(1, 1024));
+            var second = new CosmosAppNetworkConnector(new AppNetworkQuota(1, 1024));
+            IAppNetworkConnection a = first.Open("127.0.0.1", port, false);
+            IAppNetworkConnection? b = null;
+            try
+            {
+                Assert.ThrowsException<AppNetworkCapacityException>(() => first.Open("127.0.0.1", port, false));
+                b = second.Open("127.0.0.1", port, false);
+                WaitFor(() => a.Status() != AppNetworkError.Again);
+                Assert.AreEqual(AppNetworkError.Success, a.Status());
+                Assert.AreEqual(AppNetworkError.Success, a.Send(new byte[2048], out int written));
+                Assert.AreEqual(1024, written, "Sendepuffer nach dem Kontingent");
+            }
+            finally
+            {
+                a.Close();
+                b?.Close();
+            }
+            WaitFor(() => CosmosAppNetworkConnector.OpenConnections == 0);
+            // Nach dem Schliessen ist das Kontingent wieder frei.
+            IAppNetworkConnection again = first.Open("127.0.0.1", port, false);
+            again.Close();
+            WaitFor(() => CosmosAppNetworkConnector.OpenConnections == 0);
         }
 
         [TestMethod]
         public void WorkerReportsDnsFailureSeparately()
         {
-            var session = new WasmNetworkSession(new CosmosWasmNetworkConnector(), true);
-            Assert.AreEqual(WasmNetworkError.Success, session.Open("missing.invalid", 80, 0, out int handle));
-            WaitFor(() => session.Status(handle) != WasmNetworkError.Again);
-            Assert.AreEqual(WasmNetworkError.NameNotFound, session.Status(handle));
-            Assert.AreEqual(WasmNetworkError.Success, session.Close(handle));
+            var session = new WasmNetworkSession(new CosmosAppNetworkConnector(WasmNetworkSession.Quota), true);
+            Assert.AreEqual(AppNetworkError.Success, session.Open("missing.invalid", 80, 0, out int handle));
+            WaitFor(() => session.Status(handle) != AppNetworkError.Again);
+            Assert.AreEqual(AppNetworkError.NameNotFound, session.Status(handle));
+            Assert.AreEqual(AppNetworkError.Success, session.Close(handle));
         }
 
         [TestMethod]
@@ -198,11 +230,11 @@ namespace ProjektZeh.Tests
             listener.Start();
             int port = ((IPEndPoint)listener.LocalEndpoint).Port;
             listener.Stop();
-            var session = new WasmNetworkSession(new CosmosWasmNetworkConnector(), true);
-            Assert.AreEqual(WasmNetworkError.Success, session.Open("127.0.0.1", port, 0, out int handle));
-            WaitFor(() => session.Status(handle) != WasmNetworkError.Again);
-            Assert.AreEqual(WasmNetworkError.ConnectionRefused, session.Status(handle));
-            Assert.AreEqual(WasmNetworkError.Success, session.Close(handle));
+            var session = new WasmNetworkSession(new CosmosAppNetworkConnector(WasmNetworkSession.Quota), true);
+            Assert.AreEqual(AppNetworkError.Success, session.Open("127.0.0.1", port, 0, out int handle));
+            WaitFor(() => session.Status(handle) != AppNetworkError.Again);
+            Assert.AreEqual(AppNetworkError.ConnectionRefused, session.Status(handle));
+            Assert.AreEqual(AppNetworkError.Success, session.Close(handle));
         }
 
         [TestMethod]
@@ -211,17 +243,17 @@ namespace ProjektZeh.Tests
             using var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
             int port = ((IPEndPoint)listener.LocalEndpoint).Port;
-            var session = new WasmNetworkSession(new CosmosWasmNetworkConnector(), true);
-            Assert.AreEqual(WasmNetworkError.Success, session.Open("127.0.0.1", port, 0, out int handle));
+            var session = new WasmNetworkSession(new CosmosAppNetworkConnector(WasmNetworkSession.Quota), true);
+            Assert.AreEqual(AppNetworkError.Success, session.Open("127.0.0.1", port, 0, out int handle));
             using (Socket peer = listener.AcceptSocket())
             {
                 // Linger mit Frist 0 schliesst mit RST statt FIN.
                 peer.LingerState = new LingerOption(true, 0);
             }
-            WaitFor(() => session.Receive(handle, new byte[1], out _) is not (WasmNetworkError.Again or WasmNetworkError.Success));
-            Assert.AreEqual(WasmNetworkError.ConnectionReset, session.Receive(handle, new byte[1], out int count));
+            WaitFor(() => session.Receive(handle, new byte[1], out _) is not (AppNetworkError.Again or AppNetworkError.Success));
+            Assert.AreEqual(AppNetworkError.ConnectionReset, session.Receive(handle, new byte[1], out int count));
             Assert.AreEqual(0, count);
-            Assert.AreEqual(WasmNetworkError.Success, session.Close(handle));
+            Assert.AreEqual(AppNetworkError.Success, session.Close(handle));
         }
 
         private sealed class TestAuthority : IDisposable
@@ -263,7 +295,7 @@ namespace ProjektZeh.Tests
         private static WasmNetworkSession TlsSession(byte[] trustedPem)
         {
             var anchors = TlsTransport.LoadAnchors(trustedPem);
-            return new(new CosmosWasmNetworkConnector((host, deadline) => CosmosWasmNetworkConnector.CreateAppClient(host,
+            return new(new CosmosAppNetworkConnector(WasmNetworkSession.Quota, (host, deadline) => CosmosAppNetworkConnector.CreateAppClient(host,
                 bytes => RandomNumberGenerator.Fill(bytes), () => anchors, DateTime.UtcNow, deadline)), true);
         }
 
@@ -298,12 +330,12 @@ namespace ProjektZeh.Tests
         {
             var data = new System.Collections.Generic.List<byte>();
             var buffer = new byte[WasmNetworkSession.MaximumTransferBytes];
-            int last = WasmNetworkError.Again;
+            int last = AppNetworkError.Again;
             WaitFor(() =>
             {
                 last = session.Receive(handle, buffer, out int count);
                 for (int i = 0; i < count; i++) data.Add(buffer[i]);
-                return last != WasmNetworkError.Again && (last != WasmNetworkError.Success || count == 0);
+                return last != AppNetworkError.Again && (last != AppNetworkError.Success || count == 0);
             });
             result = last;
             return data.ToArray();
@@ -311,9 +343,9 @@ namespace ProjektZeh.Tests
 
         private static int Handshake(WasmNetworkSession session, int port, out int handle, string host = "127.0.0.1")
         {
-            Assert.AreEqual(WasmNetworkError.Success, session.Open(host, port, WasmNetworkSession.FlagTls, out handle));
+            Assert.AreEqual(AppNetworkError.Success, session.Open(host, port, WasmNetworkSession.FlagTls, out handle));
             int id = handle;
-            WaitFor(() => session.Status(id) != WasmNetworkError.Again);
+            WaitFor(() => session.Status(id) != AppNetworkError.Again);
             return session.Status(handle);
         }
 
@@ -328,12 +360,12 @@ namespace ProjektZeh.Tests
             for (int i = 0; i < response.Length; i++) response[i] = (byte)i;
             var (port, done) = TlsServer(listener, certificate, response, true);
             var session = TlsSession(authority.Pem);
-            Assert.AreEqual(WasmNetworkError.Success, Handshake(session, port, out int handle));
-            Assert.AreEqual(WasmNetworkError.Success, session.Send(handle, "ping"u8, out int written));
+            Assert.AreEqual(AppNetworkError.Success, Handshake(session, port, out int handle));
+            Assert.AreEqual(AppNetworkError.Success, session.Send(handle, "ping"u8, out int written));
             Assert.AreEqual(4, written);
             CollectionAssert.AreEqual(response, ReadAll(session, handle, out int result));
-            Assert.AreEqual(WasmNetworkError.Success, result, "close_notify ist ein regulaeres Ende.");
-            Assert.AreEqual(WasmNetworkError.Success, session.Close(handle));
+            Assert.AreEqual(AppNetworkError.Success, result, "close_notify ist ein regulaeres Ende.");
+            Assert.AreEqual(AppNetworkError.Success, session.Close(handle));
             Assert.IsTrue(done.Wait(5000));
         }
 
@@ -346,11 +378,11 @@ namespace ProjektZeh.Tests
             listener.Start();
             var (port, done) = TlsServer(listener, certificate, "pong"u8.ToArray(), false);
             var session = TlsSession(authority.Pem);
-            Assert.AreEqual(WasmNetworkError.Success, Handshake(session, port, out int handle));
-            Assert.AreEqual(WasmNetworkError.Success, session.Send(handle, "ping"u8, out _));
+            Assert.AreEqual(AppNetworkError.Success, Handshake(session, port, out int handle));
+            Assert.AreEqual(AppNetworkError.Success, session.Send(handle, "ping"u8, out _));
             CollectionAssert.AreEqual("pong"u8.ToArray(), ReadAll(session, handle, out int result));
-            Assert.AreEqual(WasmNetworkError.ConnectionReset, result);
-            Assert.AreEqual(WasmNetworkError.Success, session.Close(handle));
+            Assert.AreEqual(AppNetworkError.ConnectionReset, result);
+            Assert.AreEqual(AppNetworkError.Success, session.Close(handle));
             Assert.IsTrue(done.Wait(5000));
         }
 
@@ -368,11 +400,11 @@ namespace ProjektZeh.Tests
                 listener.Start();
                 var (port, done) = TlsServer(listener, certificate, [], true);
                 var session = TlsSession(authority.Pem);
-                Assert.AreEqual(WasmNetworkError.NotPermitted, Handshake(session, port, out int handle), certificate.Subject);
-                Assert.AreEqual(WasmNetworkError.NotPermitted, session.Send(handle, "ping"u8, out int written));
+                Assert.AreEqual(AppNetworkError.NotPermitted, Handshake(session, port, out int handle), certificate.Subject);
+                Assert.AreEqual(AppNetworkError.NotPermitted, session.Send(handle, "ping"u8, out int written));
                 Assert.AreEqual(0, written);
                 Assert.IsTrue(done.Wait(5000));
-                Assert.AreEqual(WasmNetworkError.Success, session.Close(handle));
+                Assert.AreEqual(AppNetworkError.Success, session.Close(handle));
             }
         }
 
@@ -384,21 +416,21 @@ namespace ProjektZeh.Tests
         {
             var calls = new System.Collections.Generic.List<(int, Scheduling.ThreadClass?)>();
             void Add(Scheduling.ThreadClass? value) { lock (calls) calls.Add((Environment.CurrentManagedThreadId, value)); }
-            WaitFor(() => CosmosWasmNetworkConnector.OpenConnections == 0);
+            WaitFor(() => CosmosAppNetworkConnector.OpenConnections == 0);
             var original = Scheduling.ThreadStarter.ApplyClass;
             Scheduling.ThreadStarter.ApplyClass = threadClass => Add(threadClass);
-            CosmosWasmNetworkConnector.BeforeConnect = () => Add(null);
-            CosmosWasmNetworkConnector.BeforeTransfer = () => Add(null);
+            CosmosAppNetworkConnector.BeforeConnect = () => Add(null);
+            CosmosAppNetworkConnector.BeforeTransfer = () => Add(null);
             try
             {
                 body();
-                WaitFor(() => CosmosWasmNetworkConnector.OpenConnections == 0);
+                WaitFor(() => CosmosAppNetworkConnector.OpenConnections == 0);
             }
             finally
             {
                 Scheduling.ThreadStarter.ApplyClass = original;
-                CosmosWasmNetworkConnector.BeforeConnect = null;
-                CosmosWasmNetworkConnector.BeforeTransfer = null;
+                CosmosAppNetworkConnector.BeforeConnect = null;
+                CosmosAppNetworkConnector.BeforeTransfer = null;
             }
             lock (calls) return [.. calls];
         }
@@ -437,11 +469,11 @@ namespace ProjektZeh.Tests
             var session = TlsSession(authority.Pem);
             var calls = RecordClasses(() =>
             {
-                Assert.AreEqual(WasmNetworkError.Success, Handshake(session, port, out int handle));
-                Assert.AreEqual(WasmNetworkError.Success, session.Send(handle, "ping"u8, out _));
+                Assert.AreEqual(AppNetworkError.Success, Handshake(session, port, out int handle));
+                Assert.AreEqual(AppNetworkError.Success, session.Send(handle, "ping"u8, out _));
                 CollectionAssert.AreEqual("pong"u8.ToArray(), ReadAll(session, handle, out int result));
-                Assert.AreEqual(WasmNetworkError.Success, result);
-                Assert.AreEqual(WasmNetworkError.Success, session.Close(handle));
+                Assert.AreEqual(AppNetworkError.Success, result);
+                Assert.AreEqual(AppNetworkError.Success, session.Close(handle));
                 Assert.IsTrue(done.Wait(5000));
             });
             AssertBoostsArePaired(calls);
@@ -460,9 +492,9 @@ namespace ProjektZeh.Tests
             var session = TlsSession(authority.Pem);
             var calls = RecordClasses(() =>
             {
-                Assert.AreEqual(WasmNetworkError.NotPermitted, Handshake(session, port, out int handle));
+                Assert.AreEqual(AppNetworkError.NotPermitted, Handshake(session, port, out int handle));
                 Assert.IsTrue(done.Wait(5000));
-                Assert.AreEqual(WasmNetworkError.Success, session.Close(handle));
+                Assert.AreEqual(AppNetworkError.Success, session.Close(handle));
             });
             AssertBoostsArePaired(calls);
         }
@@ -491,18 +523,18 @@ namespace ProjektZeh.Tests
                 peer.Shutdown(SocketShutdown.Both);
             });
             var session = TlsSession(authority.Pem);
-            Assert.AreEqual(WasmNetworkError.Protocol, Handshake(session, port, out int handle));
+            Assert.AreEqual(AppNetworkError.Protocol, Handshake(session, port, out int handle));
             Assert.IsTrue(plain.Wait(5000));
-            Assert.AreEqual(WasmNetworkError.Success, session.Close(handle));
+            Assert.AreEqual(AppNetworkError.Success, session.Close(handle));
             Task aborted = Task.Run(() =>
             {
                 using Socket peer = listener.AcceptSocket();
                 ReadClientHello(peer);
                 peer.Shutdown(SocketShutdown.Both);
             });
-            Assert.AreEqual(WasmNetworkError.ConnectionReset, Handshake(session, port, out handle));
+            Assert.AreEqual(AppNetworkError.ConnectionReset, Handshake(session, port, out handle));
             Assert.IsTrue(aborted.Wait(5000));
-            Assert.AreEqual(WasmNetworkError.Success, session.Close(handle));
+            Assert.AreEqual(AppNetworkError.Success, session.Close(handle));
         }
 
         [TestMethod]
@@ -514,7 +546,7 @@ namespace ProjektZeh.Tests
             using var authority = new TestAuthority("ZehOS Test-CA");
             // Der Server nimmt die Verbindung an und schweigt laenger als die (fuer den Test verkuerzte) Frist; die App
             // fragt nur Send ab, nie Status.
-            CosmosWasmNetworkConnector.TimeoutMs = 1000;
+            CosmosAppNetworkConnector.TimeoutMs = 1000;
             try
             {
                 Task silent = Task.Run(() =>
@@ -523,19 +555,19 @@ namespace ProjektZeh.Tests
                     Thread.Sleep(2500);
                 });
                 var session = TlsSession(authority.Pem);
-                Assert.AreEqual(WasmNetworkError.Success, session.Open("127.0.0.1", port, WasmNetworkSession.FlagTls, out int handle));
+                Assert.AreEqual(AppNetworkError.Success, session.Open("127.0.0.1", port, WasmNetworkSession.FlagTls, out int handle));
                 var clock = Stopwatch.StartNew();
-                int result = WasmNetworkError.Again;
-                while (result == WasmNetworkError.Again && clock.ElapsedMilliseconds < 5000)
+                int result = AppNetworkError.Again;
+                while (result == AppNetworkError.Again && clock.ElapsedMilliseconds < 5000)
                 {
                     result = session.Send(handle, "ping"u8, out _);
                     Thread.Sleep(50);
                 }
-                Assert.AreEqual(WasmNetworkError.TimedOut, result);
+                Assert.AreEqual(AppNetworkError.TimedOut, result);
                 Assert.IsTrue(silent.Wait(5000));
-                Assert.AreEqual(WasmNetworkError.Success, session.Close(handle));
+                Assert.AreEqual(AppNetworkError.Success, session.Close(handle));
             }
-            finally { CosmosWasmNetworkConnector.TimeoutMs = 10000; }
+            finally { CosmosAppNetworkConnector.TimeoutMs = 10000; }
         }
 
         [TestMethod]
@@ -570,32 +602,32 @@ namespace ProjektZeh.Tests
             done.Start();
             var anchors = new SlowAnchorList(TlsTransport.LoadAnchors(authority.Pem), TimeSpan.FromMilliseconds(8000));
             // 4 s fuer DNS, TCP und den uebrigen Handshake auch auf langsamen Runnern; die Pruefung dauert doppelt so lang.
-            CosmosWasmNetworkConnector.TimeoutMs = 4000;
+            CosmosAppNetworkConnector.TimeoutMs = 4000;
             try
             {
-                var session = new WasmNetworkSession(new CosmosWasmNetworkConnector((host, deadline) => CosmosWasmNetworkConnector.CreateAppClient(host,
+                var session = new WasmNetworkSession(new CosmosAppNetworkConnector(WasmNetworkSession.Quota, (host, deadline) => CosmosAppNetworkConnector.CreateAppClient(host,
                     bytes => RandomNumberGenerator.Fill(bytes), () => anchors, DateTime.UtcNow, deadline)), true);
                 // Eigenes Warten statt Handshake(): dessen 5 s reichen fuer eine 8-s-Pruefung nicht.
-                Assert.AreEqual(WasmNetworkError.Success, session.Open("127.0.0.1", port, WasmNetworkSession.FlagTls, out int handle));
+                Assert.AreEqual(AppNetworkError.Success, session.Open("127.0.0.1", port, WasmNetworkSession.FlagTls, out int handle));
                 var waited = Stopwatch.StartNew();
-                while (session.Status(handle) == WasmNetworkError.Again && waited.ElapsedMilliseconds < 30000) Thread.Sleep(10);
-                Assert.AreEqual(WasmNetworkError.Success, session.Status(handle));
+                while (session.Status(handle) == AppNetworkError.Again && waited.ElapsedMilliseconds < 30000) Thread.Sleep(10);
+                Assert.AreEqual(AppNetworkError.Success, session.Status(handle));
                 Assert.AreEqual(1, anchors.Delays, "Die Pruefung lief einmal und laenger als die Frist.");
-                Assert.AreEqual(WasmNetworkError.Success, session.Send(handle, "ping"u8, out int written));
+                Assert.AreEqual(AppNetworkError.Success, session.Send(handle, "ping"u8, out int written));
                 Assert.AreEqual(4, written);
                 CollectionAssert.AreEqual("pong"u8.ToArray(), ReadAll(session, handle, out int result));
-                Assert.AreEqual(WasmNetworkError.Success, result);
+                Assert.AreEqual(AppNetworkError.Success, result);
                 Assert.IsTrue(done.Join(30000));
-                Assert.AreEqual(WasmNetworkError.Success, session.Close(handle));
+                Assert.AreEqual(AppNetworkError.Success, session.Close(handle));
             }
-            finally { CosmosWasmNetworkConnector.TimeoutMs = 10000; }
+            finally { CosmosAppNetworkConnector.TimeoutMs = 10000; }
         }
 
         [TestMethod]
         public void TlsSendsHostAsSniAndChecksDnsName()
         {
             using var authority = new TestAuthority("ZehOS Test-CA");
-            foreach (var (name, expected) in new[] { ("localhost", WasmNetworkError.Success), ("other.test", WasmNetworkError.NotPermitted) })
+            foreach (var (name, expected) in new[] { ("localhost", AppNetworkError.Success), ("other.test", AppNetworkError.NotPermitted) })
             {
                 using X509Certificate2 certificate = authority.Issue(name);
                 using var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -618,7 +650,7 @@ namespace ProjektZeh.Tests
                 Assert.AreEqual(expected, Handshake(session, port, out int handle, "localhost"), name);
                 Assert.IsTrue(server.Wait(5000));
                 Assert.AreEqual("localhost", sni, "Der Hostname aus net_open ist zugleich SNI.");
-                Assert.AreEqual(WasmNetworkError.Success, session.Close(handle));
+                Assert.AreEqual(AppNetworkError.Success, session.Close(handle));
             }
         }
 
@@ -639,9 +671,9 @@ namespace ProjektZeh.Tests
                 peer.Shutdown(SocketShutdown.Both);
             });
             var session = TlsSession(authority.Pem);
-            Assert.AreEqual(WasmNetworkError.Protocol, Handshake(session, port, out int handle));
+            Assert.AreEqual(AppNetworkError.Protocol, Handshake(session, port, out int handle));
             Assert.IsTrue(server.Wait(5000));
-            Assert.AreEqual(WasmNetworkError.Success, session.Close(handle));
+            Assert.AreEqual(AppNetworkError.Success, session.Close(handle));
         }
 
         [TestMethod]
@@ -652,27 +684,27 @@ namespace ProjektZeh.Tests
             Action<byte[]> random = bytes => RandomNumberGenerator.Fill(bytes);
             var cases = new Func<string, NetworkDeadline, Org.BouncyCastle.Tls.TlsClient>[]
             {
-                (host, deadline) => CosmosWasmNetworkConnector.CreateAppClient(host, random, () => anchors, new DateTime(2025, 6, 1, 0, 0, 0, DateTimeKind.Utc), deadline),
-                (host, deadline) => CosmosWasmNetworkConnector.CreateAppClient(host, _ => throw new InvalidOperationException("kein RDRAND"), () => anchors, DateTime.UtcNow, deadline),
-                (host, deadline) => CosmosWasmNetworkConnector.CreateAppClient(host, random, () => throw new InvalidOperationException("Bundle fehlt"), DateTime.UtcNow, deadline),
+                (host, deadline) => CosmosAppNetworkConnector.CreateAppClient(host, random, () => anchors, new DateTime(2025, 6, 1, 0, 0, 0, DateTimeKind.Utc), deadline),
+                (host, deadline) => CosmosAppNetworkConnector.CreateAppClient(host, _ => throw new InvalidOperationException("kein RDRAND"), () => anchors, DateTime.UtcNow, deadline),
+                (host, deadline) => CosmosAppNetworkConnector.CreateAppClient(host, random, () => throw new InvalidOperationException("Bundle fehlt"), DateTime.UtcNow, deadline),
             };
             foreach (var factory in cases)
             {
-                var session = new WasmNetworkSession(new CosmosWasmNetworkConnector(factory), true);
-                Assert.AreEqual(WasmNetworkError.NoSystem, session.Open("127.0.0.1", 443, WasmNetworkSession.FlagTls, out int handle));
+                var session = new WasmNetworkSession(new CosmosAppNetworkConnector(WasmNetworkSession.Quota, factory), true);
+                Assert.AreEqual(AppNetworkError.NoSystem, session.Open("127.0.0.1", 443, WasmNetworkSession.FlagTls, out int handle));
                 Assert.AreEqual(0, handle);
             }
-            var ready = new WasmNetworkSession(new CosmosWasmNetworkConnector((host, deadline) =>
-                CosmosWasmNetworkConnector.CreateAppClient(host, random, () => anchors, DateTime.UtcNow, deadline)), true);
-            Assert.AreEqual(WasmNetworkError.Success, ready.Open("127.0.0.1", 9, WasmNetworkSession.FlagTls, out _));
+            var ready = new WasmNetworkSession(new CosmosAppNetworkConnector(WasmNetworkSession.Quota, (host, deadline) =>
+                CosmosAppNetworkConnector.CreateAppClient(host, random, () => anchors, DateTime.UtcNow, deadline)), true);
+            Assert.AreEqual(AppNetworkError.Success, ready.Open("127.0.0.1", 9, WasmNetworkSession.FlagTls, out _));
             ready.CloseAll();
         }
 
         [TestMethod]
         public void TlsWithoutFactoryReportsNoSystem()
         {
-            var session = new WasmNetworkSession(new CosmosWasmNetworkConnector(), true);
-            Assert.AreEqual(WasmNetworkError.NoSystem, session.Open("127.0.0.1", 443, WasmNetworkSession.FlagTls, out int handle));
+            var session = new WasmNetworkSession(new CosmosAppNetworkConnector(WasmNetworkSession.Quota), true);
+            Assert.AreEqual(AppNetworkError.NoSystem, session.Open("127.0.0.1", 443, WasmNetworkSession.FlagTls, out int handle));
             Assert.AreEqual(0, handle);
         }
 
@@ -694,11 +726,11 @@ namespace ProjektZeh.Tests
                 peer.Shutdown(SocketShutdown.Send);
                 return request;
             });
-            var session = new WasmNetworkSession(new CosmosWasmNetworkConnector(), true);
-            Assert.AreEqual(WasmNetworkError.Success, session.Open("127.0.0.1", port, 0, out int handle));
-            WaitFor(() => session.Status(handle) != WasmNetworkError.Again);
-            Assert.AreEqual(WasmNetworkError.Success, session.Status(handle));
-            Assert.AreEqual(WasmNetworkError.Success, session.Send(handle, new byte[] { 1, 2, 3 }, out int written));
+            var session = new WasmNetworkSession(new CosmosAppNetworkConnector(WasmNetworkSession.Quota), true);
+            Assert.AreEqual(AppNetworkError.Success, session.Open("127.0.0.1", port, 0, out int handle));
+            WaitFor(() => session.Status(handle) != AppNetworkError.Again);
+            Assert.AreEqual(AppNetworkError.Success, session.Status(handle));
+            Assert.AreEqual(AppNetworkError.Success, session.Send(handle, new byte[] { 1, 2, 3 }, out int written));
             Assert.AreEqual(3, written);
             var response = new byte[3];
             int total = 0;
@@ -706,13 +738,13 @@ namespace ProjektZeh.Tests
             {
                 int result = session.Receive(handle, response.AsSpan(total), out int count);
                 total += count;
-                return result == WasmNetworkError.Success && total == response.Length;
+                return result == AppNetworkError.Success && total == response.Length;
             });
             CollectionAssert.AreEqual(new byte[] { 4, 5, 6 }, response);
-            WaitFor(() => session.Receive(handle, new byte[1], out int count) == WasmNetworkError.Success && count == 0);
+            WaitFor(() => session.Receive(handle, new byte[1], out int count) == AppNetworkError.Success && count == 0);
             Assert.IsTrue(server.Wait(5000));
             CollectionAssert.AreEqual(new byte[] { 1, 2, 3 }, server.Result);
-            Assert.AreEqual(WasmNetworkError.Success, session.Close(handle));
+            Assert.AreEqual(AppNetworkError.Success, session.Close(handle));
         }
     }
 }

@@ -12,6 +12,7 @@ using ProjektZeh.Scheduling;
 using ProjektZeh.Security;
 using ProjektZeh.Shared;
 using ProjektZeh.Storage;
+using ProjektZeh.Storage.AppSave;
 using SchedulerDiagnostics = Cosmos.Kernel.System.Diagnostics.SchedulerDiagnostics;
 using ThreadReapResult = Cosmos.Kernel.System.Diagnostics.ThreadReapResult;
 
@@ -45,14 +46,6 @@ internal static unsafe partial class WasmRuntime
     private static WasmNetworkSession? network;
     private static WasmSaveStore? save;
 
-    /// <summary>Waechter fuer Symlinks und Mountgrenzen des App-Speichers; der Kernel setzt ihn beim Start.</summary>
-    public static Func<string, bool, ResultErr>? SavePathGuard { get; set; }
-    /// <summary>Freier Platz des Datentraegers fuer die ENOSPC-Vorpruefung.</summary>
-    public static Func<string, ResultObject<(long TotalBytes, long AvailableBytes)>>? SaveDiskSpace { get; set; }
-    /// <summary>Migrations- (4.5) bzw. Energiesperre (7b): solange true, melden schreibende Aufrufe EBUSY.</summary>
-    public static Func<bool> SaveWritesBlocked { get; set; } = () => false;
-    /// <summary>Pfadvergleich des Profils (Legacy-FAT ohne, ext2-Root mit Gross-/Kleinschreibung).</summary>
-    public static StringComparison SaveComparison { get; set; } = StringComparison.OrdinalIgnoreCase;
 
     /// <summary>Summe der Wartezeit (sleep_ms) des laufenden bzw. letzten Laufs in Stopwatch-Ticks; trennt Rechen- von Wartezeit.</summary>
     public static long WaitedTicks { get; private set; }
@@ -173,7 +166,7 @@ internal static unsafe partial class WasmRuntime
         try { save?.CloseAll(); }
         catch (Exception) { clean = false; }
         save = null;
-        if (network != null && network.CloseAll() != WasmNetworkError.Success) clean = false;
+        if (network != null && network.CloseAll() != AppNetworkError.Success) clean = false;
         network = null;
         foreach (var stream in files.Values)
         {
@@ -431,9 +424,9 @@ internal static unsafe partial class WasmRuntime
         int value = 0;
         int code;
         current = session;
-        network = new WasmNetworkSession(new CosmosWasmNetworkConnector(CreateTlsClient), session.AllowsNetwork);
-        save = session.SaveRoot is { } saveRoot ? new WasmSaveStore(saveRoot, () => AppStorageGate.IsBlocked || SaveWritesBlocked(), SavePathGuard,
-            SaveDiskSpace, disk: operation => AppStorageGate.Run(operation, WasiErrno.Busy), comparison: SaveComparison) : null;
+        network = new WasmNetworkSession(new CosmosAppNetworkConnector(WasmNetworkSession.Quota, CreateTlsClient), session.AllowsNetwork);
+        save = session.SaveRoot is { } saveRoot ? new WasmSaveStore(saveRoot, () => AppStorageGate.IsBlocked || AppSaveEnvironment.WritesBlocked(), AppSaveEnvironment.PathGuard,
+            AppSaveEnvironment.DiskSpace, disk: operation => AppStorageGate.Run(operation, WasiErrno.Busy), comparison: AppSaveEnvironment.Comparison) : null;
         WaitedTicks = 0;
         try
         {
@@ -533,7 +526,7 @@ internal static unsafe partial class WasmRuntime
 
     // Derselbe Ankerspeicher wie fuer pkg und fetch: Das Bundle wird einmal je Kernellauf geparst, auch wenn zuerst eine
     // App HTTPS nutzt; der Schluessel des verwendeten Ankers bleibt danach fuer beide gelesen.
-    private static TlsClient CreateTlsClient(string host, NetworkDeadline deadline) => CosmosWasmNetworkConnector.CreateAppClient(host,
+    private static TlsClient CreateTlsClient(string host, NetworkDeadline deadline) => CosmosAppNetworkConnector.CreateAppClient(host,
         CosmosSaltSource.Fill, () => TlsTransport.CachedAnchors(TlsRoots.Load()), ProjektZeh.SystemServices.SystemClock.UtcNow, deadline);
 
     // Hostrueckrufe der C-Schicht. Ausnahmen duerfen die native Grenze nicht ueberqueren.
@@ -543,20 +536,20 @@ internal static unsafe partial class WasmRuntime
     {
         try
         {
-            if (length > 253) return WasmNetworkError.Invalid;
+            if (length > 253) return AppNetworkError.Invalid;
             var bytes = new ReadOnlySpan<byte>(host, (int)length);
-            foreach (byte value in bytes) if (value > 127) return WasmNetworkError.Invalid;
-            int status = network?.Open(Encoding.ASCII.GetString(bytes), port, flags, out *handle) ?? WasmNetworkError.Access;
+            foreach (byte value in bytes) if (value > 127) return AppNetworkError.Invalid;
+            int status = network?.Open(Encoding.ASCII.GetString(bytes), port, flags, out *handle) ?? AppNetworkError.Access;
             return status;
         }
-        catch (Exception) { return WasmNetworkError.Io; }
+        catch (Exception) { return AppNetworkError.Io; }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "zehos_wasm_host_net_status")]
     private static int HostNetStatus(int handle)
     {
-        try { return network?.Status(handle) ?? WasmNetworkError.BadHandle; }
-        catch (Exception) { return WasmNetworkError.Io; }
+        try { return network?.Status(handle) ?? AppNetworkError.BadHandle; }
+        catch (Exception) { return AppNetworkError.Io; }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "zehos_wasm_host_net_send")]
@@ -564,10 +557,10 @@ internal static unsafe partial class WasmRuntime
     {
         try
         {
-            if (length > WasmNetworkSession.MaximumTransferBytes) return WasmNetworkError.Invalid;
-            return network?.Send(handle, new ReadOnlySpan<byte>(data, (int)length), out *count) ?? WasmNetworkError.BadHandle;
+            if (length > WasmNetworkSession.MaximumTransferBytes) return AppNetworkError.Invalid;
+            return network?.Send(handle, new ReadOnlySpan<byte>(data, (int)length), out *count) ?? AppNetworkError.BadHandle;
         }
-        catch (Exception) { return WasmNetworkError.Io; }
+        catch (Exception) { return AppNetworkError.Io; }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "zehos_wasm_host_net_recv")]
@@ -575,17 +568,17 @@ internal static unsafe partial class WasmRuntime
     {
         try
         {
-            if (length > WasmNetworkSession.MaximumTransferBytes) return WasmNetworkError.Invalid;
-            return network?.Receive(handle, new Span<byte>(data, (int)length), out *count) ?? WasmNetworkError.BadHandle;
+            if (length > WasmNetworkSession.MaximumTransferBytes) return AppNetworkError.Invalid;
+            return network?.Receive(handle, new Span<byte>(data, (int)length), out *count) ?? AppNetworkError.BadHandle;
         }
-        catch (Exception) { return WasmNetworkError.Io; }
+        catch (Exception) { return AppNetworkError.Io; }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "zehos_wasm_host_net_close")]
     private static int HostNetClose(int handle)
     {
-        try { return network?.Close(handle) ?? WasmNetworkError.BadHandle; }
-        catch (Exception) { return WasmNetworkError.Io; }
+        try { return network?.Close(handle) ?? AppNetworkError.BadHandle; }
+        catch (Exception) { return AppNetworkError.Io; }
     }
 
     // Rasterizer: Die C-Bruecke uebergibt den linearen Speicher; WasmRasterizer prueft jeden Bereich. Eine unerwartete
