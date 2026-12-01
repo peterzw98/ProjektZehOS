@@ -1,0 +1,1 @@
+inet_remote: Aufruf inet_remote <hostname> <port> <pfad> [<geschlossener-port>]

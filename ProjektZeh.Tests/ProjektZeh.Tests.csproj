@@ -110,6 +110,7 @@
     <Compile Include="..\ProjektZeh\Processes\Syscalls\LinuxUnixSocket.Inet.cs" Link="Processes\Syscalls\LinuxUnixSocket.Inet.cs" />
     <Compile Include="..\ProjektZeh\Processes\Syscalls\LinuxSyscallsInet.cs" Link="Processes\Syscalls\LinuxSyscallsInet.cs" />
     <Compile Include="..\ProjektZeh\Processes\Syscalls\LinuxInetPorts.cs" Link="Processes\Syscalls\LinuxInetPorts.cs" />
+    <Compile Include="..\ProjektZeh\Processes\Syscalls\LinuxInetRemote.cs" Link="Processes\Syscalls\LinuxInetRemote.cs" />
     <Compile Include="..\ProjektZeh\Processes\Syscalls\LinuxSyscallsUnixBind.cs" Link="Processes\Syscalls\LinuxSyscallsUnixBind.cs" />
     <Compile Include="..\ProjektZeh\Processes\Syscalls\LinuxEventFd.cs" Link="Processes\Syscalls\LinuxEventFd.cs" />
     <Compile Include="..\ProjektZeh\Processes\Syscalls\LinuxEpoll.cs" Link="Processes\Syscalls\LinuxEpoll.cs" />
