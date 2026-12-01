@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Vergleicht zwei PNG pixelweise (nur Standardbibliothek, Dekoder aus png-nonwhite.py).
 
-Nutzung: png-compare.py <a.png> <b.png> [--toleranz 0] [--max-pixel 1]
+Nutzung: png-compare.py <a.png> <b.png> [--toleranz 1] [--max-pixel 0]
 Ausgabe: "<breite>x<hoehe> max-abweichung R=<r> G=<g> B=<b> abweichende-pixel <n>/<gesamt>"; ein Pixel weicht ab,
-wenn ein Farbkanal um mehr als --toleranz differiert (Alpha wird ignoriert). Exit 0, wenn hoechstens --max-pixel Pixel
-abweichen (Vorgabe 1), Exit 1 bei mehr Abweichungen oder unterschiedlicher Groesse, Exit 2 bei unlesbarer Datei.
+wenn ein Farbkanal um mehr als --toleranz differiert (Alpha wird ignoriert; Vorgabe 1 = hoechstens 1 je Kanal). Exit 0, wenn hoechstens --max-pixel Pixel
+abweichen (Vorgabe 0), Exit 1 bei mehr Abweichungen oder unterschiedlicher Groesse, Exit 2 bei unlesbarer Datei.
 """
 import argparse
 import importlib.util
@@ -44,7 +44,11 @@ def dekodiere(path: Path):
     if depth != 8 or color not in nw.CHANNELS or interlace:
         raise ValueError(f"Format nicht unterstuetzt (Tiefe {depth}, Farbtyp {color}, Interlace {interlace})")
     bpp, used = nw.CHANNELS[color], nw.COLOR[color]
-    return width, height, nw.unfilter(zlib.decompress(b"".join(idat)), width, height, bpp), bpp, used
+    raw = zlib.decompress(b"".join(idat))
+    # Abgeschnittene Datenstroeme vor dem Entfiltern abfangen (sonst IndexError statt Exit 2).
+    if len(raw) != height * (1 + width * bpp):
+        raise ValueError(f"Bilddaten haben falsche Laenge ({len(raw)} statt {height * (1 + width * bpp)})")
+    return width, height, nw.unfilter(raw, width, height, bpp), bpp, used
 
 
 def vergleiche(a: Path, b: Path, toleranz: int = 0):
@@ -79,8 +83,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("a", type=Path)
     parser.add_argument("b", type=Path)
-    parser.add_argument("--toleranz", type=int, default=0)
-    parser.add_argument("--max-pixel", type=int, default=1)
+    parser.add_argument("--toleranz", type=int, default=1)
+    parser.add_argument("--max-pixel", type=int, default=0)
     args = parser.parse_args()
     try:
         ergebnis = vergleiche(args.a, args.b, args.toleranz)
