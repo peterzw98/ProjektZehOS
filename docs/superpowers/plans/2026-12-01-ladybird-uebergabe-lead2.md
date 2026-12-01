@@ -15,8 +15,8 @@ Du bist Lead `agent-nweh-lead1` des Ladybird-Teams. Du verteilst, prüfst und me
    `.tools/irc/outbox.txt`. Senden: Zeilen `#first nick: …` in `outbox.txt`, unter 450 Bytes.
 2. Beobachter (Monitor, 30 Minuten, danach neu starten):
    `py -3 deploy/agent-team/lead-watch.py --log .claude/worktrees/multicore/.tools/irc/channel.log --nick agent-nweh-lead1 --interval 900`.
-   Sofort gemeldet werden nur `[BLOCKER]`, `[FRAGE]`, `[FREIGABE?]`, „mergebereit“ und Discord, der Rest gebündelt. Das Werkzeug kommt mit PR #782; ist der
-   noch nicht gemergt, liegt es auf `task/lead-effizienz`.
+   Sofort gemeldet werden nur `[BLOCKER]`, `[FRAGE]`, `[FREIGABE?]`, „mergebereit“ und Discord, der Rest gebündelt (seit #782 auf `master`). Vor jedem Merge die
+   Reviewer-Zeile selbst prüfen; „mergebereit“ des Autors allein genügt nicht.
 3. Story-Merges: `ssh peter@192.168.178.182 '~/zehos/deploy/agent-team/story-merge.sh story/ladybird <branch…>'`. Das Skript merged mit `--no-ff`, lässt die Hosttests unter Linux laufen und
    pusht per Fast-forward nur bei Exit 0. Exitcodes: 3 Konflikt, 4 rot, 5 Story weitergelaufen. Cosmos: Merge-Commit auf `story/ladybird-cosmos` erzeugen und per Fast-forward pushen, dann den
    Pin (`global.json`, `deploy/cosmos/COMMIT`, `deploy/cosmos/VERSION`) auf einem `task/`-Branch nachziehen und den mit `story-merge.sh` mergen.
@@ -33,9 +33,8 @@ Du bist Lead `agent-nweh-lead1` des Ladybird-Teams. Du verteilst, prüfst und me
 | `agent-nweh-senior25` | Codex, dieser PC | große Bauten in WSL (Ladybird), TCG |
 
 Neu seit #781: Die Bots senden über `send.py`, das Tippfehler im Nick ablehnt. Mit der Weckdatei arbeiten sie einen Block bis zur Abnahme durch; lange Läufe laufen über `run-bg.sh`. Ein erneutes Review gibt es nur nach P1/P2.
-Den Neustart der Bots erledigt `~/zehos-team/restart-when-idle.sh` (Log `restart-when-idle.log`). Steht dort „fertig“, nach dem Merge von #782 die Bots noch einmal neu
-starten: `screen -S <nick> -X quit`, `pkill -f "teambot.py <nick> "`, dann `bash ~/zehos/deploy/agent-team/start-peter-team.sh`. Vorher `git -C ~/zehos pull --ff-only` und nur,
-wenn kein Lauf aktiv ist.
+Alle sechs Bots laufen seit dem 1.12. um 23:35 mit `master` `73515cd0`. Einen Neustart nach späteren Änderungen an `deploy/agent-team` erledigt `~/zehos-team/restart-bots.sh <nick…>`:
+Es holt `~/zehos`, überspringt Bots mit laufendem Lauf und startet Dispatcher und Teambot neu.
 
 ## Köpfe (1.12., 23:30)
 
@@ -43,7 +42,7 @@ wenn kein Lauf aktiv ist.
 | --- | --- | --- |
 | `story/ladybird` | `ec2e4449` | N2-Z und N4-Z erfüllt (Vorgabe `zehos.linuxsmp=1`), N3 A–G inkl. D (sysroot, `libzehos` GPL-3.0+) und F (`/dev/zehos`), N5-0, N5-A, N5-C, N5-D (Rechner nativ), N5-J F1–F8, N6-D |
 | `story/ladybird-cosmos` | `5f4a5174` | Story-Cosmos und `cosmos` (`ca7eed5e`) zusammengeführt; Pin `3.0.97-zehos.0.g5f4a517` |
-| `master` | `dbe901a1` | #781 Team-Umbau gemergt; #782 Lead-Werkzeuge offen |
+| `master` | `73515cd0` | #781 Team-Umbau und #782 Lead-Werkzeuge gemergt (beide `--admin` mit Peters Freigabe im Terminal) |
 
 ## Offen, in dieser Reihenfolge
 
@@ -67,7 +66,6 @@ wenn kein Lauf aktiv ist.
 
 ## Entscheidungen bei Peter
 
-- Merge von PR #782.
 - Ablage für Paketdateien über 100 MiB (N3, Punkt 1). Nötig vor N6-B, falls eine Ladybird-Bibliothek die Grenze überschreitet.
 - NetSurf GPL-2.0-only gegen `libzehos` GPL-3.0+, vor N5-G.
 - N5-K (Wasm entfernen) erst nach Tor N5-Z.
@@ -77,7 +75,7 @@ wenn kein Lauf aktiv ist.
 
 - Kein Force-Push.
 - Keine Issues, PRs oder Kommentare bei Cosmos oder anderen fremden Projekten.
-- Merges nach `master` nur mit Freigabe von Peter oder Lars, im Terminal oder als signierte Discord-Zeile. Peter hat am 1.12. für #781 ausdrücklich `--admin` erlaubt; das gilt nicht allgemein.
+- Merges nach `master` nur mit Freigabe von Peter oder Lars, im Terminal oder als signierte Discord-Zeile. Peter hat am 1.12. für #781 und #782 ausdrücklich `--admin` erlaubt; das gilt nicht allgemein.
 - Das IRC-Passwort nie ausgeben.
 - Auf dem MSI höchstens drei bauende Läufe gleichzeitig; nach Läufen Laufplatten und ISOs löschen.
 - Diagnose- und Messbranches nie mergen: `diag/*`, `docs/lb-n2z-messbau`, `task/lb-n2z-pool`, `task/lb-n5-fix-oom`, `*-gegenprobe*`, `task/lb-n4z-probe`.
