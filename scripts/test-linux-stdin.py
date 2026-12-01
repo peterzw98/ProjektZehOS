@@ -1,10 +1,10 @@
 """Ladybird V3 stdin im Desktop-Terminal (KVM, Testbau -p:ZehOSLinuxRun=true).
 
 Nutzung: scripts/test-linux-stdin.py <iso> <arbeitsordner> [smp]
-Vorher: CC=<musl-gcc> sh experiments/LinuxAbi/build.sh v3stdin v3neg
+Vorher: CC=<musl-gcc> sh experiments/LinuxAbi/build.sh v3stdin v3neg n5stdin
 Prueft: REPL-Zeilen hin und zurueck (poll ohne Frist, dann fgets/readv), Strg+D -> exit 0, Strg+C bei rechnendem
 Programm -> signal 2, Esc bei wartendem Programm -> signal 2 ohne den Desktop zu verlassen, danach run wieder frei;
-termios (tty.c): isatty 0-2, kanonisch mit Echo, Fenstergroesse, Rohmodus gespeichert, Vordergrundgruppe, und stdout
+N5-J F6 (killread.c, n5stdin): read/poll im Kind beendet kill sofort; termios (tty.c): isatty 0-2, kanonisch mit Echo, Fenstergroesse, Rohmodus gespeichert, Vordergrundgruppe, und stdout
 zeilenweise gepuffert (die Zeilen erscheinen ohne fflush, waehrend das Programm in fgets wartet);
 Rohmodus (raw.c, V3 raw): Prozessgruppe/Sitzung, Antwort auf ESC [ 6 n, jede Taste einzeln (Pfeil, Backspace), Zeile wie
 LibLine selbst gezeichnet, Esc geht als Byte an das Programm, Strg+C bricht weiter ab (ISIG).
@@ -18,7 +18,7 @@ iso, work = Path(sys.argv[1]), Path(sys.argv[2]); smp = sys.argv[3] if len(sys.a
 work.mkdir()
 import os; os.environ["ZEHOS_QEMU_SMP"] = smp
 d = work / "appdir"; d.mkdir(); (d / "t").mkdir()
-for name, sub in (("repl", "v3stdin"), ("tty", "v3stdin"), ("raw", "v3stdin"), ("spin", "v3neg")):
+for name, sub in (("repl", "v3stdin"), ("tty", "v3stdin"), ("raw", "v3stdin"), ("spin", "v3neg"), ("killread", "n5stdin")):
     shutil.copy2(R / "experiments/LinuxAbi/out" / sub / name, d / "t" / name)
 disk = work / "app.qcow2"; t.create_disk(d, disk)
 port = t.free_port()
@@ -46,7 +46,7 @@ try:
     g = t.Guest(work, port, "http://127.0.0.1:1", time.monotonic())
     g.wait("Desktop ist bereit", 240); g.connect(); time.sleep(1); g.login(first=True)
     g.shell("security adopt /data/t tester", "security adopt /data/t/repl tester", "security adopt /data/t/spin tester", "security adopt /data/t/tty tester",
-            "security adopt /data/t/raw tester")
+            "security adopt /data/t/raw tester", "security adopt /data/t/killread tester")
     time.sleep(1); g.desktop(); g.launch("Terminal"); time.sleep(3)
     def step(line, marker, timeout=30):
         m = g.mark(); g.qmp.line(line) if line else None
@@ -110,6 +110,12 @@ try:
     time.sleep(1); m = g.mark(); g.qmp.tap("ctrl", "c")
     try: g.wait("LINUXRUN END signal 2", 30, m); check("raw strg+c signal 2", True)
     except (TimeoutError, RuntimeError): check("raw strg+c signal 2", False)
+    # 8) N5-J F6: Kinder in read(0) und poll(0) werden vom Elternprozess mit SIGKILL beendet; wait4 meldet sie ohne Tastendruck.
+    m = g.mark(); g.qmp.line("run /data/t/killread")
+    check("killread read signal 9", wait_out("read(0) killed: signal 9\n", 40, m))
+    check("killread poll signal 9", wait_out("poll(0) killed: signal 9\n", 40, m))
+    try: g.wait("LINUXRUN END exit 0", 30, m); check("killread exit 0", True)
+    except (TimeoutError, RuntimeError): check("killread exit 0", False)
     time.sleep(1); g.shot("ende")
     try: g.qmp.line("shutdown")
     except Exception: pass
