@@ -27,7 +27,8 @@ internal sealed class LinuxInetNet
     /// <summary>Platz im Kontingent des Connectors für Verbindungen, die der Lauf schon geschlossen hat, der Worker aber noch abbaut.</summary>
     public const int ConnectorSlack = 64;
 
-    private readonly object _gate = new(); // Blattsperre: nur der Zähler
+    private readonly object _gate = new(); // Blattsperre: Zähler und Liste, nie über einen Connector-Aufruf gehalten
+    private readonly List<LinuxInetRemote> _remotes = new();
     private int _open;
 
     public LinuxInetNet(IAppNetworkConnector connector, bool allowsRemote, LinuxDnsService? dns)
@@ -80,6 +81,50 @@ internal sealed class LinuxInetNet
         {
             _open--;
         }
+    }
+
+    /// <summary>Merkt eine aufgebaute Verbindung für <see cref="CloseAll"/> vor (Platz schon über <see cref="TryReserve"/> gezählt).</summary>
+    public void Register(LinuxInetRemote remote)
+    {
+        lock (_gate)
+        {
+            _remotes.Add(remote);
+        }
+    }
+
+    /// <summary>Gibt den Platz einer geschlossenen Verbindung frei und vergisst sie.</summary>
+    public void Release(LinuxInetRemote remote)
+    {
+        lock (_gate)
+        {
+            _remotes.Remove(remote);
+            _open--;
+        }
+    }
+
+    /// <summary>
+    /// N5-A-Review P3(b): Laufende. Schließt jede Verbindung, die noch offen ist, beim Connector, statt sich darauf zu verlassen, dass jede
+    /// fd-Tabelle des Laufs ihre Sockets schließt (ein Deskriptor, den ein Prozess nie freigibt, hielte sonst einen Platz im gemeinsamen Netzworker
+    /// bis zum Neustart). Gibt die Zahl der so geschlossenen Verbindungen zurück; 0 heißt, die fd-Tabellen haben schon alles geschlossen.
+    /// </summary>
+    public int CloseAll()
+    {
+        LinuxInetRemote[] open;
+        lock (_gate)
+        {
+            open = _remotes.ToArray();
+        }
+
+        int closed = 0;
+        foreach (LinuxInetRemote remote in open)
+        {
+            if (remote.Close())
+            {
+                closed++;
+            }
+        }
+
+        return closed;
     }
 
     /// <summary>Fehler des Connectors (WASI-Nummern, <see cref="AppNetworkError"/>) als positives errno.</summary>
@@ -211,6 +256,7 @@ internal sealed class LinuxInetRemote
         }
 
         remote = new LinuxInetRemote(net, connection, addr, port);
+        net.Register(remote);
         return 0;
     }
 
@@ -607,21 +653,25 @@ internal sealed class LinuxInetRemote
         }
     }
 
-    /// <summary>Letztes close oder Lösen nach einem gescheiterten connect: Verbindung beim Connector schließen, Platz im Lauf freigeben.</summary>
-    public void Close()
+    /// <summary>
+    /// Letztes close, Lösen nach einem gescheiterten connect oder <see cref="LinuxInetNet.CloseAll"/>: Verbindung beim Connector schließen, Platz im
+    /// Lauf freigeben. Nur der erste Aufruf wirkt (true).
+    /// </summary>
+    public bool Close()
     {
         lock (_gate)
         {
             if (_closed)
             {
-                return;
+                return false;
             }
 
             _closed = true;
         }
 
         _connection.Close();
-        _net.Release();
+        _net.Release(this);
+        return true;
     }
 }
 
@@ -670,6 +720,12 @@ internal sealed class LinuxDnsService
     {
         lock (Gate)
         {
+            // N5-A-Review P3(a): Anfragen geschlossener Sockets belegen sonst bis zu ihrem Dequeue Plätze, die eine lebende Anfrage braucht.
+            if (Pending.Count >= MaxPending)
+            {
+                DropClosedLocked();
+            }
+
             if (Pending.Count >= MaxPending)
             {
                 return false;
@@ -741,6 +797,20 @@ internal sealed class LinuxDnsService
             if (reply != null)
             {
                 next.From.DeliverDnsReply(reply);
+            }
+        }
+    }
+
+    // Unter Gate; nur bei voller Warteschlange, die Reihenfolge der übrigen Anfragen bleibt.
+    private static void DropClosedLocked()
+    {
+        int count = Pending.Count;
+        for (int i = 0; i < count; i++)
+        {
+            Request request = Pending.Dequeue();
+            if (!request.From.IsClosedForDns)
+            {
+                Pending.Enqueue(request);
             }
         }
     }

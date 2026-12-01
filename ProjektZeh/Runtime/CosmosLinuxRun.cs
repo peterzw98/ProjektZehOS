@@ -982,6 +982,14 @@ internal static unsafe class CosmosLinuxRun
     {
         if (run == null || Interlocked.Decrement(ref run.Owners) == 0)
         {
+            // N5-A-Review P3(b): Verbindungen, die keine fd-Tabelle geschlossen hat, schließt das Laufende beim Connector. Eine Zahl über 0 ist
+            // ein Leck im Schließweg; die Zeile macht es im Gast sichtbar.
+            int leaked = run?.Process?.UnixNames.Net?.CloseAll() ?? 0;
+            if (leaked > 0)
+            {
+                Serial("LINUXRUN NET CLOSEALL " + leaked);
+            }
+
             // Erst nach dem Ende aller Threads und Destroy: kein Prozess des Laufs liest danach noch Paketdateien dieses Stands.
             run?.Lease?.Dispose();
             Volatile.Write(ref busy, 0);

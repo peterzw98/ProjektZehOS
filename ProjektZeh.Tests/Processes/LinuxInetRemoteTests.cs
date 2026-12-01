@@ -534,6 +534,60 @@ public sealed class LinuxInetRemoteTests
     }
 
     [TestMethod]
+    public void LaufendeSchliesstOffeneVerbindungen()
+    {
+        // N5-A-Review P3(b): Ein Deskriptor, den niemand schließt, hält sonst seine Verbindung im gemeinsamen Netzworker.
+        Net(true);
+        _connector.Initial = AppNetworkError.Success;
+        int a = Sock(Stream), b = Sock(Stream);
+        Assert.AreEqual(0, Connect(a, Remote, 80));
+        Assert.AreEqual(0, Connect(b, Remote, 81));
+        Assert.AreEqual(0, Call(Close, (ulong)a));
+        LinuxInetNet net = _p.UnixNames.Net!;
+        Assert.AreEqual(1, net.OpenCount);
+
+        Assert.AreEqual(1, net.CloseAll(), "nur die noch offene Verbindung");
+        Assert.IsTrue(_connector.Opened[0].Connection.Closed);
+        Assert.IsTrue(_connector.Opened[1].Connection.Closed, "offene Verbindung beim Connector geschlossen");
+        Assert.AreEqual(0, net.OpenCount);
+        Assert.AreEqual(0, net.CloseAll(), "zweiter Aufruf ohne Wirkung");
+
+        Assert.AreEqual(0, Call(Close, (ulong)b), "spätes close bleibt gültig");
+        Assert.AreEqual(0, net.OpenCount, "spätes close gibt den Platz nicht zweimal frei");
+    }
+
+    [TestMethod]
+    public void DnsVolleWarteschlangeVerwirftGeschlosseneSockets()
+    {
+        // N5-A-Review P3(a): Anfragen eines geschlossenen Sockets zählten bis zu ihrem Dequeue gegen MaxPending; ein lebendes Socket fand keinen Platz.
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        Net(true, name =>
+        {
+            if (name == "halt.test")
+            {
+                entered.Set();
+                Assert.IsTrue(release.Wait(10000), "Freigabe");
+            }
+
+            return Remote;
+        });
+        int u = Sock(Dgram), v = Sock(Dgram), w = Sock(Dgram);
+        Send(u, Query(1, "halt.test", 1));
+        Assert.IsTrue(entered.Wait(5000), "Worker hängt an halt.test");
+        for (int i = 0; i < LinuxDnsService.MaxPending; i++)
+        {
+            Send(v, Query((ushort)(100 + i), "n" + i + ".test", 1));
+        }
+
+        Assert.AreEqual(0, Call(Close, (ulong)v));
+        Send(w, Query(2, "da.test", 1));
+        release.Set();
+
+        Assert.AreEqual(PollIn, PollEvents(w, PollIn, 5000), "Antwort für da.test trotz voller Warteschlange");
+    }
+
+    [TestMethod]
     public void DnsServiceAntwortetDirekt()
     {
         var dns = new LinuxDnsService(_ => Remote, true);
