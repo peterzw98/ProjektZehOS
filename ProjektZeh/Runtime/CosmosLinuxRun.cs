@@ -784,9 +784,16 @@ internal static unsafe class CosmosLinuxRun
         if (run == null || Interlocked.Decrement(ref run.Owners) == 0)
         {
             // Erst nach dem Ende aller Threads und Destroy: kein Prozess des Laufs liest danach noch Paketdateien dieses Stands.
-            run?.Save?.CloseAll(); // N5-B: noch offene /save-Dateien zurueckschreiben, Puffer freigeben
-            run?.Lease?.Dispose();
-            Volatile.Write(ref busy, 0);
+            try
+            {
+                run?.Save?.CloseAll(); // N5-B: noch offene /save-Dateien zurueckschreiben, Puffer freigeben
+            }
+            finally
+            {
+                // Auch wenn das Zurueckschreiben wirft, darf busy nicht stehen bleiben.
+                run?.Lease?.Dispose();
+                Volatile.Write(ref busy, 0);
+            }
         }
     }
 

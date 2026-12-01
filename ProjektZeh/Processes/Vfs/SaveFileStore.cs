@@ -66,8 +66,11 @@ internal sealed class SaveFileStore : ILinuxFileStore
     /// </summary>
     private long Err(int status)
     {
-        lock (gate) return status == AppSaveErrno.NoSpace && store.LastNoSpaceWasQuota ? -LinuxErrno.EDQUOT : Errno(status);
+        lock (gate) return Err(status, store.LastNoSpaceWasQuota);
     }
+
+    /// <summary>Mit Status und Quoten-Merker, die im selben Lock gelesen wurden (kein Dazwischenfunken anderer Threads).</summary>
+    private static long Err(int status, bool quota) => status == AppSaveErrno.NoSpace && quota ? -LinuxErrno.EDQUOT : Errno(status);
 
     // "" ist /save selbst; AppSaveStore kennt dafür ".".
     private static string Relative(string path) => path.Length == 0 ? "." : path;
@@ -86,10 +89,15 @@ internal sealed class SaveFileStore : ILinuxFileStore
         int status;
         long size;
         bool directory;
-        lock (gate) status = store.Stat(Relative(path), out size, out directory);
+        bool quota;
+        lock (gate)
+        {
+            status = store.Stat(Relative(path), out size, out directory);
+            quota = store.LastNoSpaceWasQuota;
+        }
         // Namen, die der Speicher als Nutzerpfad ablehnt (".zehos-…", ":"), gelten wie bei der Datenplatte als fehlend.
         if (status is AppSaveErrno.NotFound or AppSaveErrno.Access) return 0;
-        if (status != AppSaveErrno.Success) return Err(status);
+        if (status != AppSaveErrno.Success) return Err(status, quota);
         node = directory
             ? new LinuxStoreNode(LinuxNodeKind.Directory, 0, 0x1ED, DirectoryFileStore.UnknownFileTimeNanos)
             : new LinuxStoreNode(LinuxNodeKind.File, size, 0x1A4, DirectoryFileStore.UnknownFileTimeNanos);
@@ -132,8 +140,13 @@ internal sealed class SaveFileStore : ILinuxFileStore
         file = null;
         if (path.Length == 0) return -LinuxErrno.EISDIR;
         int status, handle;
-        lock (gate) status = store.Open(path, false, false, false, false, write, out handle);
-        if (status != AppSaveErrno.Success) return Err(status);
+        bool quota;
+        lock (gate)
+        {
+            status = store.Open(path, false, false, false, false, write, out handle);
+            quota = store.LastNoSpaceWasQuota;
+        }
+        if (status != AppSaveErrno.Success) return Err(status, quota);
         file = new SaveFile(this, handle);
         return 0;
     }
@@ -143,8 +156,13 @@ internal sealed class SaveFileStore : ILinuxFileStore
         file = null;
         if (path.Length == 0) return -LinuxErrno.EEXIST;
         int status, handle;
-        lock (gate) status = store.Open(path, true, true, false, false, true, out handle);
-        if (status != AppSaveErrno.Success) return Err(status);
+        bool quota;
+        lock (gate)
+        {
+            status = store.Open(path, true, true, false, false, true, out handle);
+            quota = store.LastNoSpaceWasQuota;
+        }
+        if (status != AppSaveErrno.Success) return Err(status, quota);
         file = new SaveFile(this, handle);
         return 0;
     }
