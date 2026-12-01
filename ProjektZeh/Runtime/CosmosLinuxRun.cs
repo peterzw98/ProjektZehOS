@@ -853,6 +853,94 @@ internal static unsafe class CosmosLinuxRun
         }
     }
 
+    /// <summary>
+    /// N5-A: Paket der gestarteten Datei (run --pkg, Start aus dem Menü) oder null für einen Lauf von der Datenplatte. Liest den Indexstand der
+    /// Bindung des Laufs, also dasselbe Manifest, aus dem die Datei geladen wurde.
+    /// </summary>
+    internal static ProjektZeh.Packages.PackageManifest2? PackageOf(string? exePath, IDisposable? lease)
+    {
+        if (exePath == null || lease is not ProjektZeh.Packages.PackageIndexLease bound)
+        {
+            return null;
+        }
+
+        var entry = bound.Index.Resolve(exePath);
+        if (!entry.IsOK() || entry.Value!.PackageId == null)
+        {
+            return null;
+        }
+
+        foreach (ProjektZeh.Packages.ActivePackage2 package in bound.Index.Packages)
+        {
+            if (package.Manifest.Id == entry.Value.PackageId)
+            {
+                return package.Manifest;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// N5-A: Netz eines Paketlaufs. TCP nach außen nur mit capability=net (sonst -EACCES), DNS über den Dienst unter 127.0.0.53 und
+    /// <c>/etc/resolv.conf</c> im Arbeitsspeicher der Wurzel. Läufe von der Datenplatte haben kein Manifest und bleiben bei Loopback (V27).
+    /// </summary>
+    private static void AttachNetwork(Running run, LinuxUserProcess process)
+    {
+        if (run.Lease == null)
+        {
+            return;
+        }
+
+        bool allowed = PackageOf(run.ExePath, run.Lease)?.AllowsNetwork == true;
+        var connector = new ProjektZeh.Network.CosmosAppNetworkConnector(LinuxInetNet.NewQuota());
+        process.UnixNames.Net = new LinuxInetNet(connector, allowed, new LinuxDnsService(ResolveForLinux, allowed));
+
+        // Liefert das Paket selbst /etc/resolv.conf, gilt dessen Datei (schreibgeschützt); dann nur eine Warnung.
+        ILinuxFile? file = null;
+        long r = process.FileSystem.Mkdir("/etc", 0x1ED);
+        if (r >= 0 || r == -LinuxErrno.EEXIST)
+        {
+            r = process.FileSystem.Open("/etc/resolv.conf", LinuxFileSystem.OWrOnly | LinuxFileSystem.OCreat | LinuxFileSystem.OTrunc, 0x1A4, out file);
+        }
+
+        if (r >= 0 && file != null)
+        {
+            r = file.Write(Encoding.ASCII.GetBytes("nameserver 127.0.0.53\n"));
+            file.Close();
+        }
+
+        if (r < 0)
+        {
+            run.Terminal.Write(Encoding.UTF8.GetBytes("run: Warnung: /etc/resolv.conf nicht angelegt (errno " + (-r) + ")\n"));
+        }
+    }
+
+    /// <summary>
+    /// N5-A: Name zu IPv4 (Rechnerreihenfolge) für den DNS-Dienst, im Worker des Dienstes. Wie der Connector unter CosmosNetworkService.Gate, das
+    /// Kernel-DNS hält dort seinen Client; die Frist setzt Resolve selbst.
+    /// </summary>
+    private static uint ResolveForLinux(string name)
+    {
+        while (!Monitor.TryEnter(ProjektZeh.Network.CosmosNetworkService.Gate, 50))
+        {
+        }
+
+        string text;
+        try
+        {
+            ProjektZeh.Network.CosmosNetworkService.EnsureAddress();
+            text = ProjektZeh.Network.CosmosNetworkService.Resolve(name, CancellationToken.None).ToString()!;
+        }
+        finally
+        {
+            Monitor.Exit(ProjektZeh.Network.CosmosNetworkService.Gate);
+        }
+
+        byte[] b = ProjektZeh.Network.Ipv4Configuration.ParseAddress(text);
+        return ((uint)b[0] << 24) | ((uint)b[1] << 16) | ((uint)b[2] << 8) | b[3];
+    }
+
     private static void Execute(Running run, UserImage image, byte[] elf)
     {
         Volatile.Write(ref run.Thread, FaultIsolation.CurrentSchedulerThread());
@@ -889,6 +977,7 @@ internal static unsafe class CosmosLinuxRun
             StartPath = run.StartPath,
             HwCap = (uint)X86Base.CpuId(1, 0).Edx,
         };
+        AttachNetwork(run, process); // N5-A: vor dem ersten Linux-Aufruf, alle Prozesse des Laufs teilen UnixNames
         Wire(run, table, process);
 
         // V10: exit_group (oder das Ende des letzten Threads) beendet alle Threads; exit nur den aufrufenden.

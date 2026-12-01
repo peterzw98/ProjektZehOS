@@ -62,6 +62,35 @@ internal sealed partial class LinuxUnixSocket
     private const int PendingRefused = 1, PendingDone = 2;
     private const long ECONNABORTED = 103;
 
+    // N5-A: TCP-Verbindung nach außen (LinuxInetRemote.cs) oder null. Gesetzt nur über AttachRemote (Interlocked), gelöst beim gescheiterten
+    // connect oder beim letzten close; ein Socket mit Verbindung nach außen hat nie einen Link.
+    private LinuxInetRemote? _remote;
+
+    /// <summary>N5-A: Verbindung nach außen, solange eine besteht oder aufgebaut wird.</summary>
+    public LinuxInetRemote? Remote => Volatile.Read(ref _remote);
+
+    /// <summary>N5-A: trägt <paramref name="remote"/> ein; false, wenn ein gleichzeitiges connect schneller war (der Aufrufer schließt seine).</summary>
+    public bool AttachRemote(LinuxInetRemote remote)
+    {
+        if (Interlocked.CompareExchange(ref _remote, remote, null) != null)
+        {
+            return false;
+        }
+
+        if (Volatile.Read(ref _closed) != 0)
+        {
+            DetachRemote(); // ein gleichzeitiges letztes close hat die Verbindung noch nicht gesehen
+        }
+
+        return true;
+    }
+
+    /// <summary>N5-A: löst und schließt die Verbindung nach außen (gescheitertes connect, letztes close); ein zweiter Aufruf ändert nichts.</summary>
+    public void DetachRemote() => Interlocked.Exchange(ref _remote, null)?.Close();
+
+    /// <summary>N5-A: Antwort des DNS-Dienstes als Datagramm von 127.0.0.53:53.</summary>
+    internal void DeliverDnsReply(byte[] reply) => DeliverDatagram(reply, LinuxDnsService.Address, LinuxDnsService.Port);
+
     /// <summary>AF_UNIX oder <see cref="AfInet"/>.</summary>
     public int Family { get; private set; } = LinuxUnixAddress.AfUnix;
 
@@ -101,6 +130,11 @@ internal sealed partial class LinuxUnixSocket
                 {
                     return (_udpPeerAddr, _udpPeerPort);
                 }
+            }
+
+            if (Remote is { } remote)
+            {
+                return (remote.PeerAddr, remote.PeerPort);
             }
 
             LinuxUnixSocket? peer = IsConnected ? Peer : null;
@@ -315,6 +349,13 @@ internal sealed partial class LinuxUnixSocket
         if (names is null || fromPort == 0)
         {
             return -EDESTADDRREQ;
+        }
+
+        if (toAddr == LinuxDnsService.Address && toPort == LinuxDnsService.Port && names.Net?.Dns is { } dns)
+        {
+            // N5-A: Anfrage an den DNS-Dienst des Laufs; die Antwort kommt später aus seinem Worker (volle Warteschlange: verfällt wie UDP).
+            _ = dns.Submit(data.ToArray(), this);
+            return data.Length;
         }
 
         if (names.Ports.Find(true, toPort) is LinuxUnixSocket target && target.AcceptsDatagramFor(toAddr, from, fromPort))
