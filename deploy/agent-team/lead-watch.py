@@ -6,6 +6,10 @@
 #   lead-watch.py --log <channel.log|log.txt> --nick <lead-nick> [--interval 900]
 import argparse, os, re, sys, time
 
+# Unter Windows ist stdout an einer Pipe nicht UTF-8; ein Emoji in einer Discord-Zeile beendete den Beobachter sonst still
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
     from dispatcher import addressed, mention_pattern  # dieselbe Adressregel wie beim Wecken der Agenten
@@ -31,10 +35,11 @@ MAX_OUT = 400
 
 def classify(raw, nick, pattern):
     """('sofort'|'sammeln', zeit, absender, kanal, text) oder None, wenn die Zeile den Lead nichts angeht."""
-    if raw.startswith(("-- Verbindung", "-- abgemeldet")) or " -- Verbindung" in raw or " -- abgemeldet" in raw:
-        return ("sofort", "", "relay", "", raw.strip())
     m = LINE.match(raw)
     if not m:
+        # Nur Relay-Zeilen ohne PRIVMSG-Form; derselbe Wortlaut im Chattext weckt nicht
+        if re.match(r"^(\S+ \S+ )?-- (Verbindung|abgemeldet)", raw):
+            return ("sofort", "", "relay", "", raw.strip())
         return None
     ts, sender, target, text = m.groups()
     if sender.lower() == nick.lower():
@@ -77,7 +82,7 @@ def main(argv=None):
         except FileNotFoundError:
             size = 0
         if size < pos:
-            pos = 0                       # Protokoll neu begonnen
+            pos, rest = 0, b""            # Protokoll neu begonnen; eine alte Teilzeile gehört nicht davor
         if size > pos:
             with open(a.log, "rb") as f:
                 f.seek(pos); data = rest + f.read(size - pos)

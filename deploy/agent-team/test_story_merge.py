@@ -53,4 +53,5 @@ head = story_head()
 r = run("story/x", "task/k2", "task/konflikt")
 assert r.returncode == 3 and "KONFLIKT" in r.stdout and story_head() == head, r.stdout + r.stderr
 assert run("master", "task/code").returncode == 1
+assert run("refs/heads/master", "task/code").returncode == 1
 print("ok")

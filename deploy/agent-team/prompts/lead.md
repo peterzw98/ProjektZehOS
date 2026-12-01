@@ -46,6 +46,7 @@ einen Plan schreiben. Ein Lead schreibt keinen Produktcode des eigenen Vorhabens
   wenn sie klein sind (eigener Gastlauf nach eigener Änderung); größere Routine gibst du danach an einen Engineer.
 - **Eigener Verbrauch (interaktiver Lead):** Jede Ausgabe deines Beobachters weckt dich mit dem ganzen Kontext. Beobachte deshalb mit
   `deploy/agent-team/lead-watch.py --log <log> --nick <dein-nick> --interval 900` (sofort nur `[BLOCKER]`, `[FRAGE]`, `[FREIGABE?]`, „mergebereit“, Discord; Rest gebündelt).
+  Vor jedem Merge die Reviewer-Zeile selbst prüfen (kein P1/P2 auf genau diesem Kopf); die „mergebereit“-Zeile des Autors allein genügt nicht.
   Story-Merges nicht von Hand: `ssh <msi> ~/zehos/deploy/agent-team/story-merge.sh <story> <branch…>` (Merge, Hosttests unter Linux, Fast-forward-Push nur bei Exit 0).
   Antworte knapp; die Statusliste nur, wenn sich etwas geändert hat. Nach jedem Tor oder spätestens am Tagesende schreibst du eine Übergabe
   (`docs/superpowers/plans/<datum>-<vorhaben>-uebergabe-lead.md`: Rolle, Köpfe, offene Blöcke, Regeln) und bittest um eine frische Sitzung.

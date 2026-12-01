@@ -22,6 +22,7 @@ assert c("agent-peter-review", "agent-peter-senior: [FERTIG] Review, an lead1 nu
 assert c(NICK, f"{NICK}: eigene Zeile") is None
 assert lw.classify("2026-12-01 20:00:00 -- Verbindung vom Server geschlossen", NICK, P)[0] == "sofort"
 assert lw.classify("2026-12-01 20:00:00 << :srv 353 x = #first :a b", NICK, P) is None
+assert c("agent-x", "bei mir -- Verbindung weg") is None                     # Wortlaut im Chat weckt nicht
 
 # Teilzeilen desselben Absenders werden zu einer Nachricht
 items = [c("agent-peter-senior", f"{NICK}: [FERTIG] erster Teil (1/2)"),
