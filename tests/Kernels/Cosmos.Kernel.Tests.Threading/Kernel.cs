@@ -306,6 +306,8 @@ public class Kernel : Sys.Kernel
         TR.RunIf(smp, "Monitor_WaitPulse_PingPongAcrossCpus", MonitorCrossCpuCells.WaitPulsePingPong, OneCpuCell);
         TR.RunIf(smp, "Monitor_WaitPulse_PingPongOtherCpuPair", MonitorCrossCpuCells.WaitPulsePingPongOtherPair, OneCpuCell);
         TR.RunIf(smp, "Monitor_EnterExit_ContendedAcrossCpus", MonitorCrossCpuCells.EnterExitContendedAcrossCpus, OneCpuCell);
+        // ZehOS patch tick-observer, see PATCHES.md
+        TR.RunIf(smp, "TickObserver_SeesEveryCpu_NudgeKeepsThread", TickObserverCells.SeesEveryCpuAndNudgeKeepsThread, OneCpuCell);
         Sys.Threading.ThreadAffinity.Current = mainSet;
         // Main on a thread of its own (CosmosOS/Cosmos#3344, SMP phase 5b): its stack is not
         // the boot stack, it parks on a contended mutex and in CoreLib's waits, and the
