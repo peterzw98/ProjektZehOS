@@ -139,7 +139,7 @@ internal sealed class CosmosNetworkService : INetworkService
     private static IOException CleanupFailure(Exception? original, string operation, Exception cleanup) =>
         new IOException((original == null ? "" : original.Message + " ") + operation + "-Bereinigung fehlgeschlagen: " + cleanup.Message, cleanup);
 
-    internal static Address Resolve(string host, CancellationToken token, Stopwatch? deadline = null)
+    internal static Address Resolve(string host, CancellationToken token, NetworkDeadline? deadline = null)
     {
         NetworkTarget.ValidateHost(host);
         if (IPAddress.TryParse(host, out var ip) && ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork) return ParseAddress(host);
@@ -148,12 +148,11 @@ internal sealed class CosmosNetworkService : INetworkService
         try
         {
             client.Connect(DnsConfig.Nameservers[0]); client.SendQuery(host);
-            var clock = deadline ?? Stopwatch.StartNew();
-            long limit = deadline is null ? TimeoutMilliseconds : FetchTimeoutMilliseconds;
+            var clock = deadline ?? NetworkDeadline.StartNew(TimeoutMilliseconds);
             // Ein verlorenes UDP-Paket kann sonst den ganzen Abruf abbrechen (pkg install im Gast scheiterte mit DNS-Zeitlimit);
             // die Frage geht deshalb ohne Antwort einmal erneut hinaus, innerhalb derselben Frist.
             var asked = Stopwatch.StartNew(); bool repeated = false;
-            while (address is null && clock.ElapsedMilliseconds < limit)
+            while (address is null && !clock.Expired)
             {
                 token.ThrowIfCancellationRequested();
                 address = client.Receive(0);
@@ -239,7 +238,7 @@ internal sealed class CosmosNetworkService : INetworkService
 
     // Frist je Abruf, gemessen ab TlsTransport.StartDeadline: DNS, Verbindung, TLS-Handshake und Antwort zusammen.
     // Mit idleDeadline (Downloads) beginnt sie nach jedem empfangenen Block neu. Das einmalige Parsen der TLS-Wurzeln
-    // liegt vor dem Start der Uhr.
+    // liegt vor dem Start der Uhr; die Rechenzeit der Zertifikatspruefung wird gedeckelt gutgeschrieben (NetworkDeadline).
     private const int FetchTimeoutMilliseconds = 10000;
 
     internal static string Fetch(string text, CancellationToken token, byte[]? rootsOverride = null) =>
@@ -274,7 +273,7 @@ internal sealed class CosmosNetworkService : INetworkService
             throw new ArgumentException("Nur HTTP- und HTTPS-URLs ohne Zugangsdaten oder Fragment werden unterstuetzt.");
         if (uri.Host.Length > 253 || uri.PathAndQuery.Length > 2048) throw new ArgumentException("URL ist zu lang.");
         // Erst nach der Pruefung: eine ungueltige URL soll nicht vorher die Wurzeln parsen.
-        var clock = TlsTransport.StartDeadline(uri, roots);
+        var clock = TlsTransport.StartDeadline(uri, roots, FetchTimeoutMilliseconds);
         Address address = Resolve(uri.Host, token, clock);
         CheckDeadline(clock, token);
         CosmosHttpUpdateSource.RandomizeTcpStart();
@@ -288,7 +287,7 @@ internal sealed class CosmosNetworkService : INetworkService
             Stream stream = transport;
             if (uri.Scheme == "https")
             {
-                stream = TlsTransport.Open(transport, uri.Host, CosmosSaltSource.Fill, roots, SystemClock.UtcNow);
+                stream = TlsTransport.Open(transport, uri.Host, CosmosSaltSource.Fill, roots, SystemClock.UtcNow, clock);
                 CheckDeadline(clock, token);
             }
             byte[] request = Encoding.ASCII.GetBytes($"GET {uri.PathAndQuery} HTTP/1.0\r\nHost: {uri.Authority}\r\nConnection: close\r\n\r\n");
@@ -306,13 +305,13 @@ internal sealed class CosmosNetworkService : INetworkService
         return result;
     }
 
-    private static void CheckDeadline(Stopwatch clock, CancellationToken token)
+    private static void CheckDeadline(NetworkDeadline clock, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (clock.ElapsedMilliseconds >= FetchTimeoutMilliseconds) throw new IOException("Netzwerk-Zeitlimit erreicht.");
+        if (clock.Expired) throw new IOException("Netzwerk-Zeitlimit erreicht.");
     }
 
-    private sealed class PollingStream(Socket socket, Stopwatch clock, bool idleDeadline, CancellationToken token) : Stream
+    private sealed class PollingStream(Socket socket, NetworkDeadline clock, bool idleDeadline, CancellationToken token) : Stream
     {
         public override int Read(byte[] buffer, int offset, int count)
         {

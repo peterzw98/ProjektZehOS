@@ -90,7 +90,7 @@ Seiteninformationen. Für die erste Stufe genügt ein Fehlercode.
 | Funktion | Verhalten mit `ZEHOS_NET_TLS` |
 |----------|-------------------------------|
 | `net_open` | Wie bisher DNS und TCP, danach der TLS-Handshake. Sofortiger Fehler bei ungültigem Host oder Port und ohne `capability=net` (`EACCES`). Unbekannte Bits: `ENOTSUP`. |
-| `net_status` | `EAGAIN`, bis der Handshake einschließlich Zertifikatsprüfung abgeschlossen ist; danach 0 oder ein Fehler (siehe unten). Das bestehende Zeitlimit von 10 s umfasst DNS, TCP und Handshake. |
+| `net_status` | `EAGAIN`, bis der Handshake einschließlich Zertifikatsprüfung abgeschlossen ist; danach 0 oder ein Fehler (siehe unten). Das bestehende Zeitlimit von 10 s umfasst DNS, TCP und Handshake; seit #761 zählt die Rechenzeit der Zertifikatsprüfung bis 30 s nicht mit (`NetworkDeadline`). |
 | `net_send` | Übernimmt Klartext in den 64-KiB-Sendepuffer; vor Handshake-Ende wie bisher der Status als Fehler. |
 | `net_recv` | Liefert entschlüsselten Klartext. Nach `close_notify` EOF als Erfolg mit `out_n = 0`. Endet TCP ohne `close_notify`, liefert der Aufruf nach den Restdaten `ECONNRESET` (15). |
 | `net_close` | Sendet nach Möglichkeit `close_notify` und schließt dann den Socket; ein Fehler dabei wird nicht an die App gemeldet. |
@@ -123,6 +123,8 @@ Die Grenzen von 4 Verbindungen und 64 KiB je Aufruf und Puffer gelten unverände
 6. **Wurzeln einmal parsen:** `TlsTransport.Open` parst das 189-KB-Bundle heute bei jedem Aufruf. Für bis zu
    4 parallele App-Verbindungen sollten die gefilterten Anker einmal pro Kernellauf vorliegen.
    **OFFEN:** Messung von Parsezeit und Speicher im Gast, bevor zwischengespeichert wird.
+   *Stand 30. November 2026 (#761):* Apps nutzen denselben Ankerspeicher `TlsTransport.CachedAnchors` wie `pkg` und
+   `fetch`; geparst wird einmal je Kernellauf.
 7. **Ausnahmen bleiben im Worker:** Jede Ausnahme wird im Worker auf einen Fehlercode abgebildet. Wie bei
    `CosmosWasmNetwork.cs` darf nichts die native Grenze (`UnmanagedCallersOnly`) überqueren, und Aufräumen auf
    Fehlerwegen geschieht nach `catch`, nicht in `finally` (Cosmos 3.0.94).
@@ -130,6 +132,10 @@ Die Grenzen von 4 Verbindungen und 64 KiB je Aufruf und Puffer gelten unverände
 **OFFEN:** Rechenzeit eines Handshakes (RSA-2048- oder ECDSA-P-256-Kette) im Gast. Der Round-Robin-Scheduler mit
 20-ms-Zeitscheiben hält die Oberfläche zwar bedienbar, aber ein langer Handshake kann das 10-s-Zeitlimit
 ausschöpfen. Messung in QEMU (TCG und KVM) vor der Festlegung eines eigenen Handshake-Limits.
+*Stand 30. November 2026 (#761):* Gemessen in der [Entscheidungsvorlage 12.2](superpowers/specs/2026-11-29-https-12-2-entscheidung.md)
+(Kettenprüfung unter TCG mit 1 CPU 6,8 s je Verbindung). Statt eines eigenen Handshake-Limits schreibt `NetworkDeadline`
+der Frist die Rechenzeit der Zertifikatsprüfung gut, höchstens 30 s je Verbindung; die übrige Zeit (DNS, TCP, Warten auf
+den Server) bleibt bei 10 s. Ergebnisse in [NETWORK_TESTS.md](NETWORK_TESTS.md).
 
 ## Zertifikatsprüfung und Vertrauensspeicher
 

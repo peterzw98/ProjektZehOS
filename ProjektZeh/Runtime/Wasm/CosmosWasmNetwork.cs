@@ -1,7 +1,6 @@
 #if ZEHOS_WASM || ZEHOS_NETWORK_TEST
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading;
@@ -16,9 +15,10 @@ namespace ProjektZeh.Runtime.Wasm;
 /// <summary>Ein langlebiger Worker kapselt die in Cosmos teilweise blockierenden Netzwerkaufrufe.</summary>
 /// <remarks>
 /// <paramref name="createTls"/> erzeugt den TLS-Client im App-Thread und meldet fehlende Voraussetzungen als
-/// <see cref="WasmNetworkUnavailableException"/>; ohne Fabrik ist TLS nicht verfuegbar.
+/// <see cref="WasmNetworkUnavailableException"/>; ohne Fabrik ist TLS nicht verfuegbar. Sie erhaelt die Frist der
+/// Verbindung, damit der Client ihr die Rechenzeit der Zertifikatspruefung gutschreibt (<see cref="NetworkDeadline"/>).
 /// </remarks>
-internal sealed class CosmosWasmNetworkConnector(Func<string, TlsClient>? createTls = null) : IWasmNetworkConnector
+internal sealed class CosmosWasmNetworkConnector(Func<string, NetworkDeadline, TlsClient>? createTls = null) : IWasmNetworkConnector
 {
     private static readonly object Gate = new();
     private static readonly List<Connection> Connections = [];
@@ -35,7 +35,7 @@ internal sealed class CosmosWasmNetworkConnector(Func<string, TlsClient>? create
     // Vorbedingungen fuer App-TLS im Gastthread: Uhr und Hardwarezufall kosten wenig, die Anker liefert der Aufrufer
     // (im Kernel einmal je Kernellauf geparst). Jeder Fehler hier ist ENOSYS, nie ein spaeterer Protokollfehler.
     internal static TlsClient CreateAppClient(string host, Action<byte[]> fillRandom, Func<IList<Org.BouncyCastle.X509.X509Certificate>> anchors,
-        DateTime utcNow)
+        DateTime utcNow, NetworkDeadline deadline)
     {
         IList<Org.BouncyCastle.X509.X509Certificate> trusted;
         try
@@ -45,18 +45,21 @@ internal sealed class CosmosWasmNetworkConnector(Func<string, TlsClient>? create
             trusted = anchors();
         }
         catch (Exception exception) { throw new WasmNetworkUnavailableException(exception); }
-        return TlsTransport.CreateClient(host, fillRandom, trusted, utcNow, true);
+        return TlsTransport.CreateClient(host, fillRandom, trusted, utcNow, true, deadline);
     }
 
     public IWasmNetworkConnection Open(string host, int port, bool tls)
     {
         TlsClient? client = null;
+        var deadline = new NetworkDeadline(TimeoutMs);
         if (tls)
         {
             if (createTls == null) throw new WasmNetworkUnavailableException(new NotSupportedException("TLS fehlt."));
-            client = createTls(host);
+            client = createTls(host, deadline);
         }
-        var connection = new Connection(host, port, client);
+        // Erst nach der Fabrik: Uhr, Zufall und Anker zaehlen nicht zur Frist des Verbindungsaufbaus.
+        deadline.Start();
+        var connection = new Connection(host, port, client, deadline);
         Exception? failure = null;
         lock (Gate)
         {
@@ -123,11 +126,10 @@ internal sealed class CosmosWasmNetworkConnector(Func<string, TlsClient>? create
 
     // Mit TLS laufen Handshake und Entschluesselung nur im Worker und ausserhalb beider Sperren; unter
     // CosmosNetworkService.Gate stehen ausschliesslich Socketaufrufe, damit die Shell nicht auf einen Handshake wartet.
-    private sealed class Connection(string host, int port, TlsClient? tlsClient) : IWasmNetworkConnection
+    private sealed class Connection(string host, int port, TlsClient? tlsClient, NetworkDeadline clock) : IWasmNetworkConnection
     {
         private const int Limit = WasmNetworkSession.MaximumTransferBytes;
         private readonly object gate = new();
-        private readonly Stopwatch clock = Stopwatch.StartNew();
         private readonly Queue<byte> input = new();
         private readonly Queue<byte> output = new();
         private readonly byte[] scratch = new byte[4096];
@@ -148,7 +150,7 @@ internal sealed class CosmosWasmNetworkConnector(Func<string, TlsClient>? create
         {
             lock (gate)
             {
-                if (error == WasmNetworkError.Again && clock.ElapsedMilliseconds >= TimeoutMs)
+                if (error == WasmNetworkError.Again && clock.Expired)
                 {
                     error = WasmNetworkError.TimedOut;
                     closing = true;
@@ -236,7 +238,7 @@ internal sealed class CosmosWasmNetworkConnector(Func<string, TlsClient>? create
                         catch (Exception exception) { throw new DnsFailureException(exception); }
                         lock (gate)
                         {
-                            if (clock.ElapsedMilliseconds >= TimeoutMs) { error = WasmNetworkError.TimedOut; closing = true; }
+                            if (clock.Expired) { error = WasmNetworkError.TimedOut; closing = true; }
                             cancelled = closing;
                         }
                         if (!cancelled)
@@ -292,7 +294,7 @@ internal sealed class CosmosWasmNetworkConnector(Func<string, TlsClient>? create
             }
             lock (gate)
             {
-                if (clock.ElapsedMilliseconds >= TimeoutMs) { error = WasmNetworkError.TimedOut; closing = true; }
+                if (clock.Expired) { error = WasmNetworkError.TimedOut; closing = true; }
                 else if (tls == null) error = WasmNetworkError.Success;
             }
         }
@@ -353,7 +355,7 @@ internal sealed class CosmosWasmNetworkConnector(Func<string, TlsClient>? create
             lock (gate)
             {
                 // Die Frist gilt auch ohne Status-Aufruf der App: ein zu spaeter Handshake ist kein Erfolg.
-                if (error == WasmNetworkError.Again && clock.ElapsedMilliseconds >= TimeoutMs)
+                if (error == WasmNetworkError.Again && clock.Expired)
                 {
                     error = WasmNetworkError.TimedOut;
                     closing = true;
