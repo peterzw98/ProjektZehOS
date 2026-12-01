@@ -14,7 +14,6 @@ namespace ProjektZeh.Network;
 /// <remarks>
 /// Neutral fuer alle App-Laufzeiten (N5-0): TCP-Aufbau, DNS und TLS liegen hier, Handles und Grenzen der Sitzung bei der
 /// Laufzeit. Alle Connectoren teilen einen Worker; offene Verbindungen zaehlen je <see cref="AppNetworkQuota"/>.
-
 /// <paramref name="createTls"/> erzeugt den TLS-Client im App-Thread und meldet fehlende Voraussetzungen als
 /// <see cref="AppNetworkUnavailableException"/>; ohne Fabrik ist TLS nicht verfuegbar. Sie erhaelt die Frist der
 /// Verbindung, damit der Client ihr die Rechenzeit der Zertifikatspruefung gutschreibt (<see cref="NetworkDeadline"/>).
