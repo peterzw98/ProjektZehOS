@@ -625,4 +625,48 @@ calls = e.calls_made()
 assert len(calls) == 1 and "pruefe X" in calls[0][-1] and "jetzt du" in calls[0][-1], calls  # Kontext kommt mit
 assert "an andere adressiert" in calls[0][-1] and "Absender startet keine" not in calls[0][-1]
 
+# --- Weckdatei: startet einen Lauf ohne Nennung, nie während eines laufenden Laufs ---------------------
+e = Env()
+os.environ["FAKE_CALLS"] = e.calls
+wake = os.path.join(e.d.a.state, "wake")
+with open(wake, "w") as f:
+    f.write("weiter mit Teil 2\n")
+e.run_until_idle()
+calls = e.calls_made()
+assert len(calls) == 1 and "[WECKER] weiter mit Teil 2" in calls[0][-1], calls
+assert not os.path.exists(wake) and e.d.pending() == []                       # übernommen und quittiert
+assert "Zeitlimit" in calls[0][-1] and wake in calls[0][-1]                    # der Auftrag nennt die Datei
+os.environ["FAKE_SLEEP"] = "0.5"
+e.say("agent-coordinator", f"{NICK}: neuer Block")
+e.now += 6
+e.d.step()
+assert e.d.proc is not None
+with open(wake, "w") as f:
+    f.write("")                                                               # leer: Standardtext
+e.d.step()
+assert os.path.exists(wake)                                                   # während des Laufs nicht übernommen
+os.environ["FAKE_SLEEP"] = "0"
+e.run_until_idle()
+e.run_until_idle()
+calls = e.calls_made()
+assert len(calls) == 3 and "[WECKER] Fortsetzung des eigenen Blocks" in calls[2][-1], calls
+assert not os.path.exists(wake)
+
+# --- run-bg.sh: Ergebnisdateien zuerst, dann die Weckdatei ---------------------------------------------
+here = os.path.dirname(os.path.abspath(__file__))
+res = os.path.join(e.dir, "bg")
+r = subprocess.run(["bash", os.path.join(here, "run-bg.sh"), wake, res, "--", "sh", "-c", "echo hallo; exit 3"],
+                   capture_output=True, text=True, timeout=10)
+assert r.returncode == 0, r.stderr
+end = time.time() + 10
+while not os.path.exists(wake) and time.time() < end:
+    time.sleep(0.05)
+assert os.path.exists(wake)
+with open(os.path.join(res, "exit")) as f: assert f.read().strip() == "3"
+with open(os.path.join(res, "out.log")) as f: assert f.read().strip() == "hallo"
+with open(wake) as f: assert "exit=3" in f.read()
+assert subprocess.run(["bash", os.path.join(here, "run-bg.sh"), wake, res, "sh"], capture_output=True).returncode == 1
+e.run_until_idle()
+assert "[WECKER] Hintergrundjob fertig: exit=3" in e.calls_made()[-1][-1]
+
 print("ok")

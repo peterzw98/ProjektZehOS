@@ -9,11 +9,55 @@ HOST, PORT = "zeh.ernst.casa", 6697
 NICK, D, KEY = sys.argv[1], sys.argv[2], sys.argv[3]
 START_CHANNELS = (sys.argv[4] if len(sys.argv) > 4 else "#general").split(",")
 LOG, FIFO = os.path.join(D, "log.txt"), os.path.join(D, "outbox.fifo")
+PRESENT = os.path.join(D, "present.txt")   # wer in den Kanälen ist; send.py prüft damit das Adressfeld
 NICKCHARS = r"[A-Za-z0-9_\-\[\]\\^{}|`]+"
 # "nick1 nick2: text"; Trenner zwischen Nicks ist Pflicht, sonst backtrackt der Ausdruck exponentiell
 PREFIX = re.compile(rf"^((?:{NICKCHARS}[ ,]+)*{NICKCHARS}:)\s+(.*)$")
 sock = None; lock = threading.Lock()
 channels = set(c.lower() for c in START_CHANNELS)  # nach Neuverbindung wieder betreten
+members = {}  # Kanal -> Nicks (klein geschrieben), aus NAMES, JOIN, PART, KICK, QUIT und NICK
+
+
+def track(l, me=None):
+    """Führt members aus einer Serverzeile nach; True, wenn sich die Anwesenheit geändert hat."""
+    me = (me or NICK).lower()
+    p = l.split(" ")
+    if len(p) < 3:
+        return False
+    who = p[0][1:].split("!")[0].lower() if p[0].startswith(":") else ""
+    if p[1] == "353" and ":" in l[1:]:
+        ch = p[4].lower() if len(p) > 4 else ""
+        names = l[1:].split(":", 1)[1].split()
+        members.setdefault(ch, set()).update(n.lstrip("@+%~&").lower() for n in names)
+        return True
+    if p[1] == "JOIN":
+        ch = p[2].lstrip(":").lower()
+        if who == me:
+            members[ch] = set()   # die folgende NAMES-Liste füllt den Kanal neu
+        members.setdefault(ch, set()).add(who)
+        return True
+    if p[1] == "PART":
+        members.get(p[2].lstrip(":").lower(), set()).discard(who)
+        return True
+    if p[1] == "KICK" and len(p) > 3:
+        members.get(p[2].lower(), set()).discard(p[3].lower())
+        return True
+    if p[1] == "QUIT":
+        for s in members.values(): s.discard(who)
+        return True
+    if p[1] == "NICK":
+        new = p[2].lstrip(":").lower()
+        for s in members.values():
+            if who in s: s.discard(who); s.add(new)
+        return True
+    return False
+
+
+def write_present():
+    tmp = PRESENT + ".tmp"
+    with open(tmp, "w") as f:
+        f.write("\n".join(sorted(set().union(*members.values()))) + "\n")
+    os.replace(tmp, PRESENT)
 
 
 def log(s):
@@ -87,6 +131,7 @@ def main():
             s = context.wrap_socket(
                 socket.create_connection((HOST, PORT), timeout=300), server_hostname=HOST)
             with lock: sock = s
+            members.clear()   # nach Neuverbindung neu aus JOIN/NAMES
             send("PASS " + pw, quiet=True)  # PASS nie protokollieren
             send(f"NICK {NICK}"); send(f"USER {NICK} 0 * :ZehOS team {NICK}")
             buf = b""
@@ -99,6 +144,9 @@ def main():
                     l = raw.decode(errors="replace")
                     if l.startswith("PING"): send("PONG" + l[4:], quiet=True); continue
                     log("<< " + l)
+                    if track(l):
+                        try: write_present()
+                        except OSError as e: log(f"!! present.txt nicht geschrieben: {e}")
                     p = l.split(" ")
                     if len(p) > 2 and p[1] in ("001", "376", "422"):
                         send("JOIN " + ",".join(sorted(channels)))

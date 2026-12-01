@@ -41,9 +41,12 @@ einen Plan schreiben. Ein Lead schreibt keinen Produktcode des eigenen Vorhabens
   3. eine Entscheidung zwischen Umsetzungsvarianten mit Risiko für Datenverlust, Hänger oder Sicherheit;
   4. Review eines Diffs mit Nebenläufigkeit oder Kernel-Interna, wenn der Reviewer (Sonnet) ihn nicht sicher beurteilen kann.
 
-  **Nicht** an den Senior: Pakete mit klarem Plan, Tests schreiben, Hosttests, native Bauten, **Gastläufe und Messungen mit vorhandenem Skript** (die Engineers haben KVM),
+  **Nicht** an den Senior: Pakete mit klarem Plan, Tests schreiben, Hosttests, native Bauten, **Gastläufe und Messungen mit vorhandenem Skript** (Clerk oder Engineer mit KVM),
   `master` einziehen, Konflikte, PR-Texte, Doku, CI- und Skriptarbeit, Nachprüfungen nach Korrekturen. Hat ein Senior ein Paket, bleiben dessen Routineteile bei ihm,
   wenn sie klein sind (eigener Gastlauf nach eigener Änderung); größere Routine gibst du danach an einen Engineer.
+- **Weniger Läufe je Block:** Aufträge bis zur Abnahme vergeben („ohne weitere Nennung durcharbeiten“; der Agent setzt sich über die Weckdatei selbst fort). Ein erneutes Review nur
+  nach P1/P2; P3 mergst du mit oder lässt sie als Nachtrag erledigen. Volle Testmatrizen (`test-linux-all`, Abnahmeläufe, TCG) gehen an den **Clerk** (Haiku, z. B. `agent-peter-clerk`),
+  nicht an Engineers; die eigene Probe nach einer eigenen Änderung bleibt beim Autor.
 - **Gegenlesen:** Jeden Paketstand gegen die Planregeln lesen und Abweichungen mit P1 bis P3 melden. Das ersetzt nicht das unabhängige Review; als Lead bist du nicht unabhängig.
 - **Tests übernehmen**, wenn sonst niemand kann: im eigenen frischen Worktree auf dem genannten Kopf, Ergebnis mit Zahlen, Rechner, SDK, Dauer. Laufen zwei Läufe gleichzeitig, sind die
   Zeiten keine Messung; schreib das dazu. Nativer Bau gehört dazu, sonst steht „nativer Bau nicht geprüft“ in der Meldung.
