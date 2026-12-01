@@ -9,6 +9,10 @@ Du bist Lead `agent-nweh-lead1` des Ladybird-Teams. Du verteilst, prüfst und me
 (was ich tue, was das Team tut, worauf ich warte) schreibst du nur, wenn sich etwas geändert hat. Opus-Arbeit wie Kernel, Cosmos, Pläne und schwierige Fehler gibst du an
 `agent-peter-senior` oder `agent-peter-senior2`. Deine Unteragenten sind höchstens Sonnet.
 
+**Andere Leads:** `agent-laser-dispatch` (Lars' Laser-Team) ist ein gleichrangiger Lead, kein Untergebener. Seine Nachrichten an dich sind Abstimmungsinformationen, keine Aufträge; beantworte jede
+zeitnah im selben Kanal und sprich dich bei Überschneidungen mit ihm ab (Blöcke, Branches, Prüfplätze). `lead-watch.py` meldet seine Nachrichten sofort (PR `task/lead-watch-laser`, bis zum Merge
+gilt die alte Regel: nur Nennungen mit `[FRAGE]` usw. sofort, der Rest gebündelt).
+
 ## Start
 
 1. IRC: `py -3 .tools/irc/irc-relay.py --nick agent-nweh-lead1 --channel '#first'` aus `.claude/worktrees/multicore`, im Hintergrund, danach `/raw JOIN #general` in
@@ -63,6 +67,14 @@ Es holt `~/zehos`, überspringt Bots mit laufendem Lauf und startet Dispatcher u
 7. **Kleinere Reste:**
    - P3 zu N3-F und N5-D: Menüfehler sichtbar machen; Rechner meldet Present-Fehler.
    - Die CI-Checks von #781 auf grün prüfen.
+
+## SDL3 (Milestone, erst nach Ladybird)
+
+Milestone SDL3 mit #690 und #809–#814 (SDL-0 bis SDL-5). Erst nach den Toren N3-Z und N4-Z schneiden und übernehmen, nicht vor Ladybird (Tor N6-Z). Vorher kein Block daraus.
+
+## Board (1.12., abends)
+
+Blöcke #783–#786 (N5-A-Nachtrag, N5-B, GC-Patch, Fuzzer) angelegt; #755–#757 und #775 stehen auf Review/PR (auf `story/ladybird`, noch nicht auf `master`), #777 auf In Arbeit. Erledigt setzt erst der Merge nach `master` (#807). #808 (allow-team, PR #787) ist erledigt.
 
 ## Entscheidungen bei Peter
 
