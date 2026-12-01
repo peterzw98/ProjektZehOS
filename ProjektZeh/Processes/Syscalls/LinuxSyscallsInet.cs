@@ -12,7 +12,7 @@ internal static partial class LinuxSyscalls
 {
     private const int AfInet = LinuxUnixSocket.AfInet, AfUnspec = 0, IpprotoTcp = 6, IpprotoUdp = 17;
     private const int SockaddrInSize = 16, SoReuseAddr = 2, SoKeepAlive = 9, SoReusePort = 15, TcpNoDelay = 1;
-    private const long InetEADDRNOTAVAIL = 99, InetENETUNREACH = 101, InetEINPROGRESS = 115, InetEISCONN = 106;
+    private const long InetEADDRNOTAVAIL = 99, InetENETUNREACH = 101, InetEINPROGRESS = 115, InetEISCONN = 106, InetETIMEDOUT = 110;
 
     private static long DoSocketInet(ILinuxProcess p, ILinuxFiles f, int kind, int flags, int protocol)
     {
@@ -271,6 +271,14 @@ internal static partial class LinuxSyscalls
         }
 
         r = s.ConnectTo(listener, s.NonBlocking, p as ILinuxAbort, overfill: true);
+        if (r == LinuxUnixSocket.ConnectDropped)
+        {
+            // N5-J F2: weit über den Rückstand: Linux wiederholt das verworfene SYN und gibt nach tcp_syn_retries mit ETIMEDOUT auf, wenn
+            // accept nie Platz schafft. Hier gleich (EINPROGRESS, dann SO_ERROR und POLLERR wie bei der Ablehnung oben).
+            s.SetConnectError(InetETIMEDOUT);
+            return -InetEINPROGRESS;
+        }
+
         if (r == 1)
         {
             s.MarkConnectInProgress();

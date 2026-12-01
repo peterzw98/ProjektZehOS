@@ -6,13 +6,13 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using Org.BouncyCastle.Tls;
-using Org.BouncyCastle.X509;
 using ProjektZeh.Graphics.Raster;
 using ProjektZeh.Network;
 using ProjektZeh.Scheduling;
 using ProjektZeh.Security;
 using ProjektZeh.Shared;
 using ProjektZeh.Storage;
+using ProjektZeh.Storage.AppSave;
 using SchedulerDiagnostics = Cosmos.Kernel.System.Diagnostics.SchedulerDiagnostics;
 using ThreadReapResult = Cosmos.Kernel.System.Diagnostics.ThreadReapResult;
 
@@ -35,31 +35,17 @@ internal static unsafe partial class WasmRuntime
     private static Thread? worker;
     private static Action<WasmStatus, int, string>? running;
     private static int isolatedRuns;
-    // Thread und Stack raeumt die Hauptschleife nach einer Isolation ab (E6-G); die native wasm3- bzw. WAMR-Instanz des
-    // abgebrochenen Laufs bleibt aber belegt: Ihre Handles liegen im C-Rahmen auf dem Worker-Stack, ihr Zustand ist
-    // unbekannt, und wasm_runtime_destroy ist global. Deshalb bleibt die Zahl der Isolationen bis zum Neustart begrenzt.
-#if ZEHOS_ISOLATION_PROBE
-    // Die Isolationsprobe loest vier Fehler nacheinander aus (de, pf, gp, ud) und braucht danach noch einen Worker.
-    private const int MaximumIsolatedRuns = 5;
-#else
-    private const int MaximumIsolatedRuns = 3;
-#endif
+    // Thread und Stack (E6-G) sowie den nativen Speicher des Laufs (I2-C fuer wasm3, #582 fuer AOT) gibt die Hauptschleife
+    // nach einer Isolation frei. Bis zum Neustart begrenzt sind nur noch Isolationen, nach denen davon etwas belegt bleibt
+    // (IsolationBudget); nur die Hauptschleife zaehlt.
+    private static readonly ProjektZeh.Runtime.IsolationBudget isolationBudget = new();
     // Aufgegebener Worker, bis Cosmos ihn abgeraeumt hat (E6-G); nur von der Hauptschleife gelesen und geschrieben.
     private static readonly ProjektZeh.Runtime.PendingReap pendingReap = new();
     private static bool workerRetired;
     private static bool cleaningUp;
     private static WasmNetworkSession? network;
-    private static IList<X509Certificate>? tlsAnchors;
     private static WasmSaveStore? save;
 
-    /// <summary>Waechter fuer Symlinks und Mountgrenzen des App-Speichers; der Kernel setzt ihn beim Start.</summary>
-    public static Func<string, bool, ResultErr>? SavePathGuard { get; set; }
-    /// <summary>Freier Platz des Datentraegers fuer die ENOSPC-Vorpruefung.</summary>
-    public static Func<string, ResultObject<(long TotalBytes, long AvailableBytes)>>? SaveDiskSpace { get; set; }
-    /// <summary>Migrations- (4.5) bzw. Energiesperre (7b): solange true, melden schreibende Aufrufe EBUSY.</summary>
-    public static Func<bool> SaveWritesBlocked { get; set; } = () => false;
-    /// <summary>Pfadvergleich des Profils (Legacy-FAT ohne, ext2-Root mit Gross-/Kleinschreibung).</summary>
-    public static StringComparison SaveComparison { get; set; } = StringComparison.OrdinalIgnoreCase;
 
     /// <summary>Summe der Wartezeit (sleep_ms) des laufenden bzw. letzten Laufs in Stopwatch-Ticks; trennt Rechen- von Wartezeit.</summary>
     public static long WaitedTicks { get; private set; }
@@ -180,7 +166,7 @@ internal static unsafe partial class WasmRuntime
         try { save?.CloseAll(); }
         catch (Exception) { clean = false; }
         save = null;
-        if (network != null && network.CloseAll() != WasmNetworkError.Success) clean = false;
+        if (network != null && network.CloseAll() != AppNetworkError.Success) clean = false;
         network = null;
         foreach (var stream in files.Values)
         {
@@ -197,8 +183,8 @@ internal static unsafe partial class WasmRuntime
     /// <summary>
     /// Hauptschleife (Roadmap 12.4-I1): Hat eine CPU-Ausnahme den Worker aufgegeben, raeumt sie Thread und 8-MiB-Stack ab,
     /// sobald die CPU der Ausnahme den Stack verlassen hat (E6-G), beendet den Lauf von aussen, gibt seine Ressourcen frei
-    /// und startet einen neuen Worker fuer die Warteschlange. Den nativen Speicher der Instanz gibt ReleaseIsolatedArena
-    /// frei (I2-C, nicht nach AOT).
+    /// und startet einen neuen Worker fuer die Warteschlange. Den nativen Speicher der Instanz gibt ReleaseIsolatedNative
+    /// frei (I2-C; unter AOT nur nach einer Ausnahme im AOT-Code, #582).
     /// </summary>
     public static void PollFaultIsolation()
     {
@@ -235,7 +221,7 @@ internal static unsafe partial class WasmRuntime
         }
         Action<WasmStatus, int, string>? completed;
         string? restart = null;
-        bool retiredNow = false;
+        bool retiredNow;
         List<Action<WasmStatus, int, string>>? dropped = null;
         lock (gate)
         {
@@ -247,12 +233,6 @@ internal static unsafe partial class WasmRuntime
             // Bis zum Ende des Aufraeumens startet niemand einen Ersatzworker (auch nicht EnqueueLoaded): ein neuer Lauf
             // setzte sonst current/save/network/files, und ReleaseRunResources schloesse dessen Ressourcen (Review pink P2-2).
             cleaningUp = true;
-            if (Volatile.Read(ref isolatedRuns) + 1 >= MaximumIsolatedRuns)
-            {
-                workerRetired = true;
-                retiredNow = true;
-                restart = $"nach {MaximumIsolatedRuns} CPU-Fehlern kein weiterer Worker";
-            }
         }
         // Raeumt die Strukturen des aufgegebenen Workers (save, files, network) von hier aus ab. Sicher, weil er nie wieder
         // laeuft: TakeIsolated liefert ihn erst, wenn seine CPU ihn nicht mehr fuehrt (Cosmos hat ihn als Dead aufgegeben
@@ -268,12 +248,26 @@ internal static unsafe partial class WasmRuntime
             clean = false;
             Cosmos.Kernel.System.Diagnostics.Log.WriteString($"WASM Aufraeumen nach CPU-Ausnahme fehlgeschlagen: {exception.GetType().Name}\n");
         }
-        // Vor dem Ersatzworker unten: Dessen Lauf startet eine neue Arena, die end sonst mitraeumte.
-        ReleaseIsolatedArena();
+        // Vor dem Ersatzworker unten: Dessen Lauf startet eine neue Arena, die end sonst mitraeumte, und unter AOT fasste er
+        // WAMR an, waehrend die Hauptschleife es abbaut. Wie ReleaseRunResources: ein Wurf darf das Ende des Laufs nicht
+        // verhindern; der Speicher gilt dann als belegt.
+        ProjektZeh.Runtime.NativeReleasePlan native;
+        try { native = ReleaseIsolatedNative(); }
+        catch (Exception exception)
+        {
+            native = ProjektZeh.Runtime.NativeReleasePlan.Leaked;
+            Cosmos.Kernel.System.Diagnostics.Log.WriteString($"WASM Freigabe des nativen Laufs fehlgeschlagen: {exception.GetType().Name}\n");
+        }
         lock (gate)
         {
             cleaningUp = false;
-            if (!retiredNow)
+            retiredNow = isolationBudget.Record(ProjektZeh.Runtime.IsolationBudget.LeavesResources(reap, native, clean));
+            if (retiredNow)
+            {
+                workerRetired = true;
+                restart = $"nach {ProjektZeh.Runtime.IsolationBudget.MaximumUnclean} CPU-Fehlern mit belegtem Speicher kein weiterer Worker";
+            }
+            else
             {
                 // Ein gescheiterter Ersatzstart ist voruebergehend: kein Ruhestand, die naechste App
                 // startet den Worker ueber EnqueueLoaded erneut.
@@ -291,6 +285,7 @@ internal static unsafe partial class WasmRuntime
         Cosmos.Kernel.System.Diagnostics.Log.WriteString(
             $"WASM CPU-Ausnahme im App-Code (Vektor {ProjektZeh.Runtime.FaultIsolation.IsolatedVector}, RIP 0x{ProjektZeh.Runtime.FaultIsolation.IsolatedRip:x}), " +
             $"Worker-Thread {thread} aufgegeben ({(reap == ProjektZeh.Runtime.ReapOutcome.Reaped ? "Thread und Stack frei" : "Thread und Stack belegt")}, " +
+            $"nativ {(ProjektZeh.Runtime.NativeReleasePolicy.LeavesNativeMemory(native) ? "belegt" : "frei")}, " +
             $"Ressourcen {(clean ? "frei" : "nicht ganz frei")})" +
             (restart == null ? "; neuer Worker gestartet.\n"
                 : retiredNow ? $"; kein neuer Worker ({restart}). Paket-Apps erst nach einem Neustart des Systems.\n"
@@ -429,9 +424,9 @@ internal static unsafe partial class WasmRuntime
         int value = 0;
         int code;
         current = session;
-        network = new WasmNetworkSession(new CosmosWasmNetworkConnector(CreateTlsClient), session.AllowsNetwork);
-        save = session.SaveRoot is { } saveRoot ? new WasmSaveStore(saveRoot, () => AppStorageGate.IsBlocked || SaveWritesBlocked(), SavePathGuard,
-            SaveDiskSpace, disk: operation => AppStorageGate.Run(operation, WasiErrno.Busy), comparison: SaveComparison) : null;
+        network = new WasmNetworkSession(new CosmosAppNetworkConnector(WasmNetworkSession.Quota, CreateTlsClient), session.AllowsNetwork);
+        save = session.SaveRoot is { } saveRoot ? new WasmSaveStore(saveRoot, () => AppStorageGate.IsBlocked || AppSaveEnvironment.WritesBlocked(), AppSaveEnvironment.PathGuard,
+            AppSaveEnvironment.DiskSpace, disk: operation => AppStorageGate.Run(operation, WasiErrno.Busy), comparison: AppSaveEnvironment.Comparison) : null;
         WaitedTicks = 0;
         try
         {
@@ -529,10 +524,10 @@ internal static unsafe partial class WasmRuntime
         throw new InvalidOperationException("WAMR-AOT ist in diesem Kernel nicht enthalten.");
 #endif
 
-    // Das Bundle wird nur einmal je Kernellauf geparst. Es laeuft hoechstens eine Paket-App, daher greift nur ein
-    // Thread auf den Zwischenspeicher zu.
-    private static TlsClient CreateTlsClient(string host) => CosmosWasmNetworkConnector.CreateAppClient(host, CosmosSaltSource.Fill,
-        () => tlsAnchors ??= TlsTransport.LoadAnchors(TlsRoots.Load()), ProjektZeh.SystemServices.SystemClock.UtcNow);
+    // Derselbe Ankerspeicher wie fuer pkg und fetch: Das Bundle wird einmal je Kernellauf geparst, auch wenn zuerst eine
+    // App HTTPS nutzt; der Schluessel des verwendeten Ankers bleibt danach fuer beide gelesen.
+    private static TlsClient CreateTlsClient(string host, NetworkDeadline deadline) => CosmosAppNetworkConnector.CreateAppClient(host,
+        CosmosSaltSource.Fill, () => TlsTransport.CachedAnchors(TlsRoots.Load()), ProjektZeh.SystemServices.SystemClock.UtcNow, deadline);
 
     // Hostrueckrufe der C-Schicht. Ausnahmen duerfen die native Grenze nicht ueberqueren.
 
@@ -541,20 +536,20 @@ internal static unsafe partial class WasmRuntime
     {
         try
         {
-            if (length > 253) return WasmNetworkError.Invalid;
+            if (length > 253) return AppNetworkError.Invalid;
             var bytes = new ReadOnlySpan<byte>(host, (int)length);
-            foreach (byte value in bytes) if (value > 127) return WasmNetworkError.Invalid;
-            int status = network?.Open(Encoding.ASCII.GetString(bytes), port, flags, out *handle) ?? WasmNetworkError.Access;
+            foreach (byte value in bytes) if (value > 127) return AppNetworkError.Invalid;
+            int status = network?.Open(Encoding.ASCII.GetString(bytes), port, flags, out *handle) ?? AppNetworkError.Access;
             return status;
         }
-        catch (Exception) { return WasmNetworkError.Io; }
+        catch (Exception) { return AppNetworkError.Io; }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "zehos_wasm_host_net_status")]
     private static int HostNetStatus(int handle)
     {
-        try { return network?.Status(handle) ?? WasmNetworkError.BadHandle; }
-        catch (Exception) { return WasmNetworkError.Io; }
+        try { return network?.Status(handle) ?? AppNetworkError.BadHandle; }
+        catch (Exception) { return AppNetworkError.Io; }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "zehos_wasm_host_net_send")]
@@ -562,10 +557,10 @@ internal static unsafe partial class WasmRuntime
     {
         try
         {
-            if (length > WasmNetworkSession.MaximumTransferBytes) return WasmNetworkError.Invalid;
-            return network?.Send(handle, new ReadOnlySpan<byte>(data, (int)length), out *count) ?? WasmNetworkError.BadHandle;
+            if (length > WasmNetworkSession.MaximumTransferBytes) return AppNetworkError.Invalid;
+            return network?.Send(handle, new ReadOnlySpan<byte>(data, (int)length), out *count) ?? AppNetworkError.BadHandle;
         }
-        catch (Exception) { return WasmNetworkError.Io; }
+        catch (Exception) { return AppNetworkError.Io; }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "zehos_wasm_host_net_recv")]
@@ -573,17 +568,17 @@ internal static unsafe partial class WasmRuntime
     {
         try
         {
-            if (length > WasmNetworkSession.MaximumTransferBytes) return WasmNetworkError.Invalid;
-            return network?.Receive(handle, new Span<byte>(data, (int)length), out *count) ?? WasmNetworkError.BadHandle;
+            if (length > WasmNetworkSession.MaximumTransferBytes) return AppNetworkError.Invalid;
+            return network?.Receive(handle, new Span<byte>(data, (int)length), out *count) ?? AppNetworkError.BadHandle;
         }
-        catch (Exception) { return WasmNetworkError.Io; }
+        catch (Exception) { return AppNetworkError.Io; }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "zehos_wasm_host_net_close")]
     private static int HostNetClose(int handle)
     {
-        try { return network?.Close(handle) ?? WasmNetworkError.BadHandle; }
-        catch (Exception) { return WasmNetworkError.Io; }
+        try { return network?.Close(handle) ?? AppNetworkError.BadHandle; }
+        catch (Exception) { return AppNetworkError.Io; }
     }
 
     // Rasterizer: Die C-Bruecke uebergibt den linearen Speicher; WasmRasterizer prueft jeden Bereich. Eine unerwartete

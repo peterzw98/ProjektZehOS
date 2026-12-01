@@ -57,6 +57,19 @@ eine CPU bei smp1 und smp2: Dort gilt für `smp_two_cpus` die Erwartung aus `exp
 
 Gegenprobe `futex_stress` (Host, Linux): mit `-DFUTEX_STRESS_NOLOCK` fehlt der Mutex in Teil 1, der Zähler bleibt deutlich unter 100 000.
 
+## Satz N5fix (Regressionsproben der N5-J-Fixes, nur Gast)
+
+`src/n5fix` prüft sich selbst wie V7b (keine Linux-Erwartung, Exit 0); der Satz läuft in `scripts/test-linux-all.py` mit. Der Probe-Bau
+(`-p:ZehOSLinuxRunProbe=true`) legt dazu am Boden jedes Linux-Kernelstapels ein Wächtermuster an und prüft es nach jedem Aufruf
+(`ProjektZeh/Runtime/CosmosKernelStackCanary.cs`): Cosmos-Threadstapel haben keine Schutzseite, ein Überlauf bliebe sonst unbemerkt. Ein
+überschriebenes Muster beendet den Lauf mit „Kernelstapel übergelaufen (Probe)“.
+
+| Programm | prüft |
+| --- | --- |
+| `scm_chain` | F1 (N5-J Teil 2, Branch `task/lb-n5-fuzz`, `docs/N5J_PRUEFSTELLEN.md`): Kette aus 10000 Unix-Sockets, je eines per `SCM_RIGHTS` im nächsten, nur vier Nummern offen; das letzte `close` gibt die Kette frei (Pipe am Ende sieht EOF). Ohne Fix rekursiv, Stapelüberlauf; mit Grenze für Dateien unterwegs endet die Kette früher mit `ETOOMANYREFS` |
+| `scm_cycle` | F3: 5000 Paare, die ihre eigenen Enden tragen (Zyklen ohne GC nie frei); das erste `ETOOMANYREFS` kommt nach 400 bis 1100 Runden (Grenze RLIMIT_NOFILE 1024 wie Linux' `too_many_unix_fds`) |
+| `tcp_backlog` | F2: 3000 nichtblockierende `connect` auf `listen(l, 0)`, je gleich geschlossen, ohne `accept`: danach warten höchstens 129 Verbindungen (ZehOS: 1 + 128 Überhang, Linux: 1), der Lauschende arbeitet weiter |
+
 ## Satz S1
 
 | Programm | prüft |
