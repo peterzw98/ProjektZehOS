@@ -201,10 +201,7 @@ internal static unsafe partial class GarbageCollector
     /// every request made each one cost the whole heap, so that filling the heap took time in the
     /// square of its size; the room left at their end comes back with the next sweep.
     /// </remarks>
-    /// <param name="size">The size to take.</param>
-    /// <param name="mayGrow">Whether a new segment may be taken when no segment has room
-    /// (ZehOS patch gc-freelist, see PATCHES.md).</param>
-    private static void* AllocateObjectSlowRaw(uint size, bool mayGrow)
+    private static void* AllocateObjectSlowRaw(uint size)
     {
         if (s_segmentManager.Segments == null)
         {
@@ -225,19 +222,11 @@ internal static unsafe partial class GarbageCollector
             }
         }
 
-        if (!mayGrow)
-        {
-            return null;
-        }
-
         GCSegment* newSegment = s_segmentManager.AllocateSegment(size);
         if (newSegment == null)
         {
             return null;
         }
-
-        // ZehOS patch gc-freelist, see PATCHES.md
-        s_heapGrowthSinceCollection += newSegment->TotalSize;
 
         s_lastSegment = newSegment;
         s_currentSegment = newSegment;

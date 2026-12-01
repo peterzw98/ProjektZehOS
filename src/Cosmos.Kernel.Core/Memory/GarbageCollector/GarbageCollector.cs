@@ -268,34 +268,38 @@ internal static unsafe partial class GarbageCollector
     private static ulong s_freeListVisits;
 
     /// <summary>
-    /// Least the regular heap may grow by new segments between two collections before an
-    /// allocation collects first (ZehOS patch gc-freelist, see PATCHES.md).
+    /// Least number of bytes the allocations may take from the regular heap between two collections
+    /// before an allocation collects first (ZehOS patch gc-freelist, see PATCHES.md).
     /// </summary>
     /// <remarks>
     /// Without a budget the collector ran only when the page allocator had no pages left. Until then
     /// every refill past the free lists took a new segment, so the objects that outlive a stretch of
     /// short-lived allocations ended up spread over all of memory, a few per segment. The collection
     /// then could release almost no segment: in ZehOS (N5) 9 MiB live kept 223 MiB of segments, and a
-    /// large array found no run of free pages. With the budget the free lists the last sweep left are
-    /// used up first, and survivors stay in a heap of about the live size plus the budget.
+    /// large array found no run of free pages. A budget on new segments alone was not enough: the
+    /// refills used up the free lists the last sweep left without counting them, then took a whole
+    /// budget of new segments, and the survivors of that stretch kept them (about 1.4 MiB more heap
+    /// per collection with 0.1 MiB live). Counting every TLAB, the free space the sweep left covers
+    /// the next budget once the heap is the live size plus the budget, and the heap stops growing.
     /// </remarks>
     private const ulong MinHeapGrowthBudget = 16UL << 20;
 
     /// <summary>
-    /// How far the regular heap may grow by new segments before an allocation collects first:
-    /// the live size after the last collection, at least <see cref="MinHeapGrowthBudget"/>.
-    /// Written by the collection, read by the refills under the heap lock.
+    /// How many bytes the allocations may take before one collects first: the live size after the
+    /// last collection, at least <see cref="MinHeapGrowthBudget"/>. Written by the collection, read by
+    /// the refills under the heap lock.
     /// </summary>
     private static ulong s_heapGrowthBudget = MinHeapGrowthBudget;
 
     /// <summary>
-    /// Bytes of new regular segments since the last collection, counted under the heap lock.
+    /// Bytes handed out as TLABs since the last collection, counted under the heap lock.
     /// </summary>
-    private static ulong s_heapGrowthSinceCollection;
+    private static ulong s_allocatedSinceCollection;
 
     /// <summary>
-    /// Times an allocation went to collect because the heap had used its growth budget; the
-    /// collection is skipped when another CPU collected meanwhile.
+    /// Collections run because an allocation had spent the budget. Counted with the world stopped
+    /// and the heap lock held, so only collections that ran, not those another CPU's collection made
+    /// unnecessary.
     /// </summary>
     private static int s_budgetCollections;
 
@@ -305,7 +309,7 @@ internal static unsafe partial class GarbageCollector
     /// </summary>
     internal static bool GrowthBudgetEnabled { get; set; } = true;
 
-    /// <summary>Times an allocation went to collect for the growth budget (for the suites).</summary>
+    /// <summary>Collections run because an allocation had spent the growth budget (for the suites).</summary>
     internal static int BudgetCollections => Volatile.Read(ref s_budgetCollections);
 
     /// <summary>The value of <see cref="s_refillCount"/> when the last collection ran.</summary>
@@ -427,8 +431,10 @@ internal static unsafe partial class GarbageCollector
     /// repeat it. A negative value always collects.
     /// </summary>
     /// <param name="collectionsSeen">The collection count the caller saw before deciding to collect, or -1.</param>
+    /// <param name="forBudget">Whether the caller collects because it spent the growth budget; counted
+    /// in <see cref="s_budgetCollections"/> when the collection runs (ZehOS patch gc-freelist, see PATCHES.md).</param>
     /// <returns>The number of objects freed during this collection.</returns>
-    private static int CollectUnlessCollectedSince(int collectionsSeen)
+    private static int CollectUnlessCollectedSince(int collectionsSeen, bool forBudget = false)
     {
         if (!s_initialized)
         {
@@ -452,6 +458,12 @@ internal static unsafe partial class GarbageCollector
 
             using (s_heapLock.AcquireCollectorLock())
             {
+                // ZehOS patch gc-freelist, see PATCHES.md
+                if (forBudget)
+                {
+                    s_budgetCollections++;
+                }
+
                 freedCount = CollectLocked();
             }
 
@@ -524,7 +536,7 @@ internal static unsafe partial class GarbageCollector
         // ZehOS patch gc-freelist, see PATCHES.md: the next growth budget is the live size, at least the minimum
         ulong live = s_lastGen0SizeAfter > s_lastGen0FragmentationAfter ? s_lastGen0SizeAfter - s_lastGen0FragmentationAfter : 0;
         s_heapGrowthBudget = live > MinHeapGrowthBudget ? live : MinHeapGrowthBudget;
-        s_heapGrowthSinceCollection = 0;
+        s_allocatedSinceCollection = 0;
 
         s_totalCollections++;
         s_totalObjectsFreed += freedCount;
@@ -653,8 +665,8 @@ internal static unsafe partial class GarbageCollector
     /// in which case the refill is retried on what that collection freed.
     /// </summary>
     /// <remarks>
-    /// With <paramref name="mayCollect"/> the first refill takes no new segment once the heap has used
-    /// its growth budget: the collection runs before the heap grows, and the retry may grow it
+    /// With <paramref name="mayCollect"/> the first refill fails once the allocations have spent the
+    /// growth budget: the collection runs before the heap grows, and the retry may grow it
     /// (ZehOS patch gc-freelist, see PATCHES.md).
     /// </remarks>
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -671,12 +683,9 @@ internal static unsafe partial class GarbageCollector
 
         // Last resort: collect and retry. The heap lock is not held here: the refill released
         // it, so the stop is claimed with nothing another CPU's collection could wait for.
-        if (mayCollect && s_heapGrowthSinceCollection >= s_heapGrowthBudget)
-        {
-            s_budgetCollections++;
-        }
-
-        CollectUnlessCollectedSince(collectionsSeen);
+        // ZehOS patch gc-freelist, see PATCHES.md: read without the lock, it only labels the collection
+        bool forBudget = mayCollect && s_allocatedSinceCollection >= s_heapGrowthBudget;
+        CollectUnlessCollectedSince(collectionsSeen, forBudget);
 
         // Re-acquire ref after Collect (ReturnAllAllocContexts resets them)
         ac = ref GetCurrentAllocContext();

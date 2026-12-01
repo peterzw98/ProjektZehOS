@@ -129,8 +129,8 @@ public class Kernel : Sys.Kernel
             TR.Skip("GC_LargeArrays_SmallSurvivorsDoNotFragment", "load is sized for a 512 MB guest, the page allocator manages a different amount of memory");
         }
 
-        // Sparse survivors of short-lived churn must not spread the heap over memory (ZehOS patch gc-freelist)
-        TR.Run("GC_Heap_SparseSurvivorsStayNearLive", TestGCHeapSparseSurvivorsStayNearLive);
+        // Sparse survivors of short-lived churn must not make the heap grow collection after collection (ZehOS patch gc-freelist)
+        TR.Run("GC_Heap_SparseSurvivorsHeapStaysFlat", TestGCHeapSparseSurvivorsHeapStaysFlat);
 
         // GC Info & Configuration Tests
         TR.Run("GC_Info_SimpleMemoryInfo", TestGCInfoSimpleMemoryInfo);
@@ -756,16 +756,20 @@ public class Kernel : Sys.Kernel
     }
 
     // ZehOS patch gc-freelist: each round allocates a 16 KiB array and twenty small arrays that die,
-    // every sixteenth round one small array survives (the pattern of the ZehOS N5 fuzz loop: sockets
-    // and pipes die, a few objects stay). 40000 rounds are about 700 MB, more than the 512 MB guest.
-    // The collector used to run only when the pages ran out, so the survivors landed all over memory,
-    // a few per segment, and kept their segments after the collection. With the growth budget the
-    // heap stays near what lives in it.
-    private const int SparseRounds = 40000;
-    private const ulong SparseMaxGrowthMiB = 48;
+    // every sixteenth round one small array survives for good (the pattern of the ZehOS N5 fuzz loop:
+    // sockets and pipes die, a few objects stay). 200000 rounds are about 3.4 GB, the 512 MB guest
+    // many times over. The collector used to run only when the pages ran out, so the survivors landed
+    // all over memory, a few per segment, and kept their segments. With a budget on new segments only,
+    // each collection's survivors still kept a budget of fresh segments (about 1.4 MiB more heap per
+    // collection with 0.1 MiB live). The heap after a collection is taken every 10000 rounds; once
+    // warm it must stay flat although the 12500 survivors (about 0.5 MiB) keep adding up.
+    private const int SparseRounds = 200000;
+    private const int SparseCheckpointRounds = 10000;
+    private const int SparseWarmCheckpoints = 2;
+    private const ulong SparseMaxFlatGrowthMiB = 4;
     private const ulong SparseMaxPeakGrowthMiB = 96;
 
-    private static void TestGCHeapSparseSurvivorsStayNearLive()
+    private static void TestGCHeapSparseSurvivorsHeapStaysFlat()
     {
         CoreGC.Collect();
         ulong heapBefore = CoreGC.GetGenerationSize(0);
@@ -776,6 +780,9 @@ public class Kernel : Sys.Kernel
         int kept = 0;
         object? sink = null;
         ulong peak = heapBefore;
+        ulong warm = 0;
+        ulong maxAfterWarm = 0;
+        Serial.WriteString("[GarbageCollector] sparse survivors: heap after collection (KiB)");
         for (int i = 1; i <= SparseRounds; i++)
         {
             if (i % 1000 == 0)
@@ -794,6 +801,23 @@ public class Kernel : Sys.Kernel
             {
                 survivors[kept++] = new object[OpaqueLength(2)];
             }
+
+            if (i % SparseCheckpointRounds == 0)
+            {
+                CoreGC.Collect();
+                ulong after = CoreGC.GetGenerationSize(0);
+                Serial.WriteString(" ");
+                Serial.WriteNumber(after >> 10);
+                int checkpoint = i / SparseCheckpointRounds;
+                if (checkpoint == SparseWarmCheckpoints)
+                {
+                    warm = after;
+                }
+                else if (checkpoint > SparseWarmCheckpoints)
+                {
+                    maxAfterWarm = after > maxAfterWarm ? after : maxAfterWarm;
+                }
+            }
         }
 
         GC.KeepAlive(sink);
@@ -802,13 +826,17 @@ public class Kernel : Sys.Kernel
         ulong free = CoreGC.GetCurrentFragmentation(0);
         CoreGC.GetStats(out int collsAfter, out _);
         int budget = CoreGC.BudgetCollections - budgetBefore;
-        ulong growthMiB = heapAfter > heapBefore ? (heapAfter - heapBefore) >> 20 : 0;
+        ulong flatGrowthMiB = maxAfterWarm > warm ? (maxAfterWarm - warm) >> 20 : 0;
         ulong peakGrowthMiB = (peak - heapBefore) >> 20;
 
-        Serial.WriteString("[GarbageCollector] sparse survivors: heap ");
+        Serial.WriteString("\n[GarbageCollector] sparse survivors: heap ");
         Serial.WriteNumber(heapBefore >> 10);
         Serial.WriteString(" -> ");
         Serial.WriteNumber(heapAfter >> 10);
+        Serial.WriteString(" KiB, warm ");
+        Serial.WriteNumber(warm >> 10);
+        Serial.WriteString(" KiB, max after warm ");
+        Serial.WriteNumber(maxAfterWarm >> 10);
         Serial.WriteString(" KiB, peak ");
         Serial.WriteNumber(peak >> 10);
         Serial.WriteString(" KiB, free ");
@@ -826,7 +854,7 @@ public class Kernel : Sys.Kernel
         }
 
         Assert.True(peakGrowthMiB <= SparseMaxPeakGrowthMiB, "GC: the heap does not grow over memory between collections");
-        Assert.True(growthMiB <= SparseMaxGrowthMiB, "GC: 2500 small survivors keep the heap near its live size");
+        Assert.True(flatGrowthMiB <= SparseMaxFlatGrowthMiB, "GC: the heap after a collection stays flat while survivors add up");
         Assert.True(budget > 0, "GC: the churn collected for the growth budget before the pages ran out");
         GC.KeepAlive(survivors);
     }
