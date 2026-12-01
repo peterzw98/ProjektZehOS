@@ -1,29 +1,28 @@
 using System;
+using ProjektZeh.Storage.AppSave;
 using System.Collections.Generic;
 using ProjektZeh.Packages;
-using ProjektZeh.Runtime.Wasm;
 
 namespace ProjektZeh.Processes.Vfs;
 
 /// <summary>
-/// App-Speicher <c>/save</c> eines nativen Laufs (N5-B): Dieselbe Ablage und dieselben Grenzen wie bei Wasm, weil der Speicher
-/// <see cref="WasmSaveStore"/> selbst benutzt (64 MiB gesamt, 16 MiB je Datei, 1024 Einträge, 8 zugleich zum Schreiben offene
+/// App-Speicher <c>/save</c> eines nativen Laufs (N5-B): Dieselbe Ablage und dieselben Grenzen wie bei Wasm, weil beide den gemeinsamen Speicher
+/// <see cref="AppSaveStore"/> selbst benutzt (64 MiB gesamt, 16 MiB je Datei, 1024 Einträge, 8 zugleich zum Schreiben offene
 /// Dateien, 16 MiB Schreibpuffer; Ersetzen über Temp und Rename mit Sicherung des Dateidienstes). Hier werden nur die WASI-Fehler
 /// auf Linux-Nummern abgebildet und die Pfade des Dateisystems (relativ zu <c>/save</c>) an den Speicher gereicht.
 /// <para>
 /// Grenzen: Jede geöffnete Datei hat einen eigenen Puffer und wird beim Schließen als Ganzes zurückgeschrieben; zwei gleichzeitig
 /// offene Handles derselben Datei sehen Änderungen erst nach dem Schließen, die letzte Schließung gewinnt. Symlinks gibt es nicht
-/// (-EPERM). Eine Quotenüberschreitung meldet -ENOSPC (WasmSaveStore unterscheidet sie vom vollen Datenträger nicht, ein -EDQUOT
-/// gäbe es nur mit zusätzlicher Unterscheidung).
+/// (-EPERM). Eine Überschreitung der Quote (Gesamtgröße, Einträge) meldet -EDQUOT, ein voller Puffer oder Datenträger -ENOSPC.
 /// </para>
 /// Alle Aufrufe laufen unter einer Sperre: Die Threads eines Laufs teilen das Dateisystem, der Speicher darunter ist es nicht.
 /// </summary>
 internal sealed class SaveFileStore : ILinuxFileStore
 {
-    private readonly WasmSaveStore store;
+    private readonly AppSaveStore store;
     private readonly object gate = new();
 
-    public SaveFileStore(WasmSaveStore store, StringComparison comparison = StringComparison.Ordinal)
+    public SaveFileStore(AppSaveStore store, StringComparison comparison = StringComparison.Ordinal)
     {
         this.store = store ?? throw new ArgumentNullException(nameof(store));
         NameComparison = comparison;
@@ -45,23 +44,32 @@ internal sealed class SaveFileStore : ILinuxFileStore
 
     internal static long Errno(int wasi) => wasi switch
     {
-        WasiErrno.Success => 0,
-        WasiErrno.Access => -LinuxErrno.EACCES,
-        WasiErrno.BadFile => -LinuxErrno.EBADF,
-        WasiErrno.Busy => -LinuxErrno.EBUSY,
-        WasiErrno.Exists => -LinuxErrno.EEXIST,
-        WasiErrno.FileTooLarge => -LinuxErrno.EFBIG,
-        WasiErrno.Invalid => -LinuxErrno.EINVAL,
-        WasiErrno.IsDirectory => -LinuxErrno.EISDIR,
-        WasiErrno.TooManyFiles => -LinuxErrno.EMFILE,
-        WasiErrno.NotFound => -LinuxErrno.ENOENT,
-        WasiErrno.NoSpace => -LinuxErrno.ENOSPC,
-        WasiErrno.NotDirectory => -LinuxErrno.ENOTDIR,
-        WasiErrno.NotEmpty => -LinuxErrno.ENOTEMPTY,
+        AppSaveErrno.Success => 0,
+        AppSaveErrno.Access => -LinuxErrno.EACCES,
+        AppSaveErrno.BadFile => -LinuxErrno.EBADF,
+        AppSaveErrno.Busy => -LinuxErrno.EBUSY,
+        AppSaveErrno.Exists => -LinuxErrno.EEXIST,
+        AppSaveErrno.FileTooLarge => -LinuxErrno.EFBIG,
+        AppSaveErrno.Invalid => -LinuxErrno.EINVAL,
+        AppSaveErrno.IsDirectory => -LinuxErrno.EISDIR,
+        AppSaveErrno.TooManyFiles => -LinuxErrno.EMFILE,
+        AppSaveErrno.NotFound => -LinuxErrno.ENOENT,
+        AppSaveErrno.NoSpace => -LinuxErrno.ENOSPC,
+        AppSaveErrno.NotDirectory => -LinuxErrno.ENOTDIR,
+        AppSaveErrno.NotEmpty => -LinuxErrno.ENOTEMPTY,
         _ => -LinuxErrno.EIO,
     };
 
-    // "" ist /save selbst; WasmSaveStore kennt dafür ".".
+    /// <summary>
+    /// Wie <see cref="Errno"/>, trennt aber die Quote der App (-EDQUOT) vom vollen Puffer oder Datenträger (-ENOSPC);
+    /// der Speicher merkt sich, welche Grenze zuletzt traf.
+    /// </summary>
+    private long Err(int status)
+    {
+        lock (gate) return status == AppSaveErrno.NoSpace && store.LastNoSpaceWasQuota ? -LinuxErrno.EDQUOT : Errno(status);
+    }
+
+    // "" ist /save selbst; AppSaveStore kennt dafür ".".
     private static string Relative(string path) => path.Length == 0 ? "." : path;
 
     public void BeginResolve()
@@ -80,8 +88,8 @@ internal sealed class SaveFileStore : ILinuxFileStore
         bool directory;
         lock (gate) status = store.Stat(Relative(path), out size, out directory);
         // Namen, die der Speicher als Nutzerpfad ablehnt (".zehos-…", ":"), gelten wie bei der Datenplatte als fehlend.
-        if (status is WasiErrno.NotFound or WasiErrno.Access) return 0;
-        if (status != WasiErrno.Success) return Errno(status);
+        if (status is AppSaveErrno.NotFound or AppSaveErrno.Access) return 0;
+        if (status != AppSaveErrno.Success) return Err(status);
         node = directory
             ? new LinuxStoreNode(LinuxNodeKind.Directory, 0, 0x1ED, DirectoryFileStore.UnknownFileTimeNanos)
             : new LinuxStoreNode(LinuxNodeKind.File, size, 0x1A4, DirectoryFileStore.UnknownFileTimeNanos);
@@ -102,11 +110,11 @@ internal sealed class SaveFileStore : ILinuxFileStore
         lock (gate)
         {
             int status = store.Open(Relative(path), false, false, false, true, false, out int handle);
-            if (status != WasiErrno.Success) return Errno(status);
+            if (status != AppSaveErrno.Success) return Err(status);
             try
             {
                 status = store.List(handle, out var entries);
-                if (status != WasiErrno.Success) return Errno(status);
+                if (status != AppSaveErrno.Success) return Err(status);
                 names = new string[entries.Length];
                 for (int i = 0; i < entries.Length; i++) names[i] = entries[i].Name;
                 Array.Sort(names, StringComparer.Ordinal);
@@ -125,7 +133,7 @@ internal sealed class SaveFileStore : ILinuxFileStore
         if (path.Length == 0) return -LinuxErrno.EISDIR;
         int status, handle;
         lock (gate) status = store.Open(path, false, false, false, false, write, out handle);
-        if (status != WasiErrno.Success) return Errno(status);
+        if (status != AppSaveErrno.Success) return Err(status);
         file = new SaveFile(this, handle);
         return 0;
     }
@@ -136,7 +144,7 @@ internal sealed class SaveFileStore : ILinuxFileStore
         if (path.Length == 0) return -LinuxErrno.EEXIST;
         int status, handle;
         lock (gate) status = store.Open(path, true, true, false, false, true, out handle);
-        if (status != WasiErrno.Success) return Errno(status);
+        if (status != AppSaveErrno.Success) return Err(status);
         file = new SaveFile(this, handle);
         return 0;
     }
@@ -144,7 +152,7 @@ internal sealed class SaveFileStore : ILinuxFileStore
     public long CreateDirectory(string path, uint mode)
     {
         if (path.Length == 0) return -LinuxErrno.EEXIST;
-        lock (gate) return Errno(store.CreateDirectory(path));
+        lock (gate) return Err(store.CreateDirectory(path));
     }
 
     public long CreateSymlink(string path, string target) => -LinuxErrno.EPERM;
@@ -152,19 +160,19 @@ internal sealed class SaveFileStore : ILinuxFileStore
     public long DeleteFile(string path)
     {
         if (path.Length == 0) return -LinuxErrno.EISDIR;
-        lock (gate) return Errno(store.Unlink(path));
+        lock (gate) return Err(store.Unlink(path));
     }
 
     public long DeleteDirectory(string path)
     {
         if (path.Length == 0) return -LinuxErrno.EBUSY;
-        lock (gate) return Errno(store.RemoveDirectory(path));
+        lock (gate) return Err(store.RemoveDirectory(path));
     }
 
     public long Rename(string from, string to)
     {
         if (from.Length == 0 || to.Length == 0) return -LinuxErrno.EBUSY;
-        lock (gate) return Errno(store.Rename(from, to));
+        lock (gate) return Err(store.Rename(from, to));
     }
 
     private sealed class SaveFile(SaveFileStore owner, int handle) : ILinuxStoreFile
@@ -187,7 +195,7 @@ internal sealed class SaveFileStore : ILinuxFileStore
             {
                 if (closed) return -LinuxErrno.EBADF;
                 int status = owner.store.Read(handle, offset, dst, out int read);
-                return status == WasiErrno.Success ? read : Errno(status);
+                return status == AppSaveErrno.Success ? read : owner.Err(status);
             }
         }
 
@@ -197,13 +205,13 @@ internal sealed class SaveFileStore : ILinuxFileStore
             {
                 if (closed) return -LinuxErrno.EBADF;
                 int status = owner.store.Write(handle, offset, src, out int written);
-                return status == WasiErrno.Success ? written : Errno(status);
+                return status == AppSaveErrno.Success ? written : owner.Err(status);
             }
         }
 
         public long SetLength(long length)
         {
-            lock (owner.gate) return closed ? -LinuxErrno.EBADF : Errno(owner.store.SetSize(handle, length));
+            lock (owner.gate) return closed ? -LinuxErrno.EBADF : owner.Err(owner.store.SetSize(handle, length));
         }
 
         public long Close()
@@ -212,7 +220,7 @@ internal sealed class SaveFileStore : ILinuxFileStore
             {
                 if (closed) return 0;
                 closed = true;
-                return Errno(owner.store.Close(handle));
+                return owner.Err(owner.store.Close(handle));
             }
         }
     }

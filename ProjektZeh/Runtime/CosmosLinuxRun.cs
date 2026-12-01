@@ -1,5 +1,6 @@
 #if ZEHOS_LINUX_RUN
 using System;
+using ProjektZeh.Storage.AppSave;
 using System.IO;
 using System.Text;
 using System.Runtime.CompilerServices;
@@ -869,9 +870,9 @@ internal static unsafe class CosmosLinuxRun
             return store;
         }
 
-        var backend = new ProjektZeh.Runtime.Wasm.WasmSaveStore(root!, () => AppStorageGate.IsBlocked || ProjektZeh.Storage.AppSave.AppSaveEnvironment.WritesBlocked(),
+        var backend = new AppSaveStore(root!, () => AppStorageGate.IsBlocked || ProjektZeh.Storage.AppSave.AppSaveEnvironment.WritesBlocked(),
             ProjektZeh.Storage.AppSave.AppSaveEnvironment.PathGuard, ProjektZeh.Storage.AppSave.AppSaveEnvironment.DiskSpace,
-            disk: operation => AppStorageGate.Run(operation, ProjektZeh.Runtime.Wasm.WasiErrno.Busy),
+            disk: operation => AppStorageGate.Run(operation, AppSaveErrno.Busy),
             comparison: ProjektZeh.Storage.AppSave.AppSaveEnvironment.Comparison);
         var save = new SaveFileStore(backend, ProjektZeh.Storage.AppSave.AppSaveEnvironment.Comparison);
         run.Save = save;

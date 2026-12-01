@@ -1,9 +1,9 @@
 using System;
+using ProjektZeh.Storage.AppSave;
 using System.IO;
 using System.Text;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ProjektZeh.Processes.Vfs;
-using ProjektZeh.Runtime.Wasm;
 using ProjektZeh.Shared;
 
 namespace ProjektZeh.Tests;
@@ -23,8 +23,8 @@ public sealed class SaveFileStoreTests
         if (Directory.Exists(root)) Directory.Delete(root, true);
     }
 
-    private SaveFileStore Save(WasmSaveLimits? limits = null) =>
-        new(new WasmSaveStore(root, () => false, diskSpace: _ => ResultObjectFactory.CreateSuccess((long.MaxValue, long.MaxValue)), limits: limits));
+    private SaveFileStore Save(AppSaveLimits? limits = null) =>
+        new(new AppSaveStore(root, () => false, diskSpace: _ => ResultObjectFactory.CreateSuccess((long.MaxValue, long.MaxValue)), limits: limits));
 
     private static void Put(ILinuxFileStore store, string path, string text)
     {
@@ -66,14 +66,14 @@ public sealed class SaveFileStoreTests
     [TestMethod]
     public void QuotasReportErrno()
     {
-        var save = Save(new WasmSaveLimits(TotalBytes: 1 << 20, Entries: 2, FileBytes: 100, BufferBytes: 1 << 20, WritableFiles: 2));
+        var save = Save(new AppSaveLimits(TotalBytes: 1 << 20, Entries: 2, FileBytes: 100, BufferBytes: 1 << 20, WritableFiles: 2));
         Assert.AreEqual(0, save.CreateFile("a", 0x1A4, out var a));
         Assert.AreEqual(-LinuxErrno.EFBIG, a!.WriteAt(0, new byte[101]), "Datei zu gross");
         Assert.AreEqual(0, save.CreateFile("b", 0x1A4, out var b));
         Assert.AreEqual(-LinuxErrno.EMFILE, save.CreateFile("c", 0x1A4, out _), "mehr als 2 zum Schreiben offen");
         a.Close();
         b!.Close();
-        Assert.AreEqual(-LinuxErrno.ENOSPC, save.CreateFile("c", 0x1A4, out _), "mehr als 2 Eintraege");
+        Assert.AreEqual(-LinuxErrno.EDQUOT, save.CreateFile("c", 0x1A4, out _), "mehr als 2 Eintraege");
     }
 
     [TestMethod]
