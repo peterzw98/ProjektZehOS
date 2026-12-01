@@ -34,7 +34,7 @@ typedef uint64_t u64;
 
 #define DBG 0 /* 1: Haenger-Suche (Herzschlagzeilen P/R vom Waechter, nicht deterministisch) */
 #define SEED 0x5A45484F53ULL
-#define HANG_S 40
+#define HANG_S 12
 #define ARENA_SIZE (16UL << 20)
 #define BUF_SIZE (64UL << 10)
 #define PAGE 4096UL
@@ -50,7 +50,7 @@ static const long UNKNOWN[20] = {335, 337, 340, 360, 399, 400, 460, 500, 511, 51
 
 /* Zustand fuer den Waechter (MAP_SHARED) */
 struct shared {
-    volatile u64 calls, beats, done;
+    volatile u64 calls, beats, done, cur_i;
     volatile long last_nr;
     volatile int msg_ready;
     char msg[300];
@@ -203,8 +203,10 @@ static int category(long rv) { return rv >= 0 ? K_OK : rv == -14 ? K_EFAULT : rv
 #define FD_FIRST 3
 #define FD_LAST 10
 /* Suche eines Haengers: Art und Zustand der Dateinummer vor dem Schliessen im gemeinsamen Speicher ablegen (Waechter gibt sie aus) */
+static unsigned setup_mask = 0xff;
 static void note(int fd)
 {
+    if (setup_mask & 0x100) return;
     struct stat st;
     long base = sh->last_nr;
     memset(&st, 0, sizeof st);
@@ -232,27 +234,27 @@ static int trace;
 static void setup_fds(void)
 {
     sh->last_nr = -1001;
-    for (int k = 11; k < 64; k++) { /* Reste der Aufrufe */
+    for (int k = 11; k < 64 && !(setup_mask & 0x200); k++) { /* Reste der Aufrufe */
         sh->last_nr = -3000 - k;
         note(k);
         close(k);
     }
     sh->last_nr = -1000 - 2;
     int p[2] = {-1, -1}, sv[2] = {-1, -1};
-    int f = open("fz_a", O_RDWR | O_CREAT | O_NONBLOCK, 0644);
-    int g = open("fz_b/c", O_RDWR | O_CREAT | O_NONBLOCK, 0644);
+    int f = setup_mask & 1 ? open("fz_a", O_RDWR | O_CREAT | O_NONBLOCK, 0644) : -1;
+    int g = setup_mask & 2 ? open("fz_b/c", O_RDWR | O_CREAT | O_NONBLOCK, 0644) : -1;
     sh->last_nr = -1000 - 3;
-    int d = open(".", O_RDONLY | O_DIRECTORY);
-    int u = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0);
+    int d = setup_mask & 4 ? open(".", O_RDONLY | O_DIRECTORY) : -1;
+    int u = setup_mask & 8 ? socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0) : -1;
     sh->last_nr = -1000 - 4;
-    pipe2(p, O_NONBLOCK);
+    if (setup_mask & 16) pipe2(p, O_NONBLOCK);
     sh->last_nr = -1000 - 5;
-    socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sv);
+    if (setup_mask & 32) socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sv);
     sh->last_nr = -1000 - 6;
     /* Zwischennummern ab 20 zuerst, damit dup2 keine der Quellen ueberschreibt */
     int *src[8] = {&f, &p[0], &p[1], &sv[0], &sv[1], &d, &u, &g};
     for (int i = 0; i < 8; i++)
-        if (*src[i] >= 0 && *src[i] < 20) {
+        if (*src[i] >= 0 && *src[i] < 20 && !(setup_mask & 0x400)) {
             int n = fcntl(*src[i], F_DUPFD, 20);
             close(*src[i]);
             *src[i] = n;
@@ -394,6 +396,30 @@ static unsigned exempt(long nr)
 }
 
 static unsigned fails;
+/* Haenger-Suche: /fz.cfg = "lo hi" und danach Indizes, die nicht ausgefuehrt werden (erzeugt werden alle, die Saat bleibt gleich). */
+static unsigned long cfg_lo, cfg_hi = ~0UL, cfg_skip[4096];
+static unsigned cfg_nskip;
+static int skipped(unsigned long i)
+{
+    if (i < cfg_lo) return 1;
+    for (unsigned k = 0; k < cfg_nskip; k++) if (cfg_skip[k] == i) return 1;
+    return 0;
+}
+static void read_cfg(void)
+{
+    int fd = (int)rawsc(2, (u64)"/fz.cfg", 0, 0, 0, 0, 0);
+    if (fd < 0) return;
+    char b[16384];
+    long n = rawsc(0, (u64)fd, (u64)b, sizeof b - 1, 0, 0, 0);
+    rawsc(3, (u64)fd, 0, 0, 0, 0, 0);
+    if (n <= 0) return;
+    b[n] = 0;
+    char *p = b, *e;
+    cfg_lo = strtoul(p, &e, 10); p = e;
+    cfg_hi = strtoul(p, &e, 10); p = e;
+    while (cfg_nskip < 4096) { unsigned long v = strtoul(p, &e, 10); if (e == p) break; cfg_skip[cfg_nskip++] = v; p = e; }
+    pr("cfg lo=%lu hi=%lu skip=%u\n", cfg_lo, cfg_hi, cfg_nskip);
+}
 static struct shared *sh_copy; /* Zweitzeiger fuer den Absturz-Handler: Der Kernel koennte sh selbst ueberschrieben haben */
 static char altstack[16384];
 
@@ -445,7 +471,7 @@ static void watchdog(long parent)
             idle = 0;
         } else if (++idle >= HANG_S * 10) {
             char m[160];
-            int n = snprintf(m, sizeof m, "HANG nr=%ld a0=%llx a1=%llx a2=%llx a3=%llx a4=%llx a5=%llx call=%llu\n", sh->last_nr,
+            int n = snprintf(m, sizeof m, "HANG i=%llu nr=%ld a0=%llx a1=%llx a2=%llx a3=%llx a4=%llx a5=%llx call=%llu\n", (unsigned long long)sh->cur_i, sh->last_nr,
                 (unsigned long long)sh->last_args[0], (unsigned long long)sh->last_args[1], (unsigned long long)sh->last_args[2],
                 (unsigned long long)sh->last_args[3], (unsigned long long)sh->last_args[4], (unsigned long long)sh->last_args[5],
                 (unsigned long long)sh->calls);
@@ -595,6 +621,7 @@ int main(int argc, char **argv)
         signal(SIGXFSZ, SIG_IGN);
     }
     rng = SEED;
+    read_cfg();
     pr("fuzz saat=0x%llx aufrufe=%lu\n", (unsigned long long)SEED, count);
 
     long parent = getpid();
@@ -612,11 +639,69 @@ int main(int argc, char **argv)
     u64 beats_start = sh->beats;
     if (beats_start == 0) FEHLER("Waechter laeuft nicht an");
 
+    if (cfg_hi >= 2 && cfg_hi <= 9) { /* Versuch: N mal open+close (2), open+dup2+close (3), open+dup+close (4) */
+        if (cfg_hi == 9) { /* N mal socketpair + close beider Enden (cfg_skip[0]: 1 Unix-Paar, 2 UDP, 3 Pipe) */
+            for (unsigned long k = 0; k < cfg_lo; k++) {
+                sh->cur_i = k;
+                int sv[2] = {-1, -1};
+                if (cfg_skip[0] == 1) socketpair(AF_UNIX, SOCK_STREAM, 0, sv);
+                else if (cfg_skip[0] == 2) sv[0] = socket(AF_INET, SOCK_DGRAM, 0);
+                else if (cfg_skip[0] == 4) { socketpair(AF_UNIX, SOCK_STREAM, 0, sv); dup2(sv[0], 20); dup2(sv[1], 21); close(sv[0]); close(sv[1]); sh->calls++; continue; }
+                else pipe2(sv, 0);
+                close(sv[0]); if (sv[1] >= 0) close(sv[1]);
+                sh->calls++;
+            }
+            pr("repro ende\n"); sh->done = 1; return 0;
+        }
+        if (cfg_hi == 8) { /* fstat/fcntl auf offener Datei, cfg_skip[0]: 1 fstat, 2 F_GETFL */
+            int fd = open("fz_a", O_RDWR | O_CREAT | O_NONBLOCK, 0644);
+            for (unsigned long k = 0; k < cfg_lo; k++) {
+                sh->cur_i = k;
+                struct stat st;
+                if (cfg_skip[0] & 1) fstat(fd, &st);
+                if (cfg_skip[0] & 2) fcntl(fd, F_GETFL);
+                sh->calls++;
+            }
+            pr("repro ende\n"); sh->done = 1; return 0;
+        }
+        for (unsigned long k = 0; k < cfg_lo; k++) {
+            sh->cur_i = k;
+            int fd = open("fz_a", O_RDWR | O_CREAT | O_NONBLOCK, 0644);
+            if (cfg_hi == 3) { dup2(fd, 7); close(fd); close(7); }
+            else if (cfg_hi == 4) { int e = dup(fd); close(e); close(fd); }
+            else if (cfg_hi == 7) {
+                unsigned fl = (unsigned)cfg_skip[0];
+                if (fl & 1) for (int q = 11; q < 64; q++) { struct stat st; fstat(q, &st); fcntl(q, F_GETFL); close(q); }
+                int g = open("fz_b/c", O_RDWR | O_CREAT | O_NONBLOCK, 0644);
+                if (fl & 2) { int n = fcntl(fd, F_DUPFD, 20); close(fd); fd = n; n = fcntl(g, F_DUPFD, 20); close(g); g = n; }
+                dup2(fd, 3); close(fd); dup2(g, 4); close(g);
+            }
+            else if (cfg_hi == 5) { dup2(fd, 7); close(fd); }           /* dup2 ueber lebende Nummer */
+            else if (cfg_hi == 6) { int g = open("fz_b/c", O_RDWR | O_CREAT | O_NONBLOCK, 0644); dup2(fd, 7); dup2(g, 8); close(fd); close(g); }
+            else close(fd);
+            sh->calls++;
+        }
+        pr("repro ende\n");
+        sh->done = 1;
+        return 0;
+    }
+    if (cfg_hi == 1) {
+        if (cfg_nskip > 3) setup_mask = (unsigned)cfg_skip[3]; /* Versuch: nur setup_fds-Schleife und ein pread64(3, buf, count=lo, off=skip[0]) bei Durchlauf skip[1] */
+        for (unsigned long k = 0; k < (cfg_nskip > 2 ? cfg_skip[2] : 1100); k++) {
+            sh->cur_i = k * 64;
+            setup_fds();
+            if (k == cfg_skip[1]) { long r = call(17, 3, (u64)buf, cfg_lo, cfg_skip[0], 0, 0); pr("pread r=%ld\n", r); }
+        }
+        pr("repro ende\n");
+        sh->done = 1;
+        return 0;
+    }
     int nt = targeted();
     unsigned long total = 0, unknown_done = 0;
     unsigned long dist[6] = {0}; /* Verteilung der Rueckgaben: 0/>0, -EFAULT, -EINVAL, -ENOSYS, sonstige negative */
-    for (unsigned long i = 0; i < count; i++) {
+    for (unsigned long i = 0; i < count && i < cfg_hi; i++) {
         long nr;
+        sh->cur_i = i;
         if (i % 50000 == 25000 && unknown_done < 20) {
             nr = UNKNOWN[unknown_done++];
             u64 x = below(5);
@@ -642,6 +727,8 @@ int main(int argc, char **argv)
             if (bad < 6 && !(m >> bad & 1)) { a[bad] = 0xffff800000000000ULL + below(1UL << 20); cls[bad] = C_KERNEL; }
         }
         sanitize(nr, a, cls);
+        if (skipped(i)) continue;
+        if (cfg_nskip > 100) pr("EXEC i=%lu nr=%ld a=%llx %llx %llx %llx %llx %llx\n", i, nr, (unsigned long long)a[0], (unsigned long long)a[1], (unsigned long long)a[2], (unsigned long long)a[3], (unsigned long long)a[4], (unsigned long long)a[5]);
         switch (nr) { /* Lesen/Schreiben/Verbinden auf einer Pipe oder einem Socket ohne Gegenstelle wuerde ewig warten: vorher O_NONBLOCK */
         case 0: case 1: case 17: case 18: case 19: case 20: case 42: case 43: case 44: case 45: case 46: case 47: case 288:
             rawsc(72, a[0], 4, 04000, 0, 0, 0);
