@@ -29,6 +29,7 @@
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/wait.h>
 
 typedef uint64_t u64;
 
@@ -549,9 +550,127 @@ static int targeted(void)
     return n;
 }
 
+
+/* Unabhaengiger Nachbarprozess (Plan N5-J, Review-P2): Er ist kein Kind des Fuzz-Prozesses, sondern wird per Doppel-fork (setsid, Waise)
+ * und exec dieses Programms im Modus "--neighbor" gestartet. Er haelt Kanarienwerte mit Pruefsumme im privaten Speicher, eine Datei und
+ * eine Pipe mit bekanntem Inhalt und prueft sie, bis der Fuzz-Prozess die Stop-Datei anlegt; dann schreibt er das Ergebnis in die
+ * Ergebnisdatei. Verstaendigung nur ueber Dateien im Arbeitsverzeichnis: Dateinummern ab 11 schliesst setup_fds, der Fuzz-Prozess
+ * darf keine Nummer des Nachbarn kennen. */
+#define NBR_READY "fz_nbr_ready"
+#define NBR_STOP "fz_nbr_stop"
+#define NBR_RES "fz_nbr_res"
+#define NBR_DATA "fz_nbr_data"
+#define NBR_BYTES (256UL << 10)
+
+static u64 nbr_sum(const unsigned char *p, size_t n)
+{
+    u64 h = 0xcbf29ce484222325ULL;
+    for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * 0x100000001b3ULL;
+    return h;
+}
+
+static int neighbor_main(void)
+{
+    unlink(NBR_READY); unlink(NBR_STOP); unlink(NBR_RES); unlink(NBR_DATA);
+    unsigned char *mem = mmap(NULL, NBR_BYTES, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    char msg[160] = "";
+    if (mem == MAP_FAILED) { snprintf(msg, sizeof msg, "FEHLER Nachbar mmap\n"); goto out; }
+    u64 x = 0x9E3779B97F4A7C15ULL;
+    for (size_t i = 0; i < NBR_BYTES; i++) { x = x * 6364136223846793005ULL + 1442695040888963407ULL; mem[i] = (unsigned char)(x >> 56); }
+    u64 want = nbr_sum(mem, NBR_BYTES);
+    static const char data[] = "nachbar-datei-0123456789";
+    static const char pdata[] = "nachbar-pipe-abcdefghij";
+    int df = open(NBR_DATA, O_RDWR | O_CREAT | O_TRUNC, 0644);
+    int pp[2];
+    if (df < 0 || write(df, data, sizeof data) != (long)sizeof data || pipe(pp) || write(pp[1], pdata, sizeof pdata) != (long)sizeof pdata) {
+        snprintf(msg, sizeof msg, "FEHLER Nachbar Vorbereitung\n");
+        goto out;
+    }
+    long me = getpid();
+    int rf = open(NBR_READY, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (rf >= 0) { write(rf, "ready\n", 6); close(rf); }
+    int idle = 0;
+    for (;;) {
+        struct timespec t = {0, 100 * 1000 * 1000};
+        nanosleep(&t, NULL);
+        if (nbr_sum(mem, NBR_BYTES) != want) { snprintf(msg, sizeof msg, "FEHLER Nachbar Pruefsumme des privaten Speichers geaendert\n"); break; }
+        if (getpid() != me) { snprintf(msg, sizeof msg, "FEHLER Nachbar getpid geaendert\n"); break; }
+        struct stat st;
+        if (stat(NBR_STOP, &st) == 0) break;
+        if (++idle > 1200) { snprintf(msg, sizeof msg, "FEHLER Nachbar Stop-Datei kam nicht\n"); break; } /* 120 s: nie als Waise liegen bleiben */
+    }
+    if (!msg[0]) {
+        char b[64];
+        memset(b, 0, sizeof b);
+        if (pread(df, b, sizeof data, 0) != (long)sizeof data || memcmp(b, data, sizeof data)) snprintf(msg, sizeof msg, "FEHLER Nachbar Dateiinhalt\n");
+        else if (read(pp[0], b, sizeof pdata) != (long)sizeof pdata || memcmp(b, pdata, sizeof pdata)) snprintf(msg, sizeof msg, "FEHLER Nachbar Pipeinhalt\n");
+        else if (nbr_sum(mem, NBR_BYTES) != want) snprintf(msg, sizeof msg, "FEHLER Nachbar Pruefsumme am Ende\n");
+        else snprintf(msg, sizeof msg, "ok\n");
+    }
+out:;
+    int fd = open(NBR_RES, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd >= 0) { write(fd, msg, strlen(msg)); close(fd); }
+    return 0;
+}
+
+/* Doppel-fork: Kind 1 setzt eine neue Sitzung und startet Kind 2 (Enkel), dann endet Kind 1; der Enkel wird Waise und fuehrt exec aus.
+ * Rueckgabe 0, wenn der Nachbar bereit meldet. */
+static int neighbor_start(void)
+{
+    unlink(NBR_READY); unlink(NBR_STOP); unlink(NBR_RES);
+    long c1 = fork();
+    if (c1 < 0) return -1;
+    if (c1 == 0) {
+        setsid();
+        long c2 = fork();
+        if (c2 == 0) {
+            static char *const av[] = {"syscall_fuzz", "--neighbor", NULL};
+            extern char **environ;
+            execve("/bin/syscall_fuzz", av, environ);
+            execve("/proc/self/exe", av, environ);
+            _exit(127);
+        }
+        _exit(c2 < 0 ? 1 : 0);
+    }
+    int st = 0;
+    if (waitpid(c1, &st, 0) != c1 || !WIFEXITED(st) || WEXITSTATUS(st) != 0) return -2;
+    for (int i = 0; i < 300; i++) { /* bis 6 s */
+        struct stat sb;
+        if (stat(NBR_READY, &sb) == 0 && sb.st_size == 6) return 0;
+        struct timespec t = {0, 20 * 1000 * 1000};
+        nanosleep(&t, NULL);
+    }
+    return -3;
+}
+
+/* Rueckgabe 0 bei "ok" des Nachbarn */
+static int neighbor_finish(void)
+{
+    int fd = open(NBR_STOP, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd >= 0) close(fd);
+    for (int i = 0; i < 300; i++) { /* bis 6 s */
+        char b[160];
+        int r = open(NBR_RES, O_RDONLY);
+        if (r >= 0) {
+            long n = read(r, b, sizeof b - 1);
+            close(r);
+            if (n > 0) {
+                b[n] = 0;
+                if (strcmp(b, "ok\n") == 0) return 0;
+                pr("%s", b);
+                return -1;
+            }
+        }
+        struct timespec t = {0, 20 * 1000 * 1000};
+        nanosleep(&t, NULL);
+    }
+    return -2;
+}
+
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
+    if (argc > 1 && strcmp(argv[1], "--neighbor") == 0) return neighbor_main();
     unsigned long count = 1000000;
     for (int i = 1; i < argc; i++) if (strcmp(argv[i], "trace") == 0) trace = 1;
     if (argc > 1 && strncmp(argv[1], "n=", 2) == 0) count = strtoul(argv[1] + 2, NULL, 0); /* der Runner uebergibt feste andere Argumente */
@@ -597,6 +716,8 @@ int main(int argc, char **argv)
     rng = SEED;
     pr("fuzz saat=0x%llx aufrufe=%lu\n", (unsigned long long)SEED, count);
 
+    int nbr = neighbor_start();
+    if (nbr != 0) FEHLER("Nachbar startet nicht (%d)", nbr);
     long parent = getpid();
     long child = fork();
     if (child < 0) { pr("FEHLER fork Waechter\n"); return 2; }
@@ -699,6 +820,11 @@ int main(int argc, char **argv)
     long w = call(61, child, (u64)&st, 0, 0, 0, 0);
     if (w != child) FEHLER("Waechter nicht eingesammelt (%ld)", w);
     if (beats_end <= beats_start) FEHLER("Waechter lief waehrend des Fuzz nicht weiter");
+    if (nbr == 0) {
+        int nf = neighbor_finish();
+        if (nf) FEHLER("Nachbar: Ergebnis %d", nf);
+        else pr("fuzz nachbar=unveraendert\n");
+    }
     pr("fuzz waechter=%s\n", beats_end > beats_start ? "lief" : "stand");
     if (fails) {
         pr("fuzz fehler=%u\n", fails);
