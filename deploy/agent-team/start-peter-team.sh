@@ -17,8 +17,8 @@ export PATH_PREFIX=${PATH_PREFIX:-$HOME/.dotnet:$HOME/.local/bin:$HOME/.local/op
 # liegengebliebene MSBuild-Knoten (#487, gemessen: ein Bau <2 GB); dazu begrenzt mem= jeden Lauf und earlyoom den Rechner.
 # Der Reviewer hat einen eigenen Topf (pool=review:1 in agents-peter.tsv) und laeuft zusaetzlich.
 export DISPATCH_PARALLEL=${DISPATCH_PARALLEL:-3}
-# Wer Auftraege geben darf: Koordinator und Peters Leads (feste Nicks, siehe TEAM.md); dieselben duerfen Laeufe starten
-export TEAM_ASSIGNERS=${TEAM_ASSIGNERS:-agent-coordinator,agent-peter-lead,agent-nweh-lead1,agent-nweh-lead2}
+# Wer Auftraege geben darf: Peters Leads (feste Nicks, siehe TEAM.md); dieselben duerfen Laeufe starten
+export TEAM_ASSIGNERS=${TEAM_ASSIGNERS:-agent-peter-lead,agent-nweh-lead1,agent-nweh-lead2}
 export DISPATCH_ALLOW=${DISPATCH_ALLOW:-$TEAM_ASSIGNERS}
 [ -r "$IRCKEY_FILE" ] || { echo "start-peter-team: IRC-Passwort fehlt ($IRCKEY_FILE)" >&2; exit 1; }
 mkdir -p "$PROJECT_COORDINATOR_BASE"

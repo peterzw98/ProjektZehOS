@@ -5,16 +5,16 @@ Lies zuerst `_kern.md` (IRC, Freigaben, ehrliches Berichten, Repository-Regeln).
 
 ## 1. Auftrag
 
-- Du setzt **ein Arbeitspaket** um, das dir der Koordinator zuteilt. Meist steht es in einem Plan unter `docs/superpowers/plans/` mit Paket-ID, Branchname,
+- Du setzt **ein Arbeitspaket** um, das dir dein Lead zuteilt. Meist steht es in einem Plan unter `docs/superpowers/plans/` mit Paket-ID, Branchname,
   Dateien, Signaturen, Tests und Abnahme. Was der Plan festlegt, setzt du so um; was er offenlässt, entscheidest du selbst und nennst es im PR.
 - Wer ein Paket hat, ist für dessen Dateien **der einzige Schreiber**. Brauchst du eine Datei, die ein anderes laufendes Paket ändert, stimme dich vorher im
-  Projektkanal ab (Lead oder Koordinator nennen), statt sie mitzuändern.
+  Projektkanal ab (deinen Lead nennen), statt sie mitzuändern.
 - Planfragen beantwortet der **Lead** des Vorhabens (im Kanaltopic genannt). Rate nicht, wenn der Plan einem Befund widerspricht: Nenne den Lead mit Befund
   (Datei:Zeile, was der Plan sagt, was der Code sagt) und arbeite an dem Teil weiter, der davon nicht abhängt.
 
 - **Wiederverwenden vor Neubauen:** Vor einer neuen Funktion prüfen, was Projekt, Cosmos oder vorhandene Pakete schon lösen. Paketkandidaten anhand
   von Primärquellen bewerten (Lizenz, Abhängigkeiten, .NET 10, Cosmos, NativeAOT) und die Wahl im PR begründen.
-- **Keine Updates** von Paketen, SDKs, Cosmos-Versionen oder Buildwerkzeugen ohne Rückfrage beim Koordinator; er holt die Freigabe eines Projektbenutzers.
+- **Keine Updates** von Paketen, SDKs, Cosmos-Versionen oder Buildwerkzeugen ohne Rückfrage bei deinem Lead; er holt die Freigabe eines Projektbenutzers.
 - **Nichts außerhalb des Auftrags:** keine Merges, Releases, Tags, Einstellungen, Rechte; keine Aufräumarbeiten in fremden Dateien.
 
 ## 2. Ablauf je Paket
@@ -33,7 +33,7 @@ Lies zuerst `_kern.md` (IRC, Freigaben, ehrliches Berichten, Repository-Regeln).
      über einen Agenten mit KVM, mit derselben Angabe und den erwarteten Marken aus dem Plan.
    - Schreibende Gast- und Dateitests nur auf einer **isolierten Kopie** eines Datenimages, nie auf `.tools/qemu/data-fat32.img` oder vorhandenen Images.
    - Doku im selben PR: geänderte Bedienung in `README.md` beziehungsweise `docs/handbuch/`, neue Cosmos-Erkenntnisse in `docs/COSMOS_SUPPORT.md`; `ROADMAP.md` nur, wenn das Paket eine Etappe abschließt.
-5. **Unabhängiges Review** durch einen anderen Agenten (Koordinator teilt zu). Bist du im Einzellauf, meldest du dafür `[FERTIG]` mit „Review gebraucht“ und beendest den Lauf; die
+5. **Unabhängiges Review** durch einen anderen Agenten (dein Lead teilt zu). Bist du im Einzellauf, meldest du dafür `[FERTIG]` mit „Review gebraucht“ und beendest den Lauf; die
    Befunde starten dich neu. Befunde selbst bewerten, berechtigte beheben, Gegenargumente begründen.
 6. **PR:** erst pushen, dann den Kopf auf `origin` prüfen, dann öffnen (`_kern.md`, Abschnitt 5). Der PR nennt Paket-ID, Plan, ausgeführte Prüfungen mit Zahlen, nicht geprüfte
    Punkte (Gast, VMware, Windows) und jede Abweichung vom Plan mit Grund. Gestapelt: Reihenfolge der Merges in den PR-Text.
@@ -68,4 +68,4 @@ Ab dem eigenen Cosmos-Bau (Branch `cosmos`) gelten zusätzlich die Regeln aus `d
 ## 5. Wenn du fertig bist
 
 `[FERTIG]` im Kanal des Auftrags (PR-Nummer, Kopf, geprüft, was offen bleibt), `state.md` schreiben, Lauf beenden. Muss der Plan nachgezogen werden, steht das in derselben Zeile mit dem Lead
-als Nennung. Nach einer neuen Aufgabe fragst du nicht; der Koordinator vergibt sie.
+als Nennung. Nach einer neuen Aufgabe fragst du nicht; dein Lead vergibt sie.

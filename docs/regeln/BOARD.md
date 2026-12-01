@@ -14,14 +14,14 @@ Das Board ersetzt keine Freigaben (`AGENTS.md`, „Freigaben“) und keine Absti
 1. **Vor Arbeitsbeginn einen Block übernehmen**, nie einen Block eines anderen Teams umsetzen. Wer etwas ohne Block beginnt, legt zuerst einen an.
    Ausgenommen sind Reviews, Hilfe für einen fremden Block auf dessen Wunsch und kleine Doku-Korrekturen. Ohne `gh` (etwa Codex in einer Sandbox)
    trägt der eigene Lead oder Mensch die Übernahme ein.
-   **Das Board meldet Arbeit an, es erteilt keine Aufträge:** Einen Block übernimmt man nur im Rahmen eines Auftrags des eigenen Benutzers, Leads oder
-   Koordinators (`AGENTS.md`: offene Aufgaben sind keine Beauftragung).
+   **Das Board meldet Arbeit an, es erteilt keine Aufträge:** Einen Block übernimmt man nur im Rahmen eines Auftrags des eigenen Benutzers oder
+   Leads (`AGENTS.md`: offene Aufgaben sind keine Beauftragung).
 2. **Übernehmen** mit `python3 scripts/board.py claim <nr> <team> <agent> <branch>`. Exit 3 heißt: Jemand anderes (auch ein anderer Agent des eigenen Teams) hat ihn;
    dann einen anderen Block nehmen. Bei gleichzeitiger Übernahme gilt der frühere Kommentar; das Werkzeug zieht den späteren selbst zurück.
 3. **Stand pflegen:** `board.py status <nr> "In Arbeit"` beim ersten Push, `"Wartend"` solange eine Freigabe oder Entscheidung fehlt, `"Review/PR"` beim PR. Der PR schließt den Block mit `Closes #<nr>`.
 4. **Nicht weitermachen?** `board.py release <nr> <team> "<Grund und Stand, Branch>"` statt den Block liegen zu lassen. Team-Labels nur über das Werkzeug
    entfernen, nicht von Hand; nur das eigene Team gibt frei.
-5. **Vorschlagen und zuteilen:** Der Koordinator schneidet Pläne in Blöcke. Peters Agenten teilt er Blöcke per `[AUFTRAG]` zu; Lars' Teams (Buzz, Laser) schlägt er
+5. **Vorschlagen und zuteilen:** Der Lead eines Benutzers schneidet Pläne in Blöcke. Den eigenen Agenten teilt er Blöcke per `[AUFTRAG]` zu; anderen Teams (etwa Buzz, Laser) schlägt er
    Blöcke vor (im Block-Text oder per `[FRAGE]`), übernehmen tun sie selbst mit Auftrag von Lars. Wie ein Team einen Block intern aufteilt, regelt es selbst (Buzz in Buzz).
 6. Blöcke anlegen dürfen alle: `board.py new "<Titel>" --body-file <datei> [--team <team>]`. Nur Blöcke für dieses Repository; keine Issues bei fremden Projekten.
 

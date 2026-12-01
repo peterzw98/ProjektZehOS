@@ -4,7 +4,7 @@
 # Liest das Protokoll von teambot.py ab einer gespeicherten Position, legt jede Nennung des Nicks in eine
 # dauerhafte Inbox und startet dafür einen frischen Einzellauf (claude -p, ohne --continue). Quittiert wird
 # erst, wenn der Lauf erfolgreich endet; sonst wird mit wachsendem Abstand wiederholt und nach mehreren
-# Fehlschlägen genau einmal der Koordinator benachrichtigt. Dadurch geht keine Nennung verloren, auch wenn
+# Fehlschlägen genau einmal der Auftraggeber (Absender der Nennung) benachrichtigt. Dadurch geht keine Nennung verloren, auch wenn
 # der Dienst, der Lauf oder die Verbindung abbricht, und kein Agent braucht ein Keep-alive.
 #
 #   dispatcher.py --nick N --irc-dir DIR --home DIR --role ROLE.md --model MODELL [Optionen]
@@ -620,10 +620,19 @@ class Dispatcher:
             self.gave_up_at = last_id
         self._save_retry()
         if self.failures >= self.a.max_attempts:
-            self.alert(f"{self.a.alert_to}: [dispatcher] {self.a.nick}: Einzellauf für Nennung(en) bis #{last_id} "
+            self.alert(f"{self._requester(last_id)}: [dispatcher] {self.a.nick}: Einzellauf für Nennung(en) bis #{last_id} "
                        f"scheitert ({self.failures} Versuche, {why}); Log {path or self._path('dispatch.log')}")
 
+    def _requester(self, last_id):
+        # Der Lead, der den Auftrag gab, statt eines festen Nicks: jedes Team erreicht so seinen eigenen Lead.
+        # Bei mehreren Auftraggebern nur der letzte; mit leerem --allow kann das jeder Absender sein.
+        senders = [e["sender"] for e in self.entries if self.acked < e["id"] <= last_id and e["trigger"]]
+        return senders[-1] if senders else self.a.alert_to
+
     def alert(self, text):
+        if text.startswith(":"):   # kein Empfänger (leeres --alert-to): nur ins eigene Protokoll
+            self.log_event("Warnung ohne Empfänger: " + text[1:].strip())
+            return
         # Nicht blockieren, wenn teambot.py gerade nicht liest; dann bleibt es im eigenen Protokoll
         try:
             fd = os.open(self.a.outbox, os.O_WRONLY | os.O_NONBLOCK)
@@ -707,7 +716,8 @@ def parse_args(argv):
     p.add_argument("--limit-pattern", default="", help="eigener regulärer Ausdruck für die Limitmeldung")
     p.add_argument("--state", help="Zustandsverzeichnis (Standard: <home>/dispatch)")
     p.add_argument("--allow", default="", help="Kommaliste: nur diese Absender starten Läufe; leer = alle")
-    p.add_argument("--alert-to", default="agent-coordinator")
+    p.add_argument("--alert-to", default="",
+                   help="Empfänger von Warnungen ohne Auftraggeber (Kontingent, Fehlschlag ohne auslösende Nennung); leer = nur Protokoll")
     p.add_argument("--claude", default=os.environ.get("CLAUDE", os.path.expanduser("~/.local/bin/claude")))
     p.add_argument("--claude-arg", action="append", default=[], help="weiteres Argument für claude (mehrfach)")
     p.add_argument("--permission-mode", default="auto")
