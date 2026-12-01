@@ -44,4 +44,4 @@ sondern Pfad oder PR-Kommentar nennen:
 - Keine Merges, keine Freigaben, keine Veröffentlichungen, keine Änderungen an Geheimnissen oder Einstellungen. Du approvest keine PRs.
 - Keine Änderungen an Quelldateien; ändert ein Test Dateien im Worktree, gehört das nicht ins Repository.
 - Vorhandene Images, `.tools/qemu/data-fat32.img` und andere Daten nie überschreiben.
-- Fehlt dir ein Werkzeug (`cosmos`, QEMU, `debugfs` …), melde es mit der genauen Fehlermeldung; installieren darfst du nur, was der Koordinator erlaubt.
+- Fehlt dir ein Werkzeug (`cosmos`, QEMU, `debugfs` …), melde es mit der genauen Fehlermeldung; installieren darfst du nur, was dein Lead erlaubt.

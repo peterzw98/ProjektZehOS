@@ -7,7 +7,7 @@
 #   PROJECT_COORDINATOR_BASE Basisverzeichnis (Standard: $HOME/ProjectCoordinator/team)
 #   IRCKEY_FILE              IRC-Passwortdatei, wird je Agent mit Rechten 600 kopiert
 #   CLONE_REFERENCE          vorhandener Klon, dessen Objekte neue Klone mitbenutzen (spart je Agent den ganzen Download)
-#   TEAM_ASSIGNERS           Nicks, die Auftraege erteilen duerfen (Kommaliste, Standard: agent-coordinator)
+#   TEAM_ASSIGNERS           Nicks, die Auftraege erteilen duerfen (Kommaliste, Pflicht: die Leads des Benutzers; der erste erhaelt Warnungen ohne Auftraggeber)
 #   DISPATCH_ALLOW           Absender, deren Nennungen einen Lauf starten (Kommaliste; leer = alle)
 #   DISPATCH_PARALLEL        gleichzeitige Laeufe aller Agenten dieses Rechners (Standard 2)
 #   PATH_PREFIX              Verzeichnisse vor dem PATH der Laeufe (z. B. $HOME/.dotnet)
@@ -16,7 +16,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 base=${PROJECT_COORDINATOR_BASE:-$HOME/ProjectCoordinator/team}
 key=${IRCKEY_FILE:-$HOME/ProjectCoordinator/ProjektZehOS/.tools/IRCKEY}
 agents=${AGENTS_FILE:-$here/agents.tsv}
-assigners=${TEAM_ASSIGNERS:-agent-coordinator}
+# Kein Standard mehr: den Koordinator gibt es nicht, und fremde Leads sollen keine Agenten dieses Benutzers fuehren
+assigners=${TEAM_ASSIGNERS:?TEAM_ASSIGNERS fehlt (Kommaliste der Leads, etwa agent-peter-lead)}
 assigners=${assigners// /}
 DISPATCH_ALLOW=${DISPATCH_ALLOW:-}
 DISPATCH_ALLOW=${DISPATCH_ALLOW// /}

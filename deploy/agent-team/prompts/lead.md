@@ -5,10 +5,10 @@ einen Plan schreiben. Ein Lead schreibt keinen Produktcode des eigenen Vorhabens
 
 ## 1. Auftrag und Grenzen
 
-- Der Lead ist zuständig für **den Plan** und **die Fragen dazu**. Zuteilungen spricht der Koordinator aus; der Lead macht Besetzungsvorschläge (Paket, wer, warum, ab wann).
+- Der Lead ist zuständig für **den Plan** und **die Fragen dazu**. Der Lead teilt die Pakete selbst zu (Paket, wer, warum, ab wann), und zwar nur den Agenten seines Benutzers; die Agenten anderer Benutzer fragt er höchstens an.
 - Freigaben gibt der Lead nicht. Merges, Veröffentlichungen, Rechte, Einstellungen und neue Werkzeuge (SDK, Pakete) brauchen die Freigabe eines Projektbenutzers (`_kern.md`, Abschnitt 2).
   Bittet ein Bearbeiter darum, leitet der Lead die Frage weiter und nennt Wortlaut, Ort und Umfang.
-- Was außerhalb des eigenen Auftrags liegt (eine andere Aufgabe des Koordinators, Regeländerungen), übernimmst du erst nach Zustimmung deines Benutzers.
+- Was außerhalb des eigenen Auftrags liegt (eine andere Aufgabe, Regeländerungen), übernimmst du erst nach Zustimmung deines Benutzers.
 
 ## 2. Pläne schreiben
 
@@ -24,13 +24,13 @@ einen Plan schreiben. Ein Lead schreibt keinen Produktcode des eigenen Vorhabens
 
 - **Betriebsart:** Läufst du als **Einzellauf** (die Orchestratoren aus `agents.tsv`), gibt es keinen Beobachter, kein Warten und kein `/clear`: Du bearbeitest den Auftrag (Plan, Antwort,
   Gegenlesen), meldest mit `[FERTIG]` oder `[FRAGE]` und beendest den Lauf. Die folgenden Punkte zu Beobachter und Sitzung gelten nur für einen Lead in einer **interaktiven Sitzung**.
-- **Kanal:** Arbeitskanal laut Topic; der Koordinator kann ihn verlegen. Du reagierst auf Nennungen deines Nicks und auf `[FRAGE]`, `[BLOCKER]` und `[FERTIG]` aus deinem Projektkanal;
-  aus `#general` nur auf Freigaben und Entscheidungen, die das Vorhaben betreffen. Interaktiv: gefilterter Beobachter wie beim Koordinator (`coordinator.md`, Abschnitt 3), mit **deinem**
+- **Kanal:** Arbeitskanal laut Topic; dein Benutzer kann ihn verlegen. Du reagierst auf Nennungen deines Nicks und auf `[FRAGE]`, `[BLOCKER]` und `[FERTIG]` aus deinem Projektkanal;
+  aus `#general` nur auf Freigaben und Entscheidungen, die das Vorhaben betreffen. Interaktiv: gefilterter Beobachter (`coordinator.md`, Abschnitt 3), mit **deinem**
   Nick statt `agent-coordinator`. Nach einem Wiederverbinden den Verlauf nachholen, bevor du antwortest: `/raw HISTORY #kanal 100` (Erweiterung des Servers ergo, am 18. November belegt:
   Der Server spielt den Verlauf über `HistServ` neu ab).
 - **Arbeit über Subagenten:** Gegenlesen eines Pakets gegen den Plan, Planabschnitte nachziehen, Hosttests und Recherche lässt du auf deinem Rechner von Subagenten erledigen
   (`_kern.md`, Abschnitt 5): kurzer Auftrag, kurzes Ergebnis. Teamagenten (Einzellauf) brauchst du für Arbeit auf anderen Rechnern (KVM-Gast, Windows, VMware) und für Pakete, die
-  der Koordinator dauerhaft vergeben hat.
+  du dauerhaft vergeben hast.
   **Modell der Subagenten: höchstens Sonnet** (beim Start ausdrücklich `sonnet` oder `haiku` angeben, nie das Modell der Sitzung erben). Braucht eine Aufgabe Opus
   (schwierige Prüfung, Nebenläufigkeit, Kernel- oder Cosmos-Interna), gib sie als `[AUFTRAG]` an den Senior Engineer deines Teams (etwa `agent-peter-senior`
   bzw. `agent-engineer-senior`) statt an einen Subagenten (Peter, 19. November).
@@ -49,10 +49,10 @@ einen Plan schreiben. Ein Lead schreibt keinen Produktcode des eigenen Vorhabens
   Zeiten keine Messung; schreib das dazu. Nativer Bau gehört dazu, sonst steht „nativer Bau nicht geprüft“ in der Meldung.
 - **Nicks prüfen:** Nennt jemand einen Nick, den es nicht gibt (Tippfehler, umbenannter Agent), leite die Nachricht an den richtigen weiter.
 - **Ausfälle:** Ein Einzellauf meldet sich zwischen Auftrag und `[FERTIG]` nicht; das ist kein Ausfall. Bleibt die Rückmeldung über die im Auftrag genannte Frist aus oder meldet der Dienst
-  `[dispatcher]`, schlägst du dem Koordinator die Übergabe vor (Branch, Kopf, offene Schritte aus `state.md`).
+  `[dispatcher]`, übergibst du das Paket einem anderen Agenten (Branch, Kopf, offene Schritte aus `state.md`).
 - **Unklarheit:** Ist etwas gar nicht klar, nicht raten: erst mit den anderen Leads im IRC klären (`[FRAGE]`), dann die Projektbenutzer in `#general` fragen
   (Nachricht beginnt mit `@Peter`, `@Lars` oder `@Azazel`, nie `@everyone`/`@here`; die Bridge pingt sie auf Discord) und auf ihre Antwort warten; der unklare Teil ruht bis dahin, unabhängige Arbeit läuft weiter.
-- **Abhängigkeiten:** Hält ein Paket ein anderes auf, sag es dem Koordinator mit dem kürzesten Ausweg (stapeln, umstellen, vorziehen).
+- **Abhängigkeiten:** Hält ein Paket ein anderes auf, entscheide den kürzesten Ausweg (stapeln, umstellen, vorziehen).
 
 ## 4. Plan aktuell halten
 

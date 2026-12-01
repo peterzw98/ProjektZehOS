@@ -153,7 +153,7 @@ assert [x["id"] for x in d4.entries] == [1, 2, 3]
 # --- Fehlschlag: nicht quittieren, mit Abstand wiederholen, nach max_attempts genau einmal warnen ----------
 e = Env("--max-attempts", "2")
 os.environ["FAKE_EXIT"] = "1"
-e.say("agent-coordinator", "agent-x: Aufgabe")
+e.say("agent-peter-lead", "agent-x: Aufgabe")
 e.now += 6
 e.run_until_idle()
 assert e.d.acked == 0 and e.d.failures == 1 and len(e.calls_made()) == 1
@@ -164,7 +164,7 @@ e.now += 31
 e.run_until_idle()
 assert len(e.calls_made()) == 2 and e.d.failures == 2
 warn = e.outbox()
-assert warn.startswith("agent-coordinator: [dispatcher] agent-x:") and "bis #1" in warn, warn
+assert warn.startswith("agent-peter-lead: [dispatcher] agent-x:")  # an den Auftraggeber, nicht an --alert-to and "bis #1" in warn, warn
 e.now += 10000
 e.run_until_idle()
 assert len(e.calls_made()) == 2 and e.outbox() == ""                      # aufgegeben, kein Dauerversuch
