@@ -36,7 +36,7 @@ Teamagenten laufen nur als Einzelläufe. Eine dauerhafte, mitlesende Sitzung je 
   Alle Einstellungen stehen im Kopf von `start-agent.sh`. Die Ausgabe von `start-agent.sh` nicht in eine Pipe leiten (`| tail`):
   Die abgekoppelte `screen`-Sitzung hält sie offen, und der Aufruf kehrt nicht zurück; in eine Datei umleiten geht.
 - **Optionen je Agent** (fünfte Spalte der Agentenliste, durch Leerzeichen getrennt): `kvm` (Läufe mit der Gruppe `kvm`, für Gastläufe), `budget-claude=N`
-  (höchstens N Läufe je Tag und Rechner), `pool=NAME:N` (eigener Topf mit N gleichzeitigen Läufen statt des gemeinsamen `DISPATCH_PARALLEL`; das Kontingent bleibt gemeinsam), `mem=5G` (Speichergrenze je Lauf über
+  (höchstens N Läufe je Tag und Rechner), `pool=NAME:N` (eigener Topf mit N gleichzeitigen Läufen statt des gemeinsamen `DISPATCH_PARALLEL`; das Kontingent bleibt gemeinsam), `allow-team` (Nennungen aller anderen Agenten der Liste starten auch Läufe dieses Agenten, etwa Aufträge der Seniors an den Clerk; ohne die Option nur `DISPATCH_ALLOW`), `mem=5G` (Speichergrenze je Lauf über
   `systemd-run --user --scope`; überschreitet ein Lauf sie, beendet der Kernel nur ihn, und der Dienst meldet einen endgültigen Fehlschlag. Ohne Benutzer-systemd,
   etwa nach einem Neustart ohne Anmeldung, laufen die Läufe ohne Grenze; dagegen hilft `sudo loginctl enable-linger <benutzer>`). Jeder Lauf startet mit `MSBUILDDISABLENODEREUSE=1`: Sonst bleiben MSBuild-Arbeitsknoten nach dem Bau bis zu 15 Minuten mit rund
   2 GB liegen, in der cgroup des Laufs, der sie gestartet hat, und spätere Läufe bauen darin an ihrer eigenen Grenze vorbei (Messung im PR zu Block #485).
