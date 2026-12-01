@@ -170,6 +170,56 @@ public sealed class LinuxProcessWaitTests
         return (mid, grand!);
     }
 
+    /// <summary>Startet unter <paramref name="parent"/> (schon nach execve) ein Kind per vfork und execve.</summary>
+    private static LinuxUserProcess SpawnUnder(LinuxUserProcess parent)
+    {
+        LinuxUserProcess? grand = null;
+        LinuxUserProcess? vforked = null;
+        parent.StartVfork = (c, _) =>
+        {
+            vforked = c;
+            c.CreatePages = () => new Pages();
+            c.StartExec = (n, _) =>
+            {
+                grand = n;
+                return true;
+            };
+            return true;
+        };
+        Assert.AreEqual(0L, Sys(parent, LinuxSyscalls.Clone, Spawn));
+        Assert.AreEqual(0L, vforked!.Exec("/hello", ["/hello"], []));
+        vforked.Release();
+        return grand!;
+    }
+
+    [TestMethod]
+    public void LebenderEnkelUnterZombieKindBleibtErreichbar()
+    {
+        // N5-J F7 (Review P2): H -> G (Zombie, nicht geerntet) -> X (lebt). Räumt ein späterer Waisentod die Halterliste auf, darf H nicht
+        // fallen, sonst findet kill(X) nichts mehr.
+        var r = new Root();
+        (LinuxUserProcess h, LinuxUserProcess g) = SpawnGrandchild(r);
+        LinuxUserProcess x = SpawnUnder(g);
+        int killed = 0;
+        x.OnKilled = _ => killed++;
+        h.ReportEnd(LinuxWaitStatus.Exited(0));
+        h.Destroy();
+        Assert.AreEqual((long)h.Pid, r.Wait4(h.Pid, 0, 0));
+        Assert.AreEqual(1, r.P.OrphanHolders.Length, "h hält den lebenden g");
+        // g endet, ist aber (noch) nicht aus der Liste von h ausgetragen (Fenster zwischen ReportEnd und FreeIds): Zombie mit lebendem x
+        g.ReportEnd(LinuxWaitStatus.Exited(0));
+
+        // Anderer Waisentod löst die Aufräumrunde aus
+        (LinuxUserProcess h2, LinuxUserProcess g2) = SpawnGrandchild(r);
+        h2.ReportEnd(LinuxWaitStatus.Exited(0));
+        h2.Destroy();
+        Assert.AreEqual((long)h2.Pid, r.Wait4(h2.Pid, 0, 0));
+        CollectionAssert.Contains(r.P.OrphanHolders, h, "h muss bleiben: unter dem Zombie lebt ein Nachfahre");
+        Assert.AreEqual(0L, Sys(r.P, KillNr, (ulong)x.Pid, 0), "kill(x) findet den Enkel hinter dem Zombie");
+        Assert.AreEqual(0L, Sys(r.P, KillNr, (ulong)x.Pid, 9));
+        Assert.AreEqual(1, killed);
+    }
+
     [TestMethod]
     public void WaisenhalterBleibenNichtFuerImmerInDerListe()
     {

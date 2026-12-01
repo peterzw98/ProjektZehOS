@@ -192,13 +192,37 @@ internal sealed partial class LinuxUserProcess : ILinuxUnixNames
     }
 
     /// <summary>
+    /// Hat <paramref name="p"/> einen noch laufenden Nachfahren? Ein Zombie-Kind zählt nicht selbst, aber seine Nachkommen: kill auf einen
+    /// lebenden Enkel unter einem noch nicht geernteten Kind muss ihn weiter finden (Find/Collect suchen nur unter den Haltern).
+    /// </summary>
+    internal static bool HasLiveDescendant(LinuxUserProcess p)
+    {
+        Stack<LinuxUserProcess> todo = new();
+        todo.Push(p);
+        while (todo.Count > 0)
+        {
+            foreach (LinuxChild c in todo.Pop().Children)
+            {
+                if (c.WaitStatus == null)
+                {
+                    return true;
+                }
+
+                todo.Push(c.Process);
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// Ein Eintrag für <paramref name="dead"/> wurde ausgetragen. Hat er noch laufende Kinder, hebt der erste Prozess ihn auf, damit kill sie
     /// weiter findet. Höchstens unter ChildGate des Elternprozesses von <paramref name="dead"/> rufen (wait4 → Reap): Eltern- vor Kindliste,
     /// nie umgekehrt; die Liste des ersten Prozesses zuunterst.
     /// </summary>
     private void KeepOrphansReachable(LinuxUserProcess dead)
     {
-        if (!Array.Exists(dead.Children, c => c.WaitStatus == null))
+        if (!HasLiveDescendant(dead))
         {
             return;
         }
@@ -221,7 +245,7 @@ internal sealed partial class LinuxUserProcess : ILinuxUnixNames
         List<LinuxUserProcess>? finished = null;
         foreach (LinuxUserProcess holder in snapshot)
         {
-            if (!Array.Exists(holder.Children, c => c.WaitStatus == null))
+            if (!HasLiveDescendant(holder))
             {
                 (finished ??= new List<LinuxUserProcess>()).Add(holder);
             }

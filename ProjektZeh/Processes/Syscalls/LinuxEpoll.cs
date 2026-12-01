@@ -72,7 +72,15 @@ internal sealed class LinuxEpoll : ILinuxAnonFile
         DropStale(p);
         lock (_gate)
         {
-            int i = _entries.FindIndex(e => e.Fd == fd);
+            // N5-J F8: Der Eintrag gehört zur Datei, nicht zur Nummer. Zeigt die Nummer inzwischen auf eine andere Datei (Eltern schlossen
+            // fd, das Kind hält die alte Datei, die Nummer wurde neu vergeben), ist der Eintrag veraltet: ADD verwirft ihn statt -EEXIST,
+            // MOD und DEL sehen ihn nicht (-ENOENT).
+            if (op == 1)
+            {
+                _entries.RemoveAll(e => e.Fd == fd && !ReferenceEquals(e.Descriptor, d));
+            }
+
+            int i = _entries.FindIndex(e => e.Fd == fd && ReferenceEquals(e.Descriptor, d));
             switch (op)
             {
                 case 1: // EPOLL_CTL_ADD
