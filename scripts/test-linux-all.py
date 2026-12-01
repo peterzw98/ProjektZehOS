@@ -12,8 +12,9 @@ Nutzung (aus dem Repository-Wurzelordner):
   python3 -I scripts/test-linux-all.py [--sets s1 s3 ...] [--configs kvm:1 kvm:4 tcg:1] [--work <ordner>]
                                        [--cosmos-tools <ordner>] [--timeout <s>] [--keep-images] [--linuxsmp 0|1]
 
---linuxsmp 1 baut alle Saetze mit -p:ZehOSLinuxRunSmp=true (wie zehos.linuxsmp=1: Threads eines Programms auf allen CPUs
-der Stufe, N4-S2); Vorgabe 0 wie die Kernel-Vorgabe. Der Satz n4smp laeuft immer so (er prueft das Laufen auf mehreren CPUs).
+Vorgabe --linuxsmp 1 wie die Kernel-Vorgabe seit Tor N4-Z (Threads eines Programms auf allen CPUs der Stufe, N4-S2).
+--linuxsmp 0 baut alle Saetze mit -p:ZehOSLinuxRunSmp=false (wie zehos.linuxsmp=0, Bindung an eine CPU). Der Satz n4smp laeuft
+immer mit -p:ZehOSLinuxRunSmp=true (er prueft das Laufen auf mehreren CPUs).
 
 Voraussetzungen: musl-gcc (oder $CC), dotnet (DOTNET_ROOT/PATH), Cosmos-Werkzeuge (Standard: neuester Ordner unter
 .tools/cosmos-tools), QEMU/KVM. Ein Gast zur selben Zeit (die Stufen laufen nacheinander).
@@ -130,7 +131,7 @@ def summary_line(log: Path) -> str:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--sets", nargs="+", default=DEFAULT_SETS, help="Saetze (Standard: alle Buendelsaetze)")
-    ap.add_argument("--linuxsmp", choices=["0", "1"], default="0", help="1: alle Saetze wie mit zehos.linuxsmp=1 bauen")
+    ap.add_argument("--linuxsmp", choices=["0", "1"], default="1", help="0: alle Saetze ausser n4smp wie mit zehos.linuxsmp=0 bauen")
     ap.add_argument("--configs", nargs="+", default=["kvm:1", "kvm:4", "tcg:1"], help="<kvm|tcg>:<smp> je Stufe")
     ap.add_argument("--work", type=Path, help="Ausgabeordner (Standard: .tools/linux-all/<Zeit>)")
     ap.add_argument("--cosmos-tools", help="Werkzeugordner (Standard: .tools/cosmos-tools/<deploy/cosmos/VERSION>)")
@@ -188,8 +189,10 @@ def main(argv=None) -> int:
                 continue
             build = ["dotnet", "build", ROOT / "ProjektZeh/ProjektZeh.csproj", "--configuration", "Release", "-warnaserror",
                      "-p:ZehOSLinuxRunProbe=true", f"-p:ZehOSLinuxRunBundle={bundle}"]
-            if args.linuxsmp == "1" or cfg.get("linuxsmp"):
+            if cfg.get("linuxsmp"):
                 build.append("-p:ZehOSLinuxRunSmp=true")
+            elif args.linuxsmp == "0":
+                build.append("-p:ZehOSLinuxRunSmp=false")
             ISO.unlink(missing_ok=True)  # kein Alt-ISO, falls der Bau still nichts erzeugt
             if run(build, work / f"{s}.build.log", env=env, timeout=BUILD_TIMEOUT) != 0:
                 row["*"] = (False, "Kernelbau fehlgeschlagen")
