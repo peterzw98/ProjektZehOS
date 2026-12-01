@@ -43,7 +43,7 @@ Gerät `/dev/zehos` (Zeichengerät, je `open` ein unsichtbares Fenster bis zum e
 | `ZEHOS_IOC_POINTER_CAPTURE` `_IOW('Z', 3, u32)` | 0 oder 1 | wie `pointer_capture`; `-EAGAIN` ohne Fokus |
 
 - `read(fd, buf, 16·n)` liefert ganze Ereignisse (`zehos_event`), `-EAGAIN` ohne Ereignis bei `O_NONBLOCK`, sonst blockierend. `poll`/`epoll` meldet `POLLIN` bei wartendem Ereignis (N4-Teil von N3-F).
-- `libzehos` hält je fd einen `memfd` in Fenstergröße, kopiert das Bild aus `zehos_present` hinein und ruft `ZEHOS_IOC_PRESENT`; `zehos_open` ist `open` plus `ZEHOS_IOC_CREATE`.
+- `libzehos` hält je fd einen `memfd`, der mit dem größten bisher übergebenen Bild wächst (Bild dicht mit `stride_px = width`, Palette 4-Byte-ausgerichtet dahinter), kopiert das Bild aus `zehos_present` hinein und ruft `ZEHOS_IOC_PRESENT`; `zehos_open` ist `open` plus `ZEHOS_IOC_CREATE`.
 - Schließen des Fensters: kein eigenes Ereignis (Typ 8 bleibt „Eingabe zurücksetzen“); `zehos_should_exit` liefert 1, `poll` meldet `POLLHUP`. Nach 5 s ohne Ende des Prozesses mit diesem Fenster bekommen **alle Prozesse des Laufs** `SIGTERM`, nach weiteren 2 s `SIGKILL` (sonst blieben Hilfsprozesse wie die Ladybird-Dienste verwaist).
 - Ein Prozess darf höchstens 4 Fenster öffnen (`-EMFILE` darüber). Ohne `capability` ist `/dev/zehos` erlaubt.
 - `ticks_ms` und `sleep_ms` entfallen: `clock_gettime(CLOCK_MONOTONIC)` und `nanosleep` sind vorhanden.
