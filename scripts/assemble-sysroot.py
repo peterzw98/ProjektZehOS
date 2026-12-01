@@ -10,13 +10,33 @@ import tempfile
 
 import package2
 
+# Obergrenze je Datei (1 GiB, Wert von package2.MAX_CONTENT). Die Summe je Paket prueft package2.Manifest mit MAX_CONTENT;
+# das Sysroot aus mehreren Paketen darf insgesamt groesser sein.
+MAX_FILE_SIZE = package2.MAX_CONTENT
+
+
+def no_symlink(base: Path, *parts: str) -> Path:
+    """Wie package2.refuse_symlinks, aber mit Meldungen fuer Bauausgaben des Sysroots statt fuer ein Repository."""
+    path = base
+    if os.path.islink(path):
+        raise package2.PackageError(f'Sysroot-Bauausgabe ist ein symbolischer Link: {package2.quote(path)}')
+    for part in parts:
+        path = path / part
+        if os.path.islink(path):
+            raise package2.PackageError(f'Symbolischer Link in der Sysroot-Bauausgabe: {package2.quote(path)}')
+    return path
+
 
 def read_build(build: Path) -> tuple[dict, list[tuple[str, Path, str, bool]]]:
     """Liest eine Bauausgabe und prueft sie wie ein Paket: Pfade und Links nach package2.Manifest, nur regulaere Dateien."""
     # open_regular in load_spec lehnt eine verlinkte manifest.toml ab; files/ selbst darf auch kein Link sein.
-    spec = package2.load_spec(package2.refuse_symlinks(build, 'manifest.toml'))
-    files = package2.refuse_symlinks(build, 'files')
-    if not stat.S_ISDIR(files.lstat().st_mode):
+    spec = package2.load_spec(no_symlink(build, 'manifest.toml'))
+    files = no_symlink(build, 'files')
+    try:
+        files_mode = files.lstat().st_mode
+    except FileNotFoundError:
+        raise package2.PackageError(f'Bauausgabe ohne files/: {package2.quote(build)}') from None
+    if not stat.S_ISDIR(files_mode):
         raise package2.PackageError(f'{package2.quote(files)} ist kein Verzeichnis.')
     executable = set(spec.get('exec', []))
     entries = []
@@ -34,6 +54,8 @@ def read_build(build: Path) -> tuple[dict, list[tuple[str, Path, str, bool]]]:
     hashed = []
     for name, source in entries:
         size, digest = package2.hash_file(source)
+        if size > MAX_FILE_SIZE:
+            raise package2.PackageError(f'Datei groesser als 1 GiB: {package2.quote(source)}')
         hashed.append((name, size, digest, name in executable))
     if executable - {name for name, _ in entries}:
         raise package2.PackageError(f'Eine exec-Datei fehlt in der Bauausgabe von {spec["id"]}.')
@@ -82,7 +104,8 @@ def assemble(output: Path, builds: list[Path]) -> None:
                     raise package2.PackageError(f'Ziel liegt ausserhalb des Sysroots: {package2.quote(name)}')
                 # copy_hashed oeffnet die Quelle ohne Symlink-Folgen und schreibt nur neu (xb); der Hash erkennt eine
                 # zwischen Pruefung und Kopie getauschte Datei.
-                _, copied = package2.copy_hashed(source, destination, package2.MAX_CONTENT)
+                # Budget je Datei; greift hier nur, wenn die Datei seit der Pruefung in read_build gewachsen ist.
+                _, copied = package2.copy_hashed(source, destination, MAX_FILE_SIZE)
                 if copied != digest:
                     raise package2.PackageError(f'Datei hat sich waehrend des Zusammensetzens geaendert: {package2.quote(source)}')
                 os.chmod(destination, 0o755 if executable else 0o644)

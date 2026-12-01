@@ -101,6 +101,32 @@ class AssembleSysrootTests(unittest.TestCase):
         with self.assertRaisesRegex(PackageError, 'neu'):
             assemble.assemble(self.output, [build])
 
+    def test_missing_files_directory_is_package_error(self):
+        build = self.build('ok', {})
+        (build / 'files').rmdir()
+        self.assert_rejected([build], 'Bauausgabe ohne files/')
+
+    def test_symlinked_build_messages_name_sysroot(self):
+        real = self.build('real', {'usr/lib/a': b'a'})
+        linked = self.root / 'linked'
+        linked.symlink_to(real)
+        self.assert_rejected([linked], 'Sysroot-Bauausgabe ist ein symbolischer Link')
+        other = self.build('other', {'usr/lib/b': b'b'})
+        (other / 'manifest.toml').rename(self.root / 'other-manifest.toml')
+        (other / 'manifest.toml').symlink_to(self.root / 'other-manifest.toml')
+        self.assert_rejected([other], 'Symbolischer Link in der Sysroot-Bauausgabe')
+
+    def test_file_limit_applies_per_file(self):
+        build = self.build('big', {'usr/lib/small': b'abc', 'usr/lib/big': b'abcd'})
+        original = assemble.MAX_FILE_SIZE
+        assemble.MAX_FILE_SIZE = 3
+        self.addCleanup(setattr, assemble, 'MAX_FILE_SIZE', original)
+        self.assert_rejected([build], 'Datei groesser als 1 GiB: .*big')
+        # Zwei Dateien unter der Grenze sind zusammen groesser als sie und trotzdem erlaubt.
+        ok = self.build('ok', {'usr/lib/one': b'abc', 'usr/lib/two': b'abc'})
+        assemble.assemble(self.output, [ok])
+        self.assertEqual((self.output / 'usr/lib/two').read_bytes(), b'abc')
+
 
 if __name__ == '__main__':
     unittest.main()
