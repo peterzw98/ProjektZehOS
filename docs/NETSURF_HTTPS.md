@@ -143,7 +143,9 @@ ausschöpfen. Messung in QEMU (TCG und KVM) vor der Festlegung eines eigenen Han
 - Ohne sichere Entropie oder bei unplausibler UTC-Zeit scheitert jeder TLS-Handshake mit dem Code aus Entscheidung 5;
   HTTP bleibt dann möglich.
 - Keine Sperrprüfung und keine Aktualisierung des Bundles zur Laufzeit. Ein neues Bundle kommt nur mit einem
-  Kernelupdate; das bleibt Teil von ROADMAP 12.2.
+  Kernelupdate; das sind die Grenzen G1 und G2, mit denen ROADMAP 12.2 seit dem 30. November 2026 als erledigt gilt
+  ([Entscheidung](superpowers/specs/2026-11-29-https-12-2-entscheidung.md#6-entscheidung); Alter des Bundles:
+  [#762](https://github.com/peterzw98/ProjektZehOS/issues/762)).
 
 ## Fehlercodes
 

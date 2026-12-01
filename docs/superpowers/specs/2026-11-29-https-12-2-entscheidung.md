@@ -1,7 +1,9 @@
 # Roadmap 12.2 HTTPS: Prüfung und Entscheidungsvorlage
 
 Stand: 29. November 2026, Block [#415](https://github.com/peterzw98/ProjektZehOS/issues/415), Basis `origin/master` 2384fbe5 (ZehOS 0.7), Cosmos `3.0.97-zehos.6-smp.17`.
-Vorgänger: [Audit und Plan vom 17. November](2026-11-17-tls-12-2-audit.md). **Die Entscheidung trifft ein Projektbenutzer; bis dahin bleibt 12.2 offen.**
+Vorgänger: [Audit und Plan vom 17. November](2026-11-17-tls-12-2-audit.md). Die Entscheidung trifft ein Projektbenutzer; bis dahin blieb 12.2 offen.
+
+**Entschieden am 30. November 2026 (Lars): Option B, 12.2 gilt mit den Grenzen G1–G7 als erledigt** ([Abschnitt 6](#6-entscheidung)). Der folgende Text ist der Stand der Vorlage vom 29. November.
 
 ## 1. Frage und Empfehlung
 
@@ -221,3 +223,11 @@ Aufwände sind Schätzungen eines Agenten, keine Messungen.
 - **F3** (mittel): RTC unter VMware und erster HTTPS-Abruf dort messen.
 
 **Zur Entscheidung:** B, C oder anderes? Genügt der VMware-Nachweis vom 26.11. für die Abnahme aus #415? Erst nach der Antwort eines Projektbenutzers wird 12.2 in der [Roadmap](../../../ROADMAP.md) geändert.
+
+### Entscheidung vom 30. November 2026
+
+Lars antwortete im Terminal des Dispatchers mit „Ja“ auf die Frage, ob 12.2 mit den benannten Grenzen G1–G7 als erledigt gilt, mit den Folgeblöcken F1–F3 als Empfehlung. Das ist **Option B**.
+
+- 12.2 ist in der Roadmap abgehakt.
+- Die Folgeblöcke sind angelegt und nicht zugeteilt: F1 = [#761](https://github.com/peterzw98/ProjektZehOS/issues/761), F2 = [#762](https://github.com/peterzw98/ProjektZehOS/issues/762), F3 = [#763](https://github.com/peterzw98/ProjektZehOS/issues/763).
+- Nach Option B gilt der VMware-Nachweis vom 26. November ([#719](https://github.com/peterzw98/ProjektZehOS/issues/719)) mit Grenze G7 für die Abnahme als ausreichend. VMware wurde nicht neu geprüft; die Messung steht in #763.
