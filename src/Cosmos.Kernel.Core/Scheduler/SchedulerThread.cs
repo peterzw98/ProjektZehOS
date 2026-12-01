@@ -111,6 +111,13 @@ public sealed unsafe class SchedulerThread : SchedulerExtensible
     /// </summary>
     internal ulong _onCpu;
 
+    // ZehOS patch tlb-shootdown-stats, see PATCHES.md
+    /// <summary>
+    /// Times a CPU switched away from this thread, written by that CPU under its queue lock (one writer at a time:
+    /// only the CPU the thread runs on switches it out). Read by the thread itself to count switches over a wait.
+    /// </summary>
+    internal uint _switchOuts;
+
     /// <summary>Whether a CPU is still on this thread's stack (<see cref="_onCpu"/>).</summary>
     internal bool IsOnCpu => Volatile.Read(ref _onCpu) != 0;
 

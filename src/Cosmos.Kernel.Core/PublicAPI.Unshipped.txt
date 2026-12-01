@@ -189,3 +189,8 @@
 [COSMOS0001]static Cosmos.Kernel.Core.CPU.UserMode.FaultHandler -> delegate* unmanaged<Cosmos.Kernel.Core.CPU.UserFrame*, ulong, ulong, ulong, int>
 [COSMOS0001]static Cosmos.Kernel.Core.CPU.UserMode.RequestWork(Cosmos.Kernel.Core.Scheduler.SchedulerThread! thread) -> void
 [COSMOS0001]static Cosmos.Kernel.Core.CPU.UserMode.ReturnHandler -> delegate* unmanaged<Cosmos.Kernel.Core.CPU.UserFrame*, void>
+[COSMOS0001]static Cosmos.Kernel.Core.Memory.UserPageTable.ShootdownResends.get -> long
+[COSMOS0001]static Cosmos.Kernel.Core.Memory.UserPageTable.ShootdownWaitSwitches.get -> long
+[COSMOS0001]static Cosmos.Kernel.Core.Memory.UserPageTable.LongestShootdownResends.get -> long
+[COSMOS0001]static Cosmos.Kernel.Core.Memory.UserPageTable.LongestShootdownWaitSwitches.get -> long
+[COSMOS0001]static Cosmos.Kernel.Core.Memory.UserPageTable.ResetLongestShootdown() -> void

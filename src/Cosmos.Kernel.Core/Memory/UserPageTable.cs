@@ -159,9 +159,44 @@ public sealed unsafe class UserPageTable : IDisposable
     /// <summary>Shootdowns that had to interrupt another CPU, over the kernel's life.</summary>
     public static long Shootdowns => Volatile.Read(ref s_shootdowns);
 
-    /// <summary>The longest wait of such a shootdown, in microseconds, over the kernel's life.</summary>
+    // ZehOS patch tlb-shootdown-stats, see PATCHES.md
+    private static long s_shootdownResends;
+    private static long s_shootdownWaitSwitches;
+    private static long s_longestShootdownResends;
+    private static long s_longestShootdownWaitSwitches;
+
+    /// <summary>
+    /// The longest wait since the kernel started or since the last <see cref="ResetLongestShootdown"/>,
+    /// in microseconds.
+    /// </summary>
     public static long LongestShootdownMicroseconds
         => Volatile.Read(ref s_longestShootdownTicks) * 1_000_000 / Stopwatch.Frequency;
+
+    /// <summary>Repeated sends: rounds after the first in which a CPU that had not flushed got the interrupt again.</summary>
+    public static long ShootdownResends => Volatile.Read(ref s_shootdownResends);
+
+    /// <summary>
+    /// Times the waiting thread was switched out while it waited for a shootdown: the scheduler preempted it or
+    /// moved it. A wait that is long without any is a CPU that answered late; one with them is time spent off CPU.
+    /// </summary>
+    public static long ShootdownWaitSwitches => Volatile.Read(ref s_shootdownWaitSwitches);
+
+    /// <summary>The resend rounds of the wait <see cref="LongestShootdownMicroseconds"/> reports.</summary>
+    public static long LongestShootdownResends => Volatile.Read(ref s_longestShootdownResends);
+
+    /// <summary>The switch-outs of the waiting thread during the wait <see cref="LongestShootdownMicroseconds"/> reports.</summary>
+    public static long LongestShootdownWaitSwitches => Volatile.Read(ref s_longestShootdownWaitSwitches);
+
+    /// <summary>
+    /// Starts a new longest wait, say per program. A shootdown that ends meanwhile may still report against the old
+    /// maximum or carry the old resend and switch numbers: the three values are a diagnosis, not one atomic record.
+    /// </summary>
+    public static void ResetLongestShootdown()
+    {
+        Volatile.Write(ref s_longestShootdownTicks, 0);
+        Volatile.Write(ref s_longestShootdownResends, 0);
+        Volatile.Write(ref s_longestShootdownWaitSwitches, 0);
+    }
 
     private UserPageTable(ulong root)
     {
@@ -642,6 +677,17 @@ public sealed unsafe class UserPageTable : IDisposable
         }
 #endif
         PerCpuState[] states = SchedulerManager.GetAllCpuStates()!;
+        // ZehOS patch tlb-shootdown-stats, see PATCHES.md: the waiting thread, read with interrupts masked so that a
+        // switch between reading the CPU and its thread cannot hand over another thread. Its switch-out count
+        // only changes while it is off CPU, so the difference after the wait counts switches during it.
+        SchedulerThread? waiter;
+        using (InternalCpu.DisableInterruptsScope())
+        {
+            waiter = SchedulerManager.CurrentCpuState?.CurrentThread;
+        }
+
+        uint switchesBefore = waiter is null ? 0 : Volatile.Read(ref waiter._switchOuts);
+        long resends = 0;
         long start = Stopwatch.GetTimestamp();
         Send(in set, epochs, states, resendOnly: false);
         long resendAt = start + Stopwatch.Frequency * ShootdownResendMs / 1000;
@@ -674,6 +720,7 @@ public sealed unsafe class UserPageTable : IDisposable
             if (now >= resendAt)
             {
                 Send(in set, epochs, states, resendOnly: true);
+                resends++;
                 resendAt = now + Stopwatch.Frequency * ShootdownResendMs / 1000;
             }
 
@@ -682,12 +729,25 @@ public sealed unsafe class UserPageTable : IDisposable
 
         Interlocked.Increment(ref s_shootdowns);
         long took = Stopwatch.GetTimestamp() - start;
+        long switches = waiter is null ? 0 : (long)(uint)(Volatile.Read(ref waiter._switchOuts) - switchesBefore);
+        if (resends != 0)
+        {
+            Interlocked.Add(ref s_shootdownResends, resends);
+        }
+
+        if (switches != 0)
+        {
+            Interlocked.Add(ref s_shootdownWaitSwitches, switches);
+        }
+
         long longest = Volatile.Read(ref s_longestShootdownTicks);
         while (took > longest)
         {
             long seen = Interlocked.CompareExchange(ref s_longestShootdownTicks, took, longest);
             if (seen == longest)
             {
+                Volatile.Write(ref s_longestShootdownResends, resends);
+                Volatile.Write(ref s_longestShootdownWaitSwitches, switches);
                 break;
             }
 

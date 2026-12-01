@@ -2234,6 +2234,11 @@ public static class SchedulerManager
 
             if (next != prev)
             {
+                if (prev is not null)
+                {
+                    Volatile.Write(ref prev._switchOuts, prev._switchOuts + 1); // ZehOS patch tlb-shootdown-stats, see PATCHES.md
+                }
+
                 state.CurrentThread = next;
                 PerCpuBlock.Current.CurrentExInfoHead = next.ExInfoHeadSlot;
                 next.State = SchedulerThreadState.Running;
@@ -2964,6 +2969,7 @@ public static class SchedulerManager
             if (prev is not null)
             {
                 prev.StackPointer = currentRsp;
+                Volatile.Write(ref prev._switchOuts, prev._switchOuts + 1); // ZehOS patch tlb-shootdown-stats, see PATCHES.md
                 if (prev.State == SchedulerThreadState.Running && !evict)
                 {
                     // An idle thread turns Ready and goes to no structure:
