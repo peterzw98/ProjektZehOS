@@ -91,9 +91,9 @@ Gerät `/dev/zehos` (Zeichengerät, je `open` ein unsichtbares Fenster bis zum e
 ### N5-C sysroot-Zusatzpakete für TLS
 
 - **Entscheidung:** Native Programme machen TLS selbst. Ladybird braucht OpenSSL und curl ohnehin, daher teilen NetSurf und Ladybird dieselben Pakete. Der Kernel-TLS-Weg (`ZEHOS_NET_TLS`) bleibt Wasm-only.
-- **Inhalt:** Rezepte `pkgs/zlib`, `pkgs/openssl`, `pkgs/libcurl` (gegen zlib und openssl, `--without-nghttp2`, kein HTTP/2 in N5), `pkgs/ca-certificates` für `scripts/build-native-package.py` mit dem freigegebenen Container; Versionen aus Alpine 3.24.4 mit Quellprüfsummen, Lizenztexte ins Paket. `ca-certificates` legt `/etc/ssl/certs/ca-certificates.crt` ab.
+- **Inhalt:** Rezepte `pkgs/openssl`, `pkgs/libcurl` (gegen openssl, ohne zlib, HTTP/2, HTTP/3, brotli und zstd; Ladybird nutzt dieselbe Bibliothek, Erweiterung nur bei belegtem Bedarf), `pkgs/ca-certificates` für `scripts/build-native-package.py` mit dem freigegebenen Container; Versionen aus Alpine 3.24.4 mit Quellprüfsummen, Lizenztexte ins Paket. `ca-certificates` legt `/etc/ssl/certs/ca-certificates.crt` ab.
 - **Tests:** Zwei netzlose Bauten bytegleich. Gastprogramm `tls_get.c` (libcurl) holt `https://10.0.2.2:<port>/` vom Testserver aus `scripts/` mit Test-CA und prüft die Zertifikatskette, Gegenprobe mit falscher CA schlägt fehl.
-- **Fertig:** lokales Testrepo mit vier Paketen, Gastprobe KVM 2/2. Bau auf diesem PC oder in WSL, danach Container und Images löschen. Keine Veröffentlichung.
+- **Fertig:** lokales Testrepo mit drei Paketen, Gastprobe KVM 2/2. Bau auf diesem PC oder in WSL, danach Container und Images löschen. Keine Veröffentlichung.
 
 ### N5-D Rechner nativ und N5-E Doom nativ
 
@@ -155,4 +155,5 @@ Vier Apps laufen nativ aus dem Menü mit gleicher `id`, alte Speicherstände von
 
 1. Veröffentlichung der nativen Pakete im Branch `packages` (je PR, Freigabe). Bis dahin nur lokale Testrepos.
 2. Bleibt der v1-Katalog auf dem Server nach N5-K für ältere Kernel stehen? Vorschlag: ja, eingefroren.
-3. Die Wahl OpenSSL statt Kernel-TLS für native Programme (N5-C) gilt als Vorschlag, bis Peter widerspricht.
+3. `libzehos` steht unter GPL-3.0-or-later (Peter, 1.12.). Vor N5-G prüfen, ob NetSurf und seine Bibliotheken GPL-2.0-only sind; dann darf die native Fassung nicht gegen `libzehos` linken, und Peter entscheidet über eine Ausnahme oder einen anderen Weg. Ladybird (BSD) und ClassiCube (BSD) werden als Gesamtwerk GPL-3.0.
+4. Die Wahl OpenSSL statt Kernel-TLS für native Programme (N5-C) gilt als Vorschlag, bis Peter widerspricht.
