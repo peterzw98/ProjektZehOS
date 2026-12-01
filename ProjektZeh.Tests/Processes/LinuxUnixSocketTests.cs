@@ -437,6 +437,47 @@ public sealed class LinuxUnixSocketTests
     }
 
     [TestMethod]
+    public void LangeScmRightsKetteWirdOhneRekursionFreigegeben()
+    {
+        // N5-J F1: Je Runde trägt ein neues Paar das alte; das letzte close gab früher Glied für Glied rekursiv frei und lief über den
+        // Stapel. Ein Thread mit kleinem Stapel macht den Überlauf auf dem Host sichtbar (ohne Fix stürzt der Testprozess ab).
+        Exception? error = null;
+        var t = new System.Threading.Thread(() =>
+        {
+            try
+            {
+                var f = new Fixture();
+                var (r, w) = f.MakePipe();
+                var (a, b) = f.SocketPair(Stream);
+                Assert.AreEqual(1, f.SendMsg(a, B("p"), [w]));
+                Assert.AreEqual(0, Fixture.Call(f.Parent, Close, (ulong)w));
+                for (int i = 0; i < 20000; i++)
+                {
+                    var (x, y) = f.SocketPair(Stream);
+                    Assert.AreEqual(1, f.SendMsg(x, B("s"), [a, b]));
+                    Assert.AreEqual(0, Fixture.Call(f.Parent, Close, (ulong)a));
+                    Assert.AreEqual(0, Fixture.Call(f.Parent, Close, (ulong)b));
+                    (a, b) = (x, y);
+                }
+
+                Assert.AreEqual(0, Fixture.Call(f.Parent, Close, (ulong)a));
+                Assert.AreEqual(0, Fixture.Call(f.Parent, Close, (ulong)b), "letztes close gibt die ganze Kette frei");
+                Assert.AreEqual(0, f.ReadBytes(r, 16, out _), "die Pipe am Ende der Kette ist zu: EOF");
+            }
+            catch (Exception e)
+            {
+                error = e;
+            }
+        }, 256 * 1024);
+        t.Start();
+        t.Join();
+        if (error != null)
+        {
+            throw error;
+        }
+    }
+
+    [TestMethod]
     public void ReadVerwirftMitgeschickteDateien()
     {
         var f = new Fixture();

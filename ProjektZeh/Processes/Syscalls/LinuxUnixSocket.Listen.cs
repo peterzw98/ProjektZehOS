@@ -275,7 +275,7 @@ internal sealed partial class LinuxUnixSocket
         }
     }
 
-    partial void OnLastClose()
+    partial void OnLastClose(LinuxSocketRelease work)
     {
         LinuxUnixSocket[]? drop = null;
         LinuxUnixNames? names;
@@ -308,10 +308,11 @@ internal sealed partial class LinuxUnixSocket
             names?.Release(this);
         }
 
-        // Außerhalb von _nameGate: Close nimmt Link.Gate. Nicht angenommene Verbindungen enden wie bei Linux (Verbindender: EOF/ECONNRESET).
+        // Außerhalb von _nameGate: Close nimmt Link.Gate. Nicht angenommene Verbindungen enden wie bei Linux (Verbindender: EOF/ECONNRESET);
+        // geschlossen werden sie in LinuxSocketRelease.Run, nicht hier (N5-J F1: ein Listener kann in einer SCM_RIGHTS-Kette stecken).
         foreach (LinuxUnixSocket s in drop ?? [])
         {
-            s.Close();
+            work.Add(s);
         }
 
         WakeIdle();
