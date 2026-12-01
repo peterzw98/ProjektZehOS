@@ -24,7 +24,8 @@
   </ItemGroup>
   <ItemGroup>
     <!-- Dieselben Shellquellen ohne den Bare-Metal-Kernel auf dem Host testen. -->
-    <Compile Include="..\ProjektZeh\Runtime\Wasm\CosmosWasmNetwork.cs" Link="Runtime\Wasm\CosmosWasmNetwork.cs" />
+    <Compile Include="..\ProjektZeh\Network\CosmosAppNetworkConnector.cs" Link="Network\CosmosAppNetworkConnector.cs" />
+    <Compile Include="..\ProjektZeh\Storage\AppSave\AppSaveEnvironment.cs" Link="Storage\AppSave\AppSaveEnvironment.cs" />
     <Compile Include="..\ProjektZeh\Runtime\Wasm\WasmNetwork.cs" Link="Runtime\Wasm\WasmNetwork.cs" />
     <Compile Include="..\ProjektZeh\Runtime\Wasm\WasmFrameTimes.cs" Link="Runtime\Wasm\WasmFrameTimes.cs" />
     <Compile Include="..\ProjektZeh\Runtime\Wasm\WasmFrameProfile.cs" Link="Runtime\Wasm\WasmFrameProfile.cs" />

@@ -158,9 +158,9 @@ public sealed class Kernel : Sys.Kernel
         desktopIdentity = accounts.CreateSession();
 #if ZEHOS_WASM
         // Etappe 13.4: App-Speicher mit demselben Waechter wie die Kontendatei.
-        Runtime.Wasm.WasmRuntime.SavePathGuard = CosmosPathGuard.For(systemPaths.AdminRoot);
-        Runtime.Wasm.WasmRuntime.SaveDiskSpace = CosmosSystemInfo.DiskSpace;
-        Runtime.Wasm.WasmRuntime.SaveComparison = systemPaths.Comparison;
+        Storage.AppSave.AppSaveEnvironment.PathGuard = CosmosPathGuard.For(systemPaths.AdminRoot);
+        Storage.AppSave.AppSaveEnvironment.DiskSpace = CosmosSystemInfo.DiskSpace;
+        Storage.AppSave.AppSaveEnvironment.Comparison = systemPaths.Comparison;
 #endif
         interactive = new InteractiveSession(CreateShell(desktopIdentity), () => CreateTerminalShell(desktopIdentity),
             () => new FileService(desktopIdentity.HomeDirectory ?? systemPaths.StartDirectory, access: accounts.Access, session: desktopIdentity,
@@ -243,7 +243,7 @@ public sealed class Kernel : Sys.Kernel
     private string? CreateSaveRoot(string packageId, string path)
     {
         // #210 (ebenenweise anlegen) mit dem Profilpfad aus 4.3; im Root-Profil liegt der App-Zustand unter /var/lib/zehos/apps.
-        var created = Runtime.Wasm.WasmSaveStore.CreateRoot(new FileService(systemPaths.AdminRoot, pathGuard: CosmosPathGuard.For(systemPaths.AdminRoot), tryBeginWrite: SourceWrites),
+        var created = Storage.AppSave.AppSaveEnvironment.CreateRoot(new FileService(systemPaths.AdminRoot, pathGuard: CosmosPathGuard.For(systemPaths.AdminRoot), tryBeginWrite: SourceWrites),
             systemPaths.AdminRoot, path);
         if (!created.IsOK())
         {
@@ -364,7 +364,8 @@ public sealed class Kernel : Sys.Kernel
             if (placement == ThreadPlacement.Workers) ThreadAffinity.Current = CosmosBootOptions.WorkerCpus;
         };
 #endif
-        scheduler = new CosmosClassScheduler(topology);
+        // #727: VMware stellt Timer-Ticks rechnender CPUs verspaetet zu; nur dort stossen CPUs einander an.
+        scheduler = new CosmosClassScheduler(topology, nudgeStalledTicks: CosmosVmwareClock.TryRead(out _, out _));
 #if ZEHOS_SMP_PROBE
         CosmosSmpProbe.Topology = topology;
 #endif
@@ -497,7 +498,7 @@ public sealed class Kernel : Sys.Kernel
 #if ZEHOS_WASM && !ZEHOS_INSTALLER
         // Langlaeufer beim Boot anlegen, solange der Heap noch frei von Netz- und App-Muell ist; spaeter nur wiederverwenden.
         LogWorkerStart("Wasm-Worker", Runtime.Wasm.WasmRuntime.StartWorker());
-        LogWorkerStart("Wasm-Netzworker", Runtime.Wasm.CosmosWasmNetworkConnector.StartWorker());
+        LogWorkerStart("Wasm-Netzworker", Network.CosmosAppNetworkConnector.StartWorker());
 #endif
 #if ZEHOS_ISOLATION_PROBE
         Runtime.CosmosIsolationProbe.Start();
@@ -728,7 +729,8 @@ public sealed class Kernel : Sys.Kernel
         Cosmos.Kernel.Core.Scheduler.SchedulerManager.SetScheduler(scheduler);
         // Etappe 5: die Hauptschleife ist ein normaler Thread und hat Vorrang vor Normal und Hintergrund.
         ThreadStarter.ApplyClass(ThreadClass.Interactive);
-        systemLog.Information("Scheduler", $"{scheduler.Name}; Tick={CosmosClassScheduler.TickNs}ns");
+        systemLog.Information("Scheduler", $"{scheduler.Name}; Tick={CosmosClassScheduler.TickNs}ns" +
+            (scheduler.NudgesStalledTicks ? "; Anstoss ohne Tick (VMware)" : ""));
     }
 #pragma warning restore COSMOS0001
 

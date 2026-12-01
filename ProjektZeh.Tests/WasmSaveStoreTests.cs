@@ -417,19 +417,19 @@ public sealed class WasmSaveStoreTests
         string target = mount + "/.zehos-apps/classicube/" + new string('a', 32);
 
         Assert.IsFalse(files.CreateDirectory(target).IsOK(), "Gegenprobe: in einem Schritt lehnt der Waechter ab (cc-lead-Befund)");
-        var created = WasmSaveStore.CreateRoot(files, mount, target);
+        var created = ProjektZeh.Storage.AppSave.AppSaveEnvironment.CreateRoot(files, mount, target);
         Assert.IsTrue(created.IsOK(), created.Message);
         Assert.IsTrue(Directory.Exists(target));
-        Assert.IsTrue(WasmSaveStore.CreateRoot(files, mount, target).IsOK(), "vorhandener Ordner ist kein Fehler");
-        Assert.IsFalse(WasmSaveStore.CreateRoot(files, mount, "/anderswo/x").IsOK());
-        Assert.IsFalse(WasmSaveStore.CreateRoot(files, mount, mount).IsOK(), "die Wurzel selbst ist kein App-Speicher");
+        Assert.IsTrue(ProjektZeh.Storage.AppSave.AppSaveEnvironment.CreateRoot(files, mount, target).IsOK(), "vorhandener Ordner ist kein Fehler");
+        Assert.IsFalse(ProjektZeh.Storage.AppSave.AppSaveEnvironment.CreateRoot(files, mount, "/anderswo/x").IsOK());
+        Assert.IsFalse(ProjektZeh.Storage.AppSave.AppSaveEnvironment.CreateRoot(files, mount, mount).IsOK(), "die Wurzel selbst ist kein App-Speicher");
 
         // Eine Ebene, die als Datei existiert, scheitert sauber statt etwas anzulegen.
         string blocked = mount + "/.zehos-apps/datei";
         File.WriteAllText(blocked, "x");
-        Assert.IsFalse(WasmSaveStore.CreateRoot(files, mount, blocked + "/konto").IsOK());
-        Assert.IsFalse(WasmSaveStore.CreateRoot(files, mount + "/", mount + "/.zehos-apps/datei").IsOK(), "Blatt als Datei");
-        Assert.IsTrue(WasmSaveStore.CreateRoot(files, mount + "/", mount + "/.zehos-apps/zweite").IsOK(), "Wurzel mit abschliessendem /");
+        Assert.IsFalse(ProjektZeh.Storage.AppSave.AppSaveEnvironment.CreateRoot(files, mount, blocked + "/konto").IsOK());
+        Assert.IsFalse(ProjektZeh.Storage.AppSave.AppSaveEnvironment.CreateRoot(files, mount + "/", mount + "/.zehos-apps/datei").IsOK(), "Blatt als Datei");
+        Assert.IsTrue(ProjektZeh.Storage.AppSave.AppSaveEnvironment.CreateRoot(files, mount + "/", mount + "/.zehos-apps/zweite").IsOK(), "Wurzel mit abschliessendem /");
     }
 
     [TestMethod]

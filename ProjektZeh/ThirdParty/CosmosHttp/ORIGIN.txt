@@ -9,5 +9,15 @@ EC P-256/P-384/P-521, Ed25519/Ed448), CheckStrength; NamesHost ohne CN-Rueckfall
 Etappe 12.2 PR B: nameConstraints (dNSName, IPv4) jeder Stelle im Pfad werden
 ausgewertet (CheckNameConstraints) statt die kritische Erweiterung abzulehnen;
 andere Namensformen in einer Beschraenkung lehnen die Kette ab.
+Block #761: HasStrongKeySize liest die RSA-Groesse ohne Modulus-Pruefung (fuer das
+Laden der Anker); Verify prueft den Schluessel des Ankers, der die Kette abschliesst
+(CheckAnchorKey), auch wenn das Zertifikat selbst vertraut ist.
+Block #766: HasReadableKey lehnt einen leeren Schluessel jeder Art und einen RSA-Schluessel
+ab, der keine Folge zweier INTEGER ist (BouncyCastle dereferenzierte bei leerem RSA-Schluessel null).
 cacert.pem ist das im selben Commit enthaltene Mozilla-Rootbundle.
+Stand 25.09.2026, identisch mit https://curl.se/ca/cacert-2026-09-25.pem
+(SHA-256 a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505);
+certdata.txt: mozilla-firefox/firefox f6dd0159931e
+(SHA-256 beb7e6dfe6499926e52c075c27bcfbe4c957f8609c575b3860273ae2806f63eb).
+Aktualisierung nur nach Freigabe: docs/regeln/VERSION.md, "TLS-Wurzelbundle".
 Die zugehoerigen Lizenz- und Drittanbieterhinweise liegen hier bei.
