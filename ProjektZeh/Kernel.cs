@@ -161,6 +161,8 @@ public sealed class Kernel : Sys.Kernel
         Storage.AppSave.AppSaveEnvironment.PathGuard = CosmosPathGuard.For(systemPaths.AdminRoot);
         Storage.AppSave.AppSaveEnvironment.DiskSpace = CosmosSystemInfo.DiskSpace;
         Storage.AppSave.AppSaveEnvironment.Comparison = systemPaths.Comparison;
+        // N5-B: native Laeufe mit capability=storage haengen denselben Ordner als /save ein.
+        Storage.AppSave.AppSaveEnvironment.RootFor = id => SaveRootPathFor(id) is { } path ? CreateSaveRoot(id, path) : null;
 #endif
         interactive = new InteractiveSession(CreateShell(desktopIdentity), () => CreateTerminalShell(desktopIdentity),
             () => new FileService(desktopIdentity.HomeDirectory ?? systemPaths.StartDirectory, access: accounts.Access, session: desktopIdentity,

@@ -15,6 +15,11 @@ internal static class AppSaveEnvironment
     public static Func<string, ResultObject<(long TotalBytes, long AvailableBytes)>>? DiskSpace { get; set; }
     /// <summary>Migrations- (4.5) bzw. Energiesperre (7b): solange true, melden schreibende Aufrufe EBUSY.</summary>
     public static Func<bool> WritesBlocked { get; set; } = () => false;
+    /// <summary>
+    /// Ordner des App-Speichers der Paket-ID fuer das angemeldete Konto, bei Bedarf angelegt; null ohne Anmeldung oder ohne
+    /// eingebundenes /data. Der Kernel setzt ihn (Wasm-Apps und native Laeufe, N5-B, teilen so denselben Ordner).
+    /// </summary>
+    public static Func<string, string?>? RootFor { get; set; }
     /// <summary>Pfadvergleich des Profils (Legacy-FAT ohne, ext2-Root mit Gross-/Kleinschreibung).</summary>
     public static StringComparison Comparison { get; set; } = StringComparison.OrdinalIgnoreCase;
 
