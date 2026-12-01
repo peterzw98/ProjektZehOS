@@ -16,6 +16,9 @@
  * Aufruf: syscall_fuzz [n=<anzahl>]  (Standard 1000000; weniger nur fuer Versuche). */
 #define _GNU_SOURCE
 #include <errno.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <sys/socket.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,6 +32,7 @@
 
 typedef uint64_t u64;
 
+#define DBG 0 /* 1: Haenger-Suche (Herzschlagzeilen P/R vom Waechter, nicht deterministisch) */
 #define SEED 0x5A45484F53ULL
 #define HANG_S 40
 #define ARENA_SIZE (16UL << 20)
@@ -51,6 +55,10 @@ struct shared {
     volatile int msg_ready;
     char msg[300];
     volatile u64 last_args[6];
+    volatile u64 ring[48][8];
+    volatile unsigned ringn;
+    volatile long cnr[64]; /* Suche eines Haengers: welcher Aufruf hat die Dateinummer angelegt */
+    volatile u64 ca[64][3];
 };
 static struct shared *sh;
 
@@ -178,6 +186,82 @@ static unsigned fdmask(long nr)
     }
 }
 
+/* Rueckgabekategorien je Nummer (Tabelle am Ende); *V = bei gueltigen Dateinummern (3..10 in den fd-Argumenten) */
+enum { K_OK, K_EFAULT, K_EBADF, K_EINVAL, K_ENOSYS, K_OTHER, K_N };
+#define NNR (sizeof NRS / sizeof *NRS)
+static unsigned long cat[NNR][K_N], okv[NNR], efv[NNR];
+static int nr_index(long nr)
+{
+    for (size_t i = 0; i < NNR; i++)
+        if (NRS[i] == nr) return (int)i;
+    return -1;
+}
+static int category(long rv) { return rv >= 0 ? K_OK : rv == -14 ? K_EFAULT : rv == -9 ? K_EBADF : rv == -22 ? K_EINVAL : rv == -38 ? K_ENOSYS : K_OTHER; }
+
+/* Feste Dateinummern 3..10 mit Dateien, Pipe, Socketpaar, Verzeichnis und UDP-Socket (alle nicht blockierend), damit die fd-Familien
+ * echte Objekte treffen. Der Fuzz darf sie schliessen oder umlenken; setup_fds stellt sie regelmaessig wieder her und schliesst alles ab 11. */
+#define FD_FIRST 3
+#define FD_LAST 10
+/* Suche eines Haengers: Art und Zustand der Dateinummer vor dem Schliessen im gemeinsamen Speicher ablegen (Waechter gibt sie aus) */
+static void note(int fd)
+{
+    struct stat st;
+    long base = sh->last_nr;
+    memset(&st, 0, sizeof st);
+    sh->last_args[0] = (u64)sh->cnr[fd & 63] << 32;
+    sh->last_args[4] = sh->ca[fd & 63][0];
+    sh->last_args[5] = sh->ca[fd & 63][1];
+    sh->last_args[3] = sh->ca[fd & 63][2];
+    sh->last_nr = -4001; fstat(fd, &st);
+    sh->last_args[0] |= st.st_mode;
+    sh->last_nr = -4002; sh->last_args[1] = fcntl(fd, F_GETFL);
+    sh->last_nr = base;
+}
+static void place(int fd, int target)
+{
+    if (fd < 0) return;
+    if (fd != target) {
+        sh->last_nr = -2000 - target * 10;
+        note(target);
+        dup2(fd, target);
+        sh->last_nr = -2000 - target * 10 - 1;
+        close(fd);
+    }
+}
+static int trace;
+static void setup_fds(void)
+{
+    sh->last_nr = -1001;
+    for (int k = 11; k < 64; k++) { /* Reste der Aufrufe */
+        sh->last_nr = -3000 - k;
+        note(k);
+        close(k);
+    }
+    sh->last_nr = -1000 - 2;
+    int p[2] = {-1, -1}, sv[2] = {-1, -1};
+    int f = open("fz_a", O_RDWR | O_CREAT | O_NONBLOCK, 0644);
+    int g = open("fz_b/c", O_RDWR | O_CREAT | O_NONBLOCK, 0644);
+    sh->last_nr = -1000 - 3;
+    int d = open(".", O_RDONLY | O_DIRECTORY);
+    int u = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0);
+    sh->last_nr = -1000 - 4;
+    pipe2(p, O_NONBLOCK);
+    sh->last_nr = -1000 - 5;
+    socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sv);
+    sh->last_nr = -1000 - 6;
+    /* Zwischennummern ab 20 zuerst, damit dup2 keine der Quellen ueberschreibt */
+    int *src[8] = {&f, &p[0], &p[1], &sv[0], &sv[1], &d, &u, &g};
+    for (int i = 0; i < 8; i++)
+        if (*src[i] >= 0 && *src[i] < 20) {
+            int n = fcntl(*src[i], F_DUPFD, 20);
+            close(*src[i]);
+            *src[i] = n;
+        }
+    sh->last_nr = -1000 - 7;
+    for (int i = 0; i < 8; i++) place(*src[i], FD_FIRST + i);
+    sh->last_nr = -1000 - 8;
+}
+
 static u64 ARENA_BASE; /* vom Kernel gewaehlt: eine feste Adresse kann in dessen mmap-Bereich liegen */
 
 static int in_arena(u64 a) { return a >= ARENA_BASE && a < ARENA_BASE + ARENA_SIZE; }
@@ -259,20 +343,23 @@ static void sanitize(long nr, u64 *a, const int *cls)
         break;
     }
     case 10: case 11: case 25: case 26: case 28: {
-        if (cls[0] == C_KERNEL) break;
-        if (cls[0] == C_NULL) {
-            if (a[1] > 0x100000) a[1] %= 0x100000;
-        } else { /* auch die Randseiten (C_UNMAPPED) bleiben unberuehrt: Ein munmap dort liesse sie von einem spaeteren mmap fuellen */
-            a[0] = arena_addr();
-        }
+        if (cls[0] == C_KERNEL) break; /* Kernelbereich: dort liegt keine Benutzerabbildung, der Aufruf muss ablehnen */
+        a[0] = arena_addr(); /* nie NULL-nahe, Rand- oder Hilfsseiten: Ein munmap/mprotect dort traefe fremde oder spaeter gefuellte Abbildungen */
         if (in_arena(a[0])) clamp_arena(&a[0], &a[1]);
         if (nr == 25) a[3] &= ~(u64)2; /* MREMAP_FIXED aus: kein Ziel in fremdem Speicher */
         if (nr == 28 && a[2] != 4 && below(2)) a[2] = 4; /* MADV_DONTNEED nur ohne Folgen auf der Arena; andere Werte bleiben */
         break;
     }
+    case 16: /* ioctl: kein FIOASYNC/FIOSETOWN/SIOCSPGRP (SIGIO an den Fuzz-Prozess), Signale per Eigentuemer ebenso */
+        if ((a[1] & 0xffffffff) == 0x5452 || (a[1] & 0xffffffff) == 0x8901 || (a[1] & 0xffffffff) == 0x8902 || (a[1] & 0xffffffff) == 0x5451) a[1] = 0x541b; /* FIONREAD */
+        break;
+    case 8: if (a[1] > (1UL << 22) && below(8)) a[1] %= 1UL << 22; break; /* lseek: spaetere Schreiben bleiben nahe am Anfang */
     case 77: if (cls[1] == C_INT && a[1] > (1UL << 22) && below(8)) a[1] %= 1UL << 22; break; /* ftruncate: nicht den Datentraeger fuellen */
-    case 1: case 18: case 44: case 46:
-    case 20: case 296:
+    case 18: case 296: /* pwrite64/pwritev: Offset begrenzen, sonst legt ein Schreiben weit hinter dem Ende eine riesige Datei an */
+        if (a[3] > (1UL << 22)) a[3] %= 1UL << 22;
+        /* fallthrough */
+    case 1: case 44: case 46:
+    case 20:
         if (cls[1] != C_KERNEL && cls[1] != C_NULL && cls[1] != C_UNMAPPED) {
             int li = nr == 1 || nr == 18 || nr == 44 ? 2 : 2;
             if (a[li] > (1UL << 18)) a[li] %= 1UL << 18; /* Schreiben bleibt klein, sonst fuellt der Fuzz die Datenplatte */
@@ -282,11 +369,26 @@ static void sanitize(long nr, u64 *a, const int *cls)
     }
 }
 
+#ifndef EXCL
+#define EXCL 0 /* Versuche: 1 Sockets, 2 epoll, 3 fcntl/flock, 4 inotify/timerfd ausschliessen */
+#endif
 static int dead(long nr)
 {
+    if (EXCL == 1 && ((nr >= 41 && nr <= 55) || nr == 288)) return 1;
+    if (EXCL == 2 && (nr == 232 || nr == 233 || nr == 281 || nr == 291)) return 1;
+    if (EXCL == 3 && (nr == 72 || nr == 73)) return 1;
+    if (EXCL == 4 && (nr == 254 || nr == 255 || nr == 253 || nr == 294 || nr == 283 || nr == 286 || nr == 287)) return 1;
     switch (nr) {
     case 15: case 34: case 56: case 57: case 58: case 59: case 60: case 61: case 62: case 130: case 200: case 231: case 234: case 247: case 435:
         return 1;
+    default: return 0;
+    }
+}
+
+/* Ausnahmen der Mindestbedingung: 1 = kein Zeigerargument (-EFAULT unmoeglich), 2 = Erfolg im Fuzz nicht erreichbar (Grund je Nummer) */
+static unsigned exempt(long nr)
+{
+    switch (nr) {
     default: return 0;
     }
 }
@@ -318,6 +420,16 @@ static void watchdog(long parent)
         struct { long s, ns; } ts = {0, 100 * 1000 * 1000};
         rawsc(35, (u64)&ts, 0, 0, 0, 0, 0);
         sh->beats++;
+        if (DBG && sh->beats % 20 == 0) {
+            char m[160];
+            int n = snprintf(m, sizeof m, "P calls=%llu nr=%ld a=%llx %llx %llx %llx %llx %llx\n", (unsigned long long)sh->calls, sh->last_nr, (unsigned long long)sh->last_args[0], (unsigned long long)sh->last_args[1], (unsigned long long)sh->last_args[2], (unsigned long long)sh->last_args[3], (unsigned long long)sh->last_args[4], (unsigned long long)sh->last_args[5]);
+            rawsc(1, 1, (u64)m, (u64)n, 0, 0, 0);
+            if (sh->beats % 100 == 0)
+                for (int q = 0; q < 48; q++) {
+                    n = snprintf(m, sizeof m, "R%d c=%llu nr=%llu %llx %llx %llx %llx %llx %llx\n", (int)((q + 48 - sh->ringn % 48) % 48), (unsigned long long)sh->ring[q][7], (unsigned long long)sh->ring[q][0], (unsigned long long)sh->ring[q][1], (unsigned long long)sh->ring[q][2], (unsigned long long)sh->ring[q][3], (unsigned long long)sh->ring[q][4], (unsigned long long)sh->ring[q][5], (unsigned long long)sh->ring[q][6]);
+                    rawsc(1, 1, (u64)m, (u64)n, 0, 0, 0);
+                }
+        }
         if (sh->msg_ready == 1) { sh->msg_ready = 2; rawsc(1, 1, (u64)sh->msg, strlen((const char *)sh->msg), 0, 0, 0); }
         if (rawsc(110, 0, 0, 0, 0, 0, 0) != parent) { /* Elternprozess ist weg: letzten Aufruf nennen (Absturz ohne Handler) */
             char m[160];
@@ -347,8 +459,21 @@ static void watchdog(long parent)
 
 static long call(long nr, u64 a, u64 b, u64 c, u64 d, u64 e, u64 f)
 {
+    if (trace) pr("T %llu nr=%ld %llx %llx %llx %llx %llx %llx\n", (unsigned long long)sh->calls, nr, (unsigned long long)a, (unsigned long long)b, (unsigned long long)c, (unsigned long long)d, (unsigned long long)e, (unsigned long long)f);
     sh->last_nr = nr;
     sh->last_args[0] = a; sh->last_args[1] = b; sh->last_args[2] = c; sh->last_args[3] = d; sh->last_args[4] = e; sh->last_args[5] = f;
+    if (DBG) {
+        unsigned m = fdmask(nr);
+        u64 av[6] = {a, b, c, d, e, f};
+        for (int k = 0; k < 6; k++)
+            if ((m >> k & 1) && av[k] == 9) {
+                unsigned q = sh->ringn++ % 48;
+                sh->ring[q][7] = sh->calls;
+                sh->ring[q][0] = nr;
+                for (int j = 0; j < 6; j++) sh->ring[q][1 + j] = av[j];
+                break;
+            }
+    }
     long r = rawsc(nr, a, b, c, d, e, f);
     sh->calls++;
     return r;
@@ -428,6 +553,7 @@ int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
     unsigned long count = 1000000;
+    for (int i = 1; i < argc; i++) if (strcmp(argv[i], "trace") == 0) trace = 1;
     if (argc > 1 && strncmp(argv[1], "n=", 2) == 0) count = strtoul(argv[1] + 2, NULL, 0); /* der Runner uebergibt feste andere Argumente */
     /* Puffer mit Randseiten. */
     unsigned char *region = mmap(NULL, BUF_SIZE + 2 * PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -454,7 +580,7 @@ int main(int argc, char **argv)
     arena = mmap(NULL, ARENA_SIZE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     ARENA_BASE = (u64)arena;
     if (arena == MAP_FAILED) { pr("FEHLER mmap Arena %p errno=%d\n", (void *)arena, errno); return 2; }
-    sh = mmap(NULL, PAGE, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    sh = mmap(NULL, 4 * PAGE, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
     if (sh == MAP_FAILED) { pr("FEHLER mmap Geteilt\n"); return 2; }
     sh_copy = sh;
     {
@@ -502,6 +628,19 @@ int main(int argc, char **argv)
         u64 a[6];
         int cls[6];
         for (int k = 0; k < 6; k++) a[k] = gen_arg(&cls[k]);
+        if (i % 64 == 0) setup_fds();
+        /* Gezielte Haelfte-Drittel: gueltige Dateinummern, uebrige Argumente gueltige Zeiger oder kleine Zahlen, bei der Haelfte davon
+         * ein Argument als Kernelzeiger (liefert Erfolge und -EFAULT bei offenen Objekten statt fast nur -EBADF/-EINVAL). */
+        if (below(3) == 0) {
+            unsigned m = fdmask(nr);
+            int bad = (int)below(12);
+            for (int k = 0; k < 6; k++) {
+                if (m >> k & 1) { a[k] = FD_FIRST + below(FD_LAST - FD_FIRST + 1); cls[k] = C_INT; }
+                else if (below(2)) { a[k] = (u64)buf + below(BUF_SIZE - PAGE); cls[k] = C_VALID; }
+                else { static const u64 sm[] = {0, 1, 2, 3, 4, 8, 16, 64, 100, 4096, 0x1000}; a[k] = sm[below(sizeof sm / sizeof *sm)]; cls[k] = C_INT; }
+            }
+            if (bad < 6 && !(m >> bad & 1)) { a[bad] = 0xffff800000000000ULL + below(1UL << 20); cls[bad] = C_KERNEL; }
+        }
         sanitize(nr, a, cls);
         switch (nr) { /* Lesen/Schreiben/Verbinden auf einer Pipe oder einem Socket ohne Gegenstelle wuerde ewig warten: vorher O_NONBLOCK */
         case 0: case 1: case 17: case 18: case 19: case 20: case 42: case 43: case 44: case 45: case 46: case 47: case 288:
@@ -512,6 +651,25 @@ int main(int argc, char **argv)
         if (nr == 22) { nr = 293; a[1] |= 04000; }
         long rv = call(nr, a[0], a[1], a[2], a[3], a[4], a[5]);
         total++;
+        if (rv >= 3 && rv < 64) {
+            switch (nr) {
+            case 2: case 22: case 32: case 33: case 41: case 53: case 72: case 253: case 257: case 283: case 291: case 292: case 293: case 294: case 288: case 43: case 85:
+                sh->cnr[rv] = nr; sh->ca[rv][0] = a[0]; sh->ca[rv][1] = a[1]; sh->ca[rv][2] = a[2];
+                break;
+            default: break;
+            }
+        }
+        {
+            int ni = nr_index(nr), ct = category(rv), vf = 1;
+            unsigned m = fdmask(nr);
+            for (int k = 0; k < 6; k++)
+                if ((m >> k & 1) && !(a[k] >= FD_FIRST && a[k] <= FD_LAST)) vf = 0;
+            if (ni >= 0) {
+                cat[ni][ct]++;
+                if (vf && ct == K_OK) okv[ni]++;
+                if (vf && ct == K_EFAULT) efv[ni]++;
+            }
+        }
         dist[rv == 0 ? 0 : rv > 0 ? 1 : rv == -14 ? 2 : rv == -22 ? 3 : rv == -38 ? 4 : 5]++;
         if (i % 512 == 0) refresh_aux();
         if (!sh->msg_ready && rawsc(72, 1, 1, 0, 0, 0, 0) < 0) {
@@ -524,6 +682,17 @@ int main(int argc, char **argv)
     pr("fuzz aufrufe=%lu gezielt=%d\n", total, nt);
     pr("fuzz verteilung ret0=%lu ret>0=%lu EFAULT=%lu EINVAL=%lu ENOSYS=%lu sonstige=%lu (ohne %lu Unbekannte-Nr-Aufrufe)\n", dist[0], dist[1], dist[2], dist[3], dist[4], dist[5], unknown_done);
 
+    /* Kategorientabelle je Nummer; Mindestbedingung: >=1 Erfolg und >=1 -EFAULT bei gueltigen Dateinummern (okV/efV), ausser bei den
+     * Nummern, die laut Ausnahmeliste keinen Zeiger nehmen (kein EFAULT moeglich) oder nie erfolgreich sein koennen. */
+    pr("fuzz tabelle nr ok EFAULT EBADF EINVAL ENOSYS sonst | okV efV\n");
+    for (size_t i = 0; i < NNR; i++) {
+        if (dead(NRS[i])) continue;
+        unsigned ex = exempt(NRS[i]);
+        pr("fuzz nr=%ld %lu %lu %lu %lu %lu %lu | %lu %lu%s%s\n", NRS[i], cat[i][0], cat[i][1], cat[i][2], cat[i][3], cat[i][4], cat[i][5], okv[i], efv[i],
+            ex & 1 ? " (ohne Zeiger)" : "", ex & 2 ? " (ohne Erfolg)" : "");
+        if (!okv[i] && !(ex & 2)) FEHLER("nr %ld: kein Erfolg bei gueltigen Dateinummern", NRS[i]);
+        if (!efv[i] && !(ex & 1)) FEHLER("nr %ld: kein -EFAULT bei gueltigen Dateinummern", NRS[i]);
+    }
     u64 beats_end = sh->beats;
     sh->done = 1;
     int st = 0;
