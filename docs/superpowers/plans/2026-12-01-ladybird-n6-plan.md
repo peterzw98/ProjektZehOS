@@ -51,8 +51,8 @@ N6-A bis N6-D hängen nur an N3-D. Sie können sofort nach dem sysroot starten, 
   - `pkgs/ladybird-deps/` für den vcpkg-Teil.
   - Die Bauweise aus `experiments/Ladybird.Probe/musl/build.sh` wird übernommen; das Skript selbst bleibt als Probe stehen.
 - **Inhalt:**
-  - CMake ohne Qt (`-DENABLE_QT=OFF` beziehungsweise der Hub-only-Weg; wirkt der Schalter nicht, kommt ein Patch dazu und wird gezählt).
-  - Abhängigkeiten über vcpkg mit festgeschriebenen Quellen und SHA-256. Nach dem Quellbezug läuft der Bau ohne Netz (`build-native-package.py`).
+  - CMake ohne Qt: Heute baut `build.sh` das Ziel `js` mit `-DENABLE_GUI_TARGETS=OFF`, das Ziel `all` mit GUI-Zielen und Qt-Entwicklungspaketen. Ein Schalter, der den Hub ohne Qt baut, ist ungeprüft. Zuerst prüfen, ob es ihn auf `6fba5b78` gibt; sonst ein Patch, der gezählt wird.
+  - Abhängigkeiten über vcpkg mit festgeschriebenen Quellen und SHA-256. Die Rust-Teile (rund 30 Crates laut Machbarkeitsbericht) kommen über `cargo vendor` mit `Cargo.lock` und Prüfsummen. Nach dem Quellbezug läuft der Bau ohne Netz (`build-native-package.py`).
   - Ausgabe ist ein Dateibaum unter `/usr/lib/ladybird/`.
   - Lizenzbestand für das ganze Bündel nach dem Muster von `experiments/Ladybird.Probe/musl/lizenzen-js.md`. LGPL-Teile wie libdwarf müssen ersetzbar bleiben (dynamisch oder als Objektdateien beigelegt).
 - **Fertig:**
@@ -112,7 +112,7 @@ N6-A bis N6-D hängen nur an N3-D. Sie können sofort nach dem sysroot starten, 
 ### N6-F Netz, TLS, Schriften
 
 - **Inhalt:**
-  - RequestServer über `libcurl` und `openssl` aus N5-C mit `ca-certificates`.
+  - RequestServer über `libcurl` und `openssl` aus N5-C mit `ca-certificates`. Die Verbindungsgrenze je Lauf ist die native aus N5-A (64), nicht die Wasm-Grenze 4.
   - Die Testseite liefert der Testserver mit Test-CA über HTTPS.
   - Gegenprobe mit falscher CA: Die Seite zeigt den Zertifikatsfehler und der Hub läuft weiter.
   - Schriften kommen aus `fonts-dejavu`. Die bisherige Bündel-`fonts.conf` wird zum Paketinhalt.
@@ -131,7 +131,7 @@ N6-A bis N6-D hängen nur an N3-D. Sie können sofort nach dem sysroot starten, 
 
 - **Kernelteil (senior2):**
   - `/proc/<pid>/smaps_rollup` mit den Zeilen `Rss`, `Pss`, `Shared_*` und `Private_*`, berechnet aus den Seitentabellen des Laufs. Geteilte Frames werden durch die Zahl ihrer Abbildungen geteilt.
-  - Dateien: `ProjektZeh/Processes/LinuxProcView.cs`, `docs/LINUX_ABI.md`.
+  - Dateien: `ProjektZeh/Processes/LinuxProcView.cs`, `ProjektZeh/Processes/Syscalls/LinuxProcFiles.cs` (heute nur `maps`), `docs/LINUX_ABI.md`.
   - Hosttests mit zwei Prozessen, die einen `memfd` teilen.
 - **Messung (engineer):**
   - PSS-Summe aller Ladybird-Prozesse auf `static.html` im Fenster.
@@ -149,7 +149,7 @@ N6-A bis N6-D hängen nur an N3-D. Sie können sofort nach dem sysroot starten, 
 | N6-A neben N5 und N3-F | nur `pkgs/ladybird*`, Bau auf dem PC |
 | N6-C, N6-D nach N6-B | `scripts/test-linux-js.py` / `scripts/png-compare.py` |
 | N6-E neben N6-C, N6-D, N6-F | nur `pkgs/ladybird/patches/ui-zehos.patch` |
-| N6-H Kernelteil jederzeit | `LinuxProcView.cs` |
+| N6-H Kernelteil jederzeit | `LinuxProcView.cs`, `LinuxProcFiles.cs` |
 
 Engpass ist der Bau von N6-A. Jede Patchänderung in N6-E braucht einen inkrementellen Neubau auf dem PC. Zwei Agenten bauen Ladybird nicht gleichzeitig. N6-E baut, N6-F nutzt den zuletzt gebauten Stand.
 
