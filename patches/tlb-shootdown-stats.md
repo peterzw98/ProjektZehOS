@@ -9,4 +9,8 @@
   - Keine Sperre, keine Allokation, kein Protokoll im Pfad; im Handler `0xF2` nichts geändert.
 - **Entfernter ZehOS-Umweg:** keiner.
 - **Grenzen:** Eine vom Host entzogene vCPU des Wartenden zählt nicht als Wegschaltung (der Gast merkt sie nicht); lange Wartezeit ohne Wegschaltung und ohne erneutes Senden heißt also: Ziel-CPU spät oder eigene vCPU entzogen.
-- **Prüfung:** offen (nativer Bau, `UserPaging` bare/smp4, ZehOS `task/lb-n4z-probe` Satz n4smp KVM smp4).
+- **Prüfung (1.12., MSI, QEMU 10.0.13 KVM, n4smp smp4, Host ohne andere Gäste):** Paket `3.0.97-zehos.0.gcc45931` rc=0; nativer ZehOS-Bau `task/lb-n4z-probe` @e1f79b2d4 0 Warnungen/0 Fehler.
+  - Probe (dieser Commit cc45931da, ZehOS e1f79b2d4) 5/5 PASS. Je Programm über 5 Läufe: `tlb_mprotect` 600 Abschüsse/Lauf, längster 6–25 µs; `tlb_munmap` 600/Lauf, längster 2–26 µs; `futex_stress` 0–1/Lauf, längster ≤ 2 µs; `kill_spinner`, `sig_spin`, `smp_two_cpus` 0. `ShootdownResends`, `ShootdownWaitSwitches` und die Werte zum längsten Warten überall 0.
+  - Gegenprobe (Diagnose-Branch `diag/lb-n4z-gegenprobe-cosmos` @81bb897db, Abschuss übersprungen; nie mergen) 3/3 rot (`tlb_mprotect reads_differ=300`, `tlb_munmap mark_seen` 5,6e7–5,0e8, ein Lauf Zeitlimit), Gegenstück ohne Skip 3/3 grün.
+  - `UserPaging` bare und smp4 @cc45931da: 44/50, 0 Fail, 6 Skip. ZehOS-Hosttests 2391/2391.
+  - Nicht geprüft: TCG, VMware, echte Hardware.
