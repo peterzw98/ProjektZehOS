@@ -4,6 +4,10 @@
 * text=auto
 # Shell-Skripte laufen unter Linux, etwa im Paketserver-Container; CRLF wuerde sie brechen.
 *.sh text eol=lf
+# Paketrezepte und Builder laufen im Linux-Container; aus einem Windows-Checkout (autocrlf) kaemen sonst CRLF-Dateien
+# in Rezepte und Vergleichslisten (toybox commands.txt, N3-D auf WSL).
+pkgs/** text eol=lf
+deploy/native-builder/** text eol=lf
 
 ###############################################################################
 # Set default behavior for command prompt diff.

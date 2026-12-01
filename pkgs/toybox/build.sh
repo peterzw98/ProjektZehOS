@@ -17,7 +17,7 @@ readelf -l toybox | grep -q 'Requesting program interpreter: /lib/ld-musl-x86_64
 
 # Die Links im Manifest stammen aus commands.txt; weicht der Bau ab, muessen beide gemeinsam nachgezogen werden.
 ./toybox | tr ' ' '\n' | grep -v '^$' | sort > /tmp/gebaut.txt
-sort /recipe/commands.txt > /tmp/erwartet.txt
+tr -d '\r' < /recipe/commands.txt | grep -v '^$' | sort > /tmp/erwartet.txt
 if ! cmp -s /tmp/gebaut.txt /tmp/erwartet.txt; then
     echo 'Baufehler: Befehlsliste weicht von commands.txt ab (- erwartet, + gebaut):' >&2
     diff /tmp/erwartet.txt /tmp/gebaut.txt >&2 || true
