@@ -1,0 +1,170 @@
+# Ladybird N6: Arbeitspakete für Ladybird im Fenster
+
+Stand 1. Dezember 2026, Basis `story/ladybird` `530630be`. Ziel und Schritte stehen im [N6-Umriss](2026-11-24-ladybird-n6-ladybird.md), die Tore im [Gesamtplan](2026-11-24-ladybird-nativ.md#tore). Der [Zeitplan](2026-12-04-ladybird-n2-n6-zeitplan.md) ist seit 1.12. von Peter freigegeben. Das Fenster nutzt den `libzehos`-Vertrag aus dem [N5-Plan](2026-12-01-ladybird-n5-plan.md#vertrag-libzehos-verbindlich-für-n3-f-und-alle-ports), Netz und TLS kommen aus N5-A und N5-C.
+
+## Ausgangslage (gelesen auf `530630be`)
+
+- Ladybird `6fba5b78`, `ENABLE_JS_JIT=OFF`, gebaut mit `experiments/Ladybird.Probe/musl/build.sh` in Alpine (vcpkg, 4 Patches mit 87 Zeilen). Der Bau zieht Qt-Entwicklungspakete; der gebaute `Hub` läuft ohne Qt. Ein Frischbau ohne Qt und gegen den sysroot ist nicht belegt.
+- Im Gast läuft headless `Hub --headless=screenshot --disable-sandbox --force-cpu-painting` aus einem Tarball auf einer Laufplatte (`scripts/ladybird-demo-run.sh`, Testbau `-p:ZehOSLinuxRun=true`). Belegt sind:
+  - Abnahme 8/8 (static, css, js, img bei 1 und 4 CPUs),
+  - Dauerlauf `static` mit 4 CPUs 30/30,
+  - je 3/3 mit 1 GiB und mit 768 MiB,
+  - mit `zehos.linuxsmp=1` 13/13 plus 6/6.
+- Bildvergleich: Nur der Anteil nicht-weißer Pixel ist belegt; Canvas Frame 90 ist bytegleich mit Linux. Ein Pixelvergleich mit höchstens 1 Abweichung je Kanal fehlt.
+- `js` ist statisch, 11/11 bei 1 und 4 CPUs, gleiche Ausgabe wie Linux. Gelaufen ist es von einer losen Platte, nicht aus einem Paket.
+- Diese Teile fehlen ganz:
+  - Fenster für native Prozesse, `/dev/zehos`, `libzehos`, `UI/ZehOS`,
+  - echtes Netz und TLS,
+  - eine PSS-Messung im Gast (`/proc/<pid>/smaps*` fehlt),
+  - ein Beleg dafür, dass der Hub einen toten Dienst neu startet.
+- L1-Speicher unter Linux: `static` 334 MiB PSS, `js` 438 MiB. No-Go-Grenze 2 GiB PSS auf `static.html`.
+- L1-Bau: ein Prozess bis 4,6 GiB, das System bis 24,8 GiB, ein Arbeitsordner von 6,7 GiB. Der Bau läuft deshalb **auf diesem PC oder in WSL**, nicht auf dem MSI (16 GB).
+
+## Voraussetzungen
+
+| Kürzel | Inhalt | Blockiert |
+| --- | --- | --- |
+| N3-D | sysroot, Toolchain freigegeben am 1.12. | N6-A |
+| N3-F | `/dev/zehos`, `libzehos`, Menüstart | N6-E |
+| N4-Z | Tor N4, danach Vorgabe `zehos.linuxsmp=1` | N6-H, Tor |
+| N5-A, N5-C | Netz, `openssl`, `libcurl`, `ca-certificates` | N6-F |
+
+N6-A bis N6-D hängen nur an N3-D. Sie können sofort nach dem sysroot starten, also vor N3-Z und N4-Z. Das Tor N6-Z bleibt an N3-Z und N4-Z gebunden.
+
+## Arbeitspakete
+
+| ID | Inhalt | Rolle | Branch | Braucht |
+| --- | --- | --- | --- | --- |
+| N6-A | Bau gegen den sysroot, ohne Qt, mit Lizenzen und Quellen | senior25 (PC) | `task/lb-n6-bau` | N3-D |
+| N6-B | Paketschnitt und lokales Testrepo | engineer | `task/lb-n6-pakete` | N6-A |
+| N6-C | `js` aus dem Paket | engineer2 | `task/lb-n6-js` | N6-B |
+| N6-D | Headless-Bildvergleich gegen Linux, Satz S4 | engineer2 | `task/lb-n6-bilder` | N6-B |
+| N6-E | Frontend `UI/ZehOS` | senior | `task/lb-n6-frontend` | N3-F, N6-A |
+| N6-F | Netz, TLS, Schriften | engineer | `task/lb-n6-netz` | N5-A, N5-C, N6-B |
+| N6-G | Absturz eines Dienstes | senior2 | `task/lb-n6-absturz` | N6-E |
+| N6-H | Kennzahlen: PSS, Startzeit, Dauerlauf, Größe | senior2 (Kernelteil), engineer (Läufe) | `task/lb-n6-messung` | N6-E, N4-Z |
+
+### N6-A Bau gegen den sysroot
+
+- **Dateien:**
+  - Rezepte `pkgs/ladybird/` (`package.toml`, `build.sh`, `patches/` mit den 4 bestehenden Patches),
+  - `pkgs/ladybird-deps/` für den vcpkg-Teil.
+  - Die Bauweise aus `experiments/Ladybird.Probe/musl/build.sh` wird übernommen; das Skript selbst bleibt als Probe stehen.
+- **Inhalt:**
+  - CMake ohne Qt (`-DENABLE_QT=OFF` beziehungsweise der Hub-only-Weg; wirkt der Schalter nicht, kommt ein Patch dazu und wird gezählt).
+  - Abhängigkeiten über vcpkg mit festgeschriebenen Quellen und SHA-256. Nach dem Quellbezug läuft der Bau ohne Netz (`build-native-package.py`).
+  - Ausgabe ist ein Dateibaum unter `/usr/lib/ladybird/`.
+  - Lizenzbestand für das ganze Bündel nach dem Muster von `experiments/Ladybird.Probe/musl/lizenzen-js.md`. LGPL-Teile wie libdwarf müssen ersetzbar bleiben (dynamisch oder als Objektdateien beigelegt).
+- **Fertig:**
+  - Zwei Bauten sind bytegleich oder die Abweichungen sind erklärt.
+  - Bauzeit und Spitzenspeicher stehen im Bericht.
+  - `ldd` zeigt keine Qt-Bibliotheken.
+  - Container, Arbeitsordner und Images sind danach gelöscht.
+
+### N6-B Paketschnitt
+
+- **Pakete:**
+  - `ladybird` (Programme, `entry=/usr/bin/ladybird`, `capability=net`, `memory-mib` siehe N6-H),
+  - `ladybird-libs` (`liblagom-*`),
+  - `icu-data` (27,7 MB),
+  - `fonts-dejavu` mit `fontconfig` und `fonts.conf`.
+  - `libstdc++`, `libgcc_s` und `ld-musl` kommen aus dem sysroot, `openssl`, `libcurl` und `ca-certificates` aus N5-C.
+  - Grenzen je Paket: 1 GiB und 4096 Dateien. Eine Datei über 100 MiB braucht die offene Ablageentscheidung aus N3 (`liblagom-web.so` hatte unter glibc 272 MB). Der Plan nimmt zuerst die lokale Ablage im Testrepo.
+- **Fertig:**
+  - `pkg native install ladybird --from <testrepo>` installiert die ganze Kette.
+  - `pkg native remove --unused` räumt sie wieder ab.
+  - Gastlauf KVM 2/2.
+  - Keine Veröffentlichung, das Ladybird-Bündel wird nicht veröffentlicht.
+
+### N6-C `js` aus dem Paket
+
+- **Inhalt:** `scripts/test-linux-js.py` bekommt `--from-package`. Der Start läuft über `run --pkg /usr/bin/js` statt über die lose Platte.
+- **Fertig:** `1+1`, Schleife und `sort.js` mit gleicher Ausgabe wie unter Linux. 11/11 bei 1 und 4 CPUs, TCG 1/1.
+
+### N6-D Headless-Bildvergleich
+
+- **Inhalt:**
+  - Neues Werkzeug `scripts/png-compare.py` (Hosttest unter `scripts/tests/`). Es vergleicht zwei PNGs Pixel für Pixel und meldet die größte Abweichung je Kanal und die Zahl abweichender Pixel; Exitcode 0 bei höchstens 1 je Kanal.
+  - Linux-Referenzbilder für `static`, `css`, `js`, `img` aus demselben Paketstand mit gleicher Fenstergröße 798×519 und gleichen Schalterwerten.
+  - Die Bilder liegen außerhalb des Repos, im Repo stehen nur ihre SHA-256 im Bericht.
+- **Fertig:** Alle vier Seiten halten die Grenze bei 1 und 4 CPUs. Abweichungen werden mit Ursache aufgeführt, zum Beispiel Schriftglättung.
+
+### N6-E Frontend `UI/ZehOS`
+
+- **Inhalt:**
+  - Patch `pkgs/ladybird/patches/ui-zehos.patch` mit einer Klasse `ZehOSApplicationHost : Hub::ApplicationHost`.
+  - Anzeige: In `did_present_frame` wird die geteilte Bitmap über `zehos_present` mit ihrem tatsächlichen Zeilenabstand gezeichnet. Den `pitch` der Bitmap vorher prüfen und im Bericht nennen.
+  - Umfang: ein Fenster, ein Tab, keine Lesezeichen und kein Verlauf.
+  - Adresszeile: Strg+L öffnet eine einzeilige Eingabe am oberen Rand, die das Frontend selbst zeichnet. Enter lädt die Seite, Esc bricht ab. Alt+Links und Alt+Rechts gehen zurück und vor, F5 lädt neu.
+  - Eingabe:
+    - Typ 1 und 2 werden zu `KeyEvent`, Typ 3 zu Text, Typ 4 bis 7 zu `MouseEvent` mit Rad.
+    - Typ 8 setzt gehaltene Tasten zurück.
+    - Typ 10 löst `set_viewport_size` aus und erzeugt ein neues Bild.
+  - Schließen: `zehos_should_exit` beendet den Hub geordnet, die Dienste enden mit ihm.
+  - Von den 19 Methoden des `ApplicationHost` setzt der Patch nur die nötigen um. Die übrigen bekommen leere Rümpfe, die das Protokoll einmal meldet. Die Liste steht im Bericht.
+- **Tests:**
+  - Gastlauf: Start über das Menü, `static.html` erscheint im Fenster, Bild wie bei N6-D.
+  - Klick auf einen Link wechselt die Seite. Tippen in ein Formularfeld zeigt den Text.
+  - Größe ändern zeichnet neu. Schließen über X beendet alle Prozesse innerhalb 5 s.
+  - Die Shell und andere Fenster bleiben bedienbar.
+- **Fertig:** KVM 1 und 4 CPUs je 3/3, TCG 1/1, Review ohne P1/P2. Die Patchzeilen sind gezählt.
+
+### N6-F Netz, TLS, Schriften
+
+- **Inhalt:**
+  - RequestServer über `libcurl` und `openssl` aus N5-C mit `ca-certificates`.
+  - Die Testseite liefert der Testserver mit Test-CA über HTTPS.
+  - Gegenprobe mit falscher CA: Die Seite zeigt den Zertifikatsfehler und der Hub läuft weiter.
+  - Schriften kommen aus `fonts-dejavu`. Die bisherige Bündel-`fonts.conf` wird zum Paketinhalt.
+- **Fertig:** HTTP und HTTPS je KVM 3/3. Eine öffentliche Seite wird einmal von Hand geprüft und mit Bild im Bericht festgehalten.
+
+### N6-G Absturz eines Dienstes
+
+- **Inhalt:**
+  - Gastprobe, die nacheinander `WebContent`, `RequestServer`, `ImageDecoder` und `Compositor` mit `SIGKILL` beendet.
+  - Gemessen wird, ob der Hub den Dienst neu startet und ob die Seite nach F5 wieder lädt.
+  - Startet der Hub einen Dienst nicht neu, ist das ein Befund für den Lead: Patch im Hub oder dokumentierte Grenze, Entscheidung Peter.
+  - In jedem Fall gilt: Desktop und Shell bleiben bedienbar und der Hub beendet sich sauber.
+- **Fertig:** Je Dienst 3 Läufe auf KVM mit 4 CPUs. Das Ergebnis steht als Tabelle im Bericht.
+
+### N6-H Kennzahlen
+
+- **Kernelteil (senior2):**
+  - `/proc/<pid>/smaps_rollup` mit den Zeilen `Rss`, `Pss`, `Shared_*` und `Private_*`, berechnet aus den Seitentabellen des Laufs. Geteilte Frames werden durch die Zahl ihrer Abbildungen geteilt.
+  - Dateien: `ProjektZeh/Processes/LinuxProcView.cs`, `docs/LINUX_ABI.md`.
+  - Hosttests mit zwei Prozessen, die einen `memfd` teilen.
+- **Messung (engineer):**
+  - PSS-Summe aller Ladybird-Prozesse auf `static.html` im Fenster.
+  - Zeit vom Klick im Menü bis zum ersten Bild.
+  - Dauerlauf 30× `static` mit 4 CPUs und `zehos.linuxsmp=1`.
+  - Kleinster Arbeitsspeicher mit 3/3 (Stufen 2 GiB, 1 GiB, 768 MiB).
+  - Paketgrößen aus N6-B.
+  - `memory-mib` des Pakets ist die gemessene Spitze plus 50 %.
+- **Fertig:** Bericht mit allen Zahlen, Umgebung und Köpfen.
+
+## Nebeneinander
+
+| Gleichzeitig möglich | Berührte Bereiche |
+| --- | --- |
+| N6-A neben N5 und N3-F | nur `pkgs/ladybird*`, Bau auf dem PC |
+| N6-C, N6-D nach N6-B | `scripts/test-linux-js.py` / `scripts/png-compare.py` |
+| N6-E neben N6-C, N6-D, N6-F | nur `pkgs/ladybird/patches/ui-zehos.patch` |
+| N6-H Kernelteil jederzeit | `LinuxProcView.cs` |
+
+Engpass ist der Bau von N6-A. Jede Patchänderung in N6-E braucht einen inkrementellen Neubau auf dem PC. Zwei Agenten bauen Ladybird nicht gleichzeitig. N6-E baut, N6-F nutzt den zuletzt gebauten Stand.
+
+## Tor N6-Z
+
+- Die statische Seite ist im ZehOS-Fenster bedienbar: Link, Formular, Größe, Schließen.
+- Das Bild hält N6-D.
+- PSS auf `static.html` liegt unter 2 GiB.
+- Kein Dienstabsturz reißt den Desktop mit.
+- Gastläufe je Fall: 10 KVM und 3 TCG, jeweils 1 und 4 CPUs. VMware und echte Hardware werden als offen geführt, solange niemand dort testet.
+- Entscheidung Peter.
+
+## Offen, Entscheidung Peter
+
+1. Ablage für Dateien über 100 MiB (N3, Punkt 1). N6-B arbeitet bis dahin mit dem lokalen Testrepo.
+2. `--disable-sandbox` bleibt für N6 Pflicht, weil `seccomp`, `landlock` und `prctl(NO_NEW_PRIVS)` fehlen. Ob danach eine Sandbox-Stufe kommt, wird nach N6-Z entschieden.
+3. Rhythmus für neue Ladybird-Stände nach dem ersten Bild im Fenster. Vorschlag: Stand alle sechs Wochen, nur wenn die Patchzahl nicht steigt.
+4. NetSurf bleibt Standardbrowser (Umriss), bis Peter oder Lars anders entscheiden.
