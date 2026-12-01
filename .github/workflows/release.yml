@@ -23,6 +23,10 @@ jobs:
           persist-credentials: false
           # Fuer den Abgleich Tag gegen abgeleitete Version (ZehOSVersionFromGit) braucht es die volle Historie.
           fetch-depth: 0
+      # Ein unlesbares oder zukuenftiges Standdatum sperrt TLS im Kernel und bricht das Release ab. Ein zu altes Bundle warnt nur:
+      # Die Aktualisierung braucht eine Freigabe und darf ein dringendes Release nicht aufhalten (docs/regeln/VERSION.md).
+      - name: Check age of the embedded TLS root bundle
+        run: python3 scripts/check-tls-roots-age.py --fail-on invalid
       - name: Set up .NET 10
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
