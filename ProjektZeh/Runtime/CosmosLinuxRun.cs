@@ -548,20 +548,30 @@ internal static unsafe class CosmosLinuxRun
     /// <summary>
     /// N3-F: startet die native App eines Pakets v2 aus dem Startmenü (<c>entry</c> des aktiven, geprüften Bestands) mit demselben Weg wie
     /// <c>run --pkg</c>, aber ohne Terminal: Ausgaben gehen ins serielle Protokoll, Fenster über <paramref name="windows"/> (<c>/dev/zehos</c>).
-    /// Liefert null oder eine Fehlermeldung für die Statuszeile des Menüs. Es läuft höchstens ein Programm zugleich (wie <c>run</c>).
+    /// Auf dem Desktopthread laufen nur die kurzen Prüfungen (belegt, Index, Starteintrag); Lesen und Laden des ELF (bei Ladybird viele MiB)
+    /// macht der Thread des Laufs, damit der Desktop nicht steht. Liefert null oder eine Fehlermeldung für die Statuszeile des Menüs; Fehler
+    /// beim Laden meldet der Lauf nur seriell (<c>LINUXRUN FAILED</c>). Es läuft höchstens ein Programm zugleich (wie <c>run</c>).
     /// </summary>
     public static string? StartFromMenu(ProjektZeh.Packages.PackageService2 packages, string packageId, IZehosWindowHost windows)
     {
-        packages.CollectUnused();
-        ResultObject<ProjektZeh.Packages.PackageIndexLease> bound = packages.Bind();
-        if (!bound.IsOK())
+        if (Interlocked.CompareExchange(ref busy, 1, 0) != 0)
         {
-            return bound.Status.Message;
+            Serial("LINUXRUN REFUSED busy");
+            return "Es laeuft schon ein Programm; zuerst beenden.";
         }
 
-        ProjektZeh.Packages.PackageIndexLease? lease = bound.Value!;
+        ProjektZeh.Packages.PackageIndexLease? lease = null;
+        bool started = false;
         try
         {
+            packages.CollectUnused();
+            ResultObject<ProjektZeh.Packages.PackageIndexLease> bound = packages.Bind();
+            if (!bound.IsOK())
+            {
+                return bound.Status.Message;
+            }
+
+            lease = bound.Value!;
             string? entry = EntryOf(lease.Index, packageId);
             if (entry == null)
             {
@@ -574,25 +584,19 @@ internal static unsafe class CosmosLinuxRun
                 return "Starteintrag " + entry + " ist keine ausfuehrbare Paketdatei.";
             }
 
-            var store = new PackageRootStore(lease.Index, new MemoryFileStore());
-            ResultObject<byte[]> elf = ReadPackageFile(store, resolved.Value.Path);
-            if (!elf.IsOK())
-            {
-                return elf.Status.Message;
-            }
-
-            string exe = "/" + resolved.Value.Path;
-            string? error = StartDetached(elf.Value!, [exe], [.. Environment], exe, store, lease, windows);
-            if (error == null)
-            {
-                lease = null; // gehört jetzt dem Lauf
-            }
-
-            return error;
+            string path = resolved.Value.Path;
+            ProjektZeh.Packages.PackageIndexLease owned = lease;
+            new Thread(() => LoadAndRun(owned, path, windows)).Start();
+            started = true;
+            return null;
         }
         finally
         {
-            lease?.Dispose();
+            if (!started)
+            {
+                lease?.Dispose();
+                Volatile.Write(ref busy, 0);
+            }
         }
     }
 
@@ -611,22 +615,31 @@ internal static unsafe class CosmosLinuxRun
         return null;
     }
 
-    private static string? StartDetached(byte[] elf, string[] argv, string[] envp, string exePath, ILinuxFileStore store, IDisposable lease,
-        IZehosWindowHost windows)
+    /// <summary>
+    /// N3-F: Thread eines Menüstarts. Besitzt <paramref name="lease"/> und den Platz in <c>busy</c>; beides gibt bei einem Fehler vor dem Start
+    /// dieser Thread frei, nach dem Start der Lauf selbst (<see cref="Body"/>).
+    /// </summary>
+    private static void LoadAndRun(ProjektZeh.Packages.PackageIndexLease lease, string path, IZehosWindowHost windows)
     {
-        if (Interlocked.CompareExchange(ref busy, 1, 0) != 0)
-        {
-            Serial("LINUXRUN REFUSED busy");
-            return "Es laeuft schon ein Programm; zuerst beenden.";
-        }
-
-        bool started = false;
+        bool running = false;
         try
         {
-            ReserveKernelPages();
-            if (!Prepare(elf, argv, envp, null, store, out UserImage? image, out string why))
+            var store = new PackageRootStore(lease.Index, new MemoryFileStore());
+            ResultObject<byte[]> elf = ReadPackageFile(store, path);
+            if (!elf.IsOK())
             {
-                return why;
+                Serial("LINUXRUN FAILED " + elf.Status.Message);
+                return;
+            }
+
+            string exe = "/" + path;
+            string[] argv = [exe];
+            string[] envp = [.. Environment];
+            ReserveKernelPages();
+            if (!Prepare(elf.Value!, argv, envp, null, store, out UserImage? image, out string why))
+            {
+                Serial("LINUXRUN FAILED " + why);
+                return;
             }
 
             var run = new Running(new TerminalDescriptor(new SerialOutput()) { Mirror = data => Serial("LINUXRUN OUT " + Convert.ToHexString(data)) })
@@ -634,23 +647,31 @@ internal static unsafe class CosmosLinuxRun
                 Store = store,
                 Lease = lease,
                 Envp = envp,
-                ExePath = exePath,
-                StartPath = exePath,
+                ExePath = exe,
+                StartPath = exe,
                 Hub = new ZehosDeviceHub(windows),
                 Owners = 1,
             };
             Running target = run;
-            run.Hub.WindowClosed = pid => StartCloseDeadline(target, pid);
+            run.Hub.WindowClosed = device => StartCloseDeadline(target, device);
             Serial("LINUXRUN BEGIN " + argv[0]);
-            var thread = new Thread(() => Body(target, image!, elf));
-            thread.Start();
-            started = true;
-            return null;
+            running = true;
+            Body(target, image!, elf.Value!);
+        }
+        catch (Exception exception)
+        {
+            if (running)
+            {
+                throw;
+            }
+
+            Serial("LINUXRUN FAILED " + exception.GetType().Name + ": " + exception.Message);
         }
         finally
         {
-            if (!started)
+            if (!running)
             {
+                lease.Dispose();
                 Volatile.Write(ref busy, 0);
             }
         }
@@ -669,19 +690,21 @@ internal static unsafe class CosmosLinuxRun
     }
 
     /// <summary>
-    /// N3-F: Der Benutzer hat ein Fenster des Prozesses <paramref name="pid"/> geschlossen (Desktopthread). Ein eigener Kernelthread wartet
-    /// <see cref="WindowCloseGraceMs"/>; lebt der Prozess dann noch, bekommen alle Prozesse des Laufs SIGTERM und nach
-    /// <see cref="WindowKillGraceMs"/> SIGKILL. Sonst blieben Hilfsprozesse (Ladybird-Dienste) ohne Fenster zurück.
+    /// N3-F: Der Benutzer hat ein Fenster geschlossen (Desktopthread). Ein eigener Kernelthread wartet <see cref="WindowCloseGraceMs"/>; ist der
+    /// Lauf dann nicht zu Ende und hält noch ein Prozess das Gerät (auch ein Kind, das den fd über fork, dup oder SCM_RIGHTS teilt) oder lebt
+    /// der Öffner noch, bekommen alle Prozesse des Laufs SIGTERM und nach <see cref="WindowKillGraceMs"/> SIGKILL. Sonst blieben
+    /// Hilfsprozesse (Ladybird-Dienste) ohne Fenster zurück.
     /// </summary>
-    private static void StartCloseDeadline(Running run, int pid)
+    private static void StartCloseDeadline(Running run, LinuxZehosDevice device)
     {
-        Serial("LINUXRUN WINDOW CLOSED pid=" + pid);
-        new Thread(() => CloseDeadline(run, pid)).Start();
+        Serial("LINUXRUN WINDOW CLOSED pid=" + device.OwnerPid);
+        new Thread(() => CloseDeadline(run, device)).Start();
     }
 
-    private static void CloseDeadline(Running run, int pid)
+    private static void CloseDeadline(Running run, LinuxZehosDevice device)
     {
-        if (WaitFinished(run, WindowCloseGraceMs) || Volatile.Read(ref run.Process) is not LinuxUserProcess first || !first.IsLiveInRun(pid))
+        if (WaitFinished(run, WindowCloseGraceMs) || Volatile.Read(ref run.Process) is not LinuxUserProcess first
+            || (!device.Held && !first.IsLiveInRun(device.OwnerPid)))
         {
             return;
         }

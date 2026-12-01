@@ -61,8 +61,8 @@ internal sealed class ZehosDeviceHub
 
     public IZehosWindowHost? Host { get; }
 
-    /// <summary>Wird mit der PID des Öffners gerufen, wenn der Benutzer dessen Fenster schließt (einmal je Fenster).</summary>
-    public Action<int>? WindowClosed { get; set; }
+    /// <summary>Wird mit dem Gerät gerufen, wenn der Benutzer dessen Fenster schließt (einmal je Fenster); die Frist prüft daran die Halter.</summary>
+    public Action<LinuxZehosDevice>? WindowClosed { get; set; }
 
     /// <summary>Offene Geräte des Prozesses <paramref name="pid"/> (Hosttests).</summary>
     public int OpenCount(int pid)
@@ -116,7 +116,7 @@ internal sealed class ZehosDeviceHub
         }
     }
 
-    internal void OnClosedByUser(int pid) => WindowClosed?.Invoke(pid);
+    internal void OnClosedByUser(LinuxZehosDevice device) => WindowClosed?.Invoke(device);
 }
 
 /// <summary>
@@ -164,6 +164,12 @@ internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILin
 
     public bool NonBlocking { get; set; }
 
+    /// <summary>
+    /// true, solange irgendeine Deskriptornummer das Gerät noch hält (erst das letzte close ruft <see cref="Close"/>). Mit fork, dup oder
+    /// SCM_RIGHTS kann das ein anderer Prozess als der Öffner sein; die Frist nach dem Schließen gilt für alle Halter.
+    /// </summary>
+    public bool Held => Volatile.Read(ref _closed) == 0;
+
     /// <summary>O_RDWR wie das open in libzehos, dazu O_NONBLOCK.</summary>
     public int StatusFlags => 2 | (NonBlocking ? LinuxPipeEnd.ONonblock : 0);
 
@@ -194,6 +200,10 @@ internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILin
     /// ioctl auf dem Gerät. <paramref name="arg"/> enthält die Bytes des Arguments (Größe aus der ioctl-Nummer), <paramref name="resolveMemFd"/>
     /// löst den fd aus <c>struct zehos_frame</c> im Aufrufer auf (null: -EBADF). Unbekannte Nummern -ENOTTY wie Linux.
     /// </summary>
+    /// <summary>Bekannte ioctl-Nummern; alle anderen -ENOTTY, bevor der Aufrufer ein Argument liest (Linux prüft die Nummer zuerst).</summary>
+    public static bool KnownRequest(ulong request) =>
+        request is ZehosDeviceProtocol.IocCreate or ZehosDeviceProtocol.IocPresent or ZehosDeviceProtocol.IocPointerCapture;
+
     public long Ioctl(uint request, ReadOnlySpan<byte> arg, Func<int, IZehosPixelSource?> resolveMemFd, ILinuxAbort? abort)
     {
         switch (request)
@@ -281,7 +291,25 @@ internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILin
             _presented = true;
         }
 
-        lock (_presentGate)
+        // Ein zweiter PRESENT wartet auf den ersten, der im Fenster blockieren kann (verdeckt). In Scheiben warten, damit Signal, Abbruch und
+        // Schließen auch diesen Wartenden lösen, nicht erst das Ende des Halters.
+        while (!Monitor.TryEnter(_presentGate, (int)LinuxPipe.SliceMs))
+        {
+            if (LinuxInterrupt.Check(abort))
+            {
+                return -EINTR;
+            }
+
+            lock (_gate)
+            {
+                if (_hangup || _closed != 0)
+                {
+                    return -EPIPE;
+                }
+            }
+        }
+
+        try
         {
             long r = ZehosDeviceProtocol.CheckFrame(frame, source.Length);
             if (r != 0)
@@ -297,6 +325,10 @@ internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILin
 
             // Wartet bei verdecktem oder inaktivem Fenster (wie present der Wasm-Spiele); ohne Gerätesperre.
             return window.Present(_pixels, frame.Width, frame.Height, abort);
+        }
+        finally
+        {
+            Monitor.Exit(_presentGate);
         }
     }
 
@@ -423,7 +455,7 @@ internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILin
 
         if (Volatile.Read(ref _closed) == 0)
         {
-            _hub.OnClosedByUser(OwnerPid);
+            _hub.OnClosedByUser(this);
         }
     }
 

@@ -25,8 +25,13 @@ public sealed class LinuxZehosDeviceTests
         public bool? Capture;
         public IZehosWindowSink Sink = null!;
 
+        public volatile bool Block, Entered;
+
         public long Present(uint[] pixels, int width, int height, ILinuxAbort? abort)
         {
+            Entered = true;
+            while (Block)
+                Thread.Sleep(5);
             Presents++;
             Last = pixels.AsSpan(0, width * height).ToArray();
             return 0;
@@ -163,6 +168,8 @@ public sealed class LinuxZehosDeviceTests
         Assert.AreEqual(-EFAULT, Ioctl(d, ZehosDeviceProtocol.IocPresent, Frame(5, 1, 0, 4, 4, 4, 0), new Mem(new byte[63])));
         Assert.AreEqual(-EBADF, Ioctl(d, ZehosDeviceProtocol.IocPresent, Frame(6, 1, 0, 4, 4, 4, 0), new Mem(new byte[64])));
         Assert.AreEqual(-ENOTTY, Ioctl(d, 0x5401, Array.Empty<byte>()));
+        Assert.IsFalse(LinuxZehosDevice.KnownRequest(0x5401));
+        Assert.IsTrue(LinuxZehosDevice.KnownRequest(ZehosDeviceProtocol.IocPresent));
     }
 
     [TestMethod]
@@ -208,7 +215,7 @@ public sealed class LinuxZehosDeviceTests
     {
         var host = new FakeHost();
         var hub = new ZehosDeviceHub(host);
-        var closed = new List<int>();
+        var closed = new List<LinuxZehosDevice>();
         hub.WindowClosed = closed.Add;
         LinuxZehosDevice d = Open(hub, pid: 42, nonBlocking: false);
         Ioctl(d, ZehosDeviceProtocol.IocCreate, Create(4, 4, "t"));
@@ -216,13 +223,64 @@ public sealed class LinuxZehosDeviceTests
         host.Windows[0].Sink.Closed();
         host.Windows[0].Sink.Closed();
         Assert.AreEqual(1, closed.Count);
-        Assert.AreEqual(42, closed[0]);
+        Assert.AreSame(d, closed[0]);
+        Assert.AreEqual(42, closed[0].OwnerPid);
+        Assert.IsTrue(d.Held, "fd noch offen: die Frist gilt weiter");
         Assert.AreEqual((short)(LinuxPipe.PollIn | LinuxPipe.PollHup), d.PollEvents(LinuxPipe.PollIn));
         Assert.AreEqual((short)LinuxPipe.PollHup, d.PollEvents(0), "POLLHUP auch ungefragt");
         Assert.AreEqual(16L, d.ReadAs(new byte[16], null), "Rest vor dem Ende");
         Assert.AreEqual(0L, d.ReadAs(new byte[16], null), "blockierendes read endet mit 0");
         Assert.AreEqual(-EPIPE, Ioctl(d, ZehosDeviceProtocol.IocPresent, Frame(5, 1, 0, 4, 4, 4, 0), new Mem(new byte[64])));
         Assert.AreEqual(0, host.Windows[0].Presents);
+        d.Close();
+        Assert.IsFalse(d.Held, "letztes close");
+    }
+
+    private sealed class Flag : ILinuxAbort
+    {
+        public volatile bool Set;
+
+        public bool IsAborted => Set;
+    }
+
+    [TestMethod]
+    public void PresentWaiterLeavesOnAbortAndOnUserClose()
+    {
+        var host = new FakeHost();
+        LinuxZehosDevice d = Open(new ZehosDeviceHub(host), nonBlocking: false);
+        Ioctl(d, ZehosDeviceProtocol.IocCreate, Create(4, 4, "t"));
+        FakeWindow w = host.Windows[0];
+        w.Block = true;
+        var mem = new Mem(new byte[64]);
+        byte[] frame = Frame(5, 1, 0, 4, 4, 4, 0);
+
+        // Halter blockiert im Fenster (verdeckt); ein zweiter PRESENT wartet auf den Puffer.
+        long holder = 1;
+        var t1 = new Thread(() => holder = d.Ioctl(ZehosDeviceProtocol.IocPresent, frame, _ => mem, null));
+        t1.Start();
+        Assert.IsTrue(SpinWait.SpinUntil(() => w.Entered, 5000));
+
+        var abort = new Flag();
+        long second = 1;
+        var t2 = new Thread(() => second = d.Ioctl(ZehosDeviceProtocol.IocPresent, frame, _ => mem, abort));
+        t2.Start();
+        Thread.Sleep(120);
+        abort.Set = true;
+        Assert.IsTrue(t2.Join(5000), "Abbruch löst den Wartenden, obwohl der Halter weiter blockiert");
+        Assert.AreEqual(-4L, second);
+
+        long third = 1;
+        var t3 = new Thread(() => third = d.Ioctl(ZehosDeviceProtocol.IocPresent, frame, _ => mem, new Flag()));
+        t3.Start();
+        Thread.Sleep(120);
+        w.Sink.Closed();
+        Assert.IsTrue(t3.Join(5000), "Schließen löst den Wartenden");
+        Assert.AreEqual(-EPIPE, third);
+
+        w.Block = false;
+        Assert.IsTrue(t1.Join(5000));
+        Assert.AreEqual(0L, holder);
+        Assert.AreEqual(1, w.Presents);
     }
 
     [TestMethod]

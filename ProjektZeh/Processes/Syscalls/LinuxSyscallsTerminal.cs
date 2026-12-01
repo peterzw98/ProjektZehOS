@@ -181,11 +181,12 @@ internal static partial class LinuxSyscalls
     /// </summary>
     /// <summary>
     /// N3-F: ioctl auf <c>/dev/zehos</c>. Die Größe des Arguments steht in der Nummer (<c>_IOW</c>); Nummern außerhalb von 32 Bit sind
-    /// unbekannt (-ENOTTY). Der memfd aus <c>ZEHOS_IOC_PRESENT</c> wird in der Tabelle des Aufrufers aufgelöst.
+    /// unbekannt (-ENOTTY), ebenso jede Nummer außer den drei des Vertrags, geprüft vor dem Lesen des Arguments. Der memfd aus <c>ZEHOS_IOC_PRESENT</c> wird in der Tabelle des Aufrufers aufgelöst.
     /// </summary>
     private static long DoZehosIoctl(ILinuxProcess p, LinuxZehosDevice device, ulong request, ulong arg)
     {
-        if (request > uint.MaxValue)
+        // Unbekannte Nummer vor dem Lesen des Arguments: -ENOTTY, nicht -EFAULT bei ungültigem Zeiger (wie Linux).
+        if (!LinuxZehosDevice.KnownRequest(request))
         {
             return -ENOTTY;
         }
