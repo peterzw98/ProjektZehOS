@@ -504,6 +504,11 @@ public sealed class LinuxFileSystemTests
     [TestMethod]
     public void FailedResolveBeginReleasesStorageLockAndResetsDepth()
     {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Inconclusive("Die Wurzel ist ein Pfad mit '/' wie im Kernel; DirectoryFileStore.Open lehnt Windows-Pfade ab.");
+        }
+
         string tmp = TempDir();
         try
         {
