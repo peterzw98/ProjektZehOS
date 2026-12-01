@@ -91,7 +91,7 @@ PYEOF
   local allow=${DISPATCH_ALLOW:-} other
   for opt in $opts; do
     case $opt in pool=?*:[1-9]*) slots=$base/.dispatch-slots/pool-${opt#pool=}; slots=${slots%:*}; parallel=${opt##*:} ;; esac
-    if [ "$opt" = allow-team ]; then
+    if [ "$opt" = allow-team ] && [ -n "$allow" ]; then  # leeres DISPATCH_ALLOW heisst "alle"; die Liste wuerde Leads und Menschen aussperren
       for other in $(grep -v '^#' "$agents" | tr -d '\r' | cut -f1); do
         [ "$other" = "$nick" ] || allow=${allow:+$allow,}$other
       done
