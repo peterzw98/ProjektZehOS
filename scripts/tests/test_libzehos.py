@@ -16,6 +16,16 @@ class LibzehosCopyTests(unittest.TestCase):
         for name in ("zehos.h", "libzehos.c"):
             self.assertEqual((LIB / name).read_bytes(), (DEV / name).read_bytes(), name)
 
+    def test_recipes_carry_repo_license(self):
+        # Beide Pakete legen COPYING unter usr/share/licenses/<id>/ ab; es muss der Lizenztext des Repositorys sein.
+        # Zeilenenden ignorieren: LICENSE ist text=auto (Windows-Checkout CRLF), pkgs/** immer LF.
+        expected = (ROOT / "LICENSE").read_bytes().replace(b"\r\n", b"\n")
+        for recipe in (LIB, DEV):
+            self.assertEqual((recipe / "COPYING").read_bytes(), expected, recipe.name)
+            self.assertIn('"COPYING"', (recipe / "package.toml").read_text(), recipe.name)
+            self.assertIn(f"/output/files/usr/share/licenses/{recipe.name}/COPYING",
+                          (recipe / "build.sh").read_text(), recipe.name)
+
 
 @unittest.skipIf(shutil.which("gcc") is None, "gcc fehlt")
 class LibzehosHostTests(unittest.TestCase):

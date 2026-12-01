@@ -21,3 +21,6 @@ symbols=$(nm -D --defined-only libzehos.so.1 | awk '$3 != "_init" && $3 != "_fin
 
 mkdir -p /output/files/usr/lib
 cp libzehos.so.1 /output/files/usr/lib/libzehos.so.1
+# Lizenztext (GPL-3.0) wie bei den Fremdpaketen; COPYING ist die Repo-LICENSE (scripts/tests/test_libzehos.py).
+mkdir -p /output/files/usr/share/licenses/libzehos
+cp /recipe/COPYING /output/files/usr/share/licenses/libzehos/COPYING
