@@ -56,7 +56,7 @@ probe_base:
 /* Kopf: "ZUP1", Anzahl, Eintragsgroesse (32), Kapazitaet; je Eintrag Name (24 Byte, mit 0 aufgefuellt), Versatz (u32), 0 (u32). */
         .org TABLE_OFF
         .ascii "ZUP1"
-        .long 24
+        .long 30
         .long 32
         .long CAPACITY
 
@@ -92,6 +92,12 @@ probe_base:
         NAMED aswitch, 21
         NAMED pfault, 22
         NAMED sysmed, 23
+        NAMED umip_sgdt, 24
+        NAMED umip_sidt, 25
+        NAMED umip_sldt, 26
+        NAMED umip_str, 27
+        NAMED umip_smsw, 28
+        NAMED smep_target, 29
 
 .macro SLOT index, target
         .org SLOT_OFF + SLOT_SIZE * \index, 0xCC   /* Luecken als int3 */
@@ -122,6 +128,12 @@ probe_base:
         SLOT 21, body_aswitch
         SLOT 22, body_pfault
         SLOT 23, body_sysmed
+        SLOT 24, body_umip_sgdt
+        SLOT 25, body_umip_sidt
+        SLOT 26, body_umip_sldt
+        SLOT 27, body_umip_str
+        SLOT 28, body_umip_smsw
+        SLOT 29, body_smep_target
 
         .org BODY_OFF, 0xCC
 
@@ -522,6 +534,28 @@ body_pfault:
         mov eax, SYS_EXIT
         syscall
         HANG
+
+/* umip_* (#733): je ein Befehl, den CR4.UMIP in Ring 3 verbietet (#GP). Laeuft er durch, endet der Fall mit rdi = 0x20. */
+.macro UMIP_BODY name, instruction:vararg
+body_umip_\name:
+        \instruction
+        mov edi, 0x20
+        xor esi, esi
+        mov eax, SYS_EXIT
+        syscall
+        HANG
+.endm
+        UMIP_BODY sgdt, sgdt [rsp - 16]
+        UMIP_BODY sidt, sidt [rsp - 16]
+        UMIP_BODY sldt, sldt word ptr [rsp - 16]
+        UMIP_BODY str, str word ptr [rsp - 16]
+        UMIP_BODY smsw, smsw word ptr [rsp - 16]
+
+/* smep_target (#733): wird nicht mit Enter betreten, sondern aus Ring 0 gerufen. Mit CR4.SMEP scheitert schon der erste
+ * Befehl (#PF am Slot); ohne SMEP kehrt er mit 0x5A zurueck. */
+body_smep_target:
+        mov eax, 0x5A
+        ret
 
         .balign 32
         .global probe_data
