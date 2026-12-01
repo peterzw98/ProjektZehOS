@@ -20,5 +20,33 @@ class DecodeSerialTests(unittest.TestCase):
         self.assertEqual(run.decode_serial(b'abc'), 'abc')
 
 
+class CanaryEvaluateTests(unittest.TestCase):
+    """Review F1 P3: Ohne Waechterzeile oder mit ungesichertem Thread ist der Lauf rot."""
+
+    WANTED = {'p': (['x'], 'exit 0')}
+
+    def problems(self, canary):
+        got = {'out': ['x'], 'status': 'exit 0', 'detail': ''}
+        if canary is not None:
+            got['canary'] = canary
+        return run.evaluate({'p': got}, True, self.WANTED)
+
+    def test_gesichert_gruen(self):
+        self.assertEqual(self.problems((2, 0)), [])
+
+    def test_zeile_fehlt_rot(self):
+        self.assertEqual(self.problems(None), ['p: canary-Zeile fehlt'])
+
+    def test_armed_null_rot(self):
+        self.assertEqual(len(self.problems((0, 1))), 1)
+
+    def test_failed_rot(self):
+        self.assertEqual(len(self.problems((1, 1))), 1)
+
+    def test_notrun_ohne_zeile_gruen(self):
+        got = {'out': [], 'status': 'notrun', 'detail': ''}
+        self.assertEqual(run.evaluate({'p': got}, True, {'p': (None, 'notrun')}), [])
+
+
 if __name__ == '__main__':
     unittest.main()

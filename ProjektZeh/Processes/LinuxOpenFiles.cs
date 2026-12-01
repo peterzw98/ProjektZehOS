@@ -57,6 +57,9 @@ internal sealed class LinuxOpenFiles
     /// <summary>Anzahl verschiedener gezählter Objekte (Tests).</summary>
     public int Distinct => _entries.Count;
 
+    /// <summary>N5-J F3: Verweise, die SCM_RIGHTS-Nachrichten halten (Teil der Zählung oben); Grenze in LinuxSyscalls (ETOOMANYREFS).</summary>
+    public int InFlight { get; set; }
+
     /// <summary>Eine Nummer mehr zeigt auf <paramref name="d"/>.</summary>
     public void Add(ILinuxDescriptor d)
     {

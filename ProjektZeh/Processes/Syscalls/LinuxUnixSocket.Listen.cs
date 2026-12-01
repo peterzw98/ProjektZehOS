@@ -20,6 +20,16 @@ internal sealed partial class LinuxUnixSocket
     /// <summary>SOMAXCONN in Linux 6.12; größere Werte für listen werden gekürzt.</summary>
     public const int MaxBacklog = 4096;
 
+    /// <summary>
+    /// N5-J F2: so viele Verbindungen stellt ein nichtblockierendes TCP-connect über den Rückstand hinaus an (V27b). Danach verwirft der
+    /// Lauschende wie Linux das SYN; das connect endet mit ETIMEDOUT (<see cref="ConnectDropped"/>), statt die Warteschlange ohne Grenze
+    /// wachsen zu lassen.
+    /// </summary>
+    public const int MaxOverfill = 128;
+
+    /// <summary>N5-J F2: Ergebnis von <see cref="ConnectTo"/>, wenn der Lauschende die Verbindung verworfen hat (nichts angestellt).</summary>
+    public const long ConnectDropped = 2;
+
     private const long EINVAL = 22, EISCONN = 106, EALREADY = 114, ECONNREFUSED = 111;
 
     private readonly object _nameGate = new();
@@ -152,7 +162,7 @@ internal sealed partial class LinuxUnixSocket
         }
 
         long r = listener.Enqueue(this, nonBlocking, abort, overfill);
-        if (r < 0)
+        if (r < 0 || r == ConnectDropped)
         {
             lock (_nameGate)
             {
@@ -185,8 +195,14 @@ internal sealed partial class LinuxUnixSocket
                 if (nonBlocking && overfill)
                 {
                     // V27b, TCP: Linux verwirft das SYN (Rückstand voll), meldet EINPROGRESS und baut beim Wiederholen auf, sobald accept Platz
-                    // schafft. Hier gleich anstellen: gleiche Reihenfolge für accept, nur früher schreibbereit. Begrenzt durch die Zahl der
-                    // Dateideskriptoren der Verbindenden.
+                    // schafft. Hier gleich anstellen: gleiche Reihenfolge für accept, nur früher schreibbereit. N5-J F2: Die Zahl der
+                    // Verbindenden begrenzt das nicht (ein geschlossener Verbinder lässt sein angestelltes Ende zurück, wie bei Linux bis
+                    // accept); deshalb höchstens MaxOverfill über den Rückstand, danach verworfen wie ein SYN, das nie angenommen wird.
+                    if (_pending.Count > _backlog + MaxOverfill)
+                    {
+                        return ConnectDropped;
+                    }
+
                     result = 1;
                     break;
                 }

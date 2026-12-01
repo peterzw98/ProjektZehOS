@@ -172,6 +172,9 @@ internal static unsafe class CosmosLinuxRun
 
         /// <summary>Probe N5-J F1: Wächtermuster am Boden des Kernelstapels angelegt (<see cref="CosmosKernelStackCanary"/>).</summary>
         public bool StackCanary;
+
+        /// <summary>Probe: Fehlschlag des Anlegens schon gemeldet und gezählt (einmal je Thread, Arm wird bei jedem Aufruf neu versucht).</summary>
+        public bool StackCanaryReported;
 #endif
 
         /// <summary>Frame des laufenden Aufrufs (nur auf dem eigenen Kernelstack gültig, nur dort gelesen).</summary>
@@ -1260,7 +1263,15 @@ internal static unsafe class CosmosLinuxRun
 #if ZEHOS_LINUX_RUN_PROBE
             if (!me.StackCanary)
             {
-                me.StackCanary = CosmosKernelStackCanary.Arm(me.Sched);
+                me.StackCanary = CosmosKernelStackCanary.Arm(me.Sched, out int canaryReason, out nuint canarySp);
+                if (!me.StackCanary && !me.StackCanaryReported)
+                {
+                    // Review F1 P3: nicht still ohne Prüfung weiterlaufen. Systemaufruf, kein Interruptkontext: Protokoll erlaubt.
+                    me.StackCanaryReported = true;
+                    Interlocked.Increment(ref CosmosKernelStackCanary.Failed);
+                    Serial("LINUX_RUN canary-unarmed reason=" + canaryReason + " sp=0x" + ((ulong)canarySp).ToString("x")
+                        + " base=0x" + (me.Sched?.StackBase ?? 0).ToString("x") + " size=0x" + (me.Sched?.StackSize ?? 0).ToString("x"));
+                }
             }
 
 #endif
