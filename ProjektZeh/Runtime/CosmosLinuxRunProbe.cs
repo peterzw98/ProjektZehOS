@@ -143,7 +143,7 @@ internal static unsafe partial class CosmosLinuxRunProbe
                 long elapsedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000 / System.Diagnostics.Stopwatch.Frequency;
                 Write("time " + name + " ms=" + elapsedMs + " shootdowns=" + (ShootdownCount() - shootdowns)
                     + " longest_us=" + LongestShootdownMicroseconds());
-                // Review F1 P3: Zahl der Threads mit Stapelwächter je Programm; test-linux-run.py wertet armed=0 als Fehler (sonst grün ohne Prüfung).
+                // Review F1 P3: Zahl der Threads mit Stapelwächter je Programm; test-linux-run.py wertet fehlende Zeile, armed=0 und failed>0 als Fehler (sonst grün ohne Prüfung).
                 Write("canary " + name + " armed=" + (Volatile.Read(ref CosmosKernelStackCanary.Armed) - canaryArmed)
                     + " failed=" + (Volatile.Read(ref CosmosKernelStackCanary.Failed) - canaryFailed));
                 count++;

@@ -14,7 +14,7 @@ namespace ProjektZeh.Runtime;
 /// </summary>
 internal static unsafe class CosmosKernelStackCanary
 {
-    // Abstand vom Stapelboden: Dort liegt der Start-ThreadContext (Cosmos 2ecd109 SchedulerThread.cs:342-351, contextAddr = StackBase,
+    // Abstand vom Stapelboden: Dort liegt der Start-ThreadContext (Cosmos 5f4a517, Pin der Story, SchedulerThread.cs:342-351, contextAddr = StackBase,
     // ThreadContext.X64.cs:64 Size = 704 Byte), darüber bleibt Luft bis 4 KiB. Der Stapel selbst kommt aus MemoryOp.Alloc (SchedulerThread.cs:316),
     // also vom Heap ohne Schutzseite: Unter StackBase liegen fremde Heapobjekte.
     private const nuint Offset = 4096;

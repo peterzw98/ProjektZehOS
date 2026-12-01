@@ -117,8 +117,16 @@ def evaluate(results: dict[str, dict], done: bool, wanted: dict) -> list[str]:
             continue
         if got["status"] != status:
             problems.append(f"{name}: Status {got['status']!r} statt {status!r} {got['detail']}".rstrip())
-        if "canary" in got and got["canary"][0] == 0:
-            problems.append(f"{name}: Kernelstapel-Waechter in keinem Thread angelegt (failed={got['canary'][1]})")
+        # Review F1 P3: Der Probe-Bau schreibt die canary-Zeile fuer jedes Programm. Fehlt sie, kein Thread gesichert (armed=0) oder ein
+        # Thread ungesichert (failed>0), waere der Lauf gruen, ohne den Stapel geprueft zu haben. Ein Programm, das erwartet nicht laeuft,
+        # legt keinen Waechter an.
+        if status != "notrun":
+            if "canary" not in got:
+                problems.append(f"{name}: canary-Zeile fehlt")
+            elif got["canary"][0] == 0:
+                problems.append(f"{name}: Kernelstapel-Waechter in keinem Thread angelegt (failed={got['canary'][1]})")
+            elif got["canary"][1] > 0:
+                problems.append(f"{name}: Kernelstapel-Waechter in {got['canary'][1]} Thread(s) nicht angelegt (armed={got['canary'][0]})")
         if lines is not None and got["out"] != lines:
             problems.append(f"{name}: Ausgabe {got['out']!r} statt {lines!r}")
     for name in results:
