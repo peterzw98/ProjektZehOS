@@ -91,6 +91,9 @@ internal sealed partial class LinuxUnixSocket
     /// <summary>N5-A: Antwort des DNS-Dienstes als Datagramm von 127.0.0.53:53.</summary>
     internal void DeliverDnsReply(byte[] reply) => DeliverDatagram(reply, LinuxDnsService.Address, LinuxDnsService.Port);
 
+    /// <summary>N5-A: Das letzte close ist gelaufen; der DNS-Dienst verwirft dann wartende Anfragen dieses Sockets.</summary>
+    internal bool IsClosedForDns => Volatile.Read(ref _closed) != 0;
+
     /// <summary>AF_UNIX oder <see cref="AfInet"/>.</summary>
     public int Family { get; private set; } = LinuxUnixAddress.AfUnix;
 

@@ -466,6 +466,41 @@ schreibbereit als bei Linux, das das SYN verwirft und wiederholt), aber höchste
 UDP-Trennen laufen unter einer Sperre je Socket (kein kurzes `-EINVAL` von `listen` neben einem `bind`); das letzte `close` gibt nur den eigenen Port frei,
 ohne die Porttabellen zu durchsuchen.
 
+### AF_INET nach außen (N5-A)
+
+`ProjektZeh/Processes/Syscalls/LinuxInetRemote.cs` (Hosttests `LinuxInetRemoteTests` mit einem Fake-`IAppNetworkConnector`, Gastprobe
+`scripts/test-linux-inet-guest.py` mit `experiments/LinuxAbi/src/s3/inet_remote.c`). Ein `AF_INET`/`SOCK_STREAM`-Socket, dessen `connect` auf eine
+Adresse außerhalb 127.0.0.0/8 zielt, wird zu einer TCP-Verbindung über den Connector aus N5-0 (`CosmosAppNetworkConnector`, ohne TLS; TLS machen native
+Programme selbst, N5-C). Loopback bleibt der V27-Weg oben. Netz bekommen nur Paketläufe (`run --pkg`, Startmenü) eines Pakets mit `capability=net`
+(gelesen aus dem Manifest beim Start in `CosmosLinuxRun`); Läufe von der Datenplatte behalten `-ENETUNREACH` wie in V27.
+
+| Fall | Verhalten |
+| --- | --- |
+| `connect` blockierend | wartet auf den Aufbau; Fehler des Connectors als `-ECONNREFUSED`, `-ECONNRESET`, `-EHOSTUNREACH`, `-ETIMEDOUT`, sonst `-EIO` (im Kernel meldet Cosmos einen gescheiterten Aufbau nur allgemein: `-EIO`, Zeitlimit `-ETIMEDOUT`) |
+| `connect` mit `O_NONBLOCK` | `-EINPROGRESS`; `poll`/`epoll` meldet `POLLOUT` nach dem Aufbau, `POLLERR` nach einem Fehler; `SO_ERROR` liefert den Fehler einmal, danach 0 |
+| ohne `capability=net` | `connect` nach außen `-EACCES` (auch nichtblockierend sofort); Loopback und `AF_UNIX` bleiben erlaubt |
+| Grenze | 64 gleichzeitige entfernte Verbindungen je Lauf (getrennt vom Wasm-Zähler), die 65. `-EMFILE`; Empfangspuffer 64 KiB je Verbindung |
+| `read`/`recv`, `write`/`send` | wie TCP oben (`MSG_PEEK` sieht nur den vorgeholten Block, `MSG_DONTWAIT`, EOF nach dem Ende der Gegenstelle); nach einem Fehler einmal dieser, danach `-EPIPE`, ebenso nach `shutdown(SHUT_WR)` |
+| `getpeername` | Zieladresse und -port; `getsockname` 0.0.0.0:0 (der Connector nennt den lokalen Port nicht) |
+| `listen` | auf einem nach außen verbundenen Socket `-EINVAL` |
+
+**DNS ohne UDP nach außen:** Paketläufe sehen `/etc/resolv.conf` mit `nameserver 127.0.0.53`. Unter 127.0.0.53:53 antwortet ein Kerneldienst auf dem
+Loopback-UDP (V27): A über die Kernel-Auflösung (`CosmosNetworkService.Resolve`, Namensserver aus DHCP), AAAA und andere Typen leer (`NOERROR` ohne Eintrag);
+kann der Kernel den Namen nicht auflösen, `SERVFAIL` (musl: `EAI_AGAIN`), ohne `capability=net` `REFUSED`, ohne dass der Name den Kernel verlässt.
+Die Auflösung läuft in einem gemeinsamen Worker aller Läufe, nicht im `sendto` des Programms; höchstens 64 Anfragen warten, weitere verfallen wie verlorene Pakete.
+Eine Wiederholung (gleiches Socket, gleiche Bytes) einer wartenden oder laufenden Anfrage bekommt deren Antwort, Anfragen eines inzwischen geschlossenen
+Sockets verfallen. Grenze: Einen Namen, den der Kernel nicht auflösen kann, beantwortet er erst nach seinem Zeitlimit (5 s, Cosmos unterscheidet
+NXDOMAIN nicht vom Ausbleiben); so lange warten auch Anfragen anderer Läufe.
+
+Grenzen: `shutdown(SHUT_WR)` sendet kein FIN (der Connector kennt kein halbes Schließen; die Gegenstelle sieht das Ende erst beim `close`). `POLLOUT` steht bei
+einer verbundenen Verbindung immer (der Füllstand des Sendepuffers ist nicht abfragbar). Kein DNS-Cache, keine Socketoptionen mit Wirkung, kein `AF_INET6`,
+kein UDP nach außen. **Cosmos 5f4a517:** `TcpConnection.ProcessSynSent` prüft ACK vor RST; ein RST|ACK auf ein SYN (geschlossener Port der Gegenstelle)
+gilt deshalb als Verbindungsaufbau, `connect` meldet 0 statt `-ECONNREFUSED`, das Programm sieht danach EOF. Behebung nur als Cosmos-Patch.
+
+Geprüft im Gast (`test-linux-inet-guest.py`, QEMU-Benutzernetz in eigenem Namensraum mit Test-DNS für `web.zehos-test`): Paket mit `capability=net` löst den
+Namen über 127.0.0.53 auf (keine AAAA-Adresse), nichtblockierendes `connect` mit `SO_ERROR` 0, HTTP/1.0-GET über 40 KiB, unbekannter Name scheitert;
+Gegenproben ohne `capability=net`: `connect` `EACCES` (`SO_ERROR` 13), Namensauflösung scheitert. Ergebnisse je Stufe stehen im PR.
+
 ## Geteilter Speicher (V17)
 
 Plattformunabhängig in `ProjektZeh/Processes/Syscalls/LinuxMemFile.cs` und `ProjektZeh/Processes/LinuxUserProcessShared.cs` (Hosttests `LinuxMemFileTests`,

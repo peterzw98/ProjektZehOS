@@ -648,6 +648,12 @@ internal sealed class LinuxDnsService
     private static readonly Queue<Request> Pending = new();
     private static Thread? worker;
 
+    // Die Anfrage, die der Worker gerade beantwortet (unter Gate). Ein Name, den der Kernel nicht auflösen kann, hält ihn bis zum Zeitlimit
+    // der Kernel-Auflösung auf (Cosmos 5f4a517 unterscheidet NXDOMAIN nicht vom Ausbleiben, 5 s); musl wiederholt dieselbe Anfrage in der
+    // Zeit. Ohne Abgleich stauten sich die Wiederholungen und auch Anfragen schon beendeter Programme vor allen späteren (Gast N5-A, smp4:
+    // der nächste Lauf bekam EAI_AGAIN).
+    private static Request? current;
+
     private readonly Func<string, uint> _resolve;
     private readonly bool _allowed;
 
@@ -680,6 +686,20 @@ internal sealed class LinuxDnsService
                 worker = started.Value;
             }
 
+            // Eine Wiederholung (gleiches Socket, gleiche Bytes) einer wartenden oder laufenden Anfrage bekommt deren Antwort.
+            if (IsRepeat(current, query, from))
+            {
+                return true;
+            }
+
+            foreach (Request waiting in Pending)
+            {
+                if (IsRepeat(waiting, query, from))
+                {
+                    return true;
+                }
+            }
+
             Pending.Enqueue(new Request(this, query, from));
             Monitor.Pulse(Gate);
             return true;
@@ -693,12 +713,19 @@ internal sealed class LinuxDnsService
             Request next;
             lock (Gate)
             {
-                while (Pending.Count == 0)
+                current = null;
+                do
                 {
-                    Monitor.Wait(Gate);
-                }
+                    while (Pending.Count == 0)
+                    {
+                        Monitor.Wait(Gate);
+                    }
 
-                next = Pending.Dequeue();
+                    next = Pending.Dequeue();
+                }
+                while (next.From.IsClosedForDns); // das fragende Programm hat das Socket geschlossen: niemand liest die Antwort
+
+                current = next;
             }
 
             byte[]? reply;
@@ -717,6 +744,9 @@ internal sealed class LinuxDnsService
             }
         }
     }
+
+    private static bool IsRepeat(Request? request, byte[] query, LinuxUnixSocket from) =>
+        request != null && ReferenceEquals(request.From, from) && request.Query.AsSpan().SequenceEqual(query);
 
     /// <summary>Antwort auf <paramref name="query"/> oder null, wenn die Anfrage nicht einmal einen Kopf hat (verfällt still).</summary>
     public byte[]? Answer(byte[] query)

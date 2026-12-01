@@ -486,6 +486,53 @@ public sealed class LinuxInetRemoteTests
         Assert.AreEqual(0x81, Ask(u, bad)[3], "FORMERR");
     }
 
+    private void Send(int u, byte[] query)
+    {
+        Assert.IsTrue(_p.TryWrite(Buf, query));
+        Assert.AreEqual(query.Length, Call(LinuxSyscalls.Sendto, (ulong)u, Buf, (ulong)query.Length, 0, Addr, PutIn(Addr, LinuxDnsService.Address, 53)));
+    }
+
+    [TestMethod]
+    public void DnsWiederholungenUndGeschlosseneSocketsStauenNicht()
+    {
+        // Gast N5-A smp4: Ein nicht auflösbarer Name hält den Worker 5 s auf; musls Wiederholungen und die Anfragen eines schon beendeten
+        // Programms stauten sich dahinter, der nächste Lauf bekam EAI_AGAIN. Wiederholungen bekommen die laufende Antwort, Anfragen
+        // geschlossener Sockets verfallen.
+        var asked = new List<string>();
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        Net(true, name =>
+        {
+            lock (asked) asked.Add(name);
+            if (name == "langsam.test")
+            {
+                entered.Set();
+                Assert.IsTrue(release.Wait(10000), "Freigabe");
+            }
+
+            return Remote;
+        });
+        int u = Sock(Dgram), v = Sock(Dgram), w = Sock(Dgram);
+        byte[] slow = Query(7, "langsam.test", 1);
+        Send(u, slow);
+        Assert.IsTrue(entered.Wait(5000), "Worker beantwortet langsam.test");
+        Send(u, slow);
+        Send(u, slow);
+        Send(v, Query(8, "weg.test", 1));
+        Assert.AreEqual(0, Call(Close, (ulong)v));
+        Send(w, Query(9, "da.test", 1));
+        release.Set();
+
+        Assert.AreEqual(PollIn, PollEvents(w, PollIn, 5000), "Antwort für da.test");
+        Assert.AreEqual(PollIn, PollEvents(u, PollIn, 0), "Antwort für langsam.test kam vorher");
+        Assert.IsTrue(Call(LinuxSyscalls.Recvfrom, (ulong)u, Buf2, 512, 0, 0, 0) >= 12);
+        Assert.AreEqual(0, PollEvents(u, PollIn, 200), "nur eine Antwort, Wiederholungen nicht erneut beantwortet");
+        lock (asked)
+        {
+            Assert.AreEqual("langsam.test,da.test", string.Join(",", asked), "Wiederholungen und das geschlossene Socket fragen den Kernel nicht");
+        }
+    }
+
     [TestMethod]
     public void DnsServiceAntwortetDirekt()
     {
