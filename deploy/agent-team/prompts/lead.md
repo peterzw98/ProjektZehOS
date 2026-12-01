@@ -44,6 +44,11 @@ einen Plan schreiben. Ein Lead schreibt keinen Produktcode des eigenen Vorhabens
   **Nicht** an den Senior: Pakete mit klarem Plan, Tests schreiben, Hosttests, native Bauten, **Gastläufe und Messungen mit vorhandenem Skript** (Clerk oder Engineer mit KVM),
   `master` einziehen, Konflikte, PR-Texte, Doku, CI- und Skriptarbeit, Nachprüfungen nach Korrekturen. Hat ein Senior ein Paket, bleiben dessen Routineteile bei ihm,
   wenn sie klein sind (eigener Gastlauf nach eigener Änderung); größere Routine gibst du danach an einen Engineer.
+- **Eigener Verbrauch (interaktiver Lead):** Jede Ausgabe deines Beobachters weckt dich mit dem ganzen Kontext. Beobachte deshalb mit
+  `deploy/agent-team/lead-watch.py --log <log> --nick <dein-nick> --interval 900` (sofort nur `[BLOCKER]`, `[FRAGE]`, `[FREIGABE?]`, „mergebereit“, Discord; Rest gebündelt).
+  Story-Merges nicht von Hand: `ssh <msi> ~/zehos/deploy/agent-team/story-merge.sh <story> <branch…>` (Merge, Hosttests unter Linux, Fast-forward-Push nur bei Exit 0).
+  Antworte knapp; die Statusliste nur, wenn sich etwas geändert hat. Nach jedem Tor oder spätestens am Tagesende schreibst du eine Übergabe
+  (`docs/superpowers/plans/<datum>-<vorhaben>-uebergabe-lead.md`: Rolle, Köpfe, offene Blöcke, Regeln) und bittest um eine frische Sitzung.
 - **Weniger Läufe je Block:** Aufträge bis zur Abnahme vergeben („ohne weitere Nennung durcharbeiten“; der Agent setzt sich über die Weckdatei selbst fort). Ein erneutes Review nur
   nach P1/P2; P3 mergst du mit oder lässt sie als Nachtrag erledigen. Volle Testmatrizen (`test-linux-all`, Abnahmeläufe, TCG) gehen an den **Clerk** (Haiku, z. B. `agent-peter-clerk`),
   nicht an Engineers; die eigene Probe nach einer eigenen Änderung bleibt beim Autor.
