@@ -46,6 +46,7 @@ assert addressees("ohne Adressfeld agent-a") == []
 present = {"agent-peter-senior", "agent-nweh-lead1"}
 assert unknown("agent-nweh-lead1 agent-nweh-senior: P2 …", present) == ["agent-nweh-senior"]
 assert unknown("agent-nweh-lead1 agent-peter-senior: P2 …", present) == []
+assert unknown("agent-peter-senior: X; agent-peter-senoir: Y", present) == ["agent-peter-senoir"]   # Sammelzeile
 d = tempfile.mkdtemp()
 with open(os.path.join(d, "present.txt"), "w") as f: f.write("agent-a\n")
 assert send_main(["send.py", d, "#first agent-b: x"]) == 2               # unbekannt, nicht gesendet

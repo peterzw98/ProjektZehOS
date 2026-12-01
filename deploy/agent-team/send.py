@@ -6,14 +6,15 @@
 import errno, os, re, sys
 
 NICK_TOKEN = re.compile(r"^agent-[A-Za-z0-9_\-]+$")
+NICK_COLON = re.compile(r"(?<![A-Za-z0-9_\-])(agent-[A-Za-z0-9_\-]+)\s*:")
 
 
 def addressees(text):
-    """agent-*-Nicks im Adressfeld (vor dem ersten ": " in den ersten 160 Zeichen, wie dispatcher.addressed)."""
+    """agent-*-Nicks, die dispatcher.addressed wecken würde: im Adressfeld (vor dem ersten ": " in den ersten
+    160 Zeichen) und als „nick:“ irgendwo (Sammelzeilen „a: X; b: Y“)."""
     head, sep, _ = text[:160].partition(": ")
-    if not sep:
-        return []
-    return [t for t in (w.strip(",;") for w in head.split()) if NICK_TOKEN.match(t)]
+    found = [t for t in (w.strip(",;") for w in head.split()) if NICK_TOKEN.match(t)] if sep else []
+    return found + [n for n in NICK_COLON.findall(text) if n not in found]
 
 
 def unknown(text, present):

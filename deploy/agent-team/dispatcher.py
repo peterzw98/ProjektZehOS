@@ -432,7 +432,10 @@ class Dispatcher:
             inbox.write(json.dumps(e, ensure_ascii=False) + "\n")
             inbox.flush(); os.fsync(inbox.fileno())
         self.entries.append(e)
-        os.remove(path)
+        try:
+            os.remove(path)
+        except OSError as err:
+            self.log_event(f"Weckdatei nicht gelöscht ({err}); sie weckt beim nächsten Schritt erneut")
         self.log_event(f"Weckdatei als #{e['id']} übernommen")
         return 1
 

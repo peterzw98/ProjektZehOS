@@ -655,10 +655,18 @@ assert not os.path.exists(wake)
 # --- run-bg.sh: Ergebnisdateien zuerst, dann die Weckdatei ---------------------------------------------
 here = os.path.dirname(os.path.abspath(__file__))
 res = os.path.join(e.dir, "bg")
+slots = os.path.join(e.dir, "slots"); os.makedirs(slots)
+bgenv = {**os.environ, "RUNBG_SLOTS_DIR": slots, "RUNBG_MAX_PARALLEL": "1"}
+import fcntl
+held = open(os.path.join(slots, "slot0"), "a")
+fcntl.flock(held, fcntl.LOCK_EX)                                              # einziger Platz belegt
 r = subprocess.run(["bash", os.path.join(here, "run-bg.sh"), wake, res, "--", "sh", "-c", "echo hallo; exit 3"],
-                   capture_output=True, text=True, timeout=10)
+                   capture_output=True, text=True, timeout=10, env=bgenv)
 assert r.returncode == 0, r.stderr
-end = time.time() + 10
+time.sleep(1.5)
+assert not os.path.exists(os.path.join(res, "exit")) and not os.path.exists(wake)   # wartet auf einen Platz
+held.close()                                                                  # Platz frei: der Job läuft (Abfrage alle 10 s)
+end = time.time() + 20
 while not os.path.exists(wake) and time.time() < end:
     time.sleep(0.05)
 assert os.path.exists(wake)
