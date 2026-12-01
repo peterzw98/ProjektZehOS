@@ -291,11 +291,7 @@ internal static partial class LinuxSyscalls
             // FileMaxFds), lehnt sendmsg ab. Geprüft vor dem Anhängen, eine Nachricht darf die Grenze also um höchstens MaxFds überschreiten.
             // Ohne Grenze wüchse der Kernelheap mit Zyklen, die nie frei werden (ein Socket trägt sich selbst, LINUX_ABI.md), und jede
             // Datei unterwegs verlängert die Suche in der Zähltabelle des Laufs.
-            if (inFlight.InFlightCount > FileMaxFds)
-            {
-                return -SockErr.ETOOMANYREFS;
-            }
-
+            // Ungültige Nummern zuerst (Linux: scm_fp_copy in __scm_send vor unix_attach_fds), also EBADF vor ETOOMANYREFS.
             var files = new ILinuxDescriptor[numbers.Count];
             for (int i = 0; i < files.Length; i++)
             {
@@ -306,6 +302,11 @@ internal static partial class LinuxSyscalls
                 }
 
                 files[i] = d;
+            }
+
+            if (inFlight.InFlightCount > FileMaxFds)
+            {
+                return -SockErr.ETOOMANYREFS;
             }
 
             foreach (ILinuxDescriptor d in files)

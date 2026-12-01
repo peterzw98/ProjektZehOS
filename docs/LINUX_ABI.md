@@ -425,7 +425,7 @@ Plattformunabhängig in `ProjektZeh/Processes/Syscalls/LinuxUnixSocket.cs` und `
 
 Grenzen: Ein Socket, das sich selbst (oder einen Kreis von Sockets) in einer ungelesenen Nachricht trägt, wird nie geschlossen (Linux räumt solche Kreise mit
 einem Garbage Collector ab). Deshalb gilt wie in Linux 6.12 (`too_many_unix_fds`) eine Grenze: Sind im Lauf mehr als 1024 Dateien
-(RLIMIT_NOFILE) in Nachrichten unterwegs, lehnt `sendmsg` mit `SCM_RIGHTS` mit `-ETOOMANYREFS` ab (geprüft vor dem Anhängen, wie Linux); ohne GC bleibt
+(RLIMIT_NOFILE) in Nachrichten unterwegs, lehnt `sendmsg` mit `SCM_RIGHTS` mit `-ETOOMANYREFS` ab (geprüft nach den Nummern, also `-EBADF` zuerst, und vor dem Anhängen, wie Linux). Abweichung: Linux nimmt Prozesse mit `CAP_SYS_RESOURCE` oder `CAP_SYS_ADMIN` (root) aus, hier gilt die Grenze auch für uid 0 (ohne GC wäre sie sonst wirkungslos); ohne GC bleibt
 ein Lauf mit verwaisten Kreisen danach an der Grenze, Linux gibt sie nach `unix_gc` wieder frei (N5-J F3). Das letzte `close` einer langen Kette
 (Socket in Socket) gibt iterativ frei, nicht rekursiv (N5-J F1). Der Puffer zählt Nutzbytes, nicht den Verwaltungsaufwand je Nachricht wie Linux; wie viele Bytes bis `-EAGAIN` passen, weicht ab.
 Rechte: `bind` legt die Socketdatei mit 0755 an, ohne `umask` (es gibt keine), und `connect` prüft nur, dass der Pfad ein Socket ist, nicht das

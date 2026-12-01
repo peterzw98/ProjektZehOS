@@ -38,8 +38,8 @@ int main(void)
         close(s);
     }
     NEED(errno == EAGAIN);
-    printf("queue %s\n", queued >= 1 && queued <= 131 ? "bounded" : "UNBOUNDED");
-    NEED(queued >= 1 && queued <= 131);
+    printf("queue %s\n", queued >= 1 && queued <= 129 ? "bounded" : "UNBOUNDED");
+    NEED(queued >= 1 && queued <= 129);
     /* Der Lauschende arbeitet weiter: blockierendes connect, accept, Echo. */
     int c = socket(AF_INET, SOCK_STREAM, 0);
     NEED(c >= 0);

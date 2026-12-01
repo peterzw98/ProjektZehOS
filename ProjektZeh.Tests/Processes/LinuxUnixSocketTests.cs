@@ -455,7 +455,8 @@ public sealed class LinuxUnixSocketTests
         // N5-J F1: Je Runde trägt ein neues Paar das alte; das letzte close gab früher Glied für Glied rekursiv frei und lief über den
         // Stapel. Ein Thread mit kleinem Stapel macht den Überlauf auf dem Host sichtbar (ohne Fix stürzt der Testprozess ab). Seit F3
         // endet die Kette nach gut 512 Gliedern (zwei Dateien je Nachricht, 1024 unterwegs) mit ETOOMANYREFS; 64 KiB Stapel reichen dafür
-        // ohne Fix nicht.
+        // ohne Fix nicht. Gegenprobe (F2/F3-Review P3, MSI 1. Dezember): mit sofortiger statt abgelegter Freigabe in LinuxSocketRelease.Add
+        // (Rekursion wie vor F1, F3 aktiv) stürzen alle drei Kettentests mit Stack overflow ab, auch bei 128 und 256 KiB Stapel.
         ScmChainOnSmallStack(f => f.SocketPair(Stream));
     }
 
@@ -573,7 +574,25 @@ public sealed class LinuxUnixSocketTests
         Assert.AreEqual(0, Fixture.Call(f.Parent, Close, (ulong)b));
         Assert.AreEqual(0, Fixture.Call(f.Parent, Close, (ulong)a));
         Assert.AreEqual(0, f.ReadBytes(r, 16, out _), "alle Verweise frei: EOF");
-        Assert.AreEqual(1, f.SendMsg(f.SocketPair(Stream).A, B("m"), [r]), "Zähler wieder bei 0");
+        Assert.AreEqual(0, f.Parent.InFlightCount, "Zähler wieder bei 0 (auch der Close-Pfad gibt ab)");
+    }
+
+    [TestMethod]
+    public void UngueltigeNummerGehtVorDateienUnterwegs()
+    {
+        // F2/F3-Review P3: Linux prüft die Nummern in __scm_send (scm_fp_copy, EBADF) vor too_many_unix_fds (ETOOMANYREFS).
+        var f = new Fixture();
+        var (a, _) = f.SocketPair(Seqpacket);
+        var (_, w) = f.MakePipe();
+        int[] many = Enumerable.Repeat(w, 250).ToArray();
+        for (int i = 0; i < 5; i++)
+        {
+            Assert.AreEqual(1, f.SendMsg(a, B("m"), many), "Nachricht " + i);
+        }
+
+        Assert.AreEqual(-EBADF, f.SendMsg(a, B("m"), [w, 999]), "über der Grenze, aber ungültige Nummer: EBADF");
+        Assert.AreEqual(-ETOOMANYREFS, f.SendMsg(a, B("m"), [w]));
+        Assert.AreEqual(1250, f.Parent.InFlightCount, "abgelehnte Nachrichten halten nichts");
     }
 
     [TestMethod]
