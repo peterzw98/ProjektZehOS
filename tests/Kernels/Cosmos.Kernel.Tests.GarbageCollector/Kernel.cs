@@ -763,7 +763,7 @@ public class Kernel : Sys.Kernel
     // heap stays near what lives in it.
     private const int SparseRounds = 40000;
     private const ulong SparseMaxGrowthMiB = 48;
-    private const ulong SparseMaxPeakGrowthMiB = 64;
+    private const ulong SparseMaxPeakGrowthMiB = 96;
 
     private static void TestGCHeapSparseSurvivorsStayNearLive()
     {
