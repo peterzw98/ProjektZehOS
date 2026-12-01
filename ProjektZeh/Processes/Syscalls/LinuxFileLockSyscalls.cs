@@ -143,11 +143,12 @@ internal static partial class LinuxSyscalls
 
     /// <summary>
     /// flock(2) mit gehaltener FileGate: LOCK_SH/LOCK_EX/LOCK_UN auf die ganze Datei, Besitzer ist die offene Datei (dup und fork teilen sie, ein
-    /// Grenze: je offene Datei höchstens ein flock-Eintrag (Wechsel ersetzt ihn), flock braucht deshalb keine eigene Tabellengrenze.
     /// zweites open ist ein anderer Besitzer). flock- und fcntl-Sperren sehen einander nicht (Linux seit 2.0). Wie Linux <c>flock_lock_inode</c>
     /// fällt die eigene alte Sperre vor dem neuen Versuch; ein Umstufen ist also nicht atomar, und zwei Leser, die gleichzeitig auf LOCK_EX
     /// umstufen, verklemmen sich nicht. Konflikt: -EAGAIN (= EWOULDBLOCK); ohne LOCK_NB wartet <see cref="DoFcntlLockWait"/>.
     /// Freigabe beim letzten close der offenen Datei (<see cref="LinuxFileLocks.ReleaseOfd"/>).
+    /// Grenze: je offene Datei höchstens ein flock-Eintrag (Wechsel ersetzt ihn); die Einträge zählen in der Sperrtabelle, DoFlock prüft aber
+    /// keine eigene Grenze (NearLimit), die Zahl ist nur durch die offenen Dateien begrenzt.
     /// </summary>
     private static long DoFlock(ILinuxProcess p, int fd, int op)
     {
