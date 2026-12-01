@@ -1,0 +1,4 @@
+# Builder-Image aus deploy/native-builder/Containerfile; Platzhalter bis zum ersten Bau, dann lokalen Digest eintragen (alle Rezepte gemeinsam).
+image = "localhost/zehos-native-builder@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+# Eigene Quelle und Lizenztext (COPYING = Repo-LICENSE); dieselben Dateien liegen in pkgs/libzehos und pkgs/libzehos-dev (scripts/tests/test_libzehos.py prueft Gleichheit).
+local = ["zehos.h", "libzehos.c", "COPYING"]

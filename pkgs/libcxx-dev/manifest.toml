@@ -1,0 +1,12 @@
+# libstdc++-Header (Alpine libstdc++-dev 15.2.0-r5) und Linkernamen; statische Archive fehlen absichtlich (nur dynamisch).
+id = "libcxx-dev"
+version = "15.2.0"
+release = 5
+runtime = "linux-x64-v1"
+license = "GPL-3.0-or-later WITH GCC-exception-3.1"
+depends = ["libcxx>=15.2.0-r5", "musl-dev>=1.2.6-r3"]
+
+[link]
+# Rust (musl ohne crt-static) linkt -lgcc_s, C++ -lstdc++.
+"usr/lib/libgcc_s.so" = "libgcc_s.so.1"
+"usr/lib/libstdc++.so" = "libstdc++.so.6.0.34"

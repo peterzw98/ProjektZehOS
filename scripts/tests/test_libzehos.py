@@ -1,0 +1,56 @@
+"""Prueft libzehos (pkgs/libzehos) gegen ein nachgebildetes /dev/zehos auf dem Host (benoetigt gcc)."""
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+LIB = ROOT / "pkgs/libzehos"
+DEV = ROOT / "pkgs/libzehos-dev"
+
+
+class LibzehosCopyTests(unittest.TestCase):
+    def test_dev_recipe_carries_same_sources(self):
+        # build.sh sieht nur das eigene Rezept, deshalb liegen Header und Quelle in beiden; sie muessen gleich bleiben.
+        for name in ("zehos.h", "libzehos.c"):
+            self.assertEqual((LIB / name).read_bytes(), (DEV / name).read_bytes(), name)
+
+    def test_recipes_carry_repo_license(self):
+        # Beide Pakete legen COPYING unter usr/share/licenses/<id>/ ab; es muss der Lizenztext des Repositorys sein.
+        # Zeilenenden ignorieren: LICENSE ist text=auto (Windows-Checkout CRLF), pkgs/** immer LF.
+        expected = (ROOT / "LICENSE").read_bytes().replace(b"\r\n", b"\n")
+        for recipe in (LIB, DEV):
+            self.assertEqual((recipe / "COPYING").read_bytes(), expected, recipe.name)
+            self.assertIn('"COPYING"', (recipe / "package.toml").read_text(), recipe.name)
+            self.assertIn(f"/output/files/usr/share/licenses/{recipe.name}/COPYING",
+                          (recipe / "build.sh").read_text(), recipe.name)
+
+
+@unittest.skipIf(shutil.which("gcc") is None, "gcc fehlt")
+class LibzehosHostTests(unittest.TestCase):
+    def test_contract_and_library_logic(self):
+        with tempfile.TemporaryDirectory() as directory:
+            program = Path(directory) / "libzehos-host"
+            subprocess.run(["gcc", "-std=gnu11", "-O1", "-Wall", "-Wextra", "-Werror", "-I", LIB,
+                            ROOT / "scripts/tests/libzehos-host.c", LIB / "libzehos.c",
+                            "-Wl,--wrap=open,--wrap=ioctl", "-o", program], check=True)
+            result = subprocess.run([program], capture_output=True, text=True, timeout=30)
+            self.assertEqual((result.returncode, result.stdout.strip()), (0, "libzehos-host ok"),
+                             result.stdout + result.stderr)
+
+    def test_header_compiles_as_cpp(self):
+        if shutil.which("g++") is None:
+            self.skipTest("g++ fehlt")
+        with tempfile.TemporaryDirectory() as directory:
+            include = Path(directory) / "zehos"
+            include.mkdir()
+            shutil.copy(LIB / "zehos.h", include / "zehos.h")
+            source = Path(directory) / "t.cpp"
+            source.write_text("#include <zehos/zehos.h>\nint main() { zehos_event e{}; return e.type; }\n")
+            subprocess.run(["g++", "-std=c++17", "-Wall", "-Werror", "-I", directory, "-c", source,
+                            "-o", Path(directory) / "t.o"], check=True)
+
+
+if __name__ == "__main__":
+    unittest.main()
