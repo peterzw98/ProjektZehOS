@@ -185,11 +185,15 @@ class PngCompareTests(unittest.TestCase):
         for filt, ziel in ((up, ziel_up), (avg, ziel_avg), (pae, ziel_pae)):
             self.roh("a.png", z0 + filt)
             png(self.p / "b.png", erwartet + ziel, 2, 2)
-            # b hat in Zeile 0 dieselben Pixel; Zeile 1 Ziel
-            # (png() schreibt Filter 0 und liest Pixel zeilenweise)
-            png(self.p / "b.png", erwartet + ziel, 2, 2)
+            # b hat in Zeile 0 dieselben Pixel; Zeile 1 Ziel (png() schreibt Filter 0)
             code, out = lauf(self.p / "a.png", self.p / "b.png", "--toleranz", 0)
             self.assertEqual(code, 0, out)
+
+    def test_unbekannter_filtertyp(self):
+        self.roh("a.png", bytes([0, 1, 2, 3, 4, 5, 6]) + bytes([5, 0, 0, 0, 0, 0, 0]))
+        png(self.p / "b.png", [(1, 2, 3), (4, 5, 6)] * 2, 2, 2)
+        code, out = lauf(self.p / "a.png", self.p / "b.png")
+        self.assertEqual(code, 2, out)
 
 
 if __name__ == "__main__":

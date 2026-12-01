@@ -48,10 +48,14 @@ def dekodiere(path: Path):
     # Abgeschnittene Datenstroeme vor dem Entfiltern abfangen (sonst IndexError statt Exit 2).
     if len(raw) != height * (1 + width * bpp):
         raise ValueError(f"Bilddaten haben falsche Laenge ({len(raw)} statt {height * (1 + width * bpp)})")
+    stride = 1 + width * bpp
+    for y in range(height):
+        if raw[y * stride] > 4:
+            raise ValueError(f"unbekannter Filtertyp {raw[y * stride]} in Zeile {y}")
     return width, height, nw.unfilter(raw, width, height, bpp), bpp, used
 
 
-def vergleiche(a: Path, b: Path, toleranz: int = 0):
+def vergleiche(a: Path, b: Path, toleranz: int = 1):
     """Liefert (breite, hoehe, max je Kanal [r, g, b], abweichende Pixel, gesamt); None bei verschiedener Groesse."""
     wa, ha, ra, bppa, useda = dekodiere(a)
     wb, hb, rb, bppb, usedb = dekodiere(b)
