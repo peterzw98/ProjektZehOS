@@ -1,5 +1,5 @@
 # toybox 0.8.15 (defconfig), ein Programm mit Links je Befehl unter usr/bin.
-# Links aus commands.txt ohne ":" und "[" (im Paketpfad nicht erlaubt) und ohne die internen Namen nbd_client/nbd_server.
+# Links aus commands.txt (gebaute Liste, Bau 1.12. auf MSI) ohne ":" und "[" (im Paketpfad nicht erlaubt).
 id = "toybox"
 version = "0.8.15"
 release = 1
@@ -70,7 +70,6 @@ exec = ["usr/bin/toybox"]
 "usr/bin/ftpget" = "toybox"
 "usr/bin/ftpput" = "toybox"
 "usr/bin/getconf" = "toybox"
-"usr/bin/getenforce" = "toybox"
 "usr/bin/getopt" = "toybox"
 "usr/bin/gpiodetect" = "toybox"
 "usr/bin/gpiofind" = "toybox"
@@ -180,8 +179,7 @@ exec = ["usr/bin/toybox"]
 "usr/bin/rmmod" = "toybox"
 "usr/bin/rtcwake" = "toybox"
 "usr/bin/sed" = "toybox"
-"usr/bin/sendevent" = "toybox"
-"usr/bin/setenforce" = "toybox"
+"usr/bin/seq" = "toybox"
 "usr/bin/setfattr" = "toybox"
 "usr/bin/setsid" = "toybox"
 "usr/bin/sha1sum" = "toybox"

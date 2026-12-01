@@ -1,0 +1,7 @@
+# libzehos.so.1: C-Schnittstelle zu /dev/zehos (Vertrag im N5-Plan), dynamisch gegen musl.
+id = "libzehos"
+version = "1.0.0"
+release = 1
+runtime = "linux-x64-v1"
+license = "GPL-3.0-or-later"
+depends = ["musl>=1.2.6-r3"]

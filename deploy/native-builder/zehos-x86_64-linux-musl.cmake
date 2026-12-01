@@ -21,7 +21,10 @@ set(CMAKE_CXX_COMPILER g++)
 # auf das Sysroot legen, damit kein Header und keine Bibliothek still aus dem Image kommt.
 set(_zehos_cxx "${ZEHOS_SYSROOT}/usr/include/c++/15.2.0")
 set(CMAKE_CXX_FLAGS_INIT "-nostdinc++ -isystem ${_zehos_cxx} -isystem ${_zehos_cxx}/x86_64-alpine-linux-musl -isystem ${_zehos_cxx}/backward")
-set(_zehos_link "-L${ZEHOS_SYSROOT}/usr/lib -L${ZEHOS_SYSROOT}/lib -Wl,-rpath-link,${ZEHOS_SYSROOT}/usr/lib -Wl,-rpath-link,${ZEHOS_SYSROOT}/lib")
+# -B: Startdateien (Scrt1.o, crti.o, crtn.o) aus dem Sysroot statt aus /usr/lib des Compilers; -L allein reicht dafuer nicht.
+# Die Werte sind *_INIT: Wer CMAKE_EXE_LINKER_FLAGS selbst setzt, ersetzt sie und muss sie uebernehmen
+# (zusaetzliche Linkeroptionen deshalb ueber CMAKE_EXE_LINKER_FLAGS_<CONFIG> oder target_link_options).
+set(_zehos_link "-B${ZEHOS_SYSROOT}/usr/lib -L${ZEHOS_SYSROOT}/usr/lib -L${ZEHOS_SYSROOT}/lib -Wl,-rpath-link,${ZEHOS_SYSROOT}/usr/lib -Wl,-rpath-link,${ZEHOS_SYSROOT}/lib")
 set(CMAKE_EXE_LINKER_FLAGS_INIT "${_zehos_link}")
 set(CMAKE_SHARED_LINKER_FLAGS_INIT "${_zehos_link}")
 set(CMAKE_MODULE_LINKER_FLAGS_INIT "${_zehos_link}")

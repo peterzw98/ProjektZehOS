@@ -1,4 +1,3 @@
-:
 [
 acpi
 arch
@@ -61,7 +60,6 @@ fsync
 ftpget
 ftpput
 getconf
-getenforce
 getopt
 gpiodetect
 gpiofind
@@ -127,8 +125,6 @@ mountpoint
 mv
 nbd-client
 nbd-server
-nbd_client
-nbd_server
 nc
 netcat
 netstat
@@ -173,8 +169,7 @@ rmdir
 rmmod
 rtcwake
 sed
-sendevent
-setenforce
+seq
 setfattr
 setsid
 sha1sum

@@ -49,8 +49,8 @@ Ein Neubau des Images ergibt einen anderen Digest; die Rezepte wechseln dann gem
 Rezepte, Bauschnittstelle und Befehle: [deploy/native-builder/README.md](../../../deploy/native-builder/README.md).
 
 1. Builder-Image bauen, Digest in alle `pkgs/*/package.toml` eintragen (Platzhalter aus Nullen bis dahin).
-2. Rezepte `pkgs/musl`, `pkgs/musl-dev`, `pkgs/libcxx`, `pkgs/libcxx-dev`, `pkgs/toybox` bauen; `pkgs/libzehos` folgt nach
-   Abstimmung mit N3-F.
+2. Rezepte `pkgs/musl`, `pkgs/musl-dev`, `pkgs/libcxx`, `pkgs/libcxx-dev`, `pkgs/toybox`, `pkgs/libzehos`, `pkgs/libzehos-dev`
+   bauen (libzehos nach dem Vertrag im N5-Plan).
 3. `scripts/assemble-sysroot.py` setzt das Sysroot aus den Bauausgaben zusammen (Dateien und Manifest-Links, kein Pfad
    doppelt). `deploy/native-builder/sysroot-check/check.sh` baut ein CMake- (C++23, Threads, Ausnahmen) und ein
    Cargo-Projekt (std, Threads, `catch_unwind`) unverändert dagegen, prüft die Linker-Eingaben per Map, startet beide
@@ -62,12 +62,22 @@ Rezepte, Bauschnittstelle und Befehle: [deploy/native-builder/README.md](../../.
 - Geprüft ohne Container (MSI): Manifeste aller fünf Rezepte mit `package2.Manifest` gegen die Dateien der
   Alpine-Pakete (musl 1, musl-dev 230, libcxx 2, libcxx-dev 834 Dateien; toybox mit Ersatzdatei), `assemble-sysroot.py`
   daraus; Sonames per `readelf -d`: `libc.musl-x86_64.so.1`, `libstdc++.so.6` (NEEDED libgcc_s.so.1), `libgcc_s.so.1`.
-- toybox-Befehlsliste statisch aus der Quelle (defconfig-Vorgaben) abgeleitet; der Containerbau prüft sie.
-- Nicht geprüft: Image-Bau, Paketbauten, `check.sh` (keine Containerlaufzeit auf MSI; Bauten auf dem Windows-PC/WSL
-  durch agent-nweh-senior25, Auftrag lead1).
+- toybox-Befehlsliste zuerst statisch aus der Quelle abgeleitet; der erste Containerbau (1.12., MSI) fand 7 Abweichungen (`:`, `getenforce`, `setenforce`, `sendevent`, `nbd_client`, `nbd_server` fehlen, `seq` kommt dazu). `commands.txt` und `[link]` folgen jetzt der gebauten Liste.
+- Geprüft mit Podman 5.4.2 auf MSI (1.12.): Image gebaut (lokaler Digest `sha256:0911afe1…`), alle sieben Rezepte
+  netzlos gebaut, Sysroot zusammengesetzt, `check.sh` bestanden (C++, Rust, C gegen `libzehos`). Der erste Lauf fand
+  zwei Fehler in der Abnahme selbst: Startdateien (`Scrt1.o`, `crti.o`) kamen ohne `-B<sysroot>/usr/lib` aus dem Image,
+  und `-DCMAKE_EXE_LINKER_FLAGS` ersetzte die `*_INIT`-Linkerflags der Toolchain-Datei. Beides behoben (Toolchain `-B`,
+  Map über `CMAKE_EXE_LINKER_FLAGS_RELEASE`, Rust `-C link-arg=-B…`). `libzehos` baut reproduzierbar (zwei Bauten, gleiche Hashes).
+- Image-Digest in `package.toml` bleibt Platzhalter: Er gilt nur für das lokal gebaute Image.
 
 ## Offen
 
-- **Containerlaufzeit auf MSI fehlt** (Benutzer `peter` nicht in `docker`, Podman nicht installiert); Klärung lead1 mit Peter.
-- **`libzehos`:** Header-Schnittstelle mit dem N3-F-Bearbeiter abstimmen, dann Rezept.
+- **`libzehos`, Annahmen über `/dev/zehos`, die der Vertrag offenlässt (N3-F muss sie so umsetzen oder der Vertrag ändert sich):**
+  1. `zehos_open` öffnet mit `O_NONBLOCK`, damit `zehos_poll_event` vor `poll` am Gerät (N4) 0 liefern kann.
+     `ZEHOS_IOC_PRESENT` muss trotzdem blockieren wie `present`.
+  2. Nach dem Schließen liefert `read` 0 (Dateiende), sobald keine Ereignisse mehr warten, und `ZEHOS_IOC_PRESENT` `-EPIPE`.
+     Daraus setzt die Bibliothek `zehos_should_exit`; `POLLHUP` wird zusätzlich ausgewertet, sobald `poll` am Gerät geht.
+  3. Die Bibliothek schreibt das Bild dicht (`stride_px = width`) ab Versatz 0 in den memfd; die Palette liegt
+     auf 4 Byte ausgerichtet direkt dahinter. Der memfd wächst mit größeren Bildern (Typ 10), er schrumpft nicht.
+  4. Lizenz `GPL-3.0-or-later` wie das Repository; ob `libzehos` für Apps unter anderen Lizenzen eine freiere Lizenz bekommt, entscheidet Peter.
 - `libc.a` und statische libstdc++-Archive sind absichtlich nicht im Sysroot; `linux-headers` ebenfalls nicht (bei Bedarf als eigenes `-dev`-Paket).
