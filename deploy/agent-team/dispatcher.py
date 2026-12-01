@@ -624,11 +624,15 @@ class Dispatcher:
                        f"scheitert ({self.failures} Versuche, {why}); Log {path or self._path('dispatch.log')}")
 
     def _requester(self, last_id):
-        # Der Lead, der den Auftrag gab, statt eines festen Nicks: jedes Team erreicht so seinen eigenen Lead
-        senders = [e["sender"] for e in self.entries if e["id"] <= last_id and e["trigger"]]
+        # Der Lead, der den Auftrag gab, statt eines festen Nicks: jedes Team erreicht so seinen eigenen Lead.
+        # Bei mehreren Auftraggebern nur der letzte; mit leerem --allow kann das jeder Absender sein.
+        senders = [e["sender"] for e in self.entries if self.acked < e["id"] <= last_id and e["trigger"]]
         return senders[-1] if senders else self.a.alert_to
 
     def alert(self, text):
+        if text.startswith(":"):   # kein Empfänger (leeres --alert-to): nur ins eigene Protokoll
+            self.log_event("Warnung ohne Empfänger: " + text[1:].strip())
+            return
         # Nicht blockieren, wenn teambot.py gerade nicht liest; dann bleibt es im eigenen Protokoll
         try:
             fd = os.open(self.a.outbox, os.O_WRONLY | os.O_NONBLOCK)
@@ -712,8 +716,8 @@ def parse_args(argv):
     p.add_argument("--limit-pattern", default="", help="eigener regulärer Ausdruck für die Limitmeldung")
     p.add_argument("--state", help="Zustandsverzeichnis (Standard: <home>/dispatch)")
     p.add_argument("--allow", default="", help="Kommaliste: nur diese Absender starten Läufe; leer = alle")
-    p.add_argument("--alert-to", default="agent-coordinator",
-                   help="Empfänger von Warnungen ohne Auftraggeber (Kontingent, Fehlschlag ohne auslösende Nennung)")
+    p.add_argument("--alert-to", default="",
+                   help="Empfänger von Warnungen ohne Auftraggeber (Kontingent, Fehlschlag ohne auslösende Nennung); leer = nur Protokoll")
     p.add_argument("--claude", default=os.environ.get("CLAUDE", os.path.expanduser("~/.local/bin/claude")))
     p.add_argument("--claude-arg", action="append", default=[], help="weiteres Argument für claude (mehrfach)")
     p.add_argument("--permission-mode", default="auto")

@@ -61,7 +61,7 @@ class Env:
         os.environ.update(FAKE_CALLS=self.calls, FAKE_EXIT="0", FAKE_SLEEP="0", FAKE_OUT="")
         self.now = 1000.0
         self.args = parse_args(["--nick", NICK, "--irc-dir", self.irc, "--home", self.dir, "--model", "m",
-                                "--claude", self.claude, "--quiet", "5", "--backoff", "60", *extra])
+                                "--claude", self.claude, "--quiet", "5", "--backoff", "60", "--alert-to", "agent-fallback", *extra])
         self.d = self.new()
 
     def new(self):
@@ -164,7 +164,8 @@ e.now += 31
 e.run_until_idle()
 assert len(e.calls_made()) == 2 and e.d.failures == 2
 warn = e.outbox()
-assert warn.startswith("agent-peter-lead: [dispatcher] agent-x:")  # an den Auftraggeber, nicht an --alert-to and "bis #1" in warn, warn
+# an den Auftraggeber, nicht an --alert-to
+assert warn.startswith("agent-peter-lead: [dispatcher] agent-x:") and "bis #1" in warn, warn
 e.now += 10000
 e.run_until_idle()
 assert len(e.calls_made()) == 2 and e.outbox() == ""                      # aufgegeben, kein Dauerversuch

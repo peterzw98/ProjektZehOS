@@ -1,7 +1,7 @@
 #!/bin/bash
 # Monitor-Quelle eines Teamagenten: neue IRC-Zeilen kompakt als "HH:MM nick -> ziel: text".
 #   team-watch.sh <irc-dir> <nick>         nur Nachrichten, die <nick> nennen (Spezialisten)
-#   team-watch.sh <irc-dir> <nick> --all   alles aus allen Kanälen (Koordinator)
+#   team-watch.sh <irc-dir> <nick> --all   alles aus allen Kanälen
 # Jede Stufe ist zeilengepuffert, sonst kommen Benachrichtigungen verspätet.
 dir=$1; nick=$2; mode=${3:-}
 [ -n "$dir" ] && [ -n "$nick" ] || { echo "Aufruf: team-watch.sh <irc-dir> <nick> [--all]" >&2; exit 2; }
