@@ -88,14 +88,14 @@ internal static unsafe partial class GarbageCollector
                 return SetupTlab(ref ac, buffer, requestSize);
             }
 
-            // ZehOS patch gc-freelist, see PATCHES.md: a free-list block of at least a TLAB's
-            // eighth before the bump space. With the bump space first, the small objects went into
+            // ZehOS patch gc-freelist, see PATCHES.md: a free-list block of at least 1/32 TLAB
+            // (256 bytes) before the bump space. With the bump space first, the small objects went into
             // the segment the large arrays had just opened while the room the sweep left lay unused:
             // every collection's survivors kept a few new segments, and the heap grew by about
             // 2 MiB per 10000 rounds of the sparse test. Smaller blocks follow the bump space as
             // before, so a refill does not take a TLAB of a few bytes while the segment has room.
             uint minSize = size > MinBlockSize ? size : MinBlockSize;
-            uint minBeforeBump = minSize > TlabSize / 8 ? minSize : TlabSize / 8;
+            uint minBeforeBump = minSize > TlabSize / 32 ? minSize : TlabSize / 32;
             buffer = AllocLargestFromFreeListRaw(minBeforeBump, out uint blockSize);
             if (buffer != null)
             {
