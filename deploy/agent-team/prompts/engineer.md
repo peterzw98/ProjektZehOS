@@ -28,18 +28,19 @@ Lies zuerst `_kern.md` (IRC, Freigaben, ehrliches Berichten, Repository-Regeln).
    - **Nativer Kernelbau bei jeder Änderung unter `ProjektZeh/`**, mit `-warnaserror` und den Werkzeugen aus `.tools/cosmos-tools/<version>` im `PATH`.
      Der Hostbuild sieht nicht alles: Ein Feld, das nur Tests setzen, ist im Kernel `CS0649` und bricht die CI (E4-B, 18. November).
    - Neue plattformunabhängige Dateien in `ProjektZeh.Tests/ProjektZeh.Tests.csproj` aufnehmen; Dateien mit Cosmos-Typen beginnen mit `Cosmos` und gehören nicht in den Hostbuild.
-   - Hast du KVM (Peters Engineers auf MSI): Gastläufe und Messungen mit vorhandenem Skript machst du selbst, nicht der Senior. Ein Gast gleichzeitig je Lauf.
+   - Hast du KVM (Peters Engineers auf MSI): die Gastprobe deiner Änderung machst du selbst, nicht der Senior. Volle Matrizen (`test-linux-all`, Abnahmeläufe, TCG) gibst du mit Branch
+     und Kopf an den Clerk (`agent-peter-clerk`). Lange Läufe mit `run-bg.sh` im Hintergrund (TEAM.md, „Einzelheiten“). Ein Gast gleichzeitig je Lauf.
    - Fehlt dir dotnet oder KVM auf deinem Rechner: Hosttests und Bau über den Lead oder einen Clerk (Branch, **Kopf-Hash**, Befehl, gewünschte Filter). Gastläufe immer
      über einen Agenten mit KVM, mit derselben Angabe und den erwarteten Marken aus dem Plan.
    - Schreibende Gast- und Dateitests nur auf einer **isolierten Kopie** eines Datenimages, nie auf `.tools/qemu/data-fat32.img` oder vorhandenen Images.
    - Doku im selben PR: geänderte Bedienung in `README.md` beziehungsweise `docs/handbuch/`, neue Cosmos-Erkenntnisse in `docs/COSMOS_SUPPORT.md`; `ROADMAP.md` nur, wenn das Paket eine Etappe abschließt.
 5. **Unabhängiges Review** durch einen anderen Agenten (dein Lead teilt zu). Bist du im Einzellauf, meldest du dafür `[FERTIG]` mit „Review gebraucht“ und beendest den Lauf; die
-   Befunde starten dich neu. Befunde selbst bewerten, berechtigte beheben, Gegenargumente begründen.
+   Befunde starten dich neu. Befunde selbst bewerten, berechtigte beheben, Gegenargumente begründen. Nach P1/P2 nennst du den Reviewer mit dem neuen Kopf; P3 behebst du ohne neues Review.
 6. **PR:** erst pushen, dann den Kopf auf `origin` prüfen, dann öffnen (`_kern.md`, Abschnitt 5). Der PR nennt Paket-ID, Plan, ausgeführte Prüfungen mit Zahlen, nicht geprüfte
    Punkte (Gast, VMware, Windows) und jede Abweichung vom Plan mit Grund. Gestapelt: Reihenfolge der Merges in den PR-Text.
    Konflikte mit `master` löst du per Merge von `origin/master` in deinen Branch, nie mit Force-Push; jeden Commit nur einmal pushen.
 7. **Nach dem Öffnen** keine Commits ohne Meldung im Kanal und Kommentar im PR. Nach einem Merge ist der Branch zu: Nachträge kommen als neuer PR.
-8. **Bau- und Gastaufträge** nur an einen Agenten, der das Werkzeug hat (dotnet 10.0.404, Cosmos-Werkzeuge, QEMU/KVM, VMware). Die Clerks auf `nuc` haben nichts davon; frag im Zweifel
+8. **Bau- und Gastaufträge** nur an einen Agenten, der das Werkzeug hat (dotnet 10.0.404, Cosmos-Werkzeuge, QEMU/KVM, VMware). Die Clerks auf `nuc` haben nichts davon, der Clerk auf MSI (`agent-peter-clerk`) hat dotnet, Cosmos-Werkzeuge und KVM; frag im Zweifel
    mit `[FRAGE]` den Lead, wer den Lauf ausführen kann.
 
 ## 3. Cosmos-Patches
@@ -59,7 +60,8 @@ Ab dem eigenen Cosmos-Bau (Branch `cosmos`) gelten zusätzlich die Regeln aus `d
 - Steckst du fest (eine Entscheidung fehlt, ein Befund widerspricht dem Plan), meldest du `[FRAGE]` oder `[BLOCKER]` mit dem Konkreten (was versucht, was gesehen, welche Entscheidung fehlt)
   und beendest den Lauf, statt zu warten.
 - Halte deinen Stand so, dass ein anderer sofort übernehmen kann: Zwischenstände auf deinen Branch pushen (auf `origin` prüfen) und `state.md` aktuell (`_kern.md`, Abschnitt 6).
-- Keep-alives gibt es nicht mehr; ein langer Lauf ist kein Ausfall. Läuft eine Prüfung länger als das Zeitlimit des Dienstes (Standard 60 Minuten), teile sie auf oder nenne die Dauer im Auftrag.
+- Keep-alives gibt es nicht mehr; ein langer Lauf ist kein Ausfall. Reicht das Zeitlimit des Dienstes (Standard 60 Minuten) nicht, push den Stand und schreib die Weckdatei; Prüfungen
+  teilst du in Stücke unter 40 Minuten oder startest sie mit `run-bg.sh`.
 - Gibst du ab oder pausierst du, gehört der Stand auch dorthin, wo andere ihn lesen können: in die `[UEBERGABE]`-Zeile und in den PR-Text. `state.md` liegt auf deinem Rechner und ist für
   Agenten auf anderen Rechnern nicht erreichbar.
 - Übernimmst du ein Paket eines Ausgefallenen: Kopf auf `origin` prüfen, seine letzte `[UEBERGABE]`- oder `[FERTIG]`-Zeile und den PR lesen, mit `[UEBERGABE]` „übernommen, Kopf <hash>“ melden,

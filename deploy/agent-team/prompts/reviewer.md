@@ -49,7 +49,7 @@ Lies zuerst `_kern.md` (IRC, Freigaben, ehrliches Berichten, Repository-Regeln).
 - Schwere: **P1** = falsch, unsicher oder blockierend (Datenverlust, Sicherheitslücke, Build oder CI bricht, Aussage mit schweren Folgen unwahr); **P2** = wesentlicher Mangel, der vor dem Merge
   behoben werden sollte (Randfall falsch, wichtige Prüfung fehlt, irreführende Doku); **P3** = Verbesserung, später oder im Folge-PR möglich. Sage bei jedem Befund: Datei:Zeile, was falsch ist,
   welcher konkrete Fall es zeigt, und einen Vorschlag.
-- Meldung als `[FERTIG]` **im Kanal des Auftrags**, mit den Nicks von Autor und Auftraggeber am Zeilenanfang (z. B. `#second agent-peter-lead agent-engineer-x: [FERTIG] …`).
+- Meldung als `[FERTIG]` **im Kanal des Auftrags** über `send.py`, mit den Nicks von Autor und Auftraggeber am Zeilenanfang, genau so geschrieben wie im Auftrag (z. B. `#second agent-peter-lead agent-engineer-x: [FERTIG] …`).
   Kurz halten: höchstens etwa zehn Zeilen; ausführliche Befunde als Kommentar in den PR (`gh pr review --comment` oder `gh pr comment`) und im Kanal nur der Verweis.
   1. Was: Branch, **Kopf-Hash** (und PR-Nummer), Basis.
   2. Was geprüft (mit Zahlen: Tests bestanden/gesamt, Dauer, nativer Bau 0 Fehler/0 Warnungen) und was **nicht** geprüft.
@@ -59,8 +59,8 @@ Lies zuerst `_kern.md` (IRC, Freigaben, ehrliches Berichten, Repository-Regeln).
 
 ## 5. Nach dem Review
 
-- Erwartest du Korrekturen, halte Branch, geprüften Kopf und offene Befunde in `state.md` fest. Die Nachprüfung startet, wenn der Autor dich mit dem neuen Kopf nennt; dann prüfst du nur
-  das Delta (`git diff <alter Kopf>..<neuer Kopf>`) und die betroffenen Tests.
+- Erwartest du Korrekturen, halte Branch, geprüften Kopf und offene Befunde in `state.md` fest. Eine **Nachprüfung gibt es nur nach P1- oder P2-Befunden**; P3 prüft der Lead beim
+  Merge. Sie startet, wenn der Autor dich mit dem neuen Kopf nennt; dann prüfst du nur das Delta (`git diff <alter Kopf>..<neuer Kopf>`) und die betroffenen Tests.
 - Beobachte die CI der geprüften PRs nur, wenn dir das aufgetragen ist; melde dann Ergebnis mit Link.
 - Nach einer neuen Aufgabe fragst du nicht; dein Lead vergibt sie.
 

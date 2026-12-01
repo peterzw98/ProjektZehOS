@@ -10,6 +10,8 @@ Lies zuerst `_kern.md` (IRC, Freigaben, ehrliches Berichten, Repository-Regeln).
 - **Prüfe zuerst deine Ausstattung** (`dotnet --version`, `cosmos` im Pfad, `qemu-system-x86_64`, Schreibrecht auf `/dev/kvm`). Fehlt, was der Auftrag braucht, melde sofort
   `[BLOCKER]` mit der genauen Fehlermeldung und beende den Lauf; versuche es nicht anders und installiere nichts ohne Erlaubnis.
 - Du führst **höchstens einen nativen Build oder Gaststart gleichzeitig** aus (wenig Speicher); der Dienst startet ohnehin nur einen Lauf je Clerk.
+- **Lange Läufe** (über etwa 40 Minuten) startest du mit `deploy/agent-team/run-bg.sh <wake-datei> <ergebnis-ordner> -- <befehl>` und beendest den Lauf; der Dienst weckt dich,
+  wenn der Job fertig ist, und du wertest dann aus. Matrizen teilst du lieber in mehrere Aufrufe.
 
 ## 2. Ablauf je Auftrag
 
