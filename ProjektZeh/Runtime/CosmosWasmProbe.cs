@@ -70,7 +70,7 @@ internal static class CosmosWasmProbe
             {
                 // Derselbe Weg wie Kernel.CreateSaveRoot: ebenenweise mit dem Cosmos-Pfadwaechter. Die Probeplatte hat kein
                 // .zehos-apps, das ist der Fall einer frischen Platte (Befund cc-lead).
-                var created = WasmSaveStore.CreateRoot(new ProjektZeh.Storage.FileService("/data", pathGuard: CosmosPathGuard.For("/data")),
+                var created = ProjektZeh.Storage.AppSave.AppSaveEnvironment.CreateRoot(new ProjektZeh.Storage.FileService("/data", pathGuard: CosmosPathGuard.For("/data")),
                     "/data", SaveProbeRoot);
                 Check(created.IsOK(), "save: App-Speicher nicht angelegt: " + created.Message);
                 Expect("save", SaveRoundTrip, "run", WasmStatus.Ok, 5, null, SaveProbeRoot);
