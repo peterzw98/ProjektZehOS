@@ -25,6 +25,9 @@ internal sealed class LinuxFileLocks
     /// <summary>Letztes Byte einer Sperre „bis zum Dateiende und darüber hinaus“ (l_len 0), wie Linux <c>OFFSET_MAX</c>.</summary>
     public const long ToEnd = long.MaxValue;
 
+    /// <summary>F4: Höchstzahl gehaltener Bereiche je Lauf; darüber meldet fcntl -ENOLCK (sonst wüchse die Liste samt O(n)-Suche unter dem FileGate ohne Grenze).</summary>
+    public const int MaxRanges = 4096;
+
     private readonly List<Range> _ranges = new();
 
     /// <summary>Eine gehaltene Sperre. <see cref="Ofd"/> null heißt POSIX-Sperre von <see cref="Pid"/>.</summary>
@@ -41,6 +44,9 @@ internal sealed class LinuxFileLocks
         /// <summary>flock-Sperre (ganze Datei, Besitzer ist immer die offene Datei). Sie trifft wie bei Linux nie auf fcntl-Sperren.</summary>
         public bool Flock;
     }
+
+    /// <summary>true, wenn ein weiteres Setzen die Grenze <see cref="MaxRanges"/> sprengen könnte (ein Setzen fügt höchstens zwei Bereiche hinzu).</summary>
+    public bool NearLimit => _ranges.Count + 2 > MaxRanges;
 
     /// <summary>Anzahl gehaltener Bereiche (Tests).</summary>
     public int Count => _ranges.Count;

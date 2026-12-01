@@ -340,6 +340,12 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
 
     public long CloneThread(ulong flags, ulong stack, ulong parentTid, ulong childTid, ulong tls)
     {
+        // F5: FS.base nur aus der Benutzerhälfte (wie arch_prctl); eine nichtkanonische Adresse brächte erst beim Start des Threads den Prozess um.
+        if ((flags & CloneSettls) != 0 && tls >= 0x0000_8000_0000_0000UL)
+        {
+            return -LinuxSyscalls.EPERM;
+        }
+
         // Linux: CLONE_THREAD braucht CLONE_SIGHAND, CLONE_SIGHAND braucht CLONE_VM (EINVAL).
         if (((flags & CloneThreadFlag) != 0 && (flags & CloneSighand) == 0) || ((flags & CloneSighand) != 0 && (flags & CloneVm) == 0))
         {

@@ -96,6 +96,26 @@ public sealed class LinuxFileLockTests
     }
 
     [TestMethod]
+    public void TabelleIstBegrenztUndMeldetENOLCK()
+    {
+        var (a, ma) = NewProcess(1);
+        int fa = OpenFile(a, ma);
+        const long ENOLCK = 37;
+        long r = 0;
+        int i = 0;
+        // F4: Lücken zwischen den Bereichen verhindern das Verschmelzen; irgendwann muss -ENOLCK kommen, nie unbegrenztes Wachstum.
+        for (; i < LinuxFileLocks.MaxRanges + 10 && r == 0; i++)
+        {
+            r = Lock(a, ma, fa, SetLk, Wr, 2L * i, 1);
+        }
+
+        Assert.AreEqual(-ENOLCK, r);
+        Assert.IsTrue(i <= LinuxFileLocks.MaxRanges + 1, $"Versuche {i}");
+        Assert.AreEqual(0, Lock(a, ma, fa, SetLk, Un, 0, 0), "Lösen geht immer");
+        Assert.AreEqual(0, Lock(a, ma, fa, SetLk, Wr, 0, 1), "danach wieder Platz");
+    }
+
+    [TestMethod]
     public void WriteLockBlocksOtherProcessUntilClose()
     {
         var (a, ma) = NewProcess(1);

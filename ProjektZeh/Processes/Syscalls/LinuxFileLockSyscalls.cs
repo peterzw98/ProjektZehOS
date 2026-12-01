@@ -111,6 +111,11 @@ internal static partial class LinuxSyscalls
         object? owner = ofd ? file : null;
         if (!get)
         {
+            if (type != LinuxFileLocks.Unlock && locking.FileLocks.NearLimit)
+            {
+                return -FileENOLCK; // F4: Tabelle voll
+            }
+
             return locking.FileLocks.TrySet(st.Dev, st.Ino, locking.LockOwner, owner, type, first, last) ? 0 : -EAGAIN;
         }
 
