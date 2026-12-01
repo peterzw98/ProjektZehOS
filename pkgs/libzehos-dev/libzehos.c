@@ -15,6 +15,10 @@
 
 #define API __attribute__((visibility("default")))
 
+/* Die Bibliothek kopiert Bilder dicht (stride = Breite) in den memfd; das Geraet nimmt stride_px bis
+ * ZEHOS_MAX_STRIDE_PX, also muss jede erlaubte Breite darunter liegen. */
+_Static_assert(ZEHOS_MAX_WIDTH <= ZEHOS_MAX_STRIDE_PX, "dichtes Bild ueberschreitet die Zeilenlaenge des Geraets");
+
 /* Fenster je Prozess sind auf 4 begrenzt; die Tabelle ist groesser, damit geerbte fds nach fork oder Fenster
  * mehrerer Threads nicht an der Tabelle scheitern, sondern am Kernel (-EMFILE). */
 #define SLOTS 16
@@ -80,11 +84,10 @@ static int present_frame(struct window *w, uint32_t format, uint32_t width, uint
         .memfd = w->memfd, .format = format, .offset = 0,
         .width = width, .height = height, .stride_px = width, .palette_offset = palette_offset,
     };
-    int r;
-    /* Ein Signal waehrend des blockierenden Bildes wiederholt den Aufruf; das Bild ist idempotent. */
-    while ((r = ioctl(w->fd, ZEHOS_IOC_PRESENT, &frame)) != 0 && errno == EINTR)
-        ;
-    if (r == 0)
+    /* Kein Wiederholen bei EINTR: PRESENT blockiert bei verdecktem Fenster beliebig lange, und ein Programm mit
+     * Signal-Flag (etwa SIGTERM) muss es nach dem Handler pruefen koennen. -EINTR geht an den Aufrufer, der das
+     * idempotente Bild erneut zeigen darf. */
+    if (ioctl(w->fd, ZEHOS_IOC_PRESENT, &frame) == 0)
         return 0;
     if (errno == EPIPE)
         w->closed = 1;

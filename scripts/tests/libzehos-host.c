@@ -150,6 +150,15 @@ int main(void)
     zehos_close(fd);
     CHECK(zehos_poll_event(fd, &ev) == -EBADF);
 
+    /* Ein Signal im blockierenden PRESENT kommt als -EINTR zurueck (kein stilles Wiederholen). */
+    fd = zehos_open("eintr", 10, 10);
+    CHECK(fd >= 0);
+    present_errno = EINTR;
+    CHECK(zehos_present(fd, px, 1, 1, 1) == -EINTR);
+    CHECK(zehos_should_exit(fd) == 0);
+    CHECK(zehos_present(fd, px, 1, 1, 1) == 0);
+    zehos_close(fd);
+
     /* -EPIPE aus PRESENT zaehlt als geschlossen. */
     fd = zehos_open(NULL, 10, 10);
     CHECK(fd >= 0 && last_create.title[0] == 0);

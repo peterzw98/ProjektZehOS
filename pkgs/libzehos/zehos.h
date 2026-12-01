@@ -32,7 +32,7 @@ enum {
 /* Grenzen des Geraets: Wunschgroesse und Bildgroesse wie present, Zeilenlaenge des Bildes im memfd. */
 #define ZEHOS_MAX_WIDTH 1920
 #define ZEHOS_MAX_HEIGHT 1200
-#define ZEHOS_MAX_STRIDE_PX 4096
+#define ZEHOS_MAX_STRIDE_PX 4096 /* Grenze von zehos_frame.stride_px beim direkten ioctl */
 #define ZEHOS_MAX_WINDOWS 4
 #define ZEHOS_TITLE_MAX 64
 
@@ -68,9 +68,13 @@ _Static_assert(sizeof(struct zehos_create) == 72, "zehos_create");
 _Static_assert(sizeof(struct zehos_frame) == 32, "zehos_frame");
 #endif
 
-/* Fenster anlegen (open von /dev/zehos plus ZEHOS_IOC_CREATE); fd >= 0 oder -errno. Der fd ist O_NONBLOCK und O_CLOEXEC. */
+/* Fenster anlegen (open von /dev/zehos plus ZEHOS_IOC_CREATE); fd >= 0 oder -errno. Der fd ist O_NONBLOCK und O_CLOEXEC.
+ * Den fd nur mit zehos_close schliessen: close(2) liesse den Eintrag der Bibliothek stehen, und ein spaeter unter
+ * derselben Nummer geoeffneter fd wuerde fuer dieses Fenster gehalten. Kopien (dup, fork, geerbte fds) kennt die
+ * Bibliothek nicht; sie liefert dafuer -EBADF. */
 int  zehos_open(const char *title, int width, int height);
-/* 32-Bit-Bild 0x00RRGGBB, stride_px in Pixeln (>= w); 0 oder -errno. Blockiert bei verdecktem oder inaktivem Fenster. */
+/* 32-Bit-Bild 0x00RRGGBB, stride_px in Pixeln (>= w); 0 oder -errno. Blockiert bei verdecktem oder inaktivem Fenster;
+ * ein Signal bricht mit -EINTR ab (beide present-Funktionen), das Programm prueft sein Flag und ruft erneut auf. */
 int  zehos_present(int fd, const uint32_t *pixels, int w, int h, int stride_px);
 /* 8-Bit-Bild mit 256-Farben-Palette (0x00RRGGBB), Zeilen dicht (stride = w); 0 oder -errno. */
 int  zehos_present_indexed(int fd, const uint8_t *idx, const uint32_t pal[256], int w, int h);
