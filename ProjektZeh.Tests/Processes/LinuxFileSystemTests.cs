@@ -471,6 +471,72 @@ public sealed class LinuxFileSystemTests
         }
     }
 
+    /// <summary>Wirft beim ersten Beginn einer Auflösung (etwa Einhängeliste nicht lesbar), sonst wie <see cref="RecordingLinks"/>.</summary>
+    private sealed class FailingBeginLinks : ILinuxDiskLinks
+    {
+        private readonly RecordingLinks _inner = new();
+
+        public bool FailNext = true;
+
+        public List<string> Calls => _inner.Calls;
+
+        public LinuxNodeKind KindStorageLocked(string parent, string name, out string found, out LinuxDiskEntry entry) =>
+            _inner.KindStorageLocked(parent, name, out found, out entry);
+
+        public void BeginResolveStorageLocked()
+        {
+            if (FailNext)
+            {
+                FailNext = false;
+                throw new IOException("Einhängeliste nicht lesbar");
+            }
+
+            _inner.BeginResolveStorageLocked();
+        }
+
+        public void EndResolveStorageLocked() => _inner.EndResolveStorageLocked();
+
+        public string ReadLinkStorageLocked(string full) => _inner.ReadLinkStorageLocked(full);
+
+        public bool CreateSymlinkStorageLocked(string full, string target) => _inner.CreateSymlinkStorageLocked(full, target);
+    }
+
+    [TestMethod]
+    public void FailedResolveBeginReleasesStorageLockAndResetsDepth()
+    {
+        string tmp = TempDir();
+        try
+        {
+            string root = Path.Combine(tmp, "root");
+            Directory.CreateDirectory(Path.Combine(root, "a"));
+            File.WriteAllText(Path.Combine(root, "a", "f"), "x");
+            var links = new FailingBeginLinks();
+            var store = DirectoryFileStore.Open(root, links, StringComparison.Ordinal).Value!;
+
+            // Wirft der Beginn, gibt es kein EndResolve: Die Sperre muss trotzdem frei sein, auch für einen anderen Thread.
+            Assert.ThrowsException<IOException>(() => store.BeginResolve());
+            Assert.IsFalse(ProjektZeh.Storage.StorageLock.IsHeldByCurrentThread, "Sperre nach fehlgeschlagenem Beginn frei");
+            var other = new System.Threading.Thread(() =>
+            {
+                using (ProjektZeh.Storage.StorageLock.Enter())
+                {
+                }
+            });
+            other.Start();
+            Assert.IsTrue(other.Join(TimeSpan.FromSeconds(10)), "anderer Thread bekommt StorageLock");
+
+            // Tiefe zurückgesetzt: Die nächste Auflösung ist wieder die äußere, beginnt und schließt die Klammer und gibt die Sperre frei.
+            store.BeginResolve();
+            store.EndResolve();
+            Assert.AreEqual("begin|end", string.Join("|", links.Calls));
+            Assert.IsFalse(ProjektZeh.Storage.StorageLock.IsHeldByCurrentThread, "Sperre nach der zweiten Auflösung frei");
+        }
+        finally
+        {
+            Directory.Delete(tmp, true);
+        }
+    }
+
     [TestMethod]
     public void ShortNamesDoNotReachLongNameEntries()
     {

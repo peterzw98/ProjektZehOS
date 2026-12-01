@@ -406,9 +406,21 @@ internal sealed class DirectoryFileStore : ILinuxFileStore
         if (_resolveDepth++ == 0)
         {
             _resolveScope = scope;
-            using (StorageLock.Enter()) // reentrant; die Form, die StorageLockCoverageTests als gesperrt erkennt
+            try
             {
-                _links.BeginResolveStorageLocked();
+                using (StorageLock.Enter()) // reentrant; die Form, die StorageLockCoverageTests als gesperrt erkennt
+                {
+                    _links.BeginResolveStorageLocked();
+                }
+            }
+            catch
+            {
+                // Der Aufrufer ruft EndResolve nur, wenn BeginResolve zurückkehrt: Ohne Rücksetzen bliebe die Tiefe stehen und
+                // StorageLock für immer gehalten (Review senior25, P3). _links hat _resolving erst am Ende gesetzt, braucht kein End.
+                _resolveDepth = 0;
+                _resolveScope = default;
+                scope.Dispose();
+                throw;
             }
 
             return;
