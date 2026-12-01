@@ -488,6 +488,7 @@ int main(int argc, char **argv)
 
     int nt = targeted();
     unsigned long total = 0, unknown_done = 0;
+    unsigned long dist[6] = {0}; /* Verteilung der Rueckgaben: 0/>0, -EFAULT, -EINVAL, -ENOSYS, sonstige negative */
     for (unsigned long i = 0; i < count; i++) {
         long nr;
         if (i % 50000 == 25000 && unknown_done < 20) {
@@ -509,8 +510,9 @@ int main(int argc, char **argv)
         default: break;
         }
         if (nr == 22) { nr = 293; a[1] |= 04000; }
-        call(nr, a[0], a[1], a[2], a[3], a[4], a[5]);
+        long rv = call(nr, a[0], a[1], a[2], a[3], a[4], a[5]);
         total++;
+        dist[rv == 0 ? 0 : rv > 0 ? 1 : rv == -14 ? 2 : rv == -22 ? 3 : rv == -38 ? 4 : 5]++;
         if (i % 512 == 0) refresh_aux();
         if (!sh->msg_ready && rawsc(72, 1, 1, 0, 0, 0, 0) < 0) {
             snprintf((char *)sh->msg, sizeof sh->msg, "STDOUT KAPUTT i=%lu nr=%ld a0=%llx a1=%llx a2=%llx a3=%llx a4=%llx a5=%llx\n", i, nr, (unsigned long long)a[0], (unsigned long long)a[1], (unsigned long long)a[2], (unsigned long long)a[3], (unsigned long long)a[4], (unsigned long long)a[5]);
@@ -520,6 +522,7 @@ int main(int argc, char **argv)
     }
     if (call(39, 0, 0, 0, 0, 0, 0) != parent) FEHLER("getpid am Ende anders");
     pr("fuzz aufrufe=%lu gezielt=%d\n", total, nt);
+    pr("fuzz verteilung ret0=%lu ret>0=%lu EFAULT=%lu EINVAL=%lu ENOSYS=%lu sonstige=%lu (ohne %lu Unbekannte-Nr-Aufrufe)\n", dist[0], dist[1], dist[2], dist[3], dist[4], dist[5], unknown_done);
 
     u64 beats_end = sh->beats;
     sh->done = 1;
