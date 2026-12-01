@@ -22,10 +22,10 @@ Stand 28.11. Die Prüfungen stammen von unterschiedlichen Köpfen. Für T1 und T
 | --- | --- | --- |
 | (1) S1 wie Linux | erfüllt | `test-linux-all` 41/41 (KVM 1 und 4 CPUs, TCG 1 CPU) nach T2 (`badptr` ohne Symlink, Gastbeleg `v7bsymlink`: `symlink` auf FAT liefert `EPERM`); mit V50-OOM-Satz 30/30 |
 | (2) Fehler nur im Prozess | erfüllt | T3 `test-linux-faults.py`: Seitenfehler, `ud2`, Division durch null, `SIGSEGV` ohne Handler und im Thread, je 2 Runden, 23/23 bei 1 und 4 CPUs; voller Speicher beendet nur die Kinder (`test-linux-oom-desktop.py` 7/7, Fix `task/lb-n2z-oom`) |
-| (3) 1000 Starts < 1 MiB | offen | Nach 100 Aufwärmstarts auf `502942a2` ohne Pool 852–916 KiB (4 CPUs) und 1.108–1.236 KiB (1 CPU). Der Pool lag bei 1.364–1.556 KiB und wurde zurückgestellt. Die Allokationsanalyse läuft. |
+| (3) 1000 Starts < 1 MiB | erfüllt | Auf `863d2e1fb` (`task/lb-n2z-fat-lookup`) nach 100 Aufwärmstarts und GC: 1 CPU 768/768 KiB, 4 CPUs 704/768 KiB (je 2 Läufe, `fails=0`, 3/3), Grenze 1024 KiB; FAT-Lookups je Start 17,2 → 12,0. Zuvor auf `502942a2` ohne Pool 852–916 KiB (4 CPUs) und 1.108–1.236 KiB (1 CPU); der Pool lag bei 1.364–1.556 KiB und wurde zurückgestellt. [Messbericht](2026-12-01-ladybird-n2z-messung.md) |
 | (4) Desktop und Wasm | erfüllt für den geprüften Vergleich | `master` `c042ab90` und Story `161f03ae` unter Windows/QEMU-TCG je 4/4, mit Normal- und Recovery-Bau, Desktop, Energieaktionen, Rechner und Doom. [T4-Bericht](2026-11-28-ladybird-n2z-t4-pc.md) |
 
-Das Tor bleibt wegen der Speichergrenze offen. Die Gastbefunde gelten für die genannten Prüfstände.
+Alle vier Torpunkte sind auf den genannten Ständen erfüllt (Punkt 3 am 1. Dezember auf `863d2e1fb`); Stufe 2 entfällt. Die Gastbefunde gelten für die genannten Prüfstände.
 
 Ladybird auf `161f03ae`: Abnahme 8/8, Dauerlauf `static` 4 CPUs 30/30 ohne Hänger, 1 GiB und 768 MiB je 3/3. Nicht geprüft: VMware, echte Hardware.
 
