@@ -25,13 +25,15 @@ public sealed class LinuxZehosDeviceTests
         public bool? Capture;
         public IZehosWindowSink Sink = null!;
 
-        public volatile bool Block, Entered;
+        public volatile bool Block, Entered, CloseOnRelease;
 
         public long Present(uint[] pixels, int width, int height, ILinuxAbort? abort)
         {
             Entered = true;
             while (Block)
                 Thread.Sleep(5);
+            if (CloseOnRelease)
+                Sink.Closed(); // der Benutzer schließt, während der Halter noch im Fenster steht
             Presents++;
             Last = pixels.AsSpan(0, width * height).ToArray();
             return 0;
@@ -281,6 +283,37 @@ public sealed class LinuxZehosDeviceTests
         Assert.IsTrue(t1.Join(5000));
         Assert.AreEqual(0L, holder);
         Assert.AreEqual(1, w.Presents);
+    }
+
+    [TestMethod]
+    public void PresentWaiterSeesCloseAfterWinningTheGate()
+    {
+        // Review-P3 (2): Der Halter gibt den Puffer erst frei, nachdem das Fenster geschlossen wurde; der Wartende bekommt ihn noch in
+        // derselben TryEnter-Scheibe und darf danach nicht mehr ins Fenster.
+        var host = new FakeHost();
+        LinuxZehosDevice d = Open(new ZehosDeviceHub(host), nonBlocking: false);
+        Ioctl(d, ZehosDeviceProtocol.IocCreate, Create(4, 4, "t"));
+        FakeWindow w = host.Windows[0];
+        w.Block = true;
+        w.CloseOnRelease = true;
+        var mem = new Mem(new byte[64]);
+        byte[] frame = Frame(5, 1, 0, 4, 4, 4, 0);
+
+        long holder = 1;
+        var t1 = new Thread(() => holder = d.Ioctl(ZehosDeviceProtocol.IocPresent, frame, _ => mem, null));
+        t1.Start();
+        Assert.IsTrue(SpinWait.SpinUntil(() => w.Entered, 5000));
+
+        long second = 1;
+        var t2 = new Thread(() => second = d.Ioctl(ZehosDeviceProtocol.IocPresent, frame, _ => mem, new Flag()));
+        t2.Start();
+        Thread.Sleep(120);
+        w.Block = false;
+        Assert.IsTrue(t1.Join(5000));
+        Assert.IsTrue(t2.Join(5000));
+        Assert.AreEqual(0L, holder);
+        Assert.AreEqual(-EPIPE, second);
+        Assert.AreEqual(1, w.Presents, "nach dem Schließen kein Bild mehr ins Fenster");
     }
 
     [TestMethod]

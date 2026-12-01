@@ -851,6 +851,9 @@ Hosttests `ZehosDeviceProtocolTests`, `LinuxZehosDeviceTests`, `LinuxZehosOpenTe
   Der Start nimmt denselben Weg wie `run --pkg` (gebundener Paketindex, Umgebung, Prozesse des Laufs), aber ohne Terminal: Ausgaben gehen als `LINUXRUN OUT`
   ins serielle Protokoll, das Ende als `LINUXRUN END`. Wie bei `run` läuft höchstens ein Programm zugleich; ein zweiter Start meldet „Es laeuft schon ein Programm“
   in der Statuszeile des Menüs. Nur Programme aus dem Menüstart haben ein Gerät (`run` im Terminal: `-ENODEV`).
+  Grenze: Das Menü prüft beim Klick nur, was sofort feststeht (Paket, `entry`, laufendes Programm); die ELF-Datei liest und lädt der Lauf danach in seinem
+  eigenen Thread, damit ein großes Programm den Desktop nicht anhält. Scheitert das (Datei beschädigt, kein Speicher, ungültiges ELF), steht der Fehler nur im
+  seriellen Protokoll (`LINUXRUN FAILED <Grund>`); im Desktop erscheint dann einfach kein Fenster.
 - **Schließen durch den Benutzer** (X am Fenster, `LINUXRUN WINDOW CLOSED pid=<n>`): kein eigenes Ereignis; `POLLHUP`, `read` liefert 0 nach dem Rest, PRESENT
   `-EPIPE`, `zehos_should_exit` 1. Lebt der Prozess mit diesem Fenster nach 5 s noch, bekommen **alle Prozesse des Laufs** `SIGTERM` (`LINUXRUN WINDOW SIGTERM <Anzahl>`),
   nach weiteren 2 s `SIGKILL` (`LINUXRUN WINDOW SIGKILL <Anzahl>`). Endet der Lauf vorher, kommt kein Signal. Die Frist läuft in einem eigenen Kernelthread,

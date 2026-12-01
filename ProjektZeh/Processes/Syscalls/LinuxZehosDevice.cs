@@ -196,14 +196,14 @@ internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILin
         }
     }
 
-    /// <summary>
-    /// ioctl auf dem Gerät. <paramref name="arg"/> enthält die Bytes des Arguments (Größe aus der ioctl-Nummer), <paramref name="resolveMemFd"/>
-    /// löst den fd aus <c>struct zehos_frame</c> im Aufrufer auf (null: -EBADF). Unbekannte Nummern -ENOTTY wie Linux.
-    /// </summary>
     /// <summary>Bekannte ioctl-Nummern; alle anderen -ENOTTY, bevor der Aufrufer ein Argument liest (Linux prüft die Nummer zuerst).</summary>
     public static bool KnownRequest(ulong request) =>
         request is ZehosDeviceProtocol.IocCreate or ZehosDeviceProtocol.IocPresent or ZehosDeviceProtocol.IocPointerCapture;
 
+    /// <summary>
+    /// ioctl auf dem Gerät. <paramref name="arg"/> enthält die Bytes des Arguments (Größe aus der ioctl-Nummer), <paramref name="resolveMemFd"/>
+    /// löst den fd aus <c>struct zehos_frame</c> im Aufrufer auf (null: -EBADF). Unbekannte Nummern -ENOTTY wie Linux.
+    /// </summary>
     public long Ioctl(uint request, ReadOnlySpan<byte> arg, Func<int, IZehosPixelSource?> resolveMemFd, ILinuxAbort? abort)
     {
         switch (request)
@@ -311,6 +311,15 @@ internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILin
 
         try
         {
+            lock (_gate)
+            {
+                // Der Puffer kann in derselben TryEnter-Scheibe frei werden, in der das Fenster geschlossen wurde (Halter kehrt danach zurück).
+                if (_hangup || _closed != 0)
+                {
+                    return -EPIPE;
+                }
+            }
+
             long r = ZehosDeviceProtocol.CheckFrame(frame, source.Length);
             if (r != 0)
             {
