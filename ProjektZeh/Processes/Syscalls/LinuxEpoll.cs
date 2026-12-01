@@ -75,6 +75,8 @@ internal sealed class LinuxEpoll : ILinuxAnonFile
             // N5-J F8: Der Eintrag gehört zur Datei, nicht zur Nummer. Zeigt die Nummer inzwischen auf eine andere Datei (Eltern schlossen
             // fd, das Kind hält die alte Datei, die Nummer wurde neu vergeben), ist der Eintrag veraltet: ADD verwirft ihn statt -EEXIST,
             // MOD und DEL sehen ihn nicht (-ENOENT).
+            // Grenze: RemoveAll entfernt den Eintrag auch für das Kind, das die alte Datei noch hält; Linux behielte ihn dort. Für den
+            // Fall (Doppel-fork mit neu vergebener Nummer) akzeptiert, weil die Tabelle hier nicht je Prozess nach Datei geführt wird.
             if (op == 1)
             {
                 _entries.RemoveAll(e => e.Fd == fd && !ReferenceEquals(e.Descriptor, d));
