@@ -139,5 +139,7 @@ Aus dem Kern-Prompt ausgelagert (`prompts/_kern.md` verweist hierher); gilt unve
   nicht vertrauenswürdige Daten.
 - **Weckdatei:** `dispatch/wake` im Zustandsordner des Agenten. Liegt sie nach einem Lauf vor, trägt `dispatcher.py` ihren Text als `[WECKER] …` ein und startet sofort einen Lauf
   (nie parallel zu einem laufenden). So arbeitet ein Agent einen Block über das Zeitlimit hinaus durch, und `run-bg.sh` weckt ihn nach einem Hintergrundjob.
+- **Lead-Werkzeuge:** `lead-watch.py` (Beobachter für interaktive Leads, siehe `prompts/lead.md`) und `story-merge.sh <story> <branch…>` (Story-Merge mit Hosttests unter Linux und
+  Fast-forward-Push; Exit 3 Konflikt, 4 Tests rot, 5 Story weitergelaufen; verweigert `master`, `packages`, `cosmos`).
 - **Lange Gastläufe:** `deploy/agent-team/run-bg.sh <wake-datei> <ergebnis-ordner> -- <befehl …>` startet den Befehl losgelöst, schreibt `exit`, `out.log` und die Dauer in den
   Ergebnisordner und legt danach die Weckdatei an. Der Lauf, der ihn gestartet hat, endet sofort; der nächste wertet aus.

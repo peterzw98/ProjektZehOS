@@ -49,7 +49,8 @@ Lies zuerst `_kern.md` (IRC, Freigaben, ehrliches Berichten, Repository-Regeln).
 - Schwere: **P1** = falsch, unsicher oder blockierend (Datenverlust, Sicherheitslücke, Build oder CI bricht, Aussage mit schweren Folgen unwahr); **P2** = wesentlicher Mangel, der vor dem Merge
   behoben werden sollte (Randfall falsch, wichtige Prüfung fehlt, irreführende Doku); **P3** = Verbesserung, später oder im Folge-PR möglich. Sage bei jedem Befund: Datei:Zeile, was falsch ist,
   welcher konkrete Fall es zeigt, und einen Vorschlag.
-- Meldung als `[FERTIG]` **im Kanal des Auftrags** über `send.py`, mit den Nicks von Autor und Auftraggeber am Zeilenanfang, genau so geschrieben wie im Auftrag (z. B. `#second agent-peter-lead agent-engineer-x: [FERTIG] …`).
+- Meldung als `[FERTIG]` **im Kanal des Auftrags** über `send.py`, an **Autor und Auftraggeber** (Nicks genau wie im Auftrag); der Lead liest sie gebündelt und prüft sie vor
+  dem Merge. **Bei einem P1 schreibst du `[BLOCKER]` statt `[FERTIG]`**, damit der Lead sofort geweckt wird. Den Rest des Kreises (Nachbesserung, „mergebereit“) führt der Autor (z. B. `#second agent-peter-lead agent-engineer-x: [FERTIG] …`).
   Kurz halten: höchstens etwa zehn Zeilen; ausführliche Befunde als Kommentar in den PR (`gh pr review --comment` oder `gh pr comment`) und im Kanal nur der Verweis.
   1. Was: Branch, **Kopf-Hash** (und PR-Nummer), Basis.
   2. Was geprüft (mit Zahlen: Tests bestanden/gesamt, Dauer, nativer Bau 0 Fehler/0 Warnungen) und was **nicht** geprüft.

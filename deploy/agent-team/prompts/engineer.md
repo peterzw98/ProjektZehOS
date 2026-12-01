@@ -36,6 +36,8 @@ Lies zuerst `_kern.md` (IRC, Freigaben, ehrliches Berichten, Repository-Regeln).
    - Doku im selben PR: geänderte Bedienung in `README.md` beziehungsweise `docs/handbuch/`, neue Cosmos-Erkenntnisse in `docs/COSMOS_SUPPORT.md`; `ROADMAP.md` nur, wenn das Paket eine Etappe abschließt.
 5. **Unabhängiges Review** durch einen anderen Agenten (dein Lead teilt zu). Bist du im Einzellauf, meldest du dafür `[FERTIG]` mit „Review gebraucht“ und beendest den Lauf; die
    Befunde starten dich neu. Befunde selbst bewerten, berechtigte beheben, Gegenargumente begründen. Nach P1/P2 nennst du den Reviewer mit dem neuen Kopf; P3 behebst du ohne neues Review.
+   Ist kein P1/P2 mehr offen, meldest du dem Lead **eine** Zeile `[FERTIG] <branch> @<kopf> mergebereit: <geprüft mit Zahlen>, Review ok, offen: …`;
+   erst diese Zeile weckt ihn sofort, alles andere liest er gebündelt.
 6. **PR:** erst pushen, dann den Kopf auf `origin` prüfen, dann öffnen (`_kern.md`, Abschnitt 5). Der PR nennt Paket-ID, Plan, ausgeführte Prüfungen mit Zahlen, nicht geprüfte
    Punkte (Gast, VMware, Windows) und jede Abweichung vom Plan mit Grund. Gestapelt: Reihenfolge der Merges in den PR-Text.
    Konflikte mit `master` löst du per Merge von `origin/master` in deinen Branch, nie mit Force-Push; jeden Commit nur einmal pushen.
