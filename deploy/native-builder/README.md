@@ -40,6 +40,17 @@ Vertrag: [N5-Plan, Abschnitt „Vertrag libzehos“](../../docs/superpowers/plan
 Jedes Rezept prüft die apk-Version im Image und bricht bei Abweichung ab. Das toybox-Rezept vergleicht die
 gebauten Befehle mit `pkgs/toybox/commands.txt`; weicht die Liste ab, werden Datei und `[link]` gemeinsam nachgezogen.
 
+Lizenztexte liegen in jedem Fremdpaket unter `usr/share/licenses/<id>/` und kommen aus der Originalquelle mit fester
+Prüfsumme (Alpine liefert sie nicht mit): musl `COPYRIGHT` aus `musl-1.2.6.tar.gz`, libcxx und libcxx-dev `COPYING3` und
+`COPYING.RUNTIME` aus `gcc-15.2.0.tar.xz` (je etwa 100 MB Download pro Bau), toybox `LICENSE` aus dem toybox-Archiv.
+Die Prüfsummen wurden einmal gegen die Signaturen der Projekte geprüft (Schlüssel im Kommentar der `package.toml`).
+
+`assemble-sysroot.py` prüft jede Bauausgabe wie ein Paket (`package2.Manifest`: Pfade nur unter `usr/`, `lib/`, `etc/`,
+keine `..`, nur reguläre Dateien, kein Symlink in `files/`), paketübergreifend wie im Gast (kein Pfad doppelt, keine Datei
+unter einem fremden Link), und verlangt, dass jedes Linkziel im fertigen Sysroot existiert. Das Sysroot entsteht in einem
+Nachbarordner und wird erst am Ende umbenannt. `build-native-package.py` lehnt den Platzhalter-Digest aus Nullen mit
+einer eigenen Meldung ab.
+
 ## Ablauf (Linux oder WSL, Podman oder Docker)
 
 ```sh

@@ -40,3 +40,8 @@ kopiere_paket musl-dev "usr/include/*" "usr/lib/*.o" "usr/lib/libssp_nonshared.a
     "usr/lib/libcrypt.a" "usr/lib/libdl.a" "usr/lib/libm.a" "usr/lib/libpthread.a" \
     "usr/lib/libresolv.a" "usr/lib/librt.a" "usr/lib/libutil.a" "usr/lib/libxnet.a"
 test -f "$OUT/usr/include/stdio.h" && test -f "$OUT/usr/lib/Scrt1.o"
+
+# Lizenztext aus der Quelle (Pruefsumme in package.toml), nicht aus dem Image: Alpine liefert ihn nicht mit.
+mkdir -p "$OUT/usr/share/licenses/musl-dev"
+tar -xzf /sources/musl-1.2.6.tar.gz -O musl-1.2.6/COPYRIGHT > "$OUT/usr/share/licenses/musl-dev/COPYRIGHT"
+test -s "$OUT/usr/share/licenses/musl-dev/COPYRIGHT"

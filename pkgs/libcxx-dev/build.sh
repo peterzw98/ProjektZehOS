@@ -38,3 +38,10 @@ pruefe_version libstdc++-dev 15.2.0-r5
 # Statische Archive (libstdc++.a, libsupc++.a, ...) bleiben draussen: das Sysroot linkt dynamisch.
 kopiere_paket libstdc++-dev "usr/include/c++/*"
 test -f "$OUT/usr/include/c++/15.2.0/vector"
+
+# Lizenztexte aus der GCC-Quelle (Pruefsumme in package.toml): GPL-3.0 und GCC Runtime Library Exception 3.1.
+# Entpacken ueber xz-utils wie im Containerfile (BusyBox tar -J scheitert an manchen Archiven).
+mkdir -p "$OUT/usr/share/licenses/libcxx-dev"
+xz -dc /sources/gcc-15.2.0.tar.xz | tar -xf - -C /tmp gcc-15.2.0/COPYING3 gcc-15.2.0/COPYING.RUNTIME
+cp /tmp/gcc-15.2.0/COPYING3 /tmp/gcc-15.2.0/COPYING.RUNTIME "$OUT/usr/share/licenses/libcxx-dev/"
+test -s "$OUT/usr/share/licenses/libcxx-dev/COPYING3" && test -s "$OUT/usr/share/licenses/libcxx-dev/COPYING.RUNTIME"

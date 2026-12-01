@@ -26,3 +26,6 @@ fi
 
 mkdir -p /output/files/usr/bin
 cp toybox /output/files/usr/bin/toybox
+# Lizenztext (0BSD) aus derselben Quelle, Pruefsumme in package.toml.
+mkdir -p /output/files/usr/share/licenses/toybox
+cp LICENSE /output/files/usr/share/licenses/toybox/LICENSE

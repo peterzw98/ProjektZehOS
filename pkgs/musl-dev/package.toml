@@ -1,2 +1,8 @@
 # Builder-Image aus deploy/native-builder/Containerfile; Platzhalter bis zum ersten Bau, dann lokalen Digest eintragen (alle Rezepte gemeinsam).
 image = "localhost/zehos-native-builder@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+
+[[source]]
+# Nur fuer den Lizenztext COPYRIGHT; Pruefsumme am 1.12. gegen musl-1.2.6.tar.gz.asc (Schluessel 8364 8929 0BB6 B70F 99FF DA05 56BC DB59 3020 450F) geprueft.
+name = "musl-1.2.6.tar.gz"
+url = "https://musl.libc.org/releases/musl-1.2.6.tar.gz"
+sha256 = "d585fd3b613c66151fc3249e8ed44f77020cb5e6c1e635a616d3f9f82460512a"

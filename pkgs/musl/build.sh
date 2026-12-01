@@ -36,3 +36,8 @@ kopiere_paket() {
 
 pruefe_version musl 1.2.6-r3
 kopiere_paket musl "lib/ld-musl-x86_64.so.1"
+
+# Lizenztext aus der Quelle (Pruefsumme in package.toml), nicht aus dem Image: Alpine liefert ihn nicht mit.
+mkdir -p "$OUT/usr/share/licenses/musl"
+tar -xzf /sources/musl-1.2.6.tar.gz -O musl-1.2.6/COPYRIGHT > "$OUT/usr/share/licenses/musl/COPYRIGHT"
+test -s "$OUT/usr/share/licenses/musl/COPYRIGHT"

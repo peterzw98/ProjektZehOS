@@ -38,3 +38,10 @@ pruefe_version libstdc++ 15.2.0-r5
 pruefe_version libgcc 15.2.0-r5
 kopiere_paket libstdc++ "usr/lib/libstdc++.so.6.0.34"
 kopiere_paket libgcc "usr/lib/libgcc_s.so.1"
+
+# Lizenztexte aus der GCC-Quelle (Pruefsumme in package.toml): GPL-3.0 und GCC Runtime Library Exception 3.1.
+# Entpacken ueber xz-utils wie im Containerfile (BusyBox tar -J scheitert an manchen Archiven).
+mkdir -p "$OUT/usr/share/licenses/libcxx"
+xz -dc /sources/gcc-15.2.0.tar.xz | tar -xf - -C /tmp gcc-15.2.0/COPYING3 gcc-15.2.0/COPYING.RUNTIME
+cp /tmp/gcc-15.2.0/COPYING3 /tmp/gcc-15.2.0/COPYING.RUNTIME "$OUT/usr/share/licenses/libcxx/"
+test -s "$OUT/usr/share/licenses/libcxx/COPYING3" && test -s "$OUT/usr/share/licenses/libcxx/COPYING.RUNTIME"
