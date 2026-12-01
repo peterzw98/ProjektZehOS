@@ -679,14 +679,16 @@ public sealed unsafe class UserPageTable : IDisposable
         PerCpuState[] states = SchedulerManager.GetAllCpuStates()!;
         // ZehOS patch tlb-shootdown-stats, see PATCHES.md: the waiting thread, read with interrupts masked so that a
         // switch between reading the CPU and its thread cannot hand over another thread. Its switch-out count
-        // only changes while it is off CPU, so the difference after the wait counts switches during it.
+        // only changes while it is off CPU, so the difference after the wait counts switches during it. The
+        // count is read in the same masked section: a preemption before reading it would be lost.
         SchedulerThread? waiter;
+        uint switchesBefore;
         using (InternalCpu.DisableInterruptsScope())
         {
             waiter = SchedulerManager.CurrentCpuState?.CurrentThread;
+            switchesBefore = waiter is null ? 0 : Volatile.Read(ref waiter._switchOuts);
         }
 
-        uint switchesBefore = waiter is null ? 0 : Volatile.Read(ref waiter._switchOuts);
         long resends = 0;
         long start = Stopwatch.GetTimestamp();
         Send(in set, epochs, states, resendOnly: false);
