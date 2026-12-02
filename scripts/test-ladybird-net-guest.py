@@ -1,0 +1,314 @@
+#!/usr/bin/env python3
+"""N6-F: Ladybird im ZehOS-Gast laedt Seiten ueber HTTP und HTTPS (Test-CA) vom Host; falsche CA zeigt einen Fehler.
+
+Der Host stellt (an 127.0.0.1, im Gast 10.0.2.2) einen HTTP-Server (Port 18080) und einen HTTPS-Server (Port 18443) bereit.
+Das Testrepo (scripts/build-ladybird-net-repo.py) liefert eine Startseite, die http://10.0.2.2:18080/go aufruft; dort
+bestimmt der Testlauf per 302, was geladen wird. Drei Stufen je Gast:
+  https    Serverzertifikat von der Test-CA, die im Paket ca-certificates steht: Seite mit 40 Bildern (gleichzeitig,
+           je 0,3 s verzoegert), Schriftmessung 'DejaVu Sans' gegen Ersatzschrift, Meldung an /report. Bildschirmfoto.
+  http     dieselbe Seite ueber HTTP.
+  wrongca  Zertifikat einer zweiten, nicht vertrauten CA: Handshake scheitert (Serverprotokoll), die Seite wird nicht
+           ausgeliefert, das Fenster bleibt bedienbar und schliesst mit exit 0 (Hub beendet sich geordnet).
+Bildschirmfotos und Protokolle liegen im Arbeitsordner. Ein Gast je Aufruf; --runs wiederholt die drei Stufen im selben Gast.
+"""
+
+import argparse
+import http.server
+import re
+import runpy
+import socketserver
+import ssl
+import struct
+import subprocess
+import threading
+import time
+import zlib
+from pathlib import Path
+from urllib.parse import urlparse, parse_qs
+
+ROOT = Path(__file__).resolve().parents[1]
+HTTP_PORT, HTTPS_PORT = 18080, 18443
+IMAGES = 40
+BACKGROUND = bytes((34, 102, 68))
+START_PAGE = ('<!doctype html><meta charset="utf-8"><body style="background:#226644">'
+              '<script>location.replace("http://10.0.2.2:%d/go")</script>' % HTTP_PORT)
+PAGE = """<!doctype html><meta charset="utf-8"><title>N6-F</title>
+<body style="margin:0;background:#226644;color:#fff;font:20px 'DejaVu Sans',sans-serif">
+<p style="padding:20px">N6-F Netzprobe %(scheme)s</p>
+<script>
+var loaded=0, failed=0, total=%(images)d;
+function width(f){var s=document.createElement('span');s.style.cssText='position:absolute;font-size:40px;font-family:'+f;
+  s.textContent='mmmmmmmmmmlli';document.body.appendChild(s);var w=s.getBoundingClientRect().width;s.remove();return w}
+function report(){
+  var q='scheme=%(scheme)s&imgok='+imgok+'&loaded='+loaded+'&failed='+failed+'&dv='+width("'DejaVu Sans',monospace")+'&mono='+width('monospace')
+       +'&dvs='+width("'DejaVu Sans',serif")+'&serif='+width('serif');
+  new Image().src='/report?'+q;
+}
+var imgok=0, imgbad=0;
+function done(){ if(loaded+failed==total && imgok+imgbad==1) report(); }
+var probe=new Image(); probe.onload=function(){imgok++;done()}; probe.onerror=function(){imgbad++;done()};
+probe.src='/i/probe.png?'+Math.random();
+for(var i=0;i<total;i++){
+  fetch('/i/'+i+'.png?'+Math.random()).then(function(r){return r.arrayBuffer()}).then(function(b){
+    if(b.byteLength>0)loaded++;else failed++;done()}).catch(function(){failed++;done()});}
+</script>"""
+
+
+def png_pixel() -> bytes:
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 16, 16, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress((b"\0" + b"\xff\x80\x00" * 16) * 16)) + chunk(b"IEND", b""))
+
+
+def openssl(*args: str, cwd: Path) -> None:
+    subprocess.run(["openssl", *args], cwd=cwd, check=True, capture_output=True)
+
+
+def make_pki(directory: Path) -> None:
+    """Zwei CAs (a vertraut, b nicht) und je ein Serverzertifikat fuer IP 10.0.2.2."""
+    directory.mkdir(parents=True, exist_ok=True)
+    for name in ("a", "b"):
+        openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", f"ca-{name}.key", "-out", f"ca-{name}.pem",
+                "-days", "30", "-subj", f"/CN=ZehOS N6-F Test-CA {name.upper()}", cwd=directory)
+        openssl("req", "-newkey", "rsa:2048", "-nodes", "-keyout", f"server-{name}.key", "-out", f"server-{name}.csr",
+                "-subj", "/CN=10.0.2.2", cwd=directory)
+        (directory / f"ext-{name}.cnf").write_text("subjectAltName=IP:10.0.2.2\nbasicConstraints=CA:FALSE\n")
+        openssl("x509", "-req", "-in", f"server-{name}.csr", "-CA", f"ca-{name}.pem", "-CAkey", f"ca-{name}.key",
+                "-CAcreateserial", "-out", f"server-{name}.pem", "-days", "30", "-extfile", f"ext-{name}.cnf", cwd=directory)
+
+
+class State:
+    def __init__(self, pki: Path):
+        self.pki = pki
+        self.lock = threading.Lock()
+        self.mode = "https"
+        self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.select("a")
+        self.reset()
+
+    def select(self, ca: str) -> None:
+        self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.context.load_cert_chain(self.pki / f"server-{ca}.pem", self.pki / f"server-{ca}.key")
+
+    def reset(self) -> None:
+        with self.lock:
+            self.reports, self.images, self.failed_handshakes = [], 0, 0
+            self.tls_ok, self.active, self.peak, self.gets, self.go = 0, 0, 0, [], 0
+
+
+def make_handler(state: State, scheme: str):
+    class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *args):
+            pass
+
+        def send(self, code, body=b"", kind="text/html", extra=()):
+            self.send_response(code)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            for key, value in extra:
+                self.send_header(key, value)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            url = urlparse(self.path)
+            with state.lock:
+                state.gets.append(f"{scheme} {url.path}")
+            if url.path == "/go":
+                state.go += 1
+                if state.mode == "http":
+                    target = f"http://10.0.2.2:{HTTP_PORT}/index.html"
+                else:
+                    target = f"https://10.0.2.2:{HTTPS_PORT}/index.html"
+                self.send(302, extra=(("Location", target), ("Cache-Control", "no-store")))
+            elif url.path == "/index.html":
+                self.send(200, (PAGE % {"scheme": scheme, "images": IMAGES}).encode(), extra=(("Cache-Control", "no-store"),))
+            elif url.path.startswith("/i/"):
+                time.sleep(0.3)  # haelt Verbindungen gleichzeitig offen
+                with state.lock:
+                    state.images += 1
+                self.send(200, png_pixel(), "image/png", (("Cache-Control", "no-store"),))
+            elif url.path == "/report":
+                with state.lock:
+                    state.reports.append({k: v[0] for k, v in parse_qs(url.query).items()})
+                self.send(200, png_pixel(), "image/png")
+            else:
+                self.send(404)
+
+    return Handler
+
+
+class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+    request_queue_size = 128
+
+    def __init__(self, port: int, state: State, tls: bool):
+        self.state, self.tls = state, tls
+        super().__init__(("127.0.0.1", port), make_handler(state, "https" if tls else "http"))
+
+    def finish_request(self, request, client_address):
+        state = self.state
+        if self.tls:
+            try:
+                request.settimeout(20)
+                request = state.context.wrap_socket(request, server_side=True)
+            except (ssl.SSLError, OSError):
+                with state.lock:
+                    state.failed_handshakes += 1
+                return
+            with state.lock:
+                state.tls_ok += 1
+        with state.lock:
+            state.active += 1
+            state.peak = max(state.peak, state.active)
+        try:
+            super().finish_request(request, client_address)
+        except OSError:
+            pass
+        finally:
+            with state.lock:
+                state.active -= 1
+
+
+def wait_until(condition, timeout: float, what: str):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        value = condition()
+        if value:
+            return value
+        time.sleep(0.5)
+    raise RuntimeError(f"Zeitueberschreitung: {what}")
+
+
+def page_lines(guest, rechner, mark) -> bytes:
+    output = rechner.serial_since(guest, mark)
+    return b"".join(bytes.fromhex(value) for value in re.findall(r"LINUXRUN OUT ([0-9A-Fa-f]+)", output))
+
+
+def close_window(guest, rechner, window, origin) -> float:
+    """Wie close_window der Fensterprobe, aber mit 15 s statt 5 s: Mit offenen Netzverbindungen dauert das Ende laenger."""
+    x, y = origin
+    mark = guest.mark()
+    started = time.monotonic()
+    guest.qmp.click(x + window["FRAME_SIZE"][0] - 18, y - 20, *guest.size)
+    try:
+        ended = rechner.wait_at(guest, "LINUXRUN END exit 0", 15, mark)
+    except TimeoutError:
+        guest.shot("close-retry")
+        print("LADYBIRD_NET Hinweis: erster Klick auf Schliessen ohne Wirkung, zweiter Klick", flush=True)
+        guest.qmp.click(x + window["FRAME_SIZE"][0] - 18, y - 20, *guest.size)
+        ended = rechner.wait_at(guest, "LINUXRUN END exit 0", 30, mark)
+    output = rechner.serial_since(guest, mark)
+    if "LINUXRUN WINDOW CLOSED" not in output or "LINUXRUN WINDOW SIG" in output:
+        raise RuntimeError("Fenster nicht geordnet beendet")
+    return ended - started
+
+
+def phase(guest, helpers, window, state: State, mode: str, run: int, origin):
+    rechner, picture = helpers["rechner"], helpers["Picture"]
+    state.mode = mode
+    state.select("b" if mode == "wrongca" else "a")
+    state.reset()
+    mark = guest.mark()
+    guest.launch("Ladybird")
+    guest.wait("LINUXRUN BEGIN /usr/lib/ladybird/bin/ladybird-zehos", 180, mark)
+    name = f"{mode}-{run}"
+    if mode == "wrongca":
+        wait_until(lambda: state.failed_handshakes >= 1, 150, "kein TLS-Handshake-Versuch")
+        time.sleep(8)  # Zeit fuer die Fehlerseite
+        # Die Fensterposition wandert von Start zu Start; die Fehlerseite hat weissen Grund.
+        origin = window["content_origin"](picture(guest.shot(f"ladybird-net-{name}")), b"\xff\xff\xff")
+        if origin is None:
+            raise RuntimeError("Fehlerseite im Fenster nicht gefunden")
+        if state.reports or state.images:
+            raise RuntimeError("Seite wurde trotz falscher CA ausgeliefert")
+        if "LINUXRUN END" in rechner.serial_since(guest, mark):
+            raise RuntimeError("Hub beendete sich nach dem Zertifikatsfehler")
+        seconds = close_window(guest, rechner, window, origin)
+        print(f"LADYBIRD_NET PASS Lauf={run} Stufe=wrongca Handshake-Fehler={state.failed_handshakes} "
+              f"Hub-lebt=1 Ende={seconds:.2f}s", flush=True)
+        return origin
+    report = wait_until(lambda: state.reports[0] if state.reports else None, 180, f"keine Seitenmeldung ({mode})")
+    if int(report["loaded"]) != IMAGES or int(report["failed"]) != 0:
+        raise RuntimeError(f"Bilder: {report}; Server: Bilder={state.images} peak={state.peak} gets={len(state.gets)}")
+    if not (float(report["dv"]) != float(report["mono"]) and float(report["dvs"]) != float(report["serif"])):
+        raise RuntimeError(f"DejaVu Sans nicht aufgeloest: {report}")
+    expected = f"ZEHOS_PAGE {mode.replace('https', 'https')}://10.0.2.2:{HTTPS_PORT if mode == 'https' else HTTP_PORT}/index.html"
+    found = None
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and found is None:
+        frame = picture(guest.shot(f"ladybird-net-{name}"))
+        found = window["content_origin"](frame, BACKGROUND)
+        time.sleep(1)
+    if found is None:
+        raise RuntimeError("Fensterinhalt nicht gefunden")
+    seconds = close_window(guest, rechner, window, found)
+    # stdout des Programms ist eine Pipe und wird erst beim Beenden geleert.
+    wait_until(lambda: expected.encode() in page_lines(guest, rechner, mark), 15, f"Marke {expected}")
+    extra = f" Verbindungen-gleichzeitig={state.peak} TLS-Handshakes={state.tls_ok}" if mode == "https" else \
+        f" Verbindungen-gleichzeitig={state.peak}"
+    print(f"LADYBIRD_NET PASS Lauf={run} Stufe={mode} Abrufe={report['loaded']}/{IMAGES} Bilddecoder-Probe={report['imgok']} "
+          f"Schrift=dv{report['dv']}/mono{report['mono']}{extra} Ende={seconds:.2f}s", flush=True)
+    return found
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--iso", type=Path, required=True)
+    parser.add_argument("--repo", type=Path, required=True, help="Netz-Testrepo aus build-ladybird-net-repo.py")
+    parser.add_argument("--pki", type=Path, required=True, help="Ordner fuer die Test-CAs (wird angelegt, wenn leer)")
+    parser.add_argument("--work", type=Path, required=True)
+    parser.add_argument("--accel", choices=("kvm", "tcg", "whpx"), default="kvm")
+    parser.add_argument("--runs", type=int, default=1)
+    parser.add_argument("--modes", default="https,http,wrongca")
+    parser.add_argument("--make-pki-only", action="store_true")
+    args = parser.parse_args()
+    if not (args.pki / "ca-a.pem").exists():
+        make_pki(args.pki)
+    if args.make_pki_only:
+        return 0
+    work = args.work.resolve()
+    work.mkdir(parents=True)
+    state = State(args.pki)
+    servers = [Server(HTTP_PORT, state, False), Server(HTTPS_PORT, state, True)]
+    for server in servers:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    package_guest = runpy.run_path(str(ROOT / "scripts/test-ladybird-package-guest.py"))
+    helpers = runpy.run_path(str(ROOT / "scripts/test-doom-native-guest.py"))
+    window = runpy.run_path(str(ROOT / "scripts/test-ladybird-window-guest.py"))
+    tools = package_guest["load_tools"]()
+    disk = work / "data.qcow2"
+    package_guest["create_disk"](args.repo.resolve(), disk)
+    port = tools.free_port()
+    vm = tools.start_qemu(args.iso.resolve(), disk, work, port, args.accel, None, memory="2048M")
+    guest = tools.Guest(work, port, "", time.monotonic())
+    try:
+        guest.wait("Desktop ist bereit", 240)
+        guest.connect()
+        guest.login(first=True)
+        guest.shell()
+        guest.dhcp()
+        packages = package_guest["PACKAGES"] + ("libzehos",)
+        guest.pkg("native update --from /data/testrepo", f"Katalog v2 geladen (Generation 1, {len(packages)} Pakete).")
+        package_guest["check_packages"](guest, "native install --from /data/testrepo ladybird", "v2 installiert:", packages)
+        guest.desktop()
+        origin = None
+        for run in range(1, args.runs + 1):
+            for mode in args.modes.split(","):
+                origin = phase(guest, helpers, window, state, mode, run, origin)
+        return 0
+    finally:
+        if vm.poll() is None:
+            vm.kill()
+            vm.wait()
+        for server in servers:
+            server.shutdown()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
