@@ -15,6 +15,8 @@ targets=(AudioServer Compositor Hub ImageDecoder MediaServer RequestServer Syste
     VideoDecoderServer WebContent WebDriver WebRTCClient js)
 tmp=$(mktemp -d)
 trap 'rm -f -- "$tmp/archives" "$tmp/deps" "$tmp/ffmpeg" "$tmp/ffmpeg.o"; rmdir -- "$tmp"' EXIT
+# musl zeigt für seine eigene libc den ELF-Interpreterpfad an. Beide Loader müssen bytegleich sein.
+cmp "$loader" /lib/ld-musl-x86_64.so.1
 
 for target in "${targets[@]}"; do
     elf="$build/bin/$target"
@@ -35,6 +37,7 @@ for target in "${targets[@]}"; do
         exit 1
     fi
     awk -v root="$sysroot/" '
+        $1 == "libc.musl-x86_64.so.1" && $3 == "/lib/ld-musl-x86_64.so.1" { next }
         $2 == "=>" && index($3, root "usr/lib/") != 1 && index($3, root "lib/") != 1 {
             print "Abhaengigkeit ausserhalb Sysroot: " $0 > "/dev/stderr"; bad = 1
         }
@@ -118,6 +121,7 @@ cc -o "$tmp/ffmpeg" "$tmp/ffmpeg.o" "$vcpkg/lib/libavutil-ladybird.a" -lm -pthre
 ffmpeg=$("$tmp/ffmpeg")
 printf '\nFFmpeg-Lizenz und Konfiguration\n%s\n' "$ffmpeg"
 grep -q '^LGPL version 2\.1 or later$' <<< "$ffmpeg"
+grep -q -- '--disable-vulkan' <<< "$ffmpeg"
 if grep -Eq -- '--enable-(gpl|version3|nonfree)([[:space:]]|$)' <<< "$ffmpeg"; then
     echo 'Unerwartete FFmpeg-Lizenzkonfiguration.' >&2
     exit 1
