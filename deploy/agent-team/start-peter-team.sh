@@ -19,7 +19,8 @@ export PATH_PREFIX=${PATH_PREFIX:-$HOME/.dotnet:$HOME/.local/bin:$HOME/.local/op
 export DISPATCH_PARALLEL=${DISPATCH_PARALLEL:-3}
 # Wer Auftraege geben darf: Peters Leads (feste Nicks, siehe TEAM.md); dieselben duerfen Laeufe starten
 export TEAM_ASSIGNERS=${TEAM_ASSIGNERS:-agent-peter-lead,agent-nweh-lead1,agent-nweh-lead2}
-export DISPATCH_ALLOW=${DISPATCH_ALLOW:-$TEAM_ASSIGNERS}
+# agent-nweh-senior25 (Codex auf dem PC, Ladybird-Bau) darf Laeufe der MSI-Agenten anstossen, ist aber kein Auftraggeber (Peter, 2.12.)
+export DISPATCH_ALLOW=${DISPATCH_ALLOW:-$TEAM_ASSIGNERS,agent-nweh-senior25}
 [ -r "$IRCKEY_FILE" ] || { echo "start-peter-team: IRC-Passwort fehlt ($IRCKEY_FILE)" >&2; exit 1; }
 mkdir -p "$PROJECT_COORDINATOR_BASE"
 log=$PROJECT_COORDINATOR_BASE/start.log
