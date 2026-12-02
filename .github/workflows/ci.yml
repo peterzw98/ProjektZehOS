@@ -28,7 +28,8 @@ jobs:
       code: ${{ steps.filter.outputs.code }}
     steps:
       # Ein PR, der nur Markdown oder Dateien unter docs/ aendert, braucht keinen Kernelbuild. Als Bedingung am Job
-      # statt als Pfadfilter am Workflow, damit uebersprungene Jobs spaeter als Pflichtpruefung nicht haengen bleiben.
+      # statt als Pfadfilter am Workflow, damit der Workflow immer laeuft. Als Pflichtpruefung der Branch-Schutzregel gilt nur
+      # der Aggregat-Job "CI ok" (siehe unten): einzeln als Pflicht eingetragene Jobs blieben bei Doku-PRs auf "Expected" haengen.
       - name: Check whether anything but documentation changed
         id: filter
         env:
@@ -507,3 +508,24 @@ jobs:
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 14
+
+  # Einzige Pflichtpruefung der Branch-Schutzregel (Status "CI ok"): bei der Regel nur diesen Job eintragen, nicht die Einzeljobs.
+  # Laeuft immer, auch wenn Jobs fehlschlagen oder bei Doku-PRs uebersprungen werden. failure und cancelled eines Jobs lassen ihn
+  # scheitern; success und skipped (Doku-PR ueber "Detect code changes") zaehlen als ok. Neue Jobs hier in needs eintragen.
+  ci-ok:
+    name: CI ok
+    if: always()
+    needs: [changes, tests, lint, tests-windows, kernel, release-images, netsurf, rechner, guest, guest-recovery]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require all jobs to have succeeded or been skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          bad=$(echo "$NEEDS" | jq -r 'to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | .key')
+          if [ -n "$bad" ]; then
+            echo "::error::Fehlgeschlagen oder abgebrochen: $(echo "$bad" | tr '\n' ' ')"
+            exit 1
+          fi
