@@ -820,6 +820,18 @@ internal static partial class LinuxSyscalls
             return -SockErr.EOPNOTSUPP;
         }
 
-        return name is SoSndbuf or SoRcvbuf or SoPasscred or SoPasssec ? 0 : -SockErr.ENOPROTOOPT;
+        if (name is not (SoSndbuf or SoRcvbuf or SoPasscred or SoPasssec))
+        {
+            return -SockErr.ENOPROTOOPT;
+        }
+
+        // Linux liest den Wert (int) aus dem Benutzerspeicher: zu kurz -EINVAL, ungültiger Zeiger -EFAULT (Fuzz-Review N5-J).
+        if (len < 4)
+        {
+            return -SockErr.EINVAL;
+        }
+
+        Span<byte> wert = stackalloc byte[4];
+        return val + 4 < val || !p.Memory.TryRead(val, wert) ? -SockErr.EFAULT : 0;
     }
 }
