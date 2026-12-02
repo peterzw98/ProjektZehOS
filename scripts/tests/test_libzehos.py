@@ -16,10 +16,10 @@ class LibzehosCopyTests(unittest.TestCase):
         for name in ("zehos.h", "libzehos.c"):
             self.assertEqual((LIB / name).read_bytes(), (DEV / name).read_bytes(), name)
 
-    def test_recipes_carry_repo_license(self):
-        # Beide Pakete legen COPYING unter usr/share/licenses/<id>/ ab; es muss der Lizenztext des Repositorys sein.
-        # Zeilenenden ignorieren: LICENSE ist text=auto (Windows-Checkout CRLF), pkgs/** immer LF.
-        expected = (ROOT / "LICENSE").read_bytes().replace(b"\r\n", b"\n")
+    def test_recipes_carry_gpl2_license(self):
+        # Beide Pakete legen COPYING unter usr/share/licenses/<id>/ ab; libzehos steht unter GPL-2.0-or-later (NetSurf, GPL-2.0-only, muss linken duerfen); Text wie doomgeneric.
+        # Zeilenenden ignorieren: die Quelle ist text=auto (Windows-Checkout CRLF), pkgs/** immer LF.
+        expected = (ROOT / "experiments/Wasm.DoomProbe/LICENSE").read_bytes().replace(b"\r\n", b"\n")
         for recipe in (LIB, DEV):
             self.assertEqual((recipe / "COPYING").read_bytes(), expected, recipe.name)
             self.assertIn('"COPYING"', (recipe / "package.toml").read_text(), recipe.name)

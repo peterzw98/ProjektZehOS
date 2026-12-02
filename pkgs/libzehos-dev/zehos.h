@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* zehos/zehos.h: C-Schnittstelle zu /dev/zehos (Fenster, Bild, Eingabe) fuer native ZehOS-Programme.
  * Vertrag: docs/superpowers/plans/2026-12-01-ladybird-n5-plan.md, Abschnitt "Vertrag libzehos".
  * Die Funktionen bilden zehos_v1 der Wasm-Apps eins zu eins nach; Fehler kommen als -errno zurueck, nie ueber errno. */

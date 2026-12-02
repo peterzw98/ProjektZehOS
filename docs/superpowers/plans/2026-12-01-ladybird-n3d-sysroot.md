@@ -79,5 +79,5 @@ Rezepte, Bauschnittstelle und Befehle: [deploy/native-builder/README.md](../../.
      Daraus setzt die Bibliothek `zehos_should_exit`; `POLLHUP` wird zusätzlich ausgewertet, sobald `poll` am Gerät geht.
   3. Die Bibliothek schreibt das Bild dicht (`stride_px = width`) ab Versatz 0 in den memfd; die Palette liegt
      auf 4 Byte ausgerichtet direkt dahinter. Der memfd wächst mit größeren Bildern (Typ 10), er schrumpft nicht.
-  4. Lizenz `GPL-3.0-or-later` wie das Repository; ob `libzehos` für Apps unter anderen Lizenzen eine freiere Lizenz bekommt, entscheidet Peter.
+  4. Lizenz `GPL-2.0-or-later` (Peter, 2.12.: geändert von GPL-3.0-or-later, damit NetSurf, GPL-2.0-only, linken darf).
 - `libc.a` und statische libstdc++-Archive sind absichtlich nicht im Sysroot; `linux-headers` ebenfalls nicht (bei Bedarf als eigenes `-dev`-Paket).

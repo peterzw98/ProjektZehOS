@@ -32,7 +32,7 @@ class ClassiCubeRecipeTests(unittest.TestCase):
             self.assertEqual(text(RECIPE / "patches" / name), text(WASM / "patches" / name), name)
 
     def test_license_and_local_list(self):
-        self.assertEqual((RECIPE / "COPYING").read_bytes(), text(ROOT / "LICENSE"))
+        self.assertEqual((RECIPE / "COPYING").read_bytes(), text(ROOT / "experiments/Wasm.DoomProbe/LICENSE"))
         recipe = tomllib.loads((RECIPE / "package.toml").read_text())
         files = {path.name for path in RECIPE.iterdir() if path.is_file()}
         files -= {"package.toml", "manifest.toml", "build.sh", "README.md", ".gitattributes"}
