@@ -117,7 +117,7 @@ Gerät `/dev/zehos` (Zeichengerät, je `open` ein unsichtbares Fenster bis zum e
 ### N5-H Gleiche `id`: Menü und Upgrade
 
 - **Dateien:** `ProjektZeh/Kernel.cs` (`ListPackageApplications`), `ProjektZeh/Packages/PackageService*.cs`, `PackageShellCommands`.
-- **Regel:** Ist eine `id` in v1 und v2 installiert, zeigt das Menü einen Eintrag und startet die native Version. `pkg native install <id>` installiert die native Version, ohne das v1-Paket zu entfernen; die vorhandenen Befehle `pkg remove` (v1) und `pkg native remove` (v2) bleiben, wie sie sind. Neu ist nur `pkg run --wasm <id>`, damit die Wasm-Version bis N5-K startbar bleibt (heute startet v1 nur über das Menü).
+- **Regel:** Ist eine `id` in v1 und v2 installiert, zeigt das Menü einen Eintrag und startet die native Version (Eintrag v2 gewinnt; v1 bleibt nur, wenn der Index v2 die `id` nicht enthält, etwa bei beschädigtem v2, mit Logzeile). `pkg native install <id>` installiert die native Version, ohne das v1-Paket zu entfernen; die vorhandenen Befehle `pkg remove` (v1) und `pkg native remove` (v2) bleiben, wie sie sind. Neu ist nur `run --pkg <id> --wasm` (der Befehl `pkg run` existiert nicht; Rückfrage mit lead1 am 2. Dezember), damit die Wasm-Version bis N5-K startbar bleibt (heute startet v1 nur über das Menü).
 - **Tests:** Hosttests für Menüliste mit beiden Formen, Upgrade, Entfernen je Form, beschädigtes v2 fällt auf v1 zurück und meldet es.
 - **Fertig:** Hosttests grün, Gastlauf Upgrade `rechner` v1 → v2 im laufenden Desktop.
 
