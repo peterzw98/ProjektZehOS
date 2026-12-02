@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Erstellt aus dem N6-Bau ein signiertes, lokales Format-2-Testrepo."""
+
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+import package2
+
+
+ROOT = Path(__file__).resolve().parents[1]
+APP = "usr/lib/ladybird"
+PROGRAMS = (
+    "AudioServer", "Compositor", "Hub", "ImageDecoder", "MediaServer", "RequestServer",
+    "SystemProbe", "VideoDecoderServer", "WebContent", "WebDriver", "WebRTCClient", "js",
+)
+LADYBIRD_VERSION = "0.0.0"
+RUNTIME_PACKAGES = ("musl", "libcxx", "openssl", "libcurl", "ca-certificates")
+
+
+def ladybird_programs(work: Path) -> dict[str, Path]:
+    return {f"{APP}/bin/{name}": work / "build/bin" / name for name in PROGRAMS}
+
+
+def files_below(source: Path, destination: str) -> dict[str, Path]:
+    if not source.is_dir():
+        raise ValueError(f"Quellverzeichnis fehlt: {source}")
+    return {
+        (Path(destination) / path.relative_to(source)).as_posix(): path
+        for path in sorted(source.rglob("*")) if path.is_file()
+    }
+
+
+def manifest(directory: Path, package: str, version: str, license_id: str, extra: dict) -> Path:
+    fields = {
+        "id": package, "version": version, "release": 1,
+        "runtime": "linux-x64-v1", "license": license_id, **extra,
+    }
+    spec = directory / f"{package}.toml"
+    spec.write_text("".join(f"{key} = {json.dumps(value)}\n" for key, value in fields.items()), encoding="utf-8")
+    return spec
+
+
+def add_package(key: Path, repo: Path, spec: Path, files: dict[str, Path]) -> None:
+    if not files:
+        raise ValueError(f"Keine Dateien für {spec.stem}")
+    sizes = {name: path.stat().st_size for name, path in files.items()}
+    biggest = max(sizes, key=sizes.get)
+    print(f"{spec.stem}: {len(sizes)} Dateien, {sum(sizes.values())} Byte, größte {biggest} ({sizes[biggest]} Byte)",
+          flush=True)
+    subprocess.run(
+        [sys.executable, str(ROOT / "scripts/package2.py"), "package", "--key", str(key),
+         "--repo", str(repo), "--spec", str(spec), *(f"{source}={dest}" for dest, source in sorted(files.items()))],
+        check=True,
+    )
+
+
+def package_set(work: Path, dejavu: Path, temporary: Path):
+    source = work / "source"
+    share = work / "build/vcpkg_installed/x64-linux/share"
+    programs = ladybird_programs(work)
+    app_spec = manifest(temporary, "ladybird", LADYBIRD_VERSION, "BSD-2-Clause", {
+        "entry": f"{APP}/bin/Hub", "capability": ["net"], "exec": list(programs),
+        "depends": ["ladybird-libs>=0.0.0-r1", "icu-data>=78.3.0-r1", "fonts-dejavu>=2.37.0-r1",
+                    "musl>=1.2.6-r3", "libcxx>=15.2.0-r5", "libcurl>=8.23.0-r1",
+                    "openssl>=3.5.9-r2", "ca-certificates>=2026.10.20-r1"],
+    })
+    yield app_spec, {**programs, "usr/share/licenses/ladybird/LICENSE": source / "LICENSE"}
+
+    lib_spec = manifest(temporary, "ladybird-libs", LADYBIRD_VERSION, "BSD-2-Clause", {})
+    licenses = {
+        f"usr/share/licenses/ladybird-libs/{path.parent.name}/copyright": path
+        for path in sorted(share.glob("*/copyright"))
+    }
+    resources = files_below(source / "Base/res", f"{APP}/share/Lagom")
+    pdfjs_destination = f"{APP}/share/Lagom/ladybird/pdfjs"
+    transport = resources.pop(f"{pdfjs_destination}/pdfjs-ladybird-transport.mjs")
+    resources[f"{pdfjs_destination}/web/pdfjs-ladybird-transport.mjs"] = transport
+    for subdir in ("build", "web"):
+        resources.update(files_below(share / "pdfjs" / subdir, f"{pdfjs_destination}/{subdir}"))
+    yield lib_spec, {**resources, **licenses}
+
+    icu_spec = manifest(temporary, "icu-data", "78.3.0", "Unicode-3.0", {})
+    yield icu_spec, {
+        f"{APP}/share/Lagom/icu/icudt78l.dat": share / "icu/icudt78l.dat",
+        "usr/share/licenses/icu-data/copyright": share / "icu/copyright",
+    }
+
+    font_spec = manifest(temporary, "fonts-dejavu", "2.37.0", "Bitstream-Vera", {})
+    fonts = files_below(dejavu / "ttf", "usr/share/fonts/truetype/dejavu")
+    yield font_spec, {
+        **fonts,
+        "etc/fonts/fonts.conf": ROOT / "pkgs/ladybird/fonts.conf",
+        "usr/share/licenses/fonts-dejavu/LICENSE": dejavu / "LICENSE",
+        "usr/share/licenses/fonts-dejavu/fontconfig": share / "fontconfig/copyright",
+    }
+
+    for package in RUNTIME_PACKAGES:
+        root = work / "packages" / package
+        yield root / "manifest.toml", files_below(root / "files", "")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--work", type=Path, required=True, help="N6-Bau mit den Ausgaben der fünf Laufzeitpakete")
+    parser.add_argument("--dejavu", type=Path, required=True, help="Entpacktes DejaVu-2.37-TTF-Quellarchiv")
+    parser.add_argument("--key", type=Path, required=True, help="Privater Schlüssel für dieses lokale Testrepo")
+    parser.add_argument("--repo", type=Path, required=True, help="Neues Verzeichnis für das signierte Testrepo")
+    args = parser.parse_args()
+    if args.repo.exists():
+        parser.error("--repo muss ein neues Verzeichnis sein")
+    args.repo.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".ladybird-testrepo-", dir=args.repo.parent) as scratch:
+        temporary = Path(scratch)
+        repo = temporary / "repo"
+        repo.mkdir()
+        for spec, files in package_set(args.work, args.dejavu, temporary):
+            add_package(args.key, repo, spec, files)
+        subprocess.run(
+            [sys.executable, str(ROOT / "scripts/package2.py"), "catalog", "--key", str(args.key),
+             "--repo", str(repo), "--generation", "1"],
+            check=True,
+        )
+        package2.rename_no_replace(repo, args.repo)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,6 +1,6 @@
 # Ladybird ohne Qt für ZehOS vorbereiten
 
-Der Qt-freie Vollbau und die ELF-Prüfung aller zwölf Ziele liefen in WSL ohne Container-Netz. Paketbau und Gaststart folgen in den nächsten Etappen.
+Der Qt-freie Vollbau und die ELF-Prüfung aller zwölf Ziele liefen in WSL ohne Container-Netz. Die Programme und Ressourcen liegen in einem signierten lokalen Testrepo.
 
 ## Quelle und Patches
 
@@ -77,8 +77,41 @@ Für den Vollbau werden die Hub-Dienste und `js` als Ziele gewählt. Der Build d
 
 ## Bauprotokoll und Lizenzen
 
-Der erste Vollbau absolvierte mit zwei Jobs 2.814 Ninja-Schritte in 1:48:34. GNU time meldete 3.283.052 KiB maximalen Prozess-RSS, die Container-cgroup 7,18 GiB Speichermaximum. Die erste ELF-Prüfung fand zwei zusätzliche dynamische Abhängigkeiten im Builder. Für den geprüften Endstand wurde FFmpeg ohne Vulkan neu gebaut. `js` wurde mit statischem ncursesw neu gelinkt. Der anschließende inkrementelle Build für die FFmpeg-Änderung lief 14,41 Sekunden. Ein zweiter Vollbau aus einem leeren Build-Verzeichnis steht aus.
+Der erste Vollbau absolvierte mit zwei Jobs 2.814 Ninja-Schritte in 1:48:34. GNU time meldete 3.283.052 KiB maximalen Prozess-RSS, die Container-cgroup 7,18 GiB Speichermaximum. Die erste ELF-Prüfung fand zwei zusätzliche dynamische Abhängigkeiten im Builder. Für den geprüften Endstand wurde FFmpeg ohne Vulkan neu gebaut. `js` wurde mit statischem ncursesw neu gelinkt. Der anschließende inkrementelle Build für die FFmpeg-Änderung lief 14,41 Sekunden. Der zweite Vollbau und der Vergleich der ELF-Dateien stehen in der [N6-B-Abnahme](ABNAHME.md).
 
 Bei allen zwölf finalen ELF-Dateien waren die Laufzeitbibliotheken im N3-D/N5-C-Sysroot auflösbar. Der musl-Loader des Builders war bytegleich mit dem aus dem Sysroot. Die Prüfung fand keinen ELF-Suchpfad und keine dynamischen Abhängigkeiten von Qt, libdwarf, libdrm oder ncursesw.
 
-Das Lizenzinventar erfasste 38 statisch eingebundene vcpkg-Archive aus 27 Ports mit Lizenztext sowie die Lizenzangaben aller 423 vendorten Rust-Abhängigkeiten. Statisches ncursesw kommt zusätzlich aus dem versionierten Alpine-Build-Image. Für eine Weitergabe muss N6-B belegen, dass die statisch eingebundenen LGPL-Bestandteile FFmpeg, libidn2 und libunistring neu gelinkt werden können. Der Dateibaum für N6-B beginnt unter `/usr/lib/ladybird/` und enthält Programme, Ressourcen und Lizenztexte. Paketaufteilung und Größenprüfung gehören zu N6-B.
+Das Lizenzinventar erfasste 38 statisch eingebundene vcpkg-Archive aus 27 Ports mit Lizenztext sowie die Lizenzangaben aller 423 vendorten Rust-Abhängigkeiten. Statisches ncursesw kommt zusätzlich aus dem versionierten Alpine-Build-Image.
+
+## N6-B im lokalen Testrepo
+
+`ladybird` enthält die zwölf Programme unter `/usr/lib/ladybird/bin/`. Der vorgesehene Headless-Aufruf nimmt eine URL entgegen, etwa `run --pkg /usr/lib/ladybird/bin/Hub --headless=text --disable-sandbox file:///data/static.html`. Der Lauf dieses Programms im Gast gehört zur Headless-Abnahme. `ladybird-libs` enthält die Ressourcen des statischen Baus und die Lizenztexte der vcpkg-Ports. `icu-data` installiert die vom Programm relativ zur eigenen Datei gesuchten Daten unter `/usr/lib/ladybird/share/Lagom/icu/`. `fonts-dejavu` enthält DejaVu 2.37 und die Konfiguration für das in Ladybird statisch gelinkte Fontconfig. `musl`, `libcxx`, `openssl`, `libcurl` und `ca-certificates` ergänzen die Kette aus N3-D und N5-C. Der Desktop-Einstieg `/usr/bin/ladybird` gehört zu N6-E.
+
+Entpacke das [offizielle Archiv `dejavu-fonts-ttf-2.37.tar.bz2`](https://dejavu-fonts.github.io/Download.html) nach Prüfung der SHA-256 `fa9ca4d13871dd122f61258a80d01751d603b4d3ee14095d65453b4e846e17d7`. Die fünf vorhandenen Laufzeitpakete liegen mitsamt `manifest.toml` und `files/` unter `$work/packages/<id>/`. Verwende einen eigenen Testschlüssel. Für den Gastbau wird nur dessen `public.b64` gebraucht.
+
+```sh
+python3 scripts/build-package.py keygen "$test_key_dir"
+python3 scripts/build-ladybird-test-repo.py \
+    --work "$work" --dejavu "$dejavu" --key "$test_key_dir/private.pem" --repo "$repo"
+ZEHOS_QEMU_SMP=1 python3 scripts/test-ladybird-package-guest.py \
+    --iso "$iso" --repo "$repo" --work "$run1" --accel kvm
+ZEHOS_QEMU_SMP=4 python3 scripts/test-ladybird-package-guest.py \
+    --iso "$iso" --repo "$repo" --work "$run4" --accel kvm
+```
+
+Baue das Test-ISO mit `-p:ZehOSWasm=true`, `-p:ZehOSLinuxRun=true` und `-p:ZehOSPackageKeyPath=<Testschlüsselordner>/public.b64`. Im Gast lädt `pkg native update --from /data/testrepo` zuerst den signierten Katalog. Dann installiert `pkg native install --from /data/testrepo ladybird` die Kette. Die Probe prüft die Installation und Entfernung auf jeweils einer neu erzeugten Datenplatte. Sie startet keinen Browser.
+
+### ELF, Lizenzen und erneutes Linken
+
+Führe die beiden Prüfungen im selben netzlosen Builder wie den Vollbau aus, mit `$work` unter `/work` und dem Rezept unter `/recipe`. Die Relink-Probe braucht einen beschreibbaren Ordner zur Ablage der Kopien.
+
+```sh
+bash /recipe/check-headless.sh /work > /work/elf-und-lizenzen.txt
+python3 /recipe/check-lgpl-relink.py /work/build /work/relink > /work/relink.txt
+```
+
+Das ELF-Skript verwendet den musl-Loader aus dem Sysroot und protokolliert die Auflösung, die statischen Archive je Programm und die Lizenzangaben der Rust-Vendor-Quellen. Der Lizenztest meldet aus `libavutil-ladybird.a` die tatsächlich wirksame Lizenz und Konfiguration. FFmpeg 9.0.2 meldete `LGPL version 2.1 or later`. `--enable-gpl`, `--enable-version3` und `--enable-nonfree` fehlten, und `--disable-vulkan` war gesetzt. [FFmpeg-Lizenzhinweise](https://ffmpeg.org/legal.html)
+
+Die vcpkg-Ports libidn2 2.3.7 und libunistring 1.2 liefern laut ihrem `copyright` jeweils die Bibliothek unter LGPL-3.0-or-later oder GPL-2.0-or-later. Für die statischen Bibliotheken in diesem Testbau wird LGPL-3.0-or-later gewählt. Die Probe kopiert die betroffenen vcpkg-Archive, ergänzt je Archiv ein Testsymbol und linkt die betroffenen Programme mit der gespeicherten Ninja-Linkzeile erneut. Der Linker muss jedes Testsymbol aus der Ersatzkopie auflösen. Das Original aus dem Vollbau und der signierte Paketsatz behalten ihren Inhalt.
+
+Der Paketsatz bleibt auf die lokale Abnahme beschränkt. Für eine spätere Weitergabe müssten zusammengehörige Quellarchive, Port-Patches, Anwendungsobjekte, Werkzeuge und Linkanweisungen bereitgestellt werden. [LGPL 2.1, Abschnitt 6](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html) · [LGPL 3, Abschnitt 4](https://www.gnu.org/licenses/lgpl-3.0.html)
