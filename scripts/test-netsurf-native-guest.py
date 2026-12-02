@@ -204,9 +204,10 @@ def main() -> int:
         expect(START, "start", True, 60)
         return mark
 
-    def close_app() -> float:
+    def close_app(shift: int = 0) -> float:
+        # Das Fenster des Wiederstarts erscheint um eine Kaskadenstufe (28 Punkte) versetzt.
         closed = guest.mark()
-        guest.qmp.click(*CLOSE, *guest.size)
+        guest.qmp.click(CLOSE[0] + shift, CLOSE[1] + shift, *guest.size)
         t_closed = wait_at("LINUXRUN WINDOW CLOSED", closed)
         t_end = wait_at("LINUXRUN END exit 0", closed)
         if "LINUXRUN WINDOW SIG" in (vm_dir / "serial.log").read_text(encoding="utf-8", errors="replace")[closed:]:
@@ -248,7 +249,7 @@ def main() -> int:
         guest.log(f"NetSurf ueber X beendet (exit 0, {seconds:.1f} s, kein Signal)")
 
         open_app()
-        seconds = close_app()
+        seconds = close_app(28)
         guest.log(f"Wiederstart ueber X beendet (exit 0, {seconds:.1f} s)")
         print(f"NETSURF_NATIVE_GUEST PASS 2 Starts; Protokolle: {work}", flush=True)
         return 0
