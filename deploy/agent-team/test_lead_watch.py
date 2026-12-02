@@ -16,6 +16,7 @@ c = lambda s, t, **k: lw.classify(line(s, t, **k), NICK, P)
 assert c("agent-peter-senior", f"{NICK}: [FERTIG] x")[0] == "sammeln"
 assert c("agent-peter-senior", f"{NICK}: [BLOCKER] y")[0] == "sofort"
 assert c("agent-peter-senior", f"{NICK}: [FRAGE] z")[0] == "sofort"
+assert c("agent-nweh-senior25", f"{NICK}: [UEBERGABE] N6-B Stand")[0] == "sofort"
 assert c("agent-peter-engineer", f"{NICK}: [FERTIG] task/x @abc mergebereit")[0] == "sofort"
 assert c("discord", "<Peter> hallo", target="#general")[0] == "sofort"
 assert c("agent-peter-review", "agent-peter-senior: [FERTIG] Review, an lead1 nur zur Info") is None
