@@ -139,6 +139,12 @@ Jede Stufe verwendet eine neu erzeugte FAT32-Platte und prüft standardmäßig d
 
 ## N6-E2 Eingabe
 
-`ui-zehos-2-input.patch` erweitert den ZehOS-Worker um `zehos_poll_event`. Der Hub-Eventloop übernimmt die gepufferten Ereignisse für den aktiven View. Der Fensterhost verwendet die Textzeichen des ZehOS-Layouts, Maustasten und Koordinaten aus dem zuletzt gezeichneten Bild sowie die Schritte des Mausrads. Fokusverlust setzt gehaltene Tasten und Maustasten zurück. Adresszeile und Größenänderung folgen in N6-E3 und N6-E4.
+`ui-zehos-2-input.patch` erweitert den ZehOS-Worker um `zehos_poll_event`. Der Hub-Eventloop übernimmt die gepufferten Ereignisse für den aktiven View. Der Fensterhost verwendet die Textzeichen des ZehOS-Layouts, Maustasten und Koordinaten aus dem zuletzt gezeichneten Bild sowie die Schritte des Mausrads. Fokusverlust setzt gehaltene Tasten und Maustasten zurück. Die Größenänderung folgt in N6-E4.
 
 Für die Eingabeprobe ergänze `--input-fixture` sowohl beim Paketbau mit `--with-frontend` als auch beim Gastskript. Der Menüstart lädt dann [form.html](../../experiments/Ladybird.Probe/pages/form.html). Die Probe hält Shift beim Fokuswechsel, tippt `Abc`, scrollt abwärts und wieder zurück und öffnet anschließend den Link zu `static.html`. Bildvergleich und Schließprüfung laufen danach mit derselben Linux-Referenz wie in N6-E1.
+
+## N6-E3 Navigation
+
+Strg+L öffnet die Adresszeile mit ausgewählter aktueller URL. Eingabe ersetzt die Auswahl, die Rücktaste löscht am Ende und Enter lädt die eingegebene Adresse. Solange die Zeile offen ist, fängt sie den Mauszeiger ein, damit ZehOS das erste Esc an die Anwendung weitergibt. Enter, Esc, Fokusverlust und das Schließen des Fensters geben den Zeiger frei. F4 und ein weiteres Esc erreichen wie gewohnt die Textshell. Kann Ladybird die Eingabe nicht als URL aufbereiten, färbt sich die Zeile rot. Alt+Links und Alt+Rechts wechseln im Verlauf, F5 lädt die aktuelle Seite neu. Nach Alt+Tab mit nur einem Fenster muss Alt für einen weiteren Verlaufsschritt neu gedrückt werden.
+
+Für die Navigationsprobe ergänze `--navigation-fixture` beim Paketbau mit `--with-frontend` und beim Gastskript. Der Menüstart lädt `static.html`. Die Probe bricht eine Eingabe mit Esc ab, tippt den lokalen Pfad von [nav.html](../../experiments/Ladybird.Probe/pages/nav.html), prüft den Verlauf in beide Richtungen und lädt die Seite nach einer sichtbaren Änderung neu. Den Abschluss bilden derselbe Referenzvergleich und die Schließprüfung wie in N6-E1.
