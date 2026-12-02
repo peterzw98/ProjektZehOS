@@ -211,4 +211,35 @@ public sealed class UiTests
         grid.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Enter));
         Assert.AreEqual(0, activated);
     }
+
+    [TestMethod]
+    public void TileGrid_Thumb_ShowsPositionOnlyWhenRowsOverflow()
+    {
+        Assert.AreEqual((0, 0), UiTileGrid.Thumb(300, 3, 3, 0));
+        Assert.AreEqual((0, 200), UiTileGrid.Thumb(300, 9, 6, 0));
+        Assert.AreEqual((100, 200), UiTileGrid.Thumb(300, 9, 6, 3));
+        // Zu hoher Zeilenversatz bleibt am Ende der Spur; sehr lange Listen behalten einen greifbaren Griff.
+        Assert.AreEqual((100, 200), UiTileGrid.Thumb(300, 9, 6, 99));
+        Assert.AreEqual(16, UiTileGrid.Thumb(300, 1000, 3, 0).Height);
+    }
+
+    [TestMethod]
+    public void TileGrid_ScrollingGrid_ReservesRoomForScrollbar()
+    {
+        // 2 Kacheln zu 104 Pixeln passen in 216 Pixel nur ohne Rollbalkenstreifen.
+        var rows = new UiTileGrid { Bounds = new(0, 0, 216, 300) };
+        var columns = new UiTileGrid { Bounds = new(0, 0, 216, 300), ColumnMajor = true };
+        rows.SetItems(["a", "b", "c"]);
+        columns.SetItems(["a", "b", "c"]);
+        Assert.IsTrue(columns.Capacity > rows.Capacity);
+    }
+
+    [TestMethod]
+    public void TileGrid_Wrap_ShowsWholePackageAppMessageOnTwoLines()
+    {
+        // Startmenue bei 1024 x 768 mit 16-px-Zeichen: 552 / 16 = 34 Zeichen je Zeile, nichts darf mit ~ gekuerzt werden.
+        (string first, string second) = UiTileGrid.Wrap("Es laeuft bereits eine Paket-App; zuerst beenden.", 34);
+        Assert.AreEqual("Es laeuft bereits eine Paket-App;", first);
+        Assert.AreEqual("zuerst beenden.", second);
+    }
 }
