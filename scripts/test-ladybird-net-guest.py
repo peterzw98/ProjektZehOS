@@ -218,7 +218,9 @@ def phase(guest, helpers, window, state: State, mode: str, run: int, origin):
     guest.wait("LINUXRUN BEGIN /usr/lib/ladybird/bin/ladybird-zehos", 180, mark)
     name = f"{mode}-{run}"
     if mode == "wrongca":
-        wait_until(lambda: state.failed_handshakes >= 1, 300, "kein TLS-Handshake-Versuch")
+        waited = time.monotonic()
+        wait_until(lambda: state.failed_handshakes >= 1, 150, "kein TLS-Handshake-Versuch")
+        waited = time.monotonic() - waited
         time.sleep(8)  # Zeit fuer die Fehlerseite
         # Die Fensterposition wandert von Start zu Start; die Fehlerseite hat weissen Grund.
         origin = window["content_origin"](picture(guest.shot(f"ladybird-net-{name}")), b"\xff\xff\xff")
@@ -232,7 +234,7 @@ def phase(guest, helpers, window, state: State, mode: str, run: int, origin):
         wait_until(lambda: b"SSL verification failed" in page_lines(guest, rechner, mark), 20, "Fehlertext 'SSL verification failed'")
         seconds = close_window(guest, rechner, window, origin)
         print(f"LADYBIRD_NET PASS Lauf={run} Stufe=wrongca Handshake-Fehler={state.failed_handshakes} "
-              f"Hub-lebt=1 Ende={seconds:.2f}s", flush=True)
+              f"Handshake-nach={waited:.0f}s Hub-lebt=1 Ende={seconds:.2f}s", flush=True)
         return origin
     report = wait_until(lambda: state.reports[0] if state.reports else None, 180, f"keine Seitenmeldung ({mode})")
     if int(report["loaded"]) != IMAGES or int(report["failed"]) != 0:
