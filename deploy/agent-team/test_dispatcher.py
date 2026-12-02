@@ -236,6 +236,7 @@ for i in range(3):
     e.now += 6
     e.run_until_idle()
 assert len(e.calls_made()) == 2 and len(e.d.pending()) == 1
+assert open(e.d._path("dispatch.log")).read().count("Ratengrenze erreicht") == 1   # genau eine Meldung, kein Spam
 e.now += 3600
 e.run_until_idle()
 assert len(e.calls_made()) == 3 and e.d.pending() == []

@@ -228,6 +228,7 @@ class Dispatcher:
         self.gave_up_at = int(retry.get("gave_up_at", 0))
         self.timed_out_upto = int(retry.get("timed_out_upto", 0))
         self.starts = []          # Startzeiten der letzten Stunde (Ratengrenze)
+        self.rate_logged = False
         self.slot_fd = None
         self.quota = QuotaStore(a.quota_dir, {BACKEND: a.budget_claude})
         self.quota_alerted = {}   # je Anbieter: bis wann schon gewarnt wurde (eine Warnung je Sperre)
@@ -718,7 +719,12 @@ class Dispatcher:
             return False             # weitere Zeilen derselben Nachricht abwarten
         self.starts = [t for t in self.starts if now - t < 3600]
         if len(self.starts) >= self.a.max_runs_per_hour:
+            # Einmal melden: still wartende Aufträge (Clerk2 am 2.12., 13 min) sahen sonst wie ein hängender Dienst aus
+            if not self.rate_logged:
+                self.log_event(f"Ratengrenze erreicht ({self.a.max_runs_per_hour} Läufe/h): warte bis {time.strftime('%H:%M', time.localtime(min(self.starts) + 3600))}")
+                self.rate_logged = True
             return False
+        self.rate_logged = False
         return True
 
     def heartbeat(self, now):
