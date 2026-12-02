@@ -15,8 +15,15 @@ Wasm-Seite `scripts/measure-wasm-frametimes.py`, nativ `scripts/test-doom-native
 
 ## Bewertung gegen das Tor (Median nativ ≤ Median AOT)
 
-- **4 CPUs:** nativ 10,5 ms gegen Wasm 11 ms: Kriterium erfüllt, knapp. Drei Läufe liegen bei 16-19 ms (Streuung).
-- **1 CPU:** nativ 14 ms gegen Wasm 11 ms: Kriterium **nicht** erfüllt (+3 ms).
+**Kriterium wörtlich: nicht erfüllt für Doom (Tic-gedeckelt).** Der Tor-Text (Plan N5, Abschnitt N5-I) bleibt unverändert;
+über das Tor N5-Z entscheidet Peter. Begründung:
+
+- **1 CPU:** nativ 14 ms gegen Wasm 11 ms (+3 ms): nicht erfüllt.
+- **4 CPUs:** nativ 10,5 ms gegen Wasm 11 ms; drei von zehn Läufen liegen bei 16-19 ms. Das liegt in der Streuung des
+  Medians (siehe „Ursache“) und belegt kein Erfüllen.
+- Die Gegenseite lief mit `aot=off` (wasm3), nicht mit AOT; der Vergleich gegen AOT steht aus.
+- Der Median der Bildzeit misst bei Doom die Phase zwischen Tic und Scheduler-Tick, nicht die Rechenleistung (Abschnitt
+  „Ursache“). Ein Vorschlag für einen anderen Nenner steht unten als Variante (a); er ändert den Tor-Text nicht.
 - **ClassiCube:** nicht gemessen (nicht Teil dieses Laufs).
 
 ## Grenzen
@@ -50,11 +57,12 @@ KVM, QEMU 10.0.13, i5-10500H (MSI), `--messen 130` (2 Fenster), 1 CPU × 5 und 4
   der Median liegt an der Grenze der beiden Gipfel und springt je nach Phase zwischen ~0 und ~19 ms (siehe Streuung 10-19 ms oben).
 - Kein Unterschied 1 CPU gegen 4 CPUs. Ausreißer bis 460 ms nur im ersten Fenster (Laden, Aufwärmen), im zweiten max ≤ 58 ms.
 
-## Nenner statt Bildzeit-Median
+## Variante (a): Nenner statt Bildzeit-Median (Vorschlag, Entscheidung Peter)
 
-Der Median der Bildzeit misst bei Doom die Phase zwischen Tic und Scheduler-Tick, nicht die Leistung. Vorschlag für das Tor
-(Plan N5, Z. 126; Entscheidung beim Lead): **fps nativ ≥ fps Wasm** (n/Fensterdauer, zweites Fenster) **und app-Median nativ ≤ app-Median Wasm**.
-Beides ist erfüllt: 69,9 gegen 69,8 fps, 0,1 gegen 5,5 ms. Messweg: `scripts/test-doom-native-guest.py --messen 130`
+Der Median der Bildzeit misst bei Doom die Phase zwischen Tic und Scheduler-Tick, nicht die Leistung. Vorschlag für Peter
+am Tor N5-Z (Plan N5, Abschnitt N5-I; der Plantext bleibt, bis Peter entscheidet): **fps nativ ≥ fps Wasm** (n/Fensterdauer,
+zweites Fenster) **und app-Median nativ ≤ app-Median Wasm**. Mit den Zahlen oben wäre beides erfüllt: 69,9 gegen 69,8 fps,
+0,1 gegen 5,5 ms (Gegenseite `aot=off`; gegen AOT noch nicht gemessen). Messweg: `scripts/test-doom-native-guest.py --messen 130`
 gibt die Anteile-Zeile aus; Wasm-Seite `scripts/measure-wasm-frametimes.py`.
 
 Offen: Vergleich mit dem AOT-Paket (`wamr245-aot5-x64-bc-nrz`) bei gleicher CPU-Zahl, ClassiCube nativ, TCG mit Anteilen,
