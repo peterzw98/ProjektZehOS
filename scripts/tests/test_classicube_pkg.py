@@ -25,9 +25,10 @@ class ClassiCubeRecipeTests(unittest.TestCase):
 
     def test_patches_are_wasm_patches_without_raster(self):
         names = sorted(path.name for path in (RECIPE / "patches").glob("*.patch"))
-        self.assertEqual(names, ["0001-core-zehos-target.patch", "0002-zehos-bitmap-font-only.patch",
-                                 "0004-zehos-multiplayer.patch"])
-        for name in names:
+        wasm = ["0001-core-zehos-target.patch", "0002-zehos-bitmap-font-only.patch", "0004-zehos-multiplayer.patch"]
+        # 0005 nur nativ: SoftGPU laeuft nur hier (die Wasm-Fassung rastert im Kernel ueber raster_draw).
+        self.assertEqual(names, sorted(wasm + ["0005-zehos-softgpu-delete-bound-texture.patch"]))
+        for name in wasm:
             self.assertEqual(text(RECIPE / "patches" / name), text(WASM / "patches" / name), name)
 
     def test_license_and_local_list(self):

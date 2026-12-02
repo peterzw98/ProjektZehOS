@@ -13,10 +13,16 @@ nicht gelesen) und prueft im Gast:
      mehr Pixel aendern als ein Kontrollfenster ohne Eingabe.
   3. Esc oeffnet das Pausenmenue. Speichern, Laden und alte Wasm-Speicherstaende in /save folgen nach dem Merge von N5-B.
   4. Schliessen ueber X: "LINUXRUN WINDOW CLOSED", "LINUXRUN END exit 0" innerhalb 5 s, kein Signal; Wiederstart wie 1.
+  5. Mehrspieler (ohne --no-multiplayer) gegen scripts/classic-test-server.py auf 127.0.0.1 des Hosts, im Gast 10.0.2.2
+     (QEMU-Usermode-Netz, net dhcp): "Direct connect", Login am Server, Welt sichtbar, Bewegung und Block setzen/entfernen
+     kommen als Ereignisse am Server an; Schliessen bei offener Verbindung (Server bemerkt den Abgang, exit 0); erneutes
+     Verbinden, Serverausfall (Anzeige aendert sich, Fenster schliesst sauber), Start gegen den geschlossenen Port
+     (Launcher zeigt einen Fehler, kein Client am Server, Fenster schliesst sauber).
 Protokolle und Bildschirmfotos unter .tools/classicube-native-guest/. CPU-Zahl ueber ZEHOS_QEMU_SMP (etwa 1 und 4).
 """
 import argparse
 import importlib.util
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -24,7 +30,8 @@ import time
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
-# Paketfenster wie bei der Wasm-Fassung: Inhalt 798x519 ab 33,120 beim ersten Fenster, jedes weitere 28 Pixel versetzt.
+# Paketfenster wie bei der Wasm-Fassung: Inhalt 798x519 ab 33,120 beim ersten Fenster, jedes weitere 28 Pixel versetzt,
+# nach drei Fenstern wieder von vorn (Desktop.cs, sequence % 3).
 LEFT, TOP, WIDTH, HEIGHT, CASCADE = 33, 120, 798, 519, 28
 
 
@@ -50,8 +57,10 @@ def main() -> int:
     parser.add_argument("--build", type=Path, required=True, help="Ordner mit den Bauausgaben classicube/ und musl/")
     parser.add_argument("--accel", choices=["tcg", "whpx", "kvm"], default="tcg")
     parser.add_argument("--starts", type=int, default=2, help="Starts aus dem Menue (der erste mit Spielschritten)")
+    parser.add_argument("--no-multiplayer", action="store_true", help="Schritt 5 (Classic-Testserver) auslassen")
     args = parser.parse_args()
     tools = load("package_guest_tools", "test-wasm-doom-desktop.py")
+    classic = load("classic_test_server", "classic-test-server.py")
     work = ROOT / ".tools/classicube-native-guest" / uuid.uuid4().hex[:12]
     key = args.key.resolve()
     repo = work / "seed" / "repo1"
@@ -93,18 +102,18 @@ def main() -> int:
     def view(pixels: bytes, run: int) -> bytes:
         # Ausschnitt um das Fadenkreuz, damit ziehende Wolken am Rand nicht zaehlen (wie test-classicube-desktop.py).
         width = guest.size[0]
-        left, top = LEFT + CASCADE * run + 199, TOP + CASCADE * run + 130
+        left, top = LEFT + CASCADE * (run % 3) + 199, TOP + CASCADE * (run % 3) + 130
         return b"".join(pixels[(row * width + left) * 3:(row * width + left + 400) * 3] for row in range(top, top + 260))
 
     def difference(first: bytes, second: bytes) -> int:
         return sum(first[i:i + 3] != second[i:i + 3] for i in range(0, len(first), 3 * 4))
 
-    def world(name: str, run: int) -> bytes:
+    def world(name: str, run: int, minimum: int = 32) -> bytes:
         deadline = time.monotonic() + 120
         while True:
             region = view(capture(name), run)
             colours = {region[i:i + 3] for i in range(0, len(region), 3 * 7)}
-            if len(colours) >= 32:
+            if len(colours) >= minimum:
                 return region
             if time.monotonic() > deadline:
                 raise RuntimeError(f"{name}: keine Welt sichtbar ({len(colours)} Farben im Ausschnitt)")
@@ -159,7 +168,7 @@ def main() -> int:
     def close_window(run: int, mark: int) -> float:
         # X der Titelleiste wie bei der Wasm-Fassung (812,100 beim ersten Fenster).
         closed = guest.mark()
-        guest.qmp.click(812 + CASCADE * run, 100 + CASCADE * run, *guest.size)
+        guest.qmp.click(812 + CASCADE * (run % 3), 100 + CASCADE * (run % 3), *guest.size)
         t_closed = wait_at("LINUXRUN WINDOW CLOSED", 30, closed)
         t_end = wait_at("LINUXRUN END exit 0", 30, closed)
         if "LINUXRUN WINDOW SIG" in serial_since(closed):
@@ -168,11 +177,137 @@ def main() -> int:
             raise RuntimeError(f"Ende erst {t_end - t_closed:.1f} s nach dem Schliessen")
         return t_end - t_closed
 
+    def click(run: int, x: int, y: int) -> None:
+        guest.qmp.click(LEFT + CASCADE * (run % 3) + x, TOP + CASCADE * (run % 3) + y, *guest.size)
+        time.sleep(.5)
+
+    def open_launcher(run: int) -> int:
+        mark = guest.mark()
+        guest.launch("ClassiCube")
+        guest.wait("LINUXRUN BEGIN /usr/bin/classicube", 60, mark)
+        time.sleep(4)
+        capture(f"launcher-{run}")
+        return mark
+
+    def direct_connect(run: int, address: str, player: str, typed: bool) -> bytes:
+        """Launcher (798x519) wie in test-classicube-multiplayer.py: Direct connect, Name, Adresse; liefert das Bild vor
+        Connect. Ohne /save (vor N5-B) merkt sich der Launcher nichts; typed=False laesst die Felder dennoch stehen."""
+        click(run, 399, 319)
+        capture(f"direct-connect-{run}")
+        if typed:
+            click(run, 334, 139)
+            guest.qmp.tap("end")
+            for _ in range(16):
+                guest.qmp.tap("backspace")
+            guest.qmp.text(player)
+            click(run, 334, 184)
+            guest.qmp.tap("end")
+            for _ in range(24):
+                guest.qmp.tap("backspace")
+            guest.qmp.text(address)
+        guest.qmp.move(LEFT + CASCADE * (run % 3), TOP + CASCADE * (run % 3), *guest.size)
+        time.sleep(.5)
+        return view(capture(f"eingaben-{run}"), run)
+
+    def server_event(server, predicate, timeout: float, mark: int, message: str) -> dict:
+        try:
+            return server.wait_for(predicate, timeout, mark)
+        except TimeoutError:
+            capture("fehlt-server-ereignis")
+            raise RuntimeError(message) from None
+
+    def multiplayer(first: int) -> None:
+        nonlocal threshold
+        server = classic.ClassicServer("127.0.0.1", 0)
+        server.start()
+        address, player = f"10.0.2.2:{server.port}", "zehos"
+        joined = lambda mark: server_event(server, lambda e: e["type"] == "joined" and e["player"] == player, 120, mark,
+                                           "Login am Classic-Testserver fehlt")
+        try:
+            # a) Verbinden, Welt, Bewegung, Block setzen/entfernen
+            run = first
+            started = open_launcher(run)
+            mark = server.mark()
+            direct_connect(run, address, player, True)
+            click(run, 289, 279)
+            login = joined(mark)
+            world(f"mp-welt-{run}", run, 24)
+            click(run, 399, 259)
+            time.sleep(2)
+            width, height = guest.size
+            for dy in range(1, 9):
+                guest.qmp.move(LEFT + CASCADE * (run % 3) + 399, TOP + CASCADE * (run % 3) + 259 + 25 * dy, width, height)
+                time.sleep(.1)
+            time.sleep(1)
+            capture(f"mp-blick-boden-{run}")
+            mark = server.mark()
+            guest.qmp.hold("w", 0.8)
+            server_event(server, lambda e: e["type"] == "position" and e["player"] == player and
+                         (e["x"], e["z"]) != server.world.spawn()[::2], 30, mark, "Bewegung kommt nicht am Server an")
+            mark = server.mark()
+            button("right")
+            placed = server_event(server, lambda e: e["type"] == "block" and e["mode"] == 1, 30, mark,
+                                  "Gesetzter Block kommt nicht am Server an")
+            capture(f"mp-block-gesetzt-{run}")
+            mark = server.mark()
+            button("left")
+            removed = server_event(server, lambda e: e["type"] == "block" and e["mode"] == 0, 30, mark,
+                                   "Entfernter Block kommt nicht am Server an")
+            if (placed["x"], placed["y"], placed["z"]) != (removed["x"], removed["y"], removed["z"]):
+                raise RuntimeError("Setzen und Entfernen betreffen verschiedene Bloecke")
+            guest.log(f"Mehrspieler: Login von {login['player']}, Bewegung, Block {placed['x']},{placed['y']},"
+                      f"{placed['z']} gesetzt und entfernt")
+            # b) Schliessen bei offener Verbindung
+            guest.qmp.tap("esc")
+            time.sleep(2)
+            mark = server.mark()
+            seconds = close_window(run, started)
+            server_event(server, lambda e: e["type"] == "disconnect" and e["player"] == player, 30, mark,
+                         "Server bemerkt das Schliessen nicht")
+            guest.log(f"Mehrspieler: bei offener Verbindung geschlossen (exit 0, {seconds:.1f} s), Server meldet Abgang")
+            # c) Erneut verbinden, dann Serverausfall
+            run += 1
+            started = open_launcher(run)
+            mark = server.mark()
+            direct_connect(run, address, player, True)
+            click(run, 289, 279)
+            joined(mark)
+            state = world(f"mp-welt-{run}", run, 24)
+            state = idle_threshold(state, run)
+            server.stop()
+            guest.log("Mehrspieler: Server beendet")
+            changed(state, "mp-abbruch-anzeige", "Verbindungsabbruch aendert die Anzeige nicht", run)
+            guest.shell()
+            guest.desktop()
+            capture("mp-desktop-nach-ausfall")
+            seconds = close_window(run, started)
+            guest.log(f"Mehrspieler: nach Serverausfall geschlossen (exit 0, {seconds:.1f} s)")
+            # d) Start gegen den geschlossenen Port
+            run += 1
+            joins = len([e for e in server.events if e["type"] == "joined"])
+            started = open_launcher(run)
+            before = direct_connect(run, address, player, True)
+            threshold = 500
+            click(run, 289, 279)
+            changed(before, "mp-unerreichbar", "Launcher zeigt keine Fehlermeldung", run)
+            time.sleep(3)
+            capture("mp-unerreichbar-danach")
+            if server.clients or len([e for e in server.events if e["type"] == "joined"]) != joins:
+                raise RuntimeError("Server hat nach dem Stopp einen Client angenommen")
+            seconds = close_window(run, started)
+            guest.log(f"Mehrspieler: Start gegen geschlossenen Port, Fehleranzeige, geschlossen (exit 0, {seconds:.1f} s)")
+        finally:
+            server.stop()
+            (vm_dir / "server-events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in server.events),
+                                                        encoding="utf-8")
+
     try:
         guest.wait("Desktop ist bereit", 240)
         guest.connect()
         guest.login(first=True)
         guest.shell()
+        if not args.no_multiplayer:
+            guest.dhcp()
         guest.pkg("native update --from /data/repo1", "Katalog v2 geladen (Generation 1, 2 Pakete).", 300)
         guest.pkg("native install --from /data/repo1 classicube", "v2 installiert: musl 1.2.6-r3, classicube 2.0.0-r1.", 300)
         guest.desktop()
@@ -208,7 +343,10 @@ def main() -> int:
             capture(f"pausenmenue-{run}")
             seconds = close_window(run, mark)
             guest.log(f"Start {run + 1}: ueber X beendet (exit 0, {seconds:.1f} s, kein Signal)")
-        print(f"CLASSICUBE_NATIVE_GUEST PASS {args.starts} Starts; Protokolle: {work}", flush=True)
+        if not args.no_multiplayer:
+            multiplayer(args.starts)
+        print(f"CLASSICUBE_NATIVE_GUEST PASS {args.starts} Starts"
+              f"{'' if args.no_multiplayer else ' + Mehrspieler'}; Protokolle: {work}", flush=True)
         return 0
     except (RuntimeError, TimeoutError, StopIteration, AssertionError) as error:
         if guest.qmp:
