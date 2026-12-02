@@ -37,3 +37,18 @@ class LadybirdTestRepoTests(unittest.TestCase):
         self.assertIn(entry, programs)
         self.assertIn("libzehos>=1.0.0-r1", fields["depends"])
         self.assertEqual(fields["link"]["usr/bin/ladybird"], "../lib/ladybird/bin/ladybird-zehos")
+
+    def test_input_fixture_installs_form_and_link_target_together(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            transport = root / "source/Base/res/ladybird/pdfjs/pdfjs-ladybird-transport.mjs"
+            transport.parent.mkdir(parents=True)
+            transport.touch()
+            for subdir in ("build", "web"):
+                (root / "build/vcpkg_installed/x64-linux/share/pdfjs" / subdir).mkdir(parents=True)
+            package = self.builder.package_set(root, root, root, with_frontend=True, input_fixture=True)
+            next(package)
+            _, resources = next(package)
+        destination = "usr/lib/ladybird/share/Lagom/ladybird"
+        self.assertEqual(resources[f"{destination}/zehos-start.html"].name, "form.html")
+        self.assertEqual(resources[f"{destination}/static.html"].name, "static.html")

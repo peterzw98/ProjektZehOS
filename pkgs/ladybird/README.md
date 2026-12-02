@@ -124,7 +124,7 @@ Der Paketsatz bleibt auf die lokale Abnahme beschränkt. Für eine spätere Weit
 
 Für ein lokales Menü-Testrepo baue zusätzlich `libzehos` unter `$work/packages/libzehos` und übergib `--with-frontend` an `build-ladybird-test-repo.py`. Der Menüeintrag **Ladybird** startet das ELF unter `/usr/lib/ladybird/bin/ladybird-zehos`. `/usr/bin/ladybird` ist der öffentliche Link darauf. Der ZehOS-Menüstart lädt die im Testpaket abgelegte [static.html](../../experiments/Ladybird.Probe/pages/static.html).
 
-Der Hub besitzt genau einen CPU-View. Das Frontend prüft Pixelformat, Abmessungen und Zeilenabstand in Bytes und übergibt den Stride in Pixeln. Ein eigener Worker hält die letzte Bildkopie und ruft `zehos_present`, `zehos_should_exit` und `zehos_close` auf. Beim Schließen verlässt das Frontend den Hub-Eventloop und zerstört den View. Die Plattformfunktionen ohne E1-Implementierung melden sich beim ersten Aufruf. Eingabe, Navigation und Größenänderungen folgen in N6-E2 bis N6-E4.
+Der Hub besitzt genau einen CPU-View. Das Frontend prüft Pixelformat, Abmessungen und Zeilenabstand in Bytes und übergibt den Stride in Pixeln. Ein eigener Worker hält die letzte Bildkopie und ruft `zehos_present`, `zehos_should_exit` und `zehos_close` auf. Beim Schließen verlässt das Frontend den Hub-Eventloop und zerstört den View. Die Plattformfunktionen ohne E1-Implementierung melden sich beim ersten Aufruf.
 
 Erzeuge die Linux-Referenz mit demselben Bau und denselben Schriften. `Hub --headless=screenshot --disable-sandbox --window-width=798 --window-height=519 --screenshot-path=<Referenz.png> file:///<Pfad>/static.html` kann die ganze Seite speichern. Die Gastprobe verwendet daraus den sichtbaren Bereich und vergleicht jeden RGB-Kanal mit Toleranz 1.
 
@@ -136,3 +136,9 @@ ZEHOS_QEMU_SMP=4 python3 scripts/test-ladybird-window-guest.py \
 ```
 
 Jede Stufe verwendet eine neu erzeugte FAT32-Platte und prüft standardmäßig drei Menüstarts. Das Schließen über X muss innerhalb von fünf Sekunden zu Exit 0 führen.
+
+## N6-E2 Eingabe
+
+`ui-zehos-2-input.patch` erweitert den ZehOS-Worker um `zehos_poll_event`. Der Hub-Eventloop übernimmt die gepufferten Ereignisse für den aktiven View. Der Fensterhost verwendet die Textzeichen des ZehOS-Layouts, Maustasten und Koordinaten aus dem zuletzt gezeichneten Bild sowie die Schritte des Mausrads. Fokusverlust setzt gehaltene Tasten und Maustasten zurück. Adresszeile und Größenänderung folgen in N6-E3 und N6-E4.
+
+Für die Eingabeprobe ergänze `--input-fixture` sowohl beim Paketbau mit `--with-frontend` als auch beim Gastskript. Der Menüstart lädt dann [form.html](../../experiments/Ladybird.Probe/pages/form.html). Die Probe hält Shift beim Fokuswechsel, tippt `Abc`, scrollt abwärts und wieder zurück und öffnet anschließend den Link zu `static.html`. Bildvergleich und Schließprüfung laufen danach mit derselben Linux-Referenz wie in N6-E1.
