@@ -137,6 +137,14 @@ class BuildNativePackageTests(unittest.TestCase):
                         native.build(self.recipe, self.root / 'output', 'podman')
         download.assert_not_called()
 
+    def test_placeholder_digest_is_rejected_with_clear_message(self):
+        self.write_recipe(image='localhost/zehos-native-builder@sha256:' + '0' * 64)
+        with mock.patch.object(native, 'open_source') as download, mock.patch.object(native.subprocess, 'run') as run:
+            with self.assertRaisesRegex(native.package2.PackageError, 'Platzhalter'):
+                native.build(self.recipe, self.root / 'output', 'podman')
+        download.assert_not_called()
+        run.assert_not_called()
+
     def test_interrupt_removes_container_before_releasing_scratch(self):
         self.write_recipe()
         output = self.root / 'output'

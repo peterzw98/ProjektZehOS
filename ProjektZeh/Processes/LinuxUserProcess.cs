@@ -340,6 +340,12 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
 
     public long CloneThread(ulong flags, ulong stack, ulong parentTid, ulong childTid, ulong tls)
     {
+        // F5: FS.base nur aus der Benutzerhälfte (wie arch_prctl); eine nichtkanonische Adresse brächte erst beim Start des Threads den Prozess um.
+        if ((flags & CloneSettls) != 0 && tls >= 0x0000_8000_0000_0000UL)
+        {
+            return -LinuxSyscalls.EPERM;
+        }
+
         // Linux: CLONE_THREAD braucht CLONE_SIGHAND, CLONE_SIGHAND braucht CLONE_VM (EINVAL).
         if (((flags & CloneThreadFlag) != 0 && (flags & CloneSighand) == 0) || ((flags & CloneSighand) != 0 && (flags & CloneVm) == 0))
         {
@@ -808,13 +814,21 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
     public int LockOwner => Pid;
 
     /// <summary>V16 (SCM_RIGHTS): eine Unix-Socket-Nachricht hält <paramref name="d"/> wie eine Nummer. Der Aufrufer hält FileGate.</summary>
-    public void HoldInFlight(ILinuxDescriptor d) => _openFiles.Add(d);
+    public void HoldInFlight(ILinuxDescriptor d)
+    {
+        _openFiles.Add(d);
+        _openFiles.InFlight++;
+    }
+
+    /// <summary>N5-J F3: Dateien unterwegs im ganzen Lauf. Der Aufrufer hält FileGate.</summary>
+    public int InFlightCount => _openFiles.InFlight;
 
     /// <summary>V16: die Nachricht gibt <paramref name="d"/> ab; war es der letzte Verweis im Lauf, schließt die Datei. Der Aufrufer hält FileGate.</summary>
-    public void ReleaseInFlight(ILinuxDescriptor d)
+    public void ReleaseInFlight(ILinuxDescriptor d, LinuxSocketRelease work)
     {
         _openFiles.Remove(d);
-        _ = LinuxSyscalls.ReleaseIfUnused(this, d);
+        _openFiles.InFlight--;
+        _ = LinuxSyscalls.ReleaseIfUnused(this, d, work);
     }
 
     /// <summary>Leert Nummer <paramref name="fd"/> und schließt die Datei, wenn es die letzte Nummer im Lauf war. Der Aufrufer hält FileGate.</summary>

@@ -1,0 +1,12 @@
+# Doom nativ (N5-E): gleiche id wie das Wasm-Paket im Katalog v1 (1.1.0), eigene Version ab 2.0.0.
+# libzehos.c ist in das Programm eingebunden (statisch); gedeutet wird nur musl dynamisch. Die WAD liegt im Paket.
+id = "doom"
+version = "2.0.0"
+release = 1
+runtime = "linux-x64-v1"
+license = "GPL-2.0-or-later AND BSD-3-Clause"
+name = "Doom"
+entry = "usr/bin/doom"
+memory-mib = 48
+depends = ["musl>=1.2.6-r3"]
+exec = ["usr/bin/doom"]

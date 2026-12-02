@@ -540,7 +540,7 @@ internal static partial class LinuxSyscalls
                 first = false;
                 long slice = waitables == 1 || left == 0 ? left : (left < 0 ? PollMultiSliceMs : Math.Min(PollMultiSliceMs, left));
                 // V16: Pipes und Sockets warten mit dem Abbruch des Aufrufers (sie gehören oft einem anderen Prozess, der vorher enden darf).
-                _ = waitFor is ILinuxPollable pollable ? pollable.WaitPoll(waitEvents, slice, p as ILinuxAbort) : ((ILinuxInput)waitFor).WaitInput(slice);
+                _ = waitFor is ILinuxPollable pollable ? pollable.WaitPoll(waitEvents, slice, p as ILinuxAbort) : waitFor is ILinuxAbortableInput abortable ? abortable.WaitInputAs(slice, p as ILinuxAbort) : ((ILinuxInput)waitFor).WaitInput(slice);
                 ready = PollScan(p, b, (int)nfds, out _, out _, out _);
                 if (ready > 0 || LinuxInterrupt.Check(p as ILinuxAbort) || waitables == 1 || (timeoutMs >= 0 && LinuxPipe.ElapsedMs(start) >= timeoutMs))
                 {

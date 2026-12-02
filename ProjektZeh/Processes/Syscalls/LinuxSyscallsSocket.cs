@@ -16,7 +16,8 @@ internal static partial class LinuxSyscalls
     private static class SockErr
     {
         public const long EBADF = 9, EFAULT = 14, EINVAL = 22, EMFILE = 24, ENOTSOCK = 88, EMSGSIZE = 90, ENOPROTOOPT = 92,
-            EPROTONOSUPPORT = 93, ESOCKTNOSUPPORT = 94, EOPNOTSUPP = 95, EAFNOSUPPORT = 97, ENOBUFS = 105, EISCONN = 106;
+            EPROTONOSUPPORT = 93, ESOCKTNOSUPPORT = 94, EOPNOTSUPP = 95, EAFNOSUPPORT = 97, ENOBUFS = 105, EISCONN = 106,
+            ETOOMANYREFS = 109;
     }
 
     private const int AfUnix = 1, SolSocket = 1, ScmRights = 1, ScmCredentials = 2;
@@ -286,6 +287,11 @@ internal static partial class LinuxSyscalls
 
         lock (f.FileGate)
         {
+            // N5-J F3: wie Linux 6.12 unix_attach_fds/too_many_unix_fds: Sind schon mehr Dateien unterwegs als RLIMIT_NOFILE (hier fest
+            // FileMaxFds), lehnt sendmsg ab. Geprüft vor dem Anhängen, eine Nachricht darf die Grenze also um höchstens MaxFds überschreiten.
+            // Ohne Grenze wüchse der Kernelheap mit Zyklen, die nie frei werden (ein Socket trägt sich selbst, LINUX_ABI.md), und jede
+            // Datei unterwegs verlängert die Suche in der Zähltabelle des Laufs.
+            // Ungültige Nummern zuerst (Linux: scm_fp_copy in __scm_send vor unix_attach_fds), also EBADF vor ETOOMANYREFS.
             var files = new ILinuxDescriptor[numbers.Count];
             for (int i = 0; i < files.Length; i++)
             {
@@ -296,6 +302,11 @@ internal static partial class LinuxSyscalls
                 }
 
                 files[i] = d;
+            }
+
+            if (inFlight.InFlightCount > FileMaxFds)
+            {
+                return -SockErr.ETOOMANYREFS;
             }
 
             foreach (ILinuxDescriptor d in files)
@@ -809,6 +820,18 @@ internal static partial class LinuxSyscalls
             return -SockErr.EOPNOTSUPP;
         }
 
-        return name is SoSndbuf or SoRcvbuf or SoPasscred or SoPasssec ? 0 : -SockErr.ENOPROTOOPT;
+        if (name is not (SoSndbuf or SoRcvbuf or SoPasscred or SoPasssec))
+        {
+            return -SockErr.ENOPROTOOPT;
+        }
+
+        // Linux liest den Wert (int) aus dem Benutzerspeicher: zu kurz -EINVAL, ungültiger Zeiger -EFAULT (Fuzz-Review N5-J).
+        if (len < 4)
+        {
+            return -SockErr.EINVAL;
+        }
+
+        Span<byte> wert = stackalloc byte[4];
+        return val + 4 < val || !p.Memory.TryRead(val, wert) ? -SockErr.EFAULT : 0;
     }
 }

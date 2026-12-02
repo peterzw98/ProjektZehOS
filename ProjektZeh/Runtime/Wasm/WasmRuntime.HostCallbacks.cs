@@ -1,5 +1,6 @@
 #if ZEHOS_WASM || ZEHOS_NETWORK_TEST
 using System;
+using ProjektZeh.Storage.AppSave;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -34,11 +35,11 @@ internal static unsafe partial class WasmRuntime
     {
         try
         {
-            if (!files.ContainsKey(handle)) return WasiErrno.BadFile;
+            if (!files.ContainsKey(handle)) return AppSaveErrno.BadFile;
             *modifiedNs = UnknownModifiedNs;
-            return WasiErrno.Success;
+            return AppSaveErrno.Success;
         }
-        catch (Exception) { return WasiErrno.Io; }
+        catch (Exception) { return AppSaveErrno.Io; }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "zehos_wasm_host_clock_res_ns")]
@@ -175,7 +176,7 @@ internal static unsafe partial class WasmRuntime
             if (root == null) return WasmPackagePaths.AccessDenied;
             status = WasmPackagePaths.Stat(root, relative, out ulong bytes, out int type);
             if (status != WasmPackagePaths.Success) return status;
-            if (type != WasmPackagePaths.TypeFile) return WasiErrno.IsDirectory;
+            if (type != WasmPackagePaths.TypeFile) return AppSaveErrno.IsDirectory;
             string full = WasmPackagePaths.ResolveChecked(root, relative);
             stream = StorageLock.Run(() => new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.Read));
             int newHandle = ++nextHandle;

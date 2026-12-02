@@ -69,10 +69,20 @@ internal sealed class LinuxEpoll : ILinuxAnonFile
     /// </summary>
     public long Control(ILinuxProcess p, int op, int fd, ILinuxDescriptor d, uint events, ulong data)
     {
+        DropStale(p);
         lock (_gate)
         {
-            DropStale(p);
-            int i = _entries.FindIndex(e => e.Fd == fd);
+            // N5-J F8: Der Eintrag gehört zur Datei, nicht zur Nummer. Zeigt die Nummer inzwischen auf eine andere Datei (Eltern schlossen
+            // fd, das Kind hält die alte Datei, die Nummer wurde neu vergeben), ist der Eintrag veraltet: ADD verwirft ihn statt -EEXIST,
+            // MOD und DEL sehen ihn nicht (-ENOENT).
+            // Grenze: RemoveAll entfernt den Eintrag auch für das Kind, das die alte Datei noch hält; Linux behielte ihn dort. Für den
+            // Fall (Doppel-fork mit neu vergebener Nummer) akzeptiert, weil die Tabelle hier nicht je Prozess nach Datei geführt wird.
+            if (op == 1)
+            {
+                _entries.RemoveAll(e => e.Fd == fd && !ReferenceEquals(e.Descriptor, d));
+            }
+
+            int i = _entries.FindIndex(e => e.Fd == fd && ReferenceEquals(e.Descriptor, d));
             switch (op)
             {
                 case 1: // EPOLL_CTL_ADD
@@ -121,7 +131,52 @@ internal sealed class LinuxEpoll : ILinuxAnonFile
     // EPOLLERR und EPOLLHUP gelten immer (Linux: do_epoll_ctl setzt sie für ADD und MOD).
     private static uint Normalize(uint events) => events | EpollErr | EpollHup;
 
-    private void DropStale(ILinuxProcess p) => _entries.RemoveAll(e => !ReferenceEquals(p.GetDescriptor(e.Fd), e.Descriptor));
+    /// <summary>
+    /// Verwirft Einträge, deren Datei geschlossen ist. N5-J F8: Der Eintrag gehört an die offene Datei (Linux: ihre Lebensdauer, bis die
+    /// letzte Nummer irgendeines Prozesses fällt), nicht an die Tabelle des Aufrufers. Nach fork schloss sonst ein <c>close</c> im Kind die
+    /// Nummer, und sein <c>epoll_wait</c> entfernte den Eintrag auch für die Eltern. Ohne Lauf-Zähler (Hosttests mit Ersatzprozessen) gilt
+    /// weiter die eigene Tabelle. Ruft ohne <see cref="_gate"/>: FileGate kommt vor <see cref="_gate"/> (Klassenkommentar).
+    /// </summary>
+    private void DropStale(ILinuxProcess p)
+    {
+        Entry[] snapshot;
+        lock (_gate)
+        {
+            snapshot = _entries.ToArray();
+        }
+
+        List<Entry>? stale = null;
+        foreach (Entry e in snapshot)
+        {
+            if (ReferenceEquals(p.GetDescriptor(e.Fd), e.Descriptor) || OpenElsewhere(p, e.Descriptor))
+            {
+                continue;
+            }
+
+            (stale ??= new List<Entry>()).Add(e);
+        }
+
+        if (stale != null)
+        {
+            lock (_gate)
+            {
+                _entries.RemoveAll(e => stale.Contains(e));
+            }
+        }
+    }
+
+    private static bool OpenElsewhere(ILinuxProcess p, ILinuxDescriptor d)
+    {
+        if (p is not ILinuxOpenFileCount count || p is not ILinuxFiles files)
+        {
+            return false;
+        }
+
+        lock (files.FileGate)
+        {
+            return count.IsOpenAnywhere(d);
+        }
+    }
 
     /// <summary>
     /// Ein Durchgang von epoll_wait ohne Warten: schreibt bis zu <paramref name="max"/> Ereignisse nach <paramref name="dst"/> (je
@@ -136,9 +191,9 @@ internal sealed class LinuxEpoll : ILinuxAnonFile
         waitables = 0;
         blind = false;
         int n = 0;
+        DropStale(p);
         lock (_gate)
         {
-            DropStale(p);
             List<Entry>? requeue = null;
             for (int i = 0; i < _entries.Count && n < max; i++)
             {
@@ -454,7 +509,7 @@ internal static partial class LinuxSyscalls
             }
             else if (waitFor is ILinuxInput input)
             {
-                _ = input.WaitInput(slice);
+                _ = input is ILinuxAbortableInput abortable ? abortable.WaitInputAs(slice, p as ILinuxAbort) : input.WaitInput(slice);
             }
             else if (p is ILinuxHost host)
             {

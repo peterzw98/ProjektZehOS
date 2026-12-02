@@ -47,6 +47,8 @@ Der Satz `n4smp` läuft immer mit `-p:ZehOSLinuxRunSmp=true`. Nach jedem Program
 Nur im Gast und nur unter KVM; gebaut mit `-p:ZehOSLinuxRunSmp=true`. Der Lauf bekommt die Worker-CPUs (ab CPU 1, `CpuSelection.Workers`), also
 eine CPU bei smp1 und smp2: Dort gilt für `smp_two_cpus` die Erwartung aus `expected/n4smp/smp1` (`one-cpu`).
 
+Der Satz `fuzz` (N5-J) ruft die Systemaufruf-Schicht mit festen Zufallsargumenten auf (`src/fuzz/syscall_fuzz.c`, Saat `0x5A45484F53`, 2,5·10^5 Aufrufe, Zeigerklassen NULL/Kernelbereich/Randseite/halb/gültig, dazu 20 unbekannte Nummern und gezielte Fälle für die ausgenommenen Aufrufe `exit`, `execve`, `fork`/`clone3`, `kill`/`tgkill`/`tkill`, `wait4`, `rt_sigreturn`). Ein Wächterprozess läuft daneben; ein Haenger im Aufruf (40 s) beendet den Fuzz-Prozess mit SIGKILL. Die Ausgabe ist deterministisch, geprüft wird der Status; danach läuft `zz_alive`. Nur KVM (`--configs kvm:1 kvm:4`), rund 20 s je Stufe. Mindestbedingung je Nummer: mindestens ein Erfolg und ein -EFAULT bei gültigen Dateinummern, sonst Fehler; Ausnahmen mit Begründung in `exempt()`. Der Fuzz-Prozess darf das Arbeitsverzeichnis wechseln, die Nachbar-Dateien liegen daher unter absolutem Pfad. Die Schutzregeln des Fuzz-Prozesses stehen im Kopfkommentar.
+
 | Programm | prüft |
 | --- | --- |
 | `smp_two_cpus` | Tor N4-Z: zwei Threads rechnen je 2 s; Prozess-CPU-Zeit gegen Wandzeit > 1,6 und zwei verschiedene CPUs (`getcpu`): `two-cpus ok`; erlaubt die Affinität nur eine CPU: `one-cpu` |
@@ -56,6 +58,19 @@ eine CPU bei smp1 und smp2: Dort gilt für `smp_two_cpus` die Erwartung aus `exp
 | `kill_spinner` | fatale Signale (kill, tgkill, Fehler eines Geschwisters) beenden Threads, die im Ring 3 rechnen (N4-S3) |
 
 Gegenprobe `futex_stress` (Host, Linux): mit `-DFUTEX_STRESS_NOLOCK` fehlt der Mutex in Teil 1, der Zähler bleibt deutlich unter 100 000.
+
+## Satz N5fix (Regressionsproben der N5-J-Fixes, nur Gast)
+
+`src/n5fix` prüft sich selbst wie V7b (keine Linux-Erwartung, Exit 0); der Satz läuft in `scripts/test-linux-all.py` mit. Der Probe-Bau
+(`-p:ZehOSLinuxRunProbe=true`) legt dazu am Boden jedes Linux-Kernelstapels ein Wächtermuster an und prüft es nach jedem Aufruf
+(`ProjektZeh/Runtime/CosmosKernelStackCanary.cs`): Cosmos-Threadstapel haben keine Schutzseite, ein Überlauf bliebe sonst unbemerkt. Ein
+überschriebenes Muster beendet den Lauf mit „Kernelstapel übergelaufen (Probe)“.
+
+| Programm | prüft |
+| --- | --- |
+| `scm_chain` | F1 (N5-J Teil 2, Branch `task/lb-n5-fuzz`, `docs/N5J_PRUEFSTELLEN.md`): Kette aus 10000 Unix-Sockets, je eines per `SCM_RIGHTS` im nächsten, nur vier Nummern offen; das letzte `close` gibt die Kette frei (Pipe am Ende sieht EOF). Ohne Fix rekursiv, Stapelüberlauf; mit Grenze für Dateien unterwegs endet die Kette früher mit `ETOOMANYREFS` |
+| `scm_cycle` | F3: 5000 Paare, die ihre eigenen Enden tragen (Zyklen ohne GC nie frei); das erste `ETOOMANYREFS` kommt nach 400 bis 1100 Runden (Grenze RLIMIT_NOFILE 1024 wie Linux' `too_many_unix_fds`) |
+| `tcp_backlog` | F2: 3000 nichtblockierende `connect` auf `listen(l, 0)`, je gleich geschlossen, ohne `accept`: danach warten höchstens 129 Verbindungen (ZehOS: 1 + 128 Überhang, Linux: 1), der Lauschende arbeitet weiter |
 
 ## Satz S1
 

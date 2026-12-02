@@ -6,9 +6,9 @@ namespace ProjektZeh.Processes.Vfs;
 /// </summary>
 internal static class LinuxErrno
 {
-    public const long EPERM = 1, ENOENT = 2, EIO = 5, EBADF = 9, EACCES = 13, EBUSY = 16, EEXIST = 17, EXDEV = 18,
+    public const long EPERM = 1, ENOENT = 2, EIO = 5, EBADF = 9, EACCES = 13, EBUSY = 16, EEXIST = 17, EXDEV = 18, ENODEV = 19,
         ENOTDIR = 20, EISDIR = 21, EINVAL = 22, EMFILE = 24, EFBIG = 27, ENOSPC = 28, ESPIPE = 29, EROFS = 30,
-        ENAMETOOLONG = 36, ENOTEMPTY = 39, ELOOP = 40, EOVERFLOW = 75, EOPNOTSUPP = 95;
+        ENAMETOOLONG = 36, ENOTEMPTY = 39, ELOOP = 40, EOVERFLOW = 75, EOPNOTSUPP = 95, EDQUOT = 122;
 }
 
 /// <summary>Bits von <c>st_mode</c> und Typen von <c>d_type</c>, soweit das Dateisystem sie liefert.</summary>

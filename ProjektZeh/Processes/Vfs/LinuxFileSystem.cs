@@ -120,7 +120,24 @@ internal sealed class LinuxFileSystem : ILinuxFileSystem, ILinuxFsStats
 
     public long Open(string path, int flags, uint mode, out ILinuxFile? file)
     {
+        long r = Open(path, flags, mode, out file, out bool zehos);
+        return zehos ? -LinuxErrno.ENODEV : r; // /dev/zehos ist keine Datei: nur der open-Aufruf legt das Gerät an (LinuxFileSyscalls.DoOpen)
+    }
+
+    /// <summary>
+    /// N3-F: Gerät des Laufs für <c>/dev/zehos</c> (Fensterhost und Fenstergrenze); null ohne Desktop, dann liefert open -ENODEV.
+    /// Gesetzt beim Anlegen des Laufs, danach nur gelesen.
+    /// </summary>
+    internal Syscalls.ZehosDeviceHub? ZehosHub { get; set; }
+
+    /// <summary>
+    /// open mit Gerätepfad: <paramref name="zehos"/> ist true, wenn der Pfad (nach Links) <c>/dev/zehos</c> ist; dann ist
+    /// <paramref name="file"/> null, und der Aufrufer legt das Gerät über <see cref="ZehosHub"/> an. So wird der Pfad nur einmal aufgelöst.
+    /// </summary>
+    internal long Open(string path, int flags, uint mode, out ILinuxFile? file, out bool zehos)
+    {
         file = null;
+        zehos = false;
         if ((flags & OTmpFileFlag) != 0)
         {
             return -LinuxErrno.EOPNOTSUPP;
@@ -206,6 +223,14 @@ internal sealed class LinuxFileSystem : ILinuxFileSystem, ILinuxFsStats
 
                 file = new LinuxDeviceFile(this, loc.Area, read, write);
                 break;
+            case LocArea.DevZehos:
+                if (directory || loc.MustBeDirectory)
+                {
+                    return -LinuxErrno.ENOTDIR;
+                }
+
+                zehos = true;
+                return 0; // zählt nicht in OpenFiles: das Gerät schließt nicht über dieses Dateisystem
             default:
                 r = OpenStore(in loc, flags, read, write, append, out file);
                 if (r < 0)
@@ -375,6 +400,7 @@ internal sealed class LinuxFileSystem : ILinuxFileSystem, ILinuxFsStats
             case LocArea.DevNull:
             case LocArea.DevTty:
             case LocArea.DevZero:
+            case LocArea.DevZehos:
                 return -LinuxErrno.EACCES;
         }
 
@@ -423,6 +449,7 @@ internal sealed class LinuxFileSystem : ILinuxFileSystem, ILinuxFsStats
             case LocArea.DevNull:
             case LocArea.DevTty:
             case LocArea.DevZero:
+            case LocArea.DevZehos:
                 return -LinuxErrno.ENOTDIR;
         }
 
@@ -796,6 +823,7 @@ internal sealed class LinuxFileSystem : ILinuxFileSystem, ILinuxFsStats
         LocArea.DevNull => DevStat(LinuxMode.CharDevice | DevNodeMode, 2, 0x103, 1), // makedev(1, 3)
         LocArea.DevTty => DevStat(LinuxMode.CharDevice | DevNodeMode, 3, 0x500, 1), // makedev(5, 0)
         LocArea.DevZero => DevStat(LinuxMode.CharDevice | DevNodeMode, 4, 0x105, 1), // makedev(1, 5)
+        LocArea.DevZehos => DevStat(LinuxMode.CharDevice | DevNodeMode, 5, ZehosRdev, 1),
         _ => StoreStat(loc.Path, loc.Node),
     };
 
@@ -850,9 +878,12 @@ internal sealed class LinuxFileSystem : ILinuxFileSystem, ILinuxFsStats
             h = (h ^ (fold ? char.ToUpperInvariant(c) : c)) * 1099511628211UL;
         }
 
-        // 1 bis 3 gehören /dev, 0 ist kein gültiger Eintrag.
+        // 1 bis 5 gehören /dev, 0 ist kein gültiger Eintrag.
         return h < 16 ? h + 16 : h;
     }
+
+    /// <summary>N3-F: Gerätenummer von <c>/dev/zehos</c>, makedev(10, 240): Hauptnummer 10 (misc), Nebennummer aus dem lokalen Bereich von Linux.</summary>
+    internal const ulong ZehosRdev = 0xAF0;
 
     internal enum LocArea
     {
@@ -861,6 +892,7 @@ internal sealed class LinuxFileSystem : ILinuxFileSystem, ILinuxFsStats
         DevNull,
         DevTty,
         DevZero,
+        DevZehos,
     }
 
     /// <summary>Ergebnis einer Auflösung: der letzte Eintrag (vorhanden oder fehlend) und sein Elternverzeichnis.</summary>
@@ -975,6 +1007,7 @@ internal sealed class LinuxFileSystem : ILinuxFileSystem, ILinuxFsStats
                     "null" => LocArea.DevNull,
                     "tty" => LocArea.DevTty,
                     "zero" => LocArea.DevZero,
+                    "zehos" => LocArea.DevZehos,
                     _ => LocArea.Store,
                 };
                 if (area == LocArea.Store)

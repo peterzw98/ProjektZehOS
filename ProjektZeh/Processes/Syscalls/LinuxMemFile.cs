@@ -71,6 +71,13 @@ internal sealed class LinuxSharedFrame
     /// Sperre von <see cref="Owner"/>.
     /// </summary>
     public bool Dirty { get; set; }
+
+    /// <summary>
+    /// N6-H1: Anzahl der Prozessseiten, die den Frame abbilden (Linux: mapcount), für PSS in /proc/&lt;pid&gt;/smaps_rollup. Ändert sich
+    /// unter der Sperre von <see cref="Owner"/> (<see cref="LinuxMemFile.Acquire(long, bool, out bool)"/> und
+    /// <see cref="LinuxMemFile.Release"/>); /proc liest ihn ohne diese Sperre als Momentwert wie Linux' smaps.
+    /// </summary>
+    public int Mapped { get; set; }
 }
 
 /// <summary>
@@ -139,7 +146,7 @@ internal sealed class LinuxFrameBudget
 /// nächsten Abbildung eine neue an. Sperrreihenfolge dann: FileGate, Registersperre, <c>_gate</c>, StorageLock (Platte), PageAllocator.
 /// </para>
 /// </summary>
-internal sealed class LinuxMemFile : ILinuxFile
+internal sealed class LinuxMemFile : ILinuxFile, IZehosPixelSource
 {
     public const int SealSeal = 1, SealShrink = 2, SealGrow = 4, SealWrite = 8, SealFutureWrite = 0x10, SealExec = 0x20;
     private const int KnownSeals = SealSeal | SealShrink | SealGrow | SealWrite | SealFutureWrite | SealExec;
@@ -452,6 +459,27 @@ internal sealed class LinuxMemFile : ILinuxFile
     }
 
     /// <summary>Länge: bei einer Seitenablage die der Datei (oder -errno), sonst die eigene.</summary>
+    /// <summary>N3-F: Länge für <c>ZEHOS_IOC_PRESENT</c> (Prüfung des Bildbereichs).</summary>
+    long IZehosPixelSource.Length
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return SizeLocked();
+            }
+        }
+    }
+
+    /// <summary>N3-F: Lesen ohne die Dateiposition zu bewegen (<c>ZEHOS_IOC_PRESENT</c> kopiert das Bild wie pread).</summary>
+    long IZehosPixelSource.ReadAt(long at, Span<byte> dst)
+    {
+        lock (_gate)
+        {
+            return CopyLocked(at, dst, default, write: false);
+        }
+    }
+
     private long SizeLocked() => _backing != null ? _backing.Length() : _size;
 
     /// <summary>
@@ -716,6 +744,7 @@ internal sealed class LinuxMemFile : ILinuxFile
             if (f != null)
             {
                 f.Refs++;
+                f.Mapped++;
                 f.Dirty |= writable;
             }
 
@@ -737,6 +766,7 @@ internal sealed class LinuxMemFile : ILinuxFile
     {
         lock (_gate)
         {
+            frame.Mapped--;
             UnrefLocked(frame);
         }
     }

@@ -1,0 +1,14 @@
+# NetSurf nativ (N5-G): gleiche id wie das Wasm-Paket im Katalog v1, eigene Version ab 2.0.0.
+# Dynamisch gegen musl, libcurl und OpenSSL (N5-C); libzehos.c ist eingebunden (statisch), zlib statisch.
+# net: HTTP/HTTPS ueber libcurl (N5-A, ohne die Kernel-TLS-Strecke der Wasm-Fassung).
+id = "netsurf"
+version = "2.0.0"
+release = 1
+runtime = "linux-x64-v1"
+license = "GPL-2.0-only AND MIT AND MPL-2.0 AND Zlib"
+name = "NetSurf"
+entry = "usr/bin/netsurf"
+capability = ["net"]
+memory-mib = 192
+depends = ["ca-certificates>=2026.10.20-r1", "libcurl>=8.23.0-r1", "musl>=1.2.6-r3", "openssl>=3.5.9-r2"]
+exec = ["usr/bin/netsurf"]

@@ -192,13 +192,37 @@ internal sealed partial class LinuxUserProcess : ILinuxUnixNames
     }
 
     /// <summary>
+    /// Hat <paramref name="p"/> einen noch laufenden Nachfahren? Ein Zombie-Kind zählt nicht selbst, aber seine Nachkommen: kill auf einen
+    /// lebenden Enkel unter einem noch nicht geernteten Kind muss ihn weiter finden (Find/Collect suchen nur unter den Haltern).
+    /// </summary>
+    internal static bool HasLiveDescendant(LinuxUserProcess p)
+    {
+        Stack<LinuxUserProcess> todo = new();
+        todo.Push(p);
+        while (todo.Count > 0)
+        {
+            foreach (LinuxChild c in todo.Pop().Children)
+            {
+                if (c.WaitStatus == null)
+                {
+                    return true;
+                }
+
+                todo.Push(c.Process);
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// Ein Eintrag für <paramref name="dead"/> wurde ausgetragen. Hat er noch laufende Kinder, hebt der erste Prozess ihn auf, damit kill sie
     /// weiter findet. Höchstens unter ChildGate des Elternprozesses von <paramref name="dead"/> rufen (wait4 → Reap): Eltern- vor Kindliste,
     /// nie umgekehrt; die Liste des ersten Prozesses zuunterst.
     /// </summary>
     private void KeepOrphansReachable(LinuxUserProcess dead)
     {
-        if (!Array.Exists(dead.Children, c => c.WaitStatus == null))
+        if (!HasLiveDescendant(dead))
         {
             return;
         }
@@ -209,8 +233,31 @@ internal sealed partial class LinuxUserProcess : ILinuxUnixNames
             root = root.Parent;
         }
 
+        // N5-J F7: Halter, deren Kinder inzwischen alle beendet sind, haben nichts mehr, das kill finden müsste. Sie blieben sonst samt
+        // fd-Tabelle und Adresskarte für immer in der Liste (Schleife fork, Kind forkt Enkel und endet) und Contains wuchs mit O(n).
+        // Die Kinderlisten werden außerhalb der Sperre des ersten Prozesses gelesen (Lockreihenfolge: seine Liste zuunterst).
+        LinuxUserProcess[] snapshot;
         lock (root._orphanHolders)
         {
+            snapshot = root._orphanHolders.ToArray();
+        }
+
+        List<LinuxUserProcess>? finished = null;
+        foreach (LinuxUserProcess holder in snapshot)
+        {
+            if (!HasLiveDescendant(holder))
+            {
+                (finished ??= new List<LinuxUserProcess>()).Add(holder);
+            }
+        }
+
+        lock (root._orphanHolders)
+        {
+            if (finished != null)
+            {
+                root._orphanHolders.RemoveAll(h => finished.Contains(h));
+            }
+
             if (!root._orphanHolders.Contains(dead))
             {
                 root._orphanHolders.Add(dead);

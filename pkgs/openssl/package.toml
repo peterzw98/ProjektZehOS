@@ -1,0 +1,51 @@
+image = "localhost/zehos-native-builder@sha256:82a05d23dad14d9fbd8d9b8a805a372053b14598b12b24586f872dbaf10bc353"
+
+[[source]]
+name = "openssl-3.5.9.tar.gz"
+url = "https://github.com/openssl/openssl/releases/download/openssl-3.5.9/openssl-3.5.9.tar.gz"
+sha256 = "603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a"
+
+[[source]]
+name = "perl-5.42.3-r0.apk"
+url = "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/perl-5.42.3-r0.apk"
+sha256 = "6bb4d744425b1689d54feece20bdd51f71508c4d23d1af5f66298f03f8310df7"
+
+[[source]]
+name = "01-auxv.patch"
+url = "https://raw.githubusercontent.com/alpinelinux/aports/df82b790b98cfd0c510137ddc8e0440225ff55b0/main/openssl/auxv.patch"
+sha256 = "0b3a36c0f1b3d8e0adcf02c251374ce4d2578b0c9f4b88207bf85c5c1b58c7d8"
+
+[[source]]
+name = "02-CVE-2026-88822.patch"
+url = "https://raw.githubusercontent.com/alpinelinux/aports/df82b790b98cfd0c510137ddc8e0440225ff55b0/main/openssl/CVE-2026-88822.patch"
+sha256 = "50f7cc52fb146703379ca043d17e204c4fda99c684efe3db6d6f3ae1d175bd2a"
+
+[[source]]
+name = "03-CVE-2026-88823.patch"
+url = "https://raw.githubusercontent.com/alpinelinux/aports/df82b790b98cfd0c510137ddc8e0440225ff55b0/main/openssl/CVE-2026-88823.patch"
+sha256 = "a945077c0a978dbfe5af5e4f7174a2151466547f8fb94562f395baa7b6b7c147"
+
+[[source]]
+name = "04-CVE-2026-95691.patch"
+url = "https://raw.githubusercontent.com/alpinelinux/aports/df82b790b98cfd0c510137ddc8e0440225ff55b0/main/openssl/CVE-2026-95691.patch"
+sha256 = "93d8e82fdc995172a6d5cc6952491658106191bd5ac221d34596adbddfcd1afe"
+
+[[source]]
+name = "05-CVE-2026-95692.patch"
+url = "https://raw.githubusercontent.com/alpinelinux/aports/df82b790b98cfd0c510137ddc8e0440225ff55b0/main/openssl/CVE-2026-95692.patch"
+sha256 = "0e328604c0038de6629a29322ae5f02d2f5f5128c2625b57ca64262efab99e05"
+
+[[source]]
+name = "06-CVE-2026-107496.patch"
+url = "https://raw.githubusercontent.com/alpinelinux/aports/df82b790b98cfd0c510137ddc8e0440225ff55b0/main/openssl/CVE-2026-107496.patch"
+sha256 = "77d3759d279c71af59629c4a0fa82d8272a099762f2fa9e3f66d7ca5ed544157"
+
+[[source]]
+name = "07-CVE-2026-107493.patch"
+url = "https://raw.githubusercontent.com/alpinelinux/aports/df82b790b98cfd0c510137ddc8e0440225ff55b0/main/openssl/CVE-2026-107493.patch"
+sha256 = "ffd52ad771830302e6bf213e86b42a4dfb0a42d59638db503fc1b1fac05b324d"
+
+[[source]]
+name = "08-CVE-2026-124709.patch"
+url = "https://raw.githubusercontent.com/alpinelinux/aports/df82b790b98cfd0c510137ddc8e0440225ff55b0/main/openssl/CVE-2026-124709.patch"
+sha256 = "c0e0630c8938221aa0015631b43cc87b52ab9593ba88151fdded8ccb5d8b36c5"

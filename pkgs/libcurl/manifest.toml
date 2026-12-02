@@ -1,0 +1,10 @@
+id = "libcurl"
+version = "8.23.0"
+release = 1
+runtime = "linux-x64-v1"
+license = "curl"
+depends = ["ca-certificates>=2026.10.20-r1", "musl>=1.2.6-r3", "openssl>=3.5.9-r2"]
+provides = ["so:libcurl.so.4"]
+
+[link]
+"usr/lib/libcurl.so" = "libcurl.so.4"
