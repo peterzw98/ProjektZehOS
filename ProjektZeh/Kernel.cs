@@ -172,9 +172,32 @@ public sealed class Kernel : Sys.Kernel
 #if ZEHOS_WASM
             ListPackageApplications, () => networkService.Status);
 #else
-            null, () => networkService.Status);
+            ListNativeApplications, () => networkService.Status);
 #endif
     }
+
+    /// <summary>
+    /// N3-F: Startmenüeinträge nativer Apps aus dem aktiven Bestand v2 (Pakete mit <c>entry</c>). Gestartet wird wie <c>run --pkg</c>
+    /// (<see cref="Runtime.CosmosLinuxRun.StartFromMenu"/>); ein Fehler des Index lässt nur diese Einträge weg.
+    /// </summary>
+#if !ZEHOS_LINUX_RUN
+    // Ohne Linux-Lauf (-p:ZehOSLinuxRun=true) gibt es keinen Prozessstart für native Apps.
+    private static Apps.ExternalApplication[] ListNativeApplications() => [];
+#else
+    private Apps.ExternalApplication[] ListNativeApplications()
+    {
+        var index = packages2.CurrentIndex();
+        if (!index.IsOK()) return [];
+        var apps = new System.Collections.Generic.List<Apps.ExternalApplication>();
+        foreach (var package in index.Value!.Packages)
+        {
+            if (package.Manifest.Entry == null) continue;
+            string id = package.Manifest.Id;
+            apps.Add(new(id, package.Manifest.Name ?? id, _ => null, windows => Runtime.CosmosLinuxRun.StartFromMenu(packages2, id, windows)));
+        }
+        return [.. apps];
+    }
+#endif
 
     /// <summary>
     /// Sperrgrund vor jeder Kontenmutation (7a): mit Profilwahl zuerst deren Grund, der fuer die ganze Sitzung gilt
@@ -218,9 +241,11 @@ public sealed class Kernel : Sys.Kernel
     private Apps.ExternalApplication[] ListPackageApplications()
     {
         var installed = packages.ReadInstalled();
-        if (!installed.IsOK()) return [];
-        var apps = new Apps.ExternalApplication[installed.Value!.Length];
-        for (int index = 0; index < apps.Length; index++)
+        if (!installed.IsOK()) return ListNativeApplications();
+        var native = ListNativeApplications();
+        var apps = new Apps.ExternalApplication[installed.Value!.Length + native.Length];
+        native.CopyTo(apps, installed.Value.Length);
+        for (int index = 0; index < installed.Value.Length; index++)
         {
             string id = installed.Value[index].Manifest.Id;
             apps[index] = new(id, installed.Value[index].Manifest.Name,

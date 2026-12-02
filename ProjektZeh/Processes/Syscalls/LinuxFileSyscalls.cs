@@ -80,14 +80,22 @@ internal static partial class LinuxSyscalls
 
         // V19/V29: die wenigen /proc-Pfade (LinuxProcFiles.cs); alles andere geht an das Dateisystem.
         r = LinuxProcFiles.TryOpen(p, path, flags, out ILinuxFile? file);
+        bool zehos = false;
         if (r == LinuxProcFiles.NotProc)
         {
-            r = f.FileSystem.Open(path, flags, mode & 0xfff, out file);
+            r = f.FileSystem is ProjektZeh.Processes.Vfs.LinuxFileSystem lfs
+                ? lfs.Open(path, flags, mode & 0xfff, out file, out zehos)
+                : f.FileSystem.Open(path, flags, mode & 0xfff, out file);
         }
 
         if (r < 0)
         {
             return r;
+        }
+
+        if (zehos)
+        {
+            return OpenZehos(p, f, flags);
         }
 
         if (file is null)
@@ -105,6 +113,35 @@ internal static partial class LinuxSyscalls
             MarkCloseOnExec(f, fd, (flags & FileOCloexec) != 0);
         }
 
+        return fd;
+    }
+
+    /// <summary>
+    /// N3-F: open von <c>/dev/zehos</c>. Je open ein Gerät (ein Fenster) aus dem Hub des Laufs; ohne Desktop -ENODEV, über der Grenze je
+    /// Prozess -EMFILE. Das Gerät gehört der Deskriptortabelle wie eventfd (letztes close gibt das Fenster frei).
+    /// </summary>
+    private static long OpenZehos(ILinuxProcess p, ILinuxFiles f, int flags)
+    {
+        ZehosDeviceHub? hub = (f.FileSystem as ProjektZeh.Processes.Vfs.LinuxFileSystem)?.ZehosHub;
+        if (hub is null)
+        {
+            return -ProjektZeh.Processes.Vfs.LinuxErrno.ENODEV;
+        }
+
+        long r = hub.Open(p.Pid, (flags & LinuxPipeEnd.ONonblock) != 0, out LinuxZehosDevice? device);
+        if (r < 0)
+        {
+            return r;
+        }
+
+        int fd = f.AddDescriptor(device!, 0);
+        if (fd < 0)
+        {
+            device!.Close(); // -EMFILE der Tabelle: ohne Nummer gäbe niemand Fenster und Zähler frei
+            return fd;
+        }
+
+        MarkCloseOnExec(f, fd, (flags & FileOCloexec) != 0);
         return fd;
     }
 

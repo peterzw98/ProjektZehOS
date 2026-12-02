@@ -207,7 +207,7 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
         Link? l = Volatile.Read(ref _link);
         if (l == null)
         {
-            return TakeConnectError(); // V27: verweigertes nichtblockierendes connect (AF_INET)
+            return Remote is { } remote ? remote.TakeError() : TakeConnectError(); // V27: verweigertes nichtblockierendes connect (AF_INET)
         }
 
         lock (l.Gate)
@@ -283,6 +283,11 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
         Link? l = Volatile.Read(ref _link);
         if (l == null)
         {
+            if (Remote is { } remote)
+            {
+                return remote.Send(data, nonBlocking, abort); // N5-A: TCP nach außen
+            }
+
             return IsInetDgram ? SendDatagramToPeer(data) : -ENOTCONN; // V27: UDP hat keine Verbindung, nur eine Gegenstelle
         }
 
@@ -373,6 +378,11 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
         Link? l = Volatile.Read(ref _link);
         if (l == null)
         {
+            if (Remote is { } remote)
+            {
+                return remote.Receive(dst, peek, waitAll, nonBlocking, abort); // N5-A: TCP nach außen
+            }
+
             return IsInetDgram ? ReceiveDatagram(dst, peek, nonBlocking, abort, out fullLength, out _, out _) : -ENOTCONN;
         }
 
@@ -497,7 +507,7 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
         Link? l = Volatile.Read(ref _link);
         if (l == null)
         {
-            return -ENOTCONN;
+            return Remote is { } remote ? remote.Shutdown(how) : -ENOTCONN;
         }
 
         lock (l.Gate)
@@ -542,6 +552,7 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
         }
 
         OnLastClose(work); // V16 senior2 (LinuxUnixSocket.Listen.cs): Namen freigeben, Wartende eines Listeners wecken
+        DetachRemote(); // N5-A: Verbindung nach außen schließen, Platz im Lauf frei
 
         Link? l = Volatile.Read(ref _link);
         if (l == null)
@@ -594,7 +605,7 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
             Link? l = Volatile.Read(ref _link);
             if (l == null)
             {
-                return IsInetDgram ? DatagramSeq : 0;
+                return Remote is { } remote ? remote.EdgeSeq : IsInetDgram ? DatagramSeq : 0;
             }
 
             lock (l.Gate)
@@ -619,6 +630,11 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
         Link? l = Volatile.Read(ref _link);
         if (l == null)
         {
+            if (Remote is { } remote)
+            {
+                return remote.PollEvents(events); // N5-A
+            }
+
             return UnconnectedEvents(events); // schreibbereit; V27: UDP-Eingang, verweigertes connect
         }
 
@@ -662,6 +678,11 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
     public bool WaitPoll(short events, long timeoutMs, ILinuxAbort? abort)
     {
         Link? l = Volatile.Read(ref _link);
+        if (l == null && Remote is { } remote)
+        {
+            return remote.WaitPoll(events, timeoutMs, abort); // N5-A: der Connector weckt nicht, Scheiben von 10 ms
+        }
+
         if (l == null)
         {
             // Unverbunden ändert sich hier nichts, was weckt (connect gehört dem Verbindenden); eine Scheibe schlafen, poll fragt neu.
@@ -724,7 +745,7 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
         Link? l = Volatile.Read(ref _link);
         if (l == null)
         {
-            return IsInetDgram ? FirstDatagramLength() : 0;
+            return Remote is { } remote ? remote.ReadableBytes() : IsInetDgram ? FirstDatagramLength() : 0;
         }
 
         lock (l.Gate)

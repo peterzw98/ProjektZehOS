@@ -466,6 +466,41 @@ schreibbereit als bei Linux, das das SYN verwirft und wiederholt), aber höchste
 UDP-Trennen laufen unter einer Sperre je Socket (kein kurzes `-EINVAL` von `listen` neben einem `bind`); das letzte `close` gibt nur den eigenen Port frei,
 ohne die Porttabellen zu durchsuchen.
 
+### AF_INET nach außen (N5-A)
+
+`ProjektZeh/Processes/Syscalls/LinuxInetRemote.cs` (Hosttests `LinuxInetRemoteTests` mit einem Fake-`IAppNetworkConnector`, Gastprobe
+`scripts/test-linux-inet-guest.py` mit `experiments/LinuxAbi/src/s3/inet_remote.c`). Ein `AF_INET`/`SOCK_STREAM`-Socket, dessen `connect` auf eine
+Adresse außerhalb 127.0.0.0/8 zielt, wird zu einer TCP-Verbindung über den Connector aus N5-0 (`CosmosAppNetworkConnector`, ohne TLS; TLS machen native
+Programme selbst, N5-C). Loopback bleibt der V27-Weg oben. Netz bekommen nur Paketläufe (`run --pkg`, Startmenü) eines Pakets mit `capability=net`
+(gelesen aus dem Manifest beim Start in `CosmosLinuxRun`); Läufe von der Datenplatte behalten `-ENETUNREACH` wie in V27.
+
+| Fall | Verhalten |
+| --- | --- |
+| `connect` blockierend | wartet auf den Aufbau; Fehler des Connectors als `-ECONNREFUSED`, `-ECONNRESET`, `-EHOSTUNREACH`, `-ETIMEDOUT`, sonst `-EIO` (im Kernel meldet Cosmos einen gescheiterten Aufbau nur allgemein: `-EIO`, Zeitlimit `-ETIMEDOUT`) |
+| `connect` mit `O_NONBLOCK` | `-EINPROGRESS`; `poll`/`epoll` meldet `POLLOUT` nach dem Aufbau, `POLLERR` nach einem Fehler; `SO_ERROR` liefert den Fehler einmal, danach 0 |
+| ohne `capability=net` | `connect` nach außen `-EACCES` (auch nichtblockierend sofort); Loopback und `AF_UNIX` bleiben erlaubt |
+| Grenze | 64 gleichzeitige entfernte Verbindungen je Lauf (getrennt vom Wasm-Zähler), die 65. `-EMFILE`; Empfangspuffer 64 KiB je Verbindung |
+| `read`/`recv`, `write`/`send` | wie TCP oben (`MSG_PEEK` sieht nur den vorgeholten Block, `MSG_DONTWAIT`, EOF nach dem Ende der Gegenstelle); nach einem Fehler einmal dieser, danach `-EPIPE`, ebenso nach `shutdown(SHUT_WR)` |
+| `getpeername` | Zieladresse und -port; `getsockname` 0.0.0.0:0 (der Connector nennt den lokalen Port nicht) |
+| `listen` | auf einem nach außen verbundenen Socket `-EINVAL` |
+
+**DNS ohne UDP nach außen:** Paketläufe sehen `/etc/resolv.conf` mit `nameserver 127.0.0.53`. Unter 127.0.0.53:53 antwortet ein Kerneldienst auf dem
+Loopback-UDP (V27): A über die Kernel-Auflösung (`CosmosNetworkService.Resolve`, Namensserver aus DHCP), AAAA und andere Typen leer (`NOERROR` ohne Eintrag);
+kann der Kernel den Namen nicht auflösen, `SERVFAIL` (musl: `EAI_AGAIN`), ohne `capability=net` `REFUSED`, ohne dass der Name den Kernel verlässt.
+Die Auflösung läuft in einem gemeinsamen Worker aller Läufe, nicht im `sendto` des Programms; höchstens 64 Anfragen warten, weitere verfallen wie verlorene Pakete.
+Eine Wiederholung (gleiches Socket, gleiche Bytes) einer wartenden oder laufenden Anfrage bekommt deren Antwort, Anfragen eines inzwischen geschlossenen
+Sockets verfallen. Grenze: Einen Namen, den der Kernel nicht auflösen kann, beantwortet er erst nach seinem Zeitlimit (5 s, Cosmos unterscheidet
+NXDOMAIN nicht vom Ausbleiben); so lange warten auch Anfragen anderer Läufe.
+
+Grenzen: `shutdown(SHUT_WR)` sendet kein FIN (der Connector kennt kein halbes Schließen; die Gegenstelle sieht das Ende erst beim `close`). `POLLOUT` steht bei
+einer verbundenen Verbindung immer (der Füllstand des Sendepuffers ist nicht abfragbar). Kein DNS-Cache, keine Socketoptionen mit Wirkung, kein `AF_INET6`,
+kein UDP nach außen. **Cosmos 5f4a517:** `TcpConnection.ProcessSynSent` prüft ACK vor RST; ein RST|ACK auf ein SYN (geschlossener Port der Gegenstelle)
+gilt deshalb als Verbindungsaufbau, `connect` meldet 0 statt `-ECONNREFUSED`, das Programm sieht danach EOF. Behebung nur als Cosmos-Patch.
+
+Geprüft im Gast (`test-linux-inet-guest.py`, QEMU-Benutzernetz in eigenem Namensraum mit Test-DNS für `web.zehos-test`): Paket mit `capability=net` löst den
+Namen über 127.0.0.53 auf (keine AAAA-Adresse), nichtblockierendes `connect` mit `SO_ERROR` 0, HTTP/1.0-GET über 40 KiB, unbekannter Name scheitert;
+Gegenproben ohne `capability=net`: `connect` `EACCES` (`SO_ERROR` 13), Namensauflösung scheitert. Ergebnisse je Stufe stehen im PR.
+
 ## Geteilter Speicher (V17)
 
 Plattformunabhängig in `ProjektZeh/Processes/Syscalls/LinuxMemFile.cs` und `ProjektZeh/Processes/LinuxUserProcessShared.cs` (Hosttests `LinuxMemFileTests`,
@@ -827,3 +862,44 @@ Geprüft im Gast (KVM, smp1 und smp4 je ein Lauf, Datenplatte FAT): `mmap_shared
 `exec`, `memfd_seal`, `start`, `spawn`, `shm` (11/11). V32-P2: Hosttests `RenameAlterDeskriptor…`, `UnlinkUndNeu…`, `NurGeschriebeneSeiten…`,
 `RenameEinesVerzeichnisses…` (scheitern auf dem Stand vor P2), Gast KVM smp1 Sätze v32, v30, v17 PASS. Nicht geprüft: sqlite selbst (Hub-Lauf), VMware,
 smp4 nach P2, Fehlerweg `-EIO` bei `msync` (kein Hosttest).
+
+## Fenster über /dev/zehos (N3-F)
+
+Anlass: Die nativen Ports der Wasm-Apps (N5) und Ladybird (N6) brauchen Fenster, Bild und Eingabe des Desktops. Vertrag und `libzehos`-Schnittstelle im N5-Plan
+(`docs/superpowers/plans/2026-12-01-ladybird-n5-plan.md`, Abschnitt „Vertrag libzehos“); Header `zehos/zehos.h` und Bibliothek in `pkgs/libzehos` und `pkgs/libzehos-dev`.
+Plattformunabhängig in `ZehosDeviceProtocol.cs` (ioctl-Nummern, Strukturen, Prüfungen), `LinuxZehosDevice.cs` (Gerät je `open`, Ereignisse, Hub je Lauf),
+`LinuxFileSystem.cs` (Eintrag), `Apps/Native/NativeWindowApp.cs` (Desktopfenster); Start und Frist in `CosmosLinuxRun.cs` (`StartFromMenu`, `CloseDeadline`).
+Hosttests `ZehosDeviceProtocolTests`, `LinuxZehosDeviceTests`, `LinuxZehosOpenTests`, `NativeWindowAppTests`.
+
+| Nr. | Aufruf | Verhalten |
+| --- | --- | --- |
+| 2, 257 | `open("/dev/zehos")` | Zeichengerät (`rdev` 0xAF0), in `/dev` aufgelistet, `unlink` `-EACCES`. Jedes `open` ist ein eigenes, noch unsichtbares Fenster; höchstens 4 je Prozess (`-EMFILE`). Ohne Desktop (Start mit `run` aus Terminal oder Textshell) `-ENODEV`. Keine `capability` nötig |
+| 16 | `ioctl` `ZEHOS_IOC_CREATE` `_IOW('Z', 1, 72)` | `{u32 width, height; char title[64]}`; Größe 1..1920 × 1..1200, Titel UTF-8 mit NUL, sonst `-EINVAL`; zweites CREATE oder CREATE nach dem ersten Bild `-EBUSY` |
+| 16 | `ioctl` `ZEHOS_IOC_PRESENT` `_IOW('Z', 2, 32)` | `{i32 memfd; u32 format; u64 offset; u32 width, height, stride_px, palette_offset}`; Format 1 = `0x00RRGGBB`, 2 = 8 Bit mit 256 × u32 Palette im selben memfd. `width` ≤ `stride_px` ≤ 4096, Bereich muss im memfd liegen (`-EFAULT`/`-EINVAL`), fd kein memfd `-EBADF`, PRESENT ohne CREATE `-EINVAL`. Der Kernel kopiert das Bild; das erste Bild macht das Fenster sichtbar. Bei verdecktem oder inaktivem Fenster wartet der Aufruf wie `present` der Wasm-Apps; ein Signal bricht mit `-EINTR` ab, nach dem Schließen `-EPIPE` |
+| 16 | `ioctl` `ZEHOS_IOC_POINTER_CAPTURE` `_IOW('Z', 3, 4)` | `u32` an/aus; `-EAGAIN` ohne Fokus. Unbekannte Nummern `-ENOTTY` |
+| 0 | `read` | ganze Ereignisse `{i32 type, code, x, y}` (Typen 1-10 wie `poll_event`, `docs/PAKETE_ERSTELLEN.md`), so viele in den Puffer passen; Puffer unter 16 Bytes `-EINVAL`; ohne Ereignis `-EAGAIN` bei `O_NONBLOCK`, sonst blockierend (`-EINTR` bei Signal); nach dem Schließen erst die restlichen Ereignisse, dann 0 |
+| 1 | `write` | `-EINVAL` (Bilder nur per ioctl) |
+| 7, 271, 232 | `poll`, `ppoll`, `epoll_wait` | `POLLIN` bei wartendem Ereignis, `POLLHUP` nach dem Schließen des Fensters (auch ungefragt) |
+| 3 | `close` | das letzte `close` des Geräts schließt das Fenster |
+
+- **Start aus dem Startmenü:** Pakete v2 mit `entry` (und optional `name`) erscheinen im Startmenü, wenn der Kernel mit `-p:ZehOSLinuxRun=true` gebaut ist.
+  Der Start nimmt denselben Weg wie `run --pkg` (gebundener Paketindex, Umgebung, Prozesse des Laufs), aber ohne Terminal: Ausgaben gehen als `LINUXRUN OUT`
+  ins serielle Protokoll, das Ende als `LINUXRUN END`. Wie bei `run` läuft höchstens ein Programm zugleich; ein zweiter Start meldet „Es laeuft schon ein Programm“
+  in der Statuszeile des Menüs. Nur Programme aus dem Menüstart haben ein Gerät (`run` im Terminal: `-ENODEV`).
+  Grenze: Das Menü prüft beim Klick nur, was sofort feststeht (Paket, `entry`, laufendes Programm); die ELF-Datei liest und lädt der Lauf danach in seinem
+  eigenen Thread, damit ein großes Programm den Desktop nicht anhält. Scheitert das (Datei beschädigt, kein Speicher, ungültiges ELF), steht der Fehler nur im
+  seriellen Protokoll (`LINUXRUN FAILED <Grund>`); im Desktop erscheint dann einfach kein Fenster.
+- **Schließen durch den Benutzer** (X am Fenster, `LINUXRUN WINDOW CLOSED pid=<n>`): kein eigenes Ereignis; `POLLHUP`, `read` liefert 0 nach dem Rest, PRESENT
+  `-EPIPE`, `zehos_should_exit` 1. Lebt der Prozess mit diesem Fenster nach 5 s noch, bekommen **alle Prozesse des Laufs** `SIGTERM` (`LINUXRUN WINDOW SIGTERM <Anzahl>`),
+  nach weiteren 2 s `SIGKILL` (`LINUXRUN WINDOW SIGKILL <Anzahl>`). Endet der Lauf vorher, kommt kein Signal. Die Frist läuft in einem eigenen Kernelthread,
+  nicht im Desktopthread.
+- **Sperren:** Gerätesperre vor Fenstersperre; das Fenster ruft das Gerät nie unter seiner eigenen Sperre zurück, der Fensterhost hält nur seine Warteliste
+  (Blattsperre). PRESENT wartet ohne Gerätesperre.
+- **Grenzen:** Das Bild wird kopiert (kein geteilter Puffer). Ein Fenster, für das der Desktop keinen Platz hat (Fenstergrenze), gilt sofort als geschlossen.
+  Die Fenstergröße folgt den Regeln des Desktops (mindestens 800 × 560, größere mittig); das Bild wird bei anderer Größe eingepasst.
+
+Geprüft im Gast (`scripts/test-zehos-window-guest.py`, KVM smp1 und smp4 je ein Lauf, QEMU 10.0.13, MSI): Paket v2 mit `entry` aus `scripts/zehos-window-probe.c`
+und `libzehos.c` (statisch gegen musl gelinkt), Start aus dem Startmenü, erstes Bild (Farbe in der Fenstermitte), Taste und Mausklick als Ereignis, Schließen über X mit
+`exit 0` ohne Signal; Fristfall (App ignoriert `should_exit` und `SIGTERM`, ein Kindprozess): SIGTERM an 2 Prozesse nach etwa 5,7 bis 6,0 s, SIGKILL an 2 nach
+etwa 2,4 s, Lauf endet mit `signal 9`; danach startet das Programm erneut. Nicht geprüft: dynamisch gegen `libzehos.so.1` aus dem Paketbestand, indizierte Bilder und
+Zeigerfang im Gast (nur Hosttests), mehrere Fenster eines Prozesses im Gast, TCG, VMware, echte Hardware.

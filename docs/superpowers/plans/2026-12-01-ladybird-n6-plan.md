@@ -39,10 +39,14 @@ N6-A bis N6-D hängen nur an N3-D. Sie können sofort nach dem sysroot starten, 
 | N6-B | Paketschnitt und lokales Testrepo | engineer | `task/lb-n6-pakete` | N6-A |
 | N6-C | `js` aus dem Paket | engineer2 | `task/lb-n6-js` | N6-B |
 | N6-D | Headless-Bildvergleich gegen Linux, Satz S4 | engineer2 | `task/lb-n6-bilder` | N6-B |
-| N6-E | Frontend `UI/ZehOS` | senior | `task/lb-n6-frontend` | N3-F, N6-A |
+| N6-E1 | Frontend-Gerüst: `ZehOSApplicationHost`, Bild im Fenster, Schließen | senior | `task/lb-n6-e1-host` | N3-F, N6-A |
+| N6-E2 | Eingabe: Tastatur, Text, Maus, Rad | senior | `task/lb-n6-e2-eingabe` | N6-E1 |
+| N6-E3 | Navigation: Adresszeile, Zurück/Vor, Neu laden | engineer | `task/lb-n6-e3-navigation` | N6-E2 |
+| N6-E4 | Fenstergröße und Abnahme N6-E im Gast | engineer | `task/lb-n6-e4-groesse` | N6-E3 |
 | N6-F | Netz, TLS, Schriften | engineer | `task/lb-n6-netz` | N5-A, N5-C, N6-B |
-| N6-G | Absturz eines Dienstes | senior2 | `task/lb-n6-absturz` | N6-E |
-| N6-H | Kennzahlen: PSS, Startzeit, Dauerlauf, Größe | senior2 (Kernelteil), engineer (Läufe) | `task/lb-n6-messung` | N6-E, N4-Z |
+| N6-G | Absturz eines Dienstes | senior2 | `task/lb-n6-absturz` | N6-E4 |
+| N6-H1 | `/proc/<pid>/smaps_rollup` (Kernelteil der Kennzahlen) | senior2 | `task/lb-n6-smaps` | — |
+| N6-H2 | Kennzahlen: PSS, Startzeit, Dauerlauf, Größe | engineer, Läufe: Clerk | `task/lb-n6-messung` | N6-E4, N6-H1 |
 
 ### N6-A Bau gegen den sysroot
 
@@ -89,25 +93,22 @@ N6-A bis N6-D hängen nur an N3-D. Sie können sofort nach dem sysroot starten, 
   - Die Bilder liegen außerhalb des Repos, im Repo stehen nur ihre SHA-256 im Bericht.
 - **Fertig:** Alle vier Seiten halten die Grenze bei 1 und 4 CPUs. Abweichungen werden mit Ursache aufgeführt, zum Beispiel Schriftglättung.
 
-### N6-E Frontend `UI/ZehOS`
+### N6-E Frontend `UI/ZehOS` (vier Pakete, nacheinander)
 
-- **Inhalt:**
-  - Patch `pkgs/ladybird/patches/ui-zehos.patch` mit einer Klasse `ZehOSApplicationHost : Hub::ApplicationHost`.
-  - Anzeige: In `did_present_frame` wird die geteilte Bitmap über `zehos_present` mit ihrem tatsächlichen Zeilenabstand gezeichnet. Den `pitch` der Bitmap vorher prüfen und im Bericht nennen.
-  - Umfang: ein Fenster, ein Tab, keine Lesezeichen und kein Verlauf.
-  - Adresszeile: Strg+L öffnet eine einzeilige Eingabe am oberen Rand, die das Frontend selbst zeichnet. Enter lädt die Seite, Esc bricht ab. Alt+Links und Alt+Rechts gehen zurück und vor, F5 lädt neu.
-  - Eingabe:
-    - Typ 1 und 2 werden zu `KeyEvent`, Typ 3 zu Text, Typ 4 bis 7 zu `MouseEvent` mit Rad.
-    - Typ 8 setzt gehaltene Tasten zurück.
-    - Typ 10 löst `set_viewport_size` aus und erzeugt ein neues Bild.
-  - Schließen: `zehos_should_exit` beendet den Hub geordnet, die Dienste enden mit ihm.
-  - Von den 19 Methoden des `ApplicationHost` setzt der Patch nur die nötigen um. Die übrigen bekommen leere Rümpfe, die das Protokoll einmal meldet. Die Liste steht im Bericht.
-- **Tests:**
-  - Gastlauf: Start über das Menü, `static.html` erscheint im Fenster, Bild wie bei N6-D.
-  - Klick auf einen Link wechselt die Seite. Tippen in ein Formularfeld zeigt den Text.
-  - Größe ändern zeichnet neu. Schließen über X beendet alle Prozesse innerhalb 5 s.
-  - Die Shell und andere Fenster bleiben bedienbar.
-- **Fertig:** KVM 1 und 4 CPUs je 3/3, TCG 1/1, Review ohne P1/P2. Die Patchzeilen sind gezählt.
+Gemeinsam: ein Fenster, ein Tab, keine Lesezeichen, kein Verlauf. Jedes Paket bringt eine **eigene** Patchdatei mit, die auf die vorige aufsetzt
+(`pkgs/ladybird/patches/ui-zehos-1-host.patch` bis `-4-groesse.patch`); so lässt sich jedes Paket allein reviewen und zurücknehmen. Gebaut wird inkrementell auf dem PC
+(senior25 oder der Autor in WSL); zwei Pakete bauen nie gleichzeitig. Die Patchzeilen je Paket stehen im Bericht.
+
+- **N6-E1 Gerüst:** Klasse `ZehOSApplicationHost : Hub::ApplicationHost`. Von den 19 Methoden nur die nötigen, die übrigen mit leerem Rumpf, der das Protokoll
+  einmal meldet (Liste im Bericht). Anzeige: in `did_present_frame` die geteilte Bitmap über `zehos_present` mit ihrem tatsächlichen Zeilenabstand zeichnen (`pitch`
+  vorher prüfen). Schließen: `zehos_should_exit` beendet den Hub geordnet, die Dienste enden mit ihm. **Abnahme:** Start über das Menü, `static.html` im Fenster wie bei
+  N6-D (`png-compare.py` auf einem Bildschirmfoto des Fensterinhalts), Schließen über X beendet alle Prozesse innerhalb 5 s; KVM 1 und 4 CPUs je 3/3.
+- **N6-E2 Eingabe:** Ereignistypen 1/2 → `KeyEvent`, 3 → Text, 4–7 → `MouseEvent` mit Rad, 8 setzt gehaltene Tasten zurück. **Abnahme:** Klick auf einen Link wechselt die
+  Seite, Tippen in ein Formularfeld zeigt den Text, Mausrad scrollt; Testseite `experiments/Ladybird.Probe/pages/form.html` (neu, Link + Eingabefeld). KVM je 3/3.
+- **N6-E3 Navigation:** Strg+L öffnet eine einzeilige Adresszeile, die das Frontend selbst oben zeichnet; Enter lädt, Esc bricht ab. Alt+Links/Rechts zurück und vor,
+  F5 neu laden. **Abnahme:** Gastskript tippt eine zweite lokale URL, geht zurück und vor, lädt neu; KVM je 3/3, TCG 1/1.
+- **N6-E4 Größe und Abnahme:** Ereignistyp 10 löst `set_viewport_size` und ein neues Bild aus. **Abnahme N6-E gesamt:** Größe ändern zeichnet neu, Shell und andere
+  Fenster bleiben bedienbar, alle Fälle aus E1–E3 erneut; KVM 1 und 4 CPUs je 3/3, TCG 1/1, Review ohne P1/P2.
 
 ### N6-F Netz, TLS, Schriften
 
@@ -148,7 +149,7 @@ N6-A bis N6-D hängen nur an N3-D. Sie können sofort nach dem sysroot starten, 
 | --- | --- |
 | N6-A neben N5 und N3-F | nur `pkgs/ladybird*`, Bau auf dem PC |
 | N6-C, N6-D nach N6-B | `scripts/test-linux-js.py` / `scripts/png-compare.py` |
-| N6-E neben N6-C, N6-D, N6-F | nur `pkgs/ladybird/patches/ui-zehos.patch` |
+| N6-E1 bis E4 nacheinander, daneben N6-C, N6-D, N6-F | je eine Patchdatei `pkgs/ladybird/patches/ui-zehos-<n>-*.patch` |
 | N6-H Kernelteil jederzeit | `LinuxProcView.cs`, `LinuxProcFiles.cs` |
 
 Engpass ist der Bau von N6-A. Jede Patchänderung in N6-E braucht einen inkrementellen Neubau auf dem PC. Zwei Agenten bauen Ladybird nicht gleichzeitig. N6-E baut, N6-F nutzt den zuletzt gebauten Stand.

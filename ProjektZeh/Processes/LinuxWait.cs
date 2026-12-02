@@ -228,6 +228,54 @@ internal sealed partial class LinuxUserProcess : ILinuxWait
         return result;
     }
 
+    /// <summary>
+    /// N3-F: Signal vom Kernel an alle lebenden Prozesse des Laufs, auch an den ersten (Frist nach dem Schließen eines Fensters:
+    /// SIGTERM, dann SIGKILL). Anders als kill(-1) nimmt es weder den ersten Prozess noch den Aufrufer aus; Absender ist PID 0.
+    /// Anzahl der erreichten Prozesse.
+    /// </summary>
+    internal int SignalWholeRun(int signal)
+    {
+        var all = new List<LinuxUserProcess>();
+        Collect(RunRoot(), all);
+        int reached = 0;
+        foreach (LinuxUserProcess target in all)
+        {
+            if (target.ExitCode != null && target._execSuccessor == null)
+            {
+                continue; // der erste Prozess steht auch nach seinem Ende in der Liste
+            }
+
+            LinuxUserProcess current = target;
+            while (true)
+            {
+                lock (current._threadGate)
+                {
+                    if (current._execSuccessor != null)
+                    {
+                        current = current._execSuccessor;
+                        continue;
+                    }
+
+                    if (current.InVfork)
+                    {
+                        current._killsInVfork |= 1UL << (signal - 1); // wie kill: das neue Abbild bekommt es nach execve
+                        break;
+                    }
+                }
+
+                _ = current.DeliverSignal(signal, fromOutside: true, SiUser, 0);
+                break;
+            }
+
+            reached++;
+        }
+
+        return reached;
+    }
+
+    /// <summary>N3-F: true, solange der Prozess <paramref name="pid"/> im Lauf lebt (kein Zombie, nicht beendet).</summary>
+    internal bool IsLiveInRun(int pid) => Find(RunRoot(), pid, out LinuxUserProcess? found, out bool zombie) && !zombie && found!.ExitCode == null;
+
     private long SignalProcess(LinuxUserProcess target, int signal)
     {
         if (ReferenceEquals(target, this))
