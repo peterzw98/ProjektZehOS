@@ -1,0 +1,432 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ladybird-Leiste ZehOS</title>
+<style>
+/* ===== Tokens =====================================================================================
+   Werte, die das Frontend 1:1 als u32 übernimmt (ZehOS::ChromeTheme, Plan N7-B1).
+   Regeln des Software-Zeichners: nur Flächen, 1-px-Linien, Ecken als ausgelassene Pixel (2 px Schnitt),
+   16×16-Pixelsymbole, DejaVu Sans Mono 14 px. Keine Verläufe, Schatten, Unschärfe, Transparenz.
+   ================================================================================================ */
+:root {
+  --chrome-font: "DejaVu Sans Mono", "Cascadia Mono", Consolas, monospace; /* im Gast: DejaVu Sans Mono 14 px aus fonts-dejavu */
+  --chrome-size: 14px;
+  --chrome-line: 18px;
+  --h-tabs: 32px;
+  --h-bar: 40px;
+  --h-marks: 28px;
+  --h-download: 40px;
+  --btn: 28px;
+  --cut: 2px; /* "Rundung": pro Ecke fehlen die äußeren Pixel */
+}
+.dark {
+  --tabs: #15191e;
+  --bar: #232830;
+  --field: #11151a;
+  --field-edit: #12293f;   /* wie N6-E3 AddressBar */
+  --field-invalid: #602323; /* wie N6-E3 AddressBar */
+  --line: #363d47;
+  --text: #e8ebef;
+  --muted: #9ba5b1;
+  --hover: #2e343e;
+  --press: #3a424e;
+  --accent: #5ea6f2;
+  --on-accent: #0b1a2a;
+  --danger: #f2877b;
+  --page: #181c21;
+  --page-text: #dde2e7;
+  --page-muted: #9aa4ae;
+}
+.light {
+  --tabs: #dde2e7;
+  --bar: #f3f5f7;
+  --field: #ffffff;
+  --field-edit: #e3eefb;
+  --field-invalid: #fbe1de;
+  --line: #c2c9d1;
+  --text: #1a1e23;
+  --muted: #555e69;
+  --hover: #e4e8ec;
+  --press: #d3d9df;
+  --accent: #1c64b8;
+  --on-accent: #ffffff;
+  --danger: #a8261c;
+  --page: #ffffff;
+  --page-text: #1c2025;
+  --page-muted: #59626c;
+}
+
+/* ===== Dokumentseite (nicht Teil des Entwurfs) ===== */
+:root { color-scheme: light; }
+* { box-sizing: border-box; }
+html { background: #eceae6; }
+body { margin: 0; color: #22252a; font: 15px/1.55 system-ui, "Segoe UI", sans-serif; }
+::selection { background: #1c64b8; color: #fff; }
+.doc { max-width: 1760px; margin: 0 auto; padding: 40px 32px 80px; }
+.doc > header { max-width: 72ch; margin-bottom: 40px; }
+h1 { font-size: 30px; line-height: 1.15; margin: 0 0 12px; letter-spacing: -0.01em; }
+h2 { font-size: 21px; margin: 56px 0 6px; }
+.doc p { margin: 0 0 10px; max-width: 72ch; }
+.doc code { font-family: var(--chrome-font); font-size: 13px; background: #dedbd5; padding: 0 4px; }
+.lede { color: #474b52; }
+.rules { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 16px 0 0; font-size: 14px; }
+.rules dt { font-weight: 600; }
+.rules dd { margin: 0; color: #474b52; }
+.row { display: flex; flex-wrap: wrap; gap: 32px; align-items: flex-start; }
+figure { margin: 16px 0 0; max-width: 100%; overflow-x: auto; }
+figcaption { font-size: 13px; color: #555a61; margin-top: 8px; max-width: 800px; }
+figcaption b { color: #22252a; }
+.prio { display: inline-block; font: 600 11px/18px var(--chrome-font); padding: 0 6px; margin-right: 6px; background: #22252a; color: #fff; }
+
+/* ===== Artboard ===== */
+.ab { position: relative; width: 800px; height: 560px; overflow: hidden; background: var(--page);
+      font: var(--chrome-size)/var(--chrome-line) var(--chrome-font); color: var(--text);
+      outline: 1px solid #b9b5ad; }
+.ab * { font-family: inherit; }
+.px { clip-path: polygon(var(--cut) 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, var(--cut) 100%, 0 calc(100% - var(--cut)), 0 var(--cut)); }
+.ic { display: block; width: 16px; height: 16px; flex: none; }
+
+/* Tableiste */
+.tabs { position: absolute; left: 0; right: 0; top: 0; height: var(--h-tabs); background: var(--tabs); display: flex; align-items: flex-end; padding-left: 4px; gap: 2px; border-bottom: 1px solid var(--line); }
+.tab { position: relative; height: 28px; width: 200px; min-width: 96px; flex: 0 1 200px; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 10px; color: var(--muted); clip-path: polygon(var(--cut) 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, 0 100%, 0 var(--cut)); }
+.tab .t { flex: 1; white-space: nowrap; overflow: hidden; }
+.tab.on { background: var(--bar); color: var(--text); height: 29px; margin-bottom: -1px; }
+.tab.hov { background: var(--hover); color: var(--text); }
+.tab .x { width: 16px; height: 16px; color: var(--muted); }
+.tab .x.hov { background: var(--press); color: var(--text); }
+.tab .dot { width: 6px; height: 6px; background: var(--accent); flex: none; }
+.tab.narrow { flex: 0 0 96px; }
+.tbtn { width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; color: var(--muted); margin-left: 2px; flex: none; }
+.tbtn.count { width: 32px; font-size: 13px; color: var(--text); background: var(--hover); }
+.tbtn.count.open { background: var(--accent); color: var(--on-accent); }
+
+/* Werkzeugleiste */
+.bar { position: absolute; left: 0; right: 0; height: var(--h-bar); background: var(--bar); border-bottom: 1px solid var(--line); }
+.btn { position: absolute; top: 6px; width: var(--btn); height: var(--btn); display: flex; align-items: center; justify-content: center; color: var(--text); border: 2px solid transparent; }
+.btn.off { color: var(--line); }
+.btn.hov { background: var(--hover); }
+.btn.press { background: var(--press); }
+.btn.focus { border-color: var(--accent); }
+.field { position: absolute; top: 6px; left: 102px; width: 692px; height: 28px; background: var(--field); border: 2px solid var(--line); display: flex; align-items: center; padding: 0 6px; gap: 6px; white-space: nowrap; overflow: hidden; }
+.field .u { flex: 1; overflow: hidden; }
+.field .h { color: var(--text); }
+.field .r { color: var(--muted); }
+.field .ph { color: var(--muted); }
+.field.edit { background: var(--field-edit); border-color: var(--accent); }
+.field.invalid { background: var(--field-invalid); border-color: var(--danger); }
+.field.focus { border-color: var(--accent); }
+.field .sel { background: var(--accent); color: var(--on-accent); }
+.field .caret { display: inline-block; width: 1px; height: 15px; background: var(--text); vertical-align: -3px; }
+.field .lock { color: var(--muted); }
+.field .warn { color: var(--danger); }
+.field .star { color: var(--muted); margin-left: auto; }
+.field .star.on { color: var(--accent); }
+.hint { position: absolute; left: 102px; font-size: 13px; color: var(--danger); background: var(--bar); padding: 0 8px; }
+.load { position: absolute; left: 0; height: 2px; background: var(--accent); }
+
+/* Lesezeichen */
+.marks { position: absolute; left: 0; right: 0; height: var(--h-marks); background: var(--bar); border-bottom: 1px solid var(--line); display: flex; align-items: center; padding: 0 6px; gap: 2px; }
+.mk { height: 22px; padding: 0 8px; display: flex; align-items: center; color: var(--text); white-space: nowrap; }
+.mk.hov { background: var(--hover); }
+.mk.more { margin-left: auto; color: var(--muted); }
+
+/* Downloadhinweis */
+.dl { position: absolute; left: 0; right: 0; bottom: 0; height: var(--h-download); background: var(--bar); border-top: 1px solid var(--line); display: flex; align-items: center; gap: 10px; padding: 0 6px 0 12px; }
+.dl .name { color: var(--text); }
+.dl .meta { color: var(--muted); }
+.dl .bar2 { width: 160px; height: 6px; background: var(--field); outline: 1px solid var(--line); position: relative; }
+.dl .bar2 i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent); }
+.dl .sp { flex: 1; }
+.act { height: 28px; padding: 0 12px; display: flex; align-items: center; background: var(--hover); color: var(--text); border: 2px solid transparent; white-space: nowrap; }
+.act.prim { background: var(--accent); color: var(--on-accent); }
+.act.focus { border-color: var(--text); }
+
+/* Tabliste (Überlauf) */
+.list { position: absolute; right: 6px; width: 300px; background: var(--bar); border: 1px solid var(--line); padding: 4px 0; }
+.list .li { height: 26px; display: flex; align-items: center; gap: 8px; padding: 0 10px; color: var(--text); white-space: nowrap; overflow: hidden; }
+.list .li .t { flex: 1; overflow: hidden; }
+.list .li.on { color: var(--accent); }
+.list .li.focus { background: var(--hover); outline: 2px solid var(--accent); outline-offset: -2px; }
+.list .sep { height: 1px; background: var(--line); margin: 4px 0; }
+.list .li .k { color: var(--muted); font-size: 12px; }
+
+/* Seite (Ladybird zeichnet; hier nur nachgestellt) */
+.page { position: absolute; left: 0; right: 0; bottom: 0; overflow: hidden; }
+.web { background: #fff; color: #000; font-family: "DejaVu Serif", Georgia, serif; font-size: 16px; line-height: 1.25; padding: 8px; }
+.web h1 { font-size: 32px; margin: 21px 0; font-family: inherit; }
+.web p { margin: 16px 0; max-width: none; }
+.zs { background: var(--page); color: var(--page-text); font-family: "DejaVu Sans", Verdana, sans-serif; }
+.zs * { font-family: inherit; }
+.start { display: flex; flex-direction: column; align-items: center; padding-top: 96px; }
+.start .q { width: 520px; height: 44px; border: 2px solid var(--line); background: var(--field); display: flex; align-items: center; gap: 10px; padding: 0 14px; color: var(--page-muted); font-size: 16px; }
+.start h3 { font-size: 13px; font-weight: 600; color: var(--page-muted); margin: 40px 0 8px; width: 520px; }
+.start ul { list-style: none; margin: 0; padding: 0; width: 520px; display: grid; grid-template-columns: 1fr 1fr; gap: 0 24px; }
+.start li { display: flex; justify-content: space-between; border-bottom: 1px solid var(--line); padding: 7px 0; font-size: 15px; }
+.start li span { color: var(--page-muted); font-family: var(--chrome-font); font-size: 12px; }
+.start a, .err a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.start .foot { margin-top: auto; padding: 16px; font-size: 12px; color: var(--page-muted); }
+.err { padding: 72px 0 0 96px; max-width: 640px; }
+.err .sym { width: 32px; height: 32px; margin-bottom: 20px; }
+.err h2 { font-size: 26px; margin: 0 0 14px; color: var(--page-text); letter-spacing: 0; }
+.err p { color: var(--page-text); margin: 0 0 12px; font-size: 15px; line-height: 1.5; max-width: 56ch; }
+.err .det { font-family: var(--chrome-font); font-size: 13px; color: var(--page-muted); border-top: 1px solid var(--line); padding-top: 12px; margin-top: 20px; }
+.err .acts { display: flex; gap: 10px; margin-top: 24px; }
+.err .acts .act { font-size: 14px; height: 32px; }
+.err ul { margin: 0 0 12px; padding-left: 20px; color: var(--page-text); font-size: 15px; line-height: 1.6; }
+
+/* Zustandstafel */
+.sheet { display: grid; grid-template-columns: 150px repeat(5, 120px); align-items: center; gap: 14px 12px; padding: 20px 24px; font: var(--chrome-size)/var(--chrome-line) var(--chrome-font); background: var(--bar); color: var(--text); outline: 1px solid #b9b5ad; }
+.sheet .lab { color: var(--muted); font-size: 12px; }
+.sheet .cell { position: relative; height: 40px; }
+.sheet .cell .btn { top: 6px; left: 0; }
+.sheet .cell .field { left: 0; width: 120px; }
+.sheet .cell .tab { position: absolute; bottom: 4px; width: 120px; }
+.sheet .colh { font-size: 12px; color: var(--muted); }
+
+/* Raster-Anmerkungen (Dokumentebene) */
+.anno { position: absolute; left: 0; right: 0; border-top: 1px dashed #d6336c; }
+.anno span { position: absolute; top: -9px; font: 11px/16px var(--chrome-font); color: #fff; background: #d6336c; padding: 0 4px; }
+</style>
+</head>
+<body>
+<div class="doc">
+<header>
+  <h1>Ladybird auf ZehOS: Browserleiste</h1>
+  <p class="lede">Entwurf zu Block N7-B. Ladybird zeichnet die Seite, das Frontend <code>UI/ZehOS</code> zeichnet die Leiste selbst in dasselbe Bild. Alle Ansichten haben 800 × 560 Pixel, das ist der Fensterinhalt auf dem 1024 × 768 großen Desktop. Rahmen und Titel kommen vom ZehOS-Desktop und sind hier weggelassen.</p>
+  <dl class="rules">
+    <dt>Zeichner</dt><dd>Flächen, 1-px-Linien, Ecken als ausgelassene Eckpixel, 16 × 16-Pixelsymbole. Keine Verläufe, Schatten, Unschärfe oder Transparenz.</dd>
+    <dt>Schrift</dt><dd>DejaVu Sans Mono, 14 px, über FreeType wie bei N6-E3. Feste Zeichenbreite, gekürzt wird nach Zeichenzahl.</dd>
+    <dt>Farben</dt><dd>Je Zustand ein bis zwei Töne aus den Tokens oben in dieser Datei. Die Werte gehen als <code>ZehOS::ChromeTheme</code> in den Code.</dd>
+    <dt>Stufen</dt><dd><span class="prio">P1</span>Adresse, Suche, Navigation, Fehlerseiten <span class="prio">P2</span>Tabs <span class="prio">P3</span>Lesezeichen, Downloads</dd>
+  </dl>
+</header>
+
+<h2>Hauptfenster</h2>
+<p>Ausbaustufe P3 mit Tabs und Lesezeichen. Die Seite ist <code>static.html</code> aus den Ladybird-Proben. Der zweite Tab lädt gerade; zu sehen am Punkt im Tab.</p>
+<div class="row">
+  <figure><div class="ab dark" id="main-dark"></div><figcaption><b>Dunkel.</b> Ruhendes Adressfeld: Host hell, Pfad gedämpft, Schloss für HTTPS.</figcaption></figure>
+  <figure><div class="ab light" id="main-light"></div><figcaption><b>Hell.</b> Zeiger über „Neu laden“ (Hover). „Vor“ ist aus, weil der Verlauf kein Vorwärts hat.</figcaption></figure>
+</div>
+
+<h2>P1: nur Werkzeugleiste, Zeile offen</h2>
+<p>Die erste Stufe hat nur die 40 px hohe Werkzeugleiste. Strg+L oder ein Klick öffnet die Zeile: Die Adresse ist ausgewählt, Tippen ersetzt sie. Nur solange die Zeile offen ist, fängt das Frontend den Zeiger. Das erste Esc schließt die Zeile, das zweite geht an ZehOS.</p>
+<div class="row">
+  <figure><div class="ab dark" id="p1-edit"></div><figcaption><b>Zeile offen.</b> Unten der Ladebalken mit 2 px in festen Stufen. Neu laden zeigt beim Laden das Stopp-Symbol.</figcaption></figure>
+  <figure><div class="ab light" id="p1-invalid"></div><figcaption><b>Eingabe ungültig</b> (vor N7-B3, ohne Suche). Das Feld wird rot wie bei N6-E3. Die Zeile darunter nennt den Grund, die Seite bleibt stehen.</figcaption></figure>
+</div>
+
+<h2>Startseite</h2>
+<p>HTML aus dem Paket als Ersatz für <code>about:newtab</code>, von Ladybird gezeichnet. Darauf stehen ein Suchfeld und die Lesezeichen als Textliste. Weitere Kacheln, Verlauf oder Zahlen gibt es nicht.</p>
+<div class="row">
+  <figure><div class="ab dark" id="start-dark"></div><figcaption><b>Neuer Tab, dunkel.</b> Das Adressfeld der Leiste ist leer und zeigt den Hinweis.</figcaption></figure>
+  <figure><div class="ab light" id="start-light"></div><figcaption><b>Neuer Tab, hell.</b></figcaption></figure>
+</div>
+
+<h2>Fehlerseiten</h2>
+<p>Die Fehlerseiten ersetzen <code>templates/error.html</code> und verwenden dieselben Platzhalter. Jede Seite nennt das Problem und den nächsten Schritt.</p>
+<div class="row">
+  <figure><div class="ab dark" id="err-invalid"></div><figcaption><b>Adresse ungültig:</b> unbekanntes Schema.</figcaption></figure>
+  <figure><div class="ab light" id="err-cert"></div><figcaption><b>Zertifikatsfehler.</b> Ein „Trotzdem fortfahren“ gibt es nicht. Das Warnsymbol erscheint auch im Adressfeld.</figcaption></figure>
+  <figure><div class="ab dark" id="err-down"></div><figcaption><b>Server nicht erreichbar.</b> Der Text sagt offen, dass ZehOS ein unbekanntes Ziel nicht von einer ausbleibenden Antwort unterscheiden kann (<code>LINUX_ABI.md</code>, DNS-Frist 5 s).</figcaption></figure>
+</div>
+
+<h2>Download-Hinweis</h2>
+<div class="row">
+  <figure><div class="ab light" id="dl"></div><figcaption><b>Download läuft.</b> Der Hinweis steht unten und ist 40 px hoch, die Seite wird um diese Höhe kürzer. Fortschritt in Zahlen und als 6 px hoher Balken.</figcaption></figure>
+  <figure><div class="ab dark" id="dl-done"></div><figcaption><b>Fertig und abgebrochen.</b> Zwei Hinweise übereinander zeigen beide Endzustände. Im Gast steht immer nur einer.</figcaption></figure>
+</div>
+
+<h2>Tab-Überlauf</h2>
+<div class="row">
+  <figure><div class="ab dark" id="ovf"></div><figcaption><b>11 Tabs.</b> Sichtbar sind 7 Tabs zu 96 px, darunter immer der aktive. Rechts stehen fest „+“ und der Zähler. Die Liste ist eine flache Fläche mit 1-px-Rand. Mit Tastatur: Pfeile wählen, Enter wechselt, Esc schließt.</figcaption></figure>
+  <figure><div class="ab light" id="ovf-light"></div><figcaption><b>Hell, Liste geschlossen.</b> Zeiger über dem Schließen-Knopf des zweiten Tabs.</figcaption></figure>
+</div>
+
+<h2>Zustände</h2>
+<p>Die Tastaturfokus-Markierung ist ein 2 px breiter Rahmen in der Akzentfarbe. Sie erscheint nur nach Tab-Taste oder Strg+L, nie nach einem Mausklick. Tabs kennen weder „gedrückt“ noch „aus“; in diesen Spalten stehen der aktive Tab und ein ladender Tab mit Punkt.</p>
+<div class="row">
+  <figure><div class="sheet dark" id="sheet-dark"></div><figcaption><b>Dunkel</b></figcaption></figure>
+  <figure><div class="sheet light" id="sheet-light"></div><figcaption><b>Hell</b></figcaption></figure>
+</div>
+
+<h2>Raster</h2>
+<p>Diese y-Werte nutzen die Gasttests als Klickpunkte. Die Tabelle steht im Plan N7-B.</p>
+<div class="row">
+  <figure><div class="ab light" id="grid-p1"></div><figcaption><b>P1:</b> Leiste 0–39, Seite ab 40 (520 hoch). Knöpfe bei x 6, 36, 66, Feld 102–793.</figcaption></figure>
+  <figure><div class="ab light" id="grid-p3"></div><figcaption><b>P3:</b> Tabs 0–31, Leiste 32–71, Lesezeichen 72–99, Seite ab 100 (460 hoch).</figcaption></figure>
+</div>
+</div>
+
+<script>
+// 16×16-Masken wie ChromeIcons.h: '#' = Pixel in Vordergrundfarbe.
+const ICONS = {
+  back: ["","","","......##","....###","...##","..##",".############",".############","..##","...##","....###","......##","","",""],
+  reload: ["","",".....#####.##",".....#....###","...##....####","..##............","..#.............",".##.............",".##.............",".##..........##.","..#..........#..","..##........##..","...##......##...","....########....","",""],
+  stop: ["","","","..##........##..","...##......##...","....##....##....",".....##..##.....","......####......","......####......",".....##..##.....","....##....##....","...##......##...","..##........##..","","",""],
+  close: ["","","","","","....##....##....",".....##..##.....","......####......","......####......",".....##..##.....","....##....##....","","","","",""],
+  plus: ["","","",".......##",".......##",".......##",".......##","..############..","..############..",".......##",".......##",".......##",".......##","","",""],
+  lock: ["","","......####......",".....#....#.....",".....#....#.....",".....#....#.....","....########....","....########....","....###..###....","....###..###....","....########....","....########....","","","",""],
+  info: ["","",".....######.....","....#......#....","...#...##...#...","..#..........#..","..#....##....#..","..#....##....#..","..#....##....#..","..#....##....#..","...#........#...","....#......#....",".....######.....","","",""],
+  warn: ["","",".......##.......","......####......","......#..#......",".....##..##.....",".....#.##.#.....","....##.##.##....","....#..##..#....","...##.......##..","...#....##..#...","..##...##....##.","..#...........#.",".##############.","",""],
+  star: ["",".......##.......",".......##.......","......#..#......","......#..#......",".#####....#####.","..#..........#..","...#........#...","....#......#....","....#......#....","...#...##...#...","...#..#..#..#...","..#.##....##.#..","..##........##..","",""],
+  starOn: ["",".......##.......",".......##.......","......####......","......####......",".##############.","..############..","...##########...","....########....","....########....","...####..####...","...###....###...","..##........##..","..#..........#..","",""],
+  down: ["","",".......##",".......##",".......##",".......##","...##..##..##...","....##.##.##....",".....######.....","......####......",".......##.......","","..############..","..############..","",""],
+  search: ["","","....#####.......","...##...##......","..##.....##.....","..#.......#.....","..#.......#.....","..##.....##.....","...##...###.....","....#####.##....","..........##....","...........##...","............##..","","",""],
+  chevron: ["","","","","","","...##......##...","....##....##....",".....##..##.....","......####......",".......##.......","","","","",""],
+  list: ["","","","..############..","","","..############..","","","..############..","","","","","",""],
+};
+const mirror = rows => rows.map(r => r.padEnd(16, ".").split("").reverse().join(""));
+ICONS.fwd = mirror(ICONS.back);
+
+function icon(name, cls = "", size = 16) {
+  const rows = ICONS[name];
+  let rects = "";
+  rows.forEach((row, y) => {
+    let x = 0;
+    while (x < row.length) {
+      if (row[x] === "#") { let w = 0; while (row[x + w] === "#") w++; rects += `<rect x="${x}" y="${y}" width="${w}" height="1"/>`; x += w; }
+      else x++;
+    }
+  });
+  return `<svg class="ic ${cls}" style="width:${size}px;height:${size}px" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true">${rects}</svg>`;
+}
+
+// Kürzt nach Zeichenzahl wie der Gastzeichner (feste Breite 8,4 px).
+const fit = (s, px) => { const n = Math.floor(px / 8.43); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
+
+function tabsRow(tabs, o = {}) {
+  let h = `<div class="tabs">`;
+  tabs.forEach((t, i) => {
+    const cls = ["tab", "px", i === o.active ? "on" : "", i === o.hover ? "hov" : "", o.narrow ? "narrow" : ""].join(" ");
+    const w = o.narrow ? 96 : 200;
+    h += `<div class="${cls}">${t.loading ? '<i class="dot"></i>' : ""}<span class="t">${fit(t.title, w - (t.loading ? 52 : 40))}</span>${icon("close", "x" + (o.closeHover === i ? " hov" : ""))}</div>`;
+  });
+  h += `<div class="tbtn px">${icon("plus")}</div>`;
+  if (o.count) h += `<div class="tbtn count px${o.listOpen ? " open" : ""}">${o.count}</div>`;
+  return h + `</div>`;
+}
+
+function bar(top, o = {}) {
+  const b = (name, x, key) => {
+    const st = [o.off?.includes(key) ? "off" : "", o.hover === key ? "hov" : "", o.press === key ? "press" : "", o.focus === key ? "focus" : ""].join(" ");
+    return `<div class="btn px ${st}" style="left:${x}px">${icon(name)}</div>`;
+  };
+  let field;
+  const sec = o.secure === "warn" ? icon("warn", "warn") : o.secure === "info" ? icon("info", "lock") : o.secure === "search" ? icon("search", "lock") : icon("lock", "lock");
+  if (o.state === "edit") field = `<div class="field px edit">${sec}<span class="u">${o.selected ? `<span class="sel">${o.url}</span>` : `${o.url}<span class="caret"></span>`}</span></div>`;
+  else if (o.state === "invalid") field = `<div class="field px invalid">${icon("warn", "warn")}<span class="u">${o.url}<span class="caret"></span></span></div>`;
+  else if (o.state === "empty") field = `<div class="field px${o.focusField ? " edit" : ""}">${icon("search", "lock")}<span class="u ph">${o.focusField ? '<span class="caret"></span> ' : ""}Suchen oder Adresse eingeben</span></div>`;
+  else {
+    const m = o.url.match(/^(\w+:\/\/)([^/]+)(.*)$/) || ["", "", o.url, ""];
+    field = `<div class="field px">${sec}<span class="u"><span class="r">${m[1]}</span><span class="h">${m[2]}</span><span class="r">${m[3]}</span></span>${o.star != null ? icon(o.star ? "starOn" : "star", "star" + (o.star ? " on" : "")) : ""}</div>`;
+  }
+  let h = `<div class="bar" style="top:${top}px">${b("back", 6, "back")}${b("fwd", 36, "fwd")}${b(o.loading ? "stop" : "reload", 66, "reload")}${field}`;
+  if (o.loading) h += `<div class="load" style="top:38px;width:${o.loading}px"></div>`;
+  return h + `</div>`;
+}
+
+function marks(top, items, hover) {
+  return `<div class="marks" style="top:${top}px">${items.map((m, i) => `<div class="mk px${i === hover ? " hov" : ""}">${m}</div>`).join("")}<div class="mk more">»</div></div>`;
+}
+
+const STATIC = `<div class="web"><h1>Abschnitt 1</h1>` + [1, 2, 3, 4, 5, 6].map(i => `<p>Absatz ${i}: Dies ist ein selbst geschriebener Teststext für die Messung eines Browsers. Er enthält keine fremden Inhalte und dient nur dazu, Layout und Textdarstellung zu belasten. Zeile ${i} von 50, Abschnitt 1.</p>`).join("") + `</div>`;
+
+const START = `<div class="zs start" style="height:100%">
+  <div class="q px">${icon("search")}Suchen oder Adresse eingeben</div>
+  <h3>Lesezeichen</h3>
+  <ul>
+    <li><a>Projekt ZehOS</a><span>zehos-projekt.html</span></li>
+    <li><a>static</a><span>static.html</span></li>
+    <li><a>css</a><span>css.html</span></li>
+    <li><a>Canvas-Demo · ZehOS</a><span>canvas.html</span></li>
+    <li><a>Ladybird Eingabeprobe</a><span>form.html</span></li>
+    <li><a>img</a><span>img.html</span></li>
+  </ul>
+  <div class="foot">Ladybird 6fba5b78 auf ZehOS</div>
+</div>`;
+
+const ERR = {
+  invalid: `<div class="zs" style="height:100%"><div class="err">
+    <div class="sym" style="color:var(--page-muted)">${icon("info", "", 32)}</div>
+    <h2>Diese Adresse ist ungültig</h2>
+    <p>„htp://10.0.2.2:8000/static.html“ beginnt mit einem unbekannten Schema. Ladybird öffnet hier Adressen mit http, https und file.</p>
+    <div class="acts"><div class="act prim px">Adresse bearbeiten</div><div class="act px">Als Suche verwenden</div></div>
+    <div class="det">Strg+L öffnet die Adresszeile.</div>
+  </div></div>`,
+  cert: `<div class="zs" style="height:100%"><div class="err">
+    <div class="sym" style="color:var(--danger)">${icon("warn", "", 32)}</div>
+    <h2>Verbindung nicht sicher</h2>
+    <p>Das Zertifikat von 10.0.2.2 stammt von keiner Stelle, der dieser Rechner vertraut. Jemand könnte die Verbindung mitlesen oder verändern, deshalb wurde die Seite nicht geladen.</p>
+    <div class="acts"><div class="act prim px">Zurück</div><div class="act px">Erneut versuchen</div></div>
+    <div class="det">https://10.0.2.2:8443/static.html<br>Zertifikat nicht vertrauenswürdig: unbekannte Zertifizierungsstelle</div>
+  </div></div>`,
+  down: `<div class="zs" style="height:100%"><div class="err">
+    <div class="sym" style="color:var(--page-muted)">${icon("stop", "", 32)}</div>
+    <h2>Server nicht erreichbar</h2>
+    <p>Keine Verbindung zu 10.0.2.2:8000. Mögliche Gründe:</p>
+    <ul><li>Der Server läuft nicht oder lehnt die Verbindung ab.</li><li>Den Namen gibt es nicht. ZehOS kann das nicht von einer ausbleibenden Antwort unterscheiden und meldet beides nach 5 Sekunden.</li><li>Die Adresse enthält einen Tippfehler.</li></ul>
+    <div class="acts"><div class="act prim px focus">Erneut versuchen</div><div class="act px">Adresse bearbeiten</div></div>
+    <div class="det">http://10.0.2.2:8000/static.html<br>Verbindung abgelehnt</div>
+  </div></div>`,
+};
+
+const page = (top, html, bottom = 0) => `<div class="page" style="top:${top}px;bottom:${bottom}px">${html}</div>`;
+const set = (id, html) => { document.getElementById(id).innerHTML = html; };
+
+const TABS = [{ title: "static" }, { title: "Projekt ZehOS", loading: true }, { title: "Ladybird Eingabeprobe" }];
+const MARKS = ["Projekt ZehOS", "static", "css", "Canvas-Demo", "Eingabeprobe"];
+const URL1 = "https://10.0.2.2:8443/static.html";
+
+set("main-dark", tabsRow(TABS, { active: 0 }) + bar(32, { url: URL1, off: ["fwd"], star: true }) + marks(72, MARKS) + page(100, STATIC));
+set("main-light", tabsRow(TABS, { active: 0, hover: 2 }) + bar(32, { url: URL1, off: ["fwd"], hover: "reload", star: false }) + marks(72, MARKS, 1) + page(100, STATIC));
+
+set("p1-edit", bar(0, { url: URL1, state: "edit", selected: true, loading: 300 }) + page(40, STATIC));
+set("p1-invalid", bar(0, { url: "http://10.0.2.2:80 00/", state: "invalid", off: ["fwd"] }) + `<div class="hint" style="top:40px">Keine gültige Adresse: Leerzeichen in der Portangabe. Esc verwirft.</div>` + page(58, STATIC));
+
+set("start-dark", tabsRow([{ title: "static" }, { title: "Neuer Tab" }], { active: 1 }) + bar(32, { state: "empty", off: ["back", "fwd"], focusField: true }) + marks(72, MARKS) + page(100, START));
+set("start-light", tabsRow([{ title: "static" }, { title: "Neuer Tab" }], { active: 1 }) + bar(32, { state: "empty", off: ["back", "fwd"] }) + marks(72, MARKS) + page(100, START));
+
+set("err-invalid", tabsRow([{ title: "Adresse ungültig" }], { active: 0 }) + bar(32, { url: "htp://10.0.2.2:8000/static.html", secure: "info", off: ["fwd"] }) + page(72, ERR.invalid));
+set("err-cert", tabsRow([{ title: "Verbindung nicht sicher" }], { active: 0 }) + bar(32, { url: URL1, secure: "warn", off: ["fwd"] }) + page(72, ERR.cert));
+set("err-down", tabsRow([{ title: "Server nicht erreichbar" }], { active: 0 }) + bar(32, { url: "http://10.0.2.2:8000/static.html", secure: "info", off: ["fwd"] }) + page(72, ERR.down));
+
+const dlBar = (state) => state === "run"
+  ? `<div class="dl">${icon("down")}<span class="name">zehos-probe.tar.gz</span><span class="meta">1,0 von 4,0 MiB · 25 %</span><span class="bar2"><i style="width:40px"></i></span><span class="sp"></span><div class="act px">Abbrechen</div><div class="btn px" style="position:static">${icon("close")}</div></div>`
+  : state === "done"
+  ? `<div class="dl" style="bottom:40px">${icon("down")}<span class="name">zehos-probe.tar.gz</span><span class="meta">4,0 MiB · gespeichert in Downloads</span><span class="sp"></span><div class="act prim px">Schließen</div></div>`
+  : `<div class="dl">${icon("warn", "", 16).replace('class="ic ', 'style="color:var(--danger)" class="ic ')}<span class="name">bild.png</span><span class="meta" style="color:var(--danger)">abgebrochen: Server meldet 404</span><span class="sp"></span><div class="act px">Erneut versuchen</div><div class="btn px" style="position:static">${icon("close")}</div></div>`;
+set("dl", tabsRow(TABS.slice(0, 2), { active: 0 }) + bar(32, { url: URL1, off: ["fwd"], star: false }) + marks(72, MARKS) + page(100, STATIC, 40) + dlBar("run"));
+set("dl-done", tabsRow(TABS.slice(0, 2), { active: 0 }) + bar(32, { url: URL1, off: ["fwd"], star: false }) + marks(72, MARKS) + page(100, STATIC, 80) + dlBar("done") + dlBar("fail"));
+
+const MANY = ["static", "css", "js", "img", "Projekt ZehOS", "Canvas-Demo · ZehOS", "Ladybird Eingabeprobe", "start", "Neuer Tab", "Server nicht erreichbar", "Verbindung nicht sicher"].map(t => ({ title: t }));
+const LIST = `<div class="list" style="top:33px">` + MANY.map((t, i) => `<div class="li${i === 4 ? " on" : ""}${i === 8 ? " focus" : ""}"><span class="t">${t.title}</span>${i === 4 ? '<span class="k">aktiv</span>' : ""}</div>`).join("") + `<div class="sep"></div><div class="li"><span class="t">Neuer Tab</span><span class="k">Strg+T</span></div></div>`;
+set("ovf", tabsRow(MANY.slice(0, 7), { active: 4, narrow: true, count: 11, listOpen: true }) + bar(32, { url: "file:///pages/zehos-projekt.html", secure: "info", off: ["fwd"], star: false }) + marks(72, MARKS) + page(100, STATIC) + LIST);
+set("ovf-light", tabsRow(MANY.slice(0, 7), { active: 4, narrow: true, count: 11, hover: 1, closeHover: 1 }) + bar(32, { url: "file:///pages/zehos-projekt.html", secure: "info", off: ["fwd"], star: false }) + marks(72, MARKS) + page(100, STATIC));
+
+function sheet() {
+  const cols = ["normal", "Hover", "gedrückt", "aus", "Fokus"];
+  let h = `<div></div>` + cols.map(c => `<div class="colh">${c}</div>`).join("");
+  const btn = st => `<div class="cell"><div class="btn px ${st}">${icon("back")}</div></div>`;
+  h += `<div class="lab">Knopf</div>` + ["", "hov", "press", "off", "focus"].map(btn).join("");
+  const tab = (cls, x) => `<div class="cell" style="background:var(--tabs)"><div class="tab px ${cls}" style="left:0">${x || ""}<span class="t">static</span>${icon("close", "x")}</div></div>`;
+  // Tabs kennen kein "gedrückt" und kein "aus": dort stehen aktiver und ladender Tab.
+  h += `<div class="lab">Tab<br>(aktiv, lädt)</div>` + tab("") + tab("hov") + tab("on") + tab("", '<i class="dot"></i>') + `<div class="cell" style="background:var(--tabs)"><div class="tab px" style="left:0;outline:2px solid var(--accent);outline-offset:-2px"><span class="t">static</span>${icon("close", "x")}</div></div>`;
+  const fld = (cls, inner) => `<div class="cell"><div class="field px ${cls}">${inner}</div></div>`;
+  h += `<div class="lab">Adressfeld</div>` + fld("", `<span class="u ph">ruhend</span>`) + fld("edit", `<span class="u">offen<span class="caret"></span></span>`) + fld("edit", `<span class="u"><span class="sel">Auswahl</span></span>`) + fld("invalid", `<span class="u">ungültig</span>`) + fld("focus", `<span class="u">Fokus</span>`);
+  const act = cls => `<div class="cell" style="display:flex;align-items:center"><div class="act px ${cls}">Erneut</div></div>`;
+  h += `<div class="lab">Aktion</div>` + act("") + act("prim") + `<div class="cell" style="display:flex;align-items:center"><div class="act px" style="background:var(--press)">Erneut</div></div>` + `<div class="cell" style="display:flex;align-items:center"><div class="act px" style="color:var(--line)">Erneut</div></div>` + act("focus");
+  const mk = st => `<div class="cell" style="display:flex;align-items:center"><div class="mk px" style="${st}">static</div></div>`;
+  h += `<div class="lab">Lesezeichen</div>` + mk("") + mk("background:var(--hover)") + mk("background:var(--press)") + mk("color:var(--line)") + mk("outline:2px solid var(--accent);outline-offset:-2px");
+  return h;
+}
+set("sheet-dark", sheet());
+set("sheet-light", sheet());
+
+const anno = (y, label) => `<div class="anno" style="top:${y}px"><span style="right:4px">${label}</span></div>`;
+set("grid-p1", bar(0, { url: URL1, off: ["fwd"] }) + page(40, STATIC) + anno(40, "y 40: Seite, 520 hoch") + anno(38, "y 38–39: Ladebalken").replace("right:4px", "left:110px"));
+set("grid-p3", tabsRow(TABS, { active: 0 }) + bar(32, { url: URL1, off: ["fwd"], star: false }) + marks(72, MARKS) + page(100, STATIC) + anno(32, "y 32: Werkzeugleiste") + anno(72, "y 72: Lesezeichen") + anno(100, "y 100: Seite, 460 hoch"));
+</script>
+</body>
+</html>
