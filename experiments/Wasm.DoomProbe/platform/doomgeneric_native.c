@@ -130,8 +130,47 @@ void DG_Init(void)
     }
 }
 
+// Bildzeit wie in der Wasm-Fassung (WasmFrameTimes): 1-ms-Histogramm je 60-s-Fenster, Zeile "Bildzeit n=.. min=.. median=..
+// p95=.. max=.. ms pausen=0" auf stdout (im Kernel LINUXRUN OUT seriell). Gemessen wird der Abstand zweier Bilder (N5-I).
+#define FT_BUCKETS 200
+#define FT_WINDOW_MS 60000u
+static unsigned ft_counts[FT_BUCKETS + 1];
+static unsigned ft_total, ft_min, ft_max;
+static uint32_t ft_last, ft_window;
+static int ft_started;
+
+static unsigned ft_percentile(unsigned percent)
+{
+    unsigned rank = (ft_total * percent + 99) / 100, seen = 0;
+    for (unsigned b = 0; b < FT_BUCKETS; b++)
+    {
+        seen += ft_counts[b];
+        if (seen >= rank) return b;
+    }
+    return ft_max;
+}
+
+static void frame_times(void)
+{
+    uint32_t now = DG_GetTicksMs();
+    if (!ft_started) { ft_started = 1; ft_last = ft_window = now; return; }
+    unsigned interval = now - ft_last;
+    ft_last = now;
+    ft_counts[interval < FT_BUCKETS ? interval : FT_BUCKETS]++;
+    ft_min = ft_total == 0 ? interval : (interval < ft_min ? interval : ft_min);
+    if (interval > ft_max) ft_max = interval;
+    ft_total++;
+    if (now - ft_window < FT_WINDOW_MS) return;
+    printf("Bildzeit n=%u min=%u median=%u p95=%u max=%u ms pausen=0\n", ft_total, ft_min, ft_percentile(50), ft_percentile(95), ft_max);
+    fflush(stdout);
+    for (unsigned b = 0; b <= FT_BUCKETS; b++) ft_counts[b] = 0;
+    ft_total = ft_max = 0;
+    ft_window = now;
+}
+
 void DG_DrawFrame(void)
 {
+    frame_times();
     // Ein Signal bricht present ab; dann nachsehen, ob das Fenster geschlossen wurde, sonst erneut senden.
     // Ein anderer Fehler (etwa -EPIPE nach dem Schliessen) beendet die Schleife in main ueber zehos_should_exit.
     while (zehos_present_indexed(window, DG_ScreenBuffer, colors, DOOMGENERIC_RESX, DOOMGENERIC_RESY) == -EINTR
