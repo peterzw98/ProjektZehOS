@@ -53,6 +53,9 @@ def read_recipe(path: Path) -> tuple[str, list[dict[str, str]], list[str]]:
     local = fields.get('local', [])
     if set(fields) - {'image', 'source', 'local'} or not isinstance(image, str) or not IMAGE.fullmatch(image):
         raise package2.PackageError('Baurezept erwartet ein Container-Image mit vollständigem sha256-Digest.')
+    if image.endswith('@sha256:' + '0' * 64):
+        # Platzhalter in den Rezepten bis zum ersten Image-Bau; podman meldet sonst nur "image not known".
+        raise package2.PackageError('Image-Digest ist der Platzhalter aus Nullen: lokalen Digest des Builder-Images eintragen.')
     if not isinstance(local, list) or not all(isinstance(name, str) and SOURCE_NAME.fullmatch(name) for name in local):
         raise package2.PackageError('local erwartet lokale Dateinamen ohne Unterordner.')
     local_names = {name.lower() for name in local}

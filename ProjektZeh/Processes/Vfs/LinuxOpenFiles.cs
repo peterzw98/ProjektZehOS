@@ -381,7 +381,7 @@ internal sealed class LinuxDeviceFile : LinuxOpenFile
 /// </summary>
 internal sealed class LinuxDirectoryFile : LinuxOpenFile
 {
-    private static readonly string[] DevNames = ["null", "tty", "zero"];
+    private static readonly string[] DevNames = ["null", "tty", "zero", "zehos"];
     private readonly string? _storePath;
     private readonly bool _dev;
     private readonly uint _mode;
@@ -481,7 +481,7 @@ internal sealed class LinuxDirectoryFile : LinuxOpenFile
         string name = _names[index - 2];
         if (_dev)
         {
-            entry = new LinuxDirEntry(name switch { "null" => 2UL, "tty" => 3UL, _ => 4UL }, LinuxMode.DtChar, name);
+            entry = new LinuxDirEntry(name switch { "null" => 2UL, "tty" => 3UL, "zero" => 4UL, _ => 5UL }, LinuxMode.DtChar, name);
             return 0;
         }
 

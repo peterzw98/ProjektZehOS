@@ -42,4 +42,4 @@ Alle Belege auf MSI (i5-10500H), QEMU 10.0.13 mit KVM; ein Gast zur Zeit.
 | Ladybird-Abnahme | derselbe Testbau, Standardbündel, 2 GiB, je 1 und 4 CPUs | static, css, js, img **8/8** im ersten Versuch, Gastlauf 76–79 s, Pixelanteile (14,25 / 98,45 / 3,52 / 27,17 % nicht weiß) bei 1 und 4 CPUs gleich. |
 
 **N4-Z ist erfüllt.** Seit `task/lb-n4z-linuxsmp` ist `zehos.linuxsmp=1` die Vorgabe; `zehos.linuxsmp=0` bindet einen Linux-Lauf wie vorher an eine CPU.
-Nicht geprüft: TCG, VMware, echte Hardware.
+**TCG (nachgetragen, 1. Dezember, MSI, Kopf `ef8bd4153`):** `test-linux-all` mit `tcg:1` und `tcg:4` 32/32 bestanden in 636 s; Ladybird `static` mit 1 CPU 1/1 (Screenshot 798x4087, 145 s). Nicht geprüft: VMware, echte Hardware.

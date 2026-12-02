@@ -18,7 +18,7 @@ internal delegate void ByteSink(ReadOnlySpan<byte> data);
 /// Nur mit Sitzung ist der Deskriptor ein Terminal (<see cref="ILinuxTerminal"/>, V3 termios): Prüfläufe ohne Fenster behalten
 /// voll gepuffertes stdout wie bei einer Umleitung in eine Datei, damit ihre erwarteten Ausgaben gleich bleiben.
 /// </summary>
-internal sealed class TerminalDescriptor : ILinuxInput, ILinuxTerminal
+internal sealed class TerminalDescriptor : ILinuxAbortableInput, ILinuxTerminal
 {
     /// <summary>Höchstens so viele Bytes ohne Zeilenende werden gesammelt, dann als Zeile ausgegeben.</summary>
     public const int MaxLine = 4096;
@@ -120,7 +120,9 @@ internal sealed class TerminalDescriptor : ILinuxInput, ILinuxTerminal
         }
     }
 
-    public long ReadInput(Span<byte> dst)
+    public long ReadInput(Span<byte> dst) => ReadInputAs(dst, null);
+
+    public long ReadInputAs(Span<byte> dst, ILinuxAbort? abort)
     {
         if (_session == null)
         {
@@ -128,7 +130,7 @@ internal sealed class TerminalDescriptor : ILinuxInput, ILinuxTerminal
         }
 
         PublishPrompt();
-        return _session.ReadInput(dst);
+        return _session.ReadInput(dst, abort);
     }
 
     /// <summary>ioctl FIONREAD (V33): Bytes im Eingabepuffer, die ein read sofort liefert (fertige Zeilen, im Rohmodus alle Zeichen).</summary>
@@ -136,7 +138,9 @@ internal sealed class TerminalDescriptor : ILinuxInput, ILinuxTerminal
 
     public bool InputReady => _session?.InputReady ?? true;
 
-    public bool WaitInput(long timeoutMs)
+    public bool WaitInput(long timeoutMs) => WaitInputAs(timeoutMs, null);
+
+    public bool WaitInputAs(long timeoutMs, ILinuxAbort? abort)
     {
         if (_session == null)
         {
@@ -145,7 +149,7 @@ internal sealed class TerminalDescriptor : ILinuxInput, ILinuxTerminal
 
         // poll wartet wie read auf eine Zeile (etwa REPLs, die erst pollen): die Aufforderung muss schon dabei sichtbar sein.
         PublishPrompt();
-        return _session.WaitInput(timeoutMs);
+        return _session.WaitInput(timeoutMs, abort);
     }
 
     /// <summary>

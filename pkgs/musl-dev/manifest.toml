@@ -1,0 +1,10 @@
+# musl-Header, Startdateien und leere Stub-Archive (Alpine musl-dev 1.2.6-r3); libc.a fehlt absichtlich (nur dynamisch).
+id = "musl-dev"
+version = "1.2.6"
+release = 3
+runtime = "linux-x64-v1"
+license = "MIT"
+depends = ["musl>=1.2.6-r3"]
+
+[link]
+"usr/lib/libc.so" = "../../lib/ld-musl-x86_64.so.1"

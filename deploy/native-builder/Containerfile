@@ -1,0 +1,30 @@
+# Festes Builder-Image für native ZehOS-Pakete (N3-D, mitbenutzt von N5-C).
+# Freigabe Toolchain: Peter, Terminal, 1. Dezember 2026: Alpine 3.24.4, GCC 15.2.0, Rust 1.98.0 musl.
+# Nur dieser Bau hat Netz; build-native-package.py startet das fertige Image netzlos und schreibgeschützt.
+# Der lokale Image-Digest nach dem Bau gehört in die package.toml der Rezepte.
+
+# Index-Digest von alpine:3.24.4 (Registry, 1.12.2026); amd64-Manifest sha256:0f49f331…f52b.
+FROM docker.io/library/alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+
+# bash für die Bauskripte von toybox und install.sh von Rust (#!/bin/bash); ins Sysroot gelangt es nicht.
+# Versionen fest, damit ein Neubau dieselben Werkzeuge bekommt oder sichtbar scheitert
+# (Alpine ersetzt Revisionen im Stable-Zweig; dann neue Revision mit Rückfrage eintragen).
+RUN apk add --no-cache \
+        musl-dev=1.2.6-r3 \
+        gcc=15.2.0-r5 g++=15.2.0-r5 libstdc++-dev=15.2.0-r5 \
+        binutils=2.45.1-r1 make=4.4.1-r4 cmake=4.2.3-r0 samurai=1.2-r8 pkgconf=2.5.1-r0 \
+        linux-headers=7.0.0-r1 patch=2.8.1-r0 xz=5.8.4-r0 \
+        bash=5.3.9-r1
+
+# Rust 1.98.0 aus dem offiziellen Dist-Archiv statt Alpines rust 1.96.1; Prüfsumme fest.
+# Entpacken über xz-utils: BusyBox tar -xJf meldet bei diesem Archiv "corrupted data" (senior25, 1.12.).
+ARG RUST_SHA256=6c4f5a01b2189bd65c62a57db6b1cf41186381e01fce39f7f5182a97ebde4d44
+RUN cd /tmp \
+ && wget -q https://static.rust-lang.org/dist/rust-1.98.0-x86_64-unknown-linux-musl.tar.xz \
+ && echo "${RUST_SHA256}  rust-1.98.0-x86_64-unknown-linux-musl.tar.xz" | sha256sum -c - \
+ && xz -dc rust-1.98.0-x86_64-unknown-linux-musl.tar.xz | tar -xf - \
+ && rust-1.98.0-x86_64-unknown-linux-musl/install.sh --prefix=/opt/rust --components=rustc,cargo,rust-std-x86_64-unknown-linux-musl \
+ && rm -rf /tmp/rust-1.98.0-x86_64-unknown-linux-musl*
+
+# Im Paketbau ist nur /tmp schreibbar; Cargo legt dort seinen Cache an.
+ENV PATH=/opt/rust/bin:/usr/local/bin:/usr/bin:/bin CARGO_HOME=/tmp/cargo HOME=/tmp

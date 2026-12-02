@@ -1,0 +1,12 @@
+# C++-Laufzeit = GCC 15.2.0 (libstdc++ und libgcc_s aus Alpine 15.2.0-r5), N3-D Entscheidung 2, bestaetigt von lead1 1.12.
+id = "libcxx"
+version = "15.2.0"
+release = 5
+runtime = "linux-x64-v1"
+license = "GPL-3.0-or-later WITH GCC-exception-3.1"
+depends = ["musl>=1.2.6-r3"]
+provides = ["so:libgcc_s.so.1", "so:libstdc++.so.6"]
+exec = ["usr/lib/libgcc_s.so.1", "usr/lib/libstdc++.so.6.0.34"]
+
+[link]
+"usr/lib/libstdc++.so.6" = "libstdc++.so.6.0.34"
