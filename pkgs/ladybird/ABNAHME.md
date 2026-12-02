@@ -65,4 +65,30 @@ Die korrigierte Fensterprobe startete auf einer Kopie dieses Testimages dreimal 
 | 2 | 0 / 414.162 | 0,97 s |
 | 3 | 0 / 414.162 | 4,35 s |
 
-Alle drei Läufe endeten ohne erzwungenes Fenstersignal. Exit 0 belegt das Ende des gesamten Laufs. Verbleibende Hilfsprozesse können dabei vom Runner beendet werden. Eine Hostprobe mit blockierendem Geräte-Stub bestätigte `PRESENT → EINTR → CLOSE` beim Stoppen des Workers. Ein verdecktes Fenster wurde dafür im Gast nicht geprüft. Die KVM-Abnahme mit je drei Läufen für SMP 1 und 4 steht aus.
+Der Clerk baute die KVM-Test-ISO mit `acd653bf` und dem öffentlichen Schlüssel des signierten Testrepos. Alle sechs Läufe endeten mit Exit 0 und ohne erzwungenes Fenstersignal. Der Gast meldete in jedem Lauf Stride 798 und die Bildprobe jeweils 0 von 414.162 abweichenden Pixeln.
+
+| KVM auf MSI | Lauf 1 | Lauf 2 | Lauf 3 |
+| --- | ---: | ---: | ---: |
+| Eine vCPU, Klick auf X bis Exit 0 | 4,01 s | 4,51 s | 4,01 s |
+| Vier vCPUs, Klick auf X bis Exit 0 | 0,40 s | 0,50 s | 0,50 s |
+
+Die gesamte KVM-Matrix dauerte 880 Sekunden. Die Protokolle liegen beim Clerk unter `results/n6e1-acd653bf-smp{1,4}-run{1,2,3}/guest.log`.
+
+Die Fünf-Sekunden-Grenze stammt aus der N6-E1-Abnahme. Die Probe misst konservativ ab Beginn der QMP-Klickfolge bis zur ersten Abfrage mit `LINUXRUN END exit 0`. Dazu gehören die Zeigerbewegung, die Verzögerung von 200 ms vor dem Drücken und gegebenenfalls Wartezeit bis zur nächsten Abfrage im 100-ms-Takt. Die schnellsten 0,40 s entsprechen bereits den vorgesehenen Pausen der Klickfolge. Im langsamsten KVM-Lauf blieben 0,49 s Abstand zur Grenze. Der Kernel startet seine eigene Fünf-Sekunden-Frist erst mit `LINUXRUN WINDOW CLOSED`. Das Skript verlangt diese Marke und verwirft Läufe mit `LINUXRUN WINDOW SIG`. Die vorliegenden Endzeiten allein erlauben keine Zuordnung der zusätzlichen Sekunden zu Eingabeverarbeitung, Thread-Abbau oder Prozessende.
+
+Auch die drei WHPX-Läufe endeten ohne erzwungenes Fenstersignal. Exit 0 belegt das Ende des gesamten Laufs. Verbleibende Hilfsprozesse können dabei vom Runner beendet werden. Eine Hostprobe mit blockierendem Geräte-Stub bestätigte `PRESENT → EINTR → CLOSE` beim Stoppen des Workers. Ein verdecktes Fenster wurde dafür im Gast nicht geprüft.
+
+## Größenprobe für WebContent
+
+WebContent war das einzige Programm über 50 MiB. Gemessen wurden separate Ausgaben aus den Linkeingaben des N6-B-Baus.
+
+| Variante | Byte | MiB |
+| --- | ---: | ---: |
+| Ungestripptes ELF aus N6-B | 166.473.608 | 158,8 |
+| `strip --strip-debug` | 152.711.168 | 145,6 |
+| `strip --strip-unneeded` | 116.507.376 | 111,1 |
+| GNU-Linker mit `--gc-sections`, danach `strip --strip-unneeded` | 103.702.704 | 98,9 |
+
+Für die letzte Variante wurde die ausgegebene Linkzeile von `ninja -C /work/build -t commands bin/WebContent` mit einem separaten Ausgabepfad und zusätzlich `-Wl,--gc-sections` ausgeführt. Die Sektionsbereinigung spart gegenüber dem reinen Strippen 12.804.672 Byte. Die Datei liegt 1.154.896 Byte unter der 100-MiB-Grenze. Das Paket `ladybird` mit der Variante enthielt 468.629.350 Byte Nutzdaten. Der Sysroot-Loader löste die Bibliotheken auf und `Hub --headless=text` gab den Text einer lokalen HTML-Datei mit diesem WebContent im abgeschotteten musl-Builder aus.
+
+Im WHPX-Gast mit einer vCPU bestand die erneut signierte Neun-Pakete-Kette die vollständige Paketprobe auf einer frischen Datenplatte. Installation 263 Sekunden, Entfernung von `ladybird` 57 Sekunden und Entfernung der übrigen acht Pakete mit `--unused` 18 Sekunden. Alle fünf Auflösungen und der leere Index nach der Entfernung stimmten. Der Lauf endete mit Exit 0.

@@ -62,5 +62,5 @@ cp /recipe/CC-BY-SA-3.0.txt "$lic/texpack-CC-BY-SA-3.0.txt"
 printf '%s\n' 'ZehOS ClassiCube (native, N5-F)' '' \
     "ClassiCube: https://github.com/ClassiCube/ClassiCube commit $CC_COMMIT (BSD-3-Clause)" \
     'Recipe: pkgs/classicube in https://github.com/peterzw98/ProjektZehOS (patches/, Platform_ZehOS.c, Window_ZehOS.c)' \
-    'libzehos: pkgs/libzehos (GPL-3.0-or-later); the combined program is distributed under GPL-3.0-or-later.' \
+    'libzehos: pkgs/libzehos (GPL-2.0-or-later); the combined program is distributed under GPL-2.0-or-later.' \
     > "$lic/SOURCES.txt"

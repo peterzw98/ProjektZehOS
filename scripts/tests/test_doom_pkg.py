@@ -20,7 +20,7 @@ class DoomRecipeTests(unittest.TestCase):
             self.assertEqual((RECIPE / name).read_bytes(), original.read_bytes(), name)
 
     def test_license_and_local_list(self):
-        expected = (ROOT / "LICENSE").read_bytes().replace(b"\r\n", b"\n")
+        expected = (ROOT / "experiments/Wasm.DoomProbe/LICENSE").read_bytes().replace(b"\r\n", b"\n")
         self.assertEqual((RECIPE / "COPYING").read_bytes(), expected)
         recipe = (RECIPE / "package.toml").read_text()
         for name in ("doomgeneric_native.c", "zehos.h", "libzehos.c", "COPYING"):

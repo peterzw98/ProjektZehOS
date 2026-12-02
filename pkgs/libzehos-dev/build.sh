@@ -18,6 +18,6 @@ g++ -std=c++17 -Wall -Wextra -Werror -I. -x c++ -c h.c -o hpp.o
 mkdir -p /output/files/usr/include/zehos /output/files/usr/lib
 cp zehos/zehos.h /output/files/usr/include/zehos/zehos.h
 cp libzehos.a /output/files/usr/lib/libzehos.a
-# Lizenztext (GPL-3.0) wie bei den Fremdpaketen; COPYING ist die Repo-LICENSE (scripts/tests/test_libzehos.py).
+# Lizenztext (GPL-2.0, Text aus experiments/Wasm.DoomProbe/LICENSE); COPYING (scripts/tests/test_libzehos.py).
 mkdir -p /output/files/usr/share/licenses/libzehos-dev
 cp /recipe/COPYING /output/files/usr/share/licenses/libzehos-dev/COPYING
