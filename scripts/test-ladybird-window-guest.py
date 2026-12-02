@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prüft Menüstart, Fensterinhalt und Schließen des Ladybird-E1-Pakets im ZehOS-Gast."""
+"""Prüft Ladybird-Menüstart, Eingabe, Fensterinhalt und Schließen im ZehOS-Gast."""
 
 import argparse
 import re
@@ -69,7 +69,63 @@ def close_window(guest, rechner, origin: tuple[int, int]) -> float:
     return ended - started
 
 
-def check_window(guest, helpers, compare, reference: Path, background: bytes, run: int) -> None:
+def check_input(guest, picture, run: int) -> None:
+    deadline = time.monotonic() + 45
+    origin = None
+    while time.monotonic() < deadline:
+        screen = picture(guest.shot(f"ladybird-formular-{run}"))
+        origin = content_origin(screen, b"\xff\xff\xff")
+        if origin is not None and screen.at(origin[0] + 42, origin[1] + 40) == (34, 68, 136):
+            break
+        time.sleep(0.5)
+    else:
+        raise RuntimeError("Ladybird-Formular wurde nicht sichtbar")
+
+    x, y = origin
+
+    def wait_pixel(test, name: str) -> None:
+        until = time.monotonic() + 15
+        while time.monotonic() < until:
+            frame = picture(guest.shot(f"ladybird-{name}-{run}"))
+            if test(frame):
+                return
+            time.sleep(0.4)
+        raise RuntimeError(f"Ladybird-Eingabe ohne sichtbaren Nachweis: {name}")
+
+    def wait_status(color, name: str) -> None:
+        wait_pixel(lambda frame: frame.at(x + 42, y + 182) == color, name)
+
+    def scroll(direction: str) -> None:
+        guest.qmp.move(x + 500, y + 270, *guest.size)
+        for _ in range(3):
+            for down in (True, False):
+                guest.qmp.command("input-send-event", {
+                    "events": [{"type": "btn", "data": {"down": down, "button": f"wheel-{direction}"}}],
+                })
+            time.sleep(0.15)
+
+    guest.qmp.click(x + 140, y + 130, *guest.size)
+    guest.qmp.key("shift", True)
+    wait_status((137, 74, 22), "shift-gedrueckt")
+    guest.qmp.click(guest.size[0] - 100, guest.size[1] // 2, *guest.size)
+    guest.qmp.key("shift", False)
+    guest.qmp.click(x + 140, y + 130, *guest.size)
+    wait_status((145, 50, 50), "fokus-reset")
+
+    guest.qmp.text("Abc")
+    wait_status((37, 85, 164), "formulareingabe")
+    scroll("down")
+    wait_pixel(lambda frame: any(frame.at(x + 40, row) == (25, 109, 50)
+                                 for row in range(y, y + FRAME_SIZE[1])), "rad-ab")
+    scroll("up")
+    wait_status((37, 85, 164), "rad-auf")
+    guest.qmp.click(x + 120, y + 55, *guest.size)
+    guest.qmp.move(8, 8, *guest.size)
+    print(f"LADYBIRD_INPUT PASS Lauf={run} Formular=Abc Fokusreset=1 Rad=1", flush=True)
+
+
+def check_window(guest, helpers, compare, reference: Path, background: bytes, run: int,
+                 *, input_fixture: bool = False) -> None:
     picture = helpers["Picture"]
     mark = guest.mark()
     guest.launch("Ladybird")
@@ -81,7 +137,10 @@ def check_window(guest, helpers, compare, reference: Path, background: bytes, ru
     if not stride or not FRAME_SIZE[0] <= int(stride[1]) <= 4096:
         raise RuntimeError("Kein gueltiger Stride im ersten Frame")
 
-    guest.qmp.move(8, 8, *guest.size)
+    if input_fixture:
+        check_input(guest, picture, run)
+    else:
+        guest.qmp.move(8, 8, *guest.size)
     deadline = time.monotonic() + 45
     result = None
     while time.monotonic() < deadline:
@@ -111,6 +170,7 @@ def main() -> int:
     parser.add_argument("--work", type=Path, required=True, help="Neues Arbeitsverzeichnis")
     parser.add_argument("--accel", choices=("kvm", "tcg", "whpx"), default="kvm")
     parser.add_argument("--runs", type=int, default=3)
+    parser.add_argument("--input-fixture", action="store_true", help="Formular, Fokus, Rad und Link vor dem Bildvergleich")
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("--runs muss positiv sein")
@@ -143,7 +203,8 @@ def main() -> int:
         package_guest["check_packages"](guest, "native install --from /data/testrepo ladybird", "v2 installiert:", packages)
         guest.desktop()
         for index in range(1, args.runs + 1):
-            check_window(guest, helpers, png["vergleiche"], reference, background, index)
+            check_window(guest, helpers, png["vergleiche"], reference, background, index,
+                         input_fixture=args.input_fixture)
         return 0
     finally:
         if vm.poll() is None:

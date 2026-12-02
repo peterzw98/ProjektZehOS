@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="de">
+<meta charset="utf-8">
+<title>Ladybird Eingabeprobe</title>
+<style>
+    body { margin: 0; min-height: 1200px; background: white; }
+    a { position: absolute; left: 32px; top: 32px; width: 220px; height: 48px;
+        background: #224488; color: white; text-align: center; line-height: 48px; }
+    input { position: absolute; box-sizing: border-box; left: 32px; top: 110px;
+        width: 320px; height: 42px; font-size: 24px; }
+    output { position: absolute; left: 32px; top: 175px; width: 320px; height: 40px;
+        background: #913232; color: white; text-align: center; line-height: 40px; }
+    output[data-pass] { background: #2555a4; }
+    output[data-shift] { background: #894a16; }
+    #scrollmarke { position: absolute; left: 32px; top: 660px; width: 80px; height: 80px;
+        background: #196d32; }
+</style>
+<a href="./static.html">Referenzseite</a>
+<input id="eingabe" type="text" aria-label="Testtext" autocomplete="off">
+<output id="stand" for="eingabe">Testtext eingeben</output>
+<div id="scrollmarke" aria-hidden="true"></div>
+<script>
+    const feld = document.getElementById("eingabe");
+    const stand = document.getElementById("stand");
+    document.addEventListener("keydown", event => {
+        if (event.key === "Shift")
+            stand.setAttribute("data-shift", "");
+    });
+    document.addEventListener("keyup", event => {
+        if (event.key === "Shift")
+            stand.removeAttribute("data-shift");
+    });
+    feld.addEventListener("input", () => {
+        const korrekt = feld.value === "Abc";
+        stand.toggleAttribute("data-pass", korrekt);
+        stand.textContent = korrekt ? "Abc eingegeben" : "Testtext eingeben";
+    });
+</script>
+</html>
