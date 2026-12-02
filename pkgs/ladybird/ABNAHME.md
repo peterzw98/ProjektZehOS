@@ -99,4 +99,13 @@ Der netzlose musl-Builder kompilierte und linkte den Qt-freien Fensterhost mit d
 
 Die WHPX-Probe mit einer vCPU und der E1-Test-ISO installierte alle zehn Pakete auf einer neuen Testplatte in 380 Sekunden. Im Formular war der gedrückte Shift-Zustand zunächst sichtbar. Nach Fokusverlust und Rückkehr verschwand die Anzeige. Das Feld enthielt anschließend exakt `Abc`. Das Mausrad machte die Marke unterhalb des Anfangsausschnitts sichtbar und führte danach zum Formular zurück. Der angeklickte Link öffnete die Referenzseite mit 0 von 414.162 abweichenden Pixeln. Klick auf X bis Exit 0 dauerte 4,15 Sekunden.
 
-Auf einer Kopie der installierten Testplatte bestanden drei weitere Starts mit derselben Eingabeprobe und jeweils 0 von 414.162 abweichenden Pixeln. Die Fenster schlossen in 4,24, 1,34 und 4,26 Sekunden ohne erzwungenes Signal. Die Gastprobe prüft einfache Mausklicks und die Textzeichen `Abc`. AltGr-Modifier und Doppelklick waren kein Teil dieser Prüfung. Die KVM-Matrix mit je drei Läufen für eine und vier vCPUs ist beim Clerk eingeplant. Das auf MSI verifizierte Archiv mit Testrepo und Referenz hat SHA-256 `53db3a3e44a77aac7eba3de023eeb90aac71ac8ab4a6f53b6dc25edab8f2ac63`.
+Auf einer Kopie der installierten Testplatte bestanden drei weitere Starts mit derselben Eingabeprobe und jeweils 0 von 414.162 abweichenden Pixeln. Die Fenster schlossen in 4,24, 1,34 und 4,26 Sekunden ohne erzwungenes Signal. Die Gastprobe prüft einfache Mausklicks und die Textzeichen `Abc`. AltGr-Modifier und Doppelklick waren kein Teil dieser Prüfung.
+
+Die KVM-Matrix mit `--input-fixture` bestand in beiden Konfigurationen. Die aus `8e0b6020` gebaute ISO hat SHA-256 `d871175874a4f1440a41833529ae9798875188a331ac9bfb7b60f72a5b510bf8`. Das auf beiden Rechnern verifizierte Archiv mit Testrepo und Linux-Referenz hat SHA-256 `53db3a3e44a77aac7eba3de023eeb90aac71ac8ab4a6f53b6dc25edab8f2ac63`.
+
+| KVM | Ergebnis | Ausführung und Protokolle |
+| --- | --- | --- |
+| Eine vCPU | 3/3, jeweils Eingabe- und Fensterprobe PASS, Exit 0 | MSI, 455 s insgesamt, `results/n6e2-8e0b6020-iso/smp1-run{1,2,3}/run.log` |
+| Vier vCPUs | 3/3, 0 von 414.162 abweichenden Pixeln je Lauf, X bis Exit 0 in 0,50 / 0,61 / 0,61 s | PC unter WSL, 330 s insgesamt, `~/zehos-team-pc/agent-nweh-clerk/n6e2/result/` |
+
+Alle drei gespeicherten Fensterausschnitte des PC-Laufs wurden zusätzlich mit der ursprünglich übergebenen Linux-Referenz verglichen. Jede RGB-Differenz war null. Die Referenz aus der Ablage und das Original haben dieselbe SHA-256 `4995d6091e912d6c1189e4281317b99d5439dcf060d1e6f68e8b83229b67c29f`.
