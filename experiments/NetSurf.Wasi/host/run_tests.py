@@ -11,6 +11,7 @@ Die Klickpositionen gelten für die Startseite im 798×519-Bild (oben links ausg
 import argparse
 import http.server
 import os
+import re
 import shutil
 import socket
 import ssl
@@ -162,12 +163,15 @@ REQUEST_LOG: list[str] = []
 
 
 REFERERS: list[str] = []
+# Jede Anfrage trägt den ehrlichen User-Agent des Fetchers (Wikimedia & Co. weisen Anfragen ohne ihn mit 403 ab).
+USER_AGENTS: list[str] = []
 
 
 def extra_get(handler: TestServer) -> bool:
     REQUESTED.add(handler.path)
     REQUEST_LOG.append(handler.path)
     REFERERS.append(handler.headers.get("Referer") or "")
+    USER_AGENTS.append(handler.headers.get("User-Agent") or "")
     if handler.path == "/marker.css":
         body = b"body{background:#209090}"
         handler.send_response(200)
@@ -371,6 +375,9 @@ def form_scenarios(good: str, base: str, refused: int) -> list:
 def form_checks() -> list[str]:
     paths = [path for path, _ in POSTS]
     problems = []
+    bad = [agent for agent in USER_AGENTS if not re.fullmatch(r"NetSurf/\d+\.\d+ \(ZehOS\)", agent)]
+    if not USER_AGENTS or bad:
+        problems.append(f"User-Agent fehlt oder weicht ab: {sorted(set(bad))[:3] or 'keine Anfrage'}")
     if "/ziel-warnung" in paths or "/ziel-token" in paths:
         problems.append("Formular ohne Bestätigung gesendet")
     if ("/ziel-senden", "geheim=wert42") not in POSTS:
