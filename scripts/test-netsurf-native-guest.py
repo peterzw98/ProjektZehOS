@@ -248,8 +248,9 @@ def main() -> int:
             time.sleep(1)
 
     def maximize_and_back() -> None:
-        # Randpunkte des maximierten Inhalts; das Fenster 800x560 reicht nicht bis dorthin.
-        edges = ((LARGE[0] + 8, LARGE[1] + 860), (LARGE[0] + 1900, LARGE[1] + 460), (LARGE[0] + 1900, LARGE[1] + 860))
+        # Randpunkte des maximierten Inhalts; das Fenster 800x560 reicht nicht bis dorthin. Der Seitenbereich
+        # endet bei x=1900, ab x=1901 liegt die senkrechte Bildlaufleiste (Gastbild KVM, a3e5c2956).
+        edges = ((LARGE[0] + 8, LARGE[1] + 860), (LARGE[0] + 1880, LARGE[1] + 460), (LARGE[0] + 1880, LARGE[1] + 860))
         address(f"{http_base}/seite.html")
         expect(HTTP_PAGE, "vor-maximieren", True)
         guest.qmp.click(*MAXIMIZE, *guest.size)
