@@ -95,6 +95,12 @@ class State:
         with self.lock:
             self.reports, self.images, self.failed_handshakes = [], 0, 0
             self.tls_ok, self.active, self.peak, self.gets, self.go = 0, 0, 0, [], 0
+            self.events, self.t0 = [], time.monotonic()
+
+    def note(self, text: str) -> None:
+        """Ereignisprotokoll des Testservers (Annahme, Handshake-Ausgang) fuer die Fehlersuche bei Zeitueberschreitungen."""
+        with self.lock:
+            self.events.append(f"+{time.monotonic() - self.t0:.1f}s {text}")
 
 
 def make_handler(state: State, scheme: str):
@@ -153,13 +159,16 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
     def finish_request(self, request, client_address):
         state = self.state
         if self.tls:
+            state.note(f"TLS-Verbindung angenommen von {client_address[1]}")
             try:
                 request.settimeout(20)
                 request = state.context.wrap_socket(request, server_side=True)
-            except (ssl.SSLError, OSError):
+            except (ssl.SSLError, OSError) as error:
                 with state.lock:
                     state.failed_handshakes += 1
+                state.note(f"Handshake fehlgeschlagen {client_address[1]}: {type(error).__name__} {error}")
                 return
+            state.note(f"Handshake ok {client_address[1]}")
             with state.lock:
                 state.tls_ok += 1
         with state.lock:
@@ -219,7 +228,12 @@ def phase(guest, helpers, window, state: State, mode: str, run: int, origin):
     name = f"{mode}-{run}"
     if mode == "wrongca":
         waited = time.monotonic()
-        wait_until(lambda: state.failed_handshakes >= 1, 150, "kein TLS-Handshake-Versuch")
+        try:
+            wait_until(lambda: state.failed_handshakes >= 1, 150, "kein TLS-Handshake-Versuch")
+        except RuntimeError:
+            print("LADYBIRD_NET Server-Ereignisse: " + " | ".join(state.events or ["keine"]), flush=True)
+            print("LADYBIRD_NET Server-GETs: " + " | ".join(state.gets or ["keine"]), flush=True)
+            raise
         waited = time.monotonic() - waited
         time.sleep(8)  # Zeit fuer die Fehlerseite
         # Die Fensterposition wandert von Start zu Start; die Fehlerseite hat weissen Grund.
