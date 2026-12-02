@@ -1,0 +1,38 @@
+# Builder-Image: pkgs/netsurf/Containerfile (Builder-Image aus deploy/native-builder plus Generatoren); Platzhalter bis zum Bau, dann lokalen Digest eintragen.
+image = "localhost/zehos-native-builder@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+# Eigene Quellen (zehos.h, libzehos.c, COPYING: Kopien aus pkgs/libzehos; Seiten aus experiments/NetSurf.Wasi/pages;
+# scripts/tests/test_netsurf_pkg.py prueft Gleichheit). zehos_native.c ist die libnsfb-Flaeche auf libzehos.
+local = ["zehos_native.c", "zehos.h", "libzehos.c", "COPYING", "Makefile.config", "Choices",
+         "MPL-2.0.txt", "index.html", "ziel.html", "formular.html", "lang.html"]
+
+# NetSurf 3.11 (GPL-2.0-only); der NetSurf-Server war nicht immer erreichbar, der Spiegel liefert dasselbe Archiv.
+[[source]]
+name = "netsurf-all-3.11.tar.gz"
+url = "https://cdn.netbsd.org/pub/pkgsrc/distfiles/netsurf-all-3.11.tar.gz"
+sha256 = "4dea880ff3c2f698bfd62c982b259340f9abcd7f67e6c8eb2b32c61f71644b7b"
+
+[[source]]
+name = "zlib-1.3.1.tar.gz"
+url = "https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz"
+sha256 = "9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23"
+
+# curl und OpenSSL nur zum Linken (Header, libcurl.so.4): gleiche Quellen wie pkgs/libcurl; zur Laufzeit gelten die Pakete libcurl und openssl.
+[[source]]
+name = "curl-8.23.0.tar.xz"
+url = "https://curl.se/download/curl-8.23.0.tar.xz"
+sha256 = "8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5"
+
+[[source]]
+name = "libcrypto3-3.5.9-r2.apk"
+url = "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libcrypto3-3.5.9-r2.apk"
+sha256 = "aeefa2c86329553f6303cec6eeff7a36fd4045828ad94116d6a0cbf1e3d1fef5"
+
+[[source]]
+name = "libssl3-3.5.9-r2.apk"
+url = "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libssl3-3.5.9-r2.apk"
+sha256 = "d7650314d10804e342c36b73f7258c3420376933689ebe985a65627767666daa"
+
+[[source]]
+name = "openssl-dev-3.5.9-r2.apk"
+url = "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/openssl-dev-3.5.9-r2.apk"
+sha256 = "91c190b0e2c9413c4aac448f471372158755c48727b528da79df2d45414b4548"
