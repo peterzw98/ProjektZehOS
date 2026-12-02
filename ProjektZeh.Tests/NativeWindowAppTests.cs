@@ -48,10 +48,12 @@ public sealed class NativeWindowAppTests
         Assert.AreEqual(0, host.TakePending().Length, "unsichtbar vor dem ersten Bild");
         Task<long> present = Task.Run(() => app.Present(new uint[8] { 0x112233, 0, 0, 0, 0, 0, 0, 0 }, 4, 2, null));
         NativeWindowApp[] shown = Array.Empty<NativeWindowApp>();
-        for (int i = 0; i < 200 && shown.Length == 0; i++)
+        // Ohne feste Zeitgrenze von 1 s: unter Last startet der Task spät. Ein Zeitfenster von 30 s fängt nur Hänger ab.
+        DateTime deadline = DateTime.UtcNow.AddSeconds(30);
+        while (shown.Length == 0 && DateTime.UtcNow < deadline)
         {
             shown = host.TakePending();
-            Thread.Sleep(5);
+            if (shown.Length == 0) Thread.Sleep(1);
         }
 
         Assert.AreEqual(1, shown.Length);
