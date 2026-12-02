@@ -228,6 +228,8 @@ def phase(guest, helpers, window, state: State, mode: str, run: int, origin):
             raise RuntimeError("Seite wurde trotz falscher CA ausgeliefert")
         if "LINUXRUN END" in rechner.serial_since(guest, mark):
             raise RuntimeError("Hub beendete sich nach dem Zertifikatsfehler")
+        # Der Fehlertext kommt aus der Ausgabe von WebContent (ResourceLoader) im Seriellprotokoll.
+        wait_until(lambda: b"SSL verification failed" in page_lines(guest, rechner, mark), 20, "Fehlertext 'SSL verification failed'")
         seconds = close_window(guest, rechner, window, origin)
         print(f"LADYBIRD_NET PASS Lauf={run} Stufe=wrongca Handshake-Fehler={state.failed_handshakes} "
               f"Hub-lebt=1 Ende={seconds:.2f}s", flush=True)
@@ -237,7 +239,11 @@ def phase(guest, helpers, window, state: State, mode: str, run: int, origin):
         raise RuntimeError(f"Bilder: {report}; Server: Bilder={state.images} peak={state.peak} gets={len(state.gets)}")
     if not (float(report["dv"]) != float(report["mono"]) and float(report["dvs"]) != float(report["serif"])):
         raise RuntimeError(f"DejaVu Sans nicht aufgeloest: {report}")
-    expected = f"ZEHOS_PAGE {mode.replace('https', 'https')}://10.0.2.2:{HTTPS_PORT if mode == 'https' else HTTP_PORT}/index.html"
+    if state.failed_handshakes:
+        raise RuntimeError(f"{state.failed_handshakes} fehlgeschlagene TLS-Handshakes in Stufe {mode}")
+    if state.peak < 2:
+        raise RuntimeError(f"Abrufe nicht gleichzeitig (peak={state.peak})")
+    expected = f"ZEHOS_PAGE {mode}://10.0.2.2:{HTTPS_PORT if mode == 'https' else HTTP_PORT}/index.html"
     found = None
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline and found is None:
@@ -265,10 +271,11 @@ def main() -> int:
     parser.add_argument("--accel", choices=("kvm", "tcg", "whpx"), default="kvm")
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--modes", default="https,http,wrongca")
-    parser.add_argument("--make-pki-only", action="store_true")
+    parser.add_argument("--make-pki-only", action="store_true", help="nur CAs und die Startseite pki/start.html anlegen")
     args = parser.parse_args()
     if not (args.pki / "ca-a.pem").exists():
         make_pki(args.pki)
+    (args.pki / "start.html").write_text(START_PAGE)
     if args.make_pki_only:
         return 0
     work = args.work.resolve()
