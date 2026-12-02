@@ -61,12 +61,21 @@ Es holt `~/zehos`, überspringt Bots mit laufendem Lauf und startet Dispatcher u
    - Der Vollbau läuft in WSL mit 2 Jobs, ohne Qt und ohne cpptrace.
    - Statische Lizenzfälle FFmpeg, libidn2 und libunistring klären, bevor N6-B weitergibt.
 6. **Nächste Pakete nach Plan:**
-   - [N5-Plan](2026-12-01-ladybird-n5-plan.md): N5-E (Doom), N5-F (ClassiCube), N5-G (NetSurf; vorher die Lizenzfrage GPL-2.0-only gegen `libzehos` GPL-3.0+ an Peter), N5-H, N5-I.
+   - [N5-Plan](2026-12-01-ladybird-n5-plan.md): N5-E (Doom), N5-F (ClassiCube), N5-G (NetSurf; Lizenzfrage erledigt, siehe Stand 2.12.), N5-H, N5-I.
    - [N6-Plan](2026-12-01-ladybird-n6-plan.md): N6-B, N6-C, N6-E (Frontend), N6-F, N6-G, N6-H.
    - Tor N3-Z: den Torlauf an den Clerk geben.
 7. **Kleinere Reste:**
    - P3 zu N3-F und N5-D: Menüfehler sichtbar machen; Rechner meldet Present-Fehler.
    - Die CI-Checks von #781 auf grün prüfen.
+
+## Stand 2.12., 11:30 (ersetzt die Tabellen „Köpfe“ und „Offen“)
+
+- Köpfe: `story/ladybird` `e87e880d` (nach N5-A–F, N5-H, N6-A, N6-B, GC-Patch mit Pin `g46aed0c`, libzehos-Lizenz), `story/ladybird-cosmos` `46aed0c2`, `master` `ecdc31bb` (#787, #815, #816, #818 gemergt: `allow-team` für alle MSI-Agenten, `story-merge.sh` ausführbar).
+- In Arbeit: N5-G NetSurf (engineer, `task/lb-n5-netsurf`), N5-I Leistung (engineer2), ClassiCube-`/save` und TCG (senior2), N6-E1 Frontend (senior25, `task/lb-n6-e1-host`, senior berät).
+- Entschieden von Peter: `libzehos` GPL-2.0-or-later; große Dateien: `WebContent` mit `--gc-sections` und Strip 98,9 MiB (unter 100 MiB, Reserve 1,1 MiB, bei jedem Neubau prüfen), keine Ablage außerhalb von Git nötig.
+- Offen: Tor N5-Z, Tor N3-Z (#788), N6-C bis N6-H, Gastlauf rechner v1→v2 (Builder-Digest und Testschlüssel fehlen, gehört ins Tor N5-Z), #817 rseq, #807 Integration nach `master`.
+- Nicht gemerged, weil Peters Freigabe nötig ist: nichts offen; `--admin` gab er je PR.
+- Lehren: Agenten außerhalb von `agents-peter.tsv` (etwa `agent-nweh-senior25`) wecken die MSI-Bots nicht, der Lead beauftragt den Clerk selbst. `story-merge.sh` auf dem MSI mit `PATH=$HOME/.dotnet:$PATH` aufrufen. `lead-watch.py` aus `.tools/irc/` starten, nicht aus einem Branch ohne die Datei.
 
 ## SDL3 (Milestone, erst nach Ladybird)
 
@@ -79,7 +88,7 @@ Blöcke #783–#786 (N5-A-Nachtrag, N5-B, GC-Patch, Fuzzer) angelegt; #755–#75
 ## Entscheidungen bei Peter
 
 - Ablage für Paketdateien über 100 MiB (N3, Punkt 1). Nötig vor N6-B, falls eine Ladybird-Bibliothek die Grenze überschreitet.
-- NetSurf GPL-2.0-only gegen `libzehos` GPL-3.0+, vor N5-G.
+- NetSurf GPL-2.0-only gegen `libzehos`: entschieden am 2.12., `libzehos` steht jetzt unter GPL-2.0-or-later.
 - N5-K (Wasm entfernen) erst nach Tor N5-Z.
 - Ein PR `story/ladybird` → `master` nur mit seiner oder Lars' Freigabe.
 
