@@ -1,6 +1,6 @@
 # Ladybird ohne Qt für ZehOS vorbereiten
 
-Der Qt-freie Vollbau und die ELF-Prüfung aller zwölf Ziele liefen in WSL ohne Container-Netz. Paketbau und Gaststart folgen in den nächsten Etappen.
+Der Qt-freie Vollbau und die ELF-Prüfung aller zwölf Ziele liefen in WSL ohne Container-Netz. Die Programme und Ressourcen liegen in einem signierten lokalen Testrepo.
 
 ## Quelle und Patches
 
@@ -77,7 +77,7 @@ Für den Vollbau werden die Hub-Dienste und `js` als Ziele gewählt. Der Build d
 
 ## Bauprotokoll und Lizenzen
 
-Der erste Vollbau absolvierte mit zwei Jobs 2.814 Ninja-Schritte in 1:48:34. GNU time meldete 3.283.052 KiB maximalen Prozess-RSS, die Container-cgroup 7,18 GiB Speichermaximum. Die erste ELF-Prüfung fand zwei zusätzliche dynamische Abhängigkeiten im Builder. Für den geprüften Endstand wurde FFmpeg ohne Vulkan neu gebaut. `js` wurde mit statischem ncursesw neu gelinkt. Der anschließende inkrementelle Build für die FFmpeg-Änderung lief 14,41 Sekunden. Ein zweiter Vollbau aus einem leeren Build-Verzeichnis steht aus.
+Der erste Vollbau absolvierte mit zwei Jobs 2.814 Ninja-Schritte in 1:48:34. GNU time meldete 3.283.052 KiB maximalen Prozess-RSS, die Container-cgroup 7,18 GiB Speichermaximum. Die erste ELF-Prüfung fand zwei zusätzliche dynamische Abhängigkeiten im Builder. Für den geprüften Endstand wurde FFmpeg ohne Vulkan neu gebaut. `js` wurde mit statischem ncursesw neu gelinkt. Der anschließende inkrementelle Build für die FFmpeg-Änderung lief 14,41 Sekunden. Der zweite Vollbau und der Vergleich der ELF-Dateien stehen in der [N6-B-Abnahme](ABNAHME.md).
 
 Bei allen zwölf finalen ELF-Dateien waren die Laufzeitbibliotheken im N3-D/N5-C-Sysroot auflösbar. Der musl-Loader des Builders war bytegleich mit dem aus dem Sysroot. Die Prüfung fand keinen ELF-Suchpfad und keine dynamischen Abhängigkeiten von Qt, libdwarf, libdrm oder ncursesw.
 
