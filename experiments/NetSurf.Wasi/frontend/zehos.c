@@ -250,9 +250,35 @@ static int zehos_defaults(nsfb_t *nsfb)
     return 0;
 }
 
+// Heap-Reserve beim Start (Issue #828): Der Kernel waechst die lineare Memory per realloc (neuer Block neben dem alten) und
+// braucht dafuer einen zusammenhaengenden Seitenlauf. Der Cosmos-Seitenallokator verdichtet nicht und sammelt bei einem
+// Fehlschlag nicht; verstreute lebende Objekte des Netzstapels lassen nach einigen Seiten keinen Lauf ueber rund 25-32 MiB
+// mehr zu, obwohl Hunderte MiB frei sind. Dann scheitert malloc mitten im Seitenaufbau (NetSurf meldet "running out of memory",
+// die Seite bleibt leer, spaeter trappt NetSurf an einem ungeprueften Zeiger). Vier grosse Wikipedia-Seiten brauchen rund
+// 62 MiB. Ein einzelnes grosses malloc/free am Start waechst die Memory einmal auf die volle Groesse, solange der Kernel
+// sie noch bekommt (er sammelt vor jedem App-Start); wasi-libcs sbrk gibt sie nie zurueck, dlmalloc behaelt den Block als frei.
+// Ohne Erfolg versucht der Start kleinere Werte und laeuft sonst wie bisher weiter.
+#define ZEHOS_HEAP_RESERVE_MAX ((size_t)96 << 20)
+#define ZEHOS_HEAP_RESERVE_MIN ((size_t)24 << 20)
+
+static void reserve_heap(void)
+{
+    for (size_t bytes = ZEHOS_HEAP_RESERVE_MAX; bytes >= ZEHOS_HEAP_RESERVE_MIN; bytes /= 2) {
+        void *block = malloc(bytes);
+        if (block != NULL) {
+            // Der Zugriff verhindert, dass der Compiler das Paar malloc/free ohne Wirkung entfernt.
+            *(volatile unsigned char *)block = 0;
+            free(block);
+            return;
+        }
+    }
+}
+
 static int zehos_initialise(nsfb_t *nsfb)
 {
     if (nsfb->width <= 0 || nsfb->height <= 0 || nsfb->width > ZEHOS_MAX_WIDTH || nsfb->height > ZEHOS_MAX_HEIGHT) return -1;
+    // Zuerst die grosse Reserve, solange der Speicher am zusammenhaengendsten ist; der Bildpuffer folgt daraus.
+    reserve_heap();
     size_t capacity = (size_t)ZEHOS_MAX_WIDTH * ZEHOS_MAX_HEIGHT * 4;
     uint8_t *buffer = realloc(nsfb->ptr, capacity);
     if (buffer == NULL) {
