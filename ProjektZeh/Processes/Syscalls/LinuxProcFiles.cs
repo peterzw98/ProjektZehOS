@@ -15,7 +15,8 @@ internal readonly record struct LinuxProcRegion(ulong Start, ulong End, MapAcces
 /// Abbildungen; gerechnet wird wie Linux in Bytes mal 2^12 (PSS_SHIFT) und erst bei der Ausgabe gekürzt.
 /// <para>
 /// Grenzen: Ohne Dirty-Bit der Seitentabelle gilt jede private Seite als geschrieben (Private_Dirty, Anonymous) und eine geteilte, wenn
-/// eine Abbildung sie beschreibbar hielt (<see cref="LinuxSharedFrame.Dirty"/>). Private Seiten sind immer Kopien mit einer Abbildung
+/// eine Abbildung sie beschreibbar hielt (<see cref="LinuxSharedFrame.Dirty"/>). Das gilt je Frame, nicht je Abbildung: Auch ein nur lesender
+/// Prozess sieht ihn als Shared_Dirty, und solange eine Prozessseite ihn abbildet, löscht auch msync die Marke nicht (LinuxMemFile.Flush). Private Seiten sind immer Kopien mit einer Abbildung
 /// (fork kopiert, Programm und Datei-mmap MAP_PRIVATE ebenso), Linux nennt Programmseiten dagegen Shared_Clean oder Private_Clean.
 /// </para>
 /// </summary>
@@ -143,8 +144,10 @@ internal interface ILinuxProcView
     /// <summary>
     /// Zustand von <paramref name="pid"/> (eigene PID = Aufrufer) oder null, wenn es im Lauf keinen solchen Prozess (mehr) gibt.
     /// Ruft man im Threadkontext, auch unter der Dateisperre; nimmt kurz Kinderliste, Speicher- und Threadsperre des Ziels, nie zwei zugleich.
+    /// <paramref name="usage"/> füllt <see cref="LinuxProcSnapshot.Usage"/>: Das läuft über alle Frames des Adressraums unter der Speichersperre
+    /// (sie hält so lange Seitenfehler des Ziels auf), deshalb nur für smaps_rollup (N6-H1, Review).
     /// </summary>
-    LinuxProcSnapshot? ProcSnapshot(int pid);
+    LinuxProcSnapshot? ProcSnapshot(int pid, bool usage = false);
 
     /// <summary>Anzahl laufender (nicht beendeter) Prozesse des Laufs, für /proc/stat und /proc/loadavg.</summary>
     int ProcessCount { get; }
@@ -485,7 +488,7 @@ internal static class LinuxProcFiles
             case Entry.CpuInfo: return CpuInfo(p is ILinuxCpus set ? set.CpuCount : 1);
         }
 
-        LinuxProcSnapshot? s = Snapshot(p, pid);
+        LinuxProcSnapshot? s = Snapshot(p, pid, entry == Entry.SmapsRollup);
         if (s is null)
         {
             return null;
@@ -500,11 +503,11 @@ internal static class LinuxProcFiles
         };
     }
 
-    private static LinuxProcSnapshot? Snapshot(ILinuxProcess p, int pid)
+    private static LinuxProcSnapshot? Snapshot(ILinuxProcess p, int pid, bool usage)
     {
         if (p is ILinuxProcView view)
         {
-            return view.ProcSnapshot(pid);
+            return view.ProcSnapshot(pid, usage);
         }
 
         if (pid != p.Pid)

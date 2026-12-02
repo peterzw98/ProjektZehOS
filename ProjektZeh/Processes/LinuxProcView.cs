@@ -21,14 +21,14 @@ internal sealed partial class LinuxUserProcess : ILinuxProcView
         }
     }
 
-    public LinuxProcSnapshot? ProcSnapshot(int pid)
+    public LinuxProcSnapshot? ProcSnapshot(int pid, bool usage = false)
     {
         if (!TryFindInRun(pid, out LinuxUserProcess? target, out bool zombie))
         {
             return null;
         }
 
-        return target!.Describe(zombie, running: ReferenceEquals(target, this));
+        return target!.Describe(zombie, running: ReferenceEquals(target, this), usage);
     }
 
     public string? ExePathOf(int pid) => TryFindInRun(pid, out LinuxUserProcess? target, out _) ? target!.ExePath : null;
@@ -71,7 +71,7 @@ internal sealed partial class LinuxUserProcess : ILinuxProcView
         }
     }
 
-    private LinuxProcSnapshot Describe(bool zombie, bool running)
+    private LinuxProcSnapshot Describe(bool zombie, bool running, bool countUsage)
     {
         LinuxProcFiles.SignalSets(Signals, out ulong ignored, out ulong caught);
         int threads = zombie ? 1 : LiveThreads;
@@ -93,15 +93,19 @@ internal sealed partial class LinuxUserProcess : ILinuxProcView
             anon = mem._frames.Count - shmem; // geteilte Seiten stehen auch in _frames (LinuxUserProcessShared.cs)
 
             // N6-H1: je Frame des Adressraums; geteilte mit ihrer Zahl an Abbildungen (Momentwert ohne Sperre der Datei, siehe Mapped).
-            foreach (ulong page in mem._frames.Keys)
+            // Nur für smaps_rollup: O(Frames) unter der Speichersperre hält Seitenfehler des Ziels auf (status, stat, maps brauchen es nicht).
+            if (countUsage)
             {
-                if (mem._shared.TryGetValue(page, out LinuxSharedFrame? f))
+                foreach (ulong page in mem._frames.Keys)
                 {
-                    usage.AddShared(f.Mapped, f.Dirty, f.Owner.IsBacked);
-                }
-                else
-                {
-                    usage.AddPrivate();
+                    if (mem._shared.TryGetValue(page, out LinuxSharedFrame? f))
+                    {
+                        usage.AddShared(f.Mapped, f.Dirty, f.Owner.IsBacked);
+                    }
+                    else
+                    {
+                        usage.AddPrivate();
+                    }
                 }
             }
 

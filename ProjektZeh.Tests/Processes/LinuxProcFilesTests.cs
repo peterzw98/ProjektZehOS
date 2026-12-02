@@ -580,4 +580,25 @@ public sealed class LinuxProcFilesTests
         Assert.AreEqual(0, parent["Shared_Dirty"]);
         Assert.AreEqual(0, Rollup(f.ReadFile(f.Parent, "/proc/" + childPid + "/smaps_rollup"))["Pss_Shmem"]);
     }
+
+    [TestMethod]
+    public void NurSmapsRollupZaehltDieFrames()
+    {
+        // Review N6-H1 (P2): status, stat und maps laufen nicht über alle Frames unter der Speichersperre; nur smaps_rollup zählt.
+        var f = new Fixture();
+        long at = Fixture.Call(f.Parent, 9 /* mmap */, 0, 4 * Page, 3, 0x22 /* MAP_PRIVATE|MAP_ANONYMOUS */, unchecked((ulong)-1));
+        Assert.IsTrue(at > 0, "mmap: " + at);
+        for (ulong i = 0; i < 4; i++)
+        {
+            Assert.IsTrue(f.Parent.TryWrite((ulong)at + (i * Page), new byte[] { 1 }));
+        }
+
+        ILinuxProcView view = f.Parent;
+        LinuxProcSnapshot plain = view.ProcSnapshot(f.Parent.Pid)!;
+        LinuxProcSnapshot counted = view.ProcSnapshot(f.Parent.Pid, usage: true)!;
+        Assert.AreEqual(0, plain.Usage.RssPages, "ohne usage keine Zählung");
+        Assert.IsTrue(counted.Usage.RssPages >= 4, "mit usage: " + counted.Usage.RssPages);
+        Assert.AreEqual(counted.RssAnonPages, plain.RssAnonPages, "status bleibt gleich");
+        Assert.IsTrue(Rollup(f.ReadFile(f.Parent, "/proc/self/smaps_rollup"))["Rss"] >= counted.Usage.RssPages * 4, "Datei zählt (Lesepuffer kann eine Seite mehr belegen)");
+    }
 }
