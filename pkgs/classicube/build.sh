@@ -2,8 +2,8 @@
 # ZehOS-Paket classicube 2.0.0 (N5-F): ClassiCube nativ, SoftGPU im Prozess, dynamisch gegen musl, libzehos eingebunden.
 set -eu
 CC_COMMIT=2b01bee867fe81331d0a898e7ad40a71882131de
-# Nur fuer Gastpruefungen und Messung (N5-I): Rezeptkopie mit TEST=1 baut Measure_ZehOS.c (Anzeige im Chat) und feste
-# Welt (Seed 1) ein. Veroeffentlichte Pakete bauen mit TEST=0.
+# Nur fuer Gastpruefungen und Messung (N5-I): Rezeptkopie mit TEST=1 baut Measure_ZehOS.c (Anzeige im Chat), feste
+# Welt (Seed 1) und die Speicherzeile ZEHOS_MEM (Platform_ZehOS.c) ein. Veroeffentlichte Pakete bauen mit TEST=0.
 TEST=0
 
 mkdir -p /tmp/b
@@ -23,7 +23,7 @@ cp /recipe/Platform_ZehOS.c /recipe/Window_ZehOS.c /recipe/libzehos.c /recipe/Me
 
 extra=""
 if [ "$TEST" = 1 ]; then
-    extra="Measure_ZehOS.c -DZEHOS_WORLD_SEED=1 -Wl,--wrap=Gfx_DrawVb_IndexedTris_Range,--wrap=Gfx_DrawVb_IndexedTris"
+    extra="Measure_ZehOS.c -DZEHOS_WORLD_SEED=1 -DZEHOS_MEMORY_PROBE -Wl,--wrap=Gfx_DrawVb_IndexedTris_Range,--wrap=Gfx_DrawVb_IndexedTris"
     extra="$extra,--wrap=Gfx_DrawIndexedTris_T2fC4b,--wrap=Gfx_ClearBuffers,--wrap=Gfx_EndFrame,--wrap=Builder_MakeChunk"
     extra="$extra,--wrap=Gen_Start,--wrap=Gen_IsDone"
 fi

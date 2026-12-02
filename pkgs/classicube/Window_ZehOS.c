@@ -26,6 +26,10 @@ enum {
 #define MAX_WIDTH  1920
 #define MAX_HEIGHT 1200
 
+#ifdef ZEHOS_MEMORY_PROBE
+void ZehOS_SampleMemory(void); /* Platform_ZehOS.c, nur Testfassung */
+#endif
+
 /* Ein Fenster fuer Launcher und Spiel: beide legen nacheinander "ihr" Fenster an, ZehOS zeigt dasselbe weiter. */
 static int window = -1;
 /* ClassiCube will die Maus fangen; der Kernel lehnt ab, solange das Fenster nicht aktiv ist (etwa beim Spielstart),
@@ -184,6 +188,9 @@ void Window_ProcessEvents(float delta) {
 	cc_int32 event[4];
 	int key;
 
+#ifdef ZEHOS_MEMORY_PROBE
+	ZehOS_SampleMemory();
+#endif
 	if (window < 0 || zehos_should_exit(window)) {
 		Window_Main.Exists = false;
 		Event_RaiseVoid(&WindowEvents.Closing);
