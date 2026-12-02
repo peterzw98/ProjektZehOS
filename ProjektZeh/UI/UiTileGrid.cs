@@ -29,6 +29,8 @@ internal sealed class UiTileGrid : UiControl
     public int GlyphHeight { get; set; } = 16;
     public int TileWidth => Math.Max(96, 11 * GlyphWidth + 16);
     public int TileHeight => 60 + 2 * GlyphHeight;
+    /// <summary>Breite des Streifens rechts, in dem das blaetternde Raster seinen Rollbalken zeigt.</summary>
+    public const int ScrollbarWidth = 10;
 
     public void SetItems(string[] values)
     {
@@ -103,11 +105,20 @@ internal sealed class UiTileGrid : UiControl
         if (value.KeyCode == (byte)PhysicalKey.Enter && !value.IsRepeat && SelectedIndex >= 0 && visible) Activated?.Invoke();
     }
 
+    /// <summary>Lage des Rollbalkengriffs auf einer Spur; Hoehe 0, wenn alles sichtbar ist.</summary>
+    internal static (int Top, int Height) Thumb(int trackHeight, int totalRows, int visibleRows, int firstRow)
+    {
+        if (trackHeight <= 0 || visibleRows <= 0 || totalRows <= visibleRows) return (0, 0);
+        int height = Math.Clamp((int)((long)trackHeight * visibleRows / totalRows), Math.Min(16, trackHeight), trackHeight);
+        int top = (int)((long)(trackHeight - height) * Math.Clamp(firstRow, 0, totalRows - visibleRows) / (totalRows - visibleRows));
+        return (top, height);
+    }
+
     private int MaxFirst => Math.Max(0, ((items.Length + columns - 1) / columns - rows) * columns);
 
     private void Measure()
     {
-        columns = Math.Max(1, (Bounds.Width - 8) / TileWidth);
+        columns = Math.Max(1, (Bounds.Width - 8 - (ColumnMajor ? 0 : ScrollbarWidth)) / TileWidth);
         rows = Math.Max(1, (Bounds.Height - 8) / TileHeight);
         if (ColumnMajor) first = 0;
         else first = Math.Clamp(first, 0, MaxFirst);
@@ -147,6 +158,18 @@ internal sealed class UiTileGrid : UiControl
             if (line2.Length == 0) continue;
             if (Transparent) Shadowed(surface, painter, line2, left, textTop + GlyphHeight, labelColumns);
             painter.Text(surface, line2, left + (TileWidth - line2.Length * GlyphWidth) / 2, textTop + GlyphHeight, TileWidth, textColor);
+        }
+        // Ohne Rollbalken ist nicht erkennbar, dass weitere Eintraege folgen (nur das Mausrad blaettert sichtbar).
+        if (!ColumnMajor)
+        {
+            int totalRows = (items.Length + columns - 1) / columns;
+            var (thumbTop, thumbHeight) = Thumb(Bounds.Height - 8, totalRows, rows, first / columns);
+            if (thumbHeight > 0)
+            {
+                int barLeft = x + Bounds.X + Bounds.Width - ScrollbarWidth + 2, barTop = y + Bounds.Y + 4;
+                UiPainter.RoundRect(surface, barLeft, barTop, 4, Bounds.Height - 8, 2, UiPainter.Muted);
+                UiPainter.RoundRect(surface, barLeft, barTop + thumbTop, 4, thumbHeight, 2, UiPainter.Accent);
+            }
         }
     }
 

@@ -64,7 +64,13 @@ internal sealed class Desktop
     private long now;
     private long clockNextRead = long.MinValue;
     private string clock = "";
-    private string menuStatus = "";
+    private string status = "";
+    // Eine lange Meldung bricht auf zwei Zeilen um und braucht dafuer eine Zeile mehr Platz; deshalb neu anordnen.
+    private string menuStatus
+    {
+        get => status;
+        set { if (value == status) return; status = value; LayoutMenu(); }
+    }
     private readonly DesktopSession? session;
     private readonly LoginScreen? login;
     private int generation;
@@ -604,7 +610,8 @@ internal sealed class Desktop
     private void LayoutIcons() => desktopIcons.Bounds = new(8, 8, Math.Max(1, width - 16), Math.Max(1, height - BarHeight - 16));
 
     private int AppsHeaderTop => search.Bounds.Y + search.Bounds.Height + 20;
-    private int HintTop => menuBounds.Y + menuBounds.Height - FooterHeight - 12 - glyphHeight;
+    private int StatusLines => UiTileGrid.Wrap(menuStatus, Math.Max(1, (menuBounds.Width - 48) / glyphWidth)).Item2.Length > 0 ? 2 : 1;
+    private int HintTop => menuBounds.Y + menuBounds.Height - FooterHeight - 12 - StatusLines * glyphHeight;
     private int ClockWidth => 5 * glyphWidth + 32;
     private int TrayWidth => getNetwork == null ? 0 : 40;
     internal UiRect TrayBounds => new(width - ClockWidth - TrayWidth, height - 48, TrayWidth - 4, 40);
@@ -843,7 +850,12 @@ internal sealed class Desktop
         painter.Text(surface, user, left + 44, footer + (FooterHeight - glyphHeight) / 2, power.Bounds.X - left - 56);
         menu.Draw(surface, painter, 0, 0, popup.Length == 0);
         if (matches.Count == 0) painter.Text(surface, "Keine Programme gefunden", left + 12, appList.Bounds.Y + 12, inner - 24, UiPainter.Secondary);
-        if (menuStatus.Length > 0) painter.Text(surface, menuStatus, left, HintTop, inner, UiPainter.Danger);
+        if (menuStatus.Length > 0)
+        {
+            var (line1, line2) = UiTileGrid.Wrap(menuStatus, Math.Max(1, inner / glyphWidth));
+            painter.Text(surface, line1, left, HintTop, inner, UiPainter.Danger);
+            if (line2.Length > 0) painter.Text(surface, line2, left, HintTop + glyphHeight, inner, UiPainter.Danger);
+        }
         else if (matches.Count > 0) painter.Text(surface, "Rechtsklick: auf Desktop legen", left, HintTop, inner, UiPainter.Secondary);
         if (popup.Length > 0) RenderPopup(surface);
     }
