@@ -1,0 +1,366 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 1f495c2..fa9ead7 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -141,6 +141,9 @@ if (ENABLE_GUI_TARGETS)
+     if (ENABLE_QT_FRONTEND)
+         add_subdirectory(UI)
+     endif()
++    if (ENABLE_ZEHOS_FRONTEND)
++        add_subdirectory(UI/ZehOS)
++    endif()
+
+     # Android has no Compositor process yet, so it keeps Skia elsewhere.
+     if (NOT ANDROID AND NOT VCPKG_TARGET_ANDROID)
+diff --git a/Meta/CMake/cmake_options.cmake b/Meta/CMake/cmake_options.cmake
+index a8f01de..4d9c0ac 100644
+--- a/Meta/CMake/cmake_options.cmake
++++ b/Meta/CMake/cmake_options.cmake
+@@ -34,6 +34,7 @@ endif()
+
+ option(ENABLE_GUI_TARGETS "Enable building GUI targets" ON)
+ option(ENABLE_QT_FRONTEND "Enable building the browser frontend" ON)
++option(ENABLE_ZEHOS_FRONTEND "Enable the native ZehOS frontend" OFF)
+ option(ENABLE_INSTALL_HEADERS "Enable installing headers" ON)
+ option(ENABLE_INSTALL_FREEDESKTOP_FILES "Enable installing .desktop and .service files" ${freedesktop_files_default})
+ option(LADYBIRD_ENABLE_CPPTRACE "Enable use of cpptrace as the default library for stacktraces. If not available falls back to backtrace.h" ON)
+diff --git a/Services/Hub/View.cpp b/Services/Hub/View.cpp
+index c8185ff..ad46a20 100644
+--- a/Services/Hub/View.cpp
++++ b/Services/Hub/View.cpp
+@@ -99,13 +99,15 @@ View::View(InitialState initial_state)
+     , m_system_theme(move(initial_state.system_theme))
+     , m_screen_rects(move(initial_state.screen_rects))
+     , m_websites_prefer_dark(initial_state.websites_prefer_dark)
++    , m_local_backing_stores(initial_state.local_backing_stores)
+ {
+     m_device_pixel_ratio = initial_state.device_pixel_ratio;
+     m_maximum_frames_per_second = initial_state.maximum_frames_per_second;
+     m_display_id = initial_state.display_id;
+     m_screen_shows_high_dynamic_range = initial_state.screen_shows_high_dynamic_range;
+     set_scales_frames_to_fit(initial_state.scales_frames_to_fit);
+-    m_backing_stores = make<BackingStoresInUI>(*this);
++    if (!m_local_backing_stores)
++        m_backing_stores = make<BackingStoresInUI>(*this);
+     forward_callbacks_to_ui(initial_state.is_tab);
+
+     if (initial_state.owner_view_id.has_value()) {
+@@ -704,6 +706,12 @@ void View::did_accept_presented_backing_store(i32 bitmap_id, Gfx::IntRect damage
+         ui->async_view_accept_presented_backing_store(view_id(), bitmap_id, damage_rect);
+ }
+
++void View::release_backing_store(i32 bitmap_id)
++{
++    if (m_local_backing_stores && bitmap_id >= 0)
++        ViewImplementation::release_backing_store(bitmap_id);
++}
++
+ void View::did_create_remote_layer(Compositing::RemoteLayerHostHandle host_handle)
+ {
+     m_ui_hosts_remote_layer = host_handle.kind != Compositing::RemoteLayerHostKind::None;
+diff --git a/Services/Hub/View.h b/Services/Hub/View.h
+index 0d1d819..3fd7cb4 100644
+--- a/Services/Hub/View.h
++++ b/Services/Hub/View.h
+@@ -29,6 +29,7 @@ public:
+         // The view of a tab can open others and ask the user about things, unlike that of a Picture-in-Picture window.
+         bool is_tab { true };
+         bool scales_frames_to_fit { false };
++        bool local_backing_stores { false };
+     };
+
+     explicit View(InitialState);
+@@ -74,7 +75,7 @@ private:
+     virtual void read_clipboard_item(Function<void(Web::Clipboard::SystemClipboardItem)>) const override;
+     virtual void did_accept_presented_backing_store(i32 bitmap_id, Gfx::IntRect damage_rect) override;
+     // NB: The UI hands a backing store back, once it no longer shows what is in it.
+-    virtual void release_backing_store(i32) override { }
++    virtual void release_backing_store(i32) override;
+     virtual void did_create_remote_layer(Compositing::RemoteLayerHostHandle) override;
+     virtual void did_present_frame_in_remote_layer(Gfx::IntSize, double device_pixel_ratio) override;
+     virtual void did_hold_synchronized_resize_frame(u64 token) override;
+@@ -86,6 +87,7 @@ private:
+     Optional<ScreenRects> m_screen_rects;
+     Web::DevicePixelSize m_viewport_size;
+     bool m_websites_prefer_dark { false };
++    bool m_local_backing_stores { false };
+     ByteBuffer m_last_state_pushed_to_ui;
+     bool m_wants_frame_notifications { false };
+     bool m_ui_hosts_remote_layer { false };
+diff --git a/UI/ZehOS/CMakeLists.txt b/UI/ZehOS/CMakeLists.txt
+new file mode 100644
+index 0000000..317a885
+--- /dev/null
++++ b/UI/ZehOS/CMakeLists.txt
+@@ -0,0 +1,4 @@
++find_library(ZEHOS_WINDOW_LIBRARY NAMES zehos REQUIRED)
++add_executable(ladybird-zehos main.cpp)
++target_include_directories(ladybird-zehos PRIVATE "${LADYBIRD_SOURCE_DIR}/Services")
++target_link_libraries(ladybird-zehos PRIVATE hubservice LibCore LibGfx LibMain LibURL LibWebView "${ZEHOS_WINDOW_LIBRARY}")
+diff --git a/UI/ZehOS/main.cpp b/UI/ZehOS/main.cpp
+new file mode 100755
+index 0000000..bac173f
+--- /dev/null
++++ b/UI/ZehOS/main.cpp
+@@ -0,0 +1,260 @@
++/*
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++#include <AK/HashTable.h>
++#include <AK/LexicalPath.h>
++#include <AK/Vector.h>
++#include <Hub/Application.h>
++#include <LibCore/EventLoop.h>
++#include <LibCore/Timer.h>
++#include <LibGfx/Bitmap.h>
++#include <LibGfx/SystemTheme.h>
++#include <LibMain/Main.h>
++#include <LibURL/URL.h>
++#include <LibWebCommon/WebView/Utilities.h>
++#include <atomic>
++#include <chrono>
++#include <condition_variable>
++#include <cstring>
++#include <mutex>
++#include <pthread.h>
++#include <signal.h>
++#include <thread>
++#include <zehos/zehos.h>
++
++namespace {
++
++class Presentation {
++public:
++    explicit Presentation(int fd)
++        : m_fd(fd)
++        , m_worker([this] { run(); })
++    {
++    }
++
++    ~Presentation()
++    {
++        std::unique_lock lock(m_lock);
++        m_stop = true;
++        m_wake.notify_one();
++        // PRESENT kann bei verdecktem Fenster warten. Das Signal unterbricht genau den Worker.
++        while (!m_finished) {
++            pthread_kill(m_worker.native_handle(), SIGUSR1);
++            m_finished_wake.wait_for(lock, std::chrono::milliseconds(16));
++        }
++        lock.unlock();
++        m_worker.join();
++    }
++
++    bool should_exit() const { return m_done.load(); }
++    int result() const { return m_result; }
++
++    void did_present_frame(WebView::PageBackingStores::Frame const& displayed)
++    {
++        if (!displayed.shared_image_buffer)
++            return;
++        auto bitmap = displayed.shared_image_buffer->bitmap_if_present();
++        if (!bitmap)
++            return;
++        auto width = displayed.size.width();
++        auto height = displayed.size.height();
++        auto pitch = bitmap->pitch();
++        if ((bitmap->format() != Gfx::BitmapFormat::BGRx8888 && bitmap->format() != Gfx::BitmapFormat::BGRA8888)
++            || width <= 0 || width > ZEHOS_MAX_WIDTH || width > bitmap->width()
++            || height <= 0 || height > ZEHOS_MAX_HEIGHT || height > bitmap->height()
++            || pitch % sizeof(u32) || pitch / sizeof(u32) > ZEHOS_MAX_STRIDE_PX
++            || pitch / sizeof(u32) < static_cast<size_t>(width)) {
++            if (!m_rejected_frame) {
++                warnln("ZehOS: ungueltiges Bild {}x{}, pitch={}", width, height, pitch);
++                m_rejected_frame = true;
++            }
++            return;
++        }
++
++        // Der Compositor darf den geteilten Puffer spaeter wiederverwenden. Der Worker erhaelt eine eigene Kopie.
++        std::lock_guard lock(m_lock);
++        if (m_done.load())
++            return;
++        auto words = pitch / sizeof(u32) * static_cast<size_t>(height);
++        if (auto result = m_pending.pixels.try_resize(words, true); result.is_error()) {
++            warnln("ZehOS: Bildpuffer nicht verfuegbar: {}", result.error());
++            return;
++        }
++        std::memcpy(m_pending.pixels.data(), bitmap->scanline(0), words * sizeof(u32));
++        m_pending.width = width;
++        m_pending.height = height;
++        m_pending.stride = static_cast<int>(pitch / sizeof(u32));
++        m_has_frame = true;
++        m_wake.notify_one();
++    }
++
++private:
++    struct Frame {
++        Vector<u32> pixels;
++        int width { 0 };
++        int height { 0 };
++        int stride { 0 };
++    };
++
++    void run()
++    {
++        Frame frame;
++        bool first_frame = true;
++        for (;;) {
++            {
++                std::unique_lock lock(m_lock);
++                m_wake.wait_for(lock, std::chrono::milliseconds(16), [this] { return m_stop || m_has_frame; });
++                if (m_stop)
++                    break;
++            }
++            if (zehos_should_exit(m_fd))
++                break;
++            {
++                std::lock_guard lock(m_lock);
++                if (m_stop)
++                    break;
++                if (!m_has_frame)
++                    continue;
++                swap(frame, m_pending);
++                m_has_frame = false;
++            }
++            auto result = zehos_present(m_fd, frame.pixels.data(), frame.width, frame.height, frame.stride);
++            if (result == -EPIPE)
++                break;
++            if (result != 0 && result != -EINTR) {
++                warnln("ZehOS: zehos_present fehlgeschlagen: {}", result);
++                m_result = 1;
++                break;
++            }
++            if (result == 0 && exchange(first_frame, false))
++                outln("ZEHOS_FRAME {}x{} xrgb8888 stride_px={}", frame.width, frame.height, frame.stride);
++        }
++        zehos_close(m_fd);
++        m_done.store(true);
++        std::lock_guard lock(m_lock);
++        m_finished = true;
++        m_finished_wake.notify_one();
++    }
++
++    int m_fd;
++    std::mutex m_lock;
++    std::condition_variable m_wake;
++    std::condition_variable m_finished_wake;
++    Frame m_pending;
++    bool m_has_frame { false };
++    bool m_stop { false };
++    bool m_finished { false };
++    bool m_rejected_frame { false };
++    int m_result { 0 };
++    std::atomic<bool> m_done { false };
++    std::thread m_worker;
++};
++
++class ZehOSApplicationHost final : public Hub::ApplicationHost {
++public:
++    void will_create_event_loop(Main::Arguments&) override { report("will_create_event_loop"sv); }
++    void did_create_event_loop(Core::EventLoop&) override { report("did_create_event_loop"sv); }
++    void create_platform_actions() override { report("create_platform_actions"sv); }
++    Optional<String> ui_font_family() const override { report("ui_font_family"sv); return {}; }
++    Web::CSS::PreferredColorScheme interface_color_scheme() const override { return Web::CSS::PreferredColorScheme::Light; }
++    Optional<String> system_font_family() const override { report("system_font_family"sv); return {}; }
++    bool supports_picture_in_picture() const override { return unsupported("picture_in_picture"sv); }
++    bool supports_clipboard_type(WebView::Application::ClipboardType) const override { return unsupported("clipboard"sv); }
++    bool supports_system_menu_bar() const override { return unsupported("system_menu_bar"sv); }
++    bool supports_vertical_tabs() const override { return unsupported("vertical_tabs"sv); }
++    bool supports_private_browsing_windows() const override { return unsupported("private_browsing_windows"sv); }
++    bool supports_client_side_window_decorations() const override { return unsupported("client_side_window_decorations"sv); }
++    bool platform_reports_scroll_momentum() const override { return unsupported("scroll_momentum"sv); }
++    bool platform_scrolls_elastically() const override { return unsupported("elastic_scroll"sv); }
++    bool platform_scrollbar_track_press_jumps() const override { return unsupported("scrollbar_track_jumps"sv); }
++    Vector<String> platform_preferred_languages() const override { report("preferred_languages"sv); return {}; }
++    Optional<Gfx::GpuDeviceIdentity> platform_presentation_gpu_device() const override { return {}; }
++    Vector<u64> platform_presentation_drm_format_modifiers() const override { report("drm_format_modifiers"sv); return {}; }
++
++private:
++    void report(StringView name) const
++    {
++        if (m_reported.set(name) == HashSetResult::InsertedNewEntry)
++            dbgln("ZehOS: Plattformfunktion in N6-E1 nicht implementiert: {}", name);
++    }
++
++    bool unsupported(StringView name) const
++    {
++        report(name);
++        return false;
++    }
++
++    mutable HashTable<StringView> m_reported;
++};
++
++}
++
++ErrorOr<int> ladybird_main(Main::Arguments arguments)
++{
++    Vector<StringView> zehos_arguments;
++    zehos_arguments.append(arguments.strings.first());
++    // ZehOS stellt seccomp und die anderen Linux-Sandbox-Merkmale fuer Helper noch nicht bereit.
++    zehos_arguments.append("--disable-sandbox"sv);
++    for (auto argument : arguments.strings.slice(1))
++        zehos_arguments.append(argument);
++    arguments.strings = zehos_arguments.span();
++
++    ZehOSApplicationHost host;
++    auto application = TRY(Hub::Application::create(arguments, &host));
++    if (application->browser_is_unresponsive())
++        return Error::from_string_literal("Das Ladybird-Profil antwortet nicht.");
++    if (application->should_exit_after_profile_coordination())
++        return 0;
++
++    constexpr Gfx::IntSize size { 798, 519 };
++    auto theme_path = LexicalPath::join(WebView::s_ladybird_resource_root, "themes"sv, "Default.ini"sv);
++    auto theme = TRY(Gfx::load_system_theme(theme_path.string()));
++    auto fd = zehos_open("Ladybird", size.width(), size.height());
++    if (fd < 0)
++        return Error::from_errno(-fd);
++
++    struct sigaction action {};
++    action.sa_handler = +[](int) { };
++    sigemptyset(&action.sa_mask);
++    if (sigaction(SIGUSR1, &action, nullptr) < 0) {
++        auto error = Error::from_errno(errno);
++        zehos_close(fd);
++        return error;
++    }
++
++    Presentation presentation(fd);
++    Hub::View::InitialState state;
++    state.system_theme = move(theme);
++    state.local_backing_stores = true;
++    auto& view = application->create_view(move(state));
++    view.set_window_size(size);
++    view.set_viewport(size.to_type<Web::DevicePixels>(), 1.0);
++    view.set_system_visibility_state(Web::HTML::VisibilityState::Visible);
++    application->set_active_view(view.view_id());
++    view.on_ready_to_paint = [&] {
++        if (auto frame = view.backing_stores().displayed_frame(); frame.has_value())
++            presentation.did_present_frame(*frame);
++    };
++    view.on_load_finish = [](URL::URL const& url) { outln("ZEHOS_PAGE {}", url); };
++    application->ui_did_start();
++    auto const& options = Hub::Application::browser_options();
++    if (options.raw_urls.is_empty() || options.urls.is_empty()) {
++        auto start = LexicalPath::join(WebView::s_ladybird_resource_root, "ladybird"sv, "zehos-start.html"sv);
++        auto start_url = URL::create_with_file_scheme(start.string());
++        view.load(start_url.value_or(URL::about_blank()));
++    } else {
++        view.load(options.urls.last());
++    }
++
++    auto& loop = Core::EventLoop::current();
++    auto watch_window = Core::Timer::create_repeating(AK::Duration::from_milliseconds(16), [&] {
++        if (presentation.should_exit())
++            loop.quit(presentation.result());
++    });
++    watch_window->start();
++    auto result = application->execute();
++    watch_window->stop();
++    application->destroy_all_views();
++    application->detach_from_host();
++    return result;
++}
+\ No newline at end of file

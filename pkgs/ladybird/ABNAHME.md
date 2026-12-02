@@ -53,6 +53,31 @@ WHPX unter Windows mit einer vCPU und 2.048 MiB RAM. Test-ISO aus `3f8389ac` mit
 
 Der Clerk bestätigte beide KVM-Läufe auf MSI mit demselben Testrepo und ISO. SMP 1 installierte den Satz in 94 Sekunden, SMP 4 in 85 Sekunden. Beide Läufe bestätigten den Katalog, alle neun installierten Pakete, die fünf Pfadauflösungen und die Entfernung samt Abhängigkeiten. Beide endeten mit Exit 0. Die KVM-Protokolle liegen beim Clerk unter `results/n6b-ec839f4f-smp1/` und `results/n6b-ec839f4f-smp4/`. Er entfernte die temporären Platten, das Testrepo und seinen Worktree. TCG und VMware bleiben offen.
 
+## N6-E1 Fensterhost
+
+Der musl-Builder unter WSL konfigurierte die Standardziele und separat das optionale Ziel `ladybird-zehos`. Der Offline-Bau des Fensterhosts mit GCC 15.2 und zwei parallelen Jobs ergab ein ELF mit 49.428.312 Byte. Zwei gezielte Python-Tests prüften das Paketmanifest mit und ohne Fensterhost. Das signierte Testrepo installierte unter WHPX mit einer vCPU alle zehn Pakete in 192 Sekunden. Der Gast löste `/usr/bin/ladybird` auf das gepackte ELF auf.
+
+Die korrigierte Fensterprobe startete auf einer Kopie dieses Testimages dreimal über das Desktopmenü. Die sichtbaren 798 × 519 Pixel der gepackten `static.html` stimmten in allen drei Läufen exakt mit dem entsprechenden Ausschnitt der Linux-Referenz überein. Das Gerät meldete XRGB8888 und einen Stride von 798 Pixeln. Ein gepaddeter Stride wurde im Gast nicht beobachtet.
+
+| WHPX-Lauf, eine vCPU | Abweichende Pixel | Klick auf X bis Exit 0 |
+| --- | ---: | ---: |
+| 1 | 0 / 414.162 | 4,26 s |
+| 2 | 0 / 414.162 | 0,97 s |
+| 3 | 0 / 414.162 | 4,35 s |
+
+Der Clerk baute die KVM-Test-ISO mit `acd653bf` und dem öffentlichen Schlüssel des signierten Testrepos. Alle sechs Läufe endeten mit Exit 0 und ohne erzwungenes Fenstersignal. Der Gast meldete in jedem Lauf Stride 798 und die Bildprobe jeweils 0 von 414.162 abweichenden Pixeln.
+
+| KVM auf MSI | Lauf 1 | Lauf 2 | Lauf 3 |
+| --- | ---: | ---: | ---: |
+| Eine vCPU, Klick auf X bis Exit 0 | 4,01 s | 4,51 s | 4,01 s |
+| Vier vCPUs, Klick auf X bis Exit 0 | 0,40 s | 0,50 s | 0,50 s |
+
+Die gesamte KVM-Matrix dauerte 880 Sekunden. Die Protokolle liegen beim Clerk unter `results/n6e1-acd653bf-smp{1,4}-run{1,2,3}/guest.log`.
+
+Die Fünf-Sekunden-Grenze stammt aus der N6-E1-Abnahme. Die Probe misst konservativ ab Beginn der QMP-Klickfolge bis zur ersten Abfrage mit `LINUXRUN END exit 0`. Dazu gehören die Zeigerbewegung, die Verzögerung von 200 ms vor dem Drücken und gegebenenfalls Wartezeit bis zur nächsten Abfrage im 100-ms-Takt. Die schnellsten 0,40 s entsprechen bereits den vorgesehenen Pausen der Klickfolge. Im langsamsten KVM-Lauf blieben 0,49 s Abstand zur Grenze. Der Kernel startet seine eigene Fünf-Sekunden-Frist erst mit `LINUXRUN WINDOW CLOSED`. Das Skript verlangt diese Marke und verwirft Läufe mit `LINUXRUN WINDOW SIG`. Die vorliegenden Endzeiten allein erlauben keine Zuordnung der zusätzlichen Sekunden zu Eingabeverarbeitung, Thread-Abbau oder Prozessende.
+
+Auch die drei WHPX-Läufe endeten ohne erzwungenes Fenstersignal. Exit 0 belegt das Ende des gesamten Laufs. Verbleibende Hilfsprozesse können dabei vom Runner beendet werden. Eine Hostprobe mit blockierendem Geräte-Stub bestätigte `PRESENT → EINTR → CLOSE` beim Stoppen des Workers. Ein verdecktes Fenster wurde dafür im Gast nicht geprüft.
+
 ## Größenprobe für WebContent
 
 WebContent war das einzige Programm über 50 MiB. Gemessen wurden separate Ausgaben aus den Linkeingaben des N6-B-Baus.
