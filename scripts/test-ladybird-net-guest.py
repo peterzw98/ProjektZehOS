@@ -7,7 +7,7 @@ bestimmt der Testlauf per 302, was geladen wird. Drei Stufen je Gast:
   https    Serverzertifikat von der Test-CA, die im Paket ca-certificates steht: Seite mit 40 Bildern (gleichzeitig,
            je 0,3 s verzoegert), Schriftmessung 'DejaVu Sans' gegen Ersatzschrift, Meldung an /report. Bildschirmfoto.
   http     dieselbe Seite ueber HTTP.
-  wrongca  Zertifikat einer zweiten, nicht vertrauten CA: Handshake scheitert (Serverprotokoll), die Seite wird nicht
+  wrongca  Zertifikat einer zweiten, nicht vertrauten CA: TLS-Versuch (Server zaehlt Handshake-Fehler oder ok-ohne-GET), die Seite wird nicht
            ausgeliefert, das Fenster bleibt bedienbar und schliesst mit exit 0 (Hub beendet sich geordnet).
 Bildschirmfotos und Protokolle liegen im Arbeitsordner. Ein Gast je Aufruf; --runs wiederholt die drei Stufen im selben Gast.
 """
@@ -229,7 +229,10 @@ def phase(guest, helpers, window, state: State, mode: str, run: int, origin):
     if mode == "wrongca":
         waited = time.monotonic()
         try:
-            wait_until(lambda: state.failed_handshakes >= 1, 150, "kein TLS-Handshake-Versuch")
+            # Bei TLS 1.3 kann der Server den Handshake als "ok" sehen, bevor der Client das Zertifikat ablehnt (Befund TCG 1x,
+            # Server: Annahme +79.9 s, "Handshake ok", danach kein GET): Es zaehlt jeder TLS-Versuch, entscheidend ist,
+            # dass danach kein HTTPS-GET ankommt und die Fehlerseite erscheint.
+            wait_until(lambda: state.failed_handshakes + state.tls_ok >= 1, 150, "kein TLS-Handshake-Versuch")
         except RuntimeError:
             print("LADYBIRD_NET Server-Ereignisse: " + " | ".join(state.events or ["keine"]), flush=True)
             print("LADYBIRD_NET Server-GETs: " + " | ".join(state.gets or ["keine"]), flush=True)
@@ -240,14 +243,14 @@ def phase(guest, helpers, window, state: State, mode: str, run: int, origin):
         origin = window["content_origin"](picture(guest.shot(f"ladybird-net-{name}")), b"\xff\xff\xff")
         if origin is None:
             raise RuntimeError("Fehlerseite im Fenster nicht gefunden")
-        if state.reports or state.images:
+        if state.reports or state.images or any(get.startswith("https ") for get in state.gets):
             raise RuntimeError("Seite wurde trotz falscher CA ausgeliefert")
         if "LINUXRUN END" in rechner.serial_since(guest, mark):
             raise RuntimeError("Hub beendete sich nach dem Zertifikatsfehler")
         # Der Fehlertext kommt aus der Ausgabe von WebContent (ResourceLoader) im Seriellprotokoll.
         wait_until(lambda: b"SSL verification failed" in page_lines(guest, rechner, mark), 20, "Fehlertext 'SSL verification failed'")
         seconds = close_window(guest, rechner, window, origin)
-        print(f"LADYBIRD_NET PASS Lauf={run} Stufe=wrongca Handshake-Fehler={state.failed_handshakes} "
+        print(f"LADYBIRD_NET PASS Lauf={run} Stufe=wrongca Handshake-Fehler={state.failed_handshakes} Handshake-ok-ohne-GET={state.tls_ok} "
               f"Handshake-nach={waited:.0f}s Hub-lebt=1 Ende={seconds:.2f}s", flush=True)
         return origin
     report = wait_until(lambda: state.reports[0] if state.reports else None, 180, f"keine Seitenmeldung ({mode})")
