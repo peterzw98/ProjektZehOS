@@ -191,11 +191,12 @@ public sealed class Kernel : Sys.Kernel
         var index = packages2.CurrentIndex();
         if (!index.IsOK())
         {
+            var reason = index.Status.ToString();
             // N5-H: Ohne gültigen Index v2 zeigt das Menü die Pakete v1 weiter; die Meldung nennt den Grund.
-            if (nativeMenuError != index.Message)
+            if (nativeMenuError != reason)
             {
-                nativeMenuError = index.Message;
-                systemLog.Error("Packages", "Startmenue: Index v2 unbrauchbar, nur Pakete v1 (" + index.Message + ")");
+                nativeMenuError = reason;
+                systemLog.Error("Packages", "Startmenue: Index v2 unbrauchbar, nur Pakete v1 (" + reason + ")");
             }
             return [];
         }
