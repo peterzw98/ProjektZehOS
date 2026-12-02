@@ -238,11 +238,20 @@ def phase(guest, helpers, window, state: State, mode: str, run: int, origin):
             print("LADYBIRD_NET Server-GETs: " + " | ".join(state.gets or ["keine"]), flush=True)
             raise
         waited = time.monotonic() - waited
-        time.sleep(8)  # Zeit fuer die Fehlerseite
-        # Die Fensterposition wandert von Start zu Start; die Fehlerseite hat weissen Grund.
-        origin = window["content_origin"](picture(guest.shot(f"ladybird-net-{name}")), b"\xff\xff\xff")
+        # Die Fehlerseite (weisser Grund) wird unter TCG erst Sekunden nach dem Fehlertext gezeichnet (Befund TCG 1x @5745d76d7: nach 8 s
+        # noch das leere gruene Fenster): bis zu 90 s alle 3 s neu aufnehmen, Zeit in der PASS-Zeile. Die Fensterposition wandert von
+        # Start zu Start.
+        time.sleep(8)
+        drawn = time.monotonic()
+        origin = None
+        while True:
+            origin = window["content_origin"](picture(guest.shot(f"ladybird-net-{name}")), b"\xff\xff\xff")
+            if origin is not None or time.monotonic() - drawn > 90:
+                break
+            time.sleep(3)
+        drawn = time.monotonic() - drawn + 8
         if origin is None:
-            raise RuntimeError("Fehlerseite im Fenster nicht gefunden")
+            raise RuntimeError("Fehlerseite im Fenster nicht gefunden (90 s nach Handshake-Versuch)")
         if state.reports or state.images or any(get.startswith("https ") for get in state.gets):
             raise RuntimeError("Seite wurde trotz falscher CA ausgeliefert")
         if "LINUXRUN END" in rechner.serial_since(guest, mark):
@@ -251,7 +260,7 @@ def phase(guest, helpers, window, state: State, mode: str, run: int, origin):
         wait_until(lambda: b"SSL verification failed" in page_lines(guest, rechner, mark), 20, "Fehlertext 'SSL verification failed'")
         seconds = close_window(guest, rechner, window, origin)
         print(f"LADYBIRD_NET PASS Lauf={run} Stufe=wrongca Handshake-Fehler={state.failed_handshakes} Handshake-ok-ohne-GET={state.tls_ok} "
-              f"Handshake-nach={waited:.0f}s Hub-lebt=1 Ende={seconds:.2f}s", flush=True)
+              f"Handshake-nach={waited:.0f}s Fehlerseite-nach={drawn:.0f}s Hub-lebt=1 Ende={seconds:.2f}s", flush=True)
         return origin
     report = wait_until(lambda: state.reports[0] if state.reports else None, 180, f"keine Seitenmeldung ({mode})")
     if int(report["loaded"]) != IMAGES or int(report["failed"]) != 0:
