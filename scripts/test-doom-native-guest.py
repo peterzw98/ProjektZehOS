@@ -13,6 +13,7 @@ ISO und --key wie bei scripts/test-rechner-native-guest.py (-p:ZehOSWasm=true -p
 Protokolle und Bildschirmfotos unter .tools/doom-native-guest/. CPU-Zahl ueber ZEHOS_QEMU_SMP (etwa 1 und 4).
 """
 import argparse
+import re
 import importlib.util
 from pathlib import Path
 import subprocess
@@ -98,12 +99,27 @@ def close(guest, box, mark) -> float:
     return t_end - t_closed
 
 
+def decoded_out(log: str) -> str:
+    """Die hexcodierten Zeilen LINUXRUN OUT des Kernels als Text (stdout/stderr des Gastprozesses)."""
+    parts = []
+    for line in log.splitlines():
+        if "LINUXRUN OUT " in line:
+            try:
+                parts.append(bytes.fromhex(line.split("LINUXRUN OUT ", 1)[1].strip()))
+            except ValueError:
+                pass  # zerteilte Zeile
+    return b"".join(parts).decode("utf-8", errors="replace")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--iso", type=Path, required=True)
     parser.add_argument("--key", type=Path, required=True)
     parser.add_argument("--build", type=Path, required=True)
     parser.add_argument("--accel", choices=["tcg", "whpx", "kvm"], default="tcg")
+    parser.add_argument("--messen", type=int, default=0, metavar="SEKUNDEN",
+                        help="statt der Eingabeprobe: Doom ohne Eingabe (Titel/Demo wie measure-wasm-frametimes.py) so lange laufen lassen "
+                             "und die seriellen Zeilen Bildzeit ausgeben (je 60 s eine; mindestens 130 fuer ein volles Fenster nach dem Start)")
     args = parser.parse_args()
     tools = rechner.load("package_guest_tools", "test-wasm-doom-desktop.py")
     work = ROOT / ".tools/doom-native-guest" / uuid.uuid4().hex[:12]
@@ -130,6 +146,14 @@ def main() -> int:
         base = Picture(guest.shot("desktop-leer"))
 
         mark, box = start(guest, base)
+        if args.messen:
+            time.sleep(args.messen)
+            lines = re.findall(r"Bildzeit n=[^\r\n]*", decoded_out(rechner.serial_since(guest, mark)))
+            for line in lines:
+                print(line, flush=True)
+            close(guest, box, mark)
+            print(f"DOOM_NATIVE_MESSUNG {len(lines)} Fenster; Protokolle: {work}", flush=True)
+            return 0 if lines else 1
         qmp = guest.qmp
         qmp.tap("backspace")
         time.sleep(1.5)
