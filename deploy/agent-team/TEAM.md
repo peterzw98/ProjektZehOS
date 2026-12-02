@@ -42,6 +42,7 @@ Teamagenten laufen nur als Einzelläufe. Eine dauerhafte, mitlesende Sitzung je 
   2 GB liegen, in der cgroup des Laufs, der sie gestartet hat, und spätere Läufe bauen darin an ihrer eigenen Grenze vorbei (Messung im PR zu Block #485).
   Der gemeinsame Compiler-Server `VBCSCompiler` (0,6–0,9 GB) bleibt.
 - **Peters Team** (Rechner `MSI`): fünf Agenten aus `agents-peter.tsv` (zwei Engineers Sonnet, zwei Seniors Opus mit KVM, Reviewer Sonnet) und dazu interaktive Leads.
+  - **Zweiter Clerk auf Peters PC** (WSL Debian, Nick `agent-nweh-clerk`, `agents-pc.tsv`): `AGENTS_FILE=$PWD/deploy/agent-team/agents-pc.tsv PROJECT_COORDINATOR_BASE=$HOME/zehos-team-pc IRCKEY_FILE=$HOME/zehos/.tools/IRCKEY DISPATCH_PARALLEL=1 bash deploy/agent-team/start-peter-team.sh`; `DISPATCH_ALLOW` um die MSI-Agenten ergänzen, damit sie ihn rufen können. Braucht QEMU, gdisk, mtools, xorriso und ein SDK unter `~/.dotnet`.
   1. **Agenten starten** (laufen danach im Hintergrund weiter): `bash deploy/agent-team/start-peter-team.sh`. Es setzt alle Einstellungen (Basis `~/zehos-team`,
      IRC-Passwort und Objekte aus dem Haupt-Arbeitsbaum, `~/.dotnet` und `~/.local/bin` im `PATH`, höchstens drei gleichzeitige Läufe der Engineers und Seniors (die Überlast am 19.11. kam von liegengebliebenen MSBuild-Knoten, #487) und dazu einer des Reviewers (eigener Topf), Auftraggeber) und schreibt nach `~/zehos-team/start.log`.
   2. **Lead-Sitzung öffnen:** `bash deploy/agent-team/start-lead.sh agent-peter-lead`. Das startet den IRC-Bot in allen
