@@ -75,7 +75,7 @@ SPECIAL = {
     "n5fix": {"expected": None, "status": {"scm_chain": "exit 0", "scm_cycle": "exit 0", "tcp_backlog": "exit 0"}},
     "v50": {"expected": None, "status": {"oom_brk": "exit 0", "oom_mmap": "signal 9", "oom_big": "signal 9", "oom_shared": "signal 9", "oom_small": "exit 0", "oom_fork": "exit 0", "oom_thr": "signal 9", "oom_memfd": "exit 0", "oom_edge": "signal 9", "oom_loop": "exit 0", "oom_probe": "exit 0", "zz_alive": "exit 0"}},
 }
-DEFAULT_SETS = ["s1", "s3", "v3", "v7b", "v9", "v10", "v11", "v14", "v15", "v16", "v17", "v18", "v29c", "v7bfull", "v50", "n4smp", "fuzz", "n5fix", "n5misc"]
+DEFAULT_SETS = ["s1", "s3", "v3", "v7b", "v9", "v10", "v11", "v14", "v15", "v16", "v17", "v18", "v29c", "v7bfull", "v50", "n4smp", "fuzz", "n5fix", "n5misc", "n6h"]
 # Saetze ohne Gast-Lauf ueber das Buendel (Hilfsprogramme anderer Saetze oder eigener Bau)
 SKIPPED = {"v3neg": "Hilfsprogramme fuer v3 (spin)", "v3stdin": "Desktop-Terminal: scripts/test-linux-stdin.py",
            "tools": "eigener Bau (toybox/Rust), kein Buendellauf"}

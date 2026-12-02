@@ -79,6 +79,7 @@ internal sealed partial class LinuxUserProcess : ILinuxProcView
         LinuxUserProcess mem = _vforkOf ?? this; // vfork-Kind: Adressraum des Elternprozesses
         var regions = new List<LinuxProcRegion>();
         long anon, shmem;
+        var usage = new LinuxProcMemUsage();
         ulong brkStart, brk, stackTop, stackSize;
         lock (mem._memGate)
         {
@@ -90,6 +91,20 @@ internal sealed partial class LinuxUserProcess : ILinuxProcView
             stackSize = mem._stackSize;
             shmem = mem._shared.Count;
             anon = mem._frames.Count - shmem; // geteilte Seiten stehen auch in _frames (LinuxUserProcessShared.cs)
+
+            // N6-H1: je Frame des Adressraums; geteilte mit ihrer Zahl an Abbildungen (Momentwert ohne Sperre der Datei, siehe Mapped).
+            foreach (ulong page in mem._frames.Keys)
+            {
+                if (mem._shared.TryGetValue(page, out LinuxSharedFrame? f))
+                {
+                    usage.AddShared(f.Mapped, f.Dirty, f.Owner.IsBacked);
+                }
+                else
+                {
+                    usage.AddPrivate();
+                }
+            }
+
             var shared = new List<(ulong Start, ulong End, string Name)>(mem._regions.Count);
             foreach (SharedRegion r in mem._regions)
             {
@@ -124,6 +139,7 @@ internal sealed partial class LinuxUserProcess : ILinuxProcView
             StackTop = stackTop,
             StackSize = stackSize,
             Regions = zombie ? new List<LinuxProcRegion>() : regions,
+            Usage = zombie ? default : usage,
         };
     }
 }

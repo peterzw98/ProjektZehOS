@@ -1,0 +1,13 @@
+Kopf [rollup]=1
+Zeilen=23
+Pss_Shmem allein=32
+Pss <= Rss=1
+Locked 0=1
+Pss_Shmem Eltern geteilt=24
+Eltern Pss < Rss=1
+Pss_Shmem Kind=8
+Zeilen Kind=23
+Pss_Shmem nach munmap im Kind=32
+Pss_Shmem Kind nach munmap=0
+Zombie errno=3
+Kind Ende 5=1

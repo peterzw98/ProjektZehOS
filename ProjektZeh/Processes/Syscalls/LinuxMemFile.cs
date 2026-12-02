@@ -71,6 +71,13 @@ internal sealed class LinuxSharedFrame
     /// Sperre von <see cref="Owner"/>.
     /// </summary>
     public bool Dirty { get; set; }
+
+    /// <summary>
+    /// N6-H1: Anzahl der Prozessseiten, die den Frame abbilden (Linux: mapcount), für PSS in /proc/&lt;pid&gt;/smaps_rollup. Ändert sich
+    /// unter der Sperre von <see cref="Owner"/> (<see cref="LinuxMemFile.Acquire(long, bool, out bool)"/> und
+    /// <see cref="LinuxMemFile.Release"/>); /proc liest ihn ohne diese Sperre als Momentwert wie Linux' smaps.
+    /// </summary>
+    public int Mapped { get; set; }
 }
 
 /// <summary>
@@ -737,6 +744,7 @@ internal sealed class LinuxMemFile : ILinuxFile, IZehosPixelSource
             if (f != null)
             {
                 f.Refs++;
+                f.Mapped++;
                 f.Dirty |= writable;
             }
 
@@ -758,6 +766,7 @@ internal sealed class LinuxMemFile : ILinuxFile, IZehosPixelSource
     {
         lock (_gate)
         {
+            frame.Mapped--;
             UnrefLocked(frame);
         }
     }

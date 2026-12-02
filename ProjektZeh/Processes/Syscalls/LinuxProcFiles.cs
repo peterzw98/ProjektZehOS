@@ -10,6 +10,75 @@ namespace ProjektZeh.Processes.Syscalls;
 internal readonly record struct LinuxProcRegion(ulong Start, ulong End, MapAccess Access, bool Shared, string Name);
 
 /// <summary>
+/// N6-H1: Speicher eines Prozesses für /proc/&lt;pid&gt;/smaps_rollup, gezählt über die Frames seines Adressraums (was die Seitentabellen
+/// abbilden oder nach PROT_NONE wieder abbilden würden; Linux zählt solche Seiten ebenso). PSS teilt jeden Frame durch die Zahl seiner
+/// Abbildungen; gerechnet wird wie Linux in Bytes mal 2^12 (PSS_SHIFT) und erst bei der Ausgabe gekürzt.
+/// <para>
+/// Grenzen: Ohne Dirty-Bit der Seitentabelle gilt jede private Seite als geschrieben (Private_Dirty, Anonymous) und eine geteilte, wenn
+/// eine Abbildung sie beschreibbar hielt (<see cref="LinuxSharedFrame.Dirty"/>). Private Seiten sind immer Kopien mit einer Abbildung
+/// (fork kopiert, Programm und Datei-mmap MAP_PRIVATE ebenso), Linux nennt Programmseiten dagegen Shared_Clean oder Private_Clean.
+/// </para>
+/// </summary>
+internal struct LinuxProcMemUsage
+{
+    private const int PssShift = 12;
+    private const ulong Page = 4096;
+
+    public long RssPages;
+    public ulong Pss, PssDirty, PssAnon, PssFile, PssShmem; // Bytes << PssShift
+    public long SharedCleanPages, SharedDirtyPages, PrivateCleanPages, PrivateDirtyPages, AnonymousPages;
+
+    /// <summary>Eine private Seite (eine Abbildung, ohne Dirty-Bit als geschrieben gezählt).</summary>
+    public void AddPrivate()
+    {
+        RssPages++;
+        PrivateDirtyPages++;
+        AnonymousPages++;
+        Pss += Page << PssShift;
+        PssDirty += Page << PssShift;
+        PssAnon += Page << PssShift;
+    }
+
+    /// <summary>Eine Seite eines geteilten Frames mit <paramref name="mapped"/> Abbildungen (Datei: Pss_File, memfd und MAP_SHARED|MAP_ANONYMOUS: Pss_Shmem).</summary>
+    public void AddShared(int mapped, bool dirty, bool file)
+    {
+        // Liest /proc den Zähler, während ein anderer Prozess abbildet oder freigibt, kann er kurz daneben liegen; mindestens diese Abbildung zählt.
+        ulong share = (Page << PssShift) / (ulong)Math.Max(1, mapped);
+        RssPages++;
+        Pss += share;
+        if (dirty)
+        {
+            PssDirty += share;
+        }
+
+        if (file)
+        {
+            PssFile += share;
+        }
+        else
+        {
+            PssShmem += share;
+        }
+
+        if (mapped >= 2)
+        {
+            if (dirty) SharedDirtyPages++; else SharedCleanPages++;
+        }
+        else if (dirty)
+        {
+            PrivateDirtyPages++;
+        }
+        else
+        {
+            PrivateCleanPages++;
+        }
+    }
+
+    /// <summary>PSS-Wert in kB wie Linux (<c>pss &gt;&gt; PSS_SHIFT</c>, dann <c>&gt;&gt; 10</c>).</summary>
+    public static ulong Kb(ulong scaled) => (scaled >> PssShift) >> 10;
+}
+
+/// <summary>
 /// V29: Zustand eines Prozesses für /proc/&lt;pid&gt;/status, stat und maps, als Schnappschuss genommen (die Datei formatiert ihn ohne Sperre).
 /// Speicher in Seiten zu 4 KiB.
 /// </summary>
@@ -60,6 +129,9 @@ internal sealed class LinuxProcSnapshot
     public ulong StackSize { get; init; }
 
     public IReadOnlyList<LinuxProcRegion> Regions { get; init; } = Array.Empty<LinuxProcRegion>();
+
+    /// <summary>N6-H1: Speicher für smaps_rollup, im selben Durchgang unter der Speichersperre gezählt wie <see cref="Regions"/>.</summary>
+    public LinuxProcMemUsage Usage { get; init; }
 }
 
 /// <summary>
@@ -86,7 +158,8 @@ internal interface ILinuxProcView
 /// Ein Dateisystem /proc gibt es nicht; der Verteiler leitet nur diese normalisierten Pfade hierher um:
 /// <list type="bullet">
 /// <item><c>/proc/self|&lt;pid&gt;/status</c> (Ladybird: TracerPid für <c>is_being_debugged</c>, RssAnon/RssShmem/VmSwap für den Prozessmanager),</item>
-/// <item><c>/proc/self|&lt;pid&gt;/stat</c> (Felder 14 und 15, utime/stime), <c>/proc/self|&lt;pid&gt;/maps</c>,</item>
+/// <item><c>/proc/self|&lt;pid&gt;/stat</c> (Felder 14 und 15, utime/stime), <c>/proc/self|&lt;pid&gt;/maps</c>,
+/// <c>/proc/self|&lt;pid&gt;/smaps_rollup</c> (N6-H1, PSS für die Messung),</item>
 /// <item><c>/proc/self|&lt;pid&gt;/fd</c> (Verzeichnis, V19), <c>/proc/stat</c> (Zeile <c>cpu</c>), <c>/proc/meminfo</c>, <c>/proc/cpuinfo</c>.</item>
 /// </list>
 /// &lt;pid&gt; ist jeder Prozess desselben Laufs (auch Kinder: Ladybirds Prozessmanager liest die Dateien seiner Helfer). Inhalt entsteht wie
@@ -108,7 +181,7 @@ internal static class LinuxProcFiles
     /// <summary>USER_HZ wie unter Linux x86-64 (sysconf(_SC_CLK_TCK) liefert in musl fest 100).</summary>
     public const long UserHz = 100;
 
-    private enum Entry { None, Fd, Status, Stat, Maps, SysStat, MemInfo, CpuInfo }
+    private enum Entry { None, Fd, Status, Stat, Maps, SmapsRollup, SysStat, MemInfo, CpuInfo }
 
     /// <summary>
     /// Öffnet <paramref name="path"/> (normalisiert), wenn er zu diesem /proc gehört; sonst <see cref="NotProc"/>. Sonst 0 oder -errno
@@ -351,6 +424,7 @@ internal static class LinuxProcFiles
             "status" => Entry.Status,
             "stat" => Entry.Stat,
             "maps" => Entry.Maps,
+            "smaps_rollup" => Entry.SmapsRollup,
             _ => Entry.None,
         };
 
@@ -421,6 +495,7 @@ internal static class LinuxProcFiles
         {
             Entry.Status => Status(s),
             Entry.Stat => Stat(s),
+            Entry.SmapsRollup => SmapsRollup(s),
             _ => Maps(s),
         };
     }
@@ -626,6 +701,54 @@ internal static class LinuxProcFiles
             b.Append('\n');
         }
 
+        return b.ToString();
+    }
+
+    /// <summary>
+    /// N6-H1: /proc/&lt;pid&gt;/smaps_rollup wie Linux 6.12 (show_smaps_rollup): Kopfzeile vom Anfang des ersten bis zum Ende des letzten
+    /// Bereichs mit <c>[rollup]</c> ab Spalte 74, dann die Zeilen in Reihenfolge und Breite von Linux. Ohne Swap, Hugepages, KSM und mlock
+    /// stehen diese Zeilen auf 0; Referenced ist Rss (kein Accessed-Bit). null für einen Zombie: Linux liefert dann -ESRCH beim Lesen.
+    /// </summary>
+    internal static string? SmapsRollup(LinuxProcSnapshot s)
+    {
+        if (s.State == 'Z')
+        {
+            return null;
+        }
+
+        LinuxProcMemUsage u = s.Usage;
+        var b = new StringBuilder(1024);
+        ulong first = s.Regions.Count > 0 ? s.Regions[0].Start : 0;
+        ulong last = s.Regions.Count > 0 ? s.Regions[s.Regions.Count - 1].End : 0;
+        b.Append(first.ToString("x8", CultureInfo.InvariantCulture)).Append('-').Append(last.ToString("x8", CultureInfo.InvariantCulture));
+        b.Append(" ---p 00000000 00:00 0");
+        b.Append(' ', Math.Max(1, 73 - b.Length)).Append("[rollup]\n");
+
+        void Line(string name, ulong kb) =>
+            b.Append(name).Append(':').Append(' ', Math.Max(0, 15 - name.Length)).Append(kb.ToString(CultureInfo.InvariantCulture).PadLeft(8)).Append(" kB\n");
+        ulong K(long pages) => (ulong)Kb(pages);
+
+        Line("Rss", K(u.RssPages));
+        Line("Pss", LinuxProcMemUsage.Kb(u.Pss));
+        Line("Pss_Dirty", LinuxProcMemUsage.Kb(u.PssDirty));
+        Line("Pss_Anon", LinuxProcMemUsage.Kb(u.PssAnon));
+        Line("Pss_File", LinuxProcMemUsage.Kb(u.PssFile));
+        Line("Pss_Shmem", LinuxProcMemUsage.Kb(u.PssShmem));
+        Line("Shared_Clean", K(u.SharedCleanPages));
+        Line("Shared_Dirty", K(u.SharedDirtyPages));
+        Line("Private_Clean", K(u.PrivateCleanPages));
+        Line("Private_Dirty", K(u.PrivateDirtyPages));
+        Line("Referenced", K(u.RssPages));
+        Line("Anonymous", K(u.AnonymousPages));
+        foreach (string zero in new[] { "KSM", "LazyFree", "AnonHugePages", "ShmemPmdMapped", "FilePmdMapped", "Shared_Hugetlb" })
+        {
+            Line(zero, 0);
+        }
+
+        b.Append("Private_Hugetlb:       0 kB\n"); // Linux: Breite 7 hinter dem längeren Namen
+        Line("Swap", 0);
+        Line("SwapPss", 0);
+        Line("Locked", 0);
         return b.ToString();
     }
 
