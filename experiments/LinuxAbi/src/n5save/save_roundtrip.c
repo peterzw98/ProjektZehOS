@@ -65,7 +65,8 @@ int main(void)
     /* Grenzen und Verbote. */
     NEED(symlink("x", "/save/l") != 0 && errno == EPERM);
     NEED(rename("/save", "/save2") != 0 && errno == EBUSY);
-    NEED(open("/save/../etc/x", O_WRONLY | O_CREAT, 0644) < 0);
+    /* /save/.. ist die Wurzel (seit N5-A mit /etc im Arbeitsspeicher); ein Verzeichnis, das es dort nicht gibt, scheitert. */
+    NEED(open("/save/../nodir/x", O_WRONLY | O_CREAT, 0644) < 0);
     int fd = open("/save/gross", O_WRONLY | O_CREAT | O_TRUNC, 0644);
     NEED(fd >= 0);
     NEED(lseek(fd, 17 * 1024 * 1024, SEEK_SET) >= 0 || errno == EFBIG);
