@@ -52,3 +52,18 @@ Der gezielte Python-Test zum Headless-Paket bestand. In der vollständigen Pytho
 WHPX unter Windows mit einer vCPU und 2.048 MiB RAM. Test-ISO aus `3f8389ac` mit SHA-256 `eaaa2b30941b84fc22227fbedc600d0dd02a618f4a48afb7261c328465f5bd8f`. Die Gastprobe aus `ec839f4f` lud den signierten Neun-Pakete-Katalog. Installieren dauerte 269 Sekunden. Alle fünf Auflösungen für Programme, Theme, ICU und Fontconfig waren korrekt. `remove ladybird` entfernte die Anwendung in 65 Sekunden, `remove --unused` die übrigen acht Pakete in 16 Sekunden. Der js-Pfad fehlte anschließend und ein zweiter Aufruf von `remove --unused` meldete einen leeren Bestand. Die Probe startete die Browserprogramme nicht.
 
 Der Clerk bestätigte beide KVM-Läufe auf MSI mit demselben Testrepo und ISO. SMP 1 installierte den Satz in 94 Sekunden, SMP 4 in 85 Sekunden. Beide Läufe bestätigten den Katalog, alle neun installierten Pakete, die fünf Pfadauflösungen und die Entfernung samt Abhängigkeiten. Beide endeten mit Exit 0. Die KVM-Protokolle liegen beim Clerk unter `results/n6b-ec839f4f-smp1/` und `results/n6b-ec839f4f-smp4/`. Er entfernte die temporären Platten, das Testrepo und seinen Worktree. TCG und VMware bleiben offen.
+
+## Größenprobe für WebContent
+
+WebContent war das einzige Programm über 50 MiB. Gemessen wurden separate Ausgaben aus den Linkeingaben des N6-B-Baus.
+
+| Variante | Byte | MiB |
+| --- | ---: | ---: |
+| Ungestripptes ELF aus N6-B | 166.473.608 | 158,8 |
+| `strip --strip-debug` | 152.711.168 | 145,6 |
+| `strip --strip-unneeded` | 116.507.376 | 111,1 |
+| GNU-Linker mit `--gc-sections`, danach `strip --strip-unneeded` | 103.702.704 | 98,9 |
+
+Für die letzte Variante wurde die ausgegebene Linkzeile von `ninja -C /work/build -t commands bin/WebContent` mit einem separaten Ausgabepfad und zusätzlich `-Wl,--gc-sections` ausgeführt. Die Sektionsbereinigung spart gegenüber dem reinen Strippen 12.804.672 Byte. Die Datei liegt 1.154.896 Byte unter der 100-MiB-Grenze. Das Paket `ladybird` mit der Variante enthielt 468.629.350 Byte Nutzdaten. Der Sysroot-Loader löste die Bibliotheken auf und `Hub --headless=text` gab den Text einer lokalen HTML-Datei mit diesem WebContent im abgeschotteten musl-Builder aus.
+
+Im WHPX-Gast mit einer vCPU bestand die erneut signierte Neun-Pakete-Kette die vollständige Paketprobe auf einer frischen Datenplatte. Installation 263 Sekunden, Entfernung von `ladybird` 57 Sekunden und Entfernung der übrigen acht Pakete mit `--unused` 18 Sekunden. Alle fünf Auflösungen und der leere Index nach der Entfernung stimmten. Der Lauf endete mit Exit 0.
