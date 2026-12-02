@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* libzehos: duenne Bibliothek ueber /dev/zehos (Vertrag in docs/superpowers/plans/2026-12-01-ladybird-n5-plan.md).
  * Je Fenster ein memfd, in den zehos_present das Bild kopiert; der Kernel kopiert es mit ZEHOS_IOC_PRESENT weiter (N3).
  * Gebaut in pkgs/libzehos (libzehos.so.1) und pkgs/libzehos-dev (libzehos.a) aus derselben Datei. */

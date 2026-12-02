@@ -155,5 +155,5 @@ Vier Apps laufen nativ aus dem Menü mit gleicher `id`, alte Speicherstände von
 
 1. Veröffentlichung der nativen Pakete im Branch `packages` (je PR, Freigabe). Bis dahin nur lokale Testrepos.
 2. Bleibt der v1-Katalog auf dem Server nach N5-K für ältere Kernel stehen? Vorschlag: ja, eingefroren.
-3. `libzehos` steht unter GPL-3.0-or-later (Peter, 1.12.). Vor N5-G prüfen, ob NetSurf und seine Bibliotheken GPL-2.0-only sind; dann darf die native Fassung nicht gegen `libzehos` linken, und Peter entscheidet über eine Ausnahme oder einen anderen Weg. Ladybird (BSD) und ClassiCube (BSD) werden als Gesamtwerk GPL-3.0.
+3. `libzehos` stand zuerst unter GPL-3.0-or-later (Peter, 1.12.). NetSurf ist GPL-2.0-only und darf nicht gegen GPL-3 linken; deshalb steht `libzehos` seit 2.12. (Peter, Terminal: „Lizenz ändern“) unter GPL-2.0-or-later (SPDX, Manifeste, `COPYING` = GPL-2-Text). ClassiCube (BSD) und Doom werden damit als Gesamtwerk GPL-2.0-or-later verteilt; Ladybird (BSD) als Gesamtwerk GPL-2.0-or-later. Der Rechner bleibt GPL-3.0-or-later (eigener Code; kombiniert zulässig).
 4. Die Wahl OpenSSL statt Kernel-TLS für native Programme (N5-C) gilt als Vorschlag, bis Peter widerspricht.
