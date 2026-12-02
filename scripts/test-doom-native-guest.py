@@ -74,8 +74,14 @@ def start(guest, base: Picture):
     guest.launch("Doom")
     guest.wait("LINUXRUN BEGIN /usr/bin/doom", 60, mark)
     time.sleep(4)
-    first = Picture(guest.shot("doom-erstes-bild"))
-    box = diff_box(base, first)
+    # Unter TCG laedt Doom (Z_Init, WAD) nach der Marke noch laenger: bis zu 150 s auf das Fenster warten statt einmal nach 4 s.
+    deadline = time.monotonic() + 150
+    while True:
+        first = Picture(guest.shot("doom-erstes-bild"))
+        box = diff_box(base, first)
+        if (box is not None and box[2] - box[0] >= 200 and box[3] - box[1] >= 150) or time.monotonic() > deadline:
+            break
+        time.sleep(3)
     if box is None or box[2] - box[0] < 200 or box[3] - box[1] < 150:
         raise RuntimeError(f"Doom-Fenster nicht im Foto gefunden ({box})")
     if colours(first, box) < 12:
