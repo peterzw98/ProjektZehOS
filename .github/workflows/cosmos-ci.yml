@@ -157,6 +157,8 @@ jobs:
         with:
           ref: ${{ env.ZEHOS_REF }}
           path: zehos
+          # ZehOSVersionFromGit in ProjektZeh.csproj bricht bei flachem Klon ab: volle Historie noetig.
+          fetch-depth: 0
           # build-cosmos.sh holt den Commit per "git fetch origin <sha>"; das Repository ist öffentlich, der Abruf braucht kein
           # Token. Ohne gespeicherte Zugangsdaten bekommt der aus dem PR gebaute Code keinen Lesetoken (Review 2.12.).
           persist-credentials: false
@@ -208,6 +210,8 @@ jobs:
 
       - name: Build the ZehOS x64 kernel against the new packages
         working-directory: zehos
+        # bash -eo pipefail: sonst verdeckt "| tee" einen fehlgeschlagenen Bau (Exit-Code von tee zaehlt).
+        shell: bash
         run: |
           mkdir -p artifacts
           cosmos build --project ProjektZeh/ProjektZeh.csproj --arch x64 --config Release --verbose 2>&1 | tee artifacts/kernel-build.log
