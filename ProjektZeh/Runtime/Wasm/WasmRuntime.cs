@@ -44,7 +44,7 @@ internal static unsafe partial class WasmRuntime
     private static bool workerRetired;
     private static bool cleaningUp;
     private static WasmNetworkSession? network;
-    private static WasmSaveStore? save;
+    private static AppSaveStore? save;
 
 
     /// <summary>Summe der Wartezeit (sleep_ms) des laufenden bzw. letzten Laufs in Stopwatch-Ticks; trennt Rechen- von Wartezeit.</summary>
@@ -425,8 +425,8 @@ internal static unsafe partial class WasmRuntime
         int code;
         current = session;
         network = new WasmNetworkSession(new CosmosAppNetworkConnector(WasmNetworkSession.Quota, CreateTlsClient), session.AllowsNetwork);
-        save = session.SaveRoot is { } saveRoot ? new WasmSaveStore(saveRoot, () => AppStorageGate.IsBlocked || AppSaveEnvironment.WritesBlocked(), AppSaveEnvironment.PathGuard,
-            AppSaveEnvironment.DiskSpace, disk: operation => AppStorageGate.Run(operation, WasiErrno.Busy), comparison: AppSaveEnvironment.Comparison) : null;
+        save = session.SaveRoot is { } saveRoot ? new AppSaveStore(saveRoot, () => AppStorageGate.IsBlocked || AppSaveEnvironment.WritesBlocked(), AppSaveEnvironment.PathGuard,
+            AppSaveEnvironment.DiskSpace, disk: operation => AppStorageGate.Run(operation, AppSaveErrno.Busy), comparison: AppSaveEnvironment.Comparison) : null;
         WaitedTicks = 0;
         try
         {
@@ -655,13 +655,13 @@ internal static unsafe partial class WasmRuntime
     {
         try
         {
-            if (save == null) return WasiErrno.BadFile;
+            if (save == null) return AppSaveErrno.BadFile;
             int status = save.Open(Encoding.UTF8.GetString(path, (int)length), (flags & 1) != 0, (flags & 4) != 0, (flags & 8) != 0,
                 (flags & 2) != 0, (flags & 16) != 0, out int opened);
             *handle = opened;
             return status;
         }
-        catch (Exception) { return WasiErrno.Io; }
+        catch (Exception) { return AppSaveErrno.Io; }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "zehos_wasm_host_save_read")]
@@ -669,12 +669,12 @@ internal static unsafe partial class WasmRuntime
     {
         try
         {
-            if (save == null || offset > long.MaxValue) return WasiErrno.BadFile;
+            if (save == null || offset > long.MaxValue) return AppSaveErrno.BadFile;
             int status = save.Read(handle, (long)offset, new Span<byte>(buffer, (int)length), out int count);
             *read = (uint)count;
             return status;
         }
-        catch (Exception) { return WasiErrno.Io; }
+        catch (Exception) { return AppSaveErrno.Io; }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "zehos_wasm_host_save_write")]
@@ -682,11 +682,11 @@ internal static unsafe partial class WasmRuntime
     {
         try
         {
-            if (save == null) return WasiErrno.BadFile;
-            if (offset > int.MaxValue) return WasiErrno.FileTooLarge;
+            if (save == null) return AppSaveErrno.BadFile;
+            if (offset > int.MaxValue) return AppSaveErrno.FileTooLarge;
             return save.Write(handle, (long)offset, new ReadOnlySpan<byte>(data, (int)length), out _);
         }
-        catch (Exception) { return WasiErrno.Io; }
+        catch (Exception) { return AppSaveErrno.Io; }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "zehos_wasm_host_save_size")]
@@ -699,22 +699,22 @@ internal static unsafe partial class WasmRuntime
     [UnmanagedCallersOnly(EntryPoint = "zehos_wasm_host_save_set_size")]
     private static int HostSaveSetSize(int handle, ulong size)
     {
-        try { return save == null ? WasiErrno.BadFile : size > int.MaxValue ? WasiErrno.FileTooLarge : save.SetSize(handle, (long)size); }
-        catch (Exception) { return WasiErrno.Io; }
+        try { return save == null ? AppSaveErrno.BadFile : size > int.MaxValue ? AppSaveErrno.FileTooLarge : save.SetSize(handle, (long)size); }
+        catch (Exception) { return AppSaveErrno.Io; }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "zehos_wasm_host_save_sync")]
     private static int HostSaveSync(int handle)
     {
-        try { return save?.Sync(handle) ?? WasiErrno.BadFile; }
-        catch (Exception) { return WasiErrno.Io; }
+        try { return save?.Sync(handle) ?? AppSaveErrno.BadFile; }
+        catch (Exception) { return AppSaveErrno.Io; }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "zehos_wasm_host_save_close")]
     private static int HostSaveClose(int handle)
     {
-        try { return save?.Close(handle) ?? WasiErrno.BadFile; }
-        catch (Exception) { return WasiErrno.Io; }
+        try { return save?.Close(handle) ?? AppSaveErrno.BadFile; }
+        catch (Exception) { return AppSaveErrno.Io; }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "zehos_wasm_host_save_stat")]
@@ -722,14 +722,14 @@ internal static unsafe partial class WasmRuntime
     {
         try
         {
-            if (save == null) return WasiErrno.BadFile;
+            if (save == null) return AppSaveErrno.BadFile;
             int status = save.Stat(Encoding.UTF8.GetString(path, (int)length), out long bytes, out bool directory);
             *size = (ulong)bytes;
             *type = directory ? 3 : 4;
             *modifiedNs = UnknownModifiedNs;
             return status;
         }
-        catch (Exception) { return WasiErrno.Io; }
+        catch (Exception) { return AppSaveErrno.Io; }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "zehos_wasm_host_save_fstat")]
@@ -737,10 +737,10 @@ internal static unsafe partial class WasmRuntime
     {
         try
         {
-            if (save == null) return WasiErrno.BadFile;
+            if (save == null) return AppSaveErrno.BadFile;
             return save.Fstat(handle, out *modifiedNs);
         }
-        catch (Exception) { return WasiErrno.Io; }
+        catch (Exception) { return AppSaveErrno.Io; }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "zehos_wasm_host_save_path")]
@@ -748,17 +748,17 @@ internal static unsafe partial class WasmRuntime
     {
         try
         {
-            if (save == null) return WasiErrno.BadFile;
+            if (save == null) return AppSaveErrno.BadFile;
             string name = Encoding.UTF8.GetString(path, (int)length);
             return operation switch
             {
                 1 => save.CreateDirectory(name),
                 2 => save.RemoveDirectory(name),
                 3 => save.Unlink(name),
-                _ => WasiErrno.Invalid,
+                _ => AppSaveErrno.Invalid,
             };
         }
-        catch (Exception) { return WasiErrno.Io; }
+        catch (Exception) { return AppSaveErrno.Io; }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "zehos_wasm_host_save_rename")]
@@ -766,9 +766,9 @@ internal static unsafe partial class WasmRuntime
     {
         try
         {
-            return save?.Rename(Encoding.UTF8.GetString(from, (int)fromLength), Encoding.UTF8.GetString(to, (int)toLength)) ?? WasiErrno.BadFile;
+            return save?.Rename(Encoding.UTF8.GetString(from, (int)fromLength), Encoding.UTF8.GetString(to, (int)toLength)) ?? AppSaveErrno.BadFile;
         }
-        catch (Exception) { return WasiErrno.Io; }
+        catch (Exception) { return AppSaveErrno.Io; }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "zehos_wasm_host_save_readdir")]
@@ -776,13 +776,13 @@ internal static unsafe partial class WasmRuntime
     {
         try
         {
-            if (save == null) return WasiErrno.BadFile;
+            if (save == null) return AppSaveErrno.BadFile;
             int status = save.List(handle, out var entries);
-            if (status != WasiErrno.Success) return status;
+            if (status != AppSaveErrno.Success) return status;
             *used = (uint)WasiDirectoryEntries.Write(entries, cookie, new Span<byte>(buffer, (int)length));
-            return WasiErrno.Success;
+            return AppSaveErrno.Success;
         }
-        catch (Exception) { return WasiErrno.Io; }
+        catch (Exception) { return AppSaveErrno.Io; }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "zehos_wasm_host_ticks_ms")]

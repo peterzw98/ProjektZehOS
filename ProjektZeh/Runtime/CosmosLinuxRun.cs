@@ -1,5 +1,6 @@
 #if ZEHOS_LINUX_RUN
 using System;
+using ProjektZeh.Storage.AppSave;
 using System.IO;
 using System.Text;
 using System.Runtime.CompilerServices;
@@ -103,6 +104,9 @@ internal static unsafe class CosmosLinuxRun
 
         /// <summary>V37: Umgebung des Programms; ihre Standardordner legt <see cref="Execute"/> vor dem Start an.</summary>
         public string[] Envp = [];
+
+        /// <summary>N5-B: Speicher von /save (capability=storage), vom Lauf geoeffnet und am Ende zurueckgeschrieben; sonst null.</summary>
+        public SaveFileStore? Save;
 
         /// <summary>Anfängliches Arbeitsverzeichnis im Prozess (wird angelegt) oder null für "/"; nur die Gastprobe setzt es.</summary>
         public string? StartCwd;
@@ -991,8 +995,16 @@ internal static unsafe class CosmosLinuxRun
             }
 
             // Erst nach dem Ende aller Threads und Destroy: kein Prozess des Laufs liest danach noch Paketdateien dieses Stands.
-            run?.Lease?.Dispose();
-            Volatile.Write(ref busy, 0);
+            try
+            {
+                run?.Save?.CloseAll(); // N5-B: noch offene /save-Dateien zurueckschreiben, Puffer freigeben
+            }
+            finally
+            {
+                // Auch wenn das Zurueckschreiben wirft, darf busy nicht stehen bleiben.
+                run?.Lease?.Dispose();
+                Volatile.Write(ref busy, 0);
+            }
         }
     }
 
@@ -1071,6 +1083,41 @@ internal static unsafe class CosmosLinuxRun
             // Zuletzt: danach darf ein neues run beginnen.
             Release(run);
         }
+    }
+
+    /// <summary>
+    /// N5-B: Mit <c>capability=storage</c> des Pakets der Programmdatei, angemeldetem Konto und eingebundenem /data hängt der Lauf
+    /// <c>/save</c> auf den App-Ordner der Paket-ID ein (derselbe wie bei Wasm); sonst bleibt die Wurzel ohne /save (-ENOENT).
+    /// </summary>
+    private static ILinuxFileStore MountSave(Running run)
+    {
+        var store = run.Store!;
+        if (run.Lease is not ProjektZeh.Packages.PackageIndexLease lease || SaveRoot(lease, run, out string? root) is not { } id)
+        {
+            return store;
+        }
+
+        var backend = new AppSaveStore(root!, () => AppStorageGate.IsBlocked || ProjektZeh.Storage.AppSave.AppSaveEnvironment.WritesBlocked(),
+            ProjektZeh.Storage.AppSave.AppSaveEnvironment.PathGuard, ProjektZeh.Storage.AppSave.AppSaveEnvironment.DiskSpace,
+            disk: operation => AppStorageGate.Run(operation, AppSaveErrno.Busy),
+            comparison: ProjektZeh.Storage.AppSave.AppSaveEnvironment.Comparison);
+        var save = new SaveFileStore(backend, ProjektZeh.Storage.AppSave.AppSaveEnvironment.Comparison);
+        run.Save = save;
+        Serial("LINUXRUN SAVE " + id);
+        return new SaveMountStore(store, save);
+    }
+
+    private static string? SaveRoot(ProjektZeh.Packages.PackageIndexLease lease, Running run, out string? root)
+    {
+        root = null;
+        string? id = SaveMountStore.StoragePackageOf(lease.Index, run.ExePath);
+        if (id == null || ProjektZeh.Storage.AppSave.AppSaveEnvironment.RootFor is not { } rootFor)
+        {
+            return null;
+        }
+
+        root = rootFor(id);
+        return root == null ? null : id;
     }
 
     /// <summary>
@@ -1167,7 +1214,7 @@ internal static unsafe class CosmosLinuxRun
         ILinuxFileSystem? fileSystem = null;
         if (run.Store != null)
         {
-            fileSystem = new LinuxFileSystem(run.Store, run.Terminal, uid: (uint)image.Uid, gid: (uint)image.Gid);
+            fileSystem = new LinuxFileSystem(MountSave(run), run.Terminal, uid: (uint)image.Uid, gid: (uint)image.Gid);
         }
         else if (run.Root != null)
         {

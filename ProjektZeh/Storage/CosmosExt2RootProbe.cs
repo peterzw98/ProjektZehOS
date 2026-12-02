@@ -1,5 +1,6 @@
 #if ZEHOS_STORAGE_ROOT_PROBE
 using System;
+using ProjektZeh.Storage.AppSave;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -127,7 +128,7 @@ internal static class CosmosExt2RootProbe
         Pass("Format 4 KiB, Gate Ok, / und /boot/efi eingehaengt, FileService lehnt /boot/efi ab");
 
         // Gastbeleg der Sperrsemantik (Review blue-lockrev P2): Reentranz und Monitor.IsEntered unter Cosmos, wie sie
-        // FileService -> CosmosPathGuard und WasmSaveStore produktiv verschachtelt nutzen.
+        // FileService -> CosmosPathGuard und AppSaveStore produktiv verschachtelt nutzen.
         Begin("lock");
         Check(StorageLock.Run(() => StorageLock.Run(() => StorageLock.IsHeldByCurrentThread)), "verschachteltes Run haelt die Sperre nicht");
         Check(!StorageLock.IsHeldByCurrentThread, "Sperre nach Run nicht freigegeben");
