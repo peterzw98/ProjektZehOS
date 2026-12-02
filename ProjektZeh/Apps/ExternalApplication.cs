@@ -45,6 +45,13 @@ internal static class WasmLaunchRequests
 
     public static void MarkDesktopActive() => desktopActive = true;
 
+    /// <summary>
+    /// Genau <c>--pkg &lt;id&gt; --wasm</c> mit gültiger Paketkennung (Kleinbuchstaben, Ziffern, Bindestrich, ohne <c>/</c>) ist eine Wasm-Anforderung.
+    /// Ein Programmpfad mit <c>/</c> (<c>run --pkg /usr/bin/x --wasm</c>) geht mit <c>--wasm</c> als Argument an das native Programm.
+    /// </summary>
+    public static bool IsWasmRunRequest(string[] arguments) =>
+        arguments.Length == 3 && arguments[0] == "--pkg" && arguments[2] == "--wasm" && ProjektZeh.Packages.PackageManifest.IsValidId(arguments[1]);
+
     public static bool Request(string id)
     {
         if (!desktopActive) return false;

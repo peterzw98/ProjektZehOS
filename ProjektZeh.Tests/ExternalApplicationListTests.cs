@@ -58,6 +58,19 @@ public sealed class ExternalApplicationListTests
     }
 
     [TestMethod]
+    public void IsWasmRunRequest_OnlyIdFormIsIntercepted()
+    {
+        Assert.IsTrue(WasmLaunchRequests.IsWasmRunRequest(["--pkg", "rechner", "--wasm"]));
+        // Pfad mit / ist ein natives Programm, --wasm ist sein Argument (Review #792 P3).
+        Assert.IsFalse(WasmLaunchRequests.IsWasmRunRequest(["--pkg", "/usr/bin/rechner", "--wasm"]));
+        Assert.IsFalse(WasmLaunchRequests.IsWasmRunRequest(["--pkg", "usr/bin/rechner", "--wasm"]));
+        Assert.IsFalse(WasmLaunchRequests.IsWasmRunRequest(["--pkg", "Rechner", "--wasm"]));
+        Assert.IsFalse(WasmLaunchRequests.IsWasmRunRequest(["--pkg", "rechner"]));
+        Assert.IsFalse(WasmLaunchRequests.IsWasmRunRequest(["--pkg", "rechner", "--wasm", "x"]));
+        Assert.IsFalse(WasmLaunchRequests.IsWasmRunRequest(["rechner", "--wasm"]));
+    }
+
+    [TestMethod]
     public void Desktop_ShadowedWasm_NotInMenuButStartsOnRequest()
     {
         WasmLaunchRequests.Clear();

@@ -299,11 +299,12 @@ public sealed class Kernel : Sys.Kernel
 #if ZEHOS_LINUX_RUN
     /// <summary>
     /// N5-H: <c>run --pkg &lt;id&gt; --wasm</c> startet die Wasm-Version (Format 1) einer <c>id</c> im Desktop, auch wenn sie nativ installiert ist
-    /// und das Menü die native Version startet. Alles andere geht unverändert an <c>run</c>.
+    /// und das Menü die native Version startet. Alles andere geht unverändert an <c>run</c>, auch <c>run --pkg /usr/bin/x --wasm</c> (Pfad mit <c>/</c>,
+    /// <c>--wasm</c> ist dann ein Argument des nativen Programms).
     /// </summary>
     private ResultErr RunWasmOrNative(FileService files, string[] arguments, ITextOutput output, ShellService? shell)
     {
-        if (arguments.Length != 3 || arguments[0] != "--pkg" || arguments[2] != "--wasm")
+        if (!Apps.WasmLaunchRequests.IsWasmRunRequest(arguments))
             return Runtime.CosmosLinuxRun.RunFile(files, arguments, output, shell, packages2);
 #if ZEHOS_WASM
         string id = arguments[1];
@@ -385,7 +386,7 @@ public sealed class Kernel : Sys.Kernel
 #endif
 #if ZEHOS_LINUX_RUN
             // Nur Testbau (-p:ZehOSLinuxRun=true, Ladybird V3): startet ein statisches Linux-Programm im Ring 3.
-            new ShellCommand("run", "run [--pkg] [NAME=WERT...] <datei> [argumente...]", "Testbau: startet ein statisches Linux-Programm (x86-64, musl), NAME=WERT davor setzt die Umgebung; --pkg startet eine Paketdatei v2 aus dem Paketindex (Wurzel schreibgeschuetzt, Rest im Arbeitsspeicher); legt /tmp und /.cache in der Prozesswurzel an (nur bei Standardwerten); Enter-Zeilen sind seine Eingabe, Strg+C/Esc bricht ab.", true,
+            new ShellCommand("run", "run [--pkg] [NAME=WERT...] <datei> [argumente...] | run --pkg <id> --wasm", "Testbau: startet ein statisches Linux-Programm (x86-64, musl), NAME=WERT davor setzt die Umgebung; --pkg startet eine Paketdatei v2 aus dem Paketindex (Wurzel schreibgeschuetzt, Rest im Arbeitsspeicher); run --pkg <id> --wasm oeffnet im Desktop die Wasm-Version (Paket v1) derselben id, auch wenn das Menue die native startet (Programmpfade mit / bekommen --wasm als Argument); legt /tmp und /.cache in der Prozesswurzel an (nur bei Standardwerten); Enter-Zeilen sind seine Eingabe, Strg+C/Esc bricht ab.", true,
                 (arguments, output) => RunWasmOrNative(files, arguments, output, shell)),
 #endif
 #if ZEHOS_POWER_FAULT_PROBE
