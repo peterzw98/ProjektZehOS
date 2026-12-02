@@ -593,9 +593,9 @@ public sealed class LinuxProcFilesTests
             Assert.IsTrue(f.Parent.TryWrite((ulong)at + (i * Page), new byte[] { 1 }));
         }
 
-        ILinuxProcView view = f.Parent;
-        LinuxProcSnapshot plain = view.ProcSnapshot(f.Parent.Pid)!;
-        LinuxProcSnapshot counted = view.ProcSnapshot(f.Parent.Pid, usage: true)!;
+        // über die Schnittstelle, wie die /proc-Dateien sie aufrufen (Default-Parameter dort)
+        LinuxProcSnapshot plain = ((ILinuxProcView)f.Parent).ProcSnapshot(f.Parent.Pid)!;
+        LinuxProcSnapshot counted = ((ILinuxProcView)f.Parent).ProcSnapshot(f.Parent.Pid, usage: true)!;
         Assert.AreEqual(0, plain.Usage.RssPages, "ohne usage keine Zählung");
         Assert.IsTrue(counted.Usage.RssPages >= 4, "mit usage: " + counted.Usage.RssPages);
         Assert.AreEqual(counted.RssAnonPages, plain.RssAnonPages, "status bleibt gleich");
