@@ -1,0 +1,16 @@
+# Builder-Image aus deploy/native-builder/Containerfile; Platzhalter bis zum ersten Bau, dann lokalen Digest eintragen (alle Rezepte gemeinsam).
+image = "localhost/zehos-native-builder@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+# Eigene Quellen (Kopien aus experiments/Wasm.DoomProbe/platform und pkgs/libzehos; scripts/tests/test_doom_pkg.py prueft Gleichheit).
+local = ["doomgeneric_native.c", "zehos.h", "libzehos.c", "COPYING"]
+
+# doomgeneric am selben Commit wie die Wasm-Fassung (experiments/Wasm.DoomProbe/build.py), GPL-2.0-or-later.
+[[source]]
+name = "doomgeneric-e257a09.tar.gz"
+url = "https://github.com/ozkl/doomgeneric/archive/e257a09527062bfb986b6e5e0780839b6cbd5b71.tar.gz"
+sha256 = "26f8f60daa6c6e4d3c01e5eac9fb700d592dede803d13ac848154ff356b2a2e7"
+
+# Freedoom 0.13.0 (BSD), Pruefsumme wie in experiments/Wasm.DoomProbe/README.md.
+[[source]]
+name = "freedoom-0.13.0.zip"
+url = "https://github.com/freedoom/freedoom/releases/download/v0.13.0/freedoom-0.13.0.zip"
+sha256 = "3f9b264f3e3ce503b4fb7f6bdcb1f419d93c7b546f4df3e874dd878db9688f59"
