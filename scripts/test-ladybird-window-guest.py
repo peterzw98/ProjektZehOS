@@ -37,19 +37,40 @@ def visible_reference(reference: Path, scratch: Path, decode) -> Path:
     return content
 
 
-def save_content(picture, box, path: Path) -> None:
+def content_origin(picture, background: bytes):
     width, height = FRAME_SIZE
-    # Der normale ZehOS-Fensterrahmen beginnt links neben und 40 Pixel über dem Inhalt.
-    x, y = box[0] + 1, box[1] + 40
-    if x + width > picture.width or y + height > picture.height:
-        raise RuntimeError(f"Fensterinhalt ausserhalb des Bildschirmfotos: {box}")
-    save_rgb_png(path, (picture.row(row, x, x + width) for row in range(y, y + height)))
+    # Die erste Zeile von static.html ist eine gleichfarbige Fläche über die gesamte Viewportbreite.
+    # Änderungen hinter dem Fenster, etwa am Taskleistenfokus, ändern diesen Ausschnitt nicht.
+    stripe = background * width
+    for y in range(40, picture.height - height + 1):
+        row = picture.row(y, 0, picture.width)
+        offset = row.find(stripe)
+        if offset < 0:
+            continue
+        x = (offset + 2) // 3
+        if x < 1 or x + width >= picture.width or row[3 * x:3 * (x + width)] != stripe:
+            continue
+        if picture.at(x - 1, y) == tuple(background) or picture.at(x + width, y) == tuple(background):
+            continue
+        if picture.row(y - 1, x, x + width) != stripe:
+            return x, y
+    return None
 
 
-def check_window(guest, helpers, compare, reference: Path, run: int) -> None:
+def close_window(guest, rechner, origin: tuple[int, int]) -> float:
+    x, y = origin
+    mark = guest.mark()
+    started = time.monotonic()
+    guest.qmp.click(x + FRAME_SIZE[0] - 18, y - 20, *guest.size)
+    ended = rechner.wait_at(guest, "LINUXRUN END exit 0", 5, mark)
+    output = rechner.serial_since(guest, mark)
+    if "LINUXRUN WINDOW CLOSED" not in output or "LINUXRUN WINDOW SIG" in output or ended - started > 5:
+        raise RuntimeError(f"Fenster nicht geordnet innerhalb 5 s beendet ({ended - started:.2f} s)")
+    return ended - started
+
+
+def check_window(guest, helpers, compare, reference: Path, background: bytes, run: int) -> None:
     picture = helpers["Picture"]
-    guest.qmp.move(8, 8, *guest.size)
-    base = picture(guest.shot(f"desktop-{run}"))
     mark = guest.mark()
     guest.launch("Ladybird")
     guest.wait("LINUXRUN BEGIN /usr/lib/ladybird/bin/ladybird-zehos", 180, mark)
@@ -66,13 +87,15 @@ def check_window(guest, helpers, compare, reference: Path, run: int) -> None:
     while time.monotonic() < deadline:
         shot = guest.shot(f"ladybird-{run}")
         frame = picture(shot)
-        box = helpers["diff_box"](base, frame)
-        if box and box[2] - box[0] >= FRAME_SIZE[0] and box[3] - box[1] >= FRAME_SIZE[1]:
+        origin = content_origin(frame, background)
+        if origin is not None:
+            x, y = origin
+            width, height = FRAME_SIZE
             content = guest.work / f"ladybird-inhalt-{run}.png"
-            save_content(frame, box, content)
+            save_rgb_png(content, (frame.row(row, x, x + width) for row in range(y, y + height)))
             result = compare(reference, content)
             if result is not None and result[3] == 0:
-                seconds = helpers["close"](guest, box, mark)
+                seconds = close_window(guest, helpers["rechner"], origin)
                 print(f"LADYBIRD_WINDOW PASS Lauf={run} Stride={int(stride[1])} "
                       f"Max-RGB={result[2]} Pixel={result[3]}/{result[4]} Ende={seconds:.2f}s", flush=True)
                 return
@@ -100,6 +123,10 @@ def main() -> int:
     helpers = runpy.run_path(str(ROOT / "scripts/test-doom-native-guest.py"))
     png = runpy.run_path(str(ROOT / "scripts/png-compare.py"))
     reference = visible_reference(args.reference.resolve(), work, png["dekodiere"])
+    _, _, rows, bpp, _ = png["dekodiere"](reference)
+    background = bytes(rows[0][:3])
+    if any(rows[0][i:i + 3] != background for i in range(0, len(rows[0]), bpp)):
+        parser.error("Die erste Referenzzeile muss einfarbig sein")
     tools = package_guest["load_tools"]()
     disk = work / "data.qcow2"
     package_guest["create_disk"](args.repo.resolve(), disk)
@@ -116,7 +143,7 @@ def main() -> int:
         package_guest["check_packages"](guest, "native install --from /data/testrepo ladybird", "v2 installiert:", packages)
         guest.desktop()
         for index in range(1, args.runs + 1):
-            check_window(guest, helpers, png["vergleiche"], reference, index)
+            check_window(guest, helpers, png["vergleiche"], reference, background, index)
         return 0
     finally:
         if vm.poll() is None:
