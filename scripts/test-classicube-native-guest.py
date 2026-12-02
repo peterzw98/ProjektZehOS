@@ -26,6 +26,9 @@ nicht gelesen) und prueft im Gast:
      App-Ordner des Kontos, options.txt vorhanden.
 Die Testfassung meldet beim Ende die Hoechstwerte von VmRSS und VmSize (ZEHOS_MEM, Platform_ZehOS.c); das Skript gibt
 den groessten Wert aller Starts aus (Grundlage fuer memory-mib).
+Mit --messen SEKUNDEN (N5-I) statt der Schritte 2-6: ClassiCube ohne Eingabe im Stand am Spawnpunkt (wie
+measure-wasm-frametimes.py) so lange laufen lassen, dann die Messzeilen der Testfassung (alle 5 s "fps, je Bild: Raster,
+Mesh, Present, Rest", stdout ueber LINUXRUN OUT) ausgeben; gewertet werden die 12 Berichte (60 s) vor dem letzten.
 Protokolle und Bildschirmfotos unter .tools/classicube-native-guest/. CPU-Zahl ueber ZEHOS_QEMU_SMP (etwa 1 und 4).
 """
 import argparse
@@ -70,6 +73,8 @@ def main() -> int:
     parser.add_argument("--starts", type=int, default=2, help="Starts aus dem Menue (der erste mit Spielschritten)")
     parser.add_argument("--no-multiplayer", action="store_true", help="Schritt 5 (Classic-Testserver) auslassen")
     parser.add_argument("--wasm-package", type=Path, help="Dateien der Wasm-Fassung v1 fuer Schritt 6 (Speicherstand)")
+    parser.add_argument("--messen", type=int, default=0, metavar="SEKUNDEN",
+                        help="nur Messung: ein Start, ohne Eingabe am Spawnpunkt, Messzeilen ausgeben (mindestens 70, 130 wie measure-wasm-frametimes.py)")
     args = parser.parse_args()
     tools = load("package_guest_tools", "test-wasm-doom-desktop.py")
     desktop = load("classicube_desktop", "test-classicube-desktop.py")
@@ -455,6 +460,30 @@ def main() -> int:
             (vm_dir / "server-events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in server.events),
                                                         encoding="utf-8")
 
+    def measure(run: int) -> int:
+        """N5-I: ein Start ohne Eingabe, Messzeilen der Testfassung aus stdout; Mittel ueber die letzten 60 s."""
+        mark = start(run)
+        time.sleep(args.messen)
+        guest.qmp.tap("esc")
+        time.sleep(3)
+        close_window(run, mark)
+        # Erst nach dem Ende lesen: Bei Menuestarts ist stdout kein Terminal, musl puffert voll und leert beim Exit.
+        text = bytes.fromhex("".join(re.findall(r"LINUXRUN OUT ([0-9A-F]+)", serial_since(mark)))).decode("latin-1")
+        rows = re.findall(r"(\d+)\.(\d) fps, je Bild: Raster (\d+), Mesh (\d+), Present (\d+), Rest (\d+) ms", text)
+        for row in rows:
+            print(f"Bericht {row[0]}.{row[1]} fps, Raster {row[2]}, Mesh {row[3]}, Present {row[4]}, Rest {row[5]} ms", flush=True)
+        # 12 Berichte zu je 5 s; der letzte kann das Pausenmenue (Esc vor dem Schliessen) enthalten und zaehlt nicht.
+        last = rows[-13:-1]
+        if len(last) < 12:
+            print(f"CLASSICUBE_NATIVE_MESSUNG FAIL nur {len(rows)} Berichte; Protokolle: {work}", flush=True)
+            return 1
+        def mean(i: int) -> float:
+            return sum(int(r[i]) for r in last) / len(last)
+        fps = sum(int(r[0]) + int(r[1]) / 10 for r in last) / len(last)
+        print(f"CLASSICUBE_NATIVE_MESSUNG letzte 60 s: avg fps {fps:.1f}, je Bild Raster {mean(2):.1f}, Mesh {mean(3):.1f}, "
+              f"Present {mean(4):.1f}, Rest {mean(5):.1f} ms ({len(rows)} Berichte); Protokolle: {work}", flush=True)
+        return 0
+
     try:
         guest.wait("Desktop ist bereit", 240)
         guest.connect()
@@ -473,6 +502,8 @@ def main() -> int:
         guest.pkg("native install --from /data/repo1 classicube", "v2 installiert: musl 1.2.6-r3, classicube 2.0.0-r1.", 300)
         guest.desktop()
 
+        if args.messen:
+            return measure(base)
         for run in range(base, base + args.starts):
             mark = start(run)
             if run == base:
