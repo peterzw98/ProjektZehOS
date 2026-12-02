@@ -184,10 +184,22 @@ public sealed class Kernel : Sys.Kernel
     // Ohne Linux-Lauf (-p:ZehOSLinuxRun=true) gibt es keinen Prozessstart für native Apps.
     private static Apps.ExternalApplication[] ListNativeApplications() => [];
 #else
+    private string? nativeMenuError;
+
     private Apps.ExternalApplication[] ListNativeApplications()
     {
         var index = packages2.CurrentIndex();
-        if (!index.IsOK()) return [];
+        if (!index.IsOK())
+        {
+            // N5-H: Ohne gültigen Index v2 zeigt das Menü die Pakete v1 weiter; die Meldung nennt den Grund.
+            if (nativeMenuError != index.Message)
+            {
+                nativeMenuError = index.Message;
+                systemLog.Error("Packages", "Startmenue: Index v2 unbrauchbar, nur Pakete v1 (" + index.Message + ")");
+            }
+            return [];
+        }
+        nativeMenuError = null;
         var apps = new System.Collections.Generic.List<Apps.ExternalApplication>();
         foreach (var package in index.Value!.Packages)
         {
@@ -243,16 +255,18 @@ public sealed class Kernel : Sys.Kernel
         var installed = packages.ReadInstalled();
         if (!installed.IsOK()) return ListNativeApplications();
         var native = ListNativeApplications();
-        var apps = new Apps.ExternalApplication[installed.Value!.Length + native.Length];
-        native.CopyTo(apps, installed.Value.Length);
-        for (int index = 0; index < installed.Value.Length; index++)
+        var wasm = new Apps.ExternalApplication[installed.Value!.Length];
+        for (int index = 0; index < wasm.Length; index++)
         {
             string id = installed.Value[index].Manifest.Id;
-            apps[index] = new(id, installed.Value[index].Manifest.Name,
+            wasm[index] = new(id, installed.Value[index].Manifest.Name,
                 painter => Runtime.Wasm.WasmRuntime.IsBusy ? null : new Apps.Wasm.WasmGameApp(packages, id, painter,
                     text => Cosmos.Kernel.System.Diagnostics.Log.WriteString("APP " + id + " " + text + "\n"), SaveRootPathFor, CreateSaveRoot));
         }
-        return apps;
+        // N5-H: gleiche id in v1 und v2: der native Eintrag gewinnt, v1 bleibt nur ohne v2-Eintrag.
+        var nativeIds = new System.Collections.Generic.HashSet<string>();
+        foreach (var app in native) nativeIds.Add(app.Id);
+        return Apps.ExternalApplicationList.Merge(wasm, native, nativeIds);
     }
 
     /// <summary>
@@ -278,6 +292,31 @@ public sealed class Kernel : Sys.Kernel
             return null;
         }
         return path;
+    }
+
+#endif
+#if ZEHOS_LINUX_RUN
+    /// <summary>
+    /// N5-H: <c>run --pkg &lt;id&gt; --wasm</c> startet die Wasm-Version (Format 1) einer <c>id</c> im Desktop, auch wenn sie nativ installiert ist
+    /// und das Menü die native Version startet. Alles andere geht unverändert an <c>run</c>.
+    /// </summary>
+    private ResultErr RunWasmOrNative(FileService files, string[] arguments, ITextOutput output, ShellService? shell)
+    {
+        if (arguments.Length != 3 || arguments[0] != "--pkg" || arguments[2] != "--wasm")
+            return Runtime.CosmosLinuxRun.RunFile(files, arguments, output, shell, packages2);
+#if ZEHOS_WASM
+        string id = arguments[1];
+        var installed = packages.ReadInstalled();
+        if (!installed.IsOK()) return installed.Status;
+        bool found = false;
+        foreach (var package in installed.Value!) if (package.Manifest.Id == id) found = true;
+        if (!found) return ResultErr.CreateFailure(ResultCode.NotFound, "run --pkg --wasm: kein Wasm-Paket " + id + " installiert");
+        if (!Apps.WasmLaunchRequests.Request(id)) return ResultErr.CreateFailure(ResultCode.Failure, "run --pkg --wasm: zu viele offene Startanforderungen");
+        output.WriteLine("Wasm-App " + id + " wird im Desktop gestartet.");
+        return ResultErr.CreateSuccess();
+#else
+        return ResultErr.CreateFailure(ResultCode.InvalidArgument, "run --pkg --wasm: dieser Bau enthaelt keine Wasm-Laufzeit");
+#endif
     }
 
 #endif
@@ -346,7 +385,7 @@ public sealed class Kernel : Sys.Kernel
 #if ZEHOS_LINUX_RUN
             // Nur Testbau (-p:ZehOSLinuxRun=true, Ladybird V3): startet ein statisches Linux-Programm im Ring 3.
             new ShellCommand("run", "run [--pkg] [NAME=WERT...] <datei> [argumente...]", "Testbau: startet ein statisches Linux-Programm (x86-64, musl), NAME=WERT davor setzt die Umgebung; --pkg startet eine Paketdatei v2 aus dem Paketindex (Wurzel schreibgeschuetzt, Rest im Arbeitsspeicher); legt /tmp und /.cache in der Prozesswurzel an (nur bei Standardwerten); Enter-Zeilen sind seine Eingabe, Strg+C/Esc bricht ab.", true,
-                (arguments, output) => CosmosLinuxRun.RunFile(files, arguments, output, shell, packages2)),
+                (arguments, output) => RunWasmOrNative(files, arguments, output, shell)),
 #endif
 #if ZEHOS_POWER_FAULT_PROBE
             // Nur P4-Testbuild: schaltet genau einen Fehlerpunkt der naechsten Energieaktion scharf.

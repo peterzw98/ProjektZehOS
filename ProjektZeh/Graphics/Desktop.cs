@@ -297,12 +297,14 @@ internal sealed class Desktop
     private void RefreshExternal()
     {
         var apps = listExternal?.Invoke() ?? [];
-        external = new ApplicationEntry[apps.Length];
-        for (int index = 0; index < apps.Length; index++)
+        var entries = new List<ApplicationEntry>(apps.Length);
+        foreach (var app in apps)
         {
-            var app = apps[index];
-            external[index] = new(app.Name, AppIcon.Pong, () => OpenExternal(app));
+            if (app.Shadowed) continue;
+            var shown = app;
+            entries.Add(new(shown.Name, AppIcon.Pong, () => OpenExternal(shown)));
         }
+        external = [.. entries];
         FilterApplications();
         RebuildShortcuts();
     }
@@ -659,9 +661,23 @@ internal sealed class Desktop
         }
     }
 
+    // N5-H: run --pkg <id> --wasm; öffnet immer die v1-Version, auch wenn das Menü für die id den nativen Eintrag zeigt.
+    private void OpenRequestedWasm()
+    {
+        while (WasmLaunchRequests.TryTake(out string id))
+        {
+            ExternalApplication? target = null;
+            foreach (var app in listExternal?.Invoke() ?? []) if (app.Launch == null && app.Id == id) target = app;
+            if (target == null) menuStatus = "Keine Wasm-App " + id + " installiert.";
+            else OpenExternal(target);
+            sceneDirty = true;
+        }
+    }
+
     public void Update(long milliseconds)
     {
         ShowNativeWindows();
+        OpenRequestedWasm();
         if (getNetwork != null && milliseconds / 500 != networkSample)
         {
             networkSample = milliseconds / 500;

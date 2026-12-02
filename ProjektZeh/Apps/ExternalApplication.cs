@@ -10,6 +10,55 @@ namespace ProjektZeh.Apps;
 /// <remarks>
 /// N3-F: Native Paket-Apps (Paketformat v2) haben <paramref name="Launch"/> statt eines Fensters: Der Start bekommt den Fensterhost des
 /// Desktops und liefert null oder eine Fehlermeldung; Fenster entstehen erst, wenn das Programm <c>/dev/zehos</c> öffnet und ein Bild zeigt.
+/// N5-H: <paramref name="Shadowed"/> markiert eine Wasm-App, deren <c>id</c> nativ installiert ist; sie fehlt im Menü und startet nur mit <c>run --pkg &lt;id&gt; --wasm</c>.
 /// </remarks>
 internal sealed record ExternalApplication(string Id, string Name, Func<UiPainter, IApplication?> Create,
-    Func<ProjektZeh.Processes.Syscalls.IZehosWindowHost, string?>? Launch = null);
+    Func<ProjektZeh.Processes.Syscalls.IZehosWindowHost, string?>? Launch = null, bool Shadowed = false);
+
+/// <summary>
+/// N5-H: Startmenü bei gleicher <c>id</c> in Format 1 (Wasm) und Format 2 (nativ): Der Eintrag von Format 2 gewinnt, ein Eintrag von
+/// Format 1 bleibt nur, wenn der Index v2 die <c>id</c> nicht enthält (nicht installiert oder Index beschädigt, dann zeigt das Menü v1 weiter).
+/// </summary>
+internal static class ExternalApplicationList
+{
+    /// <summary>Zuerst die v1-Einträge (überdeckte mit <c>Shadowed</c>), dann die nativen. <paramref name="nativeIds"/> sind alle <c>id</c> im gültigen Index v2.</summary>
+    public static ExternalApplication[] Merge(ExternalApplication[] wasm, ExternalApplication[] native, System.Collections.Generic.ICollection<string> nativeIds)
+    {
+        var merged = new System.Collections.Generic.List<ExternalApplication>(wasm.Length + native.Length);
+        foreach (var app in wasm) merged.Add(nativeIds.Contains(app.Id) ? app with { Shadowed = true } : app);
+        merged.AddRange(native);
+        return [.. merged];
+    }
+}
+
+/// <summary>
+/// N5-H: <c>run --pkg &lt;id&gt; --wasm</c> in einem Terminal des Desktops bittet den Desktop, die Wasm-Version (Format 1) zu öffnen, auch wenn
+/// dieselbe <c>id</c> nativ installiert ist. Der Desktop holt die Anforderungen in <c>Update</c> ab.
+/// </summary>
+internal static class WasmLaunchRequests
+{
+    private const int Capacity = 8;
+    private static readonly System.Collections.Generic.Queue<string> pending = new();
+
+    public static bool Request(string id)
+    {
+        lock (pending)
+        {
+            if (pending.Count >= Capacity) return false;
+            pending.Enqueue(id);
+            return true;
+        }
+    }
+
+    public static bool TryTake(out string id)
+    {
+        lock (pending)
+        {
+            if (pending.Count > 0) { id = pending.Dequeue(); return true; }
+        }
+        id = "";
+        return false;
+    }
+
+    internal static void Clear() { lock (pending) pending.Clear(); }
+}
