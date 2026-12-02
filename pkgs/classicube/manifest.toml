@@ -9,6 +9,6 @@ license = "GPL-2.0-or-later AND BSD-3-Clause AND CC-BY-SA-3.0"
 name = "ClassiCube"
 entry = "usr/bin/classicube"
 capability = ["net", "storage"]
-memory-mib = 32
+memory-mib = 64
 depends = ["musl>=1.2.6-r3"]
 exec = ["usr/bin/classicube"]

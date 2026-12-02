@@ -1,7 +1,7 @@
 # ClassiCube nativ (N5-F)
 
 Native Fassung von ClassiCube (`classicube` 2.0.0-r1, `runtime=linux-x64-v1`, `entry=usr/bin/classicube`, Name „ClassiCube“,
-`capability=net` und `storage`, `memory-mib=32`). Gleiche `id` wie das Wasm-Paket im Katalog v1 (1.1.0); die Kataloge sind getrennt.
+`capability=net` und `storage`, `memory-mib=64`). Gleiche `id` wie das Wasm-Paket im Katalog v1 (1.1.0); die Kataloge sind getrennt.
 
 - Quellen: ClassiCube am selben Commit wie die Wasm-Fassung (`2b01bee8`, Archiv von GitHub mit SHA-256 im Rezept), dazu die Patches
   0001, 0002 und 0004 aus `experiments/ClassiCube.Wasi/patches`. Patch 0003 (Rasterizer als Hostfunktion) fehlt absichtlich:
@@ -19,9 +19,10 @@ Native Fassung von ClassiCube (`classicube` 2.0.0-r1, `runtime=linux-x64-v1`, `e
 - `default.zip` baut `mkzip.c` im Builder (ungepackte Einträge, feste Zeitstempel), weil der Builder weder `zip` noch Python hat.
 - Lizenz: ClassiCube BSD-3-Clause, Texturpaket CC BY-SA 3.0 (Herkunft in `TEXTURES.txt`), `libzehos` GPL-2.0-or-later; das
   gebundene Programm steht unter GPL-2.0-or-later. Texte unter `/usr/share/licenses/classicube/`.
-- `memory-mib=32`: gemessene Spitze plus 50 % (Regel aus dem N6-Plan). Die Testfassung meldete im Gast (KVM, 1 und 4 CPUs,
-  Einzelspieler, Laden der Wasm-Welt, Mehrspieler) höchstens 19 428 kB VmRSS und rund 28 MiB VmSize. Der Kernel setzt
-  `memory-mib` noch nicht durch.
+- `memory-mib=64`: bewusst großzügig. Gemessen sind nur kleine Welten: Die Testfassung meldete im Gast (KVM, 1 und 4 CPUs,
+  Einzelspieler, Laden der Wasm-Welt, Mehrspieler mit 64x32x64-Testserver) höchstens 19 428 kB VmRSS und rund 28 MiB VmSize
+  (Abtastung einmal je Sekunde). Große Serverwelten (bis 256x256x256, 16 MiB Blockdaten) sind nicht gemessen; 64 deckt
+  diese Grundlast plus Blockdaten ab. Der Kernel setzt `memory-mib` noch nicht durch; vorher mit großer Welt nachmessen.
 
 Kopien (`zehos.h`, `libzehos.c`, Patches, Texturen, `Measure_ZehOS.c`) prüft `scripts/tests/test_classicube_pkg.py`.
 Bauen wie in `pkgs/README.md` (Builder-Image, Digest in `package.toml` eintragen, zweimal bauen und vergleichen).
