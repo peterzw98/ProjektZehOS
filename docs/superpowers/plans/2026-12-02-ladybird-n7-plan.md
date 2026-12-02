@@ -62,5 +62,5 @@ Rollen wie im [N6-Plan](2026-12-01-ladybird-n6-plan.md#arbeitspakete). **Opus** 
 ## Offene Fragen an Peter
 
 1. **JIT-Schutzmodell** (nach N7-A0): Ist ein Umschalten RW↔RX je Seite (W^X bleibt im Kernel) die einzige zulässige Form, oder ist auch eine Doppelabbildung derselben `memfd` (eine Sicht RW, eine RX) zulässig? Sie ist heute schon möglich (siehe N7-A, B4). Vorschlag: beide zulassen, solange keine einzelne Abbildung W+X ist.
-2. **Suchmaschine** für Eingaben, die keine Adresse sind (N7-B3). Vorschlag: eine feste Vorlage im Paket, beim ersten Start sichtbar, ohne Auswahlmenü in P1.
-3. **Schreibbarer Ort für Lesezeichen und Downloads** (N7-B5, B6). Native Programme haben heute keinen festgelegten Benutzerordner. Vorschlag: `/home/<benutzer>/` auf dem Datenlaufwerk, sonst P3 ohne Speichern.
+2. **Suchmaschine** (N7-B3): entschieden, Google.
+3. **Schreibbarer Ort** (N7-B5, B6): entschieden, Profilordner `/home/<benutzer>/.ladybird/`, Downloads in `/home/<benutzer>/Downloads/` (wie Firefox). Schreibbarkeit im Gast noch zu prüfen.

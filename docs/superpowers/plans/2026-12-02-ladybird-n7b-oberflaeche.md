@@ -16,8 +16,8 @@ ZehOS-Desktop 1024×768: Rahmen, Titel, X (ZehOS zeichnet, eigene Zeichen)
 ```
 
 - **Ladybird liefert nur die Seite.** Der Seitenbereich ist ein eigener Viewport mit `set_viewport(800, 560 − H)` (N6-E4). Die Leiste überdeckt die Seite **nicht**, anders als die Zeile in N6-E3. Mausereignisse unterhalb von `H` werden um `H` nach oben verschoben weitergegeben.
-- **Die Leiste zeichnet das Frontend selbst** in das Bild, bevor es an `zehos_present` geht. Dafür reicht ein einfacher Software-Zeichner: Flächen, 1-px-Linien, Ecken mit 3 px Rundung als ausgelassene Eckpixel, Symbole als 16×16-Pixelmasken und Text mit FreeType. Verläufe, Schatten, Unschärfe, Transparenz über der Seite und Animationen sind ausgeschlossen. Die einzige Bewegung ist die Ladeanzeige, ein 2 px hoher Balken mit festen Schritten. Je Zustand gibt es 1 bis 2 Farbtöne.
-- **Schrift:** DejaVu Sans Mono, 14 px Pixelgröße, über FreeType, wie die Zeile in N6-E3 (`AddressBar.h`, `fonts-dejavu`). Bei fester Breite ist die Kürzung („…“) eine Zeichenzählung. Webfonts gibt es nicht. Die Gastzeichen des Desktops (16×32) gelten nur für Rahmen und Titel, die ZehOS zeichnet ([offene Frage 1](#offene-fragen)).
+- **Die Leiste zeichnet das Frontend selbst** in das Bild, bevor es an `zehos_present` geht. Dafür braucht es einen kleinen Software-Zeichner (Entwurf 2, „modern“): gefüllte Flächen mit weichen Ecken (Radius 6, 8, 12 und Pille, Rand per Deckkraftmaske geglättet), Alphamischung für Hover und den einen Schatten der schwebenden Menüs, Symbole als 1,5-px-Striche mit runden Enden (Pfade aus dem Entwurf) und Text mit FreeType. Verläufe, Unschärfe außer dem Menüschatten und Animationen sind ausgeschlossen. Die einzige Bewegung ist die Ladeanzeige. Der Zeichner ist neu gegenüber dem Stand N6-E3, der nur Rechtecke kennt, und wird in B1 zuerst gebaut und mit Hosttests (Pixelvergleich einzelner Formen) abgesichert. Ob er unter TCG schnell genug bleibt, ist nicht gemessen: [Annahme B-A5](#annahmen).
+- **Schrift:** DejaVu Sans proportional, 13 px, Titel und Schaltflächen fett, über FreeType (`fonts-dejavu`, dieselbe Anbindung wie die Zeile in N6-E3, `AddressBar.h`). Gekürzt wird mit „…“ nach gemessener Breite (`FT_Load_Glyph` Vorschub), nicht nach Zeichenzahl. Webfonts gibt es nicht. Die Gastzeichen des Desktops (16×32) gelten nur für Rahmen und Titel, die ZehOS zeichnet.
 - **Fehler-, Start- und Downloadseiten** sind HTML aus dem Paket und werden von Ladybird gezeichnet. Ladybird bringt dafür `Base/res/ladybird/templates/error.html` und `about-pages/newtab.html` mit (englisch, im Quelltext des N6-Paketbaus gelesen). N7-B2 ersetzt sie durch deutsche Seiten im Stil des Entwurfs. Nur die Leiste ist Frontend-Code.
 - **Zustand kommt aus dem Hub.** `Hub::ViewState` (`Services/Hub/HubClient.ipc:201`) liefert unter anderem `url`, `title`, `is_loading`, `can_navigate_back`, `can_navigate_forward` und `crash_overlay_active`. `Hub::DownloadState` (`:98`) liefert Downloads, `view_open_new_view` (`:321`) neue Tabs. Wie `ZehOSApplicationHost` aus N6-E1 diese Meldungen bekommt, ist nicht gelesen: [Annahme B-A1](#annahmen).
 
@@ -40,20 +40,20 @@ Die Regeln aus N6-E3 (`pkgs/ladybird/README.md` auf `task/lb-n6-e3-navigation`) 
 
 ### Fensterraster (Fensterinhalt 800 × 560)
 
-| Stufe | Tableiste | Werkzeugleiste | Lesezeichenleiste | Seite | Downloadhinweis |
+| Stufe | Tableiste | Werkzeugleiste | Lesezeichenleiste | Seite | Download-Panel |
 | --- | --- | --- | --- | --- | --- |
-| P1 | – | y 0–39 (40) | – | y 40–559 (520) | – |
-| P2 | y 0–31 (32) | y 32–71 (40) | – | y 72–559 (488) | – |
-| P3 | y 0–31 (32) | y 32–71 (40) | y 72–99 (28) | y 100–559 (460) | bei Bedarf unten, y 520–559 (40), die Seite schrumpft |
+| P1 | – | y 0–43 (44) | – | y 44–559 (516) | – |
+| P2 | y 0–39 (40) | y 40–83 (44) | – | y 84–559 (476) | – |
+| P3 | y 0–39 (40) | y 40–83 (44) | y 84–115 (32) | y 116–559 (444) | bei Bedarf schwebend über der Seite ab y 88, die Seite wird nicht kürzer |
 
-Werkzeugleiste (40 hoch, Innenabstand 6):
+Werkzeugleiste (44 hoch, Innenabstand 8, Abstand der Knöpfe 4):
 
-- Knöpfe je 28×28 bei x 6, 36 und 66 (Zurück, Vor, Neu laden/Stopp).
-- Adressfeld x 102–793 (692×28) mit Symbol (Schloss, Info oder Warnung) bei x 110 und Text ab x 132. Das sind rund 75 Zeichen bei 8,4 px Zeichenbreite.
-- P3: Sternknopf im Feld bei x 765.
-- Ladebalken: y 38–39 über die ganze Breite.
+- Knöpfe je 32×32 bei x 8, 44 und 80 (Zurück, Vor, Neu laden/Stopp), Radius 6.
+- Adressfeld als Pille, 32 hoch, ab x 124. Ohne Download-Knopf endet es bei x 791, mit Download-Knopf bei x 751 (Knopf x 760–791). Symbol (Schloss, Datei oder Warnung) bei x 136, Text ab x 160, Sternknopf (P3) 16 breit am rechten Rand.
+- Der Download-Knopf erscheint erst, wenn es Downloads gibt; läuft einer, zeigt er einen 2-px-Fortschrittsstrich.
+- Ladebalken: y 42–43 über die ganze Breite.
 
-Tableiste (32): Tabs von 96 bis 200 breit, Schließen-Knopf 16×16 im Tab, „+“-Knopf 28×28 hinter dem letzten Tab. Passen die Tabs auch bei 96 nicht mehr (n·96 + 28 > 800, also ab 9 Tabs), stehen „+“ und ein Überlauf-Knopf (32 breit, zeigt die Zahl n) fest rechts. Sichtbar bleiben 7 Tabs zu 96, darunter immer der aktive. Der Knopf öffnet die Liste aller Tabs.
+Tableiste (40): Tabs 32 hoch, Radius 8, 96 bis 180 breit, mit Symbolkachel (Anfangsbuchstabe, siehe B4), Titel und Schließen-Knopf 20×20. „+“-Knopf 32×32 hinter dem letzten Tab. Passen die Tabs auch bei 96 nicht mehr (n·96 + 76 > 800, also ab 8 Tabs), stehen „+“ und ein Pfeilknopf (32 breit) fest rechts. Sichtbar bleiben 7 Tabs zu 96, darunter immer der aktive. Der Pfeilknopf öffnet die Liste aller Tabs als schwebendes Menü (12 px Radius, ein Schatten).
 
 Die Koordinaten sind die Klickpunkte der Gasttests (N7-B7). Ändert sich das Raster, ändert sich die Tabelle hier mit.
 
@@ -65,6 +65,8 @@ Die Koordinaten sind die Klickpunkte der Gasttests (N7-B7). Ändert sich das Ras
 | B-A2 | Ladefehler, Zertifikatsfehler und „Server nicht erreichbar“ laufen alle über `templates/error.html` mit `%failed_url%` und `%error_message%`. Zertifikatsfehler sind nicht gelesen. | N7-B2, mit N6-F |
 | B-A3 | Mehrere Views in einem Hub (Tabs) kosten je einen WebContent-Prozess. Bei rund 334 MiB PSS je `static`-Seite (L1, Linux) begrenzt der Speicher die Zahl der Tabs. | N7-B4, Messung mit N6-H |
 | B-A4 | Downloads laufen über `Hub::DownloadState` ohne eigenen UI-Dialog, das Ziel bestimmt das Frontend. | N7-B6 |
+| B-A5 | Der neue Zeichner (Rundungen, Alpha, Schatten, Text mit Vorschubmessung) bleibt unter TCG schnell genug: Ein Neuzeichnen der Leiste (800×116) und eines Menüs soll im Gast unter 20 ms liegen. Nicht gemessen. | N7-B1, erste Messung vor dem Rest |
+| B-A6 | Menüs und das Download-Panel liegen über der Seite. Beim Schließen genügt es, den Bereich aus dem letzten Seitenbild neu zu kopieren (das Frontend hält das letzte Seitenbild ohnehin). Nicht gelesen. | N7-B4 |
 
 ## Arbeitspakete
 
@@ -83,25 +85,26 @@ Jedes Leistenpaket bringt eine eigene Patchdatei mit, die auf die vorige aufsetz
 
 ### N7-B1 Leiste (P1)
 
-- **Dateien:** `UI/ZehOS/Chrome.h`, `Chrome.cpp`, `ChromeIcons.h` (16×16-Masken als `u16[16]`). `AddressBar.h` aus N6-E3 geht darin auf und entfällt.
+- **Dateien:** `UI/ZehOS/Chrome.h`, `Chrome.cpp`, `ChromeDraw.h` (Zeichner: Rundrechteck, Pille, Strich mit runden Enden, Schatten, Textmessung), `ChromeIcons.h` (Strichpfade der 15 Symbole aus dem Entwurf). `AddressBar.h` aus N6-E3 geht darin auf und entfällt.
+- **Reihenfolge:** Zuerst `ChromeDraw.h` mit Hosttests und der Messung B-A5, dann die Leiste darauf. Ist die Messung zu langsam, vereinfacht der Zeichner (kein Schatten, Eckmasken vorberechnet) und der Entwurf bleibt.
 - **Schnittstelle (verbindlich für B2 bis B6):**
 
 ```cpp
 namespace ZehOS {
-struct ChromeTheme { u32 tabs, bar, field, field_edit, field_invalid, line, text, muted, hover, press, accent, danger; };
+struct ChromeTheme { u32 frame, tab_hover, bar, field, field_edit, field_invalid, line, text, muted, hover, press, accent, on_accent, danger, shadow; };
 ChromeTheme const& chrome_theme(bool dark); // Werte = Tokens in ladybird-browser-ui.html
 enum class ChromeLevel : u8 { P1, P2, P3 };
 
 class Chrome {
 public:
     explicit Chrome(ChromeLevel);
-    int height() const;                                  // 40, 72 oder 100 (Raster oben)
+    int height() const;                                  // 44, 84 oder 116 (Raster oben)
     void update(Hub::ViewState const&);                  // URL, Titel, Laden, Zurück/Vor
     bool handle_key(Hub::View&, Web::KeyEvent const&);   // true: verbraucht, nicht an die Seite
     bool handle_mouse(Hub::View&, int x, int y, u8 zehos_event_type, u8 buttons); // true: y < height()
     bool editing() const;                                // offene Zeile ⇔ Zeigerfang
     bool take_redraw();
-    void paint(u32* pixels, int width, int rows, int stride) const; // nur Zeilen 0 .. height()-1
+    void paint(u32* pixels, int width, int rows, int stride) const; // Zeilen 0 .. height()-1, schwebende Menüs darüber hinaus
 };
 }
 ```
@@ -109,12 +112,12 @@ public:
 - **Inhalt:**
   - Knöpfe mit Zuständen normal, Hover, gedrückt, aus (`can_navigate_back/forward` falsch) und Fokus (2 px Rahmen `accent`, nur über Tastatur).
   - Neu laden wird während `is_loading` zu Stopp.
-  - Adressfeld in drei Zuständen: ruhend (Host hervorgehoben, Rest `muted`), offen (`field_edit`, Cursor, Auswahl) und ungültig (`field_invalid`, wie N6-E3).
+  - Adressfeld in drei Zuständen: ruhend (Host hervorgehoben, Rest `muted`), offen (`field_edit`, 2-px-Ring `accent`, Cursor, Auswahl) und ungültig (`field_invalid`, Ring `danger`, wie N6-E3, dazu eine Sprechblase mit dem Grund).
   - Ladebalken in 8 festen Stufen, höchstens alle 120 ms neu gezeichnet und nur die Leiste.
 - **Abnahme:**
   - Gastskript: Klick auf Zurück, Vor und Neu laden an den Rasterpunkten wirkt wie Alt+Links, Alt+Rechts und F5 in N6-E3.
   - Strg+L, Tippen, Enter lädt; Esc schließt die Zeile; das zweite Esc erreicht die Textshell.
-  - Ein Klick in die Seite bei y = 40 kommt bei Ladybird als y = 0 an (Prüfseite `pages/klick.html` zeigt die Koordinate).
+  - Ein Klick in die Seite bei y = 44 kommt bei Ladybird als y = 0 an (Prüfseite `pages/klick.html` zeigt die Koordinate).
   - Ein Leistenbild gegen eine Referenz-PNG (`png-compare.py`, höchstens 1 je Kanal). KVM smp1 und smp4 je 3/3, TCG 1/1.
 
 ### N7-B2 Fehler- und Startseiten (P1)
@@ -133,18 +136,18 @@ public:
 
 ### N7-B3 Suche (P1)
 
-- **Regel:** Liefert `WebView::sanitize_url` eine URL, wird sie geladen. Enthält die Eingabe ein Leerzeichen oder keinen Punkt und kein Schema, wird gesucht. Für die Suche gilt die Vorlage aus `LibWebView/SearchEngine.cpp` (dort stehen 10 Anbieter). Welcher Anbieter gilt, entscheidet [offene Frage 2](#offene-fragen). Der Feldhinweis lautet „Suchen oder Adresse eingeben“.
+- **Regel:** Liefert `WebView::sanitize_url` eine URL, wird sie geladen. Enthält die Eingabe ein Leerzeichen oder keinen Punkt und kein Schema, wird gesucht. Für die Suche gilt die Vorlage aus `LibWebView/SearchEngine.cpp` (dort stehen 10 Anbieter). Es gilt Google (Entscheidung Peter, Frage 2). Der Feldhinweis lautet „Suchen oder Adresse eingeben“.
 - **Abnahme:** Hosttest der Einordnung mit Fällen wie `zehos`, `zehos.de`, `10.0.2.2:8000`, `file:///x` und `zwei wörter`. Gastlauf: Eine Eingabe öffnet die Such-URL am Testserver (Vorlage per Umgebungsvariable `ZEHOS_SEARCH_URL` nur im Testbau).
 
 ### N7-B4 Tabs (P2)
 
 - **Inhalt:**
   - Ein `Hub::View` je Tab in einem Fenster.
-  - Tableiste 32 px mit Titel (gekürzt) und Ladepunkt statt Favicon; Favicons kommen in P2 nicht.
+  - Tableiste 40 px mit Symbolkachel (Anfangsbuchstabe des Hosts auf einer festen Farbe aus fünf Tönen; Favicons werden nicht geladen), Titel (nach Breite gekürzt) und Ladekreis statt Kachel beim Laden.
   - Schließen, „+“, Strg+T, Strg+W, Strg+Bild↑/↓.
   - `view_open_new_view` (Link mit `target=_blank`) öffnet einen Tab.
   - Grenze `MaxTabs` aus der Messung (B-A3). Am Limit wird „+“ abgeschaltet, und ein Hinweis in der Leiste nennt den Grund.
-  - Überlauf ab 9 Tabs: Liste als eigene Fläche unter dem Knopf, mit Tastatur bedienbar.
+  - Überlauf ab 8 Tabs: Pfeilknopf öffnet die Liste aller Tabs als schwebendes Menü, mit Tastatur bedienbar (Pfeile, Enter, Esc).
 - **Abnahme:**
   - 3 Tabs öffnen, wechseln und schließen.
   - Absturz eines Tab-WebContent (N6-G) lässt die anderen Tabs bedienbar.
@@ -154,17 +157,17 @@ public:
 ### N7-B5 Lesezeichen (P3)
 
 - **Inhalt:**
-  - Leiste 28 px. Strg+D und der Stern im Feld setzen und entfernen ein Lesezeichen.
+  - Leiste 32 px mit Symbolkachel und Titel je Eintrag. Strg+D und der Stern im Feld setzen und entfernen ein Lesezeichen.
   - Speicher ist eine Textdatei `lesezeichen.tsv` mit `titel<TAB>url` je Zeile. Ersetzt wird über Temp-Datei und `rename`.
-  - Ort nach [offener Frage 3](#offene-fragen). Ohne schreibbaren Ort ist die Leiste nur lesend aus dem Paket.
+  - Ort: Profilordner `/home/<benutzer>/.ladybird/` (Entscheidung Peter, Frage 3, „wie Firefox“). Ohne schreibbaren Ort ist die Leiste nur lesend aus dem Paket.
   - Überlauf: „»“ öffnet die Liste.
 - **Abnahme:** Setzen, Neustart des Browsers, Lesezeichen ist da. Eine beschädigte Datei führt zu leerer Leiste und Protokollzeile, nicht zu einem Absturz. KVM 3/3.
 
-### N7-B6 Downloadhinweis (P3)
+### N7-B6 Download-Panel (P3)
 
 - **Inhalt:**
-  - Hinweis unten mit 40 px: Dateiname, Größe, Fortschritt in Zahlen (kein Ring) und die Knöpfe „Öffnen“ nur für bekannte Typen, „Ordner“ entfällt, „Schließen“.
-  - Gespeichert wird nur am Ort aus offener Frage 3, ohne Rückfrage-Dialog in P3.
+  - Download-Knopf in der Werkzeugleiste (erscheint ab dem ersten Download) öffnet ein schwebendes Panel (340 px breit, Radius 12): je Eintrag Dateiname, Größe, Fortschritt in Zahlen und als Balken, „Abbrechen“ als Kreuz, nach dem Ende „Entfernen“, bei Fehler „Erneut“ und der Grund. Die Seite wird nicht kürzer.
+  - Gespeichert wird in `/home/<benutzer>/Downloads/` (Entscheidung Peter, Frage 3), ohne Rückfrage-Dialog in P3. Der Ordner wird bei Bedarf angelegt.
 - **Abnahme:** Download einer 1-MiB-Datei vom Testserver mit stimmender SHA-256. Ein Abbruch durch einen Serverfehler zeigt den Fehlerzustand. KVM 3/3.
 
 ### N7-B7 Gasttests
@@ -182,8 +185,8 @@ public:
 | B3 und B2b nach B1 | getrennte Dateien (`Chrome.cpp`-Einordnung gegen Seitenpatch), aber serieller Bau |
 | B5 und B6 | getrennte Leisten; Bau seriell |
 
-## Offene Fragen
+## Entschieden und offen
 
-1. **Schrift der Leiste:** DejaVu Sans Mono 14 px über FreeType (Stand N6-E3, belegt im Patch) oder die Gastzeichen 16×32 des Desktops? Bei 16×32 passen nur rund 40 Zeichen ins Feld, und die Werkzeugleiste müsste 44 px hoch sein. Der Entwurf nimmt DejaVu Sans Mono 14 px.
-2. **Suchmaschine** (Übersicht, Frage 2).
-3. **Schreibbarer Ort** für Lesezeichen und Downloads (Übersicht, Frage 3).
+1. **Schrift:** DejaVu Sans proportional 13 px (Entwurf 2, von Peter abgenommen).
+2. **Suchmaschine:** Google.
+3. **Schreibbarer Ort:** Profilordner `/home/<benutzer>/.ladybird/`, Downloads in `/home/<benutzer>/Downloads/`. Dass `/home/<benutzer>/` im Gast schreibbar ist, ist nicht geprüft und gehört in die erste Abnahme von B5.
