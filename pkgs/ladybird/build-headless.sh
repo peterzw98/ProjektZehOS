@@ -29,6 +29,7 @@ cmake --preset Distribution -S "$src" -B "$build" \
     -DLADYBIRD_ENABLE_CCACHE=OFF -DLADYBIRD_ENABLE_LTO=OFF -DLADYBIRD_GENERATE_SYMBOL_FILES=OFF \
     -DLADYBIRD_ENABLE_CPPTRACE=OFF -DENABLE_INSTALL_FREEDESKTOP_FILES=OFF \
     -DBUILD_SHARED_LIBS=OFF -DCMAKE_SKIP_RPATH=ON \
+    -Dpkgcfg_lib_LIBEDIT_ncurses:FILEPATH=/usr/lib/libncursesw.a \
     -DOPENSSL_SSL_LIBRARY:FILEPATH="$sysroot/usr/lib/libssl.so.3" \
     -DOPENSSL_CRYPTO_LIBRARY:FILEPATH="$sysroot/usr/lib/libcrypto.so.3" \
     -DOPENSSL_INCLUDE_DIR:PATH="$sysroot/usr/include"
