@@ -1,19 +1,62 @@
-# ZehOS: Pruefung der Patch-PRs gegen den Branch cosmos (nicht Upstream-CI). Faengt Tests ab, die erst im Zusammenspiel
-# mehrerer Patches brechen. Ob ZehOS mit dem Patch baut und laeuft, prueft der ZehOS-PR, der den Pin setzt.
+# ZehOS: Pruefung des Branches cosmos (nicht Upstream-CI). Faengt Tests ab, die erst im Zusammenspiel mehrerer Patches brechen,
+# und prueft, dass der Stand noch Pakete baut, die ein ZehOS-Kernel verwendet und startet.
+# Auf cosmos fehlen die ZehOS-Skripte (build-cosmos.sh, check-plug-binding.py, test-desktop-guest.py); sie kommen aus einem
+# zweiten Checkout von master mit festem Commit (ZEHOS_REF). ZEHOS_REF zusammen mit deploy/cosmos/COMMIT in master anheben.
 name: cosmos patches
 
 on:
   pull_request:
+    branches: [cosmos]
+  push:
     branches: [cosmos]
 
 permissions:
   contents: read
 
 concurrency:
-  group: cosmos-ci-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: cosmos-ci-${{ github.event.pull_request.number || github.ref }}
+  # Nur PRs: ein Push auf cosmos soll den Merge-Stand fertig pruefen, auch wenn der naechste folgt.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: 'true'
+  # ZehOS master, der Stand mit den Skripten und dem Kernel, gegen den gebaut wird (voller Commit).
+  ZEHOS_REF: 0393f86cb71b530098338b252f68e09af420cf05
 
 jobs:
+  changes:
+    name: Detect changed paths
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+      kernel: ${{ steps.filter.outputs.kernel }}
+    steps:
+      # Eigener Schritt statt dorny/paths-filter: dessen SHA-Pin kommt im Repo nicht vor. Bedingung am Job statt Pfadfilter am
+      # Workflow, damit uebersprungene Jobs spaeter als Pflichtpruefung nicht haengen bleiben.
+      - name: Classify changed files
+        id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          FILES_URL: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
+        run: |
+          code=true kernel=true
+          if [ "$EVENT" = "pull_request" ]; then
+            # Laesst sich die Dateiliste nicht lesen, wird alles geprueft (lieber ein Lauf zu viel als zu wenig).
+            if files=$(gh api "$FILES_URL" --paginate --jq '.[] | .filename, (.previous_filename // empty)') && [ -n "$files" ]; then
+              grep -qvE '(\.md$|^docs/)' <<<"$files" || code=false
+              # Kernel-nah: Quellen, Patches, Dotnet-Anteile und Buildkonfiguration.
+              grep -qE '^(src/|patches/|dotnet/|global\.json$|Directory\.|Packages\.slnx$|nativeaot-patcher\.slnx$)' <<<"$files" || kernel=false
+            fi
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "kernel=$kernel" >> "$GITHUB_OUTPUT"
+          echo "Paketbau und Testkernel: $code; QEMU-Boot: $kernel"
+
   test:
     name: Cosmos.Kernel.System tests
     runs-on: ubuntu-24.04
@@ -30,3 +73,237 @@ jobs:
           dotnet-version: '10.0.404' # = deploy/cosmos/SDK in ZehOS master
       - name: Tests
         run: dotnet test tests/Cosmos.Kernel.Tests.System/Cosmos.Kernel.Tests.System.csproj -c Release
+
+  pins:
+    name: Pin consistency
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out Cosmos state
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: cosmos
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out ZehOS pin
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.ZEHOS_REF }}
+          path: zehos
+          persist-credentials: false
+      # Die Pruefung "dieselbe Version, anderer Commit" macht build-cosmos.sh selbst (Stempeldatei im Feed, NuGet-Cache);
+      # sie laeuft im Job build mit. Hier nur, was das Skript nicht sieht: die Pins untereinander.
+      - name: Compare COMMIT, VERSION and global.json
+        run: |
+          set -eu
+          version=$(tr -d '[:space:]' < zehos/deploy/cosmos/VERSION)
+          commit=$(tr -d '[:space:]' < zehos/deploy/cosmos/COMMIT)
+          sdk_zehos=$(sed -nE 's/.*"Cosmos\.Sdk": *"([^"]+)".*/\1/p' zehos/global.json)
+          sdk_cosmos=$(sed -nE 's/.*"Cosmos\.Sdk": *"([^"]+)".*/\1/p' cosmos/global.json)
+          echo "ZehOS VERSION=$version COMMIT=$commit global.json=$sdk_zehos; cosmos global.json=$sdk_cosmos"
+          fail=0
+          [ "$version" = "$sdk_zehos" ] || { echo "::error::ZehOS: VERSION ($version) und global.json ($sdk_zehos) weichen ab"; fail=1; }
+          [ "${version%%-*}" = "$sdk_cosmos" ] || { echo "::error::Versionsbasis ${version%%-*} passt nicht zu cosmos/global.json ($sdk_cosmos)"; fail=1; }
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::COMMIT ist kein voller Commit: $commit"; fail=1; }
+          # Der gepinnte Commit muss im geprueften Stand enthalten sein (cosmos waechst nur vorwaerts).
+          git -C cosmos merge-base --is-ancestor "$commit" HEAD || { echo "::error::Pin $commit ist nicht im geprueften Stand enthalten"; fail=1; }
+          exit $fail
+
+  merge-probe:
+    name: Probe merge into cosmos-upstream/*
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Nur lokal im Runner, nichts wird gepusht. Warnung statt Fehler: welcher cosmos-upstream/*-Branch das Ziel einer
+      # Zusammenfuehrung ist, ist nicht eindeutig (smp-base, smp-phase5b); ein Konflikt ist ein Hinweis, kein Verbot.
+      - name: Try merging the state into each branch
+        run: |
+          set -u
+          export GIT_AUTHOR_NAME=probe GIT_AUTHOR_EMAIL=probe@invalid GIT_COMMITTER_NAME=probe GIT_COMMITTER_EMAIL=probe@invalid
+          state=$(git rev-parse HEAD)
+          {
+            echo "### Probe-Merge von \`${state:0:8}\` in cosmos-upstream/*"
+            echo "| Branch | Ergebnis |"
+            echo "| --- | --- |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for ref in $(git for-each-ref --format='%(refname:short)' 'refs/remotes/origin/cosmos-upstream/'); do
+            git checkout -q --detach "$ref"
+            if git merge --no-commit --no-ff "$state" >/dev/null 2>&1; then
+              result="ohne Konflikt"
+            else
+              result="KONFLIKT: $(git diff --name-only --diff-filter=U | head -5 | paste -sd, -)"
+              echo "::warning::Probe-Merge in $ref hat Konflikte"
+            fi
+            git merge --abort 2>/dev/null || git reset -q --hard
+            echo "| \`$ref\` | $result |" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+  build:
+    name: Packages, tools and ZehOS test kernel
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # Directory.Build.props von ZehOS schaltet damit TreatWarningsAsErrors ein (gilt dort auch in der CI, GitHub setzt CI selbst).
+      CI: 'true'
+    steps:
+      - name: Check out ZehOS pin
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.ZEHOS_REF }}
+          path: zehos
+          # build-cosmos.sh holt den Commit per "git fetch origin <sha>" aus diesem Repository (liegt hier selbst); das braucht
+          # Zugriff. Das Token ist nur lesend.
+          persist-credentials: true
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.404' # = deploy/cosmos/SDK in ZehOS master
+
+      # Der zu pruefende Stand ersetzt den Pin: Commit, Versionsnummer (wie sie build-cosmos.sh fuer Versuchsbaue bildet)
+      # und die SDK-Version in global.json.
+      - name: Pin ZehOS to the state under test
+        working-directory: zehos
+        run: |
+          set -eu
+          ver="$(cut -d- -f1 deploy/cosmos/VERSION)-zehos.0.g${GITHUB_SHA:0:7}"
+          printf '%s\n' "$GITHUB_SHA" > deploy/cosmos/COMMIT
+          printf '%s\n' "$ver" > deploy/cosmos/VERSION
+          sed -i -E 's/("Cosmos\.Sdk": *")[^"]*"/\1'"$ver"'"/' global.json
+          grep -F "\"$ver\"" global.json
+          echo "Gebaut wird $ver aus $GITHUB_SHA"
+
+      - name: Restore built Cosmos packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: zehos/deploy/cosmos/feed
+          key: cosmos-feed-${{ runner.os }}-${{ github.sha }}-${{ hashFiles('zehos/deploy/cosmos/SDK', 'zehos/scripts/build-cosmos.sh') }}
+
+      - name: Restore NuGet packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ env.ZEHOS_REF }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      - name: Build Cosmos from the state and install tools
+        working-directory: zehos
+        run: scripts/build-cosmos.sh --global
+
+      - name: Install Cosmos native toolchain
+        working-directory: zehos
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: cosmos install --auto --tools
+
+      - name: Check build tools
+        working-directory: zehos
+        run: cosmos check
+
+      - name: Build the ZehOS x64 kernel against the new packages
+        working-directory: zehos
+        run: |
+          mkdir -p artifacts
+          cosmos build --project ProjektZeh/ProjektZeh.csproj --arch x64 --config Release --verbose 2>&1 | tee artifacts/kernel-build.log
+
+      - name: Check that all ZehOS plugs bind
+        working-directory: zehos
+        run: python3 scripts/check-plug-binding.py artifacts/kernel-build.log ProjektZeh
+
+      - name: Upload bootable ISO
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cosmos-ci-iso
+          path: zehos/ProjektZeh/output-x64/ProjektZeh.iso
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Upload kernel build log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cosmos-ci-kernel-build-log
+          path: zehos/artifacts/kernel-build.log
+          if-no-files-found: warn
+          retention-days: 3
+
+  boot:
+    name: ZehOS boot (QEMU, TCG)
+    needs: [changes, build]
+    if: needs.changes.outputs.kernel == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out ZehOS pin
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.ZEHOS_REF }}
+          persist-credentials: false
+
+      - name: Download bootable ISO
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cosmos-ci-iso
+          path: iso
+
+      - name: Identify runner image
+        id: runner-image
+        run: echo "version=${ImageOS}-${ImageVersion}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore QEMU packages
+        id: qemu-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/qemu-apt
+          key: qemu-apt-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.runner-image.outputs.version }}
+
+      - name: Install QEMU
+        shell: bash
+        run: |
+          cache="$RUNNER_TEMP/qemu-apt"
+          mkdir -p "$cache/archives/partial" "$cache/lists/partial"
+          apt_opts=(-o "Dir::Cache::archives=$cache/archives" -o "Dir::State::lists=$cache/lists")
+          if [[ "${{ steps.qemu-cache.outputs.cache-hit }}" != 'true' ]] ||
+             ! sudo apt-get "${apt_opts[@]}" install --no-download --no-install-recommends -y qemu-system-x86 qemu-utils; then
+            sudo apt-get "${apt_opts[@]}" update
+            sudo apt-get "${apt_opts[@]}" install --no-install-recommends -y qemu-system-x86 qemu-utils
+          fi
+          sudo chmod -R a+rX "$cache"
+
+      # Ohne KVM: geprueft wird, dass der Kernel mit den neuen Paketen bootet und den Desktop bedient, nicht die Geschwindigkeit.
+      - name: Boot the ISO and drive the desktop
+        timeout-minutes: 15
+        run: python3 scripts/test-desktop-guest.py --iso iso/ProjektZeh.iso --accel tcg
+
+      - name: Upload guest screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cosmos-ci-guest-desktop
+          path: .tools/desktop-guest/
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 3
+
+  ok:
+    name: Cosmos CI ok
+    needs: [changes, test, pins, merge-probe, build, boot]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      # success und skipped gelten als ok (Pfadfilter ueberspringt build und boot); alles andere ist rot.
+      - name: Check results
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Ergebnisse: $RESULTS"
+          for r in $RESULTS; do
+            case "$r" in success|skipped) ;; *) echo "::error::Ein Job ist $r"; exit 1 ;; esac
+          done
