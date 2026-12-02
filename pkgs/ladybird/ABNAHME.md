@@ -52,3 +52,17 @@ Der gezielte Python-Test zum Headless-Paket bestand. In der vollständigen Pytho
 WHPX unter Windows mit einer vCPU und 2.048 MiB RAM. Test-ISO aus `3f8389ac` mit SHA-256 `eaaa2b30941b84fc22227fbedc600d0dd02a618f4a48afb7261c328465f5bd8f`. Die Gastprobe aus `ec839f4f` lud den signierten Neun-Pakete-Katalog. Installieren dauerte 269 Sekunden. Alle fünf Auflösungen für Programme, Theme, ICU und Fontconfig waren korrekt. `remove ladybird` entfernte die Anwendung in 65 Sekunden, `remove --unused` die übrigen acht Pakete in 16 Sekunden. Der js-Pfad fehlte anschließend und ein zweiter Aufruf von `remove --unused` meldete einen leeren Bestand. Die Probe startete die Browserprogramme nicht.
 
 Der Clerk bestätigte beide KVM-Läufe auf MSI mit demselben Testrepo und ISO. SMP 1 installierte den Satz in 94 Sekunden, SMP 4 in 85 Sekunden. Beide Läufe bestätigten den Katalog, alle neun installierten Pakete, die fünf Pfadauflösungen und die Entfernung samt Abhängigkeiten. Beide endeten mit Exit 0. Die KVM-Protokolle liegen beim Clerk unter `results/n6b-ec839f4f-smp1/` und `results/n6b-ec839f4f-smp4/`. Er entfernte die temporären Platten, das Testrepo und seinen Worktree. TCG und VMware bleiben offen.
+
+## N6-E1 Fensterhost
+
+Der musl-Builder unter WSL konfigurierte die Standardziele und separat das optionale Ziel `ladybird-zehos`. Der Offline-Bau des Fensterhosts mit GCC 15.2 und zwei parallelen Jobs ergab ein ELF mit 49.428.312 Byte. Zwei gezielte Python-Tests prüften das Paketmanifest mit und ohne Fensterhost. Das signierte Testrepo installierte unter WHPX mit einer vCPU alle zehn Pakete in 192 Sekunden. Der Gast löste `/usr/bin/ladybird` auf das gepackte ELF auf.
+
+Die korrigierte Fensterprobe startete auf einer Kopie dieses Testimages dreimal über das Desktopmenü. Die sichtbaren 798 × 519 Pixel der gepackten `static.html` stimmten in allen drei Läufen exakt mit dem entsprechenden Ausschnitt der Linux-Referenz überein. Das Gerät meldete XRGB8888 und einen Stride von 798 Pixeln. Ein gepaddeter Stride wurde im Gast nicht beobachtet.
+
+| WHPX-Lauf, eine vCPU | Abweichende Pixel | Klick auf X bis Exit 0 |
+| --- | ---: | ---: |
+| 1 | 0 / 414.162 | 4,26 s |
+| 2 | 0 / 414.162 | 0,97 s |
+| 3 | 0 / 414.162 | 4,35 s |
+
+Alle drei Läufe endeten ohne erzwungenes Fenstersignal. Exit 0 belegt das Ende des gesamten Laufs. Verbleibende Hilfsprozesse können dabei vom Runner beendet werden. Eine Hostprobe mit blockierendem Geräte-Stub bestätigte `PRESENT → EINTR → CLOSE` beim Stoppen des Workers. Ein verdecktes Fenster wurde dafür im Gast nicht geprüft. Die KVM-Abnahme mit je drei Läufen für SMP 1 und 4 steht aus.
