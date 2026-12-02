@@ -11,19 +11,30 @@ nicht gelesen) und prueft im Gast:
      Welt sichtbar (viele Farben im Ausschnitt um das Fadenkreuz).
   2. Zeigerfang per Klick, Bewegung (W), Mausblick, Block setzen (rechts) und entfernen (links); jede Eingabe muss deutlich
      mehr Pixel aendern als ein Kontrollfenster ohne Eingabe.
-  3. Esc oeffnet das Pausenmenue. Speichern, Laden und alte Wasm-Speicherstaende in /save folgen nach dem Merge von N5-B.
+  3. Esc oeffnet das Pausenmenue.
   4. Schliessen ueber X: "LINUXRUN WINDOW CLOSED", "LINUXRUN END exit 0" innerhalb 5 s, kein Signal; Wiederstart wie 1.
   5. Mehrspieler (ohne --no-multiplayer) gegen scripts/classic-test-server.py auf 127.0.0.1 des Hosts, im Gast 10.0.2.2
      (QEMU-Usermode-Netz, net dhcp): "Direct connect", Login am Server, Welt sichtbar, Bewegung und Block setzen/entfernen
      kommen als Ereignisse am Server an; Schliessen bei offener Verbindung (Server bemerkt den Abgang, exit 0); erneutes
      Verbinden, Serverausfall (Anzeige aendert sich, Fenster schliesst sauber), Start gegen den geschlossenen Port
      (Launcher zeigt einen Fehler, kein Client am Server, Fenster schliesst sauber).
+  6. Speicherstand (mit --wasm-package, Ordner mit den Dateien der Wasm-Fassung v1, etwa classicube/1.1.0/files aus dem
+     Branch packages): Vor dem nativen Paket installiert das Skript die Wasm-Fassung (mit /save, neu signiert mit --key),
+     startet sie und speichert die Welt "wasmalt". Nach pkg native install (gleiche id, der native Eintrag gewinnt) laedt
+     die native Fassung "wasmalt" ueber "Load level", speichert sie als "nativ" (LINUXRUN SAVE classicube), laedt "nativ"
+     nach einem Neustart. Zuletzt "shutdown" und Pruefung der Platte auf dem Host: beide Welten als ClassicWorld im
+     App-Ordner des Kontos, options.txt vorhanden.
+Die Testfassung meldet beim Ende die Hoechstwerte von VmRSS und VmSize (ZEHOS_MEM, Platform_ZehOS.c); das Skript gibt
+den groessten Wert aller Starts aus (Grundlage fuer memory-mib).
 Protokolle und Bildschirmfotos unter .tools/classicube-native-guest/. CPU-Zahl ueber ZEHOS_QEMU_SMP (etwa 1 und 4).
 """
 import argparse
+import gzip
 import importlib.util
 import json
 from pathlib import Path
+import re
+import struct
 import subprocess
 import sys
 import time
@@ -58,8 +69,10 @@ def main() -> int:
     parser.add_argument("--accel", choices=["tcg", "whpx", "kvm"], default="tcg")
     parser.add_argument("--starts", type=int, default=2, help="Starts aus dem Menue (der erste mit Spielschritten)")
     parser.add_argument("--no-multiplayer", action="store_true", help="Schritt 5 (Classic-Testserver) auslassen")
+    parser.add_argument("--wasm-package", type=Path, help="Dateien der Wasm-Fassung v1 fuer Schritt 6 (Speicherstand)")
     args = parser.parse_args()
     tools = load("package_guest_tools", "test-wasm-doom-desktop.py")
+    desktop = load("classicube_desktop", "test-classicube-desktop.py")
     classic = load("classic_test_server", "classic-test-server.py")
     work = ROOT / ".tools/classicube-native-guest" / uuid.uuid4().hex[:12]
     key = args.key.resolve()
@@ -68,6 +81,14 @@ def main() -> int:
         package(key, repo, args.build.resolve(), pid)
     subprocess.run([sys.executable, str(ROOT / "scripts/package2.py"), "catalog", "--key", str(key), "--repo", str(repo),
                     "--generation", "1"], check=True, stdout=subprocess.DEVNULL)
+    if args.wasm_package:
+        # Wasm-Fassung v1 mit /save wie im Katalog v1 (Version 1.1.0); nur die Signatur ist die des Testschluessels.
+        wasm = args.wasm_package.resolve()
+        files = [f"{path}={path.relative_to(wasm).as_posix()}" for path in sorted(wasm.rglob("*")) if path.is_file()]
+        subprocess.run([sys.executable, str(ROOT / "scripts/build-package.py"), "package", "--key", str(key),
+                        "--repo", str(work / "seed/pkgs"), "--id", "classicube", "--version", "1.1.0", "--name",
+                        "ClassiCube", "--entry", "classicube.wasm", "--min-kernel", "0.2.22", "--storage", *files],
+                       check=True, stdout=subprocess.DEVNULL)
     vm_dir = work / "vm"
     vm_dir.mkdir(parents=True)
     tools.create_disk(work / "seed", vm_dir / "data.qcow2")
@@ -191,18 +212,18 @@ def main() -> int:
 
     def direct_connect(run: int, address: str, player: str, typed: bool) -> bytes:
         """Launcher (798x519) wie in test-classicube-multiplayer.py: Direct connect, Name, Adresse; liefert das Bild vor
-        Connect. Ohne /save (vor N5-B) merkt sich der Launcher nichts; typed=False laesst die Felder dennoch stehen."""
+        Connect. Mit /save merkt sich der Launcher Name und Adresse (options.txt); typed=False laesst sie stehen."""
         click(run, 399, 319)
         capture(f"direct-connect-{run}")
         if typed:
-            click(run, 334, 139)
-            guest.qmp.tap("end")
-            for _ in range(16):
+            # Klick ans rechte Feldende (Feld 235..563): die Einfuegemarke steht dann hinter dem gemerkten Text. Ein
+            # Klick in den Text setzte sie mitten hinein, und "end" wirkt im Launcher nicht (erweiterter Scancode).
+            click(run, 555, 139)
+            for _ in range(24):
                 guest.qmp.tap("backspace")
             guest.qmp.text(player)
-            click(run, 334, 184)
-            guest.qmp.tap("end")
-            for _ in range(24):
+            click(run, 555, 184)
+            for _ in range(32):
                 guest.qmp.tap("backspace")
             guest.qmp.text(address)
         guest.qmp.move(LEFT + CASCADE * (run % 3), TOP + CASCADE * (run % 3), *guest.size)
@@ -215,6 +236,139 @@ def main() -> int:
         except TimeoutError:
             capture("fehlt-server-ereignis")
             raise RuntimeError(message) from None
+
+    # Pausenmenue (Menus.c, Inhaltsmitte 399,259): "Load level..." bei +160,0, "Save level..." bei +160,+50; im
+    # Speicherdialog "Save" bei 0,+20, in der Liste von "Load level" der erste Eintrag bei 0,-100, "Done" bei 0,+213
+    # (wie test-classicube-desktop.py).
+    def save_level(run: int, name: str) -> None:
+        left, top = LEFT + CASCADE * (run % 3) + 399, TOP + CASCADE * (run % 3) + 259
+        pause = view(capture(f"pausenmenue-speichern-{run}"), run)
+        guest.qmp.click(left + 160, top + 50, *guest.size)
+        time.sleep(2)
+        dialog = view(capture(f"speichern-dialog-{run}"), run)
+        if difference(pause, dialog) <= len(pause) // 120:
+            raise RuntimeError("Save level... oeffnet keinen Dialog")
+        guest.qmp.tap("end")
+        for _ in range(24):
+            guest.qmp.tap("backspace", hold=0.02)
+        guest.qmp.text(name)
+        guest.qmp.click(left, top + 20, *guest.size)
+        # Nach Erfolg kehrt ClassiCube ins Pausenmenue zurueck, nach einem Fehler bleibt der Dialog (Fehler im Chat).
+        deadline = time.monotonic() + 60
+        while True:
+            time.sleep(2)
+            after = view(capture(f"gespeichert-{name}"), run)
+            if difference(pause, after) < difference(dialog, after):
+                return
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"Welt {name} nicht gespeichert (Dialog bleibt offen)")
+
+    def load_level(run: int, fresh: bytes, name: str) -> None:
+        # Die Liste ist alphabetisch; der erste Eintrag ist der erwartete Name (wasmalt allein, danach nativ).
+        left, top = LEFT + CASCADE * (run % 3) + 399, TOP + CASCADE * (run % 3) + 259
+        guest.qmp.click(left + 160, top, *guest.size)
+        time.sleep(2)
+        capture(f"load-level-liste-{name}")
+        guest.qmp.click(left, top - 100, *guest.size)
+        time.sleep(10)
+        capture(f"geladen-liste-{name}")
+        guest.qmp.click(left, top + 213, *guest.size)
+        time.sleep(2)
+        guest.qmp.click(left, top + 213, *guest.size)
+        world(f"geladen-{name}", run)
+        time.sleep(5)
+        loaded = view(capture(f"geladen-{name}-ruhig"), run)
+        change = difference(fresh, loaded)
+        guest.log(f"Speicherstand: {name} geladen, weicht von der frischen Welt um {change} Stichproben ab "
+                  f"(Schwelle {threshold})")
+        if change <= threshold:
+            raise RuntimeError(f"Load level laedt {name} nicht")
+
+    def wasm_save(run: int) -> None:
+        mark = guest.mark()
+        guest.launch("ClassiCube")
+        guest.wait("APP classicube erstes Bild", 180, mark)
+        time.sleep(3)
+        launcher = view(capture(f"wasm-launcher-{run}"), run)
+        guest.qmp.tap("ret")
+        deadline = time.monotonic() + 120
+        while difference(launcher, view(capture(f"wasm-launcher-verlassen-{run}"), run)) < len(launcher) // 24:
+            if time.monotonic() > deadline:
+                raise RuntimeError("Wasm: Enter im Launcher startet kein Spiel")
+            time.sleep(1)
+        world(f"wasm-welt-{run}", run)
+        time.sleep(5)
+        guest.qmp.tap("esc")
+        time.sleep(3)
+        save_level(run, "wasmalt")
+        closed = guest.mark()
+        guest.qmp.click(812 + CASCADE * (run % 3), 100 + CASCADE * (run % 3), *guest.size)
+        guest.wait_finished("classicube", closed)
+        guest.log("Speicherstand: Wasm-Fassung 1.1.0 hat wasmalt gespeichert und ist beendet")
+
+    def native_save(first: int) -> int:
+        # a) frische Welt (Seed 1), wasmalt laden, als nativ speichern
+        run = first
+        mark = start(run)
+        fresh = idle_threshold(view(capture(f"frisch-{run}"), run), run)
+        if f"LINUXRUN SAVE classicube" not in serial_since(mark):
+            raise RuntimeError("Nativer Lauf ohne /save (LINUXRUN SAVE classicube fehlt)")
+        guest.qmp.tap("esc")
+        time.sleep(3)
+        load_level(run, fresh, "wasmalt")
+        guest.qmp.tap("esc")
+        time.sleep(3)
+        save_level(run, "nativ")
+        seconds = close_window(run, mark)
+        guest.log(f"Speicherstand: nativ gespeichert, geschlossen (exit 0, {seconds:.1f} s)")
+        # b) Neustart laedt nativ
+        run += 1
+        mark = start(run)
+        fresh = idle_threshold(view(capture(f"frisch-{run}"), run), run)
+        guest.qmp.tap("esc")
+        time.sleep(3)
+        load_level(run, fresh, "nativ")
+        guest.qmp.tap("esc")
+        time.sleep(3)
+        seconds = close_window(run, mark)
+        guest.log(f"Speicherstand: nativ nach Neustart geladen, geschlossen (exit 0, {seconds:.1f} s)")
+        return run + 1
+
+    def check_disk() -> None:
+        # "shutdown" haengt /data aus; unter KVM endet QEMU oft schon vor dem Loslassen der Taste (wie
+        # test-classicube-desktop.py). Massgeblich ist der Exitcode von QEMU.
+        try:
+            guest.shell("shutdown")
+        except ConnectionError:
+            pass
+        vm.wait(timeout=180)
+        if vm.returncode != 0:
+            raise RuntimeError(f"shutdown endete mit {vm.returncode}; Plattenstand unsicher")
+        _, _, read = desktop.fat16(desktop.disk_raw(vm_dir))
+        accounts = read.names(".zehos-apps/classicube")
+        if len(accounts) != 1:
+            raise RuntimeError(f"Ein Kontoordner erwartet: {accounts}")
+        folder = f".zehos-apps/classicube/{accounts[0]}"
+        sizes = []
+        for name in ("wasmalt", "nativ"):
+            data = read(f"{folder}/maps/{name}.cw")
+            if not data:
+                raise RuntimeError(f"maps/{name}.cw fehlt auf der Platte")
+            nbt = gzip.decompress(data)
+            if nbt[0] != 10 or nbt[3:3 + struct.unpack(">H", nbt[1:3])[0]] != b"ClassicWorld":
+                raise RuntimeError(f"maps/{name}.cw ist keine ClassicWorld")
+            sizes.append(f"{name}.cw {len(data)} Bytes")
+        if not read(f"{folder}/options.txt"):
+            raise RuntimeError("options.txt fehlt im App-Ordner")
+        guest.log("Platte: " + ", ".join(sizes) + ", options.txt vorhanden")
+
+    def memory_peak() -> tuple[int, int, int]:
+        # LINUXRUN OUT traegt stdout hexkodiert; Zeilen koennen ueber mehrere Ausgaben verteilt sein.
+        text = bytes.fromhex("".join(re.findall(r"LINUXRUN OUT ([0-9A-F]+)", serial_since(0)))).decode("latin-1")
+        values = [(int(rss), int(size)) for rss, size in re.findall(r"ZEHOS_MEM peak VmRSS=(\d+) kB VmSize=(\d+) kB", text)]
+        if not values:
+            raise RuntimeError("Keine ZEHOS_MEM-Zeile (Testfassung mit TEST=1?)")
+        return max(v[0] for v in values), max(v[1] for v in values), len(values)
 
     def multiplayer(first: int) -> None:
         nonlocal threshold
@@ -308,28 +462,35 @@ def main() -> int:
         guest.shell()
         if not args.no_multiplayer:
             guest.dhcp()
+        base = 0
+        if args.wasm_package:
+            guest.pkg("install-local /data/pkgs/classicube/1.1.0", "classicube 1.1.0 installiert.")
+            guest.desktop()
+            wasm_save(0)
+            guest.shell()
+            base = 1
         guest.pkg("native update --from /data/repo1", "Katalog v2 geladen (Generation 1, 2 Pakete).", 300)
         guest.pkg("native install --from /data/repo1 classicube", "v2 installiert: musl 1.2.6-r3, classicube 2.0.0-r1.", 300)
         guest.desktop()
 
-        for run in range(args.starts):
+        for run in range(base, base + args.starts):
             mark = start(run)
-            if run == 0:
+            if run == base:
                 # Messanzeige (Testfassung) alle 5 s im Chat; zwei Fenster abwarten und fotografieren.
                 time.sleep(12)
                 capture("messung")
-                guest.qmp.click(LEFT + 399, TOP + 259, *guest.size)
+                guest.qmp.click(LEFT + CASCADE * (run % 3) + 399, TOP + CASCADE * (run % 3) + 259, *guest.size)
                 time.sleep(2)
                 state = idle_threshold(view(capture("nach-fang"), run), run)
                 guest.qmp.hold("w", 1.5)
                 state = changed(state, "bewegung-w", "W veraendert die Ansicht nicht", run)
                 width, height = guest.size
                 for dx in range(1, 9):
-                    guest.qmp.move(LEFT + 399 + 20 * dx, TOP + 259, width, height)
+                    guest.qmp.move(LEFT + CASCADE * (run % 3) + 399 + 20 * dx, TOP + CASCADE * (run % 3) + 259, width, height)
                     time.sleep(.1)
                 state = changed(state, "blick-maus", "Mausbewegung dreht den Blick nicht", run)
                 for dy in range(1, 9):
-                    guest.qmp.move(LEFT + 399 + 160, TOP + 259 + 55 * dy, width, height)
+                    guest.qmp.move(LEFT + CASCADE * (run % 3) + 399 + 160, TOP + CASCADE * (run % 3) + 259 + 55 * dy, width, height)
                     time.sleep(.1)
                 state = changed(state, "blick-boden", "Blick nach unten veraendert die Ansicht nicht", run)
                 button("right")
@@ -342,11 +503,20 @@ def main() -> int:
             time.sleep(3)
             capture(f"pausenmenue-{run}")
             seconds = close_window(run, mark)
-            guest.log(f"Start {run + 1}: ueber X beendet (exit 0, {seconds:.1f} s, kein Signal)")
+            guest.log(f"Start {run - base + 1}: ueber X beendet (exit 0, {seconds:.1f} s, kein Signal)")
+        following = base + args.starts
+        if args.wasm_package:
+            following = native_save(following)
         if not args.no_multiplayer:
-            multiplayer(args.starts)
+            multiplayer(following)
+        rss, size, count = memory_peak()
+        guest.log(f"Speicher: hoechstens VmRSS {rss} kB ({rss / 1024:.1f} MiB), VmSize {size} kB "
+                  f"({size / 1024:.1f} MiB) ueber {count} Starts")
+        if args.wasm_package:
+            check_disk()
         print(f"CLASSICUBE_NATIVE_GUEST PASS {args.starts} Starts"
-              f"{'' if args.no_multiplayer else ' + Mehrspieler'}; Protokolle: {work}", flush=True)
+              f"{'' if args.no_multiplayer else ' + Mehrspieler'}{' + Speicherstand' if args.wasm_package else ''}"
+              f"; VmRSS max {rss} kB; Protokolle: {work}", flush=True)
         return 0
     except (RuntimeError, TimeoutError, StopIteration, AssertionError) as error:
         if guest.qmp:

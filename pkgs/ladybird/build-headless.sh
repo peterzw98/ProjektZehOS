@@ -20,12 +20,21 @@ export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=gcc
 export RUSTFLAGS="-C link-arg=--sysroot=$sysroot -C link-arg=-B$sysroot/usr/lib -C link-arg=-L$sysroot/usr/lib"
 export ZEHOS_SYSROOT="$sysroot"
 
+frontend=OFF
+targets=(AudioServer Compositor Hub ImageDecoder MediaServer RequestServer SystemProbe
+    VideoDecoderServer WebContent WebDriver WebRTCClient js)
+if [[ ${N6_WITH_ZEHOS_FRONTEND:-0} == 1 ]]; then
+    frontend=ON
+    targets+=(ladybird-zehos)
+fi
+
 cd "$src"
 cmake --preset Distribution -S "$src" -B "$build" \
     -DVCPKG_MANIFEST_INSTALL=OFF -DVCPKG_TARGET_TRIPLET=x64-linux -DVCPKG_HOST_TRIPLET=x64-linux \
     -DVCPKG_INSTALLED_DIR="$build/vcpkg_installed" -DVCPKG_CHAINLOAD_TOOLCHAIN_FILE="$toolchain" \
     -DZEHOS_SYSROOT="$sysroot" -DLADYBIRD_CACHE_DIR="$work/cache" -DENABLE_NETWORK_DOWNLOADS=OFF \
     -DENABLE_GUI_TARGETS=ON -DENABLE_QT_FRONTEND=OFF -DENABLE_JS_JIT=OFF -DBUILD_TESTING=OFF \
+    -DENABLE_ZEHOS_FRONTEND="$frontend" \
     -DLADYBIRD_ENABLE_CCACHE=OFF -DLADYBIRD_ENABLE_LTO=OFF -DLADYBIRD_GENERATE_SYMBOL_FILES=OFF \
     -DLADYBIRD_ENABLE_CPPTRACE=OFF -DENABLE_INSTALL_FREEDESKTOP_FILES=OFF \
     -DBUILD_SHARED_LIBS=OFF -DCMAKE_SKIP_RPATH=ON \
@@ -47,9 +56,7 @@ fi
 
 # Einzelprozess-Spitze und, falls verfügbar, Speichermaximum des Containers protokollieren.
 rc=0
-/usr/bin/time -v cmake --build "$build" --parallel "$jobs" --target \
-    AudioServer Compositor Hub ImageDecoder MediaServer RequestServer SystemProbe \
-    VideoDecoderServer WebContent WebDriver WebRTCClient js || rc=$?
+/usr/bin/time -v cmake --build "$build" --parallel "$jobs" --target "${targets[@]}" || rc=$?
 if [[ -r /sys/fs/cgroup/memory.peak ]]; then
     cat /sys/fs/cgroup/memory.peak > "$build/memory-peak-bytes.txt"
 fi
