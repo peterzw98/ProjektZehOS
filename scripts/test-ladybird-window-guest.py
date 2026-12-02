@@ -124,8 +124,72 @@ def check_input(guest, picture, run: int) -> None:
     print(f"LADYBIRD_INPUT PASS Lauf={run} Formular=Abc Fokusreset=1 Rad=1", flush=True)
 
 
+def check_navigation(guest, picture, background: bytes, run: int) -> None:
+    def wait_screen(check, name: str):
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            frame = picture(guest.shot(f"ladybird-nav-{name}-{run}"))
+            if result := check(frame):
+                return result
+            time.sleep(0.5)
+        raise RuntimeError(f"Ladybird-Navigation ohne sichtbaren Nachweis: {name}")
+
+    def chord(modifier: str, key: str) -> None:
+        guest.qmp.key(modifier, True)
+        try:
+            guest.qmp.tap(key)
+        finally:
+            guest.qmp.key(modifier, False)
+
+    # Der erste Bildmarker kann noch zu einem leeren Dokument gehören.
+    def start_origin(frame):
+        origin = content_origin(frame, background)
+        if origin is not None:
+            px, py = origin
+            if any(frame.at(px + dx, py + dy) != tuple(background)
+                   for dx in (35, 90, 150) for dy in (90, 121, 145, 180)):
+                return origin
+        return None
+
+    guest.qmp.move(8, 8, *guest.size)
+    x, y = wait_screen(start_origin, "start")
+    normal = (37, 69, 131)
+    changed = (150, 56, 51)
+    bar = (18, 41, 63)
+
+    def visible_button(frame, color):
+        return frame.at(x + 42, y + 40) == color
+
+    def visible_entry(frame):
+        return frame.at(x + 3, y + 3) == bar and any(
+            frame.at(x + column, y + row) != bar
+            for row in range(6, 20) for column in range(10, 90)
+        )
+
+    chord("ctrl", "l")
+    wait_screen(visible_entry, "adresszeile")
+    guest.qmp.text("abbruch")
+    guest.qmp.tap("esc")
+    wait_screen(lambda frame: start_origin(frame) == (x, y), "esc")
+
+    chord("ctrl", "l")
+    wait_screen(visible_entry, "zweite-adresse")
+    guest.qmp.line("file:///usr/lib/ladybird/share/Lagom/ladybird/nav.html")
+    wait_screen(lambda frame: visible_button(frame, normal), "enter")
+    chord("alt", "left")
+    wait_screen(lambda frame: start_origin(frame) == (x, y) and not visible_button(frame, normal), "zurueck")
+    chord("alt", "right")
+    wait_screen(lambda frame: visible_button(frame, normal), "vor")
+    guest.qmp.click(x + 88, y + 55, *guest.size)
+    wait_screen(lambda frame: visible_button(frame, changed), "geaendert")
+    guest.qmp.tap("f5")
+    wait_screen(lambda frame: visible_button(frame, normal), "neu-geladen")
+    chord("alt", "left")
+    guest.qmp.move(8, 8, *guest.size)
+
+
 def check_window(guest, helpers, compare, reference: Path, background: bytes, run: int,
-                 *, input_fixture: bool = False) -> None:
+                 *, input_fixture: bool = False, navigation_fixture: bool = False) -> None:
     picture = helpers["Picture"]
     mark = guest.mark()
     guest.launch("Ladybird")
@@ -139,6 +203,8 @@ def check_window(guest, helpers, compare, reference: Path, background: bytes, ru
 
     if input_fixture:
         check_input(guest, picture, run)
+    elif navigation_fixture:
+        check_navigation(guest, picture, background, run)
     else:
         guest.qmp.move(8, 8, *guest.size)
     deadline = time.monotonic() + 45
@@ -155,6 +221,8 @@ def check_window(guest, helpers, compare, reference: Path, background: bytes, ru
             result = compare(reference, content)
             if result is not None and result[3] == 0:
                 seconds = close_window(guest, helpers["rechner"], origin)
+                if navigation_fixture:
+                    print(f"LADYBIRD_NAV PASS Lauf={run} Enter=1 Esc=1 Zurueck=1 Vor=1 F5=1", flush=True)
                 print(f"LADYBIRD_WINDOW PASS Lauf={run} Stride={int(stride[1])} "
                       f"Max-RGB={result[2]} Pixel={result[3]}/{result[4]} Ende={seconds:.2f}s", flush=True)
                 return
@@ -170,7 +238,9 @@ def main() -> int:
     parser.add_argument("--work", type=Path, required=True, help="Neues Arbeitsverzeichnis")
     parser.add_argument("--accel", choices=("kvm", "tcg", "whpx"), default="kvm")
     parser.add_argument("--runs", type=int, default=3)
-    parser.add_argument("--input-fixture", action="store_true", help="Formular, Fokus, Rad und Link vor dem Bildvergleich")
+    fixture = parser.add_mutually_exclusive_group()
+    fixture.add_argument("--input-fixture", action="store_true", help="Formular, Fokus, Rad und Link vor dem Bildvergleich")
+    fixture.add_argument("--navigation-fixture", action="store_true", help="Adresszeile und Verlauf vor dem Bildvergleich")
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("--runs muss positiv sein")
@@ -204,7 +274,7 @@ def main() -> int:
         guest.desktop()
         for index in range(1, args.runs + 1):
             check_window(guest, helpers, png["vergleiche"], reference, background, index,
-                         input_fixture=args.input_fixture)
+                         input_fixture=args.input_fixture, navigation_fixture=args.navigation_fixture)
         return 0
     finally:
         if vm.poll() is None:
