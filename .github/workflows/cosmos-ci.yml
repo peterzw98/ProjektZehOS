@@ -50,7 +50,7 @@ jobs:
             if files=$(gh api "$FILES_URL" --paginate --jq '.[] | .filename, (.previous_filename // empty)') && [ -n "$files" ]; then
               grep -qvE '(\.md$|^docs/)' <<<"$files" || code=false
               # Kernel-nah: Quellen, Patches, Dotnet-Anteile und Buildkonfiguration.
-              grep -qE '^(src/|patches/|dotnet/|global\.json$|Directory\.|Packages\.slnx$|nativeaot-patcher\.slnx$)' <<<"$files" || kernel=false
+              grep -qE '^(src/|patches/|dotnet/|global\.json$|Directory\.|NuGet\.Config$|\.gitmodules$|Packages\.slnx$|nativeaot-patcher\.slnx$)' <<<"$files" || kernel=false
             fi
           fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
@@ -157,9 +157,9 @@ jobs:
         with:
           ref: ${{ env.ZEHOS_REF }}
           path: zehos
-          # build-cosmos.sh holt den Commit per "git fetch origin <sha>" aus diesem Repository (liegt hier selbst); das braucht
-          # Zugriff. Das Token ist nur lesend.
-          persist-credentials: true
+          # build-cosmos.sh holt den Commit per "git fetch origin <sha>"; das Repository ist öffentlich, der Abruf braucht kein
+          # Token. Ohne gespeicherte Zugangsdaten bekommt der aus dem PR gebaute Code keinen Lesetoken (Review 2.12.).
+          persist-credentials: false
 
       - name: Set up .NET 10
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -189,7 +189,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.nuget/packages
-          key: nuget-${{ runner.os }}-${{ env.ZEHOS_REF }}
+          key: nuget-${{ runner.os }}-${{ env.ZEHOS_REF }}-${{ hashFiles('zehos/**/*.csproj', 'zehos/Directory.*', 'zehos/global.json', 'zehos/**/NuGet.Config') }}
           restore-keys: nuget-${{ runner.os }}-
 
       - name: Build Cosmos from the state and install tools
