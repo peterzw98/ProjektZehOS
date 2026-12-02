@@ -1,16 +1,26 @@
 --- a/netsurf/content/fetch.c
 +++ b/netsurf/content/fetch.c
-@@ -463,6 +463,15 @@
+@@ -463,6 +463,25 @@
  	struct fetch *fetch;
  	lwc_string *scheme;
  
 +	/* ZehOS: Mixed Content blockieren: Ein nicht vom Benutzer ausgeloester
 +	 * http://-Abruf (Unterressource, Meta-Refresh, Favicon) einer
-+	 * HTTPS-Seite scheitert ohne Rueckfrage. */
++	 * HTTPS-Seite scheitert ohne Rueckfrage. Der Fehler muss asynchron
++	 * kommen: Ein synchroner Fehlercode aus fetch_start bricht die ganze
++	 * HTML-Seite ab (Fehlerseite statt Seite ohne Stylesheet). Deshalb
++	 * wird der Abruf auf eine unbekannte resource:-Adresse umgeleitet,
++	 * die der resource-Fetcher mit 404 beantwortet. */
 +	if (!verifiable && referer != NULL &&
 +	    nsurl_get_scheme_type(referer) == NSURL_SCHEME_HTTPS &&
 +	    nsurl_get_scheme_type(url) == NSURL_SCHEME_HTTP) {
-+		return NSERROR_BAD_URL;
++		static nsurl *zehos_blocked = NULL;
++		if (zehos_blocked == NULL &&
++		    nsurl_create("resource:zehos-mixed-content-blocked",
++				 &zehos_blocked) != NSERROR_OK) {
++			return NSERROR_BAD_URL;
++		}
++		url = zehos_blocked;
 +	}
 +
  	fetch = calloc(1, sizeof (*fetch));
