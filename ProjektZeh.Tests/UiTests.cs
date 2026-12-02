@@ -237,9 +237,9 @@ public sealed class UiTests
     [TestMethod]
     public void TileGrid_Wrap_ShowsWholePackageAppMessageOnTwoLines()
     {
-        // Gleiche Breite wie das Startmenue bei 1024 x 768 (31 Zeichen): nichts darf mit ~ gekuerzt werden.
-        (string first, string second) = UiTileGrid.Wrap("Es laeuft bereits eine Paket-App; zuerst beenden.", 31);
-        Assert.AreEqual("Es laeuft bereits eine", first);
-        Assert.AreEqual("Paket-App; zuerst beenden.", second);
+        // Startmenue bei 1024 x 768 mit 16-px-Zeichen: 552 / 16 = 34 Zeichen je Zeile, nichts darf mit ~ gekuerzt werden.
+        (string first, string second) = UiTileGrid.Wrap("Es laeuft bereits eine Paket-App; zuerst beenden.", 34);
+        Assert.AreEqual("Es laeuft bereits eine Paket-App;", first);
+        Assert.AreEqual("zuerst beenden.", second);
     }
 }

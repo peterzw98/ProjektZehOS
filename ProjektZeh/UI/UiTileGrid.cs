@@ -98,7 +98,7 @@ internal sealed class UiTileGrid : UiControl
             int last = ColumnMajor ? Math.Min(items.Length, columns * rows) - 1 : items.Length - 1;
             SelectedIndex = Math.Clamp(SelectedIndex + delta, 0, last);
             clicked = -1;
-            if (!ColumnMajor) first = Math.Clamp(first, Math.Max(0, (SelectedIndex / columns - rows + 1) * columns), SelectedIndex / columns * columns);
+            EnsureSelectedVisible();
         }
         // Nach einer kleineren Aufloesung koennen gespeicherte Symbole ausserhalb des Rasters liegen; diese nicht unsichtbar starten.
         bool visible = !ColumnMajor || SelectedIndex < columns * rows;
@@ -112,6 +112,15 @@ internal sealed class UiTileGrid : UiControl
         int height = Math.Clamp((int)((long)trackHeight * visibleRows / totalRows), Math.Min(16, trackHeight), trackHeight);
         int top = (int)((long)(trackHeight - height) * Math.Clamp(firstRow, 0, totalRows - visibleRows) / (totalRows - visibleRows));
         return (top, height);
+    }
+
+    /// <summary>Blaettert so, dass die gewaehlte Kachel nach einer Groessenaenderung des Rasters sichtbar bleibt.</summary>
+    public void EnsureSelectedVisible()
+    {
+        Measure();
+        if (ColumnMajor || SelectedIndex < 0) return;
+        int row = SelectedIndex / columns;
+        first = Math.Clamp(first, Math.Max(0, (row - rows + 1) * columns), row * columns);
     }
 
     private int MaxFirst => Math.Max(0, ((items.Length + columns - 1) / columns - rows) * columns);
@@ -177,7 +186,7 @@ internal sealed class UiTileGrid : UiControl
     private void Shadowed(PixelSurface surface, UiPainter painter, string text, int left, int top, int labelColumns) =>
         painter.Text(surface, text, left + (TileWidth - text.Length * GlyphWidth) / 2 + 1, top + 1, labelColumns * GlyphWidth, unchecked((int)0xff000000));
 
-    /// <summary>Teilt einen Namen an einem Leerzeichen oder hart auf hoechstens zwei Zeilen; Rest wird mit ~ gekuerzt.</summary>
+    /// <summary>Teilt einen Text an einem Leerzeichen oder hart auf bis zu zwei Zeilen; was auch dann nicht passt (mehr als zwei Zeilen), wird in der zweiten Zeile mit ~ gekuerzt.</summary>
     internal static (string, string) Wrap(string text, int columns)
     {
         if (text.Length <= columns) return (text, "");

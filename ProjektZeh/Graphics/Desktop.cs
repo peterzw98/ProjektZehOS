@@ -64,13 +64,7 @@ internal sealed class Desktop
     private long now;
     private long clockNextRead = long.MinValue;
     private string clock = "";
-    private string status = "";
-    // Eine lange Meldung bricht auf zwei Zeilen um und braucht dafuer eine Zeile mehr Platz; deshalb neu anordnen.
-    private string menuStatus
-    {
-        get => status;
-        set { if (value == status) return; status = value; LayoutMenu(); }
-    }
+    private string menuStatus = "";
     private readonly DesktopSession? session;
     private readonly LoginScreen? login;
     private int generation;
@@ -210,7 +204,7 @@ internal sealed class Desktop
         var created = app.Create(painter);
         if (created == null)
         {
-            menuStatus = "Es laeuft bereits eine Paket-App; zuerst beenden.";
+            SetMenuStatus("Es laeuft bereits eine Paket-App; zuerst beenden.");
             return false;
         }
         return OpenApplication(app.Name, AppIcon.Pong, created, 640, 400 + Window.TitleHeight, 680, 440 + Window.TitleHeight);
@@ -286,7 +280,7 @@ internal sealed class Desktop
         menu.Focus(search);
         // Jede Suche beginnt leer; sonst haengt neuer Text an die letzte Suche an und findet nichts.
         search.SetText("");
-        menuStatus = "";
+        SetMenuStatus("");
         menuOpen = true;
         RefreshExternal();
     }
@@ -344,7 +338,7 @@ internal sealed class Desktop
 
     private void OpenPowerMenu()
     {
-        menuStatus = "";
+        SetMenuStatus("");
         var rows = new UiRect(0, 0, PopupWidth(powerItems), powerItems.Length * PopupRowHeight + 8);
         OpenPopup(powerItems, power.Bounds.X + power.Bounds.Width - rows.Width, power.Bounds.Y - rows.Height - 8);
     }
@@ -412,12 +406,12 @@ internal sealed class Desktop
         int existing = names.FindIndex(item => string.Equals(item, name, StringComparison.OrdinalIgnoreCase));
         if (existing >= 0) names.RemoveAt(existing);
         // Das Trennzeichen der Einstellungsdatei darf nicht im Namen stehen; mehr Symbole als Plaetze waeren unsichtbar.
-        else if (name.Contains('|', StringComparison.Ordinal)) { menuStatus = "Dieser Name kann nicht auf den Desktop gelegt werden."; return; }
-        else if (shortcuts.Count >= Math.Min(DesktopSettings.MaximumShortcuts, desktopIcons.Capacity)) { menuStatus = "Kein freier Platz fuer weitere Desktopsymbole."; return; }
+        else if (name.Contains('|', StringComparison.Ordinal)) { SetMenuStatus("Dieser Name kann nicht auf den Desktop gelegt werden."); return; }
+        else if (shortcuts.Count >= Math.Min(DesktopSettings.MaximumShortcuts, desktopIcons.Capacity)) { SetMenuStatus("Kein freier Platz fuer weitere Desktopsymbole."); return; }
         else names.Add(name);
         // Apply speichert sofort; ohne Laufwerk gilt die Auswahl nur fuer die Sitzung und der Grund wird angezeigt.
         var result = Preferences.Apply(Preferences.Settings with { Shortcuts = [.. names] });
-        menuStatus = result.IsOK() ? "" : Preferences.Status;
+        SetMenuStatus(result.IsOK() ? "" : Preferences.Status);
         RebuildShortcuts();
     }
 
@@ -569,11 +563,11 @@ internal sealed class Desktop
         try
         {
             var result = shell.ExecuteLine(command, output);
-            menuStatus = result.IsOK() ? "Energieaktion wurde nicht ausgefuehrt." : result.Message;
+            SetMenuStatus(result.IsOK() ? "Energieaktion wurde nicht ausgefuehrt." : result.Message);
         }
         catch (Exception error)
         {
-            menuStatus = "Energieaktion fehlgeschlagen: " + error.Message;
+            SetMenuStatus("Energieaktion fehlgeschlagen: " + error.Message);
         }
         finally { shell.Close(); }
     }
@@ -594,6 +588,19 @@ internal sealed class Desktop
 
     private const int FooterHeight = 64;
 
+    // Eine lange Meldung bricht auf zwei Zeilen um und nimmt dem Kachelraster dafuer eine Zeile; deshalb neu anordnen.
+    private void SetMenuStatus(string value)
+    {
+        if (value == menuStatus) return;
+        menuStatus = value;
+        LayoutMenu();
+    }
+
+    internal UiRect MenuListBounds => appList.Bounds;
+    internal int MenuHintTop => HintTop;
+    internal int MenuSelectedIndex => appList.SelectedIndex;
+    internal int MenuTileAt(int x, int y) => appList.IndexAt(x, y);
+
     private void LayoutMenu()
     {
         // Mittig ueber der Taskleiste wie in Windows 11; unten nur Benutzer und Ein/Aus.
@@ -605,6 +612,8 @@ internal sealed class Desktop
         power.Bounds = new(menuBounds.X + menuWidth - 24 - 44, footerTop + (FooterHeight - 44) / 2, 44, 44);
         int listTop = AppsHeaderTop + glyphHeight + 8;
         appList.Bounds = new(left, listTop, inner, Math.Max(48, HintTop - 8 - listTop));
+        // Schrumpft das Raster (zweizeilige Meldung), darf die Kachel, die sie ausgeloest hat, nicht aus dem Bild rutschen.
+        appList.EnsureSelectedVisible();
     }
 
     private void LayoutIcons() => desktopIcons.Bounds = new(8, 8, Math.Max(1, width - 16), Math.Max(1, height - BarHeight - 16));
