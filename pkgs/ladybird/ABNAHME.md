@@ -46,3 +46,9 @@ Die Ausgabe des ELF-Skripts ordnete 38 statische Archive 27 vcpkg-Ports mit Lize
 Der Katalog enthält neun Pakete. Größte Einzeldatei ist WebContent mit 166.473.608 Byte (158,8 MiB). Das Testrepo blieb lokal. Das zum MSI übertragene Archiv umfasste 244.692.631 Byte mit überprüfter SHA-256 `f003c8fc2c1d21e877a6a89f10898295fac83d7ad808fa76a9dd7c255b99e78a`. `Hub --help` lief im musl-Builder mit dem gepackten Ressourcenlayout.
 
 Der gezielte Python-Test zum Headless-Paket bestand. In der vollständigen Python-Suite bestanden 668 von 679 Tests, neun wurden übersprungen. Die beiden übrigen Fehler betrafen byteweise Vergleiche der Doom- und Rechner-Quelldateien im Story-Stand mit unterschiedlichen Zeilenenden. Der Abgleich der relativen Dokumentationslinks war erfolgreich.
+
+## Gastabnahme
+
+WHPX unter Windows mit einer vCPU und 2.048 MiB RAM. Test-ISO aus `3f8389ac` mit SHA-256 `eaaa2b30941b84fc22227fbedc600d0dd02a618f4a48afb7261c328465f5bd8f`. Die Gastprobe aus `ec839f4f` lud den signierten Neun-Pakete-Katalog. Installieren dauerte 269 Sekunden. Alle fünf Auflösungen für Programme, Theme, ICU und Fontconfig waren korrekt. `remove ladybird` entfernte die Anwendung in 65 Sekunden, `remove --unused` die übrigen acht Pakete in 16 Sekunden. Der js-Pfad fehlte anschließend und ein zweiter Aufruf von `remove --unused` meldete einen leeren Bestand. Die Probe startete die Browserprogramme nicht.
+
+Der Clerk bestätigte beide KVM-Läufe auf MSI mit demselben Testrepo und ISO. SMP 1 installierte den Satz in 94 Sekunden, SMP 4 in 85 Sekunden. Beide Läufe bestätigten den Katalog, alle neun installierten Pakete, die fünf Pfadauflösungen und die Entfernung samt Abhängigkeiten. Beide endeten mit Exit 0. Die KVM-Protokolle liegen beim Clerk unter `results/n6b-ec839f4f-smp1/` und `results/n6b-ec839f4f-smp4/`. Er entfernte die temporären Platten, das Testrepo und seinen Worktree. TCG und VMware bleiben offen.
