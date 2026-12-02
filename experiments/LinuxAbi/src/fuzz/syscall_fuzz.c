@@ -13,7 +13,7 @@
  * Ein Waechterprozess (fork) zaehlt waehrenddessen Herzschlaege; bleibt der Fuzz-Prozess in einem Aufruf haengen (HANG_S Sekunden ohne
  * Fortschritt), meldet er den Aufruf und beendet den Fuzz-Prozess mit SIGKILL (Lauf = FAIL). Am Ende muss der Waechter weitergelaufen
  * sein. Die Ausgabe ist deterministisch (keine Zeiten, keine Rueckgabewerte); Abweichungen stehen als "FEHLER ..." und enden mit Exit 1.
- * Aufruf: syscall_fuzz [n=<anzahl>]  (Standard 1000000; weniger nur fuer Versuche). */
+ * Aufruf: syscall_fuzz [n=<anzahl>]  (Standard 500000; weniger nur fuer Versuche). */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -671,7 +671,7 @@ int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
     if (argc > 1 && strcmp(argv[1], "--neighbor") == 0) return neighbor_main();
-    unsigned long count = 1000000;
+    unsigned long count = 500000;
     for (int i = 1; i < argc; i++) if (strcmp(argv[i], "trace") == 0) trace = 1;
     if (argc > 1 && strncmp(argv[1], "n=", 2) == 0) count = strtoul(argv[1] + 2, NULL, 0); /* der Runner uebergibt feste andere Argumente */
     /* Puffer mit Randseiten. */

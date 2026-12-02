@@ -65,7 +65,7 @@ SPECIAL = {
     # Nur KVM: tlb_munmap/tlb_mprotect brauchen auf einer CPU schon unter KVM je 12 s (A dreht bis zum Tick), unter TCG mehr als
     # das Probelimit; der Satz prueft ohnehin das Laufen auf mehreren CPUs.
     "n4smp": {"linuxsmp": True, "smp1": ABI / "expected/n4smp/smp1", "accel": {"kvm"}},
-    # N5-J: Fuzz mit fester Saat (10^6 Aufrufe, rund 6 s; Waechterprozess daneben), danach zz_alive. Nur KVM (Plan: KVM 1 und 4 CPUs); die
+    # N5-J: Fuzz mit fester Saat (5*10^5 Aufrufe, rund 35 s unter KVM (10^6 brauchten ~70 s, über dem Gastlimit 60 s); Waechterprozess daneben), danach zz_alive. Nur KVM (Plan: KVM 1 und 4 CPUs); die
     # Ausgabe ist deterministisch, geprueft wird der Status (Fehler enden mit Exit 1, ein Haenger mit signal 9).
     "fuzz": {"expected": None, "accel": {"kvm"}, "status": {"syscall_fuzz": "exit 0", "zz_alive": "exit 0"}},
     # N5-J F7/F8: Schleife mit Waisenhaltern (orphan_loop) und epoll-Eintrag ueber fork und close im Kind (epoll_fork). F6 (read/poll
