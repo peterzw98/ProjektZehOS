@@ -5,49 +5,17 @@ using ProjektZeh.Security;
 using ProjektZeh.Shared;
 using ProjektZeh.Storage;
 
-namespace ProjektZeh.Runtime.Wasm;
+namespace ProjektZeh.Storage.AppSave;
 
 /// <summary>WASI-Fehlernummern (wasi_snapshot_preview1), die der App-Speicher meldet.</summary>
-internal static class WasiErrno
+internal static class AppSaveErrno
 {
     public const int Success = 0, Access = 2, BadFile = 8, Busy = 10, Exists = 20, FileTooLarge = 22, Invalid = 28, Io = 29,
         IsDirectory = 31, TooManyFiles = 33, NotFound = 44, NoSpace = 51, NotDirectory = 54, NotEmpty = 55;
 }
 
-/// <summary>
-/// Ordnereintraege im WASI-dirent-Format: d_next (u64, Cookie des naechsten Eintrags), d_ino (u64), d_namlen (u32),
-/// d_type (u8), 3 Byte Fuellung, danach der Name. Ein am Pufferende abgeschnittener Eintrag ist erlaubt; die WASI-libc
-/// erkennt den vollen Puffer und fragt mit groesserem Puffer erneut.
-/// </summary>
-internal static class WasiDirectoryEntries
-{
-    private const int HeaderBytes = 24;
-
-    public static int Write((string Name, bool Directory)[] entries, ulong cookie, Span<byte> buffer)
-    {
-        int used = 0;
-        Span<byte> header = stackalloc byte[HeaderBytes];
-        for (ulong index = cookie; index < (ulong)entries.Length && used < buffer.Length; index++)
-        {
-            byte[] name = System.Text.Encoding.UTF8.GetBytes(entries[index].Name);
-            header.Clear();
-            System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(header, index + 1);
-            System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(header[8..], index + 1);
-            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(header[16..], (uint)name.Length);
-            header[20] = entries[index].Directory ? (byte)3 : (byte)4;
-            int count = Math.Min(HeaderBytes, buffer.Length - used);
-            header[..count].CopyTo(buffer[used..]);
-            used += count;
-            count = Math.Min(name.Length, buffer.Length - used);
-            name.AsSpan(0, count).CopyTo(buffer[used..]);
-            used += count;
-        }
-        return used;
-    }
-}
-
 /// <summary>Grenzen je App und Konto (Spec 2026-11-17-app-storage-13-4.md §1).</summary>
-internal sealed record WasmSaveLimits(long TotalBytes = 64L * 1024 * 1024, int Entries = 1024, int FileBytes = 16 * 1024 * 1024,
+internal sealed record AppSaveLimits(long TotalBytes = 64L * 1024 * 1024, int Entries = 1024, int FileBytes = 16 * 1024 * 1024,
     int BufferBytes = 16 * 1024 * 1024, int WritableFiles = 8);
 
 /// <summary>
@@ -56,7 +24,7 @@ internal sealed record WasmSaveLimits(long TotalBytes = 64L * 1024 * 1024, int E
 /// <see cref="FileService.WriteBytes"/> (Temp + Rename mit Sicherung) ersetzt; so bleibt nach einem Abbruch die alte oder
 /// die neue Fassung, nie eine halbe. Alle Ergebnisse sind WASI-Fehlernummern, nie Ausnahmen.
 /// </summary>
-internal sealed class WasmSaveStore
+internal sealed class AppSaveStore
 {
     private sealed class Entry(string path, bool directory, bool writable)
     {
@@ -72,7 +40,7 @@ internal sealed class WasmSaveStore
     private readonly Func<bool> writesBlocked;
     private readonly Func<string, bool, ResultErr>? pathGuard;
     private readonly Func<string, ResultObject<(long TotalBytes, long AvailableBytes)>>? diskSpace;
-    private readonly WasmSaveLimits limits;
+    private readonly AppSaveLimits limits;
     private readonly Func<int, byte[]?> allocate;
     private readonly Func<Func<int>, int> disk;
     private readonly StringComparison comparison;
@@ -88,8 +56,8 @@ internal sealed class WasmSaveStore
     /// Fuehrt jede Plattenoperation unter der gemeinsamen Schreibsperre aus (<see cref="AppStorageGate.Run"/>), damit
     /// Aushaengen und Energieaktionen nicht mitten in ein Ersetzen fallen; ohne Angabe direkt.
     /// </param>
-    public WasmSaveStore(string root, Func<bool> writesBlocked, Func<string, bool, ResultErr>? pathGuard = null,
-        Func<string, ResultObject<(long TotalBytes, long AvailableBytes)>>? diskSpace = null, WasmSaveLimits? limits = null,
+    public AppSaveStore(string root, Func<bool> writesBlocked, Func<string, bool, ResultErr>? pathGuard = null,
+        Func<string, ResultObject<(long TotalBytes, long AvailableBytes)>>? diskSpace = null, AppSaveLimits? limits = null,
         Func<Func<int>, int>? disk = null, StringComparison comparison = StringComparison.OrdinalIgnoreCase,
         Func<int, byte[]?>? allocate = null)
     {
@@ -101,9 +69,27 @@ internal sealed class WasmSaveStore
         this.writesBlocked = writesBlocked;
         this.pathGuard = pathGuard;
         this.diskSpace = diskSpace;
-        this.limits = limits ?? new WasmSaveLimits();
+        this.limits = limits ?? new AppSaveLimits();
         // Ohne Rechteverwaltung wie die Kontendatei: der Waechter prueft Symlinks und Mountgrenzen.
         files = new FileService(this.root, pathGuard: pathGuard, diskSpace: diskSpace) { AllocateBuffer = this.allocate };
+    }
+
+    /// <summary>
+    /// true, wenn der letzte NoSpace-Fehler die Quote der App (Gesamtgroesse oder Eintraege) traf statt Puffer oder Datentraeger;
+    /// native Laeufe melden dann -EDQUOT, Wasm bleibt bei NoSpace (WASI-Verhalten unveraendert).
+    /// </summary>
+    public bool LastNoSpaceWasQuota { get; private set; }
+
+    private int QuotaExceeded()
+    {
+        LastNoSpaceWasQuota = true;
+        return AppSaveErrno.NoSpace;
+    }
+
+    private int NoRoom()
+    {
+        LastNoSpaceWasQuota = false;
+        return AppSaveErrno.NoSpace;
     }
 
     /// <summary>Speicherbedarf der offenen Dateien; begrenzt den Kernel-Heap je Instanz.</summary>
@@ -112,29 +98,29 @@ internal sealed class WasmSaveStore
     public int Open(string relative, bool create, bool exclusive, bool truncate, bool directory, bool write, out int handle)
     {
         handle = 0;
-        if ((create || truncate || write) && writesBlocked()) return WasiErrno.Busy;
+        if ((create || truncate || write) && writesBlocked()) return AppSaveErrno.Busy;
         int status = Resolve(relative, out string path);
-        if (status != WasiErrno.Success) return status;
+        if (status != AppSaveErrno.Success) return status;
         if (directory)
         {
-            if (create || truncate || write) return WasiErrno.Invalid;
-            if (!DirectoryExists(path)) return FileExists(path) ? WasiErrno.NotDirectory : WasiErrno.NotFound;
+            if (create || truncate || write) return AppSaveErrno.Invalid;
+            if (!DirectoryExists(path)) return FileExists(path) ? AppSaveErrno.NotDirectory : AppSaveErrno.NotFound;
             handle = Add(new Entry(path, true, false));
-            return WasiErrno.Success;
+            return AppSaveErrno.Success;
         }
-        if (DirectoryExists(path)) return WasiErrno.IsDirectory;
+        if (DirectoryExists(path)) return AppSaveErrno.IsDirectory;
         bool exists = FileExists(path);
-        if (exists && create && exclusive) return WasiErrno.Exists;
-        if (!exists && !create) return WasiErrno.NotFound;
-        if (write && CountWritable() >= limits.WritableFiles) return WasiErrno.TooManyFiles;
-        if (!exists && Usage().Entries >= limits.Entries) return WasiErrno.NoSpace;
+        if (exists && create && exclusive) return AppSaveErrno.Exists;
+        if (!exists && !create) return AppSaveErrno.NotFound;
+        if (write && CountWritable() >= limits.WritableFiles) return AppSaveErrno.TooManyFiles;
+        if (!exists && Usage().Entries >= limits.Entries) return QuotaExceeded();
 
         byte[] data = [];
         if (exists && !truncate)
         {
             long size = FileLength(path);
-            if (size > limits.FileBytes) return WasiErrno.FileTooLarge;
-            if (buffered + size > limits.BufferBytes) return WasiErrno.NoSpace;
+            if (size > limits.FileBytes) return AppSaveErrno.FileTooLarge;
+            if (buffered + size > limits.BufferBytes) return NoRoom();
             var read = files.ReadBytes(path, limits.FileBytes);
             if (!read.IsOK()) return Failed(read.Status);
             data = read.Value!;
@@ -148,73 +134,73 @@ internal sealed class WasmSaveStore
         {
             entry.Dirty = true;
             status = Persist(entry);
-            if (status != WasiErrno.Success) return status;
+            if (status != AppSaveErrno.Success) return status;
         }
         buffered += data.Length;
         handle = Add(entry);
-        return WasiErrno.Success;
+        return AppSaveErrno.Success;
     }
 
     public int Read(int handle, long offset, Span<byte> target, out int read)
     {
         read = 0;
-        if (!open.TryGetValue(handle, out var entry) || entry.Directory) return WasiErrno.BadFile;
-        if (offset < 0) return WasiErrno.Invalid;
-        if (offset >= entry.Length) return WasiErrno.Success;
+        if (!open.TryGetValue(handle, out var entry) || entry.Directory) return AppSaveErrno.BadFile;
+        if (offset < 0) return AppSaveErrno.Invalid;
+        if (offset >= entry.Length) return AppSaveErrno.Success;
         read = (int)Math.Min(target.Length, entry.Length - offset);
         entry.Data.AsSpan((int)offset, read).CopyTo(target);
-        return WasiErrno.Success;
+        return AppSaveErrno.Success;
     }
 
     public int Write(int handle, long offset, ReadOnlySpan<byte> data, out int written)
     {
         written = 0;
-        if (!open.TryGetValue(handle, out var entry) || entry.Directory || !entry.Writable) return WasiErrno.BadFile;
-        if (offset < 0) return WasiErrno.Invalid;
-        if (writesBlocked()) return WasiErrno.Busy;
+        if (!open.TryGetValue(handle, out var entry) || entry.Directory || !entry.Writable) return AppSaveErrno.BadFile;
+        if (offset < 0) return AppSaveErrno.Invalid;
+        if (writesBlocked()) return AppSaveErrno.Busy;
         long end = offset + data.Length;
         int status = Grow(entry, Math.Max(end, entry.Length));
-        if (status != WasiErrno.Success) return status;
+        if (status != AppSaveErrno.Success) return status;
         data.CopyTo(entry.Data.AsSpan((int)offset));
         entry.Length = (int)Math.Max(end, entry.Length);
         entry.Dirty = true;
         written = data.Length;
-        return WasiErrno.Success;
+        return AppSaveErrno.Success;
     }
 
     public long Size(int handle) => open.TryGetValue(handle, out var entry) && !entry.Directory ? entry.Length : -1;
 
     public int SetSize(int handle, long size)
     {
-        if (!open.TryGetValue(handle, out var entry) || entry.Directory || !entry.Writable) return WasiErrno.BadFile;
-        if (size < 0) return WasiErrno.Invalid;
-        if (writesBlocked()) return WasiErrno.Busy;
+        if (!open.TryGetValue(handle, out var entry) || entry.Directory || !entry.Writable) return AppSaveErrno.BadFile;
+        if (size < 0) return AppSaveErrno.Invalid;
+        if (writesBlocked()) return AppSaveErrno.Busy;
         int status = Grow(entry, size);
-        if (status != WasiErrno.Success) return status;
+        if (status != AppSaveErrno.Success) return status;
         if (size < entry.Length) entry.Data.AsSpan((int)size, entry.Length - (int)size).Clear();
         entry.Length = (int)size;
         entry.Dirty = true;
-        return WasiErrno.Success;
+        return AppSaveErrno.Success;
     }
 
     /// <summary>fd_filestat_get: Zeit je offenem Handle; Cosmos liefert keine Aenderungszeit, daher 0 = unbekannt.</summary>
     public int Fstat(int handle, out ulong modifiedNs)
     {
         modifiedNs = 0;
-        return open.ContainsKey(handle) ? WasiErrno.Success : WasiErrno.BadFile;
+        return open.ContainsKey(handle) ? AppSaveErrno.Success : AppSaveErrno.BadFile;
     }
 
     public int Sync(int handle)
     {
-        if (!open.TryGetValue(handle, out var entry)) return WasiErrno.BadFile;
-        return entry.Dirty ? Persist(entry) : WasiErrno.Success;
+        if (!open.TryGetValue(handle, out var entry)) return AppSaveErrno.BadFile;
+        return entry.Dirty ? Persist(entry) : AppSaveErrno.Success;
     }
 
     /// <summary>Schreibt ausstehende Aenderungen und gibt den Puffer in jedem Fall frei.</summary>
     public int Close(int handle)
     {
-        if (!open.TryGetValue(handle, out var entry)) return WasiErrno.BadFile;
-        int status = entry.Dirty ? Persist(entry) : WasiErrno.Success;
+        if (!open.TryGetValue(handle, out var entry)) return AppSaveErrno.BadFile;
+        int status = entry.Dirty ? Persist(entry) : AppSaveErrno.Success;
         buffered -= entry.Data.Length;
         open.Remove(handle);
         return status;
@@ -231,66 +217,66 @@ internal sealed class WasmSaveStore
         size = 0;
         directory = false;
         int status = Resolve(relative, out string path);
-        if (status != WasiErrno.Success) return status;
-        if (DirectoryExists(path)) { directory = true; return WasiErrno.Success; }
-        if (!FileExists(path)) return WasiErrno.NotFound;
+        if (status != AppSaveErrno.Success) return status;
+        if (DirectoryExists(path)) { directory = true; return AppSaveErrno.Success; }
+        if (!FileExists(path)) return AppSaveErrno.NotFound;
         size = FileLength(path);
-        return WasiErrno.Success;
+        return AppSaveErrno.Success;
     }
 
     /// <summary>Eintraege eines geoeffneten Ordners, ohne interne .zehos--Dateien des Dateidienstes.</summary>
     public int List(int handle, out (string Name, bool Directory)[] entries)
     {
         entries = [];
-        if (!open.TryGetValue(handle, out var entry) || !entry.Directory) return WasiErrno.BadFile;
+        if (!open.TryGetValue(handle, out var entry) || !entry.Directory) return AppSaveErrno.BadFile;
         return List(entry.Path, out entries);
     }
 
     public int CreateDirectory(string relative)
     {
-        if (writesBlocked()) return WasiErrno.Busy;
+        if (writesBlocked()) return AppSaveErrno.Busy;
         int status = Resolve(relative, out string path);
-        if (status != WasiErrno.Success) return status;
-        if (path == root) return WasiErrno.Exists;
-        if (DirectoryExists(path) || FileExists(path)) return WasiErrno.Exists;
-        if (!DirectoryExists(Path.GetDirectoryName(path)!)) return WasiErrno.NotFound;
+        if (status != AppSaveErrno.Success) return status;
+        if (path == root) return AppSaveErrno.Exists;
+        if (DirectoryExists(path) || FileExists(path)) return AppSaveErrno.Exists;
+        if (!DirectoryExists(Path.GetDirectoryName(path)!)) return AppSaveErrno.NotFound;
         var usage = Usage();
-        if (usage.Entries >= limits.Entries || usage.Bytes + DirectoryBytes > limits.TotalBytes) return WasiErrno.NoSpace;
+        if (usage.Entries >= limits.Entries || usage.Bytes + DirectoryBytes > limits.TotalBytes) return QuotaExceeded();
         return disk(() =>
         {
             var created = files.CreateDirectory(path);
-            return created.IsOK() ? WasiErrno.Success : Failed(created);
+            return created.IsOK() ? AppSaveErrno.Success : Failed(created);
         });
     }
 
     public int RemoveDirectory(string relative)
     {
-        if (writesBlocked()) return WasiErrno.Busy;
+        if (writesBlocked()) return AppSaveErrno.Busy;
         int status = Resolve(relative, out string path);
-        if (status != WasiErrno.Success) return status;
-        if (path == root) return WasiErrno.Access;
-        if (!DirectoryExists(path)) return FileExists(path) ? WasiErrno.NotDirectory : WasiErrno.NotFound;
+        if (status != AppSaveErrno.Success) return status;
+        if (path == root) return AppSaveErrno.Access;
+        if (!DirectoryExists(path)) return FileExists(path) ? AppSaveErrno.NotDirectory : AppSaveErrno.NotFound;
         status = List(path, out var children);
-        if (status != WasiErrno.Success) return status;
-        if (children.Length != 0) return WasiErrno.NotEmpty;
+        if (status != AppSaveErrno.Success) return status;
+        if (children.Length != 0) return AppSaveErrno.NotEmpty;
         return disk(() =>
         {
             var removed = files.DeleteDirectory(path);
-            return removed.IsOK() ? WasiErrno.Success : Failed(removed);
+            return removed.IsOK() ? AppSaveErrno.Success : Failed(removed);
         });
     }
 
     public int Unlink(string relative)
     {
-        if (writesBlocked()) return WasiErrno.Busy;
+        if (writesBlocked()) return AppSaveErrno.Busy;
         int status = Resolve(relative, out string path);
-        if (status != WasiErrno.Success) return status;
-        if (DirectoryExists(path)) return WasiErrno.IsDirectory;
-        if (!FileExists(path)) return WasiErrno.NotFound;
+        if (status != AppSaveErrno.Success) return status;
+        if (DirectoryExists(path)) return AppSaveErrno.IsDirectory;
+        if (!FileExists(path)) return AppSaveErrno.NotFound;
         return disk(() =>
         {
             var removed = files.DeleteFile(path);
-            return removed.IsOK() ? WasiErrno.Success : Failed(removed);
+            return removed.IsOK() ? AppSaveErrno.Success : Failed(removed);
         });
     }
 
@@ -300,57 +286,57 @@ internal sealed class WasmSaveStore
     /// </summary>
     public int Rename(string fromRelative, string toRelative)
     {
-        if (writesBlocked()) return WasiErrno.Busy;
+        if (writesBlocked()) return AppSaveErrno.Busy;
         int status = Resolve(fromRelative, out string from);
-        if (status != WasiErrno.Success) return status;
+        if (status != AppSaveErrno.Success) return status;
         status = Resolve(toRelative, out string target);
-        if (status != WasiErrno.Success) return status;
-        if (from == root || target == root) return WasiErrno.Access;
+        if (status != AppSaveErrno.Success) return status;
+        if (from == root || target == root) return AppSaveErrno.Access;
         // Gleicher Name (auf FAT auch nur in anderer Schreibweise): nichts zu tun. Sonst loeschte das Ersetzen unten die
         // einzige Fassung (Review). Eine reine Aenderung der Schreibweise bleibt damit ohne Wirkung.
         if (string.Equals(from, target, comparison))
-            return FileExists(from) || DirectoryExists(from) ? WasiErrno.Success : WasiErrno.NotFound;
-        if (target.StartsWith(from + Path.DirectorySeparatorChar, comparison)) return WasiErrno.Invalid;
-        if (DirectoryExists(from)) return DirectoryExists(target) || FileExists(target) ? WasiErrno.Exists : MovedDirectory(from, target);
-        if (!FileExists(from)) return WasiErrno.NotFound;
-        if (DirectoryExists(target)) return WasiErrno.IsDirectory;
-        if (!DirectoryExists(Path.GetDirectoryName(target)!)) return WasiErrno.NotFound;
+            return FileExists(from) || DirectoryExists(from) ? AppSaveErrno.Success : AppSaveErrno.NotFound;
+        if (target.StartsWith(from + Path.DirectorySeparatorChar, comparison)) return AppSaveErrno.Invalid;
+        if (DirectoryExists(from)) return DirectoryExists(target) || FileExists(target) ? AppSaveErrno.Exists : MovedDirectory(from, target);
+        if (!FileExists(from)) return AppSaveErrno.NotFound;
+        if (DirectoryExists(target)) return AppSaveErrno.IsDirectory;
+        if (!DirectoryExists(Path.GetDirectoryName(target)!)) return AppSaveErrno.NotFound;
         if (!FileExists(target)) return Moved(from, target);
         long size = FileLength(from);
-        if (size > limits.FileBytes) return WasiErrno.FileTooLarge;
-        if (buffered + size > limits.BufferBytes) return WasiErrno.NoSpace;
+        if (size > limits.FileBytes) return AppSaveErrno.FileTooLarge;
+        if (buffered + size > limits.BufferBytes) return NoRoom();
         var data = files.ReadBytes(from, limits.FileBytes);
         if (!data.IsOK()) return Failed(data.Status);
-        if (!HasDiskSpace(data.Value!.Length)) return WasiErrno.NoSpace;
+        if (!HasDiskSpace(data.Value!.Length)) return NoRoom();
         return disk(() =>
         {
             var replaced = files.WriteBytes(target, data.Value!);
             if (!replaced.IsOK()) return Failed(replaced);
             var removed = files.DeleteFile(from);
-            return removed.IsOK() ? WasiErrno.Success : Failed(removed);
+            return removed.IsOK() ? AppSaveErrno.Success : Failed(removed);
         });
     }
 
     private int Moved(string from, string to) => disk(() =>
     {
         var moved = files.MoveFile(from, to);
-        return moved.IsOK() ? WasiErrno.Success : Failed(moved);
+        return moved.IsOK() ? AppSaveErrno.Success : Failed(moved);
     });
 
     // FileService verschiebt nur Dateien; beide Pfade sind ueber Resolve geprueft und bewacht.
     private int MovedDirectory(string from, string to)
     {
-        if (!DirectoryExists(Path.GetDirectoryName(to)!)) return WasiErrno.NotFound;
+        if (!DirectoryExists(Path.GetDirectoryName(to)!)) return AppSaveErrno.NotFound;
         return disk(() =>
         {
             try
             {
                 StorageLock.Run(() => Directory.Move(from, to));
-                return WasiErrno.Success;
+                return AppSaveErrno.Success;
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
-                return DirectoryExists(root) ? WasiErrno.Io : WasiErrno.NotFound;
+                return DirectoryExists(root) ? AppSaveErrno.Io : AppSaveErrno.NotFound;
             }
         });
     }
@@ -372,40 +358,40 @@ internal sealed class WasmSaveStore
     // Prueft Datei-, Puffer- und Quotengrenzen, bevor der Puffer waechst; erst danach wird Speicher angefordert.
     private int Grow(Entry entry, long size)
     {
-        if (size > limits.FileBytes) return WasiErrno.FileTooLarge;
-        if (size <= entry.Data.Length) return WasiErrno.Success;
+        if (size > limits.FileBytes) return AppSaveErrno.FileTooLarge;
+        if (size <= entry.Data.Length) return AppSaveErrno.Success;
         long capacity = Math.Min(limits.FileBytes, Math.Max(size, entry.Data.Length * 2L));
         if (buffered - entry.Data.Length + capacity > limits.BufferBytes)
         {
             capacity = size;
-            if (buffered - entry.Data.Length + capacity > limits.BufferBytes) return WasiErrno.NoSpace;
+            if (buffered - entry.Data.Length + capacity > limits.BufferBytes) return NoRoom();
         }
         // Scheitert die Verdopplung, genuegt vielleicht die exakte Groesse. Ohne Puffer vom Kernel-Heap meldet die App ENOSPC wie
         // bei ausgeschoepftem Pufferbudget; Eintrag und Zaehler bleiben.
         byte[]? data = allocate((int)capacity);
         if (data is null && capacity > size) data = allocate((int)(capacity = size));
-        if (data is null) return WasiErrno.NoSpace;
+        if (data is null) return NoRoom();
         entry.Data.AsSpan(0, entry.Length).CopyTo(data);
         buffered += capacity - entry.Data.Length;
         entry.Data = data;
-        return WasiErrno.Success;
+        return AppSaveErrno.Success;
     }
 
     private int Persist(Entry entry)
     {
-        if (writesBlocked()) return WasiErrno.Busy;
-        if (!DirectoryExists(root)) return WasiErrno.NotFound;
+        if (writesBlocked()) return AppSaveErrno.Busy;
+        if (!DirectoryExists(root)) return AppSaveErrno.NotFound;
         long existing = FileExists(entry.Path) ? FileLength(entry.Path) : 0;
-        if (Usage().Bytes - existing + entry.Length > limits.TotalBytes) return WasiErrno.NoSpace;
-        if (!HasDiskSpace(entry.Length)) return WasiErrno.NoSpace;
+        if (Usage().Bytes - existing + entry.Length > limits.TotalBytes) return QuotaExceeded();
+        if (!HasDiskSpace(entry.Length)) return NoRoom();
         // Ohne Kopie (bis 16 MiB, Audit-Befund): der Puffer aendert sich waehrend des synchronen Schreibens nicht.
         ReadOnlyMemory<byte> content = entry.Data.AsMemory(0, entry.Length);
         int status = disk(() =>
         {
             var written = files.WriteBytes(entry.Path, content);
-            return written.IsOK() ? WasiErrno.Success : Failed(written);
+            return written.IsOK() ? AppSaveErrno.Success : Failed(written);
         });
-        if (status == WasiErrno.Success) entry.Dirty = false;
+        if (status == AppSaveErrno.Success) entry.Dirty = false;
         return status;
     }
 
@@ -445,7 +431,7 @@ internal sealed class WasmSaveStore
     {
         entries = [];
         var guarded = FileAccessControl.RunGuard(pathGuard, path, false);
-        if (!guarded.IsOK()) return WasiErrno.Access;
+        if (!guarded.IsOK()) return AppSaveErrno.Access;
         try
         {
             var result = new List<(string, bool)>();
@@ -457,11 +443,11 @@ internal sealed class WasmSaveStore
             }
             result.Sort((a, b) => string.CompareOrdinal(a.Item1, b.Item1));
             entries = result.ToArray();
-            return WasiErrno.Success;
+            return AppSaveErrno.Success;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            return DirectoryExists(root) ? WasiErrno.Io : WasiErrno.NotFound;
+            return DirectoryExists(root) ? AppSaveErrno.Io : AppSaveErrno.NotFound;
         }
     }
 
@@ -472,14 +458,14 @@ internal sealed class WasmSaveStore
     private int Resolve(string relative, out string path)
     {
         path = root;
-        if (relative == ".") return DirectoryExists(root) ? WasiErrno.Success : WasiErrno.NotFound;
-        if (relative.Length is 0 or > 255 || relative[0] == '/') return WasiErrno.Access;
+        if (relative == ".") return DirectoryExists(root) ? AppSaveErrno.Success : AppSaveErrno.NotFound;
+        if (relative.Length is 0 or > 255 || relative[0] == '/') return AppSaveErrno.Access;
         foreach (string part in relative.Split('/'))
-            if (!PathComponent.IsValid(part)) return WasiErrno.Access;
-        if (!DirectoryExists(root)) return WasiErrno.NotFound;
+            if (!PathComponent.IsValid(part)) return AppSaveErrno.Access;
+        if (!DirectoryExists(root)) return AppSaveErrno.NotFound;
         path = Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
         var guarded = FileAccessControl.RunGuard(pathGuard, path, true);
-        return guarded.IsOK() ? WasiErrno.Success : WasiErrno.Access;
+        return guarded.IsOK() ? AppSaveErrno.Success : AppSaveErrno.Access;
     }
 
     // Einzelpruefungen unter der Speicher-Sperre (Diagnoselauf 13); Pruefen und spaeteres Handeln bleiben wie zuvor zwei
@@ -490,6 +476,6 @@ internal sealed class WasmSaveStore
 
     private static long FileLength(string path) => StorageLock.Run(() => new FileInfo(path).Length);
 
-    private int Failed(ResultErr result) => !DirectoryExists(root) ? WasiErrno.NotFound :
-        result.Code == ResultCode.NotFound ? WasiErrno.NotFound : WasiErrno.Io;
+    private int Failed(ResultErr result) => !DirectoryExists(root) ? AppSaveErrno.NotFound :
+        result.Code == ResultCode.NotFound ? AppSaveErrno.NotFound : AppSaveErrno.Io;
 }

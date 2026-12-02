@@ -31,7 +31,8 @@
     <Compile Include="..\ProjektZeh\Runtime\Wasm\WasmFrameProfile.cs" Link="Runtime\Wasm\WasmFrameProfile.cs" />
     <Compile Include="..\ProjektZeh\Runtime\Wasm\WasmEngineSelection.cs" Link="Runtime\Wasm\WasmEngineSelection.cs" />
     <Compile Include="..\ProjektZeh\Runtime\Wasm\WasmImageFit.cs" Link="Runtime\Wasm\WasmImageFit.cs" />
-    <Compile Include="..\ProjektZeh\Runtime\Wasm\WasmSaveStore.cs" Link="Runtime\Wasm\WasmSaveStore.cs" />
+    <Compile Include="..\ProjektZeh\Storage\AppSave\AppSaveStore.cs" Link="Storage\AppSave\AppSaveStore.cs" />
+    <Compile Include="..\ProjektZeh\Runtime\Wasm\WasiDirectoryEntries.cs" Link="Runtime\Wasm\WasiDirectoryEntries.cs" />
     <Compile Include="..\ProjektZeh\Runtime\Wasm\WasmInputBuffer.cs" Link="Runtime\Wasm\WasmInputBuffer.cs" />
     <Compile Include="..\ProjektZeh\Runtime\Wasm\WasmPackagePaths.cs" Link="Runtime\Wasm\WasmPackagePaths.cs" />
     <Compile Include="..\ProjektZeh\Runtime\Wasm\IWasmSession.cs" Link="Runtime\Wasm\IWasmSession.cs" />
