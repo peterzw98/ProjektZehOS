@@ -414,14 +414,11 @@ jobs:
 
       - name: Upload guest screenshots and logs
         if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: ./.github/actions/guest-evidence
         with:
           name: guest-desktop
-          path: .tools/desktop-guest/
-          # .tools ist ein versteckter Ordner; ohne diese Angabe laedt die Action nichts hoch.
-          include-hidden-files: true
-          if-no-files-found: warn
-          retention-days: 14
+          path: .tools/desktop-guest
+          job-status: ${{ job.status }}
 
   guest-recovery:
     name: Guest recovery boot (QEMU)
@@ -500,14 +497,11 @@ jobs:
 
       - name: Upload guest screenshots and logs
         if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: ./.github/actions/guest-evidence
         with:
           name: guest-recovery
-          path: .tools/desktop-guest/
-          # .tools ist ein versteckter Ordner; ohne diese Angabe laedt die Action nichts hoch.
-          include-hidden-files: true
-          if-no-files-found: warn
-          retention-days: 14
+          path: .tools/desktop-guest
+          job-status: ${{ job.status }}
 
   # Einzige Pflichtpruefung der Branch-Schutzregel (Status "CI ok"): bei der Regel nur diesen Job eintragen, nicht die Einzeljobs.
   # Laeuft immer, auch wenn Jobs fehlschlagen oder bei Doku-PRs uebersprungen werden. failure und cancelled eines Jobs lassen ihn
