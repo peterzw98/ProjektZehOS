@@ -132,7 +132,7 @@ void DG_Init(void)
 
 // Bildzeit wie in der Wasm-Fassung (WasmFrameTimes): 1-ms-Histogramm je 60-s-Fenster, Zeile "Bildzeit n=.. min=.. median=..
 // p95=.. max=.. ms pausen=0" auf stdout (im Kernel LINUXRUN OUT seriell). Gemessen wird der Abstand zweier Bilder (N5-I).
-#define FT_BUCKETS 200
+#define FT_BUCKETS 1000
 #define FT_WINDOW_MS 60000u
 static unsigned ft_counts[FT_BUCKETS + 1];
 static unsigned ft_total, ft_min, ft_max;
