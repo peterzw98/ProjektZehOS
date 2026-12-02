@@ -1,4 +1,4 @@
-/* N5-J: Fuzz der Systemaufruf-Schicht mit fester Saat. 10^6 Aufrufe mit zufaelligen Argumenten aus Zeigerklassen
+/* N5-J: Fuzz der Systemaufruf-Schicht mit fester Saat. 250000 Aufrufe (Standard, einstellbar) mit zufaelligen Argumenten aus Zeigerklassen
  * (NULL, Kernelbereich, ungemappt, halb gemappt, gueltig) und Ganzzahlklassen (Grenzwerte, negative Werte, volle 64 Bit).
  * Nummern: die vom Kernel unterstuetzten (Liste NRS) plus 20 unbekannte (muessen -ENOSYS liefern).
  *
@@ -387,7 +387,7 @@ static int dead(long nr)
 }
 
 /* Ausnahmen der Mindestbedingung: 1 = kein Zeigerargument (-EFAULT unmoeglich), 2 = Erfolg im Fuzz nicht erreichbar (Grund je Nummer).
- * Die Liste folgt dem Lauf kvm1 auf story c0200473 (500000 Aufrufe, Tabelle in dispatch/results/fz-p3); sie dokumentiert, was der Zufall bei
+ * Die Liste folgt dem Lauf kvm1 auf story c0200473 (500000 Aufrufe; der Standardlauf hat 250000, Grenzfaelle koennen kippen, zwei Wiederholungen entscheiden; Tabelle in dispatch/results/fz-p3); sie dokumentiert, was der Zufall bei
  * gueltigen Dateinummern nicht trifft, und ist kein Kernelbefund. Ein neuer Eintrag braucht eine Begruendung in einer der Gruppen. */
 static unsigned exempt(long nr)
 {
@@ -404,14 +404,14 @@ static unsigned exempt(long nr)
     /* Zeigerargument, aber nur in einer Teilmenge der Aufrufe gelesen oder erst nach anderen Pruefungen (Dateinummer, Kommando, Domain, Flags);
      * der Zufall liefert dort immer EBADF/EINVAL. 22 zaehlt der Fuzzer unter 293 (pipe2), 218/273 speichern den Zeiger nur (wie Linux), 334 (rseq)
      * ist ein ENOSYS-Stub, 158 (arch_prctl) trifft nur ungueltige Codes. */
-    case 16: case 22: case 41: case 53: case 158: case 287: case 334:
+    case 16: case 22: case 41: case 53: case 54: case 158: case 287: case 334:
         return 1 | 2;
-    case 54: case 218: case 273:
+    case 218: case 273:
         return 1;
     /* Erfolg braucht Zustand, den Zufallsargumente nicht aufbauen (verbundener oder lauschender Socket, Inotify-Watch, passende Pfade/Modi, Signal-
      * und Zeitargumente im gueltigen Bereich, richtige Struktur- und Laengenangaben). */
     case 84: case 87: case 25: case 43: case 44: case 55: case 82: case 86: case 88: case 89: case 233: case 254: case 257: case 263: case 264: case 265: case 266:
-    case 267: case 269: case 281: case 286: case 288: case 316: case 439: case 441:
+    case 258: case 267: case 269: case 281: case 286: case 288: case 316: case 439: case 441:
         return 2;
     default: return 0;
     }
@@ -505,6 +505,8 @@ static long call(long nr, u64 a, u64 b, u64 c, u64 d, u64 e, u64 f)
 
 static int ok_neg(long r) { return r < 0 && r >= -4095; }
 
+static char nbr_dir[200]; /* Arbeitsverzeichnis des Laufs, in main gesetzt */
+
 /* Gezielte Faelle fuer die ausgenommenen Aufrufe und ein paar harte Grenzwerte. */
 static int targeted(void)
 {
@@ -542,6 +544,89 @@ static int targeted(void)
     T("wait4_kein_kind", ok_neg(call(61, 0x3fffff00, 0, 1, 0, 0, 0)));
     T("wait4_kernelzeiger", call(61, 0x3fffff00, 0xffff800000000000ULL, 1, 0, 0, 0) < 0);
     T("waitid_ungueltig", ok_neg(call(247, 99, 0, (u64)buf, 4, 0, 0)));
+    /* Gezielte Faelle fuer die in exempt() ausgenommenen Aufrufe (Review-P2): Kernelzeiger -> -EFAULT, gueltige Argumente -> Erfolg. */
+    {
+        const u64 K = 0xffff800000000000ULL;
+        int *fd2 = (int *)(buf + 4096);
+        long r = call(22, (u64)fd2, 0, 0, 0, 0, 0);
+        T("pipe_erfolg", r == 0);
+        if (r == 0) {
+            int rf = fd2[0], wf = fd2[1];
+            T("ioctl_fionread_kernel", call(16, rf, 0x541b, K, 0, 0, 0) == -14);
+            T("ioctl_fionread_erfolg", call(16, rf, 0x541b, (u64)(buf + 4160), 0, 0, 0) == 0);
+            long ep = call(291, 0, 0, 0, 0, 0, 0);
+            T("epoll_create1_erfolg", ep >= 0);
+            if (ep >= 0) {
+                u64 *ev = (u64 *)(buf + 4200);
+                ev[0] = 1; ev[1] = 0; /* EPOLLIN */
+                T("epoll_ctl_kernel", call(233, ep, 1, rf, K, 0, 0) == -14);
+                T("epoll_ctl_erfolg", call(233, ep, 1, rf, (u64)ev, 0, 0) == 0);
+                call(3, ep, 0, 0, 0, 0, 0);
+            }
+            call(3, rf, 0, 0, 0, 0, 0);
+            call(3, wf, 0, 0, 0, 0, 0);
+        }
+        T("socketpair_kernel", call(53, 1, 1, 0, K, 0, 0) == -14);
+        r = call(53, 1, 1, 0, (u64)fd2, 0, 0);
+        T("socketpair_erfolg", r == 0);
+        if (r == 0) {
+            int s0 = fd2[0], s1 = fd2[1];
+            int *val = (int *)(buf + 4160);
+            *val = 65536;
+            T("setsockopt_kernel", call(54, s0, 1, 8, K, 4, 0) == -14);
+            T("setsockopt_erfolg", call(54, s0, 1, 8, (u64)val, 4, 0) == 0);
+            call(3, s0, 0, 0, 0, 0, 0);
+            call(3, s1, 0, 0, 0, 0, 0);
+        }
+        T("arch_prctl_get_fs_kernel", call(158, 0x1003, K, 0, 0, 0, 0) == -14);
+        T("arch_prctl_get_fs_erfolg", call(158, 0x1003, (u64)(buf + 4160), 0, 0, 0, 0) == 0);
+        long tf = call(283, 1, 0, 0, 0, 0, 0);
+        T("timerfd_create_erfolg", tf >= 0);
+        if (tf >= 0) {
+            T("timerfd_gettime_kernel", call(287, tf, K, 0, 0, 0, 0) == -14);
+            T("timerfd_gettime_erfolg", call(287, tf, (u64)(buf + 4160), 0, 0, 0, 0) == 0);
+            call(3, tf, 0, 0, 0, 0, 0);
+        }
+        /* Pfadaufrufe auf Dateien im Arbeitsverzeichnis des Laufs (absolute Pfade, nbr_dir ist vor dem Fuzz festgehalten) */
+        {
+            char *pa = (char *)buf + 4300, *pb = (char *)buf + 4500, *pl = (char *)buf + 4700, *pr2 = (char *)buf + 4900;
+            snprintf(pa, 200, "%.150s/fz_tgt_a", nbr_dir); snprintf(pb, 200, "%.150s/fz_tgt_b", nbr_dir); snprintf(pl, 200, "%.150s/fz_tgt_l", nbr_dir);
+            snprintf(pr2, 200, "%.150s/fz_tgt_c", nbr_dir);
+            call(87, (u64)pa, 0, 0, 0, 0, 0); call(87, (u64)pb, 0, 0, 0, 0, 0); call(87, (u64)pl, 0, 0, 0, 0, 0); call(87, (u64)pr2, 0, 0, 0, 0, 0);
+            long fd = call(257, (u64)-100L, (u64)pa, 0x42, 0644, 0, 0); /* openat O_CREAT|O_RDWR */
+            T("openat_erfolg", fd >= 0);
+            if (fd >= 0) call(3, fd, 0, 0, 0, 0, 0);
+            T("mkdirat_erfolg", call(258, (u64)-100L, (u64)pr2, 0755, 0, 0, 0) == 0);
+            T("mkdirat_kernel", call(258, (u64)-100L, K, 0755, 0, 0, 0) == -14);
+            call(84, (u64)pr2, 0, 0, 0, 0, 0);
+            T("faccessat_erfolg", call(269, (u64)-100L, (u64)pa, 0, 0, 0, 0) == 0);
+            T("faccessat_kernel", call(269, (u64)-100L, K, 0, 0, 0, 0) == -14);
+            long sl = call(266, (u64)pa, (u64)-100L, (u64)pl, 0, 0, 0); /* Datentraeger kann FAT sein: Symlink/Hardlink dann Fehler, kein Befund */
+            T("symlinkat_erfolg_oder_fehler", sl == 0 || ok_neg(sl));
+            long rl = call(267, (u64)-100L, (u64)pl, (u64)buf + 5100, 100, 0, 0);
+            T("readlinkat_erfolg", sl == 0 ? rl > 0 : ok_neg(rl));
+            if (sl == 0) T("readlinkat_kernel", call(267, (u64)-100L, (u64)pl, K, 100, 0, 0) == -14);
+            { long lk = call(265, (u64)-100L, (u64)pa, (u64)-100L, (u64)pr2, 0, 0); T("linkat_erfolg_oder_fehler", lk == 0 || ok_neg(lk)); }
+            T("renameat_erfolg", call(264, (u64)-100L, (u64)pa, (u64)-100L, (u64)pb, 0, 0) == 0);
+            T("renameat_kernel", call(264, (u64)-100L, K, (u64)-100L, (u64)pb, 0, 0) == -14);
+            T("renameat2_erfolg", call(316, (u64)-100L, (u64)pb, (u64)-100L, (u64)pa, 0, 0) == 0);
+            T("unlinkat_erfolg", call(263, (u64)-100L, (u64)pa, 0, 0, 0, 0) == 0);
+            T("unlinkat_kernel", call(263, (u64)-100L, K, 0, 0, 0, 0) == -14);
+            call(87, (u64)pl, 0, 0, 0, 0, 0); call(87, (u64)pr2, 0, 0, 0, 0, 0);
+        }
+        /* mremap: eigene Seiten der Arena nutzen ist riskant; hier eine frische anonyme Abbildung, vergroessern ohne Verschieben (flags 0 darf verschieben) */
+        {
+            long m = call(9, 0, 8192, 3, 0x22, (u64)-1L, 0);
+            T("mmap_erfolg", m > 0 && (u64)m < K);
+            if (m > 0 && (u64)m < K) {
+                long m2 = call(25, (u64)m, 8192, 4096, 1, 0, 0); /* schrumpfen */
+                T("mremap_erfolg", m2 == m);
+                call(11, (u64)m, 4096, 0, 0, 0, 0);
+            }
+        }
+        /* Nicht gezielt geprueft, mit Grund: 218 set_tid_address/273 set_robust_list speichern den Zeiger nur (Linux prueft ihn auch nicht, ein Kernelzeiger
+         * wuerde erst beim Beenden gelesen); 334 rseq ist ein ENOSYS-Stub (Kernel-Luecke, Board). */
+    }
     for (int i = 0; i < 20; i++) {
         long r = call(UNKNOWN[i], 1, 2, 3, 4, 5, 6);
         n++;
@@ -587,7 +672,6 @@ static int targeted(void)
 
 /* Der Fuzz-Prozess darf sein Arbeitsverzeichnis wechseln (chdir/fchdir): Die Verstaendigungsdateien liegen deshalb unter einem absoluten Pfad,
  * den main vor dem Fuzz festhaelt. Der Nachbar erbt das Verzeichnis beim Start und nutzt dieselben Pfade. */
-static char nbr_dir[200];
 static const char *nbrp(const char *name)
 {
     static char buf[4][256];
