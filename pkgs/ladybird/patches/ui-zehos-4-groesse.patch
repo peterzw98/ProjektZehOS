@@ -1,0 +1,114 @@
+diff --git a/UI/ZehOS/main.cpp b/UI/ZehOS/main.cpp
+index a1e598a..3823bfe 100755
+--- a/UI/ZehOS/main.cpp
++++ b/UI/ZehOS/main.cpp
+@@ -28,6 +28,7 @@
+ namespace {
+
+ using ZehOS::AddressBar;
++constexpr Gfx::IntSize initial_window_size { 798, 519 };
+ using Web::UIEvents::KeyCode;
+ using Web::UIEvents::KeyModifier;
+ using Web::UIEvents::MouseButton;
+@@ -87,9 +88,15 @@ constexpr auto keys = [] {
+ struct InputBatch {
+     std::array<zehos_event, 128> events {};
+     size_t size { 0 };
++    Optional<Gfx::IntSize> viewport;
+
+     void append(zehos_event event)
+     {
++        if (event.type == ZEHOS_EV_RESIZE) {
++            if (event.x > 0 && event.x <= ZEHOS_MAX_WIDTH && event.y > 0 && event.y <= ZEHOS_MAX_HEIGHT)
++                viewport = Gfx::IntSize { event.x, event.y };
++            return;
++        }
+         if (event.type == ZEHOS_EV_RESET || size == events.size()) {
+             size = 0;
+             events[size++] = { ZEHOS_EV_RESET, 0, 0, 0 };
+@@ -108,10 +115,8 @@ public:
+
+     void dispatch(Hub::View& view, InputBatch const& batch)
+     {
+-        if (batch.size == 0) {
++        if (batch.size == 0)
+             flush_key(view);
+-            return;
+-        }
+
+         for (size_t i = 0; i < batch.size; ++i) {
+             auto const& event = batch.events[i];
+@@ -150,6 +155,11 @@ public:
+                 break;
+             }
+         }
++        if (batch.viewport.has_value() && *batch.viewport != m_viewport) {
++            m_viewport = *batch.viewport;
++            view.set_window_size(m_viewport);
++            view.set_viewport(m_viewport.to_type<Web::DevicePixels>(), 1.0);
++        }
+     }
+
+ private:
+@@ -245,6 +255,7 @@ private:
+     }
+
+     AddressBar& m_address_bar;
++    Gfx::IntSize m_viewport { initial_window_size };
+     std::array<bool, keys.size()> m_held {};
+     std::array<bool, 256> m_delivered_keys {};
+     Optional<Web::KeyEvent> m_pending_key;
+@@ -289,6 +300,7 @@ public:
+         std::lock_guard lock(m_lock);
+         auto batch = m_input;
+         m_input.size = 0;
++        m_input.viewport.clear();
+         return batch;
+     }
+
+@@ -353,10 +365,13 @@ private:
+             input.append(event);
+         }
+
+-        if (input.size) {
++        if (input.size || input.viewport.has_value()) {
+             std::lock_guard lock(m_lock);
+             for (size_t i = 0; i < input.size; ++i)
+                 m_input.append(input.events[i]);
++            // Ein Reset verwirft Eingabe. Die zuletzt gemeldete Inhaltsgröße bleibt gültig.
++            if (input.viewport.has_value())
++                m_input.viewport = *input.viewport;
+         }
+         return 0;
+     }
+@@ -364,7 +379,7 @@ private:
+     void run()
+     {
+         Frame frame;
+-        bool first_frame = true;
++        Gfx::IntSize last_frame_size;
+         Optional<bool> capture;
+         for (;;) {
+             {
+@@ -409,8 +424,11 @@ private:
+                 m_result = 1;
+                 break;
+             }
+-            if (result == 0 && exchange(first_frame, false))
++            Gfx::IntSize frame_size { frame.width, frame.height };
++            if (result == 0 && frame_size != last_frame_size) {
++                last_frame_size = frame_size;
+                 outln("ZEHOS_FRAME {}x{} xrgb8888 stride_px={}", frame.width, frame.height, frame.stride);
++            }
+         }
+         zehos_close(m_fd);
+         m_done.store(true);
+@@ -491,7 +509,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+     if (application->should_exit_after_profile_coordination())
+         return 0;
+
+-    constexpr Gfx::IntSize size { 798, 519 };
++    auto size = initial_window_size;
+     auto theme_path = LexicalPath::join(WebView::s_ladybird_resource_root, "themes"sv, "Default.ini"sv);
+     auto theme = TRY(Gfx::load_system_theme(theme_path.string()));
+     auto fd = zehos_open("Ladybird", size.width(), size.height());

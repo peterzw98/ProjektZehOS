@@ -13,6 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 FRAME_SIZE = (798, 519)
 FRAME_MARK = b"ZEHOS_FRAME 798x519 xrgb8888 stride_px="
+FRAME_DIMENSIONS = re.compile(rb"ZEHOS_FRAME (\d+)x(\d+) xrgb8888 stride_px=(\d+)")
 
 
 def save_rgb_png(path: Path, rows) -> None:
@@ -208,8 +209,54 @@ def check_navigation(guest, picture, background: bytes, run: int) -> None:
     guest.qmp.move(8, 8, *guest.size)
 
 
+def check_resize(guest, helpers, background: bytes, run: int) -> None:
+    picture = helpers["Picture"]
+    serial_since = helpers["rechner"].serial_since
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        screen = picture(guest.shot(f"ladybird-vor-groessenaenderung-{run}"))
+        origin = content_origin(screen, background)
+        if origin is not None:
+            break
+        time.sleep(0.5)
+    else:
+        raise RuntimeError("Ladybird-Fenster vor der Größenänderung fehlt")
+    x, y = origin
+
+    def resize(previous, target):
+        width, height = previous
+        target_width, target_height = target
+        mark = guest.mark()
+        guest.qmp.drag(x + width - 1, y + height - 1, x + target_width - 1,
+                       y + target_height - 1, *guest.size)
+        until = time.monotonic() + 30
+        while time.monotonic() < until:
+            output = serial_since(guest, mark)
+            data = b"".join(bytes.fromhex(value) for value in re.findall(r"LINUXRUN OUT ([0-9A-Fa-f]+)", output))
+            for frame in FRAME_DIMENSIONS.finditer(data):
+                if tuple(map(int, frame.group(1, 2))) == target and target_width <= int(frame[3]) <= 4096:
+                    return
+            time.sleep(0.1)
+        raise RuntimeError(f"Kein präsentiertes Ladybird-Bild nach Größenänderung auf {target}")
+
+    grown = (958, 615)
+    resize(FRAME_SIZE, grown)
+    guest.shot(f"ladybird-vergroessert-{run}")
+    resize(grown, FRAME_SIZE)
+    guest.launch("Terminal")
+    time.sleep(1)
+    guest.pkg("native resolve /usr/bin/ladybird", "v2 resolve usr/lib/ladybird/bin/ladybird-zehos: ladybird ")
+    guest.shell()
+    guest.pkg("native resolve /usr/bin/ladybird", "v2 resolve usr/lib/ladybird/bin/ladybird-zehos: ladybird ")
+    guest.desktop()
+    guest.qmp.click(x + 150, y - 20, *guest.size)
+    guest.qmp.move(8, 8, *guest.size)
+    print(f"LADYBIRD_RESIZE PASS Lauf={run} Groesse=958x615->798x519 Terminal=1 Textshell=1", flush=True)
+
+
 def check_window(guest, helpers, compare, reference: Path, background: bytes, run: int,
-                 *, input_fixture: bool = False, navigation_fixture: bool = False) -> None:
+                 *, input_fixture: bool = False, navigation_fixture: bool = False,
+                 full_fixture: bool = False) -> None:
     picture = helpers["Picture"]
     mark = guest.mark()
     guest.launch("Ladybird")
@@ -221,11 +268,13 @@ def check_window(guest, helpers, compare, reference: Path, background: bytes, ru
     if not stride or not FRAME_SIZE[0] <= int(stride[1]) <= 4096:
         raise RuntimeError("Kein gueltiger Stride im ersten Frame")
 
-    if input_fixture:
+    if input_fixture or full_fixture:
         check_input(guest, picture, run)
-    elif navigation_fixture:
+    if navigation_fixture or full_fixture:
         check_navigation(guest, picture, background, run)
-    else:
+    if full_fixture:
+        check_resize(guest, helpers, background, run)
+    if not (input_fixture or navigation_fixture or full_fixture):
         guest.qmp.move(8, 8, *guest.size)
     deadline = time.monotonic() + 45
     result = None
@@ -241,7 +290,7 @@ def check_window(guest, helpers, compare, reference: Path, background: bytes, ru
             result = compare(reference, content)
             if result is not None and result[3] == 0:
                 seconds = close_window(guest, helpers["rechner"], origin)
-                if navigation_fixture:
+                if navigation_fixture or full_fixture:
                     print(f"LADYBIRD_NAV PASS Lauf={run} Enter=1 Esc=1 Zurueck=1 Vor=1 F5=1", flush=True)
                 print(f"LADYBIRD_WINDOW PASS Lauf={run} Stride={int(stride[1])} "
                       f"Max-RGB={result[2]} Pixel={result[3]}/{result[4]} Ende={seconds:.2f}s", flush=True)
@@ -261,6 +310,7 @@ def main() -> int:
     fixture = parser.add_mutually_exclusive_group()
     fixture.add_argument("--input-fixture", action="store_true", help="Formular, Fokus, Rad und Link vor dem Bildvergleich")
     fixture.add_argument("--navigation-fixture", action="store_true", help="Adresszeile und Verlauf vor dem Bildvergleich")
+    fixture.add_argument("--full-fixture", action="store_true", help="Eingabe, Navigation, Größenänderung und Shell prüfen")
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("--runs muss positiv sein")
@@ -294,7 +344,8 @@ def main() -> int:
         guest.desktop()
         for index in range(1, args.runs + 1):
             check_window(guest, helpers, png["vergleiche"], reference, background, index,
-                         input_fixture=args.input_fixture, navigation_fixture=args.navigation_fixture)
+                         input_fixture=args.input_fixture, navigation_fixture=args.navigation_fixture,
+                         full_fixture=args.full_fixture)
         return 0
     finally:
         if vm.poll() is None:
