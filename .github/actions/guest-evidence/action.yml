@@ -1,0 +1,68 @@
+name: Guest evidence
+description: Laedt Logs, serielle Ausgabe und Bildschirmfotos eines Gastlaufs immer hoch, Disk-Images nur nach einem Fehlschlag.
+
+inputs:
+  name:
+    description: Artefaktname; die Images heissen <name>-images.
+    required: true
+  path:
+    description: Ordner des Gastlaufs ohne abschliessenden Schraegstrich (versteckte Ordner wie .tools sind erlaubt).
+    required: true
+  job-status:
+    description: job.status des Aufrufers. failure() sieht in einer Composite-Action nur deren eigene Schritte.
+    required: true
+  max-image-mb:
+    description: Images ab dieser Gesamtgroesse werden nicht hochgeladen, der Log nennt sie nur.
+    default: '500'
+  retention-days:
+    description: Aufbewahrung in Tagen.
+    default: '7'
+
+runs:
+  using: composite
+  steps:
+    - name: Upload logs, serial output and screenshots
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.name }}
+        path: |
+          ${{ inputs.path }}
+          !**/*.qcow2
+          !**/*.img
+        # .tools ist ein versteckter Ordner; ohne diese Angabe laedt die Action nichts hoch.
+        include-hidden-files: true
+        if-no-files-found: warn
+        retention-days: ${{ inputs.retention-days }}
+
+    - name: Check size of disk images
+      id: images
+      if: always() && inputs.job-status == 'failure'
+      shell: bash
+      env:
+        EVIDENCE_PATH: ${{ inputs.path }}
+        MAX_MB: ${{ inputs.max-image-mb }}
+      run: |
+        mb=0
+        if [ -d "$EVIDENCE_PATH" ]; then
+          bytes=$(find "$EVIDENCE_PATH" -type f \( -name '*.qcow2' -o -name '*.img' \) -printf '%s\n' | awk '{s+=$1} END {print s+0}')
+          mb=$((bytes / 1048576))
+        fi
+        if [ "$mb" -eq 0 ]; then
+          echo "Keine Disk-Images unter $EVIDENCE_PATH."
+        elif [ "$mb" -lt "$MAX_MB" ]; then
+          echo "upload=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "::notice::Disk-Images ($mb MB) ueber der Grenze von $MAX_MB MB, nicht hochgeladen."
+        fi
+
+    - name: Upload disk images after failure
+      if: always() && steps.images.outputs.upload == 'true'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.name }}-images
+        path: |
+          ${{ inputs.path }}/**/*.qcow2
+          ${{ inputs.path }}/**/*.img
+        include-hidden-files: true
+        if-no-files-found: warn
+        retention-days: ${{ inputs.retention-days }}
