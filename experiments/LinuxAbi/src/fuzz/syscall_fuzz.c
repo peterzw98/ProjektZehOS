@@ -403,7 +403,7 @@ static unsigned exempt(long nr)
         return 1 | 2;
     /* Zeigerargument, aber nur in einer Teilmenge der Aufrufe gelesen oder erst nach anderen Pruefungen (Dateinummer, Kommando, Domain, Flags);
      * der Zufall liefert dort immer EBADF/EINVAL. 22 zaehlt der Fuzzer unter 293 (pipe2), 218/273 speichern den Zeiger nur (wie Linux), 334 (rseq)
-     * ist ein ENOSYS-Stub, 158 (arch_prctl) trifft nur ungueltige Codes. */
+     * ist ein bewusster ENOSYS-Aufruf (#817, gezielt geprueft), 158 (arch_prctl) trifft nur ungueltige Codes. */
     case 16: case 22: case 41: case 53: case 54: case 158: case 287: case 334:
         return 1 | 2;
     case 218: case 273:
@@ -624,8 +624,12 @@ static int targeted(void)
                 call(11, (u64)m, 4096, 0, 0, 0, 0);
             }
         }
+        /* rseq (334) ist ein bewusster ENOSYS-Aufruf (#817): mit gueltigem wie mit Kernelzeiger immer -ENOSYS, nie -EFAULT oder Absturz. */
+        T("rseq_enosys_gueltig", call(334, (u64)(buf + 4096), 32, 0, 0x53053053, 0, 0) == -38);
+        T("rseq_enosys_kernel", call(334, K, 32, 0, 0x53053053, 0, 0) == -38);
+        T("rseq_enosys_abmelden", call(334, 0, 0, 1, 0x53053053, 0, 0) == -38);
         /* Nicht gezielt geprueft, mit Grund: 218 set_tid_address/273 set_robust_list speichern den Zeiger nur (Linux prueft ihn auch nicht, ein Kernelzeiger
-         * wuerde erst beim Beenden gelesen); 334 rseq ist ein ENOSYS-Stub (Kernel-Luecke, Board). */
+         * wuerde erst beim Beenden gelesen); 334 rseq: oben gezielt (ENOSYS). */
     }
     for (int i = 0; i < 20; i++) {
         long r = call(UNKNOWN[i], 1, 2, 3, 4, 5, 6);

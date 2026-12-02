@@ -221,6 +221,15 @@ public sealed class LinuxSyscallsTests
     }
 
     [TestMethod]
+    public void RseqIstBewusstEnosysAuchMitArgumenten()
+    {
+        var p = new Proc();
+        Assert.AreEqual(-LinuxSyscalls.ENOSYS, Call(p, LinuxSyscalls.Rseq, 0x1000, 32, 0, 0x53053053));
+        Assert.AreEqual(-LinuxSyscalls.ENOSYS, Call(p, LinuxSyscalls.Rseq, 0xffff800000000000UL, 32, 0, 0x53053053));
+        Assert.AreEqual(-LinuxSyscalls.ENOSYS, Call(p, LinuxSyscalls.Rseq, 0, 0, 1, 0x53053053));
+    }
+
+    [TestMethod]
     public void UserRangeUeberlauf()
     {
         Assert.IsFalse(UserRange.Contains(0x1000, 0x9000, 0x8000, ulong.MaxValue));
