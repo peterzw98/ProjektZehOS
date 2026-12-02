@@ -132,12 +132,56 @@ void DG_Init(void)
 
 // Bildzeit wie in der Wasm-Fassung (WasmFrameTimes): 1-ms-Histogramm je 60-s-Fenster, Zeile "Bildzeit n=.. min=.. median=..
 // p95=.. max=.. ms pausen=0" auf stdout (im Kernel LINUXRUN OUT seriell). Gemessen wird der Abstand zweier Bilder (N5-I).
+// Doom zeichnet hoechstens zwei Bilder je Spieltic (35 Hz): Die Abstaende sind zweigipflig, ihr Median ist nur die Grenze
+// zwischen den Gipfeln und kein Mass fuer Rechenzeit. Darum zerlegt die Zeile "Anteile" jeden Abstand wie die Wasm-Seite
+// (WasmFrameProfile) in app (Rechnen), schlaf (DG_SleepMs) und present (ioctl samt Kopie), je in 0,1-ms-Eimern, und nennt fps.
 #define FT_BUCKETS 1000
 #define FT_WINDOW_MS 60000u
+#define PART_BUCKETS 1000
 static unsigned ft_counts[FT_BUCKETS + 1];
 static unsigned ft_total, ft_min, ft_max;
 static uint32_t ft_last, ft_window;
 static int ft_started;
+
+// Ein Anteil: Histogramm in 0,1 ms, Hoechstwert in Mikrosekunden.
+struct part { unsigned counts[PART_BUCKETS + 1]; unsigned total; uint64_t max_us; };
+static struct part part_app, part_sleep, part_present;
+static uint64_t frame_last_us, sleep_us, present_us;
+
+static uint64_t now_us(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (uint64_t)now.tv_sec * 1000000u + (uint64_t)now.tv_nsec / 1000u;
+}
+
+static void part_add(struct part *p, uint64_t us)
+{
+    uint64_t bucket = us / 100u;
+    p->counts[bucket < PART_BUCKETS ? bucket : PART_BUCKETS]++;
+    if (us > p->max_us) p->max_us = us;
+    p->total++;
+}
+
+// Perzentil als Eimernummer (Zehntel-Millisekunden, Untergrenze des Eimers).
+static unsigned part_percentile(const struct part *p, unsigned percent)
+{
+    unsigned rank = (p->total * percent + 99) / 100, seen = 0;
+    for (unsigned b = 0; b <= PART_BUCKETS; b++)
+    {
+        seen += p->counts[b];
+        if (seen >= rank) return b;
+    }
+    return PART_BUCKETS;
+}
+
+static int part_format(char *out, size_t size, const char *name, const struct part *p)
+{
+    unsigned median = part_percentile(p, 50), p95 = part_percentile(p, 95);
+    unsigned max = (unsigned)(p->max_us / 100u);
+    return snprintf(out, size, " %s=%u.%u/%u.%u/%u.%u n=%u", name, median / 10, median % 10, p95 / 10, p95 % 10,
+                    max / 10, max % 10, p->total);
+}
 
 static unsigned ft_percentile(unsigned percent)
 {
@@ -153,34 +197,58 @@ static unsigned ft_percentile(unsigned percent)
 static void frame_times(void)
 {
     uint32_t now = DG_GetTicksMs();
-    if (!ft_started) { ft_started = 1; ft_last = ft_window = now; return; }
+    uint64_t now_fine = now_us();
+    if (!ft_started) { ft_started = 1; ft_last = ft_window = now; frame_last_us = now_fine; sleep_us = present_us = 0; return; }
     unsigned interval = now - ft_last;
     ft_last = now;
     ft_counts[interval < FT_BUCKETS ? interval : FT_BUCKETS]++;
     ft_min = ft_total == 0 ? interval : (interval < ft_min ? interval : ft_min);
     if (interval > ft_max) ft_max = interval;
     ft_total++;
+
+    uint64_t span = now_fine - frame_last_us, waited = sleep_us + present_us;
+    part_add(&part_app, span > waited ? span - waited : 0);
+    part_add(&part_sleep, sleep_us);
+    part_add(&part_present, present_us);
+    frame_last_us = now_fine;
+    sleep_us = present_us = 0;
+
     if (now - ft_window < FT_WINDOW_MS) return;
+    unsigned elapsed = now - ft_window;
     printf("Bildzeit n=%u min=%u median=%u p95=%u max=%u ms pausen=0\n", ft_total, ft_min, ft_percentile(50), ft_percentile(95), ft_max);
+    char line[256];
+    int used = snprintf(line, sizeof line, "Anteile (ms, median/p95/max)");
+    used += part_format(line + used, sizeof line - (size_t)used, "app", &part_app);
+    used += part_format(line + used, sizeof line - (size_t)used, "schlaf", &part_sleep);
+    part_format(line + used, sizeof line - (size_t)used, "present", &part_present);
+    unsigned fps10 = elapsed == 0 ? 0 : (unsigned)((uint64_t)ft_total * 10000u / elapsed);
+    printf("%s fps=%u.%u\n", line, fps10 / 10, fps10 % 10);
     fflush(stdout);
     for (unsigned b = 0; b <= FT_BUCKETS; b++) ft_counts[b] = 0;
     ft_total = ft_max = 0;
     ft_window = now;
+    part_app = (struct part){0};
+    part_sleep = (struct part){0};
+    part_present = (struct part){0};
 }
 
 void DG_DrawFrame(void)
 {
     frame_times();
+    uint64_t start = now_us();
     // Ein Signal bricht present ab; dann nachsehen, ob das Fenster geschlossen wurde, sonst erneut senden.
     // Ein anderer Fehler (etwa -EPIPE nach dem Schliessen) beendet die Schleife in main ueber zehos_should_exit.
     while (zehos_present_indexed(window, DG_ScreenBuffer, colors, DOOMGENERIC_RESX, DOOMGENERIC_RESY) == -EINTR
            && !zehos_should_exit(window)) {}
+    present_us += now_us() - start;
 }
 
 void DG_SleepMs(uint32_t ms)
 {
+    uint64_t start = now_us();
     struct timespec pause = { ms / 1000, (long)(ms % 1000) * 1000000L };
     nanosleep(&pause, NULL);
+    sleep_us += now_us() - start;
 }
 
 uint32_t DG_GetTicksMs(void)
