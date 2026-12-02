@@ -186,7 +186,7 @@ public sealed class CertificateStrengthTests
         var anchors = TlsTransport.LoadAnchors(Encoding.ASCII.GetBytes(pem));
         Assert.AreEqual(1, anchors.Count, "nur die starke Wurzel");
 
-        // Gepruefter Stand 17.11.2026: 121 Wurzeln, keine faellt durch die Regeln heraus (Spec §5.2).
+        // Gepruefter Stand 17.11.2026 (121 Wurzeln) und 2.12.2026 (118 Wurzeln, Bundle vom 5.11.2026): keine faellt durch die Regeln heraus (Spec §5.2).
         // Zahl der Wurzeln aus den PEM-Kopfzeilen statt aus einem zweiten Parserlauf; die Anker kommen aus dem Cache.
         int shipped = System.Text.RegularExpressions.Regex.Count(Encoding.ASCII.GetString(TlsRoots.Load()), "-----BEGIN CERTIFICATE-----");
         Assert.AreEqual(shipped, TlsTransport.CachedAnchors(TlsRoots.Load()).Count,
