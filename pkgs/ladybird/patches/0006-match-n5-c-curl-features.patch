@@ -1,0 +1,16 @@
+--- a/vcpkg.json
++++ b/vcpkg.json
+@@ -21,12 +21,8 @@
+       "name": "curl",
+       "default-features": false,
+       "features": [
+-        "brotli",
+-        "http2",
+-        "http3",
+         "openssl",
+-        "websockets",
+-        "zstd"
++        "websockets"
+       ]
+     },
+     {
