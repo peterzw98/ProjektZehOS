@@ -77,10 +77,10 @@ Jedes Leistenpaket bringt eine eigene Patchdatei mit, die auf die vorige aufsetz
 | N7-B0 | – | Entwurf abnehmen (diese Datei und die HTML-Datei) | Peter | `docs/lb-n7-plan` | — |
 | N7-B1 | P1 | Leiste: Werkzeugleiste, Adressfeld mit offener Zeile, Navigation, Ladeanzeige, Seitenversatz | senior | `task/lb-n7-b1-leiste` | N6-E3 gemergt, N6-E4 |
 | N7-B2 | P1 | Fehler- und Startseiten: a) HTML, b) verdrahten | engineer | `task/lb-n7-b2-seiten` | a) —, b) B1, N6-F |
-| N7-B3 | P1 | Suche im Adressfeld | engineer | `task/lb-n7-b3-suche` | B1, offene Frage 2 |
+| N7-B3 | P1 | Suche im Adressfeld | engineer | `task/lb-n7-b3-suche` | B1 |
 | N7-B4 | P2 | Tabs mit Überlauf | senior | `task/lb-n7-b4-tabs` | B1, Tor N6-Z |
-| N7-B5 | P3 | Lesezeichenleiste | engineer | `task/lb-n7-b5-lesezeichen` | B4, offene Frage 3 |
-| N7-B6 | P3 | Downloadhinweis | engineer | `task/lb-n7-b6-downloads` | B1, N6-F, offene Frage 3 |
+| N7-B5 | P3 | Lesezeichenleiste | engineer | `task/lb-n7-b5-lesezeichen` | B4 |
+| N7-B6 | P3 | Download-Panel | engineer | `task/lb-n7-b6-downloads` | B1, N6-F |
 | N7-B7 | je Paket | Gasttests und Referenzbilder | engineer, Läufe: Clerk | im jeweiligen Paketbranch | je Paket |
 
 ### N7-B1 Leiste (P1)
