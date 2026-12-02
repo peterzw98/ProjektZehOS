@@ -1,0 +1,2 @@
+# PNG-Dateien des Texturpakets sind binaer (pkgs/** ist sonst Text mit LF).
+*.png binary

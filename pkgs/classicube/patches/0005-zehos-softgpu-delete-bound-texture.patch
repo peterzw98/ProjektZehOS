@@ -1,0 +1,19 @@
+diff --git a/src/Graphics_SoftGPU.c b/src/Graphics_SoftGPU.c
+--- a/src/Graphics_SoftGPU.c
++++ b/src/Graphics_SoftGPU.c
+@@ -89,6 +89,15 @@
+ 		
+ void Gfx_DeleteTexture(GfxResourceID* texId) {
+ 	GfxResourceID data = *texId;
++#ifdef CC_BUILD_ZEHOS
++	/* ZehOS: Wie glDeleteTextures faellt die Bindung einer geloeschten Textur auf die Standardtextur zurueck. Sonst
++	   zeichnet etwa der Trennbildschirm nach dem Serverausfall mit curTexPixels aus freigegebenem Speicher; unter Wasm
++	   bleibt der lesbar, nativ gibt musl grosse Bloecke per munmap zurueck (Seitenfehler, SIGSEGV). */
++	if (data && data == curTexture) {
++		if (data == white_square) { curTexture = NULL; curTexPixels = NULL; }
++		else Gfx_BindTexture(NULL);
++	}
++#endif
+ 	if (data) Mem_Free(data);
+ 	*texId = NULL;
+ }
