@@ -481,6 +481,33 @@ public sealed class PackageService2Tests
     }
 
     [TestMethod]
+    public void OpenHandleOfOldChainKeepsReadingOldBytesThroughUpgradeAndReconcile()
+    {
+        // N3-Z Punkt 2: "alte laufende Programme laufen nach der Aktivierung fertig". Belegt nur, dass der Store die Dateien der alten
+        // Kette nie an Ort und Stelle ueberschreibt (Host-Dateisystem, nicht Cosmos-ext2); die Gastprobe steht in test-rechner-upgrade-guest.py.
+        var store = Store();
+        var service = InstallChain(store);
+        string oldFile = Directory.GetFiles(Path.Combine(Root, "v2", "app", "1.0.0-r1"), "app", SearchOption.AllDirectories).Single();
+        byte[] before = File.ReadAllBytes(oldFile);
+        using (var handle = new FileStream(oldFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+        {
+            foreach (var pkg in new[] { MuslR2, FooR2, AppR2 }) Publish(pkg);
+            PublishCatalog(2, [MuslR2, FooR2, AppR2]);
+            Assert.IsTrue(service.Update(Source(), CancellationToken.None).IsOK());
+            var upgraded = service.Upgrade(Source(), CancellationToken.None);
+            Assert.IsTrue(upgraded.IsOK(), upgraded.Status.Message);
+            Assert.IsTrue(new PackageStore2(Root, Trust, Kernel).Reconcile().IsOK());
+            Assert.AreEqual("app 2.0.0-r1 requested,libfoo 1.1.0-r1 auto,musl 1.2.5-r2 auto", Describe(store));
+            // Das alte Handle liest weiter genau die alten Bytes, auch wenn Reconcile das Verzeichnis schon entfernt hat.
+            byte[] read = new byte[before.Length];
+            Assert.AreEqual(before.Length, handle.Read(read, 0, read.Length));
+            CollectionAssert.AreEqual(before, read);
+        }
+        Assert.IsTrue(new PackageStore2(Root, Trust, Kernel).Reconcile().IsOK());
+        CollectionAssert.AreEqual(new[] { "app/2.0.0-r1", "libfoo/1.1.0-r1", "musl/1.2.5-r2" }, VersionDirectories(Root));
+    }
+
+    [TestMethod]
     public void FullDiskIsDetectedBeforeStagingAndDuringStaging()
     {
         var store = Store();
