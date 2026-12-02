@@ -171,6 +171,26 @@ def check_navigation(guest, picture, background: bytes, run: int) -> None:
     guest.qmp.text("abbruch")
     guest.qmp.tap("esc")
     wait_screen(lambda frame: start_origin(frame) == (x, y), "esc")
+    guest.qmp.move(8, 8, *guest.size)
+    before_move = picture(guest.shot(f"ladybird-nav-zeiger-ausserhalb-{run}"))
+    px, py = x + 570, y + 370
+    guest.qmp.move(px, py, *guest.size)
+    wait_screen(lambda frame: any(frame.row(row, px, px + 18) != before_move.row(row, px, px + 18)
+                                  for row in range(py, py + 18)), "zeiger-frei")
+
+    mark = guest.mark()
+    guest.qmp.tap("esc")
+    guest.wait("Textshell aktiv.", 10, mark)
+    guest.desktop()
+    wait_screen(lambda frame: start_origin(frame) == (x, y), "desktop-nach-esc")
+
+    chord("ctrl", "l")
+    wait_screen(visible_entry, "adresszeile-vor-f4")
+    mark = guest.mark()
+    guest.qmp.tap("f4")
+    guest.wait("Textshell aktiv.", 10, mark)
+    guest.desktop()
+    wait_screen(lambda frame: start_origin(frame) == (x, y), "desktop-nach-f4")
 
     chord("ctrl", "l")
     wait_screen(visible_entry, "zweite-adresse")

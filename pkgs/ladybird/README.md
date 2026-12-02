@@ -145,6 +145,6 @@ Für die Eingabeprobe ergänze `--input-fixture` sowohl beim Paketbau mit `--wit
 
 ## N6-E3 Navigation
 
-Strg+L öffnet die Adresszeile mit ausgewählter aktueller URL. Eingabe ersetzt die Auswahl, die Rücktaste löscht am Ende und Enter lädt die eingegebene Adresse. Esc und Fokusverlust schließen die Zeile. Eine ungültige Adresse färbt die Zeile rot. Alt+Links und Alt+Rechts wechseln im Verlauf, F5 lädt die aktuelle Seite neu.
+Strg+L öffnet die Adresszeile mit ausgewählter aktueller URL. Eingabe ersetzt die Auswahl, die Rücktaste löscht am Ende und Enter lädt die eingegebene Adresse. Solange die Zeile offen ist, fängt sie den Mauszeiger ein, damit ZehOS das erste Esc an die Anwendung weitergibt. Enter, Esc, Fokusverlust und das Schließen des Fensters geben den Zeiger frei. F4 und ein weiteres Esc erreichen wie gewohnt die Textshell. Kann Ladybird die Eingabe nicht als URL aufbereiten, färbt sich die Zeile rot. Alt+Links und Alt+Rechts wechseln im Verlauf, F5 lädt die aktuelle Seite neu.
 
 Für die Navigationsprobe ergänze `--navigation-fixture` beim Paketbau mit `--with-frontend` und beim Gastskript. Der Menüstart lädt `static.html`. Die Probe bricht eine Eingabe mit Esc ab, tippt den lokalen Pfad von [nav.html](../../experiments/Ladybird.Probe/pages/nav.html), prüft den Verlauf in beide Richtungen und lädt die Seite nach einer sichtbaren Änderung neu. Den Abschluss bilden derselbe Referenzvergleich und die Schließprüfung wie in N6-E1.

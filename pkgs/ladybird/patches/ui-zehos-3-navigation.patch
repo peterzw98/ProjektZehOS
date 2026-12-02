@@ -157,9 +157,7 @@ index 0000000..6d6a32f
 +
 +}
 diff --git a/UI/ZehOS/CMakeLists.txt b/UI/ZehOS/CMakeLists.txt
-old mode 100644
-new mode 100755
-index 317a885..66be815
+index 317a885..66be815 100644
 --- a/UI/ZehOS/CMakeLists.txt
 +++ b/UI/ZehOS/CMakeLists.txt
 @@ -1,4 +1,5 @@
@@ -170,7 +168,7 @@ index 317a885..66be815
 -target_link_libraries(ladybird-zehos PRIVATE hubservice LibCore LibGfx LibMain LibURL LibWebView "${ZEHOS_WINDOW_LIBRARY}")
 +target_link_libraries(ladybird-zehos PRIVATE hubservice LibCore LibGfx LibMain LibURL LibWebView Freetype::Freetype "${ZEHOS_WINDOW_LIBRARY}")
 diff --git a/UI/ZehOS/main.cpp b/UI/ZehOS/main.cpp
-index e3ce4cd..0bb6630 100755
+index e3ce4cd..694b9a2 100755
 --- a/UI/ZehOS/main.cpp
 +++ b/UI/ZehOS/main.cpp
 @@ -1,6 +1,7 @@
@@ -232,7 +230,7 @@ index e3ce4cd..0bb6630 100755
      }
 
      void key_event(Hub::View& view, size_t scan, bool down)
-@@ -164,11 +186,13 @@ private:
+@@ -164,17 +186,21 @@ private:
          if (down)
              m_pending_key = Web::KeyEvent { Web::KeyEvent::Type::KeyDown, keys[scan], modifiers(), 0, was_down };
          else if (was_down)
@@ -242,12 +240,29 @@ index e3ce4cd..0bb6630 100755
 
      void mouse_event(Hub::View& view, zehos_event event)
      {
-+        if (m_address_bar.active() && event.y < AddressBar::height)
-+            return;
          auto type = Web::MouseEvent::Type::MouseMove;
          auto button = MouseButton::None;
++        auto over_address_bar = m_address_bar.active() && event.y < AddressBar::height;
          if (event.type == ZEHOS_EV_BUTTON_DOWN || event.type == ZEHOS_EV_BUTTON_UP) {
-@@ -202,10 +226,10 @@ private:
+             if (event.code != 1 && event.code != 2 && event.code != 4)
+                 return;
+             button = static_cast<MouseButton>(event.code);
++            // Ein unterhalb der Leiste begonnener Klick braucht sein Loslassen.
++            if (over_address_bar && (event.type != ZEHOS_EV_BUTTON_UP || (m_buttons & button) == MouseButton::None))
++                return;
+             if (event.type == ZEHOS_EV_BUTTON_DOWN) {
+                 type = Web::MouseEvent::Type::MouseDown;
+                 m_buttons |= button;
+@@ -182,6 +208,8 @@ private:
+                 type = Web::MouseEvent::Type::MouseUp;
+                 m_buttons &= ~button;
+             }
++        } else if (over_address_bar) {
++            return;
+         } else if (event.type == ZEHOS_EV_WHEEL) {
+             type = Web::MouseEvent::Type::MouseWheel;
+         }
+@@ -202,10 +230,10 @@ private:
 
      void reset(Hub::View& view)
      {
@@ -262,7 +277,7 @@ index e3ce4cd..0bb6630 100755
          }
          if (exchange(m_buttons, MouseButton::None) != MouseButton::None) {
              view.enqueue_input_event(Web::MouseEvent {
-@@ -216,7 +240,9 @@ private:
+@@ -216,7 +244,9 @@ private:
          }
      }
 
@@ -272,7 +287,21 @@ index e3ce4cd..0bb6630 100755
      Optional<Web::KeyEvent> m_pending_key;
      MouseButton m_buttons { MouseButton::None };
      Web::DevicePixelPoint m_position;
-@@ -255,7 +281,7 @@ public:
+@@ -247,6 +277,13 @@ public:
+     bool should_exit() const { return m_done.load(); }
+     int result() const { return m_result; }
+
++    void request_pointer_capture(bool capture)
++    {
++        std::lock_guard lock(m_lock);
++        m_capture = capture;
++        m_wake.notify_one();
++    }
++
+     InputBatch take_input()
+     {
+         std::lock_guard lock(m_lock);
+@@ -255,7 +292,7 @@ public:
          return batch;
      }
 
@@ -281,7 +310,7 @@ index e3ce4cd..0bb6630 100755
      {
          if (!displayed.shared_image_buffer)
              return;
-@@ -287,6 +313,7 @@ public:
+@@ -287,6 +324,7 @@ public:
              return;
          }
          std::memcpy(m_pending.pixels.data(), bitmap->scanline(0), words * sizeof(u32));
@@ -289,7 +318,38 @@ index e3ce4cd..0bb6630 100755
          m_pending.width = width;
          m_pending.height = height;
          m_pending.stride = static_cast<int>(pitch / sizeof(u32));
-@@ -464,9 +491,10 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+@@ -328,14 +366,21 @@ private:
+         Frame frame;
+         bool first_frame = true;
+         for (;;) {
++            Optional<bool> capture;
+             {
+                 std::unique_lock lock(m_lock);
+-                m_wake.wait_for(lock, std::chrono::milliseconds(16), [this] { return m_stop || m_has_frame; });
++                m_wake.wait_for(lock, std::chrono::milliseconds(16), [this] { return m_stop || m_has_frame || m_capture.has_value(); });
+                 if (m_stop)
+                     break;
++                capture = exchange(m_capture, {});
+             }
+             if (zehos_should_exit(m_fd))
+                 break;
++            if (capture.has_value()) {
++                auto result = zehos_pointer_capture(m_fd, *capture);
++                if (result != 0 && result != -EAGAIN)
++                    warnln("ZehOS: Zeigerfang fehlgeschlagen: {}", result);
++            }
+             if (auto result = collect_input(); result < 0) {
+                 warnln("ZehOS: zehos_poll_event fehlgeschlagen: {}", result);
+                 m_result = 1;
+@@ -374,6 +419,7 @@ private:
+     std::condition_variable m_finished_wake;
+     Frame m_pending;
+     InputBatch m_input;
++    Optional<bool> m_capture;
+     bool m_has_frame { false };
+     bool m_stop { false };
+     bool m_finished { false };
+@@ -464,9 +510,10 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
      view.set_viewport(size.to_type<Web::DevicePixels>(), 1.0);
      view.set_system_visibility_state(Web::HTML::VisibilityState::Visible);
      application->set_active_view(view.view_id());
@@ -301,20 +361,26 @@ index e3ce4cd..0bb6630 100755
      };
      view.on_load_finish = [](URL::URL const& url) { outln("ZEHOS_PAGE {}", url); };
      application->ui_did_start();
-@@ -480,12 +508,15 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+@@ -480,12 +527,21 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
      }
 
      auto& loop = Core::EventLoop::current();
 -    InputTranslator input;
 +    InputTranslator input(address_bar);
++    bool pointer_requested = false;
      auto watch_window = Core::Timer::create_repeating(AK::Duration::from_milliseconds(16), [&] {
          if (presentation.should_exit())
              loop.quit(presentation.result());
 -        else
 +        else {
              input.dispatch(view, presentation.take_input());
-+            if (address_bar.take_redraw())
++            if (pointer_requested != address_bar.active()) {
++                pointer_requested = address_bar.active();
++                presentation.request_pointer_capture(pointer_requested);
++            }
++            if (address_bar.take_redraw()) {
 +                view.on_ready_to_paint();
++            }
 +        }
      });
      watch_window->start();

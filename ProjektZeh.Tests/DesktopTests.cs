@@ -1,10 +1,12 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ProjektZeh.Apps.FileManager;
+using ProjektZeh.Apps.Native;
 using ProjektZeh.Apps.Pong;
 using ProjektZeh.Apps.TextEditor;
 using ProjektZeh.Apps.Terminal;
 using ProjektZeh.Graphics;
 using ProjektZeh.Input;
+using ProjektZeh.Processes.Syscalls;
 using ProjektZeh.Apps;
 using ProjektZeh.Runtime.Wasm;
 using ProjektZeh.Shell;
@@ -16,6 +18,68 @@ namespace ProjektZeh.Tests;
 [DoNotParallelize]
 public sealed class DesktopTests
 {
+    private sealed class NativeKeys : IZehosWindowSink
+    {
+        public readonly System.Collections.Generic.List<(int Type, int Key)> Events = [];
+
+        public void Event(int type, int code, int x, int y)
+        {
+            if (type is 1 or 2) Events.Add((type, code));
+        }
+
+        public void Closed() { }
+    }
+
+    [TestMethod]
+    public void AltNavigation_ReachesNativeWindowButDesktopShortcutsTakePriority()
+    {
+        var desktop = new Desktop(1024, 768, new byte[4096], 8, 16, () => new ShellService(), () => new FileService("/data"));
+        var keys = new NativeKeys();
+        var app = (NativeWindowApp)new NativeWindowHost().Open("Probe", 300, 200, keys)!;
+        desktop.Windows.Add(new Window("Probe", 20, 30, 300, 200, app));
+
+        desktop.Handle(new(InputEventType.KeyDown, (byte)PhysicalKey.Alt));
+        desktop.Handle(new(InputEventType.KeyDown, (byte)PhysicalKey.Left));
+        desktop.Handle(new(InputEventType.KeyUp, (byte)PhysicalKey.Left));
+        desktop.Handle(new(InputEventType.KeyUp, (byte)PhysicalKey.Alt));
+        CollectionAssert.AreEqual(new[] { (1, (int)PhysicalKey.Alt), (1, (int)PhysicalKey.Left),
+            (2, (int)PhysicalKey.Left), (2, (int)PhysicalKey.Alt) }, keys.Events);
+
+        keys.Events.Clear();
+        desktop.Handle(new(InputEventType.KeyDown, (byte)PhysicalKey.Alt));
+        desktop.Handle(new(InputEventType.KeyDown, (byte)PhysicalKey.F1));
+        desktop.Handle(new(InputEventType.KeyUp, (byte)PhysicalKey.Alt));
+        Assert.IsTrue(desktop.CloseMenu());
+        CollectionAssert.AreEqual(new[] { (1, (int)PhysicalKey.Alt), (2, (int)PhysicalKey.Alt) }, keys.Events);
+    }
+
+    [TestMethod]
+    public void AltNavigation_ReleasesAltOnFocusChangeAndClose()
+    {
+        var desktop = new Desktop(1024, 768, new byte[4096], 8, 16, () => new ShellService(), () => new FileService("/data"));
+        var keys = new NativeKeys();
+        var otherKeys = new NativeKeys();
+        var host = new NativeWindowHost();
+        var other = new Window("Andere", 340, 30, 300, 200, (NativeWindowApp)host.Open("Andere", 300, 200, otherKeys)!);
+        var window = new Window("Probe", 20, 30, 300, 200, (NativeWindowApp)host.Open("Probe", 300, 200, keys)!);
+        desktop.Windows.Add(other);
+        desktop.Windows.Add(window);
+
+        desktop.Handle(new(InputEventType.KeyDown, (byte)PhysicalKey.Alt));
+        desktop.Handle(new(InputEventType.KeyDown, (byte)PhysicalKey.Tab));
+        desktop.Handle(new(InputEventType.KeyUp, (byte)PhysicalKey.Alt));
+        Assert.AreSame(other, desktop.Windows.ActiveWindow);
+        CollectionAssert.AreEqual(new[] { (1, (int)PhysicalKey.Alt), (2, (int)PhysicalKey.Alt) }, keys.Events);
+        Assert.AreEqual(0, otherKeys.Events.Count);
+
+        desktop.Handle(new(InputEventType.KeyDown, (byte)PhysicalKey.Alt));
+        desktop.Windows.RequestClose(other);
+        desktop.Handle(new(InputEventType.KeyUp, (byte)PhysicalKey.Alt));
+        CollectionAssert.AreEqual(new[] { (1, (int)PhysicalKey.Alt), (2, (int)PhysicalKey.Alt) }, otherKeys.Events);
+        Assert.AreSame(window, desktop.Windows.ActiveWindow);
+        Assert.AreEqual(2, keys.Events.Count);
+    }
+
     [TestMethod]
     public void Escape_WithAppCaptureReachesAppBeforeRecovery()
     {
