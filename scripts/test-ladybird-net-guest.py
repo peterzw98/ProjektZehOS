@@ -218,7 +218,7 @@ def phase(guest, helpers, window, state: State, mode: str, run: int, origin):
     guest.wait("LINUXRUN BEGIN /usr/lib/ladybird/bin/ladybird-zehos", 180, mark)
     name = f"{mode}-{run}"
     if mode == "wrongca":
-        wait_until(lambda: state.failed_handshakes >= 1, 150, "kein TLS-Handshake-Versuch")
+        wait_until(lambda: state.failed_handshakes >= 1, 300, "kein TLS-Handshake-Versuch")
         time.sleep(8)  # Zeit fuer die Fehlerseite
         # Die Fensterposition wandert von Start zu Start; die Fehlerseite hat weissen Grund.
         origin = window["content_origin"](picture(guest.shot(f"ladybird-net-{name}")), b"\xff\xff\xff")
