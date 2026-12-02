@@ -153,19 +153,31 @@ int main(void) {
 	// Anfragen.
 	char request[512];
 	const char *extra[] = { "Accept-Language: de", "Connection: keep-alive", "X-Bad: a\r\nInjected: 1", NULL };
-	size_t n = http_request_build(request, sizeof(request), "10.0.2.2", 18080, 80, "/a?b=1", NULL, extra);
+	size_t n = http_request_build(request, sizeof(request), "10.0.2.2", 18080, 80, "/a?b=1", NULL, NULL, extra);
 	assert(n == strlen(request));
 	assert(strcmp(request, "GET /a?b=1 HTTP/1.1\r\nHost: 10.0.2.2:18080\r\nConnection: close\r\n"
 		"Accept-Encoding: identity\r\nAccept-Language: de\r\n\r\n") == 0);
-	n = http_request_build(request, sizeof(request), "beispiel", 80, 80, "/", "name=x", NULL);
+	n = http_request_build(request, sizeof(request), "beispiel", 80, 80, "/", "name=x", NULL, NULL);
 	assert(strstr(request, "POST / HTTP/1.1\r\nHost: beispiel\r\n") == request);
 	assert(strstr(request, "Content-Length: 6\r\n\r\nname=x") != NULL);
-	assert(http_request_build(request, 20, "beispiel", 80, 80, "/", NULL, NULL) == 0);
+	assert(http_request_build(request, 20, "beispiel", 80, 80, "/", NULL, NULL, NULL) == 0);
 	// HTTPS: Standardport 443 fehlt im Host, Port 80 ist dort kein Standard und bleibt stehen.
-	http_request_build(request, sizeof(request), "beispiel", 443, 443, "/", NULL, NULL);
+	http_request_build(request, sizeof(request), "beispiel", 443, 443, "/", NULL, NULL, NULL);
 	assert(strstr(request, "GET / HTTP/1.1\r\nHost: beispiel\r\n") == request);
-	http_request_build(request, sizeof(request), "beispiel", 80, 443, "/", NULL, NULL);
+	http_request_build(request, sizeof(request), "beispiel", 80, 443, "/", NULL, NULL, NULL);
 	assert(strstr(request, "Host: beispiel:80\r\n") != NULL);
+
+	// User-Agent: nach Accept-Encoding, ersetzt eine gleichnamige NetSurf-Zeile; Zeilenumbrüche im Wert werden verworfen.
+	const char *with_ua[] = { "User-Agent: Fremd/1", "Accept-Language: de", NULL };
+	http_request_build(request, sizeof(request), "beispiel", 80, 80, "/", NULL, "NetSurf/3.11 (ZehOS)", with_ua);
+	assert(strcmp(request, "GET / HTTP/1.1\r\nHost: beispiel\r\nConnection: close\r\nAccept-Encoding: identity\r\n"
+		"User-Agent: NetSurf/3.11 (ZehOS)\r\nAccept-Language: de\r\n\r\n") == 0);
+	http_request_build(request, sizeof(request), "beispiel", 80, 80, "/", "a=b", "NetSurf/3.11 (ZehOS)", NULL);
+	assert(strstr(request, "User-Agent: NetSurf/3.11 (ZehOS)\r\nContent-Type:") != NULL);
+	http_request_build(request, sizeof(request), "beispiel", 80, 80, "/", NULL, "A\r\nX: 1", NULL);
+	assert(strstr(request, "User-Agent") == NULL && strstr(request, "X: 1") == NULL);
+	http_request_build(request, sizeof(request), "beispiel", 80, 80, "/", NULL, NULL, with_ua);
+	assert(strstr(request, "User-Agent: Fremd/1\r\n") != NULL);
 
 	puts("http tests ok");
 	return 0;
