@@ -411,6 +411,40 @@ void Process_Exit(cc_result code) { exit(code); }
 *#########################################################################################################################*/
 void Platform_Free(void) { }
 
+#ifdef ZEHOS_MEMORY_PROBE
+/* Nur Testfassung (build.sh, TEST=1): Hoechstwerte von VmRSS und VmSize aus /proc/self/status fuer die Angabe
+   memory-mib im Manifest. Der Kernel fuehrt VmHWM nur als aktuellen Wert, deshalb tastet Window_ProcessEvents
+   hoechstens einmal je Sekunde ab; beim Ende (atexit, auch nach Schliessen des Fensters) eine Zeile auf stdout,
+   die bei Menuestarts als LINUXRUN OUT im seriellen Protokoll steht. Platform_Free ruft der Kern nicht auf. */
+static long memPeakRss, memPeakSize;
+static cc_uint64 memLastSample;
+
+static void Memory_Read(void) {
+	char line[128];
+	long value;
+	FILE* file = fopen("/proc/self/status", "r");
+	if (!file) return;
+	while (fgets(line, sizeof(line), file)) {
+		if (sscanf(line, "VmRSS: %ld", &value) == 1 && value > memPeakRss) memPeakRss = value;
+		else if (sscanf(line, "VmSize: %ld", &value) == 1 && value > memPeakSize) memPeakSize = value;
+	}
+	fclose(file);
+}
+
+void ZehOS_SampleMemory(void) {
+	cc_uint64 now = Stopwatch_Measure();
+	if (memLastSample && Stopwatch_ElapsedMicroseconds(memLastSample, now) < 1000000) return;
+	memLastSample = now;
+	Memory_Read();
+}
+
+static void Memory_Report(void) {
+	Memory_Read();
+	printf("ZEHOS_MEM peak VmRSS=%ld kB VmSize=%ld kB\n", memPeakRss, memPeakSize);
+	fflush(stdout);
+}
+#endif
+
 cc_bool Platform_DescribeError(cc_result res, cc_string* dst) {
 	const char* msg;
 	if (res >= 1000) return false;
@@ -426,6 +460,9 @@ void Platform_Init(void) {
 	/* Die Kennung steuert in ClassiCube nur Chatprotokolle und Texturcache, nicht Welten und Optionen. Beide gehoeren
 	   nicht in die Quote von /save; sie bleiben deshalb auch mit App-Speicher aus. */
 	Platform_ReadonlyFilesystem = true;
+#ifdef ZEHOS_MEMORY_PROBE
+	atexit(Memory_Report);
+#endif
 }
 
 
