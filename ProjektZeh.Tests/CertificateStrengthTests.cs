@@ -250,7 +250,7 @@ public sealed class CertificateStrengthTests
     {
         // Urspruenglicher Fehler (Spec 2026-11-29 §4): GetPublicKey fuer die 80 RSA-Wurzeln kostete am Host 23 s, im Gast
         // 24 s (KVM) bis 285 s (TCG). Eigene Kopie, damit der gemeinsame Cache nicht vorher greift.
-        // Statt einer festen Zeitschranke ein Vergleich auf demselben Rechner: Das Laden aller 121 Wurzeln muss schneller
+        // Statt einer festen Zeitschranke ein Vergleich auf demselben Rechner: Das Laden aller 118 Wurzeln muss schneller
         // sein als das volle Lesen von acht RSA-Wurzelschluesseln (am Host rund 0,2 s gegen 2 s; mit der Modulus-Pruefung
         // beim Laden waeren es 80 Schluessel, also das Zehnfache).
         byte[] bundle = (byte[])TlsRoots.Load().Clone();
