@@ -13,3 +13,7 @@ Das Builder-Image braucht flex, bison, gperf, perl und m4 (und libpng/zlib für 
 - **Zertifikate:** NetSurf prüft über OpenSSL gegen `/etc/ssl/certs/ca-certificates.crt` (`res/Choices`), nicht über den Kernel-TLS-Weg.
 - **Seiten:** Startseite `file:///usr/share/netsurf/pages/index.html`, Ressourcen unter `/usr/share/netsurf/res`.
 - **Nicht gebaut/geprüft:** PNG/JPEG/SVG bleiben aus wie bei Wasm.
+
+## Gastprobe
+
+`scripts/test-netsurf-native-guest.py` startet den Gast und prüft HTTP, Weiterleitung, HTTPS (Test-CA und selbstsigniert), Mixed Content, Schließen über X und zwei Starts nacheinander. Es braucht eine ISO mit Testschlüssel und einen `--build`-Ordner mit den Paketen netsurf, musl, libcurl, openssl und ca-certificates. Die Adresszeilen- und X-Koordinaten im Skript sind noch nicht am echten Fenster bestätigt.
