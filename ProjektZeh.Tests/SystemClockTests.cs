@@ -12,7 +12,7 @@ namespace ProjektZeh.Tests;
 public sealed class SystemClockTests
 {
     private static readonly byte[] Nonce = [1, 2, 3, 4, 5, 6, 7, 8];
-    private static readonly DateTime Bound = new(2026, 9, 25, 3, 12, 1, DateTimeKind.Utc);
+    private static readonly DateTime Bound = new(2026, 11, 5, 4, 12, 1, DateTimeKind.Utc);
     private static readonly DateTime Server = new(2026, 11, 17, 12, 0, 0, DateTimeKind.Utc);
 
     private static byte[] Response(DateTime time, byte first = 0x24, byte stratum = 2, byte[]? originate = null)
