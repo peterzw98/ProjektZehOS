@@ -44,7 +44,7 @@ Es holt `~/zehos`, überspringt Bots mit laufendem Lauf und startet Dispatcher u
 
 | Branch | Kopf | Inhalt |
 | --- | --- | --- |
-| `story/ladybird` | `ec2e4449` | N2-Z und N4-Z erfüllt (Vorgabe `zehos.linuxsmp=1`), N3 A–G inkl. D (sysroot, `libzehos` GPL-3.0+) und F (`/dev/zehos`), N5-0, N5-A, N5-C, N5-D (Rechner nativ), N5-J F1–F8, N6-D |
+| `story/ladybird` | `ec2e4449` | N2-Z und N4-Z erfüllt (Vorgabe `zehos.linuxsmp=1`), N3 A–G inkl. D (sysroot, `libzehos` GPL-2.0-or-later) und F (`/dev/zehos`), N5-0, N5-A, N5-C, N5-D (Rechner nativ), N5-J F1–F8, N6-D |
 | `story/ladybird-cosmos` | `5f4a5174` | Story-Cosmos und `cosmos` (`ca7eed5e`) zusammengeführt; Pin `3.0.97-zehos.0.g5f4a517` |
 | `master` | `73515cd0` | #781 Team-Umbau und #782 Lead-Werkzeuge gemergt (beide `--admin` mit Peters Freigabe im Terminal) |
 
@@ -61,7 +61,7 @@ Es holt `~/zehos`, überspringt Bots mit laufendem Lauf und startet Dispatcher u
    - Der Vollbau läuft in WSL mit 2 Jobs, ohne Qt und ohne cpptrace.
    - Statische Lizenzfälle FFmpeg, libidn2 und libunistring klären, bevor N6-B weitergibt.
 6. **Nächste Pakete nach Plan:**
-   - [N5-Plan](2026-12-01-ladybird-n5-plan.md): N5-E (Doom), N5-F (ClassiCube), N5-G (NetSurf; vorher die Lizenzfrage GPL-2.0-only gegen `libzehos` GPL-3.0+ an Peter), N5-H, N5-I.
+   - [N5-Plan](2026-12-01-ladybird-n5-plan.md): N5-E (Doom), N5-F (ClassiCube), N5-G (NetSurf), N5-H, N5-I.
    - [N6-Plan](2026-12-01-ladybird-n6-plan.md): N6-B, N6-C, N6-E (Frontend), N6-F, N6-G, N6-H.
    - Tor N3-Z: den Torlauf an den Clerk geben.
 7. **Kleinere Reste:**
@@ -79,7 +79,7 @@ Blöcke #783–#786 (N5-A-Nachtrag, N5-B, GC-Patch, Fuzzer) angelegt; #755–#75
 ## Entscheidungen bei Peter
 
 - Ablage für Paketdateien über 100 MiB (N3, Punkt 1). Nötig vor N6-B, falls eine Ladybird-Bibliothek die Grenze überschreitet.
-- NetSurf GPL-2.0-only gegen `libzehos` GPL-3.0+, vor N5-G.
+- NetSurf GPL-2.0-only gegen `libzehos`: erledigt, `libzehos` steht unter GPL-2.0-or-later (Merge e87e880d).
 - N5-K (Wasm entfernen) erst nach Tor N5-Z.
 - Ein PR `story/ladybird` → `master` nur mit seiner oder Lars' Freigabe.
 
