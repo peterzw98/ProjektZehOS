@@ -85,6 +85,7 @@ def main() -> int:
         guest.connect()
         guest.login(first=True)
         guest.shell()
+        guest.pkg("native update --from /data/testrepo", f"Katalog v2 geladen (Generation 1, {len(PACKAGES)} Pakete).")
         check_packages(guest, "native install --from /data/testrepo ladybird", "v2 installiert:", PACKAGES)
         for path, package in PACKAGE_PATHS.items():
             guest.pkg(f"native resolve {path}", f"v2 resolve {path[1:]}: {package} ")
