@@ -125,6 +125,10 @@ def run_pkg(guest, command: str, timeout: float) -> tuple[str, str]:
     time.sleep(0.5)
     tail = (guest.work / "serial.log").read_text(encoding="utf-8", errors="replace")[mark:]
     end = next(line for line in tail.splitlines() if "LINUXRUN END" in line)
+    # N5-A-Review P3(b): Am Laufende schliesst CloseAll, was keine fd-Tabelle geschlossen hat, und meldet es; inet_remote schliesst
+    # alles selbst, die Zeile darf also nicht kommen (sie steht vor LINUXRUN END, Run gibt den Lauf vor der END-Zeile frei).
+    if "LINUXRUN NET CLOSEALL" in tail:
+        raise RuntimeError(f"{command}: Verbindungen erst am Laufende geschlossen ({tail.split('LINUXRUN NET CLOSEALL', 1)[1].split()[0]})")
     return output_since(guest, mark), end.strip()
 
 

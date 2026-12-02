@@ -488,14 +488,20 @@ Programme selbst, N5-C). Loopback bleibt der V27-Weg oben. Netz bekommen nur Pak
 Loopback-UDP (V27): A über die Kernel-Auflösung (`CosmosNetworkService.Resolve`, Namensserver aus DHCP), AAAA und andere Typen leer (`NOERROR` ohne Eintrag);
 kann der Kernel den Namen nicht auflösen, `SERVFAIL` (musl: `EAI_AGAIN`), ohne `capability=net` `REFUSED`, ohne dass der Name den Kernel verlässt.
 Die Auflösung läuft in einem gemeinsamen Worker aller Läufe, nicht im `sendto` des Programms; höchstens 64 Anfragen warten, weitere verfallen wie verlorene Pakete.
-Eine Wiederholung (gleiches Socket, gleiche Bytes) einer wartenden oder laufenden Anfrage bekommt deren Antwort, Anfragen eines inzwischen geschlossenen
-Sockets verfallen. Grenze: Einen Namen, den der Kernel nicht auflösen kann, beantwortet er erst nach seinem Zeitlimit (5 s, Cosmos unterscheidet
-NXDOMAIN nicht vom Ausbleiben); so lange warten auch Anfragen anderer Läufe.
+Ist die Warteschlange voll, fallen zuerst Anfragen inzwischen geschlossener Sockets heraus. Eine Wiederholung (gleiches Socket, gleiche Bytes) einer wartenden
+oder laufenden Anfrage bekommt deren Antwort, Anfragen eines inzwischen geschlossenen Sockets verfallen. Grenze (Stau): Einen Namen, den der Kernel nicht
+auflösen kann, beantwortet er erst nach seinem Zeitlimit (5 s, Cosmos unterscheidet NXDOMAIN nicht vom Ausbleiben); so lange warten auch Anfragen anderer
+Läufe. Verschiedene unbekannte Namen stehen nacheinander an, je 5 s (nur A-Anfragen fragen den Kernel; AAAA wird sofort leer beantwortet): Fragt ein
+Programm drei solche Namen, wartet jede spätere Anfrage aller Läufe bis zu 15 s, und musl meldet in der Zeit `EAI_AGAIN`. Abhilfe wäre ein zweiter Worker oder
+ein Cache negativer Antworten, beides nicht umgesetzt.
+
+Am Laufende schließt `CosmosLinuxRun` jede Verbindung, die noch offen ist, beim Connector (`LinuxInetNet.CloseAll`), auch wenn eine fd-Tabelle ihr Socket nicht
+geschlossen hat; die serielle Zeile `LINUXRUN NET CLOSEALL <n>` zeigt dann ein Leck im Schließweg an.
 
 Grenzen: `shutdown(SHUT_WR)` sendet kein FIN (der Connector kennt kein halbes Schließen; die Gegenstelle sieht das Ende erst beim `close`). `POLLOUT` steht bei
 einer verbundenen Verbindung immer (der Füllstand des Sendepuffers ist nicht abfragbar). Kein DNS-Cache, keine Socketoptionen mit Wirkung, kein `AF_INET6`,
 kein UDP nach außen. **Cosmos 5f4a517:** `TcpConnection.ProcessSynSent` prüft ACK vor RST; ein RST|ACK auf ein SYN (geschlossener Port der Gegenstelle)
-gilt deshalb als Verbindungsaufbau, `connect` meldet 0 statt `-ECONNREFUSED`, das Programm sieht danach EOF. Behebung nur als Cosmos-Patch.
+gilt deshalb als Verbindungsaufbau, `connect` meldet 0 statt `-ECONNREFUSED`, das Programm sieht danach EOF. Behebung als Cosmos-Patch `tcp-synsent-rst` (Connect meldet dann `SocketError.ConnectionRefused`); bis ZehOS ihn pinnt, gilt die Grenze.
 
 Geprüft im Gast (`test-linux-inet-guest.py`, QEMU-Benutzernetz in eigenem Namensraum mit Test-DNS für `web.zehos-test`): Paket mit `capability=net` löst den
 Namen über 127.0.0.53 auf (keine AAAA-Adresse), nichtblockierendes `connect` mit `SO_ERROR` 0, HTTP/1.0-GET über 40 KiB, unbekannter Name scheitert;
