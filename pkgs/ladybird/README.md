@@ -16,8 +16,10 @@ Die ersten vier musl-Patches stammen aus `task/ladybird-n1d2-alles` bei `99fb75b
 
 ```sh
 recipe="$PWD/pkgs/ladybird"
-git -C "$src" apply --check "$recipe"/patches/*.patch
-git -C "$src" apply "$recipe"/patches/*.patch
+for patch in "$recipe"/patches/*.patch; do
+    git -C "$src" apply --check "$patch"
+    git -C "$src" apply "$patch"
+done
 ```
 
 ## Cargo-Quellen für den netzlosen Bau
@@ -115,3 +117,22 @@ Das ELF-Skript verwendet den musl-Loader aus dem Sysroot und protokolliert die A
 Die vcpkg-Ports libidn2 2.3.7 und libunistring 1.2 liefern laut ihrem `copyright` jeweils die Bibliothek unter LGPL-3.0-or-later oder GPL-2.0-or-later. Für die statischen Bibliotheken in diesem Testbau wird LGPL-3.0-or-later gewählt. Die Probe kopiert die betroffenen vcpkg-Archive, ergänzt je Archiv ein Testsymbol und linkt die betroffenen Programme mit der gespeicherten Ninja-Linkzeile erneut. Der Linker muss jedes Testsymbol aus der Ersatzkopie auflösen. Das Original aus dem Vollbau und der signierte Paketsatz behalten ihren Inhalt.
 
 Der Paketsatz bleibt auf die lokale Abnahme beschränkt. Für eine spätere Weitergabe müssten zusammengehörige Quellarchive, Port-Patches, Anwendungsobjekte, Werkzeuge und Linkanweisungen bereitgestellt werden. [LGPL 2.1, Abschnitt 6](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html) · [LGPL 3, Abschnitt 4](https://www.gnu.org/licenses/lgpl-3.0.html)
+
+## N6-E1 ZehOS-Fenster
+
+`ui-zehos-1-host.patch` fügt das Qt-freie Ziel `ladybird-zehos` hinzu. Setze beim Aufruf von `build-headless.sh` im Container zusätzlich `N6_WITH_ZEHOS_FRONTEND=1`. Der Builder verwendet die Header und die Bibliothek aus dem N3-D-Sysroot.
+
+Für ein lokales Menü-Testrepo baue zusätzlich `libzehos` unter `$work/packages/libzehos` und übergib `--with-frontend` an `build-ladybird-test-repo.py`. Der Menüeintrag **Ladybird** startet das ELF unter `/usr/lib/ladybird/bin/ladybird-zehos`. `/usr/bin/ladybird` ist der öffentliche Link darauf. Die erste Seite im Testpaket stammt aus [static.html](../../experiments/Ladybird.Probe/pages/static.html). Eine mitgegebene URL hat Vorrang.
+
+Der Hub besitzt genau einen CPU-View. Das Frontend prüft Pixelformat, Abmessungen und Zeilenabstand in Bytes und übergibt den Stride in Pixeln. Ein eigener Worker hält die letzte Bildkopie und ruft `zehos_present`, `zehos_should_exit` und `zehos_close` auf. Beim Schließen beendet die Hub-Schleife den View und räumt seine Dienste auf. Die Plattformfunktionen ohne E1-Implementierung melden sich beim ersten Aufruf. Eingabe, Navigation und Größenänderungen folgen in N6-E2 bis N6-E4.
+
+Erzeuge die Linux-Referenz mit demselben Bau und denselben Schriften. `Hub --headless=screenshot --disable-sandbox --window-width=798 --window-height=519 --screenshot-path=<Referenz.png> file:///<Pfad>/static.html` kann die ganze Seite speichern. Die Gastprobe verwendet daraus den sichtbaren Bereich und vergleicht jeden RGB-Kanal mit Toleranz 1.
+
+```sh
+ZEHOS_QEMU_SMP=1 python3 scripts/test-ladybird-window-guest.py \
+    --iso "$iso" --repo "$repo" --reference "$reference" --work "$run1" --accel kvm
+ZEHOS_QEMU_SMP=4 python3 scripts/test-ladybird-window-guest.py \
+    --iso "$iso" --repo "$repo" --reference "$reference" --work "$run4" --accel kvm
+```
+
+Jede Stufe verwendet eine neu erzeugte FAT32-Platte und prüft standardmäßig drei Menüstarts. Das Schließen über X muss innerhalb von fünf Sekunden zu Exit 0 führen.

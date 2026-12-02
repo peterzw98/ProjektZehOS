@@ -34,13 +34,18 @@ def files_below(source: Path, destination: str) -> dict[str, Path]:
     }
 
 
-def manifest(directory: Path, package: str, version: str, license_id: str, extra: dict) -> Path:
+def manifest(directory: Path, package: str, version: str, license_id: str, extra: dict,
+             links: dict[str, str] | None = None) -> Path:
     fields = {
         "id": package, "version": version, "release": 1,
         "runtime": "linux-x64-v1", "license": license_id, **extra,
     }
     spec = directory / f"{package}.toml"
-    spec.write_text("".join(f"{key} = {json.dumps(value)}\n" for key, value in fields.items()), encoding="utf-8")
+    contents = "".join(f"{key} = {json.dumps(value)}\n" for key, value in fields.items())
+    if links:
+        contents += "\n[link]\n"
+        contents += "".join(f"{json.dumps(path)} = {json.dumps(target)}\n" for path, target in links.items())
+    spec.write_text(contents, encoding="utf-8")
     return spec
 
 
@@ -58,16 +63,24 @@ def add_package(key: Path, repo: Path, spec: Path, files: dict[str, Path]) -> No
     )
 
 
-def package_set(work: Path, dejavu: Path, temporary: Path):
+def package_set(work: Path, dejavu: Path, temporary: Path, *, with_frontend: bool = False):
     source = work / "source"
     share = work / "build/vcpkg_installed/x64-linux/share"
     programs = ladybird_programs(work)
-    app_spec = manifest(temporary, "ladybird", LADYBIRD_VERSION, "BSD-2-Clause", {
-        "entry": f"{APP}/bin/Hub", "capability": ["net"], "exec": list(programs),
-        "depends": ["ladybird-libs>=0.0.0-r1", "icu-data>=78.3.0-r1", "fonts-dejavu>=2.37.0-r1",
+    dependencies = ["ladybird-libs>=0.0.0-r1", "icu-data>=78.3.0-r1", "fonts-dejavu>=2.37.0-r1",
                     "musl>=1.2.6-r3", "libcxx>=15.2.0-r5", "libcurl>=8.23.0-r1",
-                    "openssl>=3.5.9-r2", "ca-certificates>=2026.10.20-r1"],
-    })
+                    "openssl>=3.5.9-r2", "ca-certificates>=2026.10.20-r1"]
+    entry = f"{APP}/bin/Hub"
+    links = {}
+    if with_frontend:
+        entry = f"{APP}/bin/ladybird-zehos"
+        programs[entry] = work / "build/bin/ladybird-zehos"
+        dependencies.append("libzehos>=1.0.0-r1")
+        links["usr/bin/ladybird"] = "../lib/ladybird/bin/ladybird-zehos"
+    app_spec = manifest(temporary, "ladybird", LADYBIRD_VERSION, "BSD-2-Clause", {
+        "entry": entry, "capability": ["net"], "exec": list(programs), "depends": dependencies,
+        **({"name": "Ladybird"} if with_frontend else {}),
+    }, links)
     yield app_spec, {**programs, "usr/share/licenses/ladybird/LICENSE": source / "LICENSE"}
 
     lib_spec = manifest(temporary, "ladybird-libs", LADYBIRD_VERSION, "BSD-2-Clause", {})
@@ -76,6 +89,8 @@ def package_set(work: Path, dejavu: Path, temporary: Path):
         for path in sorted(share.glob("*/copyright"))
     }
     resources = files_below(source / "Base/res", f"{APP}/share/Lagom")
+    if with_frontend:
+        resources[f"{APP}/share/Lagom/ladybird/zehos-start.html"] = ROOT / "experiments/Ladybird.Probe/pages/static.html"
     pdfjs_destination = f"{APP}/share/Lagom/ladybird/pdfjs"
     transport = resources.pop(f"{pdfjs_destination}/pdfjs-ladybird-transport.mjs")
     resources[f"{pdfjs_destination}/web/pdfjs-ladybird-transport.mjs"] = transport
@@ -98,7 +113,7 @@ def package_set(work: Path, dejavu: Path, temporary: Path):
         "usr/share/licenses/fonts-dejavu/fontconfig": share / "fontconfig/copyright",
     }
 
-    for package in RUNTIME_PACKAGES:
+    for package in RUNTIME_PACKAGES + (("libzehos",) if with_frontend else ()):
         root = work / "packages" / package
         yield root / "manifest.toml", files_below(root / "files", "")
 
@@ -109,6 +124,7 @@ def main() -> int:
     parser.add_argument("--dejavu", type=Path, required=True, help="Entpacktes DejaVu-2.37-TTF-Quellarchiv")
     parser.add_argument("--key", type=Path, required=True, help="Privater Schlüssel für dieses lokale Testrepo")
     parser.add_argument("--repo", type=Path, required=True, help="Neues Verzeichnis für das signierte Testrepo")
+    parser.add_argument("--with-frontend", action="store_true", help="ZehOS-Fenster, Menüeintrag und lokale Teststartseite")
     args = parser.parse_args()
     if args.repo.exists():
         parser.error("--repo muss ein neues Verzeichnis sein")
@@ -117,7 +133,7 @@ def main() -> int:
         temporary = Path(scratch)
         repo = temporary / "repo"
         repo.mkdir()
-        for spec, files in package_set(args.work, args.dejavu, temporary):
+        for spec, files in package_set(args.work, args.dejavu, temporary, with_frontend=args.with_frontend):
             add_package(args.key, repo, spec, files)
         subprocess.run(
             [sys.executable, str(ROOT / "scripts/package2.py"), "catalog", "--key", str(args.key),
