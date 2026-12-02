@@ -28,3 +28,34 @@ Wasm-Seite `scripts/measure-wasm-frametimes.py`, nativ `scripts/test-doom-native
 - TCG: nur 3 Läufe, 1 CPU, kein Wasm-Vergleich; Erstbild 45 s nach Start (Gastprobe wartet bis 150 s).
 - Der Clerk-Wrapper meldet Exit 0 auch bei Fehlschlag; Läufe wurden an den `exit=`-Zeilen und Bildzeit-Zeilen geprüft.
 - Smp4-Lauf 1-5 schlug zuerst an einem Skriptfehler (`acc`) fehl und wurde als `smp4-1-5b` wiederholt.
+
+## Ursache (Nachmessung mit Anteilen, Kopf `8fba2cf4`)
+
+Paket `doomgeneric_native.c` @`8fba2cf4` schreibt je 60-s-Fenster zusätzlich
+`Anteile (ms, median/p95/max) app=… schlaf=… present=… fps=…`. Lauf: ISO `78610011a` (Clerk, Testschlüssel `n5g`),
+KVM, QEMU 10.0.13, i5-10500H (MSI), `--messen 130` (2 Fenster), 1 CPU × 5 und 4 CPUs × 2, 7/7 Läufe Exit 0,
+19 min gesamt. Andere Arbeiten auf dem Rechner wurden nicht ausgeschlossen: Zahlen sind ein Befund, keine Messung nach Senior-Regel.
+
+| Variante | Fenster | app Median/p95 | present Median/p95 | schlaf Median/p95 | fps |
+| --- | --- | --- | --- | --- | --- |
+| nativ, 1 CPU (5 Läufe) | 1. (Aufwärmen) | 0,2/0,3-0,6 ms | 0,1/0,1-0,2 ms | 17,5-19,0/29,6 ms | 68,3-69,3 |
+| nativ, 1 CPU (5 Läufe) | 2. | 0,1/0,2 ms | 0,1/0,1 ms | 0,0/29,5 ms | 69,9 (n=4196-4200) |
+| nativ, 4 CPUs (2 Läufe) | 2. | 0,1/0,2 ms | 0,1/0,1 ms | 0,0/29,4 ms | 69,9 |
+| Wasm `aot=off` (Clerk-Lauf) | letztes | 5,5 ms | - | 0,1/21 ms | 69,8 |
+
+- Nativ rechnet je Bild **0,1 ms** (Wasm-Interpreter 5,5 ms), Darstellung 0,1 ms. Der Rest der Bildzeit ist Schlaf.
+- Beide Seiten liefern **70 fps = 2 Bilder je 35-Hz-Tic**: Doom zeichnet nur nach einem neuen Tic (`TryRunTics`, sonst
+  `I_Sleep(1)`). Der Schlaf endet erst im nächsten 10-ms-Scheduler-Tick (Cosmos `SchedulerManager.CheckSleepingThreads`,
+  `DefaultQuantumNs` 10 ms; ZehOS `ClassRunQueues.TickNs` 10 ms). Die Abstände sind darum zweigipflig (kurz + lang = 28,6 ms),
+  der Median liegt an der Grenze der beiden Gipfel und springt je nach Phase zwischen ~0 und ~19 ms (siehe Streuung 10-19 ms oben).
+- Kein Unterschied 1 CPU gegen 4 CPUs. Ausreißer bis 460 ms nur im ersten Fenster (Laden, Aufwärmen), im zweiten max ≤ 58 ms.
+
+## Nenner statt Bildzeit-Median
+
+Der Median der Bildzeit misst bei Doom die Phase zwischen Tic und Scheduler-Tick, nicht die Leistung. Vorschlag für das Tor
+(Plan N5, Z. 126; Entscheidung beim Lead): **fps nativ ≥ fps Wasm** (n/Fensterdauer, zweites Fenster) **und app-Median nativ ≤ app-Median Wasm**.
+Beides ist erfüllt: 69,9 gegen 69,8 fps, 0,1 gegen 5,5 ms. Messweg: `scripts/test-doom-native-guest.py --messen 130`
+gibt die Anteile-Zeile aus; Wasm-Seite `scripts/measure-wasm-frametimes.py`.
+
+Offen: Vergleich mit dem AOT-Paket (`wamr245-aot5-x64-bc-nrz`) bei gleicher CPU-Zahl, ClassiCube nativ, TCG mit Anteilen,
+Messung auf ruhigem Rechner im ISO-Wechsel (5 Läufe je Seite).
