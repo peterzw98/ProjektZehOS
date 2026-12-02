@@ -168,7 +168,7 @@ index 317a885..66be815 100644
 -target_link_libraries(ladybird-zehos PRIVATE hubservice LibCore LibGfx LibMain LibURL LibWebView "${ZEHOS_WINDOW_LIBRARY}")
 +target_link_libraries(ladybird-zehos PRIVATE hubservice LibCore LibGfx LibMain LibURL LibWebView Freetype::Freetype "${ZEHOS_WINDOW_LIBRARY}")
 diff --git a/UI/ZehOS/main.cpp b/UI/ZehOS/main.cpp
-index e3ce4cd..694b9a2 100755
+index e3ce4cd..a1e598a 100755
 --- a/UI/ZehOS/main.cpp
 +++ b/UI/ZehOS/main.cpp
 @@ -1,6 +1,7 @@
@@ -318,30 +318,37 @@ index e3ce4cd..694b9a2 100755
          m_pending.width = width;
          m_pending.height = height;
          m_pending.stride = static_cast<int>(pitch / sizeof(u32));
-@@ -328,14 +366,21 @@ private:
+@@ -327,15 +365,28 @@ private:
+     {
          Frame frame;
          bool first_frame = true;
++        Optional<bool> capture;
          for (;;) {
-+            Optional<bool> capture;
              {
                  std::unique_lock lock(m_lock);
 -                m_wake.wait_for(lock, std::chrono::milliseconds(16), [this] { return m_stop || m_has_frame; });
 +                m_wake.wait_for(lock, std::chrono::milliseconds(16), [this] { return m_stop || m_has_frame || m_capture.has_value(); });
                  if (m_stop)
                      break;
-+                capture = exchange(m_capture, {});
++                if (m_capture.has_value())
++                    capture = m_capture.release_value();
              }
              if (zehos_should_exit(m_fd))
                  break;
 +            if (capture.has_value()) {
 +                auto result = zehos_pointer_capture(m_fd, *capture);
-+                if (result != 0 && result != -EAGAIN)
-+                    warnln("ZehOS: Zeigerfang fehlgeschlagen: {}", result);
++                // Der Fokus kann zwischen Eingabe und ioctl wechseln. Der nächste Worker-Durchlauf versucht es erneut,
++                // bis ein neuer Wunsch (etwa das Freigeben nach Reset) die Anforderung ersetzt.
++                if (result != -EAGAIN) {
++                    if (result != 0)
++                        warnln("ZehOS: Zeigerfang fehlgeschlagen: {}", result);
++                    capture.clear();
++                }
 +            }
              if (auto result = collect_input(); result < 0) {
                  warnln("ZehOS: zehos_poll_event fehlgeschlagen: {}", result);
                  m_result = 1;
-@@ -374,6 +419,7 @@ private:
+@@ -374,6 +425,7 @@ private:
      std::condition_variable m_finished_wake;
      Frame m_pending;
      InputBatch m_input;
@@ -349,7 +356,7 @@ index e3ce4cd..694b9a2 100755
      bool m_has_frame { false };
      bool m_stop { false };
      bool m_finished { false };
-@@ -464,9 +510,10 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+@@ -464,9 +516,10 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
      view.set_viewport(size.to_type<Web::DevicePixels>(), 1.0);
      view.set_system_visibility_state(Web::HTML::VisibilityState::Visible);
      application->set_active_view(view.view_id());
@@ -361,7 +368,7 @@ index e3ce4cd..694b9a2 100755
      };
      view.on_load_finish = [](URL::URL const& url) { outln("ZEHOS_PAGE {}", url); };
      application->ui_did_start();
-@@ -480,12 +527,21 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+@@ -480,12 +533,21 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
      }
 
      auto& loop = Core::EventLoop::current();
