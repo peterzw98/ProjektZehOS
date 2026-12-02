@@ -9,11 +9,12 @@ Das Builder-Image braucht flex, bison, gperf, perl und m4 (und libpng/zlib für 
 ## Abweichungen von der Wasm-Fassung
 
 - **Fetcher:** NetSurfs curl-Fetcher statt `fetch_http.c`. Entfallen sind vorerst die Warnseite bei HTTPS→HTTP-Weiterleitung, die Warnseite für Formulare an `http://` und die 4-Verbindungen-Grenze. Folgepaket, falls gewünscht.
-- **Mixed Content:** nicht vom Benutzer ausgelöste `http://`-Abrufe einer HTTPS-Seite scheitern in `fetch_start` (`patches/netsurf-zehos-mixed-content.patch`, ohne den Formularteil der Wasm-Fassung). HSTS wertet weiter `urldb` aus.
+- **Mixed Content:** nicht vom Benutzer ausgelöste `http://`-Abrufe einer HTTPS-Seite scheitern in `fetch_start` (`patches/netsurf-zehos-mixed-content.patch`, ohne den Formularteil der Wasm-Fassung). HSTS wertet weiter `urldb` aus. Grenze: Die Sperre sitzt nur im Abruf selbst; das `http://`-Ziel einer Weiterleitung einer Unterressource kann aus dem Cache kommen (`llcache.c`, Weiterleitungspfad ohne `FORCE_FETCH`).
 - **Zertifikate:** NetSurf prüft über OpenSSL gegen `/etc/ssl/certs/ca-certificates.crt` (`res/Choices`), nicht über den Kernel-TLS-Weg.
 - **Seiten:** Startseite `file:///usr/share/netsurf/pages/index.html`, Ressourcen unter `/usr/share/netsurf/res`.
+- **Lizenz (offene Frage):** NetSurf steht unter GPL-2.0-only, OpenSSL unter Apache-2.0 (nur mit GPL-3 kompatibel). Gedacht ist die Systembibliotheks-Ausnahme, weil OpenSSL als eigenes Paket zur Laufzeit geladen wird; das ist nicht rechtlich geklärt, Peter wird informiert.
 - **Nicht gebaut/geprüft:** PNG/JPEG/SVG bleiben aus wie bei Wasm.
 
 ## Gastprobe
 
-`scripts/test-netsurf-native-guest.py` startet den Gast und prüft HTTP, Weiterleitung, HTTPS (Test-CA und selbstsigniert), Mixed Content, Schließen über X und zwei Starts nacheinander. Es braucht eine ISO mit Testschlüssel und einen `--build`-Ordner mit den Paketen netsurf, musl, libcurl, openssl und ca-certificates. Die Adresszeilen- und X-Koordinaten im Skript sind noch nicht am echten Fenster bestätigt.
+`scripts/test-netsurf-native-guest.py` startet den Gast und prüft HTTP, Weiterleitung, HTTPS (Test-CA und selbstsigniert), Mixed Content, Schließen über X und zwei Starts nacheinander. Es braucht eine ISO mit Testschlüssel und einen `--build`-Ordner mit den Paketen netsurf, musl, libcurl, openssl und ca-certificates. Die Adresszeilen- und X-Koordinaten im Skript sind noch nicht am echten Fenster bestätigt. HSTS prüft die Gastprobe nicht. Die „erscheint nicht“-Prüfungen (selbstsigniert, Mixed-CSS) sind Negativprüfungen und bestehen auch bei langsamem oder leerem Bild; aussagekräftig sind sie nur zusammen mit den Positivprüfungen derselben Läufe.

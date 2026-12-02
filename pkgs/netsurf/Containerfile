@@ -1,6 +1,6 @@
 # Builder fuer pkgs/netsurf (N5-G): das feste Builder-Image aus deploy/native-builder plus die Generatoren und Hostwerkzeuge,
 # die NetSurfs Bibliotheken brauchen (flex, bison, gperf, perl, m4; libpng fuer das Hostwerkzeug convert_image).
-# Vorlage ist pkgs/ladybird/Containerfile. Freigabe Peter fuer den Werkzeugzusatz steht aus (Anfrage ueber lead1).
+# Vorlage ist pkgs/ladybird/Containerfile. Werkzeugzusatz (libpng-dev/zlib-dev u.a.) von lead1 am 2026-12-02 bestaetigt; namentliche Freigabe eines Projektbenutzers vor dem Merge steht aus.
 # Bau: podman build --build-arg ZEHOS_BUILDER_IMAGE=localhost/zehos-native-builder@sha256:<digest> -t localhost/zehos-netsurf-builder pkgs/netsurf
 # Den lokalen Digest des Ergebnisses traegt man in eine Rezeptkopie ein (image in package.toml).
 ARG ZEHOS_BUILDER_IMAGE
