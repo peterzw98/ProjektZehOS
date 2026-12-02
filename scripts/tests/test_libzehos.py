@@ -26,6 +26,14 @@ class LibzehosCopyTests(unittest.TestCase):
             self.assertIn(f"/output/files/usr/share/licenses/{recipe.name}/COPYING",
                           (recipe / "build.sh").read_text(), recipe.name)
 
+    def test_spdx_and_manifest_license_agree(self):
+        # Quelle, Header und Manifest nennen dieselbe Lizenz (GPL-2.0-or-later); die Rezepte mit Kopien von libzehos.c ebenso.
+        for recipe in (LIB, DEV):
+            self.assertIn('license = "GPL-2.0-or-later"', (recipe / "manifest.toml").read_text(), recipe.name)
+        for path in sorted((ROOT / "pkgs").glob("*/libzehos.c")) + [LIB / "zehos.h"]:
+            first = path.read_text().splitlines()[0]
+            self.assertIn("SPDX-License-Identifier: GPL-2.0-or-later", first, str(path))
+
 
 @unittest.skipIf(shutil.which("gcc") is None, "gcc fehlt")
 class LibzehosHostTests(unittest.TestCase):

@@ -1,7 +1,7 @@
 /* mkzip: legt texpacks/default.zip fuer ClassiCube an (N5-F). Der Builder hat weder zip noch Python; ClassiCube liest
    ungepackte Eintraege (Methode 0, Deflate.c). Feste Zeitstempel halten das Archiv bytegleich.
    Aufruf: mkzip <ziel.zip> <datei>...; Eintragsname ist der Dateiname ohne Ordner.
-   SPDX-License-Identifier: GPL-3.0-or-later */
+   SPDX-License-Identifier: GPL-2.0-or-later */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
