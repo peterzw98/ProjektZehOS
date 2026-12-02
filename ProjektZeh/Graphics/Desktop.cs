@@ -664,6 +664,7 @@ internal sealed class Desktop
     // N5-H: run --pkg <id> --wasm; öffnet immer die v1-Version, auch wenn das Menü für die id den nativen Eintrag zeigt.
     private void OpenRequestedWasm()
     {
+        WasmLaunchRequests.MarkDesktopActive();
         while (WasmLaunchRequests.TryTake(out string id))
         {
             ExternalApplication? target = null;

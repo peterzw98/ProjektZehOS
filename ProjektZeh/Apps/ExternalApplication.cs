@@ -40,8 +40,14 @@ internal static class WasmLaunchRequests
     private const int Capacity = 8;
     private static readonly System.Collections.Generic.Queue<string> pending = new();
 
+    // Gesetzt, sobald ein Desktop Anforderungen abholt; ohne Desktop bliebe eine Anforderung sonst unbegrenzt in der Queue.
+    private static volatile bool desktopActive;
+
+    public static void MarkDesktopActive() => desktopActive = true;
+
     public static bool Request(string id)
     {
+        if (!desktopActive) return false;
         lock (pending)
         {
             if (pending.Count >= Capacity) return false;
@@ -60,5 +66,5 @@ internal static class WasmLaunchRequests
         return false;
     }
 
-    internal static void Clear() { lock (pending) pending.Clear(); }
+    internal static void Clear() { desktopActive = false; lock (pending) pending.Clear(); }
 }

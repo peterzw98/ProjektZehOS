@@ -311,7 +311,7 @@ public sealed class Kernel : Sys.Kernel
         bool found = false;
         foreach (var package in installed.Value!) if (package.Manifest.Id == id) found = true;
         if (!found) return ResultErr.CreateFailure(ResultCode.NotFound, "run --pkg --wasm: kein Wasm-Paket " + id + " installiert");
-        if (!Apps.WasmLaunchRequests.Request(id)) return ResultErr.CreateFailure(ResultCode.Failure, "run --pkg --wasm: zu viele offene Startanforderungen");
+        if (!Apps.WasmLaunchRequests.Request(id)) return ResultErr.CreateFailure(ResultCode.Failure, "run --pkg --wasm: kein Desktop aktiv oder zu viele offene Startanforderungen");
         output.WriteLine("Wasm-App " + id + " wird im Desktop gestartet.");
         return ResultErr.CreateSuccess();
 #else

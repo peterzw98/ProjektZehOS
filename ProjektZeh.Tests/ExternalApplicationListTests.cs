@@ -11,6 +11,7 @@ namespace ProjektZeh.Tests;
 
 /// <summary>N5-H: Menü bei gleicher id in Format 1 und 2, Rückfall auf v1 und <c>run --pkg &lt;id&gt; --wasm</c>.</summary>
 [TestClass]
+[DoNotParallelize]
 public sealed class ExternalApplicationListTests
 {
     private static ExternalApplication Wasm(string id) => new(id, id + "-wasm", _ => null);
@@ -46,6 +47,8 @@ public sealed class ExternalApplicationListTests
     public void WasmLaunchRequests_AreQueuedInOrderAndBounded()
     {
         WasmLaunchRequests.Clear();
+        Assert.IsFalse(WasmLaunchRequests.Request("ohne-desktop"));
+        WasmLaunchRequests.MarkDesktopActive();
         for (int index = 0; index < 8; index++) Assert.IsTrue(WasmLaunchRequests.Request("a" + index));
         Assert.IsFalse(WasmLaunchRequests.Request("zu viel"));
         Assert.IsTrue(WasmLaunchRequests.TryTake(out string first));
