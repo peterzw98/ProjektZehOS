@@ -578,7 +578,7 @@ public sealed class Kernel : Sys.Kernel
 #if ZEHOS_ISOLATION_PROBE
         Runtime.CosmosIsolationProbe.Start();
 #endif
-#if ZEHOS_ABORT_PROBE && ZEHOS_WASM && !ZEHOS_INSTALLER
+#if ZEHOS_ABORT_PROBE && ZEHOS_WASM_AOT && !ZEHOS_INSTALLER
         Runtime.Wasm.CosmosAbortProbe.Start();
 #endif
 #if ZEHOS_NETWORK_PROBE
