@@ -50,30 +50,67 @@ def find_window(guest, helpers, window, background: bytes, name: str, seconds: f
     return None, None
 
 
-def compare_content(guest, window, compare, reference: Path, frame, origin, name: str):
+def save_content(guest, window, frame, origin, name: str) -> Path:
     x, y = origin
     width, height = window["FRAME_SIZE"]
     content = guest.work / f"{name}.png"
     window["save_rgb_png"](content, (frame.row(row, x, x + width) for row in range(y, y + height)))
-    return compare(reference, content)
+    return content
 
 
-def wait_identical(guest, helpers, window, compare, reference: Path, background: bytes, name: str, seconds: float):
-    """Wartet auf den Fensterinhalt ohne abweichendes Pixel; liefert (Sekunden, letztes Vergleichsergebnis)."""
+def grab(guest, helpers, window, origin, name: str) -> Path:
+    """Fensterinhalt am festen Ursprung (das Fenster bewegt sich in der Probe nicht)."""
+    return save_content(guest, window, helpers["Picture"](guest.shot(name)), origin, name)
+
+
+def stable_content(guest, helpers, window, compare, origin, name: str, seconds: float, differ_from: Path | None = None):
+    """Inhalt, sobald zwei Aufnahmen im Abstand von 1 s gleich sind (und, falls angegeben, sich von differ_from unterscheiden)."""
+    started = time.monotonic()
+    previous = None
+    step = 0
+    while time.monotonic() - started < seconds:
+        step += 1
+        current = grab(guest, helpers, window, origin, f"{name}-{step}")
+        if previous is not None:
+            result = compare(previous, current)
+            if result is not None and result[3] == 0:
+                other = compare(differ_from, current) if differ_from is not None else None
+                if differ_from is None or other is None or other[3] > 0:
+                    return current
+        previous = current
+        time.sleep(1)
+    return None
+
+
+def wait_identical(guest, helpers, window, compare, reference: Path, origin, name: str, seconds: float):
+    """Wartet auf den Fensterinhalt ohne abweichendes Pixel; (Sekunden oder None, letztes Vergleichsergebnis)."""
     started = time.monotonic()
     result = None
+    step = 0
     while time.monotonic() - started < seconds:
-        frame, origin = find_window(guest, helpers, window, background, name, 2)
-        if origin is not None:
-            result = compare_content(guest, window, compare, reference, frame, origin, name)
-            if result is not None and result[3] == 0:
-                return time.monotonic() - started, result, origin
+        step += 1
+        result = compare(reference, grab(guest, helpers, window, origin, f"{name}-{step}"))
+        if result is not None and result[3] == 0:
+            return time.monotonic() - started, result
         time.sleep(1)
-    return None, result, None
+    return None, result
 
 
-def cycle(guest, helpers, window, compare, reference: Path, background: bytes, service: str, run: int,
-          restart_seconds: float) -> dict:
+def close_terminal(guest) -> None:
+    """Schließt das zuvor geöffnete, nach F4 wieder fokussierte Terminal; sonst verdecken gestaffelte Terminals die Ladybird-Titelleiste."""
+    guest.qmp.line("exit")
+    time.sleep(1)
+
+
+def chord(guest, modifier: str, key: str) -> None:
+    guest.qmp.key(modifier, True)
+    try:
+        guest.qmp.tap(key)
+    finally:
+        guest.qmp.key(modifier, False)
+
+
+def cycle(guest, helpers, window, compare, background: bytes, service: str, run: int, args) -> dict:
     rechner = helpers["rechner"]
     row = {"dienst": service, "lauf": run}
     mark = guest.mark()
@@ -81,10 +118,33 @@ def cycle(guest, helpers, window, compare, reference: Path, background: bytes, s
     guest.wait("LINUXRUN BEGIN /usr/lib/ladybird/bin/ladybird-zehos", 180, mark)
     guest.wait("LINUXRUN OUT " + window["FRAME_MARK"].hex().upper(), 180, mark)
     guest.qmp.move(8, 8, *guest.size)
-    seconds, result, origin = wait_identical(guest, helpers, window, compare, reference, background,
-                                             f"{service}-{run}-start", 60)
+    _, origin = find_window(guest, helpers, window, background, f"{service}-{run}-fenster", 90)
     if origin is None:
-        raise RuntimeError(f"Startbild weicht ab: {result}")
+        raise RuntimeError("Ladybird-Fenster nicht gefunden")
+    x, y = origin
+    # Vergleichsbild ist der eigene Fensterinhalt nach dem Start, nicht die Linux-Referenz: die Startseite des Testsatzes kann
+    # eine andere sein (E2: Formular). F5 muss genau diesen Inhalt wiederherstellen.
+    baseline = stable_content(guest, helpers, window, compare, origin, f"{service}-{run}-start", 90)
+    if baseline is None:
+        raise RuntimeError("Kein stabiles Startbild im Ladybird-Fenster")
+    if service == "ImageDecoder" and args.image_url:
+        # ImageDecoder startet erst mit dem ersten Bild: Bildseite über die Adresszeile (ab E3).
+        chord(guest, "ctrl", "l")
+        time.sleep(1)
+        guest.qmp.line(args.image_url)
+        guest.qmp.move(8, 8, *guest.size)
+        baseline = stable_content(guest, helpers, window, compare, origin, f"{service}-{run}-bild", 60, differ_from=baseline)
+        row["bildseite"] = baseline is not None
+        if baseline is None:
+            raise RuntimeError("Bildseite nicht geladen")
+    elif args.field:
+        # Nachweis, dass F5 wirklich neu lädt: Text im Formularfeld, den nur ein neues Dokument wieder leert.
+        fx, fy = args.field
+        guest.qmp.click(x + fx, y + fy, *guest.size)
+        guest.qmp.text("Abc")
+        guest.qmp.move(8, 8, *guest.size)
+        row["feld_geaendert"] = stable_content(guest, helpers, window, compare, origin, f"{service}-{run}-feld", 30,
+                                               differ_from=baseline) is not None
 
     # Textshell über ein fokussiertes Terminal (wie die Gesamtprobe in test-ladybird-window-guest.py).
     guest.launch("Terminal")
@@ -93,17 +153,20 @@ def cycle(guest, helpers, window, compare, reference: Path, background: bytes, s
     before = processes(guest, rechner)
     row["prozesse_vorher"] = len(before)
     old = named(before, service)
+    row["lief"] = bool(old)
     if not old:
-        raise RuntimeError(f"{service} läuft nicht: {sorted(set(before.values()))}")
-    kill_mark = guest.mark()
+        # ImageDecoder ohne Bildseite: nichts zu beenden. Das ist ein Ergebnis, kein Abbruch.
+        print(f"{service} läuft nicht: {sorted(set(before.values()))}", flush=True)
     killed_at = time.monotonic()
-    guest.qmp.line(f"lbprobe kill {service}")
-    guest.wait(f"LBPROBE KILL {service} n=", 15, kill_mark)
+    if old:
+        kill_mark = guest.mark()
+        guest.qmp.line(f"lbprobe kill {service}")
+        guest.wait(f"LBPROBE KILL {service} n=", 15, kill_mark)
     row["beendet"] = sorted(old)
 
     restarted = None
     after: dict[int, str] = {}
-    while time.monotonic() - killed_at < restart_seconds:
+    while old and time.monotonic() - killed_at < args.restart_seconds:
         time.sleep(2)
         after = processes(guest, rechner)
         fresh = named(after, service) - old
@@ -118,23 +181,28 @@ def cycle(guest, helpers, window, compare, reference: Path, background: bytes, s
     mark_desktop = guest.mark()
     guest.desktop()
     row["desktop"] = "Desktop ist bereit" in rechner.serial_since(guest, mark_desktop)
+    close_terminal(guest)
     row["shell"] = True  # processes() hat in der Textshell geantwortet
 
     if row["lauf_lebt"]:
-        x, y = origin
         guest.qmp.click(x + 150, y - 20, *guest.size)  # Titelleiste: Ladybird nach vorn und fokussiert
         guest.qmp.move(8, 8, *guest.size)
         time.sleep(1)
         guest.qmp.tap("f5")
-        seconds, result, origin = wait_identical(guest, helpers, window, compare, reference, background,
-                                                 f"{service}-{run}-f5", 60)
+        seconds, result = wait_identical(guest, helpers, window, compare, baseline, origin, f"{service}-{run}-f5", 60)
         row["f5_bild"] = None if seconds is None else round(seconds, 1)
         row["f5_vergleich"] = None if result is None else list(result)
-        if origin is None:
-            frame, origin = find_window(guest, helpers, window, background, f"{service}-{run}-fenster", 5)
+        # Nach F5: läuft der Dienst (wieder)? ImageDecoder startet Ladybird erst bei Bedarf neu.
+        guest.launch("Terminal")
+        time.sleep(1)
+        guest.shell()
+        row["nach_f5"] = sorted(named(processes(guest, rechner), service))
+        guest.desktop()
+        close_terminal(guest)
+        guest.qmp.click(x + 150, y - 20, *guest.size)
+        time.sleep(1)
     close_mark = guest.mark()
-    if row["lauf_lebt"] and origin is not None:
-        x, y = origin
+    if "LINUXRUN END" not in rechner.serial_since(guest, mark):
         started = time.monotonic()
         guest.qmp.click(x + window["FRAME_SIZE"][0] - 18, y - 20, *guest.size)
         try:
@@ -142,13 +210,10 @@ def cycle(guest, helpers, window, compare, reference: Path, background: bytes, s
             row["schliessen_s"] = round(ended - started, 2)
         except TimeoutError:
             row["schliessen_s"] = None
-    elif row["lauf_lebt"]:
-        row["schliessen_s"] = None  # Fenster nicht gefunden
     output = rechner.serial_since(guest, mark)
     end = re.search(r"LINUXRUN END ([^\r\n]*)", output)
     row["ende"] = end[1] if end else None
     row["fenster_signal"] = re.findall(r"LINUXRUN WINDOW (SIGTERM|SIGKILL)", output)
-    row["frames"] = len(window["frame_dimensions"](output))
     if end is None:
         raise RuntimeError(f"Ladybird endet nicht: {row}")
     row["sauber"] = row["ende"].startswith("exit 0") and not row["fenster_signal"]
@@ -159,8 +224,11 @@ def table(rows: list[dict]) -> str:
     lines = ["| Dienst | Lauf | Neustart | F5: Bild gleich | Desktop/Shell | Ende | Schließen |",
              "| --- | ---: | --- | --- | --- | --- | --- |"]
     for r in rows:
-        restart = "nein" if r["neustart_s"] is None else f"ja, {r['neustart_s']} s"
+        restart = ("lief nicht" if not r["lief"] else "nein" if r["neustart_s"] is None
+                   else f"ja, {r['neustart_s']} s")
         f5 = "—" if "f5_bild" not in r else ("nein" if r["f5_bild"] is None else f"ja, {r['f5_bild']} s")
+        if r.get("feld_geaendert"):
+            f5 += " (Feld geleert)" if r.get("f5_bild") is not None else " (Feld bleibt)"
         signals = "+".join(r["fenster_signal"])
         end = (r["ende"] or "?") + (f" nach {signals}" if signals else "")
         close = "—" if r.get("schliessen_s") is None else f"{r['schliessen_s']} s"
@@ -179,6 +247,10 @@ def main() -> int:
     parser.add_argument("--runs", type=int, default=3, help="Läufe je Dienst")
     parser.add_argument("--services", default=",".join(SERVICES))
     parser.add_argument("--restart-seconds", type=float, default=30)
+    parser.add_argument("--image-url", help="Bildseite für ImageDecoder, über Strg+L geladen (Frontend ab E3)")
+    parser.add_argument("--field", type=lambda v: tuple(int(n) for n in v.split(",")), default=(190, 130),
+                        help="x,y eines Textfelds der Startseite relativ zum Inhalt (Nachweis für F5)")
+    parser.add_argument("--no-field", dest="field", action="store_const", const=None, help="kein Textfeld-Nachweis")
     args = parser.parse_args()
     services = [s for s in args.services.split(",") if s]
     if args.runs < 1 or not services or any(s not in SERVICES for s in services):
@@ -213,8 +285,7 @@ def main() -> int:
         guest.desktop()
         for run in range(1, args.runs + 1):
             for service in services:
-                row = cycle(guest, helpers, window, png["vergleiche"], reference, background, service, run,
-                            args.restart_seconds)
+                row = cycle(guest, helpers, window, png["vergleiche"], background, service, run, args)
                 results.append(row)
                 print("LADYBIRD_CRASH " + json.dumps(row, ensure_ascii=False), flush=True)
                 (work / "ergebnis.json").write_text(json.dumps(results, ensure_ascii=False, indent=1), encoding="utf-8")
