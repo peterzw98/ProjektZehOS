@@ -167,3 +167,20 @@ Je ein QEMU/KVM-Gast mit einer und vier vCPUs öffnete `static`, `css`, `js` und
 Der ursprüngliche musl-Headless-Render für `js` zeigt noch „läuft“ (SHA-256 `e704595a9ad00010fc6c42d08ea376048ebdbc2ae17a811be47fe1c0e80eaaee`). Sein WebContent-Protokoll meldet `TypeError: Maximum call stack size exceeded`. Zwei netzlose Kontrollläufe mit demselben musl-Hub, `LIBJS_JIT=off`, fünf Sekunden Aufnahmeverzögerung und 8 beziehungsweise 32 MiB Prozess-Stack reproduzierten die Ausnahme. Gegen beide Gastbilder weichen jeweils 11.391 Pixel ab, mit maximal 255 je Kanal. Die Ursache der Linux-Ausnahme im nativen Stack bleibt offen.
 
 Die als Referenz freigegebene glibc-Kontrolle lief mit Ladybird aus L1 am selben Upstream-Commit `6fba5b78`, in Debian mit `LIBJS_JIT=off` und den DejaVu-Schriften des Testpakets. Nach fünf Sekunden zeigen die ersten 519 Zeilen des Ganzseitenbilds und beide Gastbilder „sortiert: 100000 Zahlen, kleinste 20736 | Titel: done“ sowie die erzeugten DOM-Knoten. Die drei PNG-Dateien sind bytegleich. Mit dieser JS-Referenz ist der S4-Pixelgrenzwert für alle acht Vergleiche erfüllt. Die beiden ZehOS-Browserprozesse endeten geordnet mit Exit 0. Die Matrix umfasst QEMU/KVM mit einer und vier vCPUs. TCG, WHPX und VMware stehen für N6-D aus.
+
+## N6-G Absturz eines Dienstes
+
+Die Probe `scripts/test-ladybird-crash-guest.py` öffnet Ladybird im Fenster, schreibt `Abc` in das Formularfeld und beendet dann über die Textshell einen Dienst mit `SIGKILL`. Das Kommando `lbprobe kill <name>` gibt es nur im Testbau mit `-p:ZehOSLinuxKillProbe=true`. Es trifft alle laufenden Prozesse des Laufs mit diesem Namen: Bei `WebContent` und `RequestServer` sind das je zwei Prozesse. Danach prüft die Probe, ob der Hub einen neuen Prozess startet, ob Desktop und Shell bedienbar bleiben und ob die Seite nach F5 pixelgleich zur Linux-Referenz lädt. Für ImageDecoder öffnet sie vorher eine Bildseite (`--image-url`, `app-browser.png` aus dem Paket). Zum Schluss klickt sie auf X und wartet auf Exit 0.
+
+Umgebung: MSI, QEMU 10.0.13, KVM, vier vCPUs. Die ISO aus `52ece1a7` (Testbau mit Probe, Wasm und LinuxRun) hat SHA-256 `037f2fc239fab069e7efd3b3e93f6b46dafe83290f67a0019c6c460e7b0b74be`. Paketsatz und Referenz stammen aus dem E4-Archiv. Die Referenz hat SHA-256 `4995d6091e912d6c1189e4281317b99d5439dcf060d1e6f68e8b83229b67c29f`. Für die 12 Läufe brauchte die Probe insgesamt 797 Sekunden.
+
+| Dienst | Läufe | Neustart durch den Hub | F5: Seite pixelgleich | Desktop und Shell | Ende | Klick auf X bis Exit 0 |
+| --- | ---: | --- | --- | --- | --- | --- |
+| WebContent | 3/3 | ja, 4,5 / 4,5 / 4,5 s | ja, 0 / 414.162 nach 2,3 s | bedienbar | Exit 0 | 0,4 / 0,5 / 0,4 s |
+| RequestServer | 3/3 | ja, 4,7 / 4,7 / 4,7 s | ja, 0 / 414.162 nach 2,3 s | bedienbar | Exit 0 | 0,4 / 0,5 / 0,5 s |
+| ImageDecoder | 3/3 | bei Bedarf: neuer Prozess erst beim nächsten Bild (F5) | ja, 0 / 414.162 nach 0,6 s | bedienbar | Exit 0 | 0,5 / 0,5 / 0,5 s |
+| Compositor | 3/3 | ja, 4,5 / 4,5 / 4,5 s | ja, 0 / 414.162 nach 2,3 / 2,7 / 2,3 s | bedienbar | Exit 0 | 0,4 / 0,5 / 0,5 s |
+
+In allen 12 Läufen meldete das serielle Protokoll `LINUXRUN WINDOW CLOSED` und `LINUXRUN END exit 0` ohne erzwungenes Fenstersignal. Ein beendeter WebContent hinterlässt bis F5 eine leere weiße Seite. Nach F5 war das Formularfeld bei WebContent, RequestServer und Compositor wieder leer, die Eingabe vor dem Absturz geht also verloren. ImageDecoder startet der Hub nicht sofort neu: Ladybird fordert den Dienst erst beim nächsten Bild wieder an. Das Bild erschien danach unverändert. Einen Befund für einen Hub-Patch sehen wir hier nicht.
+
+Nicht geprüft: eine vCPU, TCG, WHPX und VMware. Ebenfalls nicht geprüft ist, wie sich ein Absturz während eines laufenden Ladevorgangs auswirkt. Die ISO enthält die N6-D-Korrektur für `PackageRootStore` noch nicht, weil sie auf `1607d4b3` beruht. Der Merge von `story/ladybird` brachte nur diese Kerneländerung mit, die Probe selbst bleibt davon unberührt.
