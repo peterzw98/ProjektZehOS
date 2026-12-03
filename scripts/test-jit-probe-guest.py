@@ -5,7 +5,7 @@ Das ISO muss mit -p:ZehOSLinuxRun=true gebaut sein (Terminalbefehl "run"; üblic
 scripts/jit-probe.c statisch gegen musl (--cc, Standard scripts/musl-gcc-container.sh; der Wrapper hängt nur das Arbeitsverzeichnis
 ein, deshalb läuft der Übersetzer im Repository-Stamm mit relativen Pfaden), legt das Programm auf eine frische Datenplatte (qcow2
 aus vvfat; vorhandene Images werden nicht gelesen) und startet es im Desktop-Terminal --runs-mal in einem Gast.
-Je Lauf müssen alle sieben Fälle "JITPROBE <fall> ok" melden und der Lauf mit "LINUXRUN END exit 0" enden; danach darf der Kernel
+Je Lauf müssen alle acht Fälle "JITPROBE <fall> ok" melden und der Lauf mit "LINUXRUN END exit 0" enden; danach darf der Kernel
 nicht angehalten haben (keine CPU-EXCEPTION-Zeile, kein Wechsel in die Textshell). Die Ausgaben stehen hexkodiert in "LINUXRUN OUT".
 CPU-Zahl über ZEHOS_QEMU_SMP (1 und 4), Beschleuniger über --accel (kvm, tcg).
 Ausgabe: je Lauf eine Zeile "JITPROBE_RUN {json}", am Ende "ERGEBNIS <bestanden>/<läufe>"; Protokolle unter --work.
@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CASES = ("rx-flip", "repatch", "cross-cpu", "wx-refused", "nx-fault", "memfd-dual", "pkey")
+CASES = ("rx-flip", "repatch", "cross-cpu", "wx-refused", "nx-fault", "nx-flip", "memfd-dual", "pkey")
 
 
 def load(name: str, file: str):

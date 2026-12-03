@@ -112,19 +112,28 @@ static void case_repatch(int rounds)
          (unsigned long long)(rounds ? in_mprotect / (uint64_t)rounds : 0), (unsigned long long)(total / 1000000u));
 }
 
-/* cross-cpu: A ruft auf, B patcht; strikt abwechselnd, A ruft nie, während B schreibt (Mutex wie im JIT).
+/* cross-cpu: A ruft auf, B patcht unter einem Mutex; A ruft nie, während B schreibt (wie im JIT, B6).
+ * Jede Runde hat vier Schritte: B schaltet auf RW und schreibt, A liest die Seite (damit liegt auf A's CPU ein TLB-Eintrag
+ * mit NX), B schaltet auf RX, A ruft auf. Fehlte beim Wechsel RW -> RX der Abschuss auf A's CPU, sähe A noch NX und bekäme
+ * einen unechten Ausführfehler (B5); "stale" zählt die Runden, in denen das möglich war (A las und rief auf derselben CPU,
+ * B schaltete auf einer anderen). Die Zeit je mprotect-Paar misst nur die beiden Aufrufe in B, während A's Thread die
+ * Tabelle auf einer anderen CPU geladen hat (A3); das Warten dazwischen zählt nicht.
  * Gewartet wird über eine Bedingungsvariable, nicht mit sched_yield: Das ist im Gast ein No-op (LINUX_ABI, Aufruf 24),
  * eine Spinwarte hielte auf einer CPU bis zum nächsten Tick an. */
+enum { CC_CALL, CC_WRITE, CC_READ, CC_RX, CC_END };
 static struct {
     pthread_mutex_t lock;
     pthread_cond_t changed;
     unsigned char *page;
-    int turn; /* 0: A ruft auf, 1: B patcht, 2: Ende; unter lock */
+    int step; /* CC_*: wer dran ist; unter lock */
     uint32_t expected;
-    int rounds, wrong, err, calls, patches;
+    int rounds, wrong, err, calls, patches, read_wrong;
     int aff_a, aff_b;
-    unsigned cpus_a, cpus_b, patch_cpu; /* Bitmasken aus getcpu; patch_cpu: CPU des letzten Patches */
-    int foreign; /* Aufrufe auf einer anderen CPU als der des letzten Patches */
+    unsigned cpus_a, cpus_b;  /* Bitmasken aus getcpu */
+    unsigned read_cpu, rx_cpu; /* CPU von A beim Lesen, CPU von B bei mprotect(RX) */
+    int foreign;              /* Aufrufe auf einer anderen CPU als der von mprotect(RX) */
+    int stale;                /* Runden mit möglichem veraltetem NX-Eintrag (siehe oben) */
+    uint64_t pair_ns;         /* Summe der Zeit in mprotect(RW) + mprotect(RX) */
 } cc = { .lock = PTHREAD_MUTEX_INITIALIZER, .changed = PTHREAD_COND_INITIALIZER };
 
 /* CPU des Aufrufers über getcpu (gibt es im Gast, vgl. experiments/LinuxAbi/src/n4smp); 32 heißt unbekannt. */
@@ -132,6 +141,12 @@ static unsigned current_cpu(void)
 {
     unsigned cpu = 0, node = 0;
     return syscall(SYS_getcpu, &cpu, &node, NULL) == 0 ? (cpu & 31) : 32;
+}
+
+static void note_cpu(unsigned *mask, unsigned cpu)
+{
+    if (cpu < 32)
+        *mask |= 1u << cpu;
 }
 
 static int bind_cpu(int cpu)
@@ -142,27 +157,55 @@ static int bind_cpu(int cpu)
     return sched_setaffinity(0, sizeof set, &set) == 0 ? 0 : errno;
 }
 
+/* Unter lock: auf den eigenen Schritt warten. */
+static void cc_wait(int a_side)
+{
+    for (;;) {
+        int s = cc.step;
+        if (s == CC_END || (a_side ? (s == CC_CALL || s == CC_READ) : (s == CC_WRITE || s == CC_RX)))
+            return;
+        pthread_cond_wait(&cc.changed, &cc.lock);
+    }
+}
+
+static void cc_next(int step)
+{
+    cc.step = step;
+    pthread_cond_broadcast(&cc.changed);
+}
+
 static void *thread_a(void *arg)
 {
     (void)arg;
     cc.aff_a = bind_cpu(1);
-    for (int i = 0; i < cc.rounds; i++) {
-        pthread_mutex_lock(&cc.lock);
-        while (cc.turn != 0)
-            pthread_cond_wait(&cc.changed, &cc.lock);
+    pthread_mutex_lock(&cc.lock);
+    for (;;) {
+        cc_wait(1);
+        if (cc.step == CC_END)
+            break;
+        unsigned cpu = current_cpu();
+        note_cpu(&cc.cpus_a, cpu);
+        if (cc.step == CC_READ) {
+            /* Lesen in der RW-Phase legt den Eintrag mit NX auf dieser CPU an. */
+            const volatile unsigned char *imm = cc.page + 1;
+            uint32_t seen = (uint32_t)imm[0] | (uint32_t)imm[1] << 8 | (uint32_t)imm[2] << 16 | (uint32_t)imm[3] << 24;
+            if (seen != cc.expected)
+                cc.read_wrong++;
+            cc.read_cpu = cpu;
+            cc_next(CC_RX);
+            continue;
+        }
         if ((uint32_t)((code_fn)cc.page)() != cc.expected)
             cc.wrong++;
-        unsigned cpu = current_cpu();
-        if (cpu < 32) {
-            cc.cpus_a |= 1u << cpu;
-            if (i > 0 && cpu != cc.patch_cpu)
-                cc.foreign++;
+        if (cc.calls > 0 && cpu < 32 && cc.rx_cpu < 32 && cpu != cc.rx_cpu) {
+            cc.foreign++;
+            if (cpu == cc.read_cpu)
+                cc.stale++;
         }
         cc.calls++;
-        cc.turn = i + 1 < cc.rounds ? 1 : 2;
-        pthread_cond_signal(&cc.changed);
-        pthread_mutex_unlock(&cc.lock);
+        cc_next(cc.calls < cc.rounds ? CC_WRITE : CC_END);
     }
+    pthread_mutex_unlock(&cc.lock);
     return NULL;
 }
 
@@ -170,27 +213,36 @@ static void *thread_b(void *arg)
 {
     (void)arg;
     cc.aff_b = bind_cpu(2);
+    pthread_mutex_lock(&cc.lock);
     for (uint32_t n = 1;; n++) {
-        pthread_mutex_lock(&cc.lock);
-        while (cc.turn == 0)
-            pthread_cond_wait(&cc.changed, &cc.lock);
-        if (cc.turn == 2) {
-            pthread_mutex_unlock(&cc.lock);
+        cc_wait(0);
+        if (cc.step == CC_END)
             break;
-        }
         uint32_t imm = 0x3C000000u + n;
-        int e = patch(cc.page, imm);
+        uint64_t t0 = now_ns();
+        int e = mprotect(cc.page, PAGE, PROT_READ | PROT_WRITE) == 0 ? 0 : errno;
+        cc.pair_ns += now_ns() - t0;
+        if (!e)
+            emit(cc.page, imm);
         if (e && !cc.err)
             cc.err = e;
         cc.expected = imm;
+        note_cpu(&cc.cpus_b, current_cpu());
+        cc_next(CC_READ);
+        cc_wait(0);
+        if (cc.step == CC_END)
+            break;
+        t0 = now_ns();
+        e = mprotect(cc.page, PAGE, PROT_READ | PROT_EXEC) == 0 ? 0 : errno;
+        cc.pair_ns += now_ns() - t0;
+        if (e && !cc.err)
+            cc.err = e;
+        cc.rx_cpu = current_cpu();
+        note_cpu(&cc.cpus_b, cc.rx_cpu);
         cc.patches++;
-        cc.patch_cpu = current_cpu();
-        if (cc.patch_cpu < 32)
-            cc.cpus_b |= 1u << cc.patch_cpu;
-        cc.turn = 0;
-        pthread_cond_signal(&cc.changed);
-        pthread_mutex_unlock(&cc.lock);
+        cc_next(CC_CALL);
     }
+    pthread_mutex_unlock(&cc.lock);
     return NULL;
 }
 
@@ -208,7 +260,8 @@ static void case_cross_cpu(int rounds)
         line("cross-cpu", 0, "mprotect errno=%d", e);
         return;
     }
-    cc.turn = 0;
+    cc.rx_cpu = current_cpu();
+    cc.step = CC_CALL;
     pthread_t a, b;
     uint64_t start = now_ns();
     if (pthread_create(&b, NULL, thread_b, NULL) != 0 || pthread_create(&a, NULL, thread_a, NULL) != 0) {
@@ -219,11 +272,14 @@ static void case_cross_cpu(int rounds)
     pthread_join(b, NULL);
     uint64_t total = now_ns() - start;
     munmap(cc.page, PAGE);
-    /* Bindung ist kein Kriterium: ohne sched_setaffinity (oder mit einer CPU) laufen beide ungebunden. Wie oft der Aufruf
-     * auf einer anderen CPU lief als der Patch davor, zeigt "fremd" (nur Angabe, der Scheduler entscheidet). */
-    line("cross-cpu", cc.calls == rounds && !cc.wrong && !cc.err && cc.patches == rounds - 1,
-         "runden=%d aufrufe=%d patches=%d falsch=%d errno=%d bindung_a=%d bindung_b=%d cpus_a=%#x cpus_b=%#x fremd=%d gesamt_ms=%llu",
-         rounds, cc.calls, cc.patches, cc.wrong, cc.err, cc.aff_a, cc.aff_b, cc.cpus_a, cc.cpus_b, cc.foreign,
+    /* Bindung ist kein Kriterium: ohne sched_setaffinity (im Gast -ENOSYS) laufen beide ungebunden; "fremd" und "stale"
+     * sind nur Angaben, der Scheduler entscheidet. Bei einer CPU sind beide 0. */
+    line("cross-cpu",
+         cc.calls == rounds && !cc.wrong && !cc.read_wrong && !cc.err && cc.patches == rounds - 1,
+         "runden=%d aufrufe=%d patches=%d falsch=%d lesen_falsch=%d errno=%d bindung_a=%d bindung_b=%d cpus_a=%#x cpus_b=%#x "
+         "fremd=%d stale=%d ns_je_paar=%llu gesamt_ms=%llu",
+         rounds, cc.calls, cc.patches, cc.wrong, cc.read_wrong, cc.err, cc.aff_a, cc.aff_b, cc.cpus_a, cc.cpus_b,
+         cc.foreign, cc.stale, (unsigned long long)(cc.patches ? cc.pair_ns / (uint64_t)cc.patches : 0),
          (unsigned long long)(total / 1000000u));
 }
 
@@ -298,6 +354,139 @@ static void case_nx_fault(void)
          "si_code=%d si_addr_off=%d kind_signal=%d kind_exit=%d", msg[0], msg[1], sig, code);
 }
 
+/* nx-flip (A5): Ausführfehler auf einer frisch umgeschalteten Seite mit zwei Threads. Im fork-Kind führt Thread T die RX-Seite
+ * aus (damit liegt auf T's CPU ein TLB-Eintrag mit Ausführrecht), der Hauptthread schaltet sie auf RW und schreibt neuen Code,
+ * danach führt T erneut aus. Das muss als SIGSEGV mit SEGV_ACCERR enden und nur das Kind beenden. Liefe der zweite Aufruf
+ * durch (alter Eintrag ohne Abschuss), wäre W^X auf T's CPU gebrochen. "fremd" zählt die Kinder, in denen T auf einer anderen
+ * CPU lief als mprotect; nur dort prüft der Fall den Abschuss an eine andere CPU. */
+static struct {
+    pthread_mutex_t lock;
+    pthread_cond_t changed;
+    unsigned char *page;
+    int step; /* 0: T führt aus, 1: Hauptthread schaltet um, 2: T führt erneut aus */
+} nf = { .lock = PTHREAD_MUTEX_INITIALIZER, .changed = PTHREAD_COND_INITIALIZER };
+
+static void on_segv_flip(int sig, siginfo_t *info, void *uc)
+{
+    (void)uc;
+    int msg[3] = { info->si_code, (int)((uintptr_t)info->si_addr & 0xFFF), (int)current_cpu() };
+    if (write(report_fd, msg, sizeof msg) != (ssize_t)sizeof msg)
+        _exit(3);
+    signal(sig, SIG_DFL);
+}
+
+static void nf_step(int step)
+{
+    pthread_mutex_lock(&nf.lock);
+    nf.step = step;
+    pthread_cond_broadcast(&nf.changed);
+    pthread_mutex_unlock(&nf.lock);
+}
+
+static void nf_wait(int step)
+{
+    pthread_mutex_lock(&nf.lock);
+    while (nf.step != step)
+        pthread_cond_wait(&nf.changed, &nf.lock);
+    pthread_mutex_unlock(&nf.lock);
+}
+
+static void *nf_thread(void *arg)
+{
+    (void)arg;
+    int first = ((code_fn)nf.page)();
+    nf_step(first == 1 ? 1 : -1);
+    if (first != 1)
+        return NULL;
+    nf_wait(2);
+    int v = ((code_fn)nf.page)();
+    int msg[3] = { -2, v, (int)current_cpu() }; /* NX hat nicht gegriffen */
+    if (write(report_fd, msg, sizeof msg) != (ssize_t)sizeof msg)
+        _exit(3);
+    _exit(10);
+}
+
+/* Ein Kind; liefert 1 bei bestandenem Fall, setzt *fremd, wenn T und mprotect auf verschiedenen CPUs liefen. */
+static int nx_flip_once(int *fremd, char *why, size_t why_len)
+{
+    int fds[2];
+    if (pipe(fds) != 0) {
+        snprintf(why, why_len, "pipe errno=%d", errno);
+        return 0;
+    }
+    pid_t pid = fork();
+    if (pid < 0) {
+        snprintf(why, why_len, "fork errno=%d", errno);
+        close(fds[0]);
+        close(fds[1]);
+        return 0;
+    }
+    if (pid == 0) {
+        close(fds[0]);
+        report_fd = fds[1];
+        nf.page = map_rx();
+        if (!nf.page || patch(nf.page, 1) != 0)
+            _exit(12);
+        struct sigaction sa;
+        memset(&sa, 0, sizeof sa);
+        sa.sa_sigaction = on_segv_flip;
+        sa.sa_flags = SA_SIGINFO;
+        sigaction(SIGSEGV, &sa, NULL);
+        pthread_t t;
+        if (pthread_create(&t, NULL, nf_thread, NULL) != 0)
+            _exit(13);
+        pthread_mutex_lock(&nf.lock);
+        while (nf.step == 0)
+            pthread_cond_wait(&nf.changed, &nf.lock);
+        int ok = nf.step == 1;
+        pthread_mutex_unlock(&nf.lock);
+        if (!ok)
+            _exit(14);
+        int main_cpu = (int)current_cpu();
+        if (mprotect(nf.page, PAGE, PROT_READ | PROT_WRITE) != 0)
+            _exit(15);
+        emit(nf.page, 2);
+        int msg[3] = { -1, 0, main_cpu };
+        if (write(report_fd, msg, sizeof msg) != (ssize_t)sizeof msg)
+            _exit(3);
+        nf_step(2);
+        pthread_join(t, NULL); /* kehrt nicht zurück: T beendet das Kind */
+        _exit(16);
+    }
+    close(fds[1]);
+    int head[3] = { 0, 0, 32 }, tail[3] = { 0, 0, 32 }, status = 0;
+    ssize_t got1 = read(fds[0], head, sizeof head);
+    ssize_t got2 = read(fds[0], tail, sizeof tail);
+    close(fds[0]);
+    waitpid(pid, &status, 0);
+    int sig = WIFSIGNALED(status) ? WTERMSIG(status) : 0;
+    int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    int ok = got1 == (ssize_t)sizeof head && got2 == (ssize_t)sizeof tail && head[0] == -1 && tail[0] == SEGV_ACCERR &&
+             tail[1] == 0 && sig == SIGSEGV;
+    *fremd = ok && head[2] < 32 && tail[2] < 32 && head[2] != tail[2];
+    snprintf(why, why_len, "si_code=%d si_addr_off=%d cpu_mprotect=%d cpu_t=%d kind_signal=%d kind_exit=%d", tail[0],
+             tail[1], head[2], tail[2], sig, code);
+    return ok;
+}
+
+static void case_nx_flip(int children)
+{
+    int passed = 0, fremd = 0, failed = 0;
+    char why[160] = "keine Kinder";
+    for (int i = 0; i < children; i++) {
+        int f = 0;
+        char text[160];
+        if (nx_flip_once(&f, text, sizeof text))
+            passed++;
+        else if (!failed++)
+            snprintf(why, sizeof why, "%s", text); /* erster Fehlschlag */
+        fremd += f;
+    }
+    if (passed == children)
+        snprintf(why, sizeof why, "alle SIGSEGV mit si_code=%d", SEGV_ACCERR);
+    line("nx-flip", passed == children, "kinder=%d bestanden=%d fremd=%d %s", children, passed, fremd, why);
+}
+
 static void case_memfd_dual(void)
 {
     int fd = (int)syscall(SYS_memfd_create, "jitprobe", 0u);
@@ -346,6 +535,7 @@ int main(int argc, char **argv)
     case_cross_cpu(cross);
     case_wx_refused();
     case_nx_fault();
+    case_nx_flip(10);
     case_memfd_dual();
     case_pkey();
     printf("JITPROBE ende %s fehler=%d\n", failures ? "FAIL" : "ok", failures);
