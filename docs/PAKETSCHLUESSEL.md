@@ -1,8 +1,6 @@
-OpenSSL fragt beim Signieren dann am Terminal nach der Passphrase. Geprüft ist das Verschlüsseln mit `-aes256` und Signieren sowie Verifizieren mit einem Wegwerfschlüssel (Passphrase per Option); der interaktive Aufruf über `build-package.py` ist nicht eigens geprüft.
+# Paketschlüssel: Schutz und Signierablauf
 
-# Paketschlüssel: Schutz und Signierablauf (Vorschlag)
-
-Stand: 3. Dezember 2026. **Dies ist ein Vorschlag, kein Beschluss.** Peter entscheidet; bis dahin gilt weiter, was in [PACKAGE_FORMAT.md](PACKAGE_FORMAT.md) steht. Es ist Punkt 1 aus Issue #749 und setzt Abschnitt 5, Punkt 1 der [Sicherheitsbewertung](superpowers/specs/2026-11-17-aot-sicherheit.md) um. Die Seite enthält kein Schlüsselmaterial und nennt keine Pfade zu privaten Schlüsseln; `<…>` sind Platzhalter.
+Stand: 3. Dezember 2026. **Die Festlegungen 1 bis 6 gelten als beschlossen** (Beschluss vom 3. Dezember 2026, Quelle und Grenzen im Abschnitt „Beschluss“); die Abweichung von Festlegung 1 steht im eigenen Abschnitt „Abweichung“. Es ist Punkt 1 aus Issue #749 und setzt Abschnitt 5, Punkt 1 der [Sicherheitsbewertung](superpowers/specs/2026-11-17-aot-sicherheit.md) um. Die Seite enthält kein Schlüsselmaterial und nennt keine Pfade zu privaten Schlüsseln; `<…>` sind Platzhalter.
 
 ## Ausgangslage
 
@@ -11,7 +9,7 @@ Stand: 3. Dezember 2026. **Dies ist ein Vorschlag, kein Beschluss.** Peter entsc
 - Der Kernel kennt genau einen Paketschlüssel und keinen Widerruf. Ein Wechsel braucht ein Kernelupdate ([PAKETE_ERSTELLEN.md](PAKETE_ERSTELLEN.md#veröffentlichen)). Bei Verlust oder Kompromittierung hilft kein Eingriff am Server.
 - Vor dem ersten veröffentlichten `.aot` verlangt die Sicherheitsbewertung, dass dieser Schlüssel festgelegt und geschützt ist, dazu eine eigene Freigabe je Paket.
 
-## Vorschlag, Peter entscheidet
+## Festlegungen (beschlossen am 3. Dezember 2026)
 
 1. **Wo signiert wird.** Auf einem eigenen Rechner, der nicht dauerhaft vernetzt oder zumindest nicht für CI und Agenten zugänglich ist. Nie auf dem Paketserver, nie in GitHub Actions, nie auf Agentenhosts. Die private Schlüsseldatei liegt verschlüsselt (Passphrase; ein Hardware-Token nur, wenn Ed25519 dort tatsächlich geht, das ist ungeprüft) mit Dateirechten 0600.
 2. **Wer signieren darf.** Eine kleine namentliche Liste: Peter, Lars, Azazel; Agenten nur lokal im Terminal auf ausdrückliche Erlaubnis eines Projektbenutzers (siehe Peters Antwort c). Jedes Signieren eines Pakets mit `.aot` braucht eine eigene Freigabe nach `AGENTS.md`, die Paket und Version nennt.
@@ -20,7 +18,7 @@ Stand: 3. Dezember 2026. **Dies ist ein Vorschlag, kein Beschluss.** Peter entsc
 5. **Verlust (Schlüssel weg, nicht kompromittiert).** Bestehende Pakete bleiben gültig, denn sie verifizieren nur mit dem öffentlichen Teil. Neue Pakete gibt es erst nach neuem Schlüssel und Kernelupdate mit neuem `package-key.pub`; bis dahin ist der Katalog eingefroren.
 6. **Kompromittierung (Verdacht auf fremden Zugriff).** Katalogveröffentlichung sofort stoppen. Pakete mit `.aot` aus dem Katalog nehmen: neue Katalog-Generation ohne sie signieren, solange der alte Schlüssel dafür noch vertretbar ist, sonst den Server abschalten. Neuen Schlüssel erzeugen, Kernelupdate mit neuem `package-key.pub`, Nutzer informieren. **Grenze:** Kernel mit dem alten Schlüssel bleiben angreifbar, bis sie aktualisiert sind; `wasmaot off` wirkt nur bis zum Neustart. Wirksamer wäre ein Kernelupdate, das AOT standardmäßig abschaltet.
 
-Noch offen und nicht Teil des Vorschlags: ein eigener AOT-Schlüssel (braucht ein Manifestfeld, Spezifikation §5.1), Schlüsselrotation mit zwei vertrauten Schlüsseln im Kernel. Ein auf dem Entwicklungshost liegender Schlüsselauszug ist nur ein Behelf für Tests und gehört nach den Tests in die Obhut der Signierenden.
+Ein eigener AOT-Schlüssel (braucht ein Manifestfeld, Spezifikation §5.1) ist beschlossen als **spätere Folgeaufgabe**, keine Voraussetzung für das erste `.aot`. Noch offen: Schlüsselrotation mit zwei vertrauten Schlüsseln im Kernel. Ein auf dem Entwicklungshost liegender Schlüsselauszug ist nur ein Behelf für Tests und gehört nach den Tests in die Obhut der Signierenden.
 
 ## Peters Antworten (Information, nicht geprüft)
 
@@ -33,13 +31,29 @@ Peter hat am 3. Dezember 2026 um 18:56 im Discord (`#general`) auf die Fragen ge
 | c) Namensliste einschließlich lokalem Signieren durch Agenten? | „ja gilt“ (Lars hatte `laser-dispatch` lokales Signieren im Terminal am 3. Dezember erlaubt) |
 | d) Diese Doku als PR, damit er sie ansehen kann | „mach mal pr doku“ |
 
-Offen bleibt die frühere Frage nach einem eigenen AOT-Schlüssel (jetzt oder später). Nach Peters Beschluss sind noch zu ändern: der Satz in [PACKAGE_FORMAT.md](PACKAGE_FORMAT.md#vertrauensschlüssel) und der Ledger im Sicherheitsdokument. Das passiert nicht in diesem PR.
+## Beschluss
+
+Laut Meldung des Leads (agent-nweh-lead1, per IRC-Relay) hat Peter im Terminal am 3. Dezember 2026 entschieden: Die Festlegungen 1 bis 6 gelten so; ein eigener AOT-Schlüssel kommt später. **Quelle und Grenze:** Das ist eine Weitergabe, kein signierter Beweis und keine Freigabe nach `AGENTS.md` für ein einzelnes Paket. Peter bestätigt den Wortlaut durch Review und Merge dieses PR; bis dahin ist er nicht bestätigt. Jede Veröffentlichung eines Pakets mit `.aot` braucht weiter eine eigene Freigabe mit Paket und Version (Festlegung 2).
+
+## Abweichung von Festlegung 1 (Signierrechner)
+
+*Stand: Auflagen laut Lead; **weitere Auflagen können folgen** und werden hier ergänzt.*
+
+Festlegung 1 verlangt einen Rechner ohne Agenten. Peter signiert stattdessen auf seinem Windows-PC, auf dem auch Agentensitzungen laufen; ein eigenes Konto ist dort nicht möglich. Das ist eine bewusste Abweichung und ein geringerer Schutz als vorgesehen. Sie gilt nur mit diesen Auflagen:
+
+1. Der private Schlüssel liegt nur verschlüsselt (`openssl pkey -aes256`) auf einem externen Laufwerk. Es ist nur zum Signieren angesteckt und sonst abgezogen.
+2. Während des Signierens ist keine Agentensitzung und kein WSL-Team aktiv (Sitzungen beenden, nicht nur pausieren).
+3. Die Passphrase kennt nur Peter.
+4. Signiert wird nur von Peter selbst, nicht von Agenten und nicht von anderen Personen. Das ersetzt für diesen Rechner die Namensliste aus Festlegung 2.
+5. Offen: weitere Auflagen (hier eintragen, sobald vorliegend).
+
+Die Sicherungen (Festlegung 4) und die Wiederherstellungsprobe bleiben unverändert. Die Schritte unten für „Rechner vorbereiten“ sind für diesen PC entsprechend anzupassen (Windows statt Linux, Werkzeuge in WSL oder Git Bash); das ist nicht geprüft.
 
 ## Was Peter auf seinem Signierrechner tun muss
 
 Die Schritte sind für Linux mit Python 3, `git` und OpenSSL (mit Ed25519, ab 1.1.1) gedacht. Befehle stammen aus `scripts/build-package.py` und `scripts/sign-update.py`; `<…>` ersetzen.
 
-1. **Rechner vorbereiten.** Repository klonen und den Stand prüfen, von dem signiert wird (`git log -1`, der Commit ist der geprüfte `master`). Nur die genannten Werkzeuge installieren. Keine Agenten, keine Remote-Zugänge, keine CI-Läufer auf diesem Rechner. Plattenverschlüsselung und ein eigener Benutzer sind sinnvoll.
+1. **Rechner vorbereiten.** Repository klonen und den Stand prüfen, von dem signiert wird (`git log -1`, der Commit ist der geprüfte `master`). Nur die genannten Werkzeuge installieren. Keine Agenten, keine Remote-Zugänge, keine CI-Läufer auf diesem Rechner (für Peters Windows-PC gilt die Abweichung oben). Plattenverschlüsselung und ein eigener Benutzer sind sinnvoll.
 2. **Den vorhandenen Schlüssel übernehmen.** Die private PEM-Datei, die zu `ProjektZeh/Packages/package-key.pub` gehört, per Datenträger (nicht per Chat, Mail oder Netzlaufwerk) auf diesen Rechner bringen und nach der Übernahme am alten Ort löschen, sobald die Sicherung (Schritt 7) steht. Prüfen, dass sie wirklich zum öffentlichen Schlüssel im Kernel passt; die beiden Zeilen müssen gleich sein:
 
    ```bash
@@ -47,7 +61,7 @@ Die Schritte sind für Linux mit Python 3, `git` und OpenSSL (mit Ed25519, ab 1.
    cat ProjektZeh/Packages/package-key.pub
    ```
 
-3. **Verschlüsseln und Rechte setzen.** Datei mit Passphrase neu schreiben, die unverschlüsselte Fassung sicher löschen und die Rechte beschränken. OpenSSL fragt beim Signieren dann nach der Passphrase; im Repository ist dieser Weg nicht eigens geprüft, der Ablauf mit einer verschlüsselten Testdatei und `build-package.py`-Signierung (`openssl pkeyutl -sign`) ist es mit einem Wegwerfschlüssel.
+3. **Verschlüsseln und Rechte setzen.** Datei mit Passphrase neu schreiben, die unverschlüsselte Fassung sicher löschen und die Rechte beschränken. OpenSSL fragt beim Signieren dann am Terminal nach der Passphrase. Geprüft ist das Verschlüsseln mit `-aes256` sowie Signieren und Verifizieren mit einem Wegwerfschlüssel (Passphrase per Option); der interaktive Aufruf über `build-package.py` ist nicht eigens geprüft.
 
    ```bash
    openssl pkey -in <privater-Schlüssel.pem> -aes256 -out <privater-Schlüssel.enc.pem>
@@ -84,4 +98,4 @@ Die Schritte sind für Linux mit Python 3, `git` und OpenSSL (mit Ed25519, ab 1.
 
    `sign-update.py` schreibt die Signatur als `update-manifest.sig` neben das Manifest.
 
-Bei Verdacht auf fremden Zugriff gilt Punkt 6 des Vorschlags; erst danach Schlüssel oder Rechner weiterverwenden.
+Bei Verdacht auf fremden Zugriff gilt Festlegung 6; erst danach Schlüssel oder Rechner weiterverwenden.
