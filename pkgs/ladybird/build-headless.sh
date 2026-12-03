@@ -79,7 +79,9 @@ if [[ "$web_link" != *-fuse-ld=gold* || "$web_link" != *--icf=safe* ]]; then
     exit 1
 fi
 # Im statischen Bau gibt es kein Ziel LibJS (ninja: unknown target), also eine LibJS-Objektdatei nehmen.
-js_object=$(ninja -C "$build" -t targets all | sed -n 's/^\(.*LibJS\.dir\/.*\.cpp\.o\): .*/\1/p' | head -n 1)
+# Ziel-Liste erst in eine Variable, dann sed mit Here-String: keine Pipe, kein SIGPIPE unter pipefail.
+js_targets=$(ninja -C "$build" -t targets all)
+js_object=$(sed -nE '/^(.*LibJS(Objects)?\.dir\/.*\.cpp\.o): /{s//\1/p;q}' <<<"$js_targets")
 if [[ -z "$js_object" ]]; then
     echo 'Keine LibJS-Objektdatei im Ninja-Graphen gefunden.' >&2
     exit 1

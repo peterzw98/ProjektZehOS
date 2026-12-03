@@ -11,14 +11,15 @@ mkdir "$tmp/bin"
 cat > "$tmp/bin/ninja" <<'N'
 #!/bin/bash
 case "$*" in
-  *"-t targets all") printf '%s\n' 'Libraries/LibJS/CMakeFiles/LibJS.dir/Runtime/Value.cpp.o: CXX_COMPILER' 'libjs.a: CXX_STATIC_LIBRARY_LINKER' ;;
+  *"-t targets all") printf '%s\n' "Libraries/LibJS/CMakeFiles/${FAKE_DIR:-LibJSObjects}.dir/Runtime/Value.cpp.o: CXX_COMPILER" 'Libraries/LibJS/CMakeFiles/LibJSObjects.dir/Console.cpp.o: CXX_COMPILER' 'libjs.a: CXX_STATIC_LIBRARY_LINKER' ;;
   *"-t commands LibJS") echo 'ninja: error: unknown target LibJS' >&2; exit 1 ;;
-  *"-t commands "*LibJS.dir*) echo "c++ ${FAKE_FLAGS:--ffunction-sections} -c x.cpp" ;;
+  *"-t commands "*LibJS*.dir*) echo "c++ ${FAKE_FLAGS:--ffunction-sections} -c x.cpp" ;;
   *"-t targets all"*) ;;
 esac
 N
 chmod +x "$tmp/bin/ninja"
 run() { PATH="$tmp/bin:$PATH" bash -c "set -euo pipefail; build=/x; $block"; }
 run
+FAKE_DIR=LibJS run
 if FAKE_FLAGS=-O2 run 2>/dev/null; then echo 'FAIL: fehlende Flags nicht erkannt' >&2; exit 1; fi
 echo 'libjs-flags-test: ok'
