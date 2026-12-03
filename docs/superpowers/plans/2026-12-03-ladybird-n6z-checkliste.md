@@ -31,7 +31,7 @@ Neustart des toten Dienstes durch den Hub ist **kein** Kriterium: Startet er nic
 
 ## 3. Gastläufe
 
-Je Fall 10 vollständige Läufe unter KVM und 3 unter TCG, jeweils mit 1 und mit 4 CPUs. Ein Gast gleichzeitig; schreibende Läufe nur auf Image-Kopien.
+Je Fall 10 vollständige Läufe unter KVM und 3 unter TCG, jeweils mit 1 und mit 4 CPUs. Ein Gast gleichzeitig je Clerk (Parallellauf MSI/PC: Aufteilung im Torlauf-Plan, K7 allein auf dem PC); schreibende Läufe nur auf Image-Kopien.
 
 | Fall | KVM 1 CPU | KVM 4 CPUs | TCG 1 | TCG 4 |
 | --- | --- | --- | --- | --- |
