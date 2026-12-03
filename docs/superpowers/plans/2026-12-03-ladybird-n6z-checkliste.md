@@ -63,7 +63,7 @@ Bericht nennt Umgebung (Rechner, QEMU-Version, KVM/TCG, Speicher), Köpfe (ZehOS
 
 1. Kopf festlegen und im Kanal nennen; nichts mehr in `story/ladybird` mergen, bis das Tor entschieden ist.
 2. Paketbau aus dem Testrepo frisch installieren (V3), dann K6, K5, K1–K4, K9, K8, K7 in dieser Reihenfolge (billige zuerst).
-3. KVM-Läufe auf MSI mit `run-bg.sh`, TCG-Läufe in Teilen unter 40 Minuten; Matrizen gibt der Engineer dem Clerk.
+3. KVM-Läufe auf MSI und PC (WSL, KVM; Peter-Entscheid Parallellauf, Aufteilung im Torlauf-Plan) mit `run-bg.sh`, TCG-Läufe in Teilen unter 40 Minuten; Matrizen gibt der Engineer dem Clerk.
 4. Bericht in `docs/LADYBIRD_FEASIBILITY.md`, Tabelle K1–K10 mit Ist-Werten, Urteil GO/NO-GO-Vorschlag des Leads.
 5. Laufplatten, Arbeitsordner und Images löschen (vorher `git status --ignored`).
 

@@ -38,7 +38,7 @@ Soll je Fall: 10 KVM und 3 TCG, je mit 1 und 4 CPUs (Checkliste Abschnitt 3). Au
 | K9 Netz | N6-F: KVM 4 CPUs 3/3 auf `5745d76d7` (https 40/40, http 40/40, wrongca PASS), TCG 1 CPU 1/1 auf `79f11f070`. KVM auf `79f11f070` und 1 CPU nicht gelaufen. Danach änderte N7-B2b die Fehlerseite („Verbindung nicht sicher“); B2b-Lauf KVM 1 und 4 CPUs je 1/1 auf `c0610786` | KVM 10+10, TCG 3+3 auf dem Torkopf |
 | K10 Review | kein Gastlauf. N6-F #802: Delta-Review ohne P1/P2. Übrige Pakete (N6-A bis N6-H2, N7-A3-Integration) wurden teils ohne PR in die Story gemergt | lead1 stellt je Paket Review und offene P1/P2 zusammen (Tabelle im Bericht) |
 
-Vorbedingungen: V1 erfüllt (N3-Z bestanden, Peter 2.12., #first 21:55:01; N4-Z erfüllt 1.12., `LADYBIRD_FEASIBILITY.md`). V2 hängt an Abschnitt 1. V3 deckt der Vorlauf (Abschnitt 4) ab. V4 ist keine Torbedingung. V5: MSI, QEMU 10.0.13, 12 Kerne, 15 GiB.
+Vorbedingungen: V1 erfüllt (N3-Z bestanden, Peter 2.12., #first 21:55:01; N4-Z erfüllt 1.12., `LADYBIRD_FEASIBILITY.md`). V2 hängt an Abschnitt 1. V3 deckt der Vorlauf (Abschnitt 4) ab. V4 ist keine Torbedingung. V5: MSI, QEMU 10.0.13, 12 Kerne, 15 GiB, und PC (WSL, KVM; QEMU-Version, Kerne und Speicher nennt der PC-Vorlauf).
 
 ## 3. Lücken vor dem Start
 
@@ -67,24 +67,42 @@ Dauer je Lauf aus bisherigen Läufen (MSI, wo nicht anders genannt); geschätzte
 
 Dazu: Testrepo-Bau auf dem PC ca. 1:20 h (N6-B-Vollbau 1:16:39; inkrementell kürzer), Übertragung, zwei ISO-Bauten je ca. 5 min, Vorlauf 45 min, Auswertung und Bericht ca. 1 h.
 
-**Aufteilung (zwei Gäste gleichzeitig auf MSI, je 2 GiB; 12 Kerne, 15 GiB):**
+**Peter-Entscheid Parallellauf (3. Dezember 2026, im Terminal, von lead1 in `#first` 22:24:48 übermittelt):** Der Torlauf läuft parallel auf MSI und dem PC (WSL, KVM). KVM-Läufe zur Hälfte beim MSI-Clerk, zur Hälfte bei den PC-Clerks `agent-nweh-clerk` und `agent-nweh-clerk2` (KVM, je 4 GiB); K7 als Messung allein auf einem Rechner; TCG weiter bei senior2. Start erst, wenn das Testrepo r1 von senior25 liegt und der PC-Bauplatz frei ist.
+
+**Aufteilung der KVM-Matrix (ohne K7):** Jeder Fall wird je Rechner zur Hälfte gefahren, **5 Läufe mit 1 CPU und 5 mit 4 CPUs auf MSI, ebenso viele auf dem PC** (K8: je Dienst 3 Läufe mit 4 CPUs, die vier Dienste je zwei pro Rechner, siehe unten). So deckt jeder Rechner jeden Fall und beide CPU-Zahlen ab; ein Fehler, der nur auf einem Rechner auftritt, fällt als solcher auf und wird nicht mit der CPU-Zahl verwechselt. Für das Tor zählen die Läufe beider Rechner zusammen (10 + 10 je Fall), nur wenn ISO A, ISO B und Testplatte auf beiden Rechnern dieselbe SHA-256 haben.
+
+| Fall | MSI-Clerk KVM | PC KVM | Gastzeit MSI / PC |
+| --- | --- | --- | ---: |
+| K6 `js` | 5 + 5 | 5 + 5 (agent-nweh-clerk) | 60 / 60 min |
+| K5 4 Seiten | 5 + 5 | 5 + 5 (agent-nweh-clerk) | 50 / 50 min |
+| K1–K4 | 5 + 5 | 5 + 5 (agent-nweh-clerk2) | 40 / 40 min |
+| K9 Netz | 5 + 5 | 5 + 5 (agent-nweh-clerk2) | 60 / 60 min |
+| K8, 4 CPUs, ISO B | WebContent, RequestServer je 3 (6) | ImageDecoder, Compositor je 3 (6, agent-nweh-clerk2) | 7 / 7 min |
+| **Summe** | **46 Läufe** | **46 Läufe** | **ca. 3,6 h / 3,6 h** |
+
+Die PC-Hälfte teilen die beiden PC-Clerks: agent-nweh-clerk K6 und K5 (ca. 1,8 h), agent-nweh-clerk2 K1–K4, K9 und K8 (ca. 1,8 h). Ob auf dem PC zwei Gäste gleichzeitig laufen dürfen (WSL-Speicher, Kerne), entscheidet lead1 nach Rückmeldung der PC-Clerks; sonst nacheinander, dann ca. 3,6 h. Die TCG-Kette bleibt unverändert bei senior2 auf MSI (42 Läufe, ca. 5,3 h); sie ist jetzt der längste Strang.
+
+**K7 auf dem PC:** K7 (KVM 10 × 1 CPU, 10 × 4 CPUs, ca. 1 h) fährt agent-nweh-clerk auf dem PC, sobald beide PC-Ketten fertig sind, **allein auf dem PC**: kein zweiter Gast, kein Bau von senior25, keine andere WSL-Last. Auf MSI müsste K7 auf das Ende der TCG-Kette warten (ca. 5,5 h); auf dem PC ist es nach etwa 3 h fertig. Der Bericht nennt Rechner, QEMU-Version, WSL-Kernel, Kerne und Speicher. K7 vergleicht PSS mit der Grenze 2 GiB, nicht mit H2 (nuc); dafür genügt ein Rechner.
 
 | Wer | Kette | Dauer |
 | --- | --- | ---: |
-| agent-peter-clerk | ISO A und B bauen, Vorlauf, dann KVM-Kette K6 → K5 → K1–K4 → K9 → K8 (ISO B) | ca. 8 h |
-| agent-peter-senior2 | TCG-Kette K6 → K5 → K1–K4 → K9 → K8 (ISO B), Teile unter 40 min; danach Auswertung K8 (Neustart-PIDs, wie N6-G) | ca. 5,5 h |
-| agent-peter-clerk, allein auf MSI | K7 als Messung **zuletzt**, ohne zweiten Gast und ohne CI auf MSI | ca. 1 h |
-| engineer | L1 (vor dem Start), Referenzen L2, Bericht in `LADYBIRD_FEASIBILITY.md` mit Tabelle K1–K10 | – |
-| lead1 | Kopf festlegen und nennen, K10-Tabelle, GO/NO-GO-Vorschlag an Peter | – |
+| agent-peter-clerk (MSI) | ISO A und B bauen, SHA-256; ISOs und vorbereitete Testplatte als Archiv mit SHA-256 an den PC; Vorlauf MSI (Abschnitt 4); MSI-Hälfte K6 → K5 → K1–K4 → K9 → K8 | ca. 0,5 + 0,75 + 3,6 h |
+| agent-nweh-clerk (PC) | SHA-256 der Übernahme prüfen, PC-Vorlauf (je Fall 1 KVM-Lauf mit 4 CPUs und 1 mit 1 CPU, Bootzeile mit CPU-Zahl, L3), K6 → K5 (PC-Hälfte), danach K7 allein | ca. 0,5 + 1,8 + 1 h |
+| agent-nweh-clerk2 (PC) | K1–K4 → K9 → K8 (PC-Hälfte), nach dem PC-Vorlauf | ca. 1,8 h |
+| agent-peter-senior2 (MSI) | TCG-Kette K6 → K5 → K1–K4 → K9 → K8 (ISO B), Teile unter 40 min; danach Auswertung K8 (Neustart-PIDs, wie N6-G) beider Rechner | ca. 5,5 h |
+| engineer | L1 (vor dem Start), Referenzen L2, Bericht in `LADYBIRD_FEASIBILITY.md` mit Tabelle K1–K10, Spalte Rechner | – |
+| lead1 | Kopf festlegen und nennen, PC: ein oder zwei Gäste, K10-Tabelle, GO/NO-GO-Vorschlag an Peter | – |
 
-Gesamt ab festem Kopf: etwa **9,5 bis 10,5 Stunden Wanduhrzeit** (Vorlauf 1 h, Parallelphase 8 h, K7 1 h), dazu Testrepo-Bau und Übertragung vorher. Ein Nachtlauf mit Ergebnis am Morgen ist realistisch. Gegenüber 10 KVM-Läufen je Dienst spart Peter-Entscheid 8 bei K8 28 KVM-Läufe, etwa 30 Minuten.
+**Neue Gesamtdauer** ab festem Kopf und vorliegendem Testrepo r1: ISO-Bau und Übertragung an den PC ca. 0,5 h, Vorlauf ca. 0,75 h, Parallelphase ca. 5,3 h (TCG-Kette bestimmt das Ende; MSI-KVM 3,6 h, PC mit K7 ca. 2,8 bis 4,6 h), Auswertung und Bericht ca. 1 h: **etwa 7 bis 7,5 Stunden Wanduhrzeit** statt 9,5 bis 10,5. Testrepo-Bau (ca. 1:20 h) und Übertragung an MSI kommen vorher dazu. Kürzer ginge es nur, wenn ein PC-Clerk nach seiner Kette einen Teil der TCG-Läufe übernähme; das widerspricht der Vorgabe „TCG weiter senior2“ und steht hier nur als Möglichkeit für lead1.
 
-Kein zweiter Senior-Gast und kein CI-Job laufen während K7. Während der Parallelphase laufen auf MSI zwei Gäste; die Zeitwerte aus K4 und K7 gelten deshalb nur als Ergebnis, nicht als Messung (Ausnahme K7, das allein läuft).
+Während K7 läuft auf dem PC kein anderer Gast und kein Bau. Auf MSI laufen während der Parallelphase zwei Gäste (Clerk und senior2), auf dem PC je nach Entscheid ein oder zwei; die Zeitwerte aus K4 gelten deshalb nur als Ergebnis, nicht als Messung.
+
+**Risiken der Aufteilung:** (1) QEMU-Version und Anzeige auf dem PC können von MSI (10.0.13) abweichen; weicht K5 nur auf dem PC ab, wird das als Rechnerbefund gemeldet und nicht ersetzt (Abschnitt 5). (2) Netz K9 läuft auf beiden Rechnern über QEMU-User-Netz mit lokalem Testserver; der PC-Vorlauf belegt, dass Server und Test-PKI dort ankommen. (3) Laufplatten nur als Kopie der übertragenen Testplatte, auf beiden Rechnern außerhalb des Repos.
 
 ## 5. Abbruchregeln
 
 - Ein Fehlschlag wird nicht durch Wiederholung ersetzt. Jeder Fehlschlag steht mit Zahl, Lauf und Protokollpfad im Bericht. Ursache klärt der Autor des betroffenen Pakets; danach entscheidet lead1, ob der Fall auf demselben Kopf neu beginnt.
-- K7 über 2 GiB oder ein K8-Lauf, der den Desktop mitreißt, ist ein No-Go und beendet die Ketten.
+- K7 über 2 GiB oder ein K8-Lauf, der den Desktop mitreißt, ist ein No-Go und beendet die Ketten auf beiden Rechnern.
 - Fällt ein Gast mit Stillstand (Ticks enden, wie V48), werden serielles Protokoll und Laufplatte aufbewahrt, nicht gelöscht.
 
 ## 6. Nicht geprüft und bleibt offen
