@@ -1,4 +1,4 @@
-// ZehOS: Hostfunktionen fuer Wasm-Apps, unabhaengig von der Laufzeit (heute wasm3, spaeter WAMR-AOT).
+// ZehOS: Hostfunktionen fuer Wasm-Apps, unabhaengig von der Laufzeit (seit N5-K Stufe 1 nur noch WAMR-AOT).
 // Jede Kernfunktion erhaelt den Lauf-Kontext, Speicherbasis und -groesse sowie die rohen Gastargumente und prueft
 // jede Gastadresse und -laenge selbst. Bindungen uebernehmen nur Argumente und setzen gemeldete Traps um.
 
@@ -8,7 +8,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-// Statuscodes von zehos_wasm_run; WasmRuntime.cs wertet dieselben Zahlen aus.
+// Statuscodes von zehos_wasm_run_aot; WasmRuntime.cs wertet dieselben Zahlen aus.
 enum
 {
     ZEHOS_WASM_OK = 0,
@@ -17,7 +17,7 @@ enum
     ZEHOS_WASM_LOAD_FAILED = 3,
     ZEHOS_WASM_ENTRY_MISSING = 4,
     ZEHOS_WASM_TRAP = 5,
-    ZEHOS_WASM_OUT_OF_GAS = 6,
+    ZEHOS_WASM_OUT_OF_GAS = 6,  // nur wasm3 (Gasbudget, entfernt mit N5-K Stufe 1); Zahl bleibt reserviert
     ZEHOS_WASM_LIMIT_FAILED = 7,
     // 8 vergibt nur der C#-Kernel (WasmStatus.CpuFault, Roadmap 12.4-I1).
     ZEHOS_WASM_ABORTED = 9      // von aussen beendet (zehos_host_abort, Roadmap 12.4-I2-A)
@@ -127,15 +127,15 @@ typedef struct
     X(wasi_snapshot_preview1, proc_exit, v, "i", zehos_host_proc_exit, 1)
 
 // Tiefe laufender Hostaufrufe des Wasm-Workers (Roadmap 12.4-I1): Nur bei 0 laeuft Gastcode, und nur dann darf eine
-// CPU-Ausnahme den Worker aufgeben, weil Hostcode Kernelsperren halten kann. Es zaehlen die Wrapper beider Engines,
+// CPU-Ausnahme den Worker aufgeben, weil Hostcode Kernelsperren halten kann. Es zaehlen die Wrapper der WAMR-Bindung,
 // die Heapaufrufe in libc.c und die serielle Ausgabe der WAMR-Plattform. Einfaches ++/-- in den Wrappern genuegt, weil nur
 // der eine Wasm-Worker Gastcode ausfuehrt; libc.c zaehlt atomar, weil der Allokator auch anderen nativen Code bedient.
 extern volatile int32_t zehos_host_depth;
 volatile int32_t* zehos_host_depth_address(void);
 
 // Abbruchmerker (Roadmap 12.4-I2-A): 1 heisst, der laufende Lauf endet am naechsten Pruefpunkt als gewoehnlicher Trap.
-// Pruefpunkte sind vor und nach jedem Hostaufruf (nie darin, weil Hostcode Kernelsperren halten kann), bei jedem
-// Wasm-Aufruf (m3_Yield) und je Schleifendurchlauf (op_Loop, I2-B); die beiden letzten nur unter wasm3. zehos_wasm_run und zehos_wasm_run_aot loeschen ihn als Erstes; gesetzt wird er
+// Pruefpunkte sind vor und nach jedem Hostaufruf (nie darin, weil Hostcode Kernelsperren halten kann); AOT-Schleifen ohne
+// Hostaufruf verlaesst der Worker ueber den Cosmos-Patch aot-loop-exit (R8). zehos_wasm_run_aot loescht ihn als Erstes; gesetzt wird er
 // von der Hauptschleife (WasmRuntime.PollAbort), waehrend der Worker rechnet. Ein globaler Wert genuegt, weil nur der
 // eine Wasm-Worker Gastcode ausfuehrt (docs/SMP_AUDIT.md, Abschnitt C-Code); mehrere Worker brauchen ihn je Lauf.
 extern volatile int32_t zehos_host_abort;

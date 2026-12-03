@@ -2,7 +2,7 @@
 // Eine isolierte CPU-Ausnahme gibt den Wasm-Worker auf (CosmosFaultIsolation.cs): zehos_wasm_run_aot kehrt nie zurueck,
 // die Marke bleibt gesetzt. Lag die Ausnahme im AOT-Code, baut die Hauptschleife den Lauf ueber zehos_wasm_aot_reclaim ab und
 // loescht sie. Sonst bleibt WAMRs Laufzeitzustand (Registrierungen, Instanz, Referenzzaehler) halb benutzt stehen; der
-// naechste AOT-Lauf baute darauf auf, deshalb laufen Apps dann bis zum Neustart unter wasm3.
+// naechste AOT-Lauf baute darauf auf, deshalb startet bis zum Neustart keine Wasm-App mehr.
 // Es laeuft hoechstens ein AOT-Lauf zur Zeit (ein Worker). Der Ersatzworker kann auf einer anderen CPU laufen, daher atomar.
 
 #ifndef ZEHOS_HOST_AOT_GUARD_H

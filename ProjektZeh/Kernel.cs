@@ -578,7 +578,7 @@ public sealed class Kernel : Sys.Kernel
 #if ZEHOS_ISOLATION_PROBE
         Runtime.CosmosIsolationProbe.Start();
 #endif
-#if ZEHOS_ABORT_PROBE && ZEHOS_WASM && !ZEHOS_INSTALLER
+#if ZEHOS_ABORT_PROBE && ZEHOS_WASM_AOT && !ZEHOS_INSTALLER
         Runtime.Wasm.CosmosAbortProbe.Start();
 #endif
 #if ZEHOS_NETWORK_PROBE
@@ -634,9 +634,6 @@ public sealed class Kernel : Sys.Kernel
 #endif
 #if ZEHOS_STORAGE_ROOT_PROBE
         if (RunStorageRootProbeAndPowerOff()) return;
-#endif
-#if ZEHOS_WASM_PROBE
-        if (!CosmosWasmProbe.Run()) { Stop(); return; }
 #endif
 #if ZEHOS_AOT_PROBE
         if (!CosmosAotProbe.Run()) { Stop(); return; }

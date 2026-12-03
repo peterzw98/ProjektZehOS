@@ -174,7 +174,6 @@ internal static class CosmosIsolationProbe
     // Zehn Runden (20 Isolationen): Ein kleiner Rest je Isolation faellt erst ueber viele Runden auf (Review #582, P3-2).
     private const int AotRounds = 10;
     private const string AotEntry = "ret42";
-    private static readonly byte[] NoModule = [];
     // Je am Anfang jeder Funktion des .aot, der Rest des Codes ist ud2: "xor ecx, ecx; div ecx" loest #DE aus,
     // "xor eax, eax; mov eax, [rax]" einen #PF an Adresse 0 (wie der Lauf pf oben). RIP liegt damit im AOT-Code.
     private static readonly byte[] DivideTrigger = [0x31, 0xC9, 0xF7, 0xF1];
@@ -212,7 +211,7 @@ internal static class CosmosIsolationProbe
     private static void RunAot(string kind, int round, byte[] aot)
     {
         int before = Wasm.WasmRuntime.IsolatedRuns;
-        Wasm.WasmStatus status = Wasm.WasmRuntime.Run(NoModule, AotEntry, 0, new ProbeSession(), out int result, out string message, aot);
+        Wasm.WasmStatus status = Wasm.WasmRuntime.Run(aot, AotEntry, new ProbeSession(), out int result, out string message);
         // Run kehrt bei einer Isolation erst zurueck, wenn die Hauptschleife den Lauf beendet und dabei gezaehlt hat.
         bool isolated = Wasm.WasmRuntime.IsolatedRuns != before;
         Log($"ISOLATION_PROBE aot kind={kind} round={round} status={status} result={result} isolated={(isolated ? 1 : 0)} " +

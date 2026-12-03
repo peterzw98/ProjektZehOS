@@ -1,4 +1,4 @@
-/* ZehOS: minimale freistehende C-Bibliothek fuer wasm3; nur die tatsaechlich benoetigten Teile. */
+/* ZehOS: minimale freistehende C-Bibliothek fuer die Wasm-Laufzeit (WAMR); nur die tatsaechlich benoetigten Teile. */
 #pragma once
 #include <stddef.h>
 void* malloc(size_t size);

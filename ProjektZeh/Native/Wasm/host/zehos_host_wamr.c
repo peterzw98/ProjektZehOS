@@ -1,5 +1,5 @@
 // ZehOS: WAMR-AOT-Bindung der Hostfunktionen und Einstieg zehos_wasm_run_aot fuer den C#-Kernel (AOT-Plan Etappe D).
-// Wie zehos_host_wasm3.c nur Argumentuebernahme, Trap-Umsetzung und die aus ZEHOS_HOST_FUNCTIONS abgeleitete Tabelle;
+// Wie frueher zehos_host_wasm3.c nur Argumentuebernahme, Trap-Umsetzung und die aus ZEHOS_HOST_FUNCTIONS abgeleitete Tabelle;
 // die Dienste selbst und jede Pruefung von Gastadresse und -laenge liegen in zehos_host_core.c.
 // Nur mit ZEHOS_WASM_AOT uebersetzt (Standard, ProjektZeh.csproj ZehOSWasmAot); sonst fehlen WAMR und seine Kopfdateien im Build.
 
@@ -274,11 +274,10 @@ static void release_active(void)
     zehos_aot_guard_leave(&aot_guard);
 }
 
-// Fuehrt einen Einstiegspunkt eines AOT-Moduls aus, mit denselben Statuscodes wie zehos_wasm_run. Ohne Gasbudget:
-// Laeufe mit Budget bleiben bei wasm3 (WasmEngineSelection). WAMR wird je Lauf gestartet und beendet; so sind
-// Instanz, Modul, ausfuehrbarer Speicher, Hostgruppen und offene Dateien nach jedem Weg freigegeben.
-// *instantiated wird 1, sobald das Instanziieren beginnt: ab dann kann Gastcode gelaufen sein (start-Funktion,
-// Konstruktoren), und der Aufrufer darf dieselbe App nicht unter wasm3 wiederholen.
+// Fuehrt einen Einstiegspunkt eines AOT-Moduls aus, mit den Statuscodes aus zehos_host_core.h; ohne Gasbudget.
+// WAMR wird je Lauf gestartet und beendet; so sind Instanz, Modul, ausfuehrbarer Speicher, Hostgruppen und offene
+// Dateien nach jedem Weg freigegeben. *instantiated wird 1, sobald das Instanziieren beginnt: ab dann kann Gastcode
+// gelaufen sein (start-Funktion, Konstruktoren). Seit N5-K Stufe 1 (ohne wasm3-Rueckfall) nur noch Diagnose.
 int32_t zehos_wasm_run_aot(const uint8_t* bytes, uint32_t length, const char* entry, uint32_t stackBytes,
     uint64_t memoryBytes, int32_t* result, char* message, uint32_t messageLength, int32_t* instantiated)
 {
@@ -288,7 +287,7 @@ int32_t zehos_wasm_run_aot(const uint8_t* bytes, uint32_t length, const char* en
     *instantiated = 0;
     copy_message(message, messageLength, "");
 
-    // Vor jedem WAMR-Aufruf: instantiated bleibt 0, WasmRuntime weicht damit auf wasm3 aus (FallsBackToWasm3).
+    // Vor jedem WAMR-Aufruf: instantiated bleibt 0, der Lauf endet mit diesem Fehler.
     // Erst danach active anfassen: Gehoert es einem nicht abgebauten Lauf, bleibt es fuer immer so stehen.
     if (!zehos_aot_guard_enter(&aot_guard))
     {
@@ -346,7 +345,7 @@ int32_t zehos_wasm_run_aot(const uint8_t* bytes, uint32_t length, const char* en
     uint64_t pages = memoryBytes / ZEHOS_WASM_PAGE;
     uint32_t maximumPages = pages > ZEHOS_WASM_MAXIMUM_PAGES ? ZEHOS_WASM_MAXIMUM_PAGES : (uint32_t)pages;
     // max_memory_pages begrenzt nur das Wachsen; einen groesseren Anfangsspeicher uebernimmt WAMR mit einer Warnung
-    // (wasm_runtime_get_max_mem). wasm3 lehnt ihn ab, deshalb hier ebenso: vor dem Instanziieren, damit WAMR ihn gar
+    // (wasm_runtime_get_max_mem). wasm3 lehnte ihn ab, deshalb hier ebenso: vor dem Instanziieren, damit WAMR ihn gar
     // nicht erst belegt, und danach fuer einen nicht exportierten Speicher.
     if (status == ZEHOS_WASM_OK && initial_memory_exceeds(active.module, maximumPages))
     {
@@ -354,7 +353,7 @@ int32_t zehos_wasm_run_aot(const uint8_t* bytes, uint32_t length, const char* en
         text = memory_limit;
     }
     // Gastcode waehrend des Instanziierens liefe ausserhalb von zehos_aot_call und waere in einer Schleife ohne Hostaufruf
-    // nicht beendbar; der Ausstieg ueberspraenge dort WAMRs Aufraeumen. instantiated bleibt 0: Die App laeuft unter wasm3.
+    // nicht beendbar; der Ausstieg ueberspraenge dort WAMRs Aufraeumen. instantiated bleibt 0: Der Start wird abgelehnt.
     // Damit laeuft AOT-Code nur im Aufruf unten; davon haengt auch zehos_wasm_aot_reclaim ab.
     if (status == ZEHOS_WASM_OK && zehos_aot_runs_on_instantiate(active.module))
     {

@@ -53,6 +53,10 @@ einer eigenen Meldung ab.
 
 ## Ablauf (Linux oder WSL, Podman oder Docker)
 
+In der CI erledigt `scripts/build-native-ci.sh <rechner|netsurf> <ordner>` die Schritte 1 bis 3 für ein Paket mit Podman
+(Workflow „Native packages“, nur bei Änderungen an Paketen oder Builder und nachts). Den Digest des im Lauf gebauten Images
+trägt es nur in eine Rezeptkopie ein; die eingecheckten Rezepte bleiben unverändert.
+
 ```sh
 # 1. Image bauen (einziger Schritt mit Netz) und Referenz mit Digest bestimmen.
 podman build -t localhost/zehos-native-builder deploy/native-builder

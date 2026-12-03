@@ -21,7 +21,6 @@ internal static class CosmosAotLoopProbe
     private const ulong LeakToleranceBytes = 4 * 1024 * 1024;
     // mov ebp, r13d; jmp <Epilog von hostcalls>
     private static readonly byte[] Tail = Convert.FromHexString("4489ede9cffdffff");
-    private static readonly byte[] NoModule = [];
     private static volatile bool stopLoad;
     private static volatile object? sink;
 
@@ -59,8 +58,8 @@ internal static class CosmosAotLoopProbe
         }
         stopLoad = true;
         load.Join();
-        // Ohne .wasm gibt es keinen Rueckfall: Ok heisst, AOT ist nach den Abbruechen noch aktiv.
-        var status = WasmRuntime.Run(NoModule, "hostcalls", 0, new ProbeSession(), out int result, out string message, fixture);
+        // Ok heisst, AOT ist nach den Abbruechen noch aktiv.
+        var status = WasmRuntime.Run(fixture, "hostcalls", new ProbeSession(), out int result, out string message);
         Log($"danach status={status} result={result} {message}");
         passed &= status == WasmStatus.Ok && result == 31;
         Log(passed ? "PASS" : "FAIL");
@@ -83,7 +82,7 @@ internal static class CosmosAotLoopProbe
         var done = new ManualResetEvent(false);
         WasmStatus status = WasmStatus.Trap;
         string text = string.Empty;
-        WasmRuntime.Enqueue(NoModule, "hostcalls", 0, session, (s, _, m) => { status = s; text = m; done.Set(); }, loop);
+        WasmRuntime.Enqueue(loop, "hostcalls", session, (s, _, m) => { status = s; text = m; done.Set(); });
         if (!session.Started.WaitOne(30_000))
         {
             Log($"round={number} kein Hostaufruf");

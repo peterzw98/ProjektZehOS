@@ -307,64 +307,6 @@ jobs:
       - name: Check release artifacts for local paths
         run: python3 scripts/check-release-paths.py "$RUNNER_TEMP"/zehos-release-check/*
 
-  netsurf:
-    name: NetSurf offline package
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install build prerequisites
-        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y bison m4 libpng-dev zlib1g-dev
-
-      - name: Build NetSurf WASIp1 package files
-        run: python3 experiments/NetSurf.Wasi/build.py --jobs 4
-
-      - name: Upload unsigned package files
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: NetSurf-offline-files
-          path: experiments/NetSurf.Wasi/bin/package/
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload browser build logs
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: NetSurf-build-logs
-          path: .tools/netsurf/logs/
-          if-no-files-found: warn
-          retention-days: 14
-
-  rechner:
-    name: Rechner package
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Test and build Rechner WASIp1 package files
-        run: python3 experiments/Rechner.Wasi/build.py
-
-      - name: Upload unsigned package files
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: Rechner-files
-          path: experiments/Rechner.Wasi/bin/package/
-          if-no-files-found: error
-          retention-days: 14
-
   guest:
     name: Guest boot and desktop (QEMU)
     runs-on: ubuntu-24.04
@@ -588,7 +530,7 @@ jobs:
     name: CI ok
     if: always()
     # guest-extra steht absichtlich dabei (Reihenfolge im Graphen), wird unten aber nicht als Fehlerquelle gewertet.
-    needs: [changes, tests, lint, tests-windows, kernel, release-images, netsurf, rechner, guest, guest-recovery, guest-extra]
+    needs: [changes, tests, lint, tests-windows, kernel, release-images, guest, guest-recovery, guest-extra]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

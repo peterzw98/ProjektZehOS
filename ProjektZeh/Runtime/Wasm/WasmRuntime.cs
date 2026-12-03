@@ -19,10 +19,10 @@ using ThreadReapResult = Cosmos.Kernel.System.Diagnostics.ThreadReapResult;
 namespace ProjektZeh.Runtime.Wasm;
 
 /// <summary>
-/// Fuehrt Wasm-Module ueber den statisch gebundenen wasm3-Interpreter aus, mit .aot-Bytes und ohne Gasbudget
-/// optional nativ ueber WAMR-AOT (Standard, ZehOSWasmAot). Alle Laeufe teilen sich einen langlebigen Worker mit festem
-/// Stack, weil die nativen Stackgrenzen von wasm3 (d_m3MaxNativeStack, siehe ProjektZeh.csproj) und WAMR
-/// (zehos_host_wamr.c) auf diesen Stack abgestimmt sind und ein 8-MiB-Stack nach Dateilast leicht scheitert (E4.0 1G).
+/// Fuehrt das .aot eines Wasm-Moduls nativ ueber den WAMR-AOT-Lader aus (ZehOSWasmAot); seit N5-K Stufe 1 ist das die
+/// einzige Wasm-Laufzeit, ein .wasm allein laeuft nicht mehr. Alle Laeufe teilen sich einen langlebigen Worker mit festem
+/// Stack, weil die native Stackgrenze von WAMR (zehos_host_wamr.c) auf diesen Stack abgestimmt ist und ein 8-MiB-Stack
+/// nach Dateilast leicht scheitert (E4.0 1G).
 /// </summary>
 internal static unsafe partial class WasmRuntime
 {
@@ -35,7 +35,7 @@ internal static unsafe partial class WasmRuntime
     private static Thread? worker;
     private static Action<WasmStatus, int, string>? running;
     private static int isolatedRuns;
-    // Thread und Stack (E6-G) sowie den nativen Speicher des Laufs (I2-C fuer wasm3, #582 fuer AOT) gibt die Hauptschleife
+    // Thread und Stack (E6-G) sowie den nativen Speicher des Laufs (I2-C, #582) gibt die Hauptschleife
     // nach einer Isolation frei. Bis zum Neustart begrenzt sind nur noch Isolationen, nach denen davon etwas belegt bleibt
     // (IsolationBudget); nur die Hauptschleife zaehlt.
     private static readonly ProjektZeh.Runtime.IsolationBudget isolationBudget = new();
@@ -58,26 +58,25 @@ internal static unsafe partial class WasmRuntime
     private static int pending;
 
     /// <summary>
-    /// Stellt einen Lauf in die Warteschlange; completed laeuft danach auf dem Worker. Mit aot (Bytes eines .aot zum
-    /// selben Modul) laeuft der Einstieg nativ unter WAMR, sofern WasmEngineSelection das zulaesst; sonst das .wasm.
+    /// Stellt einen Lauf des .aot in die Warteschlange; completed laeuft danach auf dem Worker. Ohne WAMR im Kernel endet
+    /// der Lauf mit LoadFailed.
     /// </summary>
-    public static void Enqueue(byte[] module, string entry, ulong gas, IWasmSession session,
-        Action<WasmStatus, int, string> completed, byte[]? aot = null)
+    public static void Enqueue(byte[] aot, string entry, IWasmSession session, Action<WasmStatus, int, string> completed)
     {
-        ArgumentNullException.ThrowIfNull(module);
-        EnqueueLoaded(() => (module, aot, null), entry, gas, session, completed, null);
+        ArgumentNullException.ThrowIfNull(aot);
+        EnqueueLoaded(() => (aot, null), entry, session, completed, null);
     }
 
     /// <summary>
-    /// Wie oben, laedt Modul und optionales .aot aber erst auf dem Worker, etwa nach einer Integritaetspruefung grosser
-    /// Paketdateien. Liefert load kein Modul, endet der Lauf mit LoadFailed und der Fehlermeldung. Mit name meldet der Lauf
-    /// seriell die gewaehlte Laufzeit und einen Rueckfall auf wasm3 (Gasttests fragen beides ab).
+    /// Wie oben, laedt das .aot aber erst auf dem Worker, etwa nach einer Integritaetspruefung grosser Paketdateien.
+    /// Liefert load kein .aot, endet der Lauf mit LoadFailed und der Fehlermeldung. Mit name meldet der Lauf seriell die
+    /// Laufzeit (Gasttests fragen sie ab).
     /// </summary>
-    public static void Enqueue(Func<(byte[]? Module, byte[]? Aot, string? Error)> load, string entry, ulong gas, IWasmSession session,
+    public static void Enqueue(Func<(byte[]? Aot, string? Error)> load, string entry, IWasmSession session,
         Action<WasmStatus, int, string> completed, string? name = null) =>
-        EnqueueLoaded(load, entry, gas, session, completed, name);
+        EnqueueLoaded(load, entry, session, completed, name);
 
-    private static void EnqueueLoaded(Func<(byte[]? Module, byte[]? Aot, string? Error)> load, string entry, ulong gas,
+    private static void EnqueueLoaded(Func<(byte[]? Aot, string? Error)> load, string entry,
         IWasmSession session, Action<WasmStatus, int, string> completed, string? name)
     {
         ArgumentNullException.ThrowIfNull(load);
@@ -93,7 +92,7 @@ internal static unsafe partial class WasmRuntime
                 // Ohne Worker bliebe der Lauf ewig in der Warteschlange (Run wartet dann unbegrenzt).
                 var started = StartWorkerLocked();
                 if (!started.IsOK()) notStarted = "Wasm-Worker nicht gestartet: " + started.Message;
-                else EnqueueLockedJob(load, entry, gas, session, completed, name);
+                else EnqueueLockedJob(load, entry, session, completed, name);
             }
         }
         if (retired) completed(WasmStatus.CpuFault, 0, RetiredMessage);
@@ -101,7 +100,7 @@ internal static unsafe partial class WasmRuntime
     }
 
     // Unter gate gerufen.
-    private static void EnqueueLockedJob(Func<(byte[]? Module, byte[]? Aot, string? Error)> load, string entry, ulong gas,
+    private static void EnqueueLockedJob(Func<(byte[]? Aot, string? Error)> load, string entry,
         IWasmSession session, Action<WasmStatus, int, string> completed, string? name)
     {
         pending++;
@@ -117,12 +116,14 @@ internal static unsafe partial class WasmRuntime
             WasmStatus status = WasmStatus.LoadFailed;
             int result = 0;
             string message;
-            (byte[]? Module, byte[]? Aot, string? Error) loaded;
+            (byte[]? Aot, string? Error) loaded;
             // Ein Ladefehler darf den gemeinsamen Worker nicht beenden.
             try { loaded = load(); }
-            catch (Exception exception) { loaded = (null, null, exception.Message); }
-            if (loaded.Module != null) status = Execute(loaded.Module, loaded.Aot, entry, gas, session, name, out result, out message);
-            else message = loaded.Error ?? "Modul nicht geladen.";
+            catch (Exception exception) { loaded = (null, exception.Message); }
+            if (loaded.Aot == null) message = loaded.Error ?? "Modul nicht geladen.";
+            else if (!WasmEngineSelection.AotBuiltIn) message = "WAMR-AOT ist in diesem Kernel nicht enthalten.";
+            else if (loaded.Aot.Length == 0) message = "AOT-Datei ist leer.";
+            else status = Execute(loaded.Aot, entry, session, name, out result, out message);
             // Vor completed freigeben: das Fenster darf danach sofort eine neue App starten (IsBusy).
             lock (gate)
             {
@@ -359,14 +360,13 @@ internal static unsafe partial class WasmRuntime
     }
 
     /// <summary>Fuehrt einen Lauf aus und wartet auf das Ergebnis; nur ausserhalb des Workers aufrufen.</summary>
-    public static WasmStatus Run(byte[] module, string entry, ulong gas, IWasmSession session, out int result, out string message,
-        byte[]? aot = null)
+    public static WasmStatus Run(byte[] aot, string entry, IWasmSession session, out int result, out string message)
     {
         using var done = new ManualResetEvent(false);
         WasmStatus status = WasmStatus.Trap;
         int value = 0;
         string text = string.Empty;
-        Enqueue(module, entry, gas, session, (s, r, m) => { status = s; value = r; text = m; done.Set(); }, aot);
+        Enqueue(aot, entry, session, (s, r, m) => { status = s; value = r; text = m; done.Set(); });
         done.WaitOne();
         result = value;
         message = text;
@@ -416,8 +416,8 @@ internal static unsafe partial class WasmRuntime
             $"WASM Speicher frei={physical.Free / 1024} KiB heap={GC.GetGCMemoryInfo().HeapSizeBytes / 1024} KiB spitze={TakeArenaPeak()}\n");
     }
 
-    private static WasmStatus Execute(byte[] module, byte[]? aot, string entry, ulong gas, IWasmSession session,
-        string? name, out int result, out string message)
+    private static WasmStatus Execute(byte[] aot, string entry, IWasmSession session, string? name, out int result,
+        out string message)
     {
         byte[] entryBytes = Encoding.ASCII.GetBytes(entry + "\0");
         byte* text = stackalloc byte[256];
@@ -432,18 +432,11 @@ internal static unsafe partial class WasmRuntime
         {
             fixed (byte* entryName = entryBytes)
             {
-                bool native = WasmEngineSelection.Select(WasmEngineSelection.AotBuiltIn, aot, gas) == WasmEngine.Aot;
-                ReportEngine(name, native ? "aot " + WasmEngineSelection.AotAbi : "wasm3");
+                ReportEngine(name, "aot " + WasmEngineSelection.AotAbi);
                 int instantiated = 0;
-                code = native ? RunAot(aot!, entryName, &value, text, &instantiated) : RunWasm3(module, entryName, gas, &value, text);
-                // Scheitert das .aot vor dem Instanziieren (Format, Laden, Speicherobergrenze), laeuft dieselbe App unter
-                // wasm3. Ohne .wasm (AOT-Probe) bleibt der AOT-Status stehen.
-                if (native && WasmEngineSelection.FallsBackToWasm3(module.Length > 0, code != (int)WasmStatus.Ok, instantiated != 0))
-                {
-                    ReportEngine(name, $"wasm3 AOT-Rueckfall: {(WasmStatus)code} {Marshal.PtrToStringAnsi((IntPtr)text)}");
-                    value = 0;
-                    code = RunWasm3(module, entryName, gas, &value, text);
-                }
+                // Scheitert das .aot vor dem Instanziieren (Format, Laden, Speicherobergrenze), endet der Lauf mit diesem
+                // Fehler; einen Rueckfall gibt es seit N5-K Stufe 1 nicht mehr.
+                code = RunAot(aot, entryName, &value, text, &instantiated);
             }
         }
         catch (Exception exception)
@@ -461,41 +454,17 @@ internal static unsafe partial class WasmRuntime
         return (WasmStatus)code;
     }
 
-    private static int RunWasm3(byte[] module, byte* entry, ulong gas, int* value, byte* text)
-    {
-        fixed (byte* bytes = module)
-        {
-            ProjektZeh.Runtime.FaultIsolation.EnterNativeRun();
-            bool arena = false;
-            try
-            {
-                arena = BeginArena(aot: false);
-                return NativeRun(bytes, (uint)module.Length, entry, gas, WasmStackBytes, MemoryLimitBytes, value, text, 256);
-            }
-            finally
-            {
-                EndArena(arena);
-                ProjektZeh.Runtime.FaultIsolation.LeaveNativeRun();
-                ReportArenaStart(arena);
-            }
-        }
-    }
-
-    [DllImport("*", EntryPoint = "zehos_wasm_run", ExactSpelling = true)]
-    private static extern int NativeRun(byte* bytes, uint length, byte* entry, ulong gas, uint stackBytes, ulong memoryBytes,
-        int* result, byte* message, uint messageLength);
-
     // Eigene WASM-Zeile statt "APP <id> ...": Gasttests werten jede andere APP-Zeile beim Warten auf "erstes Bild" als
-    // Fehlschlag. Format: "WASM Start <name> Laufzeit=aot <AotAbi>" bzw. "Laufzeit=wasm3[ AOT-Rueckfall: <Status> <Text>]".
+    // Fehlschlag. Format: "WASM Start <name> Laufzeit=aot <AotAbi>".
     private static void ReportEngine(string? name, string engine)
     {
         if (name != null) Cosmos.Kernel.System.Diagnostics.Log.WriteString($"WASM Start {name} Laufzeit={engine}\n");
     }
 
-    // WAMR fehlt in Recovery, Installer und mit -p:ZehOSWasmAot=false; ohne ihn waehlt WasmEngineSelection immer wasm3.
+    // WAMR fehlt nur mit -p:ZehOSWasmAot=false; dann startet EnqueueLockedJob keinen Lauf (AotBuiltIn).
 #if ZEHOS_WASM_AOT
 
-    // Dieselben Grenzen wie wasm3 (Speicher, Stack der Ausfuehrungsumgebung), aber kein Gasbudget.
+    // Grenzen: Speicher (MemoryLimitBytes) und Stack der Ausfuehrungsumgebung (WasmStackBytes); kein Gasbudget.
     private static int RunAot(byte[] aot, byte* entry, int* value, byte* text, int* instantiated)
     {
         fixed (byte* bytes = aot)

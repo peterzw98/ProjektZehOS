@@ -145,12 +145,8 @@ internal static class CosmosNetworkProbe
 
     private static void CheckWasmNetwork()
     {
-        // Minimalmodul ruft net_open fuer den lokalen Testserver auf und liefert den WASI-Status.
-        byte[] module = Convert.FromHexString("0061736d01000000010e0260057f7f7f7f7f017f6000017f021501087a65686f735f7631086e65745f6f70656e00000302010105030100010707010372756e00010a14011200418001410841a08d01410041900110000b0b0f01004180010b0831302e302e322e32");
-        var deniedSession = new NetworkProbeSession(false);
-        var allowedSession = new NetworkProbeSession(true);
-        Check(ProjektZeh.Runtime.Wasm.WasmRuntime.Run(module, "run", 100000, deniedSession, out int deniedStatus, out _) == ProjektZeh.Runtime.Wasm.WasmStatus.Ok && deniedStatus == 2, "Wasm import denies network");
-        Check(ProjektZeh.Runtime.Wasm.WasmRuntime.Run(module, "run", 100000, allowedSession, out int allowedStatus, out _) == ProjektZeh.Runtime.Wasm.WasmStatus.Ok && allowedStatus == 0, "Wasm import allows network");
+        // Den Wasm-Import net_open pruefte hier ein wasm3-Lauf mit Gas; er entfaellt mit wasm3 (N5-K Stufe 1).
+        // Das Netzrecht nativer Apps prueft N5-A; diese Probe prueft die Sitzung direkt.
         var denied = new ProjektZeh.Runtime.Wasm.WasmNetworkSession(new ProjektZeh.Network.CosmosAppNetworkConnector(ProjektZeh.Runtime.Wasm.WasmNetworkSession.Quota), false);
         Check(denied.Open("10.0.2.2", 18080, 0, out _) == 2, "Wasm network capability");
         var network = new ProjektZeh.Runtime.Wasm.WasmNetworkSession(new ProjektZeh.Network.CosmosAppNetworkConnector(ProjektZeh.Runtime.Wasm.WasmNetworkSession.Quota), true);
@@ -251,20 +247,6 @@ internal static class CosmosNetworkProbe
         Write("wasm-tls PASS");
     }
 #endif
-
-    private sealed class NetworkProbeSession(bool allowed) : ProjektZeh.Runtime.Wasm.IWasmSession
-    {
-        public string? Root => null;
-        public string? SaveRoot => null;
-        public bool AllowsNetwork => allowed;
-        public bool ShouldExit => false;
-        public uint TicksMilliseconds => 0;
-        public void Write(int fd, ReadOnlySpan<byte> data) { }
-        public void Present(ReadOnlySpan<uint> pixels, int width, int height, int tic, bool test) { }
-        public int PollKey() => -1;
-        public bool TryReadEvent(out ProjektZeh.Runtime.Wasm.WasmInputEvent value) { value = default; return false; }
-        public bool SetPointerCapture(bool enabled) => false;
-    }
 #endif
 #if ZEHOS_NETWORK_TLS_PROBE
     private static bool IsCancellation(Exception exception)
