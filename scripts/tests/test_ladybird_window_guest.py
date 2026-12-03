@@ -88,6 +88,18 @@ class LadybirdWindowGuestTests(unittest.TestCase):
             width, height, rows, _, _ = png["dekodiere"](page)
             self.assertEqual((width, height, rows[474][0]), (798, 475, 474 % 256))
 
+    def test_pages_cover_the_k5_set(self):
+        self.assertEqual(self.guest.PAGES, ("static", "css", "js", "img"))
+        builder = (SCRIPTS / "build-ladybird-test-repo.py").read_text(encoding="utf-8")
+        pages = SCRIPTS.parent / "experiments/Ladybird.Probe/pages"
+        for page in self.guest.PAGES:
+            name = self.guest.PAGE_URL.format(page).rsplit("/", 1)[1]
+            self.assertTrue((pages / name).is_file(), name)
+            if page != "static":
+                self.assertIn(f'"{name}"', builder)
+        self.assertIn('"probe.png"', builder)
+        self.assertIn('"LICENSE-DejaVu.txt"', builder)
+
 
 if __name__ == "__main__":
     unittest.main()
