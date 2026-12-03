@@ -143,6 +143,22 @@ Jede Stufe verwendet eine neu erzeugte FAT32-Platte und prüft standardmäßig d
 
 Für die Eingabeprobe ergänze `--input-fixture` sowohl beim Paketbau mit `--with-frontend` als auch beim Gastskript. Der Menüstart lädt dann [form.html](../../experiments/Ladybird.Probe/pages/form.html). Die Probe hält Shift beim Fokuswechsel, tippt `Abc`, scrollt abwärts und wieder zurück und öffnet anschließend den Link zu `static.html`. Bildvergleich und Schließprüfung laufen danach mit derselben Linux-Referenz wie in N6-E1.
 
+## Netzprobe N6-F
+
+`scripts/build-ladybird-net-repo.py` signiert ein N6-B-Testrepo mit einem Testschlüssel neu, hängt dem Paket `ca-certificates` eine Test-CA an und ersetzt `zehos-start.html` durch eine Startseite, die den Host-Testserver aufruft. `scripts/test-ladybird-net-guest.py` startet im Gast Ladybird dreimal je Durchlauf: HTTPS mit Test-CA, HTTP und HTTPS mit nicht vertrauter CA. Geprüft werden 40 gleichzeitige Abrufe, die Auflösung von `DejaVu Sans`, der Zertifikatsfehler („SSL verification failed“) und das geordnete Schließen. Ein Bild-Decoder-Probe-Element (`<img>` mit PNG) wird mitgemeldet; es lädt im Gast nicht (`onerror`), die Abrufe über `fetch` laufen.
+
+Ablauf (`x` bei `--repo` und `--work` des PKI-Schritts ist nur ein Platzhalter für die Pflichtargumente; `$pki` und `$work` sind neue Ordner, `$source` ein N6-B/E1-Testrepo, `$iso` ein ISO mit dem Testschlüssel wie bei N6-B):
+
+```sh
+python3 scripts/build-package.py keygen "$key_dir"
+python3 scripts/test-ladybird-net-guest.py --iso "$iso" --repo x --pki "$pki" --work x --make-pki-only
+python3 scripts/build-ladybird-net-repo.py --source "$source" --key "$key_dir/private.pem" \
+    --ca "$pki/ca-a.pem" --start-page "$pki/start.html" --repo "$repo"
+ZEHOS_QEMU_SMP=1 python3 scripts/test-ladybird-net-guest.py --iso "$iso" --repo "$repo" --pki "$pki" --work "$work" --accel kvm --runs 3
+```
+
+Der Lauf liest den Fehlertext „SSL verification failed“ aus dem Seriellprotokoll (Ausgabe von WebContent), prüft in https keine fehlgeschlagenen TLS-Handshakes (http hat keinen Handshake) und mindestens zwei gleichzeitige Verbindungen; die Zahl der gleichzeitigen Verbindungen wird nur gemeldet.
+
 ## N6-E3 Navigation
 
 Strg+L öffnet die Adresszeile mit ausgewählter aktueller URL. Eingabe ersetzt die Auswahl, die Rücktaste löscht am Ende und Enter lädt die eingegebene Adresse. Solange die Zeile offen ist, fängt sie den Mauszeiger ein, damit ZehOS das erste Esc an die Anwendung weitergibt. Enter, Esc, Fokusverlust und das Schließen des Fensters geben den Zeiger frei. F4 und ein weiteres Esc erreichen wie gewohnt die Textshell. Kann Ladybird die Eingabe nicht als URL aufbereiten, färbt sich die Zeile rot. Alt+Links und Alt+Rechts wechseln im Verlauf, F5 lädt die aktuelle Seite neu. Nach Alt+Tab mit nur einem Fenster muss Alt für einen weiteren Verlaufsschritt neu gedrückt werden.
