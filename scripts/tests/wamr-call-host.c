@@ -5,7 +5,12 @@
 // WAMR-Funktionen der Wrapper sind Stubs; das Uebrige der Datei entfernt der Linker (--gc-sections).
 // Grenze: Die Vorpruefung, die wamrc-Code fuer bekannte WASI-Importe selbst macht (erstes Byte), ist hier nicht enthalten.
 #include <stdio.h>
+// WAMR_CALL_ABORT_HOST: should_exit setzt den Abbruchmerker beim eingestellten Aufruf (test_wasm_abort_native.py).
+#ifdef WAMR_CALL_ABORT_HOST
+#include "wasm-abort-host.c"
+#else
 #include "wasm-input-host.c"
+#endif
 #include "zehos_host_wamr.c"
 
 #if !defined(__x86_64__)
@@ -52,6 +57,8 @@ int wamr_test_begin(uint32_t size)
 void wamr_test_end(void) { zehos_host_context_close_files(&run.context); }
 
 uint8_t* wamr_test_memory(void) { return memory; }
+// Setzt den Abbruchmerker wie der Ueberwachungsthread des Kernels (zehos_host_set_abort bleibt sonst lokal).
+void wamr_test_set_abort(int32_t on) { zehos_host_set_abort(on); }
 int32_t wamr_test_exit_code(void) { return run.context.exitCode; }
 
 // Ergebnis: 0 weiter, 1 Trap (Text in message), 2 proc_exit, 3 Abbruch. *result gilt nur bei 0 und Ergebnis i.
