@@ -6,6 +6,8 @@ from pathlib import Path
 SEITEN = Path(__file__).resolve().parents[2] / 'pkgs' / 'ladybird' / 'zehos-seiten'
 # Platzhalter von Ladybirds templates/error.html, die der Server ersetzt.
 ERLAUBT = {'%failed_url%', '%error_message%'}
+FEHLER = ('fehler-ungueltig.html', 'fehler-zertifikat.html', 'fehler-nicht-erreichbar.html')
+SEITEN_ALLE = FEHLER + ('start.html',)
 
 
 class Sammler(HTMLParser):
@@ -22,7 +24,9 @@ class Sammler(HTMLParser):
             if a.get(k, '').startswith(('http://', 'https://', '//')) and tag != 'form' and tag != 'a':
                 self.extern.append(a[k])
         for k, v in a.items():
-            if k.startswith('on') and v != 'location.reload()':
+            if k.startswith('on'):
+                self.skripte.append({k: v})
+            if k == 'href' and v.startswith('javascript:') and v != 'javascript:history.back()':
                 self.skripte.append({k: v})
 
 
@@ -31,12 +35,25 @@ class SeitenTests(unittest.TestCase):
         return (SEITEN / name).read_text(encoding='utf-8')
 
     def test_fehler_hat_beide_platzhalter_je_einmal(self):
-        text = self.lies('fehler.html')
-        for p in ERLAUBT:
-            self.assertEqual(1, text.count(p), p)
+        for name in FEHLER:
+            text = self.lies(name)
+            self.assertEqual(1, text.count('%error_message%'), name)
+            self.assertGreaterEqual(text.count('%failed_url%'), 1, name)
+
+    def test_drei_ausspraegungen_mit_eigenem_titel(self):
+        titel = {'fehler-ungueltig.html': 'Adresse ungültig', 'fehler-zertifikat.html': 'Verbindung nicht sicher',
+                 'fehler-nicht-erreichbar.html': 'Server nicht erreichbar'}
+        for name, t in titel.items():
+            self.assertIn('<title>' + t + '</title>', self.lies(name), name)
+            self.assertIn('<h2>' + t if t != 'Adresse ungültig' else 'Diese Adresse ist ungültig', self.lies(name), name)
+
+    def test_start_hat_label_und_footer(self):
+        text = self.lies('start.html')
+        self.assertIn('aria-label=', text)
+        self.assertIn('Ladybird @LADYBIRD_COMMIT@', text)
 
     def test_nur_bekannte_platzhalter(self):
-        for name in ('fehler.html', 'start.html'):
+        for name in SEITEN_ALLE:
             gefunden = set(re.findall(r'%[a-z_]+%', self.lies(name)))
             self.assertLessEqual(gefunden, ERLAUBT, name)
 
@@ -45,21 +62,21 @@ class SeitenTests(unittest.TestCase):
         self.assertIn('name="q"', text)
         self.assertEqual([], re.findall(r'%[a-z_]+%', text))
 
-    def test_kein_skript_ausser_erneut_versuchen(self):
-        for name in ('fehler.html', 'start.html'):
+    def test_kein_skript_ausser_zurueck(self):
+        for name in SEITEN_ALLE:
             s = Sammler()
             s.feed(self.lies(name))
             self.assertEqual([], s.skripte, name)
             self.assertEqual([], s.extern, name)
 
     def test_deutsch_und_utf8(self):
-        for name in ('fehler.html', 'start.html'):
+        for name in SEITEN_ALLE:
             text = self.lies(name)
             self.assertIn('lang="de"', text)
             self.assertIn('charset="utf-8"', text)
 
     def test_nur_dejavu_schriften(self):
-        for name in ('fehler.html', 'start.html'):
+        for name in SEITEN_ALLE:
             for fam in re.findall(r'font(?:-family)?:[^;}]*', self.lies(name)):
                 if 'DejaVu' in fam or 'inherit' in fam:
                     continue

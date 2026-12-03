@@ -123,11 +123,11 @@ public:
 ### N7-B2 Fehler- und Startseiten (P1)
 
 - **a) HTML (sofort, ohne Bau):**
-  - `pkgs/ladybird/zehos-seiten/fehler.html` ersetzt `templates/error.html`: gleiche Platzhalter, deutsch, drei Ausprägungen über `%error_message%` (ungültige Adresse, Zertifikat, nicht erreichbar).
+  - drei Dateien `fehler-ungueltig.html`, `fehler-zertifikat.html`, `fehler-nicht-erreichbar.html` ersetzen `templates/error.html`: gleiche Platzhalter (`%failed_url%`, `%error_message%`), deutsch, wie im Entwurf; B2b wählt die Datei per Patch nach Fehlerart. `start.html` trägt den Footer `Ladybird @LADYBIRD_COMMIT@`, den der Paketbau einsetzt.
   - `start.html` als `about:newtab`, mit Suchfeld und den Lesezeichen aus P3, falls vorhanden.
   - Nur Schriften aus `fonts-dejavu`, kein Skript außer „Erneut versuchen“.
   - Hosttest: Die Platzhalter sind vollständig ersetzt (`scripts/tests/`).
-- **b) Verdrahten:** Ein Paketpatch legt die Seiten an die Stelle der Originale. Kann `sanitize_url` eine Eingabe gar nicht aufbereiten, wird das Feld rot wie in N6-E3, und es erscheint keine Seite; ab B3 wird stattdessen gesucht. Die Seite „Adresse ungültig“ gilt für URLs, die zwar aufbereitet werden, die Ladybird aber nicht laden kann, etwa wegen eines unbekannten Schemas.
+- **b) Verdrahten:** Ein Paketpatch wählt je Fehlerart die passende Datei und legt die Seiten an die Stelle der Originale. Kann `sanitize_url` eine Eingabe gar nicht aufbereiten, wird das Feld rot wie in N6-E3, und es erscheint keine Seite; ab B3 wird stattdessen gesucht. Die Seite „Adresse ungültig“ gilt für URLs, die zwar aufbereitet werden, die Ladybird aber nicht laden kann, etwa wegen eines unbekannten Schemas.
 - **Abnahme:** Gastlauf mit N6-F:
   - nicht erreichbarer Port zeigt „Server nicht erreichbar“,
   - Test-CA falsch zeigt „Zertifikat nicht vertrauenswürdig“ (B-A2),
