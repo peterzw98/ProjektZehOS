@@ -1,0 +1,157 @@
+diff --git a/Libraries/LibWeb/Loader/GeneratedPagesLoader.cpp b/Libraries/LibWeb/Loader/GeneratedPagesLoader.cpp
+index dc5ba3d..fe22b86 100644
+--- a/Libraries/LibWeb/Loader/GeneratedPagesLoader.cpp
++++ b/Libraries/LibWeb/Loader/GeneratedPagesLoader.cpp
+@@ -16,11 +16,46 @@
+ 
+ namespace Web {
+ 
++// ZehOS patch N7-B2b: Die Fehlertexte stammen aus Requests::network_error_to_string() (ueber ResourceLoader und Fetch
++// als "Load failed: Request finished with error: ...") und aus Fetch/ResourceLoader selbst. Unbekannte Schemata
++// erreichen diese Stelle nicht: sanitize_url() nimmt nur Fetch-Schemata an, Links darauf gehen an externe Programme.
++ErrorPageKind classify_error_page(StringView error_message)
++{
++    if (error_message.contains("SSL verification failed"sv) || error_message.contains("SSL handshake failed"sv))
++        return ErrorPageKind::Certificate;
++    if (error_message.contains("Unable to connect"sv) || error_message.contains("Unable to resolve host"sv)
++        || error_message.contains("Unable to resolve proxy"sv) || error_message.contains("Timeout reached"sv))
++        return ErrorPageKind::Unreachable;
++    if (error_message.contains("invalid scheme"sv) || error_message.contains("invalid 'about:' URL"sv)
++        || error_message.contains("No such about page"sv) || error_message.contains("not formatted properly"sv))
++        return ErrorPageKind::InvalidAddress;
++    return ErrorPageKind::Other;
++}
++
++static StringView error_page_template(ErrorPageKind kind)
++{
++    switch (kind) {
++    case ErrorPageKind::InvalidAddress:
++        return "resource://ladybird/templates/zehos-fehler-ungueltig.html"sv;
++    case ErrorPageKind::Certificate:
++        return "resource://ladybird/templates/zehos-fehler-zertifikat.html"sv;
++    case ErrorPageKind::Unreachable:
++        return "resource://ladybird/templates/zehos-fehler-nicht-erreichbar.html"sv;
++    case ErrorPageKind::Other:
++        break;
++    }
++    return "resource://ladybird/templates/error.html"sv;
++}
++
+ ErrorOr<String> load_error_page(URL::URL const& url, StringView error_message)
+ {
+     // Generate HTML error page from error template file
+     // FIXME: Use an actual templating engine (our own one when it's built, preferably with a way to check these usages at compile time)
+-    auto template_file = TRY(Core::Resource::load_from_uri("resource://ladybird/templates/error.html"sv));
++    // ZehOS patch N7-B2b: Fehlt die ZehOS-Vorlage im Paket, bleibt es bei error.html.
++    auto template_file = Core::Resource::load_from_uri(error_page_template(classify_error_page(error_message)));
++    if (template_file.is_error())
++        template_file = Core::Resource::load_from_uri("resource://ladybird/templates/error.html"sv);
++    auto resource = TRY(move(template_file));
+     StringBuilder builder;
+     SourceGenerator generator { builder, '%', '%' };
+     generator.set("failed_url", escape_html_entities(url.to_byte_string()));
+@@ -32,7 +67,7 @@ ErrorOr<String> load_error_page(URL::URL const& url, StringView error_message)
+         failed_host = ByteString::formatted("{}:{}", failed_host, *url.port());
+     generator.set("failed_host", escape_html_entities(failed_host));
+     generator.set("error_message", escape_html_entities(error_message));
+-    generator.append(template_file->data());
++    generator.append(resource->data());
+     return TRY(String::from_utf8(generator.as_string_view()));
+ }
+ 
+diff --git a/Libraries/LibWeb/Loader/GeneratedPagesLoader.h b/Libraries/LibWeb/Loader/GeneratedPagesLoader.h
+index 13d8f32..ae2c980 100644
+--- a/Libraries/LibWeb/Loader/GeneratedPagesLoader.h
++++ b/Libraries/LibWeb/Loader/GeneratedPagesLoader.h
+@@ -11,6 +11,15 @@
+ 
+ namespace Web {
+ 
++// ZehOS patch N7-B2b: eine deutsche Fehlerseite je Fehlerart; Other behaelt die Upstream-Vorlage error.html.
++enum class ErrorPageKind {
++    InvalidAddress,
++    Certificate,
++    Unreachable,
++    Other,
++};
++ErrorPageKind classify_error_page(StringView error_message);
++
+ ErrorOr<String> load_error_page(URL::URL const&, StringView error_message);
+ ErrorOr<String> load_file_directory_page(URL::URL const&);
+ 
+diff --git a/UI/ZehOS/ChromeDraw.h b/UI/ZehOS/ChromeDraw.h
+index 909b0d9..a17d8b9 100644
+--- a/UI/ZehOS/ChromeDraw.h
++++ b/UI/ZehOS/ChromeDraw.h
+@@ -11,6 +11,7 @@
+ #include <cmath>
+ #include <cstdint>
+ #include <cstring>
++#include <deque>
+ #include <vector>
+ 
+ #if __has_include(<ft2build.h>)
+@@ -311,6 +312,8 @@ public:
+     int ascent() const { return m_ascent; }
+     int line_height() const { return m_line_height; }
+ 
++    // Die Referenz gilt bis zum naechsten Aufruf von glyph(): m_other ist eine deque, push_back verschiebt keine
++    // Eintraege, aber pop_front() bei vollem Cache gibt den aeltesten frei (Review-P3 e). Aufrufer halten sie nicht laenger.
+     Glyph const& glyph(uint32_t code_point)
+     {
+         if (code_point < 256) {
+@@ -325,7 +328,7 @@ public:
+             if (entry.code_point == code_point)
+                 return entry.glyph;
+         if (m_other.size() >= 512)
+-            m_other.erase(m_other.begin());
++            m_other.pop_front();
+         m_other.push_back({ code_point, {} });
+         load(code_point, m_other.back().glyph);
+         return m_other.back().glyph;
+@@ -389,7 +392,7 @@ private:
+         Glyph glyph;
+     };
+     Slot m_latin[256];
+-    std::vector<Entry> m_other;
++    std::deque<Entry> m_other;
+ };
+ 
+ #ifdef ZEHOS_CHROME_HAS_FREETYPE
+@@ -398,8 +401,17 @@ class FreeTypeFont final : public Font {
+ public:
+     FreeTypeFont(char const* path, int pixel_size)
+     {
+-        if (FT_Init_FreeType(&m_library) != 0 || FT_New_Face(m_library, path, 0, &m_face) != 0
+-            || FT_Set_Pixel_Sizes(m_face, 0, static_cast<FT_UInt>(pixel_size)) != 0) {
++        if (FT_Init_FreeType(&m_library) != 0) {
++            m_library = nullptr;
++            return;
++        }
++        if (FT_New_Face(m_library, path, 0, &m_face) != 0) {
++            m_face = nullptr;
++            return;
++        }
++        // Scheitert die Groesse, wird das schon geoeffnete Face sofort freigegeben (Review-P3 e).
++        if (FT_Set_Pixel_Sizes(m_face, 0, static_cast<FT_UInt>(pixel_size)) != 0) {
++            FT_Done_Face(m_face);
+             m_face = nullptr;
+             return;
+         }
+diff --git a/UI/ZehOS/main.cpp b/UI/ZehOS/main.cpp
+index 4b2844e..dd91afd 100755
+--- a/UI/ZehOS/main.cpp
++++ b/UI/ZehOS/main.cpp
+@@ -563,7 +563,11 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+         outln("ZEHOS_PAGE {}", url);
+     };
+     view.on_url_change = [&](URL::URL const&) { refresh(); };
+-    view.on_title_change = [&](Utf16String const&) { refresh(); };
++    // N7-B2b: Titelmarke fuer Gasttests (Fehlerseiten tragen ihre Art im Titel); stdout ist eine Pipe, wird beim Ende geleert.
++    view.on_title_change = [&](Utf16String const& title) {
++        refresh();
++        outln("ZEHOS_TITLE {}", title);
++    };
+     view.on_loading_state_change = [&](bool) { refresh(); };
+     view.on_top_level_navigation_commit = [&] { refresh(); };
+     view.on_browser_history_traversal_complete = [&] { refresh(); };

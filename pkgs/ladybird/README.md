@@ -167,6 +167,19 @@ Für die Navigationsprobe ergänze `--navigation-fixture` beim Paketbau mit `--w
 
 Das Gastskript sucht die Seite unter der Werkzeugleiste und vergleicht nur den Seitenbereich (P1: 798 × 475) mit der Linux-Referenz; die Referenz muss dafür mindestens so hoch sein wie die Seite. `--chrome P1|P2|P3` wählt das Fensterraster (Standard P1; P2 und P3 sind ohne Frontend ungeprüft). Jeder Lauf speichert die Werkzeugleiste als `ladybird-leiste-<n>.png` im Arbeitsordner und meldet ihre SHA-256 in `LADYBIRD_BAR`. Ein Leistenbild aus dem ersten abgenommenen Gastlauf dient danach über `--bar-reference` als Referenz (höchstens 1 je Kanal); es liegt außerhalb des Repos, nur seine SHA-256 steht in der Abnahme.
 
+## N7-B2 Fehler- und Startseiten
+
+`zehos-seiten/` enthält die deutschen Seiten aus N7-B2a. `scripts/build-ladybird-test-repo.py` legt sie ins Paket `ladybird-libs`: die drei Fehlerseiten als `share/Lagom/ladybird/templates/zehos-fehler-*.html` und `start.html` mit eingesetztem Commit (`Ladybird 6fba5b78 auf ZehOS`) als `about-pages/newtab.html` (`about:newtab`). Der Patch `ui-zehos-6-seiten.patch` (N7-B2b) wählt in `LibWeb/Loader/GeneratedPagesLoader.cpp` die Seite nach dem Fehlertext:
+
+| Fehlertext enthält | Seite |
+| --- | --- |
+| `SSL verification failed`, `SSL handshake failed` | `fehler-zertifikat.html` („Verbindung nicht sicher“) |
+| `Unable to connect`, `Unable to resolve host`, `Unable to resolve proxy`, `Timeout reached` | `fehler-nicht-erreichbar.html` |
+| `invalid scheme`, `invalid 'about:' URL`, `No such about page`, `not formatted properly` | `fehler-ungueltig.html` |
+| alles andere (etwa HTTP-Fehler ohne Inhalt) oder Vorlage fehlt | Upstream-`error.html` |
+
+Unbekannte Schemata wie `foo:bar` erreichen diese Seiten nicht: `WebView::sanitize_url` nimmt nur Fetch-Schemata an, die Leiste wird rot (N6-E3), und Links darauf gibt Ladybird an externe Programme weiter. Das Frontend schreibt jeden Seitentitel als `ZEHOS_TITLE <titel>` auf stdout. Die Netzprobe prüft damit in `wrongca` die Zertifikatsseite und in der Stufe `unreachable` (`--modes unreachable`) die Seite „Server nicht erreichbar“ und „Erneut versuchen“ (Tab, Enter) nach dem Öffnen des Ports. Derselbe Patch behebt in `ChromeDraw.h` das Face-Leck bei `FT_Set_Pixel_Sizes` und hält Glyphen außerhalb Latin-1 in einer `deque` (Hosttest `tests/chrome-draw/run-host.sh`).
+
 ## N6-E4 Fenstergröße
 
 Ziehe am Fensterrand, um Ladybird zu vergrößern oder zu verkleinern. Bei Ereignistyp 10 zeichnet Ladybird den Inhalt in der gemeldeten Größe neu. Ältere Kernel ohne diese Größenmeldung verwenden weiter die anfängliche Bildgröße.

@@ -188,6 +188,24 @@ static void test_font()
     CHECK(b.guard_intact());
 }
 
+// Review-P3 e (N7-B2b): Glyphen ausserhalb Latin-1 liegen in einer deque. Neue Eintraege verschieben die alten nicht;
+// ist der Cache voll (512), faellt der aelteste heraus und wird beim naechsten Bedarf neu geladen.
+static void test_glyph_cache()
+{
+    BoxFont f;
+    Glyph const* first = &f.glyph(0x1000);
+    for (uint32_t cp = 0x1001; cp < 0x1000 + 300; ++cp)
+        f.glyph(cp);
+    CHECK(&f.glyph(0x1000) == first); // nach 299 Einfuegungen noch dieselbe Adresse
+    CHECK(f.loads == 300);
+    for (uint32_t cp = 0x1000 + 300; cp < 0x1000 + 600; ++cp)
+        f.glyph(cp);
+    CHECK(f.loads == 600);
+    CHECK(f.glyph(0x1000).advance == 7); // verdraengt, neu geladen
+    CHECK(f.loads == 601);
+    CHECK(f.glyph(0x1000 + 599).advance == 7 && f.loads == 601); // juengster Eintrag noch im Cache
+}
+
 int main()
 {
     test_blend();
@@ -197,6 +215,7 @@ int main()
     test_stroke();
     test_shadow();
     test_font();
+    test_glyph_cache();
     if (failures) {
         std::fprintf(stderr, "chrome-draw: %d Fehler\n", failures);
         return 1;
