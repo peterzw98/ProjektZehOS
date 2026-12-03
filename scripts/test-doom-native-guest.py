@@ -154,7 +154,11 @@ def main() -> int:
         mark, box = start(guest, base)
         if args.messen:
             time.sleep(args.messen)
-            lines = re.findall(r"Bildzeit n=[^\r\n]*", decoded_out(rechner.serial_since(guest, mark)))
+            out = decoded_out(rechner.serial_since(guest, mark))
+            lines = re.findall(r"Bildzeit n=[^\r\n]*", out)
+            # Je Fenster auch die Zerlegung (app/schlaf/present, fps) der Plattformschicht.
+            for line in re.findall(r"Anteile \(ms[^\r\n]*", out):
+                print(line, flush=True)
             for line in lines:
                 print(line, flush=True)
             close(guest, box, mark)

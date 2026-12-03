@@ -251,7 +251,7 @@ def phase(guest, helpers, window, state: State, mode: str, run: int, origin):
             time.sleep(3)
         drawn = time.monotonic() - drawn + 8
         if origin is None:
-            raise RuntimeError("Fehlerseite im Fenster nicht gefunden (90 s nach Handshake-Versuch)")
+            raise RuntimeError(f"Fehlerseite im Fenster nicht gefunden ({drawn:.0f} s nach Handshake-Versuch)")
         if state.reports or state.images or any(get.startswith("https ") for get in state.gets):
             raise RuntimeError("Seite wurde trotz falscher CA ausgeliefert")
         if "LINUXRUN END" in rechner.serial_since(guest, mark):

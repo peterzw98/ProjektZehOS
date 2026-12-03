@@ -64,7 +64,7 @@ def add_package(key: Path, repo: Path, spec: Path, files: dict[str, Path]) -> No
 
 
 def package_set(work: Path, dejavu: Path, temporary: Path, *, with_frontend: bool = False,
-                input_fixture: bool = False):
+                input_fixture: bool = False, navigation_fixture: bool = False):
     source = work / "source"
     share = work / "build/vcpkg_installed/x64-linux/share"
     programs = ladybird_programs(work)
@@ -96,6 +96,8 @@ def package_set(work: Path, dejavu: Path, temporary: Path, *, with_frontend: boo
         resources[f"{APP}/share/Lagom/ladybird/zehos-start.html"] = pages / start_page
         if input_fixture:
             resources[f"{APP}/share/Lagom/ladybird/static.html"] = pages / "static.html"
+        if navigation_fixture:
+            resources[f"{APP}/share/Lagom/ladybird/nav.html"] = pages / "nav.html"
     pdfjs_destination = f"{APP}/share/Lagom/ladybird/pdfjs"
     transport = resources.pop(f"{pdfjs_destination}/pdfjs-ladybird-transport.mjs")
     resources[f"{pdfjs_destination}/web/pdfjs-ladybird-transport.mjs"] = transport
@@ -130,10 +132,12 @@ def main() -> int:
     parser.add_argument("--key", type=Path, required=True, help="Privater Schlüssel für dieses lokale Testrepo")
     parser.add_argument("--repo", type=Path, required=True, help="Neues Verzeichnis für das signierte Testrepo")
     parser.add_argument("--with-frontend", action="store_true", help="ZehOS-Fenster, Menüeintrag und lokale Teststartseite")
-    parser.add_argument("--input-fixture", action="store_true", help="Formular als Startseite für die Eingabeprobe")
+    fixture = parser.add_mutually_exclusive_group()
+    fixture.add_argument("--input-fixture", action="store_true", help="Formular als Startseite für die Eingabeprobe")
+    fixture.add_argument("--navigation-fixture", action="store_true", help="Zweite lokale Seite für die Navigationsprobe")
     args = parser.parse_args()
-    if args.input_fixture and not args.with_frontend:
-        parser.error("--input-fixture setzt --with-frontend voraus")
+    if (args.input_fixture or args.navigation_fixture) and not args.with_frontend:
+        parser.error("Die gewählte Gastprobe setzt --with-frontend voraus")
     if args.repo.exists():
         parser.error("--repo muss ein neues Verzeichnis sein")
     args.repo.parent.mkdir(parents=True, exist_ok=True)
@@ -142,7 +146,7 @@ def main() -> int:
         repo = temporary / "repo"
         repo.mkdir()
         for spec, files in package_set(args.work, args.dejavu, temporary, with_frontend=args.with_frontend,
-                                       input_fixture=args.input_fixture):
+                                       input_fixture=args.input_fixture, navigation_fixture=args.navigation_fixture):
             add_package(args.key, repo, spec, files)
         subprocess.run(
             [sys.executable, str(ROOT / "scripts/package2.py"), "catalog", "--key", str(args.key),

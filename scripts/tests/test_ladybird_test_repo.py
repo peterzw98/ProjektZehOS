@@ -52,3 +52,18 @@ class LadybirdTestRepoTests(unittest.TestCase):
         destination = "usr/lib/ladybird/share/Lagom/ladybird"
         self.assertEqual(resources[f"{destination}/zehos-start.html"].name, "form.html")
         self.assertEqual(resources[f"{destination}/static.html"].name, "static.html")
+
+    def test_navigation_fixture_installs_second_page_with_static_start(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            transport = root / "source/Base/res/ladybird/pdfjs/pdfjs-ladybird-transport.mjs"
+            transport.parent.mkdir(parents=True)
+            transport.touch()
+            for subdir in ("build", "web"):
+                (root / "build/vcpkg_installed/x64-linux/share/pdfjs" / subdir).mkdir(parents=True)
+            package = self.builder.package_set(root, root, root, with_frontend=True, navigation_fixture=True)
+            next(package)
+            _, resources = next(package)
+        destination = "usr/lib/ladybird/share/Lagom/ladybird"
+        self.assertEqual(resources[f"{destination}/zehos-start.html"].name, "static.html")
+        self.assertEqual(resources[f"{destination}/nav.html"].name, "nav.html")

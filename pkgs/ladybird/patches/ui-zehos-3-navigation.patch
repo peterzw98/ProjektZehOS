@@ -1,0 +1,394 @@
+diff --git a/UI/ZehOS/AddressBar.h b/UI/ZehOS/AddressBar.h
+new file mode 100644
+index 0000000..6d6a32f
+--- /dev/null
++++ b/UI/ZehOS/AddressBar.h
+@@ -0,0 +1,152 @@
++/* SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++
++#include <AK/StringBuilder.h>
++#include <AK/Utf8View.h>
++#include <Hub/View.h>
++#include <LibWebCommon/Page/InputEvent.h>
++#include <LibWebView/URL.h>
++#include <ft2build.h>
++#include FT_FREETYPE_H
++
++namespace ZehOS {
++
++class AddressBar {
++public:
++    static constexpr int height = 26;
++
++    AddressBar()
++    {
++        if (FT_Init_FreeType(&m_library) != 0
++            || FT_New_Face(m_library, "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", 0, &m_font) != 0
++            || FT_Set_Pixel_Sizes(m_font, 0, 14) != 0)
++            warnln("ZehOS: Schrift der Adresszeile konnte nicht geladen werden.");
++    }
++
++    ~AddressBar()
++    {
++        if (m_font)
++            FT_Done_Face(m_font);
++        if (m_library)
++            FT_Done_FreeType(m_library);
++    }
++
++    bool active() const { return m_active; }
++    bool take_redraw() { return exchange(m_redraw, false); }
++
++    void dismiss()
++    {
++        if (exchange(m_active, false))
++            m_redraw = true;
++    }
++
++    bool handle_key(Hub::View& view, Web::KeyEvent const& event)
++    {
++        using namespace Web::UIEvents;
++        auto key = event.key;
++        if (key == Key_L && event.modifiers == Mod_Ctrl) {
++            if (!event.repeat) {
++                m_text.clear();
++                auto url = view.url();
++                for (auto code_point : Utf8View(url.serialize()))
++                    m_text.append(code_point);
++                m_active = true;
++                m_selected = true;
++                m_invalid = false;
++                m_redraw = true;
++            }
++            return true;
++        }
++        if (!m_active) {
++            if (event.modifiers == Mod_Alt && (key == Key_Left || key == Key_Right)) {
++                if (!event.repeat)
++                    view.traverse_the_history_by_delta(key == Key_Left ? -1 : 1);
++                return true;
++            }
++            if (key == Key_F5 && event.modifiers == Mod_None) {
++                if (!event.repeat)
++                    view.reload();
++                return true;
++            }
++            return false;
++        }
++
++        if (key == Key_Escape) {
++            dismiss();
++        } else if (key == Key_Return) {
++            StringBuilder typed;
++            for (auto code_point : m_text)
++                typed.append_code_point(code_point);
++            if (auto url = WebView::sanitize_url(typed.string_view()); url.has_value()) {
++                dismiss();
++                view.load(*url);
++            } else {
++                m_invalid = true;
++                m_redraw = true;
++            }
++        } else if (key == Key_Backspace || (event.should_insert_text && event.code_point >= 32)) {
++            if (exchange(m_selected, false))
++                m_text.clear();
++            else if (key == Key_Backspace && !m_text.is_empty())
++                m_text.take_last();
++            if (key != Key_Backspace && m_text.size() < 2048)
++                m_text.append(event.code_point);
++            m_invalid = false;
++            m_redraw = true;
++        }
++        return true;
++    }
++
++    void paint(u32* pixels, int width, int rows, int stride) const
++    {
++        if (!m_active || width < 24 || rows < height)
++            return;
++
++        auto background = m_invalid ? 0x00602323u : 0x0012293fu;
++        for (int y = 0; y < height; ++y)
++            for (int x = 0; x < width; ++x)
++                pixels[y * stride + x] = background;
++
++        if (!m_font)
++            return;
++        auto count = static_cast<size_t>((width - 20) / 9);
++        auto first = m_text.size() > count ? m_text.size() - count : 0;
++        int cursor = 10;
++        for (size_t i = first; i < m_text.size() && cursor < width - 10; ++i) {
++            if (FT_Load_Char(m_font, m_text[i], FT_LOAD_RENDER) != 0)
++                continue;
++            auto const& glyph = *m_font->glyph;
++            if (glyph.bitmap.pixel_mode == FT_PIXEL_MODE_GRAY && glyph.bitmap.pitch > 0) {
++                for (unsigned row = 0; row < glyph.bitmap.rows; ++row) {
++                    auto y = 18 - glyph.bitmap_top + static_cast<int>(row);
++                    if (y < 0 || y >= height)
++                        continue;
++                    for (unsigned column = 0; column < glyph.bitmap.width; ++column) {
++                        auto x = cursor + glyph.bitmap_left + static_cast<int>(column);
++                        if (x < 0 || x >= width)
++                            continue;
++                        unsigned alpha = glyph.bitmap.buffer[row * glyph.bitmap.pitch + column];
++                        unsigned shade = (m_selected ? 180 : 255) * alpha / 255;
++                        auto mix = [&](unsigned shift) { return shade + ((background >> shift) & 255) * (255 - alpha) / 255; };
++                        pixels[y * stride + x] = (mix(16) << 16) | (mix(8) << 8) | mix(0);
++                    }
++                }
++            }
++            cursor += static_cast<int>(glyph.advance.x / 64);
++        }
++        if (!m_selected && cursor < width)
++            for (int y = 6; y < 21; ++y)
++                pixels[y * stride + cursor] = 0x00ffffff;
++    }
++
++private:
++    FT_Library m_library { nullptr };
++    FT_Face m_font { nullptr };
++    Vector<u32> m_text;
++    bool m_active { false };
++    bool m_selected { false };
++    bool m_invalid { false };
++    bool m_redraw { false };
++};
++
++}
+diff --git a/UI/ZehOS/CMakeLists.txt b/UI/ZehOS/CMakeLists.txt
+index 317a885..66be815 100644
+--- a/UI/ZehOS/CMakeLists.txt
++++ b/UI/ZehOS/CMakeLists.txt
+@@ -1,4 +1,5 @@
+ find_library(ZEHOS_WINDOW_LIBRARY NAMES zehos REQUIRED)
++find_package(Freetype REQUIRED)
+ add_executable(ladybird-zehos main.cpp)
+ target_include_directories(ladybird-zehos PRIVATE "${LADYBIRD_SOURCE_DIR}/Services")
+-target_link_libraries(ladybird-zehos PRIVATE hubservice LibCore LibGfx LibMain LibURL LibWebView "${ZEHOS_WINDOW_LIBRARY}")
++target_link_libraries(ladybird-zehos PRIVATE hubservice LibCore LibGfx LibMain LibURL LibWebView Freetype::Freetype "${ZEHOS_WINDOW_LIBRARY}")
+diff --git a/UI/ZehOS/main.cpp b/UI/ZehOS/main.cpp
+index e3ce4cd..a1e598a 100755
+--- a/UI/ZehOS/main.cpp
++++ b/UI/ZehOS/main.cpp
+@@ -1,6 +1,7 @@
+ /*
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
++#include "AddressBar.h"
+ #include <AK/HashTable.h>
+ #include <AK/LexicalPath.h>
+ #include <AK/Vector.h>
+@@ -26,6 +27,7 @@
+
+ namespace {
+
++using ZehOS::AddressBar;
+ using Web::UIEvents::KeyCode;
+ using Web::UIEvents::KeyModifier;
+ using Web::UIEvents::MouseButton;
+@@ -99,6 +101,11 @@ struct InputBatch {
+
+ class InputTranslator {
+ public:
++    explicit InputTranslator(AddressBar& address_bar)
++        : m_address_bar(address_bar)
++    {
++    }
++
+     void dispatch(Hub::View& view, InputBatch const& batch)
+     {
+         if (batch.size == 0) {
+@@ -122,6 +129,7 @@ public:
+             if (event.type == ZEHOS_EV_RESET) {
+                 m_pending_key.clear();
+                 reset(view);
++                m_address_bar.dismiss();
+                 continue;
+             }
+
+@@ -155,7 +163,21 @@ private:
+     void flush_key(Hub::View& view)
+     {
+         if (m_pending_key.has_value())
+-            view.enqueue_input_event(m_pending_key.release_value());
++            deliver_key(view, m_pending_key.release_value());
++    }
++
++    void deliver_key(Hub::View& view, Web::KeyEvent event)
++    {
++        auto index = static_cast<u8>(event.key);
++        if (event.type == Web::KeyEvent::Type::KeyDown) {
++            if (m_address_bar.handle_key(view, event))
++                return;
++            if (event.key != KeyCode::Key_Invalid)
++                m_delivered_keys[index] = true;
++        } else if (!exchange(m_delivered_keys[index], false)) {
++            return;
++        }
++        view.enqueue_input_event(move(event));
+     }
+
+     void key_event(Hub::View& view, size_t scan, bool down)
+@@ -164,17 +186,21 @@ private:
+         if (down)
+             m_pending_key = Web::KeyEvent { Web::KeyEvent::Type::KeyDown, keys[scan], modifiers(), 0, was_down };
+         else if (was_down)
+-            view.enqueue_input_event(Web::KeyEvent { Web::KeyEvent::Type::KeyUp, keys[scan], modifiers() });
++            deliver_key(view, Web::KeyEvent { Web::KeyEvent::Type::KeyUp, keys[scan], modifiers() });
+     }
+
+     void mouse_event(Hub::View& view, zehos_event event)
+     {
+         auto type = Web::MouseEvent::Type::MouseMove;
+         auto button = MouseButton::None;
++        auto over_address_bar = m_address_bar.active() && event.y < AddressBar::height;
+         if (event.type == ZEHOS_EV_BUTTON_DOWN || event.type == ZEHOS_EV_BUTTON_UP) {
+             if (event.code != 1 && event.code != 2 && event.code != 4)
+                 return;
+             button = static_cast<MouseButton>(event.code);
++            // Ein unterhalb der Leiste begonnener Klick braucht sein Loslassen.
++            if (over_address_bar && (event.type != ZEHOS_EV_BUTTON_UP || (m_buttons & button) == MouseButton::None))
++                return;
+             if (event.type == ZEHOS_EV_BUTTON_DOWN) {
+                 type = Web::MouseEvent::Type::MouseDown;
+                 m_buttons |= button;
+@@ -182,6 +208,8 @@ private:
+                 type = Web::MouseEvent::Type::MouseUp;
+                 m_buttons &= ~button;
+             }
++        } else if (over_address_bar) {
++            return;
+         } else if (event.type == ZEHOS_EV_WHEEL) {
+             type = Web::MouseEvent::Type::MouseWheel;
+         }
+@@ -202,10 +230,10 @@ private:
+
+     void reset(Hub::View& view)
+     {
+-        auto held = AK::exchange(m_held, {});
+-        for (size_t scan = 0; scan < held.size(); ++scan) {
+-            if (held[scan])
+-                view.enqueue_input_event(Web::KeyEvent { Web::KeyEvent::Type::KeyUp, keys[scan] });
++        m_held.fill(false);
++        for (size_t key = 0; key < m_delivered_keys.size(); ++key) {
++            if (exchange(m_delivered_keys[key], false))
++                view.enqueue_input_event(Web::KeyEvent { Web::KeyEvent::Type::KeyUp, static_cast<KeyCode>(key) });
+         }
+         if (exchange(m_buttons, MouseButton::None) != MouseButton::None) {
+             view.enqueue_input_event(Web::MouseEvent {
+@@ -216,7 +244,9 @@ private:
+         }
+     }
+
++    AddressBar& m_address_bar;
+     std::array<bool, keys.size()> m_held {};
++    std::array<bool, 256> m_delivered_keys {};
+     Optional<Web::KeyEvent> m_pending_key;
+     MouseButton m_buttons { MouseButton::None };
+     Web::DevicePixelPoint m_position;
+@@ -247,6 +277,13 @@ public:
+     bool should_exit() const { return m_done.load(); }
+     int result() const { return m_result; }
+
++    void request_pointer_capture(bool capture)
++    {
++        std::lock_guard lock(m_lock);
++        m_capture = capture;
++        m_wake.notify_one();
++    }
++
+     InputBatch take_input()
+     {
+         std::lock_guard lock(m_lock);
+@@ -255,7 +292,7 @@ public:
+         return batch;
+     }
+
+-    void did_present_frame(WebView::PageBackingStores::Frame const& displayed)
++    void did_present_frame(WebView::PageBackingStores::Frame const& displayed, AddressBar const& address_bar)
+     {
+         if (!displayed.shared_image_buffer)
+             return;
+@@ -287,6 +324,7 @@ public:
+             return;
+         }
+         std::memcpy(m_pending.pixels.data(), bitmap->scanline(0), words * sizeof(u32));
++        address_bar.paint(m_pending.pixels.data(), width, height, static_cast<int>(pitch / sizeof(u32)));
+         m_pending.width = width;
+         m_pending.height = height;
+         m_pending.stride = static_cast<int>(pitch / sizeof(u32));
+@@ -327,15 +365,28 @@ private:
+     {
+         Frame frame;
+         bool first_frame = true;
++        Optional<bool> capture;
+         for (;;) {
+             {
+                 std::unique_lock lock(m_lock);
+-                m_wake.wait_for(lock, std::chrono::milliseconds(16), [this] { return m_stop || m_has_frame; });
++                m_wake.wait_for(lock, std::chrono::milliseconds(16), [this] { return m_stop || m_has_frame || m_capture.has_value(); });
+                 if (m_stop)
+                     break;
++                if (m_capture.has_value())
++                    capture = m_capture.release_value();
+             }
+             if (zehos_should_exit(m_fd))
+                 break;
++            if (capture.has_value()) {
++                auto result = zehos_pointer_capture(m_fd, *capture);
++                // Der Fokus kann zwischen Eingabe und ioctl wechseln. Der nächste Worker-Durchlauf versucht es erneut,
++                // bis ein neuer Wunsch (etwa das Freigeben nach Reset) die Anforderung ersetzt.
++                if (result != -EAGAIN) {
++                    if (result != 0)
++                        warnln("ZehOS: Zeigerfang fehlgeschlagen: {}", result);
++                    capture.clear();
++                }
++            }
+             if (auto result = collect_input(); result < 0) {
+                 warnln("ZehOS: zehos_poll_event fehlgeschlagen: {}", result);
+                 m_result = 1;
+@@ -374,6 +425,7 @@ private:
+     std::condition_variable m_finished_wake;
+     Frame m_pending;
+     InputBatch m_input;
++    Optional<bool> m_capture;
+     bool m_has_frame { false };
+     bool m_stop { false };
+     bool m_finished { false };
+@@ -464,9 +516,10 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+     view.set_viewport(size.to_type<Web::DevicePixels>(), 1.0);
+     view.set_system_visibility_state(Web::HTML::VisibilityState::Visible);
+     application->set_active_view(view.view_id());
++    AddressBar address_bar;
+     view.on_ready_to_paint = [&] {
+         if (auto frame = view.backing_stores().displayed_frame(); frame.has_value())
+-            presentation.did_present_frame(*frame);
++            presentation.did_present_frame(*frame, address_bar);
+     };
+     view.on_load_finish = [](URL::URL const& url) { outln("ZEHOS_PAGE {}", url); };
+     application->ui_did_start();
+@@ -480,12 +533,21 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+     }
+
+     auto& loop = Core::EventLoop::current();
+-    InputTranslator input;
++    InputTranslator input(address_bar);
++    bool pointer_requested = false;
+     auto watch_window = Core::Timer::create_repeating(AK::Duration::from_milliseconds(16), [&] {
+         if (presentation.should_exit())
+             loop.quit(presentation.result());
+-        else
++        else {
+             input.dispatch(view, presentation.take_input());
++            if (pointer_requested != address_bar.active()) {
++                pointer_requested = address_bar.active();
++                presentation.request_pointer_capture(pointer_requested);
++            }
++            if (address_bar.take_redraw()) {
++                view.on_ready_to_paint();
++            }
++        }
+     });
+     watch_window->start();
+     auto result = application->execute();

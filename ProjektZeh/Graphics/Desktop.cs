@@ -450,7 +450,12 @@ internal sealed class Desktop
         if (value.Type is InputEventType.KeyDown or InputEventType.KeyUp)
         {
             bool down = value.Type == InputEventType.KeyDown;
-            if (value.KeyCode == (byte)PhysicalKey.Alt) { alt = down; return; }
+            if (value.KeyCode == (byte)PhysicalKey.Alt)
+            {
+                alt = down;
+                if (!menuOpen || !down) Windows.HandleNativeAlt(value);
+                return;
+            }
             if (value.KeyCode == (byte)PhysicalKey.Control) control = down;
             if (alt && control && down && WorkspaceShortcut(value.KeyCode)) return;
             if (value.KeyCode == (byte)PhysicalKey.LeftShift) leftShift = down;
@@ -464,6 +469,12 @@ internal sealed class Desktop
                 return;
             }
             if (down && value.KeyCode == (byte)PhysicalKey.Escape && (ClosePopup() || CloseMenu())) return;
+            if (alt && !control && !leftShift && !rightShift && Windows.HasNativeAlt
+                && value.KeyCode is (byte)PhysicalKey.Left or (byte)PhysicalKey.Right)
+            {
+                Windows.Handle(value);
+                return;
+            }
         }
         if (alt && value.Type is InputEventType.KeyDown or InputEventType.Text) return;
         if (Windows.HasPointerCapture && value.Type is InputEventType.PointerMove or InputEventType.PointerDown or InputEventType.PointerUp or InputEventType.PointerScroll)
