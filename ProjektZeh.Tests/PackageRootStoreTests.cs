@@ -218,4 +218,29 @@ public sealed partial class PackageIndex2Tests
         File.Delete(location);
         Assert.AreEqual("errno " + LinuxErrno.EIO, ReadAll(RootOf(lease.Index, out _), "/usr/lib/libfoo.so.1"));
     }
+
+    [TestMethod]
+    public void ManyOpensOfOneFileShareOneHostStreamAndReleaseItOnLastClose()
+    {
+        // N6-D: Cosmos erlaubt nur 64 offene Host-Dateien; viele Oeffnungen derselben Paketdatei teilen darum einen Strom.
+        var (_, service) = Installed();
+        using var lease = service.Bind().Value!;
+        var fs = RootOf(lease.Index, out _);
+        var files = new List<ILinuxFile>();
+        for (int i = 0; i < 200; i++)
+        {
+            Assert.AreEqual(0, fs.Open("/usr/bin/app", LinuxFileSystem.ORdOnly, 0, out ILinuxFile? f), "Oeffnung " + i);
+            files.Add(f!);
+        }
+
+        string location = lease.Index.Resolve("/usr/bin/app").Value!.Location!;
+        var buffer = new byte[6];
+        foreach (var f in files) Assert.AreEqual(6, f.Read(buffer));
+        Assert.AreEqual("app r1", Encoding.ASCII.GetString(buffer));
+        for (int i = 0; i < files.Count - 1; i++) files[i].Close();
+        files[^1].Close();
+        // Nach dem letzten Schliessen haelt niemand die Datei mehr (FileShare.Read verbietet sonst Schreiben).
+        File.WriteAllText(location, "app r1", Encoding.ASCII);
+        Assert.AreEqual("app r1", ReadAll(fs, "/usr/bin/app"));
+    }
 }

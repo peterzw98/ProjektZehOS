@@ -136,41 +136,83 @@ internal sealed class PackageRootStore : ILinuxFileStore
         }
 
         if (write) return -LinuxErrno.EROFS;
-        FileStream stream;
-        try
+        // Cosmos fuehrt hoechstens 64 Host-Dateien gleichzeitig offen (FileDescriptorTable.MaxOpenFiles). Ladybird oeffnet dieselbe
+        // Paketdatei aus vielen Prozessen (ICU-Daten 27 MB je Dienst, ld-musl je Start) und die Abbildungen halten sie offen:
+        // Der Dienst ImageDecoder bekam beim Start -EIO ("Too many open files") und brach ab. Darum teilen alle Oeffnungen einer
+        // Datei in dieser Wurzel einen Host-Strom (Zaehler), der mit dem letzten Schliessen endet.
+        lock (openGate)
         {
-            stream = StorageLock.Run(() => new FileStream(entry.Location!, System.IO.FileMode.Open, FileAccess.Read, FileShare.Read));
-        }
-        catch (Exception exception) when (FileErrors.IsFileError(exception))
-        {
-            return -LinuxErrno.EIO;
-        }
-
-        bool keep = false;
-        try
-        {
-            bool known;
-            lock (verifiedGate) known = verified.Contains(entry.Path);
-            if (!known)
+            if (shared.TryGetValue(entry.Path, out SharedStream? existing))
             {
-                OnVerify?.Invoke(entry.Path);
-                // Veraenderte oder fehlende Paketdatei: -EIO wie ein unlesbarer Block, der Start eines Laders scheitert damit sichtbar.
-                if (!PackageStore2.Matches(stream, entry.File!, new byte[64 * 1024], CancellationToken.None)) return -LinuxErrno.EIO;
-                lock (verifiedGate) verified.Add(entry.Path);
+                existing.Refs++;
+                file = new PackageFile(this, existing, entry.File!.Size);
+                return 0;
             }
 
-            file = new PackageFile(stream, entry.File!.Size);
-            keep = true;
+            FileStream stream;
+            try
+            {
+                stream = StorageLock.Run(() => new FileStream(entry.Location!, System.IO.FileMode.Open, FileAccess.Read, FileShare.Read));
+            }
+            catch (Exception exception) when (FileErrors.IsFileError(exception))
+            {
+                return -LinuxErrno.EIO;
+            }
+
+            bool keep = false;
+            try
+            {
+                bool known;
+                lock (verifiedGate) known = verified.Contains(entry.Path);
+                if (!known)
+                {
+                    OnVerify?.Invoke(entry.Path);
+                    // Veraenderte oder fehlende Paketdatei: -EIO wie ein unlesbarer Block, der Start eines Laders scheitert damit sichtbar.
+                    if (!PackageStore2.Matches(stream, entry.File!, new byte[64 * 1024], CancellationToken.None)) return -LinuxErrno.EIO;
+                    lock (verifiedGate) verified.Add(entry.Path);
+                }
+
+                var created = new SharedStream(stream, entry.Path) { Refs = 1 };
+                shared[entry.Path] = created;
+                file = new PackageFile(this, created, entry.File!.Size);
+                keep = true;
+                return 0;
+            }
+            catch (Exception exception) when (FileErrors.IsFileError(exception))
+            {
+                return -LinuxErrno.EIO;
+            }
+            finally
+            {
+                if (!keep) StorageLock.Run(() => stream.Dispose());
+            }
+        }
+    }
+
+    // Blatt unter StorageLock: wird nie unter StorageLock genommen, nimmt ihn aber selbst (Oeffnen, Pruefen, Schliessen).
+    private readonly object openGate = new();
+    private readonly Dictionary<string, SharedStream> shared = new(StringComparer.OrdinalIgnoreCase);
+
+    private long ReleaseStream(SharedStream source)
+    {
+        lock (openGate)
+        {
+            if (--source.Refs > 0) return 0;
+            shared.Remove(source.Path);
+            StorageLock.Run(() => source.Stream.Dispose());
             return 0;
         }
-        catch (Exception exception) when (FileErrors.IsFileError(exception))
-        {
-            return -LinuxErrno.EIO;
-        }
-        finally
-        {
-            if (!keep) StorageLock.Run(() => stream.Dispose());
-        }
+    }
+
+    /// <summary>Ein Host-Strom je Paketdatei, geteilt von allen offenen <see cref="PackageFile"/> dieser Wurzel.</summary>
+    private sealed class SharedStream(FileStream stream, string path)
+    {
+        public readonly FileStream Stream = stream;
+        public readonly string Path = path;
+        // Position und Puffer gehoeren in einen Abschnitt (alle Leser derselben Datei).
+        public readonly object Gate = new();
+        public byte[] Buffer = [];
+        public int Refs; // unter openGate
     }
 
     public long CreateFile(string path, uint mode, out ILinuxStoreFile? file)
@@ -195,10 +237,8 @@ internal sealed class PackageRootStore : ILinuxFileStore
     public long Rename(string from, string to) => InPackages(from) || InPackages(to) ? -LinuxErrno.EROFS : below.Rename(from, to);
 
     /// <summary>Geoeffnete, gepruefte Paketdatei; Laenge aus dem Manifest (gleich der geprueften Laenge).</summary>
-    private sealed class PackageFile(FileStream stream, long length) : ILinuxStoreFile
+    private sealed class PackageFile(PackageRootStore store, SharedStream source, long length) : ILinuxStoreFile
     {
-        private readonly object gate = new();
-        private byte[] buffer = [];
         private bool closed;
 
         public long Length() => length;
@@ -209,14 +249,15 @@ internal sealed class PackageRootStore : ILinuxFileStore
             if (offset >= length || dst.Length == 0) return 0;
             int want = (int)Math.Min(Math.Min(dst.Length, length - offset), StorageLock.ChunkBytes);
             // Mehrere Prozesse eines Laufs teilen die offene Datei; Position und Puffer gehoeren in einen Abschnitt.
-            lock (gate)
+            lock (source.Gate)
             {
                 if (closed) return -LinuxErrno.EBADF;
-                if (buffer.Length < want) buffer = new byte[want];
+                if (source.Buffer.Length < want) source.Buffer = new byte[want];
                 int read;
                 try
                 {
-                    byte[] target = buffer;
+                    byte[] target = source.Buffer;
+                    FileStream stream = source.Stream;
                     read = StorageLock.Run(() =>
                     {
                         stream.Position = offset;
@@ -236,7 +277,7 @@ internal sealed class PackageRootStore : ILinuxFileStore
                     return -LinuxErrno.EIO;
                 }
 
-                buffer.AsSpan(0, read).CopyTo(dst);
+                source.Buffer.AsSpan(0, read).CopyTo(dst);
                 return read;
             }
         }
@@ -247,15 +288,13 @@ internal sealed class PackageRootStore : ILinuxFileStore
 
         public long Close()
         {
-            lock (gate)
+            lock (source.Gate)
             {
                 if (closed) return 0;
                 closed = true;
-                buffer = [];
             }
 
-            StorageLock.Run(() => stream.Dispose());
-            return 0;
+            return store.ReleaseStream(source);
         }
     }
 }
