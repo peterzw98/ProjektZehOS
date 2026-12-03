@@ -1,7 +1,7 @@
-// Optionaler WAMR-Prüfhost: stellt zehos_v1 als WAMR-Native-Bibliothek bereit (iwasm --native-lib=...).
+// WAMR-Prüfhost: stellt zehos_v1 als WAMR-Native-Bibliothek bereit (iwasm --native-lib=...).
 // Die Dienste selbst liegen in zehos_host_core.c; hier wird nur Gastspeicher geprüft und übersetzt.
 // WAMR kann Exception-Handling nur im Legacy-Format; Module mit exnref (setjmp/JavaScript) laufen hier nicht,
-// dafür gibt es zehos_host_wasm3.c. Umgebung siehe zehos_host_core.c. Bauen mit -lssl -lcrypto.
+// (früher dafür der wasm3-Prüfhost, entfallen mit N5-K). Umgebung siehe zehos_host_core.c. Bauen mit -lssl -lcrypto.
 
 #include <stddef.h>
 #include <stdint.h>
