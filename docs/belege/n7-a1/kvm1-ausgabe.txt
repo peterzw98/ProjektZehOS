@@ -1,0 +1,120 @@
+### Lauf 1: LINUXRUN BEGIN /data/t/jitprobe
+JITPROBE start cpus=1
+JITPROBE rx-flip ok wert=0x1234567
+JITPROBE repatch ok runden=10000 falsch=0 errno=0 ns_je_paar=4532 gesamt_ms=51
+JITPROBE cross-cpu ok runden=10000 aufrufe=10000 patches=9999 falsch=0 lesen_falsch=0 errno=0 bindung_a=38 bindung_b=38 cpus_a=0x1 cpus_b=0x1 fremd=0 stale=0 ns_je_paar=7149 gesamt_ms=240
+JITPROBE wx-refused ok mmap_errno=12 mprotect_errno=12
+JITPROBE nx-fault ok si_code=2 si_addr_off=0 kind_signal=11 kind_exit=-1
+JITPROBE nx-flip ok kinder=10 bestanden=10 fremd=0 alle SIGSEGV mit si_code=2
+JITPROBE memfd-dual ok runden=100 falsch=0
+JITPROBE pkey ok rc=-1 errno=38
+JITPROBE ende ok fehler=0
+LINUXRUN END exit 0
+### Lauf 2: LINUXRUN BEGIN /data/t/jitprobe
+JITPROBE start cpus=1
+JITPROBE rx-flip ok wert=0x1234567
+JITPROBE repatch ok runden=10000 falsch=0 errno=0 ns_je_paar=5276 gesamt_ms=58
+JITPROBE cross-cpu ok runden=10000 aufrufe=10000 patches=9999 falsch=0 lesen_falsch=0 errno=0 bindung_a=38 bindung_b=38 cpus_a=0x1 cpus_b=0x1 fremd=0 stale=0 ns_je_paar=4097 gesamt_ms=195
+JITPROBE wx-refused ok mmap_errno=12 mprotect_errno=12
+JITPROBE nx-fault ok si_code=2 si_addr_off=0 kind_signal=11 kind_exit=-1
+JITPROBE nx-flip ok kinder=10 bestanden=10 fremd=0 alle SIGSEGV mit si_code=2
+JITPROBE memfd-dual ok runden=100 falsch=0
+JITPROBE pkey ok rc=-1 errno=38
+JITPROBE ende ok fehler=0
+LINUXRUN END exit 0
+### Lauf 3: LINUXRUN BEGIN /data/t/jitprobe
+JITPROBE start cpus=1
+JITPROBE rx-flip ok wert=0x1234567
+JITPROBE repatch ok runden=10000 falsch=0 errno=0 ns_je_paar=4291 gesamt_ms=51
+JITPROBE cross-cpu ok runden=10000 aufrufe=10000 patches=9999 falsch=0 lesen_falsch=0 errno=0 bindung_a=38 bindung_b=38 cpus_a=0x1 cpus_b=0x1 fremd=0 stale=0 ns_je_paar=4079 gesamt_ms=191
+JITPROBE wx-refused ok mmap_errno=12 mprotect_errno=12
+JITPROBE nx-fault ok si_code=2 si_addr_off=0 kind_signal=11 kind_exit=-1
+JITPROBE nx-flip ok kinder=10 bestanden=10 fremd=0 alle SIGSEGV mit si_code=2
+JITPROBE memfd-dual ok runden=100 falsch=0
+JITPROBE pkey ok rc=-1 errno=38
+JITPROBE ende ok fehler=0
+LINUXRUN END exit 0
+### Lauf 4: LINUXRUN BEGIN /data/t/jitprobe
+JITPROBE start cpus=1
+JITPROBE rx-flip ok wert=0x1234567
+JITPROBE repatch ok runden=10000 falsch=0 errno=0 ns_je_paar=3745 gesamt_ms=43
+JITPROBE cross-cpu ok runden=10000 aufrufe=10000 patches=9999 falsch=0 lesen_falsch=0 errno=0 bindung_a=38 bindung_b=38 cpus_a=0x1 cpus_b=0x1 fremd=0 stale=0 ns_je_paar=4770 gesamt_ms=191
+JITPROBE wx-refused ok mmap_errno=12 mprotect_errno=12
+JITPROBE nx-fault ok si_code=2 si_addr_off=0 kind_signal=11 kind_exit=-1
+JITPROBE nx-flip ok kinder=10 bestanden=10 fremd=0 alle SIGSEGV mit si_code=2
+JITPROBE memfd-dual ok runden=100 falsch=0
+JITPROBE pkey ok rc=-1 errno=38
+JITPROBE ende ok fehler=0
+LINUXRUN END exit 0
+### Lauf 5: LINUXRUN BEGIN /data/t/jitprobe
+JITPROBE start cpus=1
+JITPROBE rx-flip ok wert=0x1234567
+JITPROBE repatch ok runden=10000 falsch=0 errno=0 ns_je_paar=3747 gesamt_ms=43
+JITPROBE cross-cpu ok runden=10000 aufrufe=10000 patches=9999 falsch=0 lesen_falsch=0 errno=0 bindung_a=38 bindung_b=38 cpus_a=0x1 cpus_b=0x1 fremd=0 stale=0 ns_je_paar=5104 gesamt_ms=200
+JITPROBE wx-refused ok mmap_errno=12 mprotect_errno=12
+JITPROBE nx-fault ok si_code=2 si_addr_off=0 kind_signal=11 kind_exit=-1
+JITPROBE nx-flip ok kinder=10 bestanden=10 fremd=0 alle SIGSEGV mit si_code=2
+JITPROBE memfd-dual ok runden=100 falsch=0
+JITPROBE pkey ok rc=-1 errno=38
+JITPROBE ende ok fehler=0
+LINUXRUN END exit 0
+### Lauf 6: LINUXRUN BEGIN /data/t/jitprobe
+JITPROBE start cpus=1
+JITPROBE rx-flip ok wert=0x1234567
+JITPROBE repatch ok runden=10000 falsch=0 errno=0 ns_je_paar=3914 gesamt_ms=45
+JITPROBE cross-cpu ok runden=10000 aufrufe=10000 patches=9999 falsch=0 lesen_falsch=0 errno=0 bindung_a=38 bindung_b=38 cpus_a=0x1 cpus_b=0x1 fremd=0 stale=0 ns_je_paar=6302 gesamt_ms=247
+JITPROBE wx-refused ok mmap_errno=12 mprotect_errno=12
+JITPROBE nx-fault ok si_code=2 si_addr_off=0 kind_signal=11 kind_exit=-1
+JITPROBE nx-flip ok kinder=10 bestanden=10 fremd=0 alle SIGSEGV mit si_code=2
+JITPROBE memfd-dual ok runden=100 falsch=0
+JITPROBE pkey ok rc=-1 errno=38
+JITPROBE ende ok fehler=0
+LINUXRUN END exit 0
+### Lauf 7: LINUXRUN BEGIN /data/t/jitprobe
+JITPROBE start cpus=1
+JITPROBE rx-flip ok wert=0x1234567
+JITPROBE repatch ok runden=10000 falsch=0 errno=0 ns_je_paar=3722 gesamt_ms=42
+JITPROBE cross-cpu ok runden=10000 aufrufe=10000 patches=9999 falsch=0 lesen_falsch=0 errno=0 bindung_a=38 bindung_b=38 cpus_a=0x1 cpus_b=0x1 fremd=0 stale=0 ns_je_paar=3980 gesamt_ms=190
+JITPROBE wx-refused ok mmap_errno=12 mprotect_errno=12
+JITPROBE nx-fault ok si_code=2 si_addr_off=0 kind_signal=11 kind_exit=-1
+JITPROBE nx-flip ok kinder=10 bestanden=10 fremd=0 alle SIGSEGV mit si_code=2
+JITPROBE memfd-dual ok runden=100 falsch=0
+JITPROBE pkey ok rc=-1 errno=38
+JITPROBE ende ok fehler=0
+LINUXRUN END exit 0
+### Lauf 8: LINUXRUN BEGIN /data/t/jitprobe
+JITPROBE start cpus=1
+JITPROBE rx-flip ok wert=0x1234567
+JITPROBE repatch ok runden=10000 falsch=0 errno=0 ns_je_paar=4583 gesamt_ms=51
+JITPROBE cross-cpu ok runden=10000 aufrufe=10000 patches=9999 falsch=0 lesen_falsch=0 errno=0 bindung_a=38 bindung_b=38 cpus_a=0x1 cpus_b=0x1 fremd=0 stale=0 ns_je_paar=4023 gesamt_ms=190
+JITPROBE wx-refused ok mmap_errno=12 mprotect_errno=12
+JITPROBE nx-fault ok si_code=2 si_addr_off=0 kind_signal=11 kind_exit=-1
+JITPROBE nx-flip ok kinder=10 bestanden=10 fremd=0 alle SIGSEGV mit si_code=2
+JITPROBE memfd-dual ok runden=100 falsch=0
+JITPROBE pkey ok rc=-1 errno=38
+JITPROBE ende ok fehler=0
+LINUXRUN END exit 0
+### Lauf 9: LINUXRUN BEGIN /data/t/jitprobe
+JITPROBE start cpus=1
+JITPROBE rx-flip ok wert=0x1234567
+JITPROBE repatch ok runden=10000 falsch=0 errno=0 ns_je_paar=4746 gesamt_ms=53
+JITPROBE cross-cpu ok runden=10000 aufrufe=10000 patches=9999 falsch=0 lesen_falsch=0 errno=0 bindung_a=38 bindung_b=38 cpus_a=0x1 cpus_b=0x1 fremd=0 stale=0 ns_je_paar=4041 gesamt_ms=196
+JITPROBE wx-refused ok mmap_errno=12 mprotect_errno=12
+JITPROBE nx-fault ok si_code=2 si_addr_off=0 kind_signal=11 kind_exit=-1
+JITPROBE nx-flip ok kinder=10 bestanden=10 fremd=0 alle SIGSEGV mit si_code=2
+JITPROBE memfd-dual ok runden=100 falsch=0
+JITPROBE pkey ok rc=-1 errno=38
+JITPROBE ende ok fehler=0
+LINUXRUN END exit 0
+### Lauf 10: LINUXRUN BEGIN /data/t/jitprobe
+JITPROBE start cpus=1
+JITPROBE rx-flip ok wert=0x1234567
+JITPROBE repatch ok runden=10000 falsch=0 errno=0 ns_je_paar=4817 gesamt_ms=53
+JITPROBE cross-cpu ok runden=10000 aufrufe=10000 patches=9999 falsch=0 lesen_falsch=0 errno=0 bindung_a=38 bindung_b=38 cpus_a=0x1 cpus_b=0x1 fremd=0 stale=0 ns_je_paar=4303 gesamt_ms=198
+JITPROBE wx-refused ok mmap_errno=12 mprotect_errno=12
+JITPROBE nx-fault ok si_code=2 si_addr_off=0 kind_signal=11 kind_exit=-1
+JITPROBE nx-flip ok kinder=10 bestanden=10 fremd=0 alle SIGSEGV mit si_code=2
+JITPROBE memfd-dual ok runden=100 falsch=0
+JITPROBE pkey ok rc=-1 errno=38
+JITPROBE ende ok fehler=0
+LINUXRUN END exit 0

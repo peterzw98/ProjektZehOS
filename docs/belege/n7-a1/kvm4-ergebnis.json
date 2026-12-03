@@ -1,0 +1,166 @@
+{
+ "smp": "4",
+ "accel": "kvm",
+ "laeufe": [
+  {
+   "lauf": 1,
+   "ok": true,
+   "ende": "exit 0",
+   "dauer_s": 1.5,
+   "faelle": {
+    "rx-flip": "wert=0x1234567",
+    "repatch": "runden=10000 falsch=0 errno=0 ns_je_paar=5394 gesamt_ms=61",
+    "cross-cpu": "runden=10000 aufrufe=10000 patches=9999 falsch=0 lesen_falsch=0 errno=0 bindung_a=38 bindung_b=38 cpus_a=0x7 cpus_b=0x7 fremd=9999 stale=9996 ns_je_paar=6870 gesamt_ms=345",
+    "wx-refused": "mmap_errno=12 mprotect_errno=12",
+    "nx-fault": "si_code=2 si_addr_off=0 kind_signal=11 kind_exit=-1",
+    "nx-flip": "kinder=10 bestanden=10 fremd=10 alle SIGSEGV mit si_code=2",
+    "memfd-dual": "runden=100 falsch=0",
+    "pkey": "rc=-1 errno=38"
+   }
+  },
+  {
+   "lauf": 2,
+   "ok": true,
+   "ende": "exit 0",
+   "dauer_s": 1.0,
+   "faelle": {
+    "rx-flip": "wert=0x1234567",
+    "repatch": "runden=10000 falsch=0 errno=0 ns_je_paar=4212 gesamt_ms=48",
+    "cross-cpu": "runden=10000 aufrufe=10000 patches=9999 falsch=0 lesen_falsch=0 errno=0 bindung_a=38 bindung_b=38 cpus_a=0x3 cpus_b=0x7 fremd=9999 stale=9997 ns_je_paar=4696 gesamt_ms=296",
+    "wx-refused": "mmap_errno=12 mprotect_errno=12",
+    "nx-fault": "si_code=2 si_addr_off=0 kind_signal=11 kind_exit=-1",
+    "nx-flip": "kinder=10 bestanden=10 fremd=10 alle SIGSEGV mit si_code=2",
+    "memfd-dual": "runden=100 falsch=0",
+    "pkey": "rc=-1 errno=38"
+   }
+  },
+  {
+   "lauf": 3,
+   "ok": true,
+   "ende": "exit 0",
+   "dauer_s": 1.0,
+   "faelle": {
+    "rx-flip": "wert=0x1234567",
+    "repatch": "runden=10000 falsch=0 errno=0 ns_je_paar=4100 gesamt_ms=46",
+    "cross-cpu": "runden=10000 aufrufe=10000 patches=9999 falsch=0 lesen_falsch=0 errno=0 bindung_a=38 bindung_b=38 cpus_a=0x3 cpus_b=0x4 fremd=9999 stale=9998 ns_je_paar=4869 gesamt_ms=307",
+    "wx-refused": "mmap_errno=12 mprotect_errno=12",
+    "nx-fault": "si_code=2 si_addr_off=0 kind_signal=11 kind_exit=-1",
+    "nx-flip": "kinder=10 bestanden=10 fremd=10 alle SIGSEGV mit si_code=2",
+    "memfd-dual": "runden=100 falsch=0",
+    "pkey": "rc=-1 errno=38"
+   }
+  },
+  {
+   "lauf": 4,
+   "ok": true,
+   "ende": "exit 0",
+   "dauer_s": 1.0,
+   "faelle": {
+    "rx-flip": "wert=0x1234567",
+    "repatch": "runden=10000 falsch=0 errno=0 ns_je_paar=3493 gesamt_ms=40",
+    "cross-cpu": "runden=10000 aufrufe=10000 patches=9999 falsch=0 lesen_falsch=0 errno=0 bindung_a=38 bindung_b=38 cpus_a=0x2 cpus_b=0x4 fremd=9999 stale=9999 ns_je_paar=6116 gesamt_ms=314",
+    "wx-refused": "mmap_errno=12 mprotect_errno=12",
+    "nx-fault": "si_code=2 si_addr_off=0 kind_signal=11 kind_exit=-1",
+    "nx-flip": "kinder=10 bestanden=10 fremd=10 alle SIGSEGV mit si_code=2",
+    "memfd-dual": "runden=100 falsch=0",
+    "pkey": "rc=-1 errno=38"
+   }
+  },
+  {
+   "lauf": 5,
+   "ok": true,
+   "ende": "exit 0",
+   "dauer_s": 1.0,
+   "faelle": {
+    "rx-flip": "wert=0x1234567",
+    "repatch": "runden=10000 falsch=0 errno=0 ns_je_paar=3084 gesamt_ms=36",
+    "cross-cpu": "runden=10000 aufrufe=10000 patches=9999 falsch=0 lesen_falsch=0 errno=0 bindung_a=38 bindung_b=38 cpus_a=0x7 cpus_b=0x7 fremd=9999 stale=9998 ns_je_paar=5357 gesamt_ms=297",
+    "wx-refused": "mmap_errno=12 mprotect_errno=12",
+    "nx-fault": "si_code=2 si_addr_off=0 kind_signal=11 kind_exit=-1",
+    "nx-flip": "kinder=10 bestanden=10 fremd=10 alle SIGSEGV mit si_code=2",
+    "memfd-dual": "runden=100 falsch=0",
+    "pkey": "rc=-1 errno=38"
+   }
+  },
+  {
+   "lauf": 6,
+   "ok": true,
+   "ende": "exit 0",
+   "dauer_s": 1.0,
+   "faelle": {
+    "rx-flip": "wert=0x1234567",
+    "repatch": "runden=10000 falsch=0 errno=0 ns_je_paar=3088 gesamt_ms=36",
+    "cross-cpu": "runden=10000 aufrufe=10000 patches=9999 falsch=0 lesen_falsch=0 errno=0 bindung_a=38 bindung_b=38 cpus_a=0x5 cpus_b=0x5 fremd=9997 stale=9997 ns_je_paar=5423 gesamt_ms=305",
+    "wx-refused": "mmap_errno=12 mprotect_errno=12",
+    "nx-fault": "si_code=2 si_addr_off=0 kind_signal=11 kind_exit=-1",
+    "nx-flip": "kinder=10 bestanden=10 fremd=6 alle SIGSEGV mit si_code=2",
+    "memfd-dual": "runden=100 falsch=0",
+    "pkey": "rc=-1 errno=38"
+   }
+  },
+  {
+   "lauf": 7,
+   "ok": true,
+   "ende": "exit 0",
+   "dauer_s": 1.0,
+   "faelle": {
+    "rx-flip": "wert=0x1234567",
+    "repatch": "runden=10000 falsch=0 errno=0 ns_je_paar=3108 gesamt_ms=37",
+    "cross-cpu": "runden=10000 aufrufe=10000 patches=9999 falsch=0 lesen_falsch=0 errno=0 bindung_a=38 bindung_b=38 cpus_a=0x3 cpus_b=0x7 fremd=9999 stale=9998 ns_je_paar=4747 gesamt_ms=296",
+    "wx-refused": "mmap_errno=12 mprotect_errno=12",
+    "nx-fault": "si_code=2 si_addr_off=0 kind_signal=11 kind_exit=-1",
+    "nx-flip": "kinder=10 bestanden=10 fremd=10 alle SIGSEGV mit si_code=2",
+    "memfd-dual": "runden=100 falsch=0",
+    "pkey": "rc=-1 errno=38"
+   }
+  },
+  {
+   "lauf": 8,
+   "ok": true,
+   "ende": "exit 0",
+   "dauer_s": 1.0,
+   "faelle": {
+    "rx-flip": "wert=0x1234567",
+    "repatch": "runden=10000 falsch=0 errno=0 ns_je_paar=3811 gesamt_ms=43",
+    "cross-cpu": "runden=10000 aufrufe=10000 patches=9999 falsch=0 lesen_falsch=0 errno=0 bindung_a=38 bindung_b=38 cpus_a=0x7 cpus_b=0x5 fremd=9999 stale=9998 ns_je_paar=4770 gesamt_ms=300",
+    "wx-refused": "mmap_errno=12 mprotect_errno=12",
+    "nx-fault": "si_code=2 si_addr_off=0 kind_signal=11 kind_exit=-1",
+    "nx-flip": "kinder=10 bestanden=10 fremd=10 alle SIGSEGV mit si_code=2",
+    "memfd-dual": "runden=100 falsch=0",
+    "pkey": "rc=-1 errno=38"
+   }
+  },
+  {
+   "lauf": 9,
+   "ok": true,
+   "ende": "exit 0",
+   "dauer_s": 1.0,
+   "faelle": {
+    "rx-flip": "wert=0x1234567",
+    "repatch": "runden=10000 falsch=0 errno=0 ns_je_paar=4206 gesamt_ms=47",
+    "cross-cpu": "runden=10000 aufrufe=10000 patches=9999 falsch=0 lesen_falsch=0 errno=0 bindung_a=38 bindung_b=38 cpus_a=0x3 cpus_b=0x7 fremd=9999 stale=9999 ns_je_paar=4574 gesamt_ms=296",
+    "wx-refused": "mmap_errno=12 mprotect_errno=12",
+    "nx-fault": "si_code=2 si_addr_off=0 kind_signal=11 kind_exit=-1",
+    "nx-flip": "kinder=10 bestanden=10 fremd=10 alle SIGSEGV mit si_code=2",
+    "memfd-dual": "runden=100 falsch=0",
+    "pkey": "rc=-1 errno=38"
+   }
+  },
+  {
+   "lauf": 10,
+   "ok": true,
+   "ende": "exit 0",
+   "dauer_s": 1.0,
+   "faelle": {
+    "rx-flip": "wert=0x1234567",
+    "repatch": "runden=10000 falsch=0 errno=0 ns_je_paar=3965 gesamt_ms=45",
+    "cross-cpu": "runden=10000 aufrufe=10000 patches=9999 falsch=0 lesen_falsch=0 errno=0 bindung_a=38 bindung_b=38 cpus_a=0x2 cpus_b=0x4 fremd=9999 stale=9999 ns_je_paar=4696 gesamt_ms=295",
+    "wx-refused": "mmap_errno=12 mprotect_errno=12",
+    "nx-fault": "si_code=2 si_addr_off=0 kind_signal=11 kind_exit=-1",
+    "nx-flip": "kinder=10 bestanden=10 fremd=10 alle SIGSEGV mit si_code=2",
+    "memfd-dual": "runden=100 falsch=0",
+    "pkey": "rc=-1 errno=38"
+   }
+  }
+ ]
+}
