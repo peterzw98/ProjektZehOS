@@ -10,6 +10,7 @@ on:
     paths:
       - pkgs/rechner/**
       - pkgs/netsurf/**
+      - experiments/NetSurf.Wasi/pages/**
       - pkgs/libzehos/**
       - deploy/native-builder/**
       - scripts/build-native-package.py
@@ -21,6 +22,7 @@ on:
     paths:
       - pkgs/rechner/**
       - pkgs/netsurf/**
+      - experiments/NetSurf.Wasi/pages/**
       - pkgs/libzehos/**
       - deploy/native-builder/**
       - scripts/build-native-package.py

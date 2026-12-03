@@ -47,7 +47,9 @@ dann **111–138 s in jedem der drei Jobs** `kernel`, `release-images` und `gues
 
 **Wiederholte Arbeit:** `kernel`, `release-images` und `guest-recovery` richten je .NET, Cosmos-CLI und Toolchain ein
 (je ~30 s) und bauen je einen Kernel. Sie laufen parallel und verlängern die Wanduhr nicht, kosten aber Runner-Minuten.
-NetSurf und Rechner laufen bei jeder Codeänderung, auch wenn `experiments/` unverändert ist.
+NetSurf und Rechner laufen bei jeder Codeänderung, auch wenn `experiments/` unverändert ist. (Stand 18. November; seit N5-K
+K1-c bauen `.github/workflows/native-packages.yml` die nativen Pakete nur bei Änderungen an Paketen oder Builder und nachts,
+der Wasm-Job NetSurf in `ci.yml` entfällt.)
 
 `concurrency` (`cancel-in-progress` je Ref) und der Pfadfilter **Detect code changes** wirken wie gedacht: Doku-Läufe sind
 nach 10–20 s fertig, ältere Läufe desselben Branches werden abgebrochen (in den 25 jüngsten Läufen 9 abgebrochene).
