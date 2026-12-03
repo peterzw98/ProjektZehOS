@@ -946,7 +946,8 @@ internal static unsafe class CosmosLinuxRun
 
         if (Volatile.Read(ref current) is not Running run || Volatile.Read(ref run.Process) is not LinuxUserProcess first)
         {
-            Serial("LBPROBE NORUN");
+            // N6-H2: freie Frames auch ohne Lauf, als Ausgangswert für den Frame-Verbrauch des nächsten Laufs.
+            Serial("LBPROBE NORUN" + FreeFrames());
             return ResultErr.CreateFailure(ResultCode.Failure, "lbprobe: kein Linux-Lauf aktiv");
         }
 
@@ -1031,13 +1032,16 @@ internal static unsafe class CosmosLinuxRun
             count++;
         }
 
-        string end = "LBPROBE PSS END n=" + count.ToString() + " frei_mib="
-            + (UserPageTable.FreePages * AddressSpaceMap.PageSize >> 20).ToString() + " gesamt_mib="
-            + (UserPageTable.TotalPages * AddressSpaceMap.PageSize >> 20).ToString();
+        string end = "LBPROBE PSS END n=" + count.ToString() + FreeFrames();
         Serial(end);
         output.WriteLine(end);
         return ResultErr.CreateSuccess();
     }
+
+    // Freie und gesamte Benutzerframes (wie die Zeile "Kernel-Reserve ... frei"); PSS enthält Seitentabellen und Kernelpuffer nicht.
+    private static string FreeFrames() =>
+        " frei_mib=" + (UserPageTable.FreePages * AddressSpaceMap.PageSize >> 20).ToString() + " gesamt_mib="
+        + (UserPageTable.TotalPages * AddressSpaceMap.PageSize >> 20).ToString();
 #endif
 
     /// <summary>Lädt und startet das Programm und wartet auf sein Ende, höchstens <paramref name="timeoutSeconds"/> Sekunden.</summary>

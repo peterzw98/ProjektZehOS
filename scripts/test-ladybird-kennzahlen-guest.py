@@ -5,13 +5,18 @@ Zwei Schritte, damit die Paketinstallation (Minuten) nicht in jeder Messung stec
 
   vorbereiten  Testrepo auf eine neue Datenplatte, im Gast installieren, mit "shutdown" aushängen und ausschalten.
   messen       Wegwerf-Overlay der vorbereiteten Platte, Neustart mit --memory/--smp, dann --runs Zyklen:
-               Menüstart -> erstes ZEHOS_FRAME (Startzeit) -> Startseite sichtbar -> Link zu static.html -> Bild gleich der
-               Linux-Referenz -> Terminal, Textshell, "lbprobe pss" (Rss/Pss je Prozess wie smaps_rollup) -> X -> exit 0.
+               Terminal, Textshell, "lbprobe pss" ohne Lauf (freie Frames vorher) -> Menüstart -> erstes ZEHOS_FRAME (Startzeit)
+               -> Startseite sichtbar -> Link zu static.html -> Bild gleich der Linux-Referenz -> Terminal, Textshell,
+               "lbprobe pss" (Rss/Pss je Prozess wie smaps_rollup, freie Frames nachher) -> X -> exit 0.
+
+PSS zählt nur die Seiten der Prozesse; Seitentabellen, Kernelstacks und Kernelpuffer des Laufs fehlen darin. frames_mib (freie
+Benutzerframes vorher minus nachher, beide mit offenem Terminal) enthält sie, dazu alles, was der Desktop in der Zeit belegt.
 
 Braucht eine ISO mit -p:ZehOSWasm=true -p:ZehOSLinuxRun=true -p:ZehOSLinuxKillProbe=true (Shellbefehl lbprobe mit "pss") und dem
 Herausgeberschlüssel des Testrepos. Die Fenstergeometrie (kein Leistenbereich, 798x519, Link bei 120,55) gilt für den E2-Satz
 (Startseite zehos-start.html); spätere Sätze mit Leiste brauchen eine Anpassung. Ergebnisse als JSON-Zeilen in <work>/ergebnisse.jsonl.
-Die Startzeit läuft vom Enter im Startmenü bis zur ersten seriellen ZEHOS_FRAME-Ausgabe (Abfrage alle 50 ms); die serielle
+Die Startzeit läuft vom Enter im Startmenü bis zur ersten ZEHOS_FRAME-Ausgabe in den dekodierten LINUXRUN-OUT-Zeilen (Abfrage alle
+50 ms); die serielle
 Ausgabe kann die Marke etwas verzögern, der Wert ist daher eine obere Schranke.
 """
 
@@ -32,6 +37,8 @@ FORM_MARK = ((42, 40), (34, 68, 136))
 LINK = (120, 55)
 PSS_LINE = re.compile(r"LBPROBE PSS pid=(\d+) exe=(\S+) ((?:\w+=\d+ ?)+)")
 PSS_END = re.compile(r"LBPROBE PSS END n=(\d+) frei_mib=(\d+) gesamt_mib=(\d+)")
+NORUN = re.compile(r"LBPROBE NORUN frei_mib=(\d+) gesamt_mib=(\d+)")
+OUT_LINE = re.compile(r"LINUXRUN OUT ([0-9A-Fa-f]+)")
 CLOSE_LIMIT = 5.0
 
 
@@ -55,14 +62,23 @@ def content_origin(picture, background: bytes):
 
 
 def parse_pss(text: str) -> dict:
-    """Prozesszeilen und Endzeile einer lbprobe-pss-Ausgabe; Pss-Summe in KiB."""
-    processes = []
-    for pid, exe, values in PSS_LINE.findall(text):
-        fields = dict(item.split("=", 1) for item in values.split())
-        processes.append({"pid": int(pid), "exe": exe, **{key: int(value) for key, value in fields.items()}})
+    """Erste vollständige lbprobe-pss-Antwort in text (Prozesszeilen bis zur ersten Endzeile); Pss-Summe in KiB.
+
+    Mehr oder weniger Prozesszeilen als n= heißt: Zeilen fehlen oder eine verspätete erste Antwort überlappt mit einer neuen.
+    """
     end = PSS_END.search(text)
-    if end is None or not processes or int(end[1]) != len(processes):
-        raise ValueError("lbprobe pss unvollständig")
+    if end is None:
+        raise ValueError("lbprobe pss: keine Endzeile")
+    processes = []
+    for pid, exe, values in PSS_LINE.findall(text[:end.start()]):
+        fields = {key: int(value) for key, value in (item.split("=", 1) for item in values.split())}
+        if "Pss" not in fields or "Rss" not in fields:
+            raise ValueError(f"lbprobe pss: Pss oder Rss fehlt bei pid {pid}")
+        processes.append({"pid": int(pid), "exe": exe, **fields})
+    pids = [p["pid"] for p in processes]
+    if not processes or int(end[1]) != len(processes) or len(set(pids)) != len(pids):
+        raise ValueError(f"lbprobe pss: n={end[1]}, aber {len(processes)} Prozesszeilen (PIDs {pids}); "
+                         "Zeilen verloren oder zwei Antworten überlappen")
     services: dict[str, int] = {}
     for p in processes:
         name = p["exe"].rsplit("/", 1)[-1]
@@ -86,6 +102,27 @@ def wait_fast(guest, text: str, timeout: float, mark: int) -> float:
     raise TimeoutError(f"Marke {text!r} fehlt nach {timeout:.0f} s")
 
 
+def output_bytes(text: str) -> bytes:
+    """Programmausgabe aus den LINUXRUN-OUT-Zeilen; seit LinuxRunMirror kann eine Ausgabe auf mehrere Zeilen verteilt sein."""
+    data = b""
+    for value in OUT_LINE.findall(text):
+        try:
+            data += bytes.fromhex(value)
+        except ValueError:
+            continue  # von fremder Debugausgabe zerteilte Zeile
+    return data
+
+
+def wait_frame(guest, timeout: float, mark: int) -> float:
+    """Wartet im 50-ms-Takt auf FRAME_MARK in der dekodierten Ausgabe seit mark; liefert den Zeitpunkt des Treffers."""
+    until = time.monotonic() + timeout
+    while time.monotonic() < until:
+        if FRAME_MARK in output_bytes(serial(guest)[mark:]):
+            return time.monotonic()
+        time.sleep(0.05)
+    raise TimeoutError(f"Kein {FRAME_MARK!r} nach {timeout:.0f} s")
+
+
 def launch(guest, name: str) -> float:
     """Startmenü wie Guest.launch; liefert den Zeitpunkt direkt vor dem Enter (Auswahl im Menü)."""
     guest.qmp.tap("alt", "f1")
@@ -101,25 +138,54 @@ def launch(guest, name: str) -> float:
 
 
 def probe_pss(guest) -> dict:
-    for _ in range(3):
+    """lbprobe pss in der Textshell. Eine nach dem Wiederholen doch noch eintreffende erste Antwort erkennt parse_pss als Überlappung."""
+    for attempt in range(3):
         mark = guest.mark()
         guest.qmp.line("lbprobe pss")
         try:
             guest.wait("LBPROBE PSS END", 30, mark)
         except (RuntimeError, TimeoutError):
+            print(f"lbprobe pss: keine Antwort (Versuch {attempt + 1}), wiederhole", flush=True)
             continue  # getippte Zeile verloren
         time.sleep(0.3)
         return parse_pss(serial(guest)[mark:])
     raise RuntimeError("lbprobe pss antwortet nicht")
 
 
+def free_before(guest) -> int:
+    """Freie Frames ohne Linux-Lauf, im selben Zustand wie die PSS-Aufnahme (Terminal offen, Textshell aktiv)."""
+    launch(guest, "Terminal")
+    time.sleep(1)
+    guest.shell()
+    try:
+        for attempt in range(3):
+            mark = guest.mark()
+            guest.qmp.line("lbprobe pss")
+            try:
+                guest.wait("LBPROBE NORUN", 30, mark)
+            except (RuntimeError, TimeoutError):
+                print(f"lbprobe pss (ohne Lauf): keine Antwort (Versuch {attempt + 1}), wiederhole", flush=True)
+                continue
+            time.sleep(0.3)
+            found = NORUN.search(serial(guest)[mark:])
+            if found is None:
+                raise ValueError("LBPROBE NORUN ohne frei_mib (ISO vor N6-H2-Review)")
+            return int(found[1])
+        raise RuntimeError("lbprobe pss (ohne Lauf) antwortet nicht")
+    finally:
+        guest.desktop()
+        guest.qmp.line("exit")
+        time.sleep(1)
+
+
 def cycle(guest, picture, compare, reference: Path, background: bytes, run: int) -> dict:
     row: dict = {"lauf": run}
+    row["frei_vorher_mib"] = free_before(guest)
     mark = guest.mark()
     started = launch(guest, "Ladybird")
     timeout = 600 if guest.accel == "tcg" else 180
     row["begin_s"] = round(wait_fast(guest, "LINUXRUN BEGIN /usr/lib/ladybird/bin/ladybird-zehos", timeout, mark) - started, 2)
-    row["erstes_bild_s"] = round(wait_fast(guest, "LINUXRUN OUT " + FRAME_MARK.hex().upper(), timeout, mark) - started, 2)
+    row["erstes_bild_s"] = round(wait_frame(guest, timeout, mark) - started, 2)
     guest.qmp.move(8, 8, *guest.size)
 
     origin = None
@@ -159,6 +225,7 @@ def cycle(guest, picture, compare, reference: Path, background: bytes, run: int)
     guest.shell()
     pss = probe_pss(guest)
     row.update({key: pss[key] for key in ("pss_kib", "rss_kib", "dienste_pss_kib", "frei_mib", "gesamt_mib")})
+    row["frames_mib"] = row["frei_vorher_mib"] - pss["frei_mib"]
     row["prozesse"] = len(pss["prozesse"])
     row["pss_je_prozess"] = [{k: p[k] for k in ("pid", "exe", "Rss", "Pss")} for p in pss["prozesse"]]
     guest.desktop()
@@ -266,7 +333,7 @@ def measure(args, tools) -> int:
             with results.open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(row, ensure_ascii=False) + "\n")
             brief = {k: row.get(k) for k in ("lauf", "ok", "erstes_bild_s", "startseite_sichtbar_s", "static_s", "pss_kib",
-                                             "prozesse", "frei_mib", "schliessen_s", "ende", "fehler")}
+                                             "prozesse", "frei_vorher_mib", "frei_mib", "frames_mib", "schliessen_s", "ende", "fehler")}
             print("KENNZAHL " + json.dumps(brief, ensure_ascii=False), flush=True)
             if not row["ok"]:
                 if "fehler" in row:

@@ -9,15 +9,6 @@ spec.loader.exec_module(kz)
 
 
 class KennzahlenTests(unittest.TestCase):
-    def test_pss_summe(self):
-        self.assertEqual(kz.pss_summe_mib(["Rss: 9 kB\nPss:       2048 kB\n", "Pss: 1024 kB\n"]), 3.0)
-
-    def test_fehlende_pss_zeile(self):
-        with self.assertRaises(ValueError):
-            kz.pss_kib("Rss: 4 kB\n")
-        with self.assertRaises(ValueError):
-            kz.pss_summe_mib([])
-
     def test_memory_mib_spitze_plus_halb(self):
         self.assertEqual(kz.memory_mib([200.0, 301.0, 250.0]), 452)
         with self.assertRaises(ValueError):

@@ -1,6 +1,6 @@
 # N6-H2 Kennzahlen: Messung
 
-Stand 3. Dezember 2026. Basis ist `story/ladybird` `842d2191`. Gemessen wurde mit dem Kernel aus `task/lb-n6-kennzahlen` (Merge `6c3dffd0` plus `lbprobe pss`). Alle Zahlen stammen aus QEMU/KVM auf `nuc`, andere Plattformen sind nicht gemessen.
+Stand 3. Dezember 2026. Basis ist `story/ladybird` `842d2191`. Die Messreihen liefen mit dem Kernel aus Commit `7a57db6e` auf `task/lb-n6-kennzahlen` (Merge `6c3dffd0` plus `lbprobe pss`, Cosmos `g46aed0c`). Nach dem Merge von `story/ladybird` `2eef563a` (Cosmos-Pin `3.0.97-zehos.6-smp.19`, `MirrorOut` in `CosmosLinuxRun.cs`) lief eine Kontrolle mit 3 Zyklen, siehe [Kontrolle auf dem neuen Kopf](#kontrolle-auf-dem-neuen-kopf). Alle Zahlen stammen aus QEMU/KVM auf `nuc`, andere Plattformen sind nicht gemessen.
 
 ## Umgebung
 
@@ -32,7 +32,7 @@ Die ISO ist nicht bytegleich zur E2-Abnahme-ISO (`d8711758…0bf8`). Ein Kontrol
 | Reihe | CPUs | RAM MiB | Bestanden | Erstes Bild s (min / Median / max) | PSS-Summe KiB (min / Median / max) | Frei im Gast MiB | Schließen s (max) |
 | --- | ---: | ---: | ---: | --- | --- | ---: | ---: |
 | Probe | 4 | 2048 | 1/1 | 45,59 | 170.928 | 1.686 | 0,57 |
-| Dauerlauf | 4 | 2048 | **30/30** | 40,66 / 41,84 / 44,65 | 170.664 / 170.832 / 172.144 | 1.620–1.741 | 0,63 |
+| Dauerlauf (`zehos.linuxsmp=1`, Vorgabe seit N4-Z, nicht eigens gesetzt) | 4 | 2048 | **30/30** | 40,66 / 41,84 / 44,65 | 170.664 / 170.832 / 172.144 | 1.620–1.741 | 0,63 |
 | RAM-Stufe | 4 | 1024 | **3/3** | 41,58 / 41,87 / 46,00 | 170.840 / 170.916 / 171.996 | 662–671 | 0,57 |
 | RAM-Stufe | 4 | 768 | **3/3** | 41,36 / 42,04 / 43,90 | 170.724 / 170.828 / 172.004 | 408–412 | 0,67 |
 | RAM-Stufe (Info) | 4 | 512 | 3/3 | 41,32 / 42,63 / 45,03 | 170.848 / 170.892 / 170.940 | 151–153 | 0,57 |
@@ -40,7 +40,7 @@ Die ISO ist nicht bytegleich zur E2-Abnahme-ISO (`d8711758…0bf8`). Ein Kontrol
 | Startzeit | 1 | 2048 | 10/10 | 42,81 / 44,68 / 45,56 | 170.132 / 170.370 / 170.464 | 1.685–1.692 | 4,31 |
 
 - **Stufe 2 GiB:** durch den Dauerlauf abgedeckt (30/30).
-- **384 MiB:** Das Fenster erschien mit dem ersten (weißen) Bild, die Startseite aber nicht innerhalb von 90 s. Der Lauf endete nicht. Beim Start meldete der Kernel „Kernel-Reserve 64 MiB, frei 256 von 345 MiB“. Die Ursache ist nicht untersucht.
+- **384 MiB:** Das Fenster erschien mit dem ersten (weißen) Bild, die Startseite aber nicht innerhalb von 90 s. Der Lauf endete nicht. Beim Start meldete der Kernel „Kernel-Reserve 64 MiB, frei 256 von 345 MiB“. Ein Lauf belegt etwa 230–300 MiB Frames (siehe Frame-Verbrauch). Abzüglich der Reserve bleiben rund 192 MiB. Das erklärt den Fehlschlag plausibel, gezielt untersucht ist er nicht.
 - **Alle übrigen Zyklen:** 50 von 50 mit mindestens 512 MiB bestanden, jeder mit 0 von 414.162 abweichenden Pixeln.
 
 **Startzeit** vom Enter im Menü bis zum ersten seriellen `ZEHOS_FRAME`, abgefragt alle 50 ms:
@@ -52,7 +52,7 @@ Die ISO ist nicht bytegleich zur E2-Abnahme-ISO (`d8711758…0bf8`). Ein Kontrol
 
 Dazu einige Zwischenzeiten:
 
-- `LINUXRUN BEGIN` kam 7,4–8,2 s nach dem Enter.
+- `LINUXRUN BEGIN` kam mit 4 CPUs 7,40–8,19 s und mit 1 CPU 8,15–9,01 s nach dem Enter.
 - Die Startseite war 46,6–51,6 s nach dem Enter auf dem Bildschirmfoto sichtbar.
 - Vom Linkklick bis zum pixelgleichen `static.html` vergingen 2,51–2,62 s.
 
@@ -69,11 +69,48 @@ Der Wert ist eine obere Schranke, weil die serielle Ausgabe verzögern kann. Mit
 
 `ImageDecoder` lief auf `static.html` nicht, weil die Seite kein Bild hat. Ein eigener `Hub`-Prozess tauchte im Lauf nicht auf.
 
-**`memory-mib`** = 168,11 MiB × 1,5, aufgerundet: **253**.
+**Grenze der PSS-Summe:** PSS zählt nur die Seiten der Prozesse. Seitentabellen, Kernelstacks, Kernelpuffer (etwa Fenster und Pipes) und Frames außerhalb der Adressräume fehlen darin. Den Gesamtbedarf zeigt erst der Frame-Verbrauch.
 
-- Der Wert steht als `MEMORY_MIB` in `scripts/build-ladybird-test-repo.py` und wirkt erst in einem neu signierten Testrepo.
-- Der Kernel wertet `memory-mib` bei nativen Paketen derzeit nicht aus.
-- Die Spitze ist ein Messpunkt je Lauf nach dem Laden von `static.html`, keine laufend verfolgte Höchstmarke. Dass 512 MiB Gast-RAM 3/3 bestehen, begrenzt die tatsächliche Spitze nach oben.
+**Frame-Verbrauch** (freie Benutzerframes vor dem Start minus freie Frames mit geladenem `static.html`):
+
+| Messung | Vorher MiB | Nachher MiB | Verbrauch MiB |
+| --- | ---: | ---: | ---: |
+| Erster Lauf je Gast, Kernelzeile „frei … von …“ beim Start, 2048 MiB (Dauerlauf, Probe) | 1.920 | 1.686 | 234 |
+| dito 1024 MiB | 896 | 662 | 234 |
+| dito 768 MiB | 640 | 408 | 232 |
+| dito 512 MiB | 384 | 151 | 233 |
+| dito 1 CPU, 2048 MiB | 1.923 | 1.692 | 231 |
+| Dauerlauf, alle 30 Zyklen gegen den Startwert 1.920 | 1.920 | 1.620–1.741 | 179–300 |
+| Kontrolle neuer Kopf, je Zyklus vorher gemessen (`lbprobe pss` ohne Lauf) | 1.968 / 1.858 / 1.915 | 1.692 / 1.748 / 1.680 | 276 / 110 / 235 |
+
+Im ersten Lauf eines Gastes sind es übereinstimmend 231–234 MiB, also rund 65 MiB mehr als die PSS-Summe. Später schwankt der freie Speicher auch ohne Ladybird um bis zu ±60 MiB; ein Beispiel ist der Wert „vorher 1.968“, der über dem Startwert liegt. Einzelne Zyklen zeigen deshalb 110–300 MiB. Woher die Schwankung kommt (verzögerte Freigabe, Desktop), ist nicht untersucht.
+
+**`memory-mib` (vorläufig): 450** = größter beobachteter Frame-Verbrauch 300 MiB × 1,5.
+
+- **Begründung:** Die PSS-Spitze ergäbe 253. Damit bliebe der Wert unter dem tatsächlichen Frame-Verbrauch von 231–300 MiB, die 50 Prozent Reserve wären also kaum vorhanden. Der größte beobachtete Frame-Wert ist die vorsichtige Wahl.
+- **Alternative:** Aus dem rauschärmeren ersten Lauf je Gast (234 MiB) ergäbe sich 351.
+- **Wo der Wert steht:** als `MEMORY_MIB` in `scripts/build-ladybird-test-repo.py`. Er wirkt erst in einem neu signierten Testrepo.
+- **Wirkung:** Der Kernel wertet `memory-mib` bei nativen Paketen derzeit nicht aus.
+- **Messart:** Die Werte sind Messpunkte nach dem Laden von `static.html`, keine laufend verfolgte Höchstmarke. Der Lauf mit 512 MiB Gast-RAM (473 MiB Benutzerframes) bestand 3/3.
+
+**Frage an den Lead (agent-nweh-lead1):** Soll die „Spitze“ für `memory-mib` die PSS-Summe der Prozesse sein (253) oder der Frame-Verbrauch des Laufs einschließlich Kernelanteil? Beim Frame-Verbrauch: der größte Einzelwert (450) oder der Wert des ersten Laufs je Gast (351)? Bis zur Antwort gilt 450.
+
+## Kontrolle auf dem neuen Kopf
+
+Der Testbau wurde auf dem aktuellen Branchkopf neu gebaut: Merge `2eef563a` plus `lbprobe pss` mit freien Frames auch ohne Lauf. Dazu gehört Cosmos `3.0.97-zehos.6-smp.19` (`156842c8`), lokal mit `scripts/build-cosmos.sh` gebaut. Der Bau lief ohne Warnungen, SHA-256 der ISO `427fbf7418340b57697609bfeb8bb4a31fe6808675439263a1eb903514ca39d0`.
+
+Das Gastskript sucht `ZEHOS_FRAME` jetzt in der dekodierten Ausgabe aller `LINUXRUN OUT`-Zeilen. Seit `LinuxRunMirror` kann eine Ausgabe auf mehrere Zeilen verteilt sein.
+
+Gemessen wurden KVM, 4 CPUs, 2048 MiB: **3/3**.
+
+| Wert | Ergebnis |
+| --- | --- |
+| Erstes Bild | 43,31 / 42,39 / 44,81 s |
+| PSS-Summe | 170.856 / 170.772 / 172.020 KiB |
+| Bild `static.html` | jeweils 0 von 414.162 Pixeln abweichend |
+| Schließen | 0,57 / 0,57 / 0,47 s, Exit 0 |
+
+Die Werte liegen im Bereich der Hauptreihe. Die übrigen Reihen (Dauerlauf, RAM-Stufen, 1 CPU) wurden auf diesem Kopf nicht wiederholt.
 
 **Schließen** über X bis Exit 0: mit 4 CPUs 0,46–0,67 s, mit 1 CPU 1,03–4,31 s (Median 1,92 s). Alle Läufe lagen unter 5 s, keiner brauchte ein Fenstersignal.
 
@@ -100,6 +137,8 @@ Zusammen sind das 586.633.926 Byte in 425 Dateien; das Testrepo belegt auf der P
 
 - Nur QEMU/KVM auf einem Celeron J3455. TCG, WHPX, VMware und echte Hardware sind nicht gemessen. Die Startzeiten gelten nur für diesen Rechner.
 - Gemessen wurde ein Testbau mit `lbprobe` (Kill-Probe), keine Produktions-ISO.
+- Die Hauptreihen liefen auf `7a57db6e` (Cosmos `g46aed0c`). Auf dem aktuellen Kopf (Cosmos `smp.19`) lief nur die Kontrolle mit 3 Zyklen.
+- Die PSS-Summe enthält keinen Kernelanteil. Der Frame-Verbrauch enthält ihn, schwankt aber.
 - Gemessen wurde der E2-Satz ohne Leiste, nicht das E3/E4-Frontend. Mit späteren Frontends können PSS und Startzeit abweichen.
 - Die PSS-Werte sind Momentwerte, je Prozess nacheinander aufgenommen, ein Messpunkt pro Lauf.
 - Der Dauerlauf umfasste 30 Zyklen in einem Gast ohne Neustart; jeder Zyklus öffnete und schloss Ladybird.

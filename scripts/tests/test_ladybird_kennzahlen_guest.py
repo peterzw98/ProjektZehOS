@@ -24,6 +24,28 @@ class KennzahlenGastTests(unittest.TestCase):
         self.assertEqual(r["dienste_pss_kib"], {"ladybird-zehos": 800, "WebContent": 220})
         self.assertEqual(r["prozesse"][1]["Pss_Shmem"], 50)
 
+    def test_fehlender_schluessel_ist_valueerror(self):
+        with self.assertRaisesRegex(ValueError, "Pss oder Rss fehlt bei pid 5"):
+            kg.parse_pss(AUSGABE.replace("Rss=300 Pss=200 ", "Rss=300 "))
+        with self.assertRaisesRegex(ValueError, "Pss oder Rss fehlt"):
+            kg.parse_pss(AUSGABE.replace("Rss=1000 ", ""))
+
+    def test_ueberlappende_antworten(self):
+        # Verspätete erste Antwort nach der neuen Marke: zwei Blöcke, nur der erste zählt, seine Zeilen fehlen teilweise.
+        spaet = "LBPROBE PSS pid=6 exe=/usr/lib/ladybird/bin/WebContent Rss=30 Pss=20\n"
+        with self.assertRaisesRegex(ValueError, "überlappen"):
+            kg.parse_pss(spaet + AUSGABE)
+        # Zwei vollständige Blöcke hintereinander: der erste gilt.
+        self.assertEqual(kg.parse_pss(AUSGABE + AUSGABE.replace("Pss=800", "Pss=1"))["pss_kib"], 1020)
+
+    def test_norun_frei(self):
+        self.assertEqual(kg.NORUN.search("x\nLBPROBE NORUN frei_mib=1920 gesamt_mib=2009\n")[1], "1920")
+
+    def test_ausgabe_ueber_mehrere_zeilen(self):
+        mark = kg.FRAME_MARK.hex().upper()
+        text = (f"LINUXRUN OUT {mark[:20]}\n[SCHED] Debug\nLINUXRUN OUT {mark[20:]}\nLINUXRUN OUT 3\n")
+        self.assertIn(kg.FRAME_MARK, kg.output_bytes(text))
+
     def test_unvollstaendig(self):
         with self.assertRaises(ValueError):
             kg.parse_pss(AUSGABE.replace("n=3", "n=4"))
