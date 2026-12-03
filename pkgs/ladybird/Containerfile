@@ -4,7 +4,7 @@ FROM ${ZEHOS_BUILDER_IMAGE}
 # Werkzeuge für vcpkg und die Ladybird-Generatoren, keine Qt-Entwicklungspakete.
 RUN /sbin/apk add --no-cache \
     autoconf=2.73-r0 autoconf-archive=2024.10.16-r1 automake=1.18.1-r1 \
-    bison=3.8.2-r3 coreutils=9.11-r0 curl=8.23.0-r0 dbus-dev=1.16.2-r2 \
+    binutils-gold=2.45.1-r1 bison=3.8.2-r3 coreutils=9.11-r0 curl=8.23.0-r0 dbus-dev=1.16.2-r2 \
     file=5.47-r2 flex=2.6.4-r8 gcompat=1.1.0-r4 git=2.54.1-r0 glib-dev=2.88.4-r0 \
     libdrm-dev=2.4.134-r0 libtool=2.6.0-r1 nasm=3.01-r0 ncurses-dev=6.6_p20260516-r0 \
     ncurses-static=6.6_p20260516-r0 ninja-build=1.13.2-r1 python3=3.14.10-r2 \

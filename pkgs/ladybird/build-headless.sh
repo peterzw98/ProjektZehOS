@@ -51,7 +51,10 @@ cmake --preset Distribution -S "$src" -B "$build" \
     -DLADYBIRD_ENABLE_CCACHE=OFF -DLADYBIRD_ENABLE_LTO=OFF -DLADYBIRD_GENERATE_SYMBOL_FILES=OFF \
     -DLADYBIRD_ENABLE_CPPTRACE=OFF -DENABLE_INSTALL_FREEDESKTOP_FILES=OFF \
     -DBUILD_SHARED_LIBS=OFF -DCMAKE_SKIP_RPATH=ON \
-    -DCMAKE_EXE_LINKER_FLAGS_RELEASE=-Wl,--gc-sections \
+    -DCMAKE_C_FLAGS_RELEASE='-O3 -DNDEBUG -ffunction-sections -fdata-sections' \
+    -DCMAKE_CXX_FLAGS_RELEASE='-O3 -DNDEBUG -ffunction-sections -fdata-sections' \
+    -DCMAKE_EXE_LINKER_FLAGS_RELEASE='-fuse-ld=gold -Wl,--gc-sections -Wl,--icf=safe' \
+    -DLAGOM_LIBC_SUPPORTS_PACKED_RELATIVE_RELOCS=OFF \
     -Dpkgcfg_lib_LIBEDIT_ncurses:FILEPATH=/usr/lib/libncursesw.a \
     -DOPENSSL_SSL_LIBRARY:FILEPATH="$sysroot/usr/lib/libssl.so.3" \
     -DOPENSSL_CRYPTO_LIBRARY:FILEPATH="$sysroot/usr/lib/libcrypto.so.3" \
@@ -67,6 +70,17 @@ fi
 # N6-Größe: --gc-sections muss auf der WebContent-Linkzeile stehen (spart ca. 12 MiB, ABNAHME.md).
 if [[ "$(ninja -C "$build" -t commands WebContent | tail -n 1)" != *--gc-sections* ]]; then
     echo 'WebContent-Linkzeile ohne --gc-sections.' >&2
+    exit 1
+fi
+# Größenstufe 1 (SIZE-PLAN.md): Gold mit ICF und Function-Sections müssen wirklich greifen.
+web_link=$(ninja -C "$build" -t commands WebContent | tail -n 1)
+if [[ "$web_link" != *-fuse-ld=gold* || "$web_link" != *--icf=safe* ]]; then
+    echo 'WebContent-Linkzeile ohne Gold und --icf=safe.' >&2
+    exit 1
+fi
+js_commands=$(ninja -C "$build" -t commands LibJS)
+if [[ "$js_commands" != *-ffunction-sections* ]]; then
+    echo 'LibJS-Compilezeilen ohne -ffunction-sections.' >&2
     exit 1
 fi
 

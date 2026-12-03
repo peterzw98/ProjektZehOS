@@ -35,3 +35,10 @@ Geprüft (Alpine 3.24.4, podman, 3.12.): Im Image `zehos-native-builder` gibt es
 4. Falls gold den Link verweigert (Fehler bei Linker-Skripten/TLS/`--icf` mit musl): Rückfall `--icf=none` und nur function-sections; Gewinn dann aus gc-sections allein. Meldung an mich/lead1 mit Fehlertext.
 5. vcpkg-Bibliotheken (Skia, ICU, ...) werden mit dem vcpkg-Triplet gebaut, nicht mit diesen Flags: sie haben ggf. keine eigenen function-sections. Wirkt auf den Gewinn, nicht auf Richtigkeit.
 6. Messung: wie oben; zusätzlich `readelf -S WebContent | grep -c '\.text\.'` vorher/nachher (ungestrippt) als Beleg, dass function-sections greift.
+
+## Ergebnis Stufe 1 (senior25, A3, `106eebd1`)
+Gold (`binutils-gold=2.45.1-r1`) mit `--icf=safe`, `--gc-sections`, `-O3 -DNDEBUG -ffunction-sections -fdata-sections` (C und C++), `--strip-unneeded` plus Debuglink:
+WebContent mit JIT **104.665.648 B**, 191.952 B unter 100 MiB, SHA-256 `6f6c33bc190f3f9ec1329985686eedf8a94518cef17b85fabfb049f0ff3b80d4`. Ohne Sections vorab 109.875.656 B. Stufe 2 (-Os) ist damit nicht nötig.
+
+**RELR:** Gold kennt `-z pack-relative-relocs` nicht. Ladybirds `compile_options.cmake` setzt es über `LAGOM_LIBC_SUPPORTS_PACKED_RELATIVE_RELOCS`. Der Messbau setzte den Cachewert des Linkerchecks auf nicht unterstützt; `build-headless.sh` setzt stattdessen `-DLAGOM_LIBC_SUPPORTS_PACKED_RELATIVE_RELOCS=OFF` (gleiche Wirkung: RELR aus). Mit gleichem Ergebnis nicht gebaut: die Integration ist ein Trockenlauf, die Bytezahl gilt für den Messbau von senior25.
+Rezept im Zweig: Containerfile `binutils-gold`, Release-Flags und Linkflags in `build-headless.sh` samt Prüfung von Linkzeile (Gold, `--icf=safe`) und Compilezeile (`-ffunction-sections`).
