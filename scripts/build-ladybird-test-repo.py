@@ -95,9 +95,9 @@ def zehos_pages(pages: Path, temporary: Path) -> dict[str, Path]:
 
 
 def manifest(directory: Path, package: str, version: str, license_id: str, extra: dict,
-             links: dict[str, str] | None = None) -> Path:
+             links: dict[str, str] | None = None, *, release: int = 1) -> Path:
     fields = {
-        "id": package, "version": version, "release": 1,
+        "id": package, "version": version, "release": release,
         "runtime": "linux-x64-v1", "license": license_id, **extra,
     }
     spec = directory / f"{package}.toml"
@@ -125,7 +125,16 @@ def add_package(key: Path, repo: Path, spec: Path, files: dict[str, Path]) -> No
 
 def package_set(work: Path, dejavu: Path, temporary: Path, *, with_frontend: bool = False,
                 input_fixture: bool = False, navigation_fixture: bool = False,
-                strip: bool = False, debug: Path | None = None):
+                strip: bool = False, debug: Path | None = None, jit: bool = False):
+    cache = work / "build/CMakeCache.txt"
+    built_with_jit = cache.is_file() and "ENABLE_JS_JIT:BOOL=ON" in cache.read_text(encoding="utf-8").splitlines()
+    if jit != built_with_jit:
+        raise ValueError("Ein Bau mit ENABLE_JS_JIT=ON braucht --jit und umgekehrt.")
+    mode = work / "build/zehos-js-jit-mode"
+    if (jit or mode.exists()) and (
+        not mode.is_file() or mode.read_text(encoding="utf-8").strip() != ("ON" if jit else "OFF")
+    ):
+        raise ValueError("Für diesen JIT-Modus fehlt ein erfolgreich abgeschlossener Bau.")
     source = work / "source"
     share = work / "build/vcpkg_installed/x64-linux/share"
     programs = ladybird_programs(work)
@@ -144,7 +153,7 @@ def package_set(work: Path, dejavu: Path, temporary: Path, *, with_frontend: boo
     app_spec = manifest(temporary, "ladybird", LADYBIRD_VERSION, "BSD-2-Clause", {
         "entry": entry, "capability": ["net"], "memory-mib": MEMORY_MIB, "exec": list(programs), "depends": dependencies,
         **({"name": "Ladybird"} if with_frontend else {}),
-    }, links)
+    }, links, release=2 if jit else 1)
     yield app_spec, {**programs, "usr/share/licenses/ladybird/LICENSE": source / "LICENSE"}
 
     lib_spec = manifest(temporary, "ladybird-libs", LADYBIRD_VERSION, "BSD-2-Clause", {})
@@ -204,6 +213,7 @@ def main() -> int:
     parser.add_argument("--strip", action="store_true", help="Programme strippen (--strip-unneeded) statt Rohausgabe zu paketieren")
     parser.add_argument("--debug-dir", type=Path, help="Mit --strip: Ordner ausserhalb des Pakets fuer die .debug-Dateien")
     parser.add_argument("--with-frontend", action="store_true", help="ZehOS-Fenster, Menüeintrag und lokale Teststartseite")
+    parser.add_argument("--jit", action="store_true", help="Bau mit JIT als Ladybird 0.0.0-r2 im isolierten Testrepo")
     fixture = parser.add_mutually_exclusive_group()
     fixture.add_argument("--input-fixture", action="store_true", help="Formular als Startseite für die Eingabeprobe")
     fixture.add_argument("--navigation-fixture", action="store_true", help="Zweite lokale Seite für die Navigationsprobe")
@@ -223,7 +233,7 @@ def main() -> int:
         for spec, files in package_set(args.work, args.dejavu, temporary, with_frontend=args.with_frontend,
                                        input_fixture=args.input_fixture or args.full_fixture,
                                        navigation_fixture=args.navigation_fixture or args.full_fixture,
-                                       strip=args.strip, debug=args.debug_dir):
+                                       strip=args.strip, debug=args.debug_dir, jit=args.jit):
             if args.strip:
                 check_size_limit(files)
             add_package(args.key, repo, spec, files)
