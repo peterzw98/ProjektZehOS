@@ -8,7 +8,8 @@ Das Builder-Image braucht flex, bison, gperf, perl und m4 (und libpng/zlib für 
 
 ## Abweichungen von der Wasm-Fassung
 
-- **Fetcher:** NetSurfs curl-Fetcher statt `fetch_http.c`. Entfallen sind vorerst die Warnseite bei HTTPS→HTTP-Weiterleitung, die Warnseite für Formulare an `http://` und die 4-Verbindungen-Grenze. Folgepaket, falls gewünscht.
+- **Fetcher:** NetSurfs curl-Fetcher statt `fetch_http.c`. Die 4-Verbindungen-Grenze der Wasm-Fassung entfällt.
+- **Bekannte Lücke (#836, nach N6-Z):** Leitet eine HTTPS-Seite per Weiterleitung auf `http://` um, lädt die native Fassung das Ziel **ohne Warnung unverschlüsselt**; ebenso geht ein Formular von einer HTTPS-Seite an ein `http://`-Ziel ohne Bestätigung hinaus. Die Wasm-Fassung zeigt in beiden Fällen eine Warnseite (`fetch_http.c`, `warned_targets.h`).
 - **Mixed Content:** nicht vom Benutzer ausgelöste `http://`-Abrufe einer HTTPS-Seite scheitern asynchron in `fetch_start` (Umleitung auf eine unbekannte `resource:`-Adresse, 404; ein synchroner Fehlercode brach die ganze Seite ab; `patches/netsurf-zehos-mixed-content.patch`, ohne den Formularteil der Wasm-Fassung). HSTS wertet weiter `urldb` aus. Grenze: Die Sperre sitzt nur im Abruf selbst; das `http://`-Ziel einer Weiterleitung einer Unterressource kann aus dem Cache kommen (`llcache.c`, Weiterleitungspfad ohne `FORCE_FETCH`).
 - **Zertifikate:** NetSurf prüft über OpenSSL gegen `/etc/ssl/certs/ca-certificates.crt` (`res/Choices`), nicht über den Kernel-TLS-Weg.
 - **Seiten:** Startseite `file:///usr/share/netsurf/pages/index.html`, Ressourcen unter `/usr/share/netsurf/res`.
