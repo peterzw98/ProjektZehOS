@@ -927,22 +927,41 @@ Schreibvorgang die betroffenen Seiten mit `mprotect` auf RW und danach zurück a
 - **Nicht vorhanden:** `pkey_alloc` (330), `pkey_mprotect` (329) und `sched_setaffinity` (203) liefern `-ENOSYS`. Der LibJS-JIT nimmt ohne `pkey_alloc` den
   `mprotect`-Weg. `sched_yield` (24) liefert `0`, gibt die CPU aber nicht ab: Eine Spinwarte mit `sched_yield` läuft auf einer CPU bis zum nächsten Tick.
 
-Gastprobe `scripts/jit-probe.c` mit `scripts/test-jit-probe-guest.py` (Testbau `-p:ZehOSLinuxRun=true`, Start im Desktop-Terminal). Je Lauf sieben Fälle:
-`rx-flip` (RX abbilden, auf RW, `mov eax, imm32; ret` schreiben, auf RX, aufrufen), `repatch` (10.000-mal neu patchen und aufrufen, gemessen wird die Zeit je
-`mprotect`-Paar), `cross-cpu` (Thread A ruft auf, Thread B patcht, strikt abwechselnd unter einem Mutex, 10.000 Runden; `getcpu` zählt Aufrufe auf einer anderen CPU
-als der des letzten Patches), `wx-refused`, `nx-fault` (im `fork`-Kind), `memfd-dual` (100 Runden) und `pkey`.
+Gastprobe `scripts/jit-probe.c` mit `scripts/test-jit-probe-guest.py` (Testbau `-p:ZehOSLinuxRun=true`, Start im Desktop-Terminal). Je Lauf acht Fälle:
+- `rx-flip`: RX abbilden, auf RW, `mov eax, imm32; ret` schreiben, auf RX, aufrufen.
+- `repatch`: 10.000-mal neu patchen und aufrufen, ein Thread; gemessen wird die Zeit je `mprotect`-Paar.
+- `cross-cpu`: zwei Threads, 10.000 Runden unter einem Mutex in vier Schritten. B schaltet auf RW und schreibt, A liest die Seite (damit hat A's CPU
+  einen TLB-Eintrag mit NX), B schaltet auf RX, A ruft auf. Fehlte beim Wechsel RW → RX der Abschuss auf A's CPU, gäbe es einen unechten
+  Ausführfehler (B5). `stale` zählt die Runden, in denen A auf derselben CPU las und aufrief und B auf einer anderen auf RX schaltete. Die Zeit je
+  `mprotect`-Paar misst nur die beiden Aufrufe in B, während A's Thread die Tabelle auf einer anderen CPU geladen hat (A3). `sched_setaffinity` fehlt,
+  die Threads laufen deshalb ungebunden; `getcpu` zeigt, wo.
+- `wx-refused`.
+- `nx-fault`: Sprung in eine RW-Seite im `fork`-Kind, ein Thread.
+- `nx-flip` (A5): zehn `fork`-Kinder mit je zwei Threads. T führt die RX-Seite aus (Eintrag mit Ausführrecht auf T's CPU), der Hauptthread schaltet sie auf
+  RW und schreibt, danach führt T erneut aus. Erwartet: `SIGSEGV` mit `si_code=SEGV_ACCERR` in T, das Kind stirbt, die Probe läuft weiter. `fremd` zählt
+  Kinder, in denen T und `mprotect` auf verschiedenen CPUs liefen.
+- `memfd-dual` (100 Runden) und `pkey`.
 
-Geprüft am 3. Dezember 2026 auf MSI mit QEMU 10.0.13, Kernel aus `story/ladybird` `f6f2f531`. Ein Gast je Konfiguration, darin die Läufe nacheinander:
+Geprüft am 3. Dezember 2026 auf MSI mit QEMU 10.0.13, Kernel aus `story/ladybird` `f6f2f531`, Probe aus `task/lb-n7-a1-probe` nach dem Review. Ein Gast je Konfiguration, darin die Läufe nacheinander.
+Zeiten als Median über die Läufe (Minimum bis Maximum):
 
-| Konfiguration | Läufe | `mprotect`-Paar (Median, Min, Max) | `cross-cpu`: Aufrufe auf anderer CPU | Fehler |
-| --- | ---: | --- | --- | --- |
-| KVM, eine vCPU | 10/10 | 3,97 µs (3,10 bis 5,58) | 0 | 0 |
-| KVM, vier vCPUs | 10/10 | 3,77 µs (3,20 bis 5,65) | 9.998 bis 9.999 von 10.000 | 0 |
-| TCG, eine vCPU | 3/3 | 77,9 µs (73,3 bis 79,7) | 0 | 0 |
-| TCG, vier vCPUs | 3/3 | 76,5 µs (69,8 bis 85,0) | 9.997 bis 9.998 von 10.000 | 0 |
+| Konfiguration | Läufe | `mprotect`-Paar mit zweitem Thread (`cross-cpu`) | Paar ein Thread (`repatch`) | `cross-cpu`: anderer CPU / `stale` je Lauf | `nx-flip`: bestanden / fremd | Fehler |
+| --- | ---: | --- | --- | --- | --- | --- |
+| KVM, eine vCPU | 10/10 | 4,20 µs (3,98 bis 7,15) | 4,41 µs (3,72 bis 5,28) | 0 / 0 | 100/100, 0 | 0 |
+| KVM, vier vCPUs | 10/10 | 4,82 µs (4,57 bis 6,87) | 3,89 µs (3,08 bis 5,39) | 9.997 bis 9.999 / 9.996 bis 9.999 von 10.000 | 100/100, 96 | 0 |
+| TCG, eine vCPU | 3/3 | 110,5 µs (89,3 bis 110,9) | 106,4 µs (80,2 bis 128,3) | 0 / 0 | 30/30, 0 | 0 |
+| TCG, vier vCPUs | 3/3 | 107,0 µs (106,8 bis 109,1) | 77,7 µs (75,8 bis 89,5) | 9.993 bis 9.995 / 9.979 bis 9.985 von 10.000 | 30/30, 30 | 0 |
 
-In allen 26 Läufen: kein falscher Rückgabewert, kein unerwartetes `SIGSEGV`, `mmap` und `mprotect` mit W+X `-ENOMEM`, `nx-fault` mit `si_code=2` und Signal 11
-im Kind, `pkey_alloc` `-ENOSYS`, Lauf `exit 0`, keine `CPU EXCEPTION`. Zum Vergleich auf dem Linux-Host (MSI, 12 Threads, nicht im Gast): etwa 1 µs je Paar;
-dort scheitern `wx-refused` und `pkey` erwartungsgemäß. Grenzen: In `repatch` läuft nur ein Thread. Der Abschuss trifft dann vermutlich nur die eigene CPU, die
-Zeit sagt nichts über Abschüsse an weitere CPUs. `cross-cpu` zeigt, dass ein Aufruf auf einer anderen CPU den neuen Code sieht. Die Kosten des Abschusses misst
-erst N7-A4. Nicht geprüft: VMware und echte Hardware.
+In allen 26 Läufen gab es keinen falschen Rückgabewert und keinen falsch gelesenen Wert. Kein unerwartetes `SIGSEGV` trat auf, auch nicht in den rund 100.000
+`stale`-Runden unter KVM smp4. `nx-flip` endete in allen 260 Kindern mit `si_code=2` und Signal 11, auch in den 126, in denen die Ausführung mit
+altem Recht auf einer anderen CPU lag. Weitere Ergebnisse: `mmap` und `mprotect` mit W+X `-ENOMEM`, `nx-fault` mit `si_code=2`, `pkey_alloc` `-ENOSYS`, jeder Lauf `exit 0`, keine `CPU EXCEPTION`.
+Auf dem Linux-Host (MSI, 12 Threads, nicht im Gast) kostet ein Paar etwa 1,7 µs mit einem Thread und 3,5 µs mit zwei; `cross-cpu` und `nx-flip`
+bestehen dort ebenfalls, `wx-refused` und `pkey` scheitern erwartungsgemäß.
+
+Grenzen:
+- Ein ausgebliebener Abschuss führt nur dann zu einem Fehler, wenn die CPU den alten Eintrag noch im TLB hält. Dass sie ihn gecacht hat, kann die Probe
+  nicht sehen. Belegt ist deshalb: In 10⁵ Gelegenheiten (KVM smp4) trat kein unechter Ausführfehler auf. Bewiesen ist nicht, dass jeder einzelne
+  Wechsel abschießt.
+- Mit vier vCPUs kostet das Paar unter KVM rund 1 µs mehr, wenn ein zweiter Thread die Tabelle auf einer anderen CPU geladen hat (4,82 statt 3,89 µs).
+  Das ist der Takt aus A3 für eine Probe mit einer Seite. Wie oft der LibJS-JIT wechselt und was das je Lauf kostet, misst N7-A4.
+- Nicht geprüft: VMware und echte Hardware.
