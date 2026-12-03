@@ -26,6 +26,30 @@ class LadybirdTestRepoTests(unittest.TestCase):
         self.assertEqual(root / "build/bin/Hub", targets[hub])
         self.assertNotIn("usr/bin/ladybird", targets)
 
+    def test_strip_keeps_debug_outside_package(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "hello.c"
+            source.write_text("int main(void){return 0;}\n")
+            binary = root / "Hub"
+            subprocess.run(["gcc", "-g", "-o", str(binary), str(source)], check=True)
+            debug = root / "debug"
+            result = self.builder.strip_programs({"usr/lib/ladybird/bin/Hub": binary}, root / "out", debug)
+            stripped = result["usr/lib/ladybird/bin/Hub"]
+            self.assertLess(stripped.stat().st_size, binary.stat().st_size)
+            self.assertTrue((debug / "Hub.debug").is_file())
+            self.assertIn(b".gnu_debuglink", subprocess.run(["readelf", "-S", str(stripped)], capture_output=True, check=True).stdout)
+            self.assertNotIn(b".debug_info", subprocess.run(["readelf", "-S", str(stripped)], capture_output=True, check=True).stdout)
+
+    def test_size_limit_rejects_100_mib(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            big = Path(temporary) / "big"
+            with big.open("wb") as handle:
+                handle.truncate(self.builder.MAX_FILE)
+            with self.assertRaises(SystemExit):
+                self.builder.check_size_limit({"usr/big": big})
+
     def test_frontend_manifest_resolves_menu_entry_and_public_link(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
