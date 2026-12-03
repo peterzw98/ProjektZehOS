@@ -18,25 +18,25 @@ internal static partial class CosmosAbortProbe
 {
     // Quelle der .aot-Fixtures; nach einer Aenderung build-abort-probe.py erneut ausfuehren.
     // loop { call should_exit; i32.eqz; br_if 0 } i32.const 0
-    private static readonly byte[] Obedient = Convert.FromHexString(
-        "0061736d010000000105016000017f021801087a65686f735f76310b73686f756c645f657869740000030201000707010372756e00010a0e010c0003401000450d000b41000b");
+    private const string ObedientWasm =
+        "0061736d010000000105016000017f021801087a65686f735f76310b73686f756c645f657869740000030201000707010372756e00010a0e010c0003401000450d000b41000b";
     // call ticks_ms; drop; loop { i32.const 10; call sleep_ms; br 0 } i32.const 0
-    private static readonly byte[] Deaf = Convert.FromHexString(
-        "0061736d010000000109026000017f60017f00022902087a65686f735f7631087469636b735f6d730000087a65686f735f763108736c6565705f6d730001030201000707010372756e00020a1201100010001a0340410a10010c000b41000b");
+    private const string DeafWasm =
+        "0061736d010000000109026000017f60017f00022902087a65686f735f7631087469636b735f6d730000087a65686f735f763108736c6565705f6d730001030201000707010372756e00020a1201100010001a0340410a10010c000b41000b";
     // call ticks_ms; drop; loop { br 0 } i32.const 0: nach dem ersten Hostaufruf weder Host- noch Wasm-Aufruf.
-    private static readonly byte[] Tight = Convert.FromHexString(
-        "0061736d010000000105016000017f021501087a65686f735f7631087469636b735f6d730000030201000707010372756e00010a0e010c0010001a03400c000b41000b");
+    private const string TightWasm =
+        "0061736d010000000105016000017f021501087a65686f735f7631087469636b735f6d730000030201000707010372756e00010a0e010c0010001a03400c000b41000b";
     // i32.const 7
-    private static readonly byte[] Seven = Convert.FromHexString("0061736d010000000105016000017f030201000707010372756e00000a0601040041070b");
+    private const string SevenWasm = "0061736d010000000105016000017f030201000707010372756e00000a0601040041070b";
 
     internal static void Start() => new Thread(Probe).Start();
 
     private static void Probe()
     {
         Log("ABORT_PROBE start");
-        bool passed = Case(1, Obedient, ObedientAot, WasmStatus.Ok, 0, 1000, out _);
-        passed &= Case(2, Deaf, DeafAot, WasmStatus.Aborted, AbortWatchdog.GraceMilliseconds, AbortWatchdog.GraceMilliseconds + 1000, out _);
-        passed &= Case(3, Tight, TightAot, WasmStatus.Aborted, AbortWatchdog.GraceMilliseconds, AbortWatchdog.GraceMilliseconds + 1000, out _);
+        bool passed = Case(1, ObedientAot, WasmStatus.Ok, 0, 1000, out _);
+        passed &= Case(2, DeafAot, WasmStatus.Aborted, AbortWatchdog.GraceMilliseconds, AbortWatchdog.GraceMilliseconds + 1000, out _);
+        passed &= Case(3, TightAot, WasmStatus.Aborted, AbortWatchdog.GraceMilliseconds, AbortWatchdog.GraceMilliseconds + 1000, out _);
         bool idle = !WasmRuntime.IsBusy;
         Log("ABORT_PROBE idle=" + (idle ? 1 : 0));
         // Mit Namen meldet der Lauf seriell "WASM Start abortprobe<n> Laufzeit=..."; der Gasttest verlangt dort aot.
@@ -44,7 +44,7 @@ internal static partial class CosmosAbortProbe
         WasmStatus status = WasmStatus.Trap;
         int result = 0;
         string message = string.Empty;
-        WasmRuntime.Enqueue(() => (Seven, SevenAot, null), "run", 0, new ProbeSession(),
+        WasmRuntime.Enqueue(() => (SevenAot, null), "run", new ProbeSession(),
             (s, r, m) => { status = s; result = r; message = m; finished.Set(); }, "abortprobe4");
         finished.WaitOne();
         Log($"ABORT_PROBE case=4 status={status} result={result} {message}");
@@ -53,7 +53,7 @@ internal static partial class CosmosAbortProbe
     }
 
     // Startet den Lauf, schliesst ihn nach dem ersten Hostaufruf und misst bis zu seinem Ende.
-    private static bool Case(int number, byte[] module, byte[] aot, WasmStatus expected, long minimumMilliseconds, long maximumMilliseconds,
+    private static bool Case(int number, byte[] aot, WasmStatus expected, long minimumMilliseconds, long maximumMilliseconds,
         out long elapsed)
     {
         var session = new ProbeSession();
@@ -61,7 +61,7 @@ internal static partial class CosmosAbortProbe
         var done = new ManualResetEvent(false);
         WasmStatus status = WasmStatus.Trap;
         string text = string.Empty;
-        WasmRuntime.Enqueue(() => (module, aot, null), "run", 0, session, (s, _, m) => { status = s; text = m; done.Set(); },
+        WasmRuntime.Enqueue(() => (aot, null), "run", session, (s, _, m) => { status = s; text = m; done.Set(); },
             "abortprobe" + number);
         elapsed = -1;
         if (!session.Started.WaitOne(30_000))

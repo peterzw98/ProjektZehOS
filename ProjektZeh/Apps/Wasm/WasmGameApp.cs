@@ -1,13 +1,11 @@
 #if ZEHOS_WASM
 using System;
 using System.Diagnostics;
-using System.IO;
 using System.Threading;
 using ProjektZeh.Graphics;
 using ProjektZeh.Input;
 using ProjektZeh.Packages;
 using ProjektZeh.Runtime.Wasm;
-using ProjektZeh.Storage;
 using ProjektZeh.UI;
 
 namespace ProjektZeh.Apps.Wasm;
@@ -29,7 +27,6 @@ internal sealed class WasmGameApp(PackageStore store, string packageId, UiPainte
     Func<string, string?>? saveRootPathFor = null, Func<string, string, string?>? createSaveRoot = null)
     : IApplication, IWasmSession
 {
-    private const int MaximumModuleBytes = 64 * 1024 * 1024;
     // Ohne Zeichnen in dieser Zeit ist das Fenster nicht sichtbar (Textshell, minimiert): die App pausiert.
     private const long VisibleTimeoutMilliseconds = 250;
     private readonly Stopwatch clock = Stopwatch.StartNew();
@@ -103,48 +100,25 @@ internal sealed class WasmGameApp(PackageStore store, string packageId, UiPainte
         running = true;
         // Nur der Pfad wird auf dem Aufrufer (Hauptschleife) ermittelt; das Anlegen der Ordner macht der Worker nach VerifyOnce.
         string? storagePath = acquired.Value!.Manifest.AllowsStorage ? saveRootPathFor?.Invoke(packageId) : null;
-        WasmRuntime.Enqueue(() => Load(acquired.Value!, storagePath), "_start", 0, this, Finished, packageId);
+        WasmRuntime.Enqueue(() => Load(acquired.Value!, storagePath), "_start", this, Finished, packageId);
     }
 
     // Laeuft auf dem Worker: die Dateien koennen nach der Installation veraendert worden sein und werden erneut geprueft.
     // Das .aot wird zusaetzlich bei jedem Start genau in den Bytes geprueft, die WAMR erhaelt (WasmEngineSelection.ReadAot).
-    /// <summary>Modul in 1-MiB-Abschnitten unter der Speicher-Sperre; null, wenn es groesser als erlaubt ist.</summary>
-    private static byte[]? ReadModule(string entry)
+    // Ohne passendes .aot startet die App nicht (N5-K Stufe 1): Meldung im Fenster und im Log, das Paket bleibt installiert.
+    private (byte[]? Aot, string? Error) Load(InstalledPackage package, string? storagePath)
     {
-        var stream = StorageLock.Run(() => new FileStream(entry, FileMode.Open, FileAccess.Read));
-        try
-        {
-            long length = StorageLock.Run(() => stream.Length);
-            if (length > MaximumModuleBytes) return null;
-            byte[] module = new byte[length];
-            StorageLock.ReadExactly(stream, module);
-            return module;
-        }
-        finally
-        {
-            StorageLock.Run(stream.Dispose);
-        }
-    }
-
-    private (byte[]? Module, byte[]? Aot, string? Error) Load(InstalledPackage package, string? storagePath)
-    {
-        lock (gate) if (exitRequested) return (null, null, "Start abgebrochen.");
+        lock (gate) if (exitRequested) return (null, "Start abgebrochen.");
+        // Vor der Pruefung aller Paketdateien: ohne .aot waere sie umsonst.
+        var aotFile = WasmEngineSelection.FindAot(package.Manifest, WasmEngineSelection.AotBuiltIn);
+        if (aotFile == null) return (null, WasmEngineSelection.WithoutAotMessage(packageId));
         var verified = store.VerifyOnce(package, CancellationToken.None);
-        if (!verified.IsOK()) return (null, null, verified.Message);
-        string entry = Path.Combine(package.FilesDirectory, package.Manifest.Entry);
-        byte[]? module = ReadModule(entry);
-        if (module == null) return (null, null, "App zu gross.");
-        byte[]? aot = null;
-        var aotFile = WasmEngineSelection.FindAot(package.Manifest, WasmEngineSelection.AotBuiltIn, WasmEngineSelection.AotEnabled);
-        if (aotFile != null)
-        {
-            var read = WasmEngineSelection.ReadAot(package.FilesDirectory, aotFile);
-            if (!read.IsOK()) return (null, null, read.Status.Message);
-            aot = read.Value;
-        }
+        if (!verified.IsOK()) return (null, verified.Message);
+        var read = WasmEngineSelection.ReadAot(package.FilesDirectory, aotFile);
+        if (!read.IsOK()) return (null, read.Status.Message);
         string? storage = storagePath == null ? null : createSaveRoot?.Invoke(packageId, storagePath);
         lock (gate) { root = package.FilesDirectory; allowsNetwork = package.Manifest.AllowsNetwork; saveRoot = storage; status = "Lade ..."; }
-        return (module, aot, null);
+        return (read.Value, null);
     }
 
     // Laeuft auf dem Worker, wenn das Modul endet.

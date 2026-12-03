@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Uebersetzt die Module der Abbruchprobe (CosmosAbortProbe, -p:ZehOSAbortProbe=true) mit compile-aot.sh in .aot und
 schreibt sie als Hex nach ProjektZeh/Runtime/Wasm/CosmosAbortProbe.Aot.cs. Seit N5-K laeuft die Probe unter WAMR; die
-.wasm-Bytes stehen weiter in CosmosAbortProbe.cs und sind die Quelle. Nur unter Linux (wamrc).
+.wasm-Bytes stehen als Hex-Konstanten <Name>Wasm in CosmosAbortProbe.cs und sind die Quelle. Nur unter Linux (wamrc).
 Aufruf: build-abort-probe.py <wamrc>"""
 import re
 import subprocess
@@ -22,7 +22,7 @@ def main():
     lines = []
     with tempfile.TemporaryDirectory() as work:
         for name in NAMES:
-            match = re.search(rf'byte\[\] {name} = Convert\.FromHexString\(\s*"([0-9a-f]+)"\);', source)
+            match = re.search(rf'const string {name}Wasm =\s*"([0-9a-f]+)";', source)
             if match is None:
                 sys.exit(f"{name}: Modul in {PROBE.name} nicht gefunden")
             wasm = Path(work) / f"{name}.wasm"
