@@ -165,6 +165,8 @@ Laufzeiten am 15. November 2026 (Windows, QEMU 10.2.2, alle Szenarien bestanden)
 | TCG, `--scenario all --starts 10`, Snapshot wiederverwendet | 164 s |
 | WHPX, `--scenario all`, ohne Snapshot | 198 s |
 
+Historie: Die Zeilen `aot` und `aotold` stammen aus der Zeit vor N5-K Stufe 1; `Laufzeit=wasm3`, `wasmaot` und der Rückfall auf wasm3 gibt es seitdem nicht mehr.
+
 | Prüfung (Stand dieses Skripts) | Ergebnis |
 | --- | --- |
 | Vorbereitung: `pkg install doom` (28 MB über HTTPS, lokales Testrepository) | installiert in 68 s (TCG) |

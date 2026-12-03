@@ -1,6 +1,7 @@
 # NetSurf als Offline-Paket
 
-Stand: 15. November 2026. NetSurf 3.11 läuft als separates `wasm32-wasip1`-Paket im bestehenden wasm3-Loader.
+Stand: 15. November 2026. NetSurf 3.11 läuft als separates `wasm32-wasip1`-Paket im Wasm-Loader des Kernels (damals wasm3;
+seit N5-K Stufe 1 ist wasm3 entfernt, Pakete starten über WAMR-AOT, siehe `docs/PACKAGE_FORMAT.md`).
 HTML, CSS, Links, Zurück, Scrollen und Formulareingabe sind im ZehOS-Gast unter QEMU geprüft.
 GPL-Code bleibt im Paket. Der Kernel ergänzt allgemeine Text-/Zeigereingabe und lesende Dateistatusabfragen.
 NetSurf ist noch nicht im öffentlichen Paketkatalog veröffentlicht.
@@ -50,7 +51,8 @@ die HTTPS-Fehlerseite; diese drei Inhalte werden visuell geprüft. Drei Speicher
 ## Bisheriger Nachweis
 
 - 445 Hosttests mit Warnungen als Fehler bestanden; native Release- und Recovery-Builds ohne Warnungen.
-- Acht native Tests verwenden die echte C-Brücke mit wasm3: Ereignislayout, unaligned Pointer,
+- Acht native Tests verwendeten die damalige C-Brücke mit wasm3 (mit N5-K entfernt; Nachfolger
+  `scripts/tests/wamr-call-host.c`): Ereignislayout, unaligned Pointer,
   Speicherende/Überlauf, lesende Dateiabfragen und Paketpfadgrenzen. Zwei Tests sichern wiederholte Builds
   mit neuen bzw. zuvor fehlgeschlagenen Patches ab. Der Browserbuild führt einen nativen Eingabetest aus.
 - Linux-CI-Lauf [43743357576](https://github.com/peterzw98/ProjektZehOS/actions/runs/43743357576):
