@@ -103,6 +103,10 @@ ZEHOS_QEMU_SMP=4 python3 scripts/test-ladybird-package-guest.py \
 
 Baue das Test-ISO mit `-p:ZehOSWasm=true`, `-p:ZehOSLinuxRun=true` und `-p:ZehOSPackageKeyPath=<Testschlüsselordner>/public.b64`. Im Gast lädt `pkg native update --from /data/testrepo` zuerst den signierten Katalog. Dann installiert `pkg native install --from /data/testrepo ladybird` die Kette. Die Probe prüft die Installation und Entfernung auf jeweils einer neu erzeugten Datenplatte. Sie startet keinen Browser.
 
+### Gestrippte Pakete
+
+`build-headless.sh` linkt mit `-Wl,--gc-sections` und prüft das auf der WebContent-Linkzeile. Das Testrepo baust du mit `--strip --debug-dir <Ordner>`: `build-ladybird-test-repo.py` paketiert Kopien mit `strip --strip-unneeded`, legt die Debuginfo als `<Name>.debug` (mit `.gnu_debuglink`) in den Ordner außerhalb des Pakets und bricht bei Dateien ab 100 MiB ab. Dateien ab 50 MiB werden mit Größe und SHA-256 ausgegeben. Der Messwert am echten Bau steht noch aus (Bauplatz).
+
 ### ELF, Lizenzen und erneutes Linken
 
 Führe die beiden Prüfungen im selben netzlosen Builder wie den Vollbau aus, mit `$work` unter `/work` und dem Rezept unter `/recipe`. Die Relink-Probe braucht einen beschreibbaren Ordner zur Ablage der Kopien.

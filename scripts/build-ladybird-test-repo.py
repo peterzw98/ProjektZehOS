@@ -2,6 +2,7 @@
 """Erstellt aus dem N6-Bau ein signiertes, lokales Format-2-Testrepo."""
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -29,6 +30,42 @@ RUNTIME_PACKAGES = ("musl", "libcxx", "openssl", "libcurl", "ca-certificates")
 
 def ladybird_programs(work: Path) -> dict[str, Path]:
     return {f"{APP}/bin/{name}": work / "build/bin" / name for name in PROGRAMS}
+
+
+def strip_programs(programs: dict[str, Path], output: Path, debug: Path | None) -> dict[str, Path]:
+    """Strippt Kopien der ELF-Programme (--strip-unneeded); Debuginfo landet in <debug>/<Name>.debug, nicht im Paket.
+
+    Die Bauausgabe bleibt unveraendert. Jede Kopie traegt eine .gnu_debuglink-Verknuepfung, sofern debug gesetzt ist.
+    """
+    output.mkdir(parents=True, exist_ok=True)
+    result = {}
+    for destination, source in programs.items():
+        copy = output / Path(destination).name
+        if debug is not None:
+            debug.mkdir(parents=True, exist_ok=True)
+            subprocess.run(["objcopy", "--only-keep-debug", str(source), str(debug / f"{copy.name}.debug")], check=True)
+        subprocess.run(["strip", "--strip-unneeded", "-o", str(copy), str(source)], check=True)
+        if debug is not None:
+            subprocess.run(["objcopy", f"--add-gnu-debuglink={debug / f'{copy.name}.debug'}", str(copy)], check=True)
+        result[destination] = copy
+    return result
+
+
+MAX_FILE = 100 * 1024 * 1024  # GitHub weist Dateien ab 100 MiB im Git zurueck
+
+
+def check_size_limit(files: dict[str, Path]) -> None:
+    """Meldet Groesse und SHA-256 jeder Datei ab 50 MiB und bricht bei Dateien ab 100 MiB ab."""
+    too_big = []
+    for destination, source in files.items():
+        size = source.stat().st_size
+        if size >= 50 * 1024 * 1024:
+            digest = hashlib.sha256(source.read_bytes()).hexdigest()
+            print(f"{destination}: {size} B ({size / 1048576:.1f} MiB) sha256={digest}", file=sys.stderr)
+        if size >= MAX_FILE:
+            too_big.append(destination)
+    if too_big:
+        raise SystemExit(f"Datei(en) ab 100 MiB: {', '.join(too_big)}")
 
 
 def files_below(source: Path, destination: str) -> dict[str, Path]:
@@ -83,7 +120,8 @@ def add_package(key: Path, repo: Path, spec: Path, files: dict[str, Path]) -> No
 
 
 def package_set(work: Path, dejavu: Path, temporary: Path, *, with_frontend: bool = False,
-                input_fixture: bool = False, navigation_fixture: bool = False):
+                input_fixture: bool = False, navigation_fixture: bool = False,
+                strip: bool = False, debug: Path | None = None):
     source = work / "source"
     share = work / "build/vcpkg_installed/x64-linux/share"
     programs = ladybird_programs(work)
@@ -97,6 +135,8 @@ def package_set(work: Path, dejavu: Path, temporary: Path, *, with_frontend: boo
         programs[entry] = work / "build/bin/ladybird-zehos"
         dependencies.append("libzehos>=1.0.0-r1")
         links["usr/bin/ladybird"] = "../lib/ladybird/bin/ladybird-zehos"
+    if strip:
+        programs = strip_programs(programs, temporary / "stripped", debug)
     app_spec = manifest(temporary, "ladybird", LADYBIRD_VERSION, "BSD-2-Clause", {
         "entry": entry, "capability": ["net"], "memory-mib": MEMORY_MIB, "exec": list(programs), "depends": dependencies,
         **({"name": "Ladybird"} if with_frontend else {}),
@@ -153,6 +193,8 @@ def main() -> int:
     parser.add_argument("--dejavu", type=Path, required=True, help="Entpacktes DejaVu-2.37-TTF-Quellarchiv")
     parser.add_argument("--key", type=Path, required=True, help="Privater Schlüssel für dieses lokale Testrepo")
     parser.add_argument("--repo", type=Path, required=True, help="Neues Verzeichnis für das signierte Testrepo")
+    parser.add_argument("--strip", action="store_true", help="Programme strippen (--strip-unneeded) statt Rohausgabe zu paketieren")
+    parser.add_argument("--debug-dir", type=Path, help="Mit --strip: Ordner ausserhalb des Pakets fuer die .debug-Dateien")
     parser.add_argument("--with-frontend", action="store_true", help="ZehOS-Fenster, Menüeintrag und lokale Teststartseite")
     fixture = parser.add_mutually_exclusive_group()
     fixture.add_argument("--input-fixture", action="store_true", help="Formular als Startseite für die Eingabeprobe")
@@ -161,6 +203,8 @@ def main() -> int:
     args = parser.parse_args()
     if (args.input_fixture or args.navigation_fixture or args.full_fixture) and not args.with_frontend:
         parser.error("Die gewählte Gastprobe setzt --with-frontend voraus")
+    if args.debug_dir and not args.strip:
+        parser.error("--debug-dir setzt --strip voraus")
     if args.repo.exists():
         parser.error("--repo muss ein neues Verzeichnis sein")
     args.repo.parent.mkdir(parents=True, exist_ok=True)
@@ -170,7 +214,10 @@ def main() -> int:
         repo.mkdir()
         for spec, files in package_set(args.work, args.dejavu, temporary, with_frontend=args.with_frontend,
                                        input_fixture=args.input_fixture or args.full_fixture,
-                                       navigation_fixture=args.navigation_fixture or args.full_fixture):
+                                       navigation_fixture=args.navigation_fixture or args.full_fixture,
+                                       strip=args.strip, debug=args.debug_dir):
+            if args.strip:
+                check_size_limit(files)
             add_package(args.key, repo, spec, files)
         subprocess.run(
             [sys.executable, str(ROOT / "scripts/package2.py"), "catalog", "--key", str(args.key),

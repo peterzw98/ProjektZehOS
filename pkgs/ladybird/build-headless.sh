@@ -38,6 +38,7 @@ cmake --preset Distribution -S "$src" -B "$build" \
     -DLADYBIRD_ENABLE_CCACHE=OFF -DLADYBIRD_ENABLE_LTO=OFF -DLADYBIRD_GENERATE_SYMBOL_FILES=OFF \
     -DLADYBIRD_ENABLE_CPPTRACE=OFF -DENABLE_INSTALL_FREEDESKTOP_FILES=OFF \
     -DBUILD_SHARED_LIBS=OFF -DCMAKE_SKIP_RPATH=ON \
+    -DCMAKE_EXE_LINKER_FLAGS_RELEASE=-Wl,--gc-sections \
     -Dpkgcfg_lib_LIBEDIT_ncurses:FILEPATH=/usr/lib/libncursesw.a \
     -DOPENSSL_SSL_LIBRARY:FILEPATH="$sysroot/usr/lib/libssl.so.3" \
     -DOPENSSL_CRYPTO_LIBRARY:FILEPATH="$sysroot/usr/lib/libcrypto.so.3" \
@@ -47,6 +48,12 @@ cmake --preset Distribution -S "$src" -B "$build" \
 link=$(ninja -C "$build" -t commands RequestServer | tail -n 1)
 if [[ "$link" != *"$sysroot/usr/lib/libcurl.so.4"* || "$link" == *libcurl.a* ]]; then
     echo 'RequestServer muss die gemeinsame N5-C-libcurl linken.' >&2
+    exit 1
+fi
+
+# N6-Größe: --gc-sections muss auf der WebContent-Linkzeile stehen (spart ca. 12 MiB, ABNAHME.md).
+if [[ "$(ninja -C "$build" -t commands WebContent | tail -n 1)" != *--gc-sections* ]]; then
+    echo 'WebContent-Linkzeile ohne --gc-sections.' >&2
     exit 1
 fi
 

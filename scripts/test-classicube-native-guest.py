@@ -56,6 +56,14 @@ def load(name: str, file: str):
     return module
 
 
+def linuxrun_text(serial: str) -> str:
+    """stdout aus den Zeilen LINUXRUN OUT, jedes Hexstueck fuer sich dekodiert (der Kernel spiegelt in Stuecken zu
+    hoechstens 256 Bytes). Schreibt eine andere CPU mitten in ein Stueck, bricht der Treffer dort ab; ein ungerader Rest
+    faellt weg, statt mit bytes.fromhex das ganze Protokoll zu verwerfen (N5-K, classicube smp4 KVM)."""
+    chunks = re.findall(r"LINUXRUN OUT ([0-9A-F]+)", serial)
+    return b"".join(bytes.fromhex(chunk[:len(chunk) & ~1]) for chunk in chunks).decode("latin-1")
+
+
 def package(key: Path, repo: Path, build: Path, pid: str) -> None:
     """Signiertes v2-Paket aus der Bauausgabe (manifest.toml ohne Dateizeilen, files/...)."""
     files = [f"{path}={path.relative_to(build / pid / 'files').as_posix()}"
@@ -371,8 +379,8 @@ def main() -> int:
         guest.log("Platte: " + ", ".join(sizes) + ", options.txt vorhanden")
 
     def memory_peak() -> tuple[int, int, int]:
-        # LINUXRUN OUT traegt stdout hexkodiert; Zeilen koennen ueber mehrere Ausgaben verteilt sein.
-        text = bytes.fromhex("".join(re.findall(r"LINUXRUN OUT ([0-9A-F]+)", serial_since(0)))).decode("latin-1")
+        # LINUXRUN OUT traegt stdout hexkodiert; Zeilen koennen ueber mehrere Stuecke verteilt sein.
+        text = linuxrun_text(serial_since(0))
         values = [(int(rss), int(size)) for rss, size in re.findall(r"ZEHOS_MEM peak VmRSS=(\d+) kB VmSize=(\d+) kB", text)]
         if not values:
             raise RuntimeError("Keine ZEHOS_MEM-Zeile (Testfassung mit TEST=1?)")
@@ -471,7 +479,7 @@ def main() -> int:
         time.sleep(3)
         close_window(run, mark)
         # Erst nach dem Ende lesen: Bei Menuestarts ist stdout kein Terminal, musl puffert voll und leert beim Exit.
-        text = bytes.fromhex("".join(re.findall(r"LINUXRUN OUT ([0-9A-F]+)", serial_since(mark)))).decode("latin-1")
+        text = linuxrun_text(serial_since(mark))
         rows = re.findall(r"(\d+)\.(\d) fps, je Bild: Raster (\d+), Mesh (\d+), Present (\d+), Rest (\d+) ms", text)
         for row in rows:
             print(f"Bericht {row[0]}.{row[1]} fps, Raster {row[2]}, Mesh {row[3]}, Present {row[4]}, Rest {row[5]} ms", flush=True)

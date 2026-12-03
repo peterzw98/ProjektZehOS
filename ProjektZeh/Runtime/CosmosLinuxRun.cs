@@ -290,7 +290,7 @@ internal static unsafe class CosmosLinuxRun
 
         // Spiegel ins serielle Protokoll für scripts/test-linux-abi.py (V5): rohe Bytes als Hex, Status wie run-linux.py.
         Serial("LINUXRUN BEGIN " + arguments[0]);
-        Outcome outcome = Run(file.Value!, arguments, envp, output, 120, data => Serial("LINUXRUN OUT " + Convert.ToHexString(data)), root,
+        Outcome outcome = Run(file.Value!, arguments, envp, output, 120, MirrorOut, root,
             exePath: exe);
         Serial("LINUXRUN END " + (outcome.Ran ? outcome.Status : "notrun " + outcome.Detail));
         if (!outcome.Ran)
@@ -372,7 +372,7 @@ internal static unsafe class CosmosLinuxRun
             }
 
             Serial("LINUXRUN BEGIN " + path);
-            Outcome outcome = Run(elf.Value!, argv, envp, output, 120, data => Serial("LINUXRUN OUT " + Convert.ToHexString(data)),
+            Outcome outcome = Run(elf.Value!, argv, envp, output, 120, MirrorOut,
                 exePath: exe, store: store, lease: lease);
             lease = null;
             Serial("LINUXRUN END " + (outcome.Ran ? outcome.Status : "notrun " + outcome.Detail));
@@ -503,7 +503,7 @@ internal static unsafe class CosmosLinuxRun
 
             var session = new LinuxTerminalSession(Thread.Sleep);
             string name = arguments[0];
-            run = new Running(new TerminalDescriptor(session) { Mirror = data => Serial("LINUXRUN OUT " + Convert.ToHexString(data)) })
+            run = new Running(new TerminalDescriptor(session) { Mirror = MirrorOut })
             {
                 Session = session,
                 Root = root,
@@ -646,7 +646,7 @@ internal static unsafe class CosmosLinuxRun
                 return;
             }
 
-            var run = new Running(new TerminalDescriptor(new SerialOutput()) { Mirror = data => Serial("LINUXRUN OUT " + Convert.ToHexString(data)) })
+            var run = new Running(new TerminalDescriptor(new SerialOutput()) { Mirror = MirrorOut })
             {
                 Store = store,
                 Lease = lease,
@@ -925,6 +925,9 @@ internal static unsafe class CosmosLinuxRun
     }
 
     private static void Serial(string text) => Cosmos.Kernel.System.Diagnostics.Log.WriteString(text + "\n");
+
+    // In Stücken, damit eine lange Ausgabe den Port nicht länger hält, als andere CPUs warten (LinuxRunMirror).
+    private static void MirrorOut(ReadOnlySpan<byte> data) => LinuxRunMirror.Write(data, Serial);
 
 #if ZEHOS_LINUX_KILL_PROBE
     /// <summary>
