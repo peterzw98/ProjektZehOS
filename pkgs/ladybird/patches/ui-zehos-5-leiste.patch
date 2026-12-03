@@ -1543,7 +1543,7 @@ index 0000000..da68653
 +
 +}
 diff --git a/UI/ZehOS/main.cpp b/UI/ZehOS/main.cpp
-index 3823bfe..d578b7c 100755
+index 3823bfe..4b2844e 100755
 --- a/UI/ZehOS/main.cpp
 +++ b/UI/ZehOS/main.cpp
 @@ -1,7 +1,7 @@
@@ -1609,7 +1609,7 @@ index 3823bfe..d578b7c 100755
                  return;
              if (event.key != KeyCode::Key_Invalid)
                  m_delivered_keys[index] = true;
-@@ -203,14 +209,18 @@ private:
+@@ -203,13 +209,20 @@ private:
      {
          auto type = Web::MouseEvent::Type::MouseMove;
          auto button = MouseButton::None;
@@ -1628,11 +1628,12 @@ index 3823bfe..d578b7c 100755
              button = static_cast<MouseButton>(event.code);
 -            // Ein unterhalb der Leiste begonnener Klick braucht sein Loslassen.
 -            if (over_address_bar && (event.type != ZEHOS_EV_BUTTON_UP || (m_buttons & button) == MouseButton::None))
--                return;
++            // Ein auf der Leiste begonnener Klick endet nicht in der Seite: kein MouseUp ohne MouseDown.
++            if (event.type == ZEHOS_EV_BUTTON_UP && (m_buttons & button) == MouseButton::None)
+                 return;
              if (event.type == ZEHOS_EV_BUTTON_DOWN) {
                  type = Web::MouseEvent::Type::MouseDown;
-                 m_buttons |= button;
-@@ -218,12 +228,11 @@ private:
+@@ -218,12 +231,11 @@ private:
                  type = Web::MouseEvent::Type::MouseUp;
                  m_buttons &= ~button;
              }
@@ -1647,7 +1648,7 @@ index 3823bfe..d578b7c 100755
          auto wheel = type == Web::MouseEvent::Type::MouseWheel ? -120.0 * event.code : 0.0;
          view.enqueue_input_event(Web::MouseEvent {
              .type = type,
-@@ -254,7 +263,7 @@ private:
+@@ -254,7 +266,7 @@ private:
          }
      }
  
@@ -1656,7 +1657,7 @@ index 3823bfe..d578b7c 100755
      Gfx::IntSize m_viewport { initial_window_size };
      std::array<bool, keys.size()> m_held {};
      std::array<bool, 256> m_delivered_keys {};
-@@ -304,7 +313,7 @@ public:
+@@ -304,7 +316,7 @@ public:
          return batch;
      }
  
@@ -1665,7 +1666,7 @@ index 3823bfe..d578b7c 100755
      {
          if (!displayed.shared_image_buffer)
              return;
-@@ -313,10 +322,11 @@ public:
+@@ -313,10 +325,11 @@ public:
              return;
          auto width = displayed.size.width();
          auto height = displayed.size.height();
@@ -1678,7 +1679,7 @@ index 3823bfe..d578b7c 100755
              || pitch % sizeof(u32) || pitch / sizeof(u32) > ZEHOS_MAX_STRIDE_PX
              || pitch / sizeof(u32) < static_cast<size_t>(width)) {
              if (!m_rejected_frame) {
-@@ -330,15 +340,17 @@ public:
+@@ -330,15 +343,17 @@ public:
          std::lock_guard lock(m_lock);
          if (m_done.load())
              return;
@@ -1701,7 +1702,7 @@ index 3823bfe..d578b7c 100755
          m_pending.stride = static_cast<int>(pitch / sizeof(u32));
          m_has_frame = true;
          m_wake.notify_one();
-@@ -526,20 +538,32 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+@@ -526,20 +541,32 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
      }
  
      Presentation presentation(fd);
@@ -1738,7 +1739,7 @@ index 3823bfe..d578b7c 100755
      application->ui_did_start();
      auto const& options = Hub::Application::browser_options();
      if (options.raw_urls.is_empty() || options.urls.is_empty()) {
-@@ -551,18 +575,19 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+@@ -551,18 +578,19 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
      }
  
      auto& loop = Core::EventLoop::current();
