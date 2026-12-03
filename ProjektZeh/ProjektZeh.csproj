@@ -44,6 +44,8 @@
     <ZehOSLinuxRun Condition="'$(ZehOSLinuxRunProbe)' == 'true'">true</ZehOSLinuxRun>
     <DefineConstants Condition="'$(ZehOSLinuxRun)' == 'true'">$(DefineConstants);ZEHOS_LINUX_RUN</DefineConstants>
     <DefineConstants Condition="'$(ZehOSLinuxRunProbe)' == 'true'">$(DefineConstants);ZEHOS_LINUX_RUN_PROBE</DefineConstants>
+    <!-- Ladybird N6-G: Befehl lbprobe listet die Prozesse des laufenden Linux-Laufs und beendet einen Dienst mit SIGKILL; nur Testbau mit ZehOSLinuxRun. -->
+    <DefineConstants Condition="'$(ZehOSLinuxRun)' == 'true' and '$(ZehOSLinuxKillProbe)' == 'true'">$(DefineConstants);ZEHOS_LINUX_KILL_PROBE</DefineConstants>
     <!-- N4-S5: Probe wie mit zehos.linuxsmp=1, ohne die Limine-Kommandozeile zu aendern (scripts/test-linux-all.py mit linuxsmp 1, Satz n4smp). -->
     <DefineConstants Condition="'$(ZehOSLinuxRunProbe)' == 'true' and '$(ZehOSLinuxRunSmp)' == 'true'">$(DefineConstants);ZEHOS_LINUX_RUN_SMP</DefineConstants>
     <!-- N4-Z: Probe wie mit zehos.linuxsmp=0 (Opt-out; seit N4-Z ist 1 die Vorgabe), test-linux-all.py mit linuxsmp 0. -->
