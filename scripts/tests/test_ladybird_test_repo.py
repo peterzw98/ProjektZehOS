@@ -67,3 +67,4 @@ class LadybirdTestRepoTests(unittest.TestCase):
         destination = "usr/lib/ladybird/share/Lagom/ladybird"
         self.assertEqual(resources[f"{destination}/zehos-start.html"].name, "static.html")
         self.assertEqual(resources[f"{destination}/nav.html"].name, "nav.html")
+        self.assertEqual(resources[f"{destination}/klick.html"].name, "klick.html")

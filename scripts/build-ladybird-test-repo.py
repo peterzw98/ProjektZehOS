@@ -98,6 +98,8 @@ def package_set(work: Path, dejavu: Path, temporary: Path, *, with_frontend: boo
             resources[f"{APP}/share/Lagom/ladybird/static.html"] = pages / "static.html"
         if navigation_fixture:
             resources[f"{APP}/share/Lagom/ladybird/nav.html"] = pages / "nav.html"
+            # Klickprobe N7-B7: zeigt, ob ein Klick in Fensterzeile 44 als Seitenzeile 0 ankommt.
+            resources[f"{APP}/share/Lagom/ladybird/klick.html"] = pages / "klick.html"
     pdfjs_destination = f"{APP}/share/Lagom/ladybird/pdfjs"
     transport = resources.pop(f"{pdfjs_destination}/pdfjs-ladybird-transport.mjs")
     resources[f"{pdfjs_destination}/web/pdfjs-ladybird-transport.mjs"] = transport
