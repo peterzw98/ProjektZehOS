@@ -635,9 +635,6 @@ public sealed class Kernel : Sys.Kernel
 #if ZEHOS_STORAGE_ROOT_PROBE
         if (RunStorageRootProbeAndPowerOff()) return;
 #endif
-#if ZEHOS_WASM_PROBE
-        if (!CosmosWasmProbe.Run()) { Stop(); return; }
-#endif
 #if ZEHOS_AOT_PROBE
         if (!CosmosAotProbe.Run()) { Stop(); return; }
         CosmosAotLoopProbe.Start(CosmosAotProbe.FixtureBytes(1));

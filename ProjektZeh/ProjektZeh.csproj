@@ -62,9 +62,7 @@
     <DefineConstants Condition="'$(ZehOSSecurityFileProbe)' == 'true'">$(DefineConstants);ZEHOS_SECURITY_PROBE;ZEHOS_SECURITY_FILE_PROBE</DefineConstants>
     <DefineConstants Condition="'$(ZehOSSecurityRecovery)' == 'true'">$(DefineConstants);ZEHOS_SECURITY_RECOVERY;ZEHOS_RECOVERY</DefineConstants>
     <ZehOSWasm Condition="'$(ZehOSWasm)' == ''">true</ZehOSWasm>
-    <ZehOSWasm Condition="'$(ZehOSWasmProbe)' == 'true'">true</ZehOSWasm>
     <DefineConstants Condition="'$(ZehOSWasm)' == 'true'">$(DefineConstants);ZEHOS_WASM</DefineConstants>
-    <DefineConstants Condition="'$(ZehOSWasmProbe)' == 'true'">$(DefineConstants);ZEHOS_WASM_PROBE</DefineConstants>
     <!-- WAMR-AOT-Lader: Standard an (#423, Peters Entscheidung vom 25.11.2026), -p:ZehOSWasmAot=false baut ohne ihn. Er braucht
          wasm3s freistehende C-Laufzeit und entfaellt deshalb mit ZehOSWasm=false. Recovery und Installer bleiben ohne WAMR:
          Einrichtung und Rettungsweg sollen ohne nativen App-Code auskommen. -->
