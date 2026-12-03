@@ -186,3 +186,18 @@ Die Probe wertet `LINUXRUN END exit 0` und das Fehlen von `LINUXRUN WINDOW SIGTE
 Die Spalte „Neustart“ zählt die erste neue PID des Programms. Bei den Diensten mit zwei Prozessen sah das so aus (die beendeten PIDs waren in allen drei Läufen dieselben): RequestServer, beendet 5 und 67, danach zwei neue Prozesse (88 und 95 bzw. 97), beide auch nach F5 noch da. WebContent, beendet 18 und 60, danach ein neuer Prozess (88); nach F5 lief statt seiner ein anderer (107). Dass Ladybird nach dem Absturz wieder genau so viele Prozesse hat wie vorher, belegt die Probe nicht. Nach F5 war das Formularfeld bei WebContent, RequestServer und Compositor wieder leer, die Eingabe vor dem Absturz geht also verloren. ImageDecoder startet der Hub nicht sofort neu: Ladybird fordert den Dienst erst beim nächsten Bild wieder an. Das Bild erschien danach unverändert. Einen Befund für einen Hub-Patch sehen wir hier nicht.
 
 Nicht geprüft: eine vCPU, TCG, WHPX und VMware. Ebenfalls nicht geprüft ist, wie sich ein Absturz während eines laufenden Ladevorgangs auswirkt. Die ISO enthält die N6-D-Korrektur für `PackageRootStore` noch nicht, weil sie auf `1607d4b3` beruht. Der Merge von `story/ladybird` brachte nur diese Kerneländerung mit, die Probe selbst bleibt davon unberührt.
+
+## N7-B2b und N7-B3 Fehlerseiten und Suche
+
+Geprüfter Story-Stand `c0610786`. `ladybird-zehos` und `WebContent` wurden im bestehenden musl-Builder mit den Patches für Leiste, Fehlerseiten und Suche neu gebaut. Das signierte Testrepo enthält `start.html` als `about:newtab` und die drei Fehlerseiten in `ladybird-libs`. Für die Suche wurde ausschließlich `Chrome.cpp` mit `ZEHOS_TESTBUILD` gebaut. Die isolierte Test-ISO setzt `ZEHOS_SEARCH_URL` auf den lokalen HTTP-Testserver. SHA-256 der ISO `9d4d5e5094c6772fd6ad47262926197e4a3f8e6130f2cb897df71ebf7d8ee1ef`.
+
+Die Hostprüfungen für Zeichenfunktionen, Leiste und Suche bestanden. Die gezielten Python-Suiten für die Seiten und den Testpaketbauer bestanden mit elf beziehungsweise sechs Tests.
+
+| Gastkonfiguration | Startseite | Fehlerseiten | Lokale Suche | P1-Vergleich |
+| --- | --- | --- | --- | --- |
+| KVM, eine vCPU | „Neuer Tab“ | 3/3 | `GET /search?q=zehos+test`, HTTP 200 | Referenz |
+| KVM, vier vCPUs | „Neuer Tab“ | 3/3 | `GET /search?q=zehos+test`, HTTP 200 | 0 / 35.112 abweichende Pixel |
+
+Die Fehlerseiten zeigten die Titel „Server nicht erreichbar“ am geschlossenen Testport, „Verbindung nicht sicher“ beim lokal präsentierten, nicht vertrauenswürdigen Zertifikat und „Adresse ungültig“ bei einer unbekannten `about:`-Seite. In beiden Läufen blieb der HTTPS-Request nach dem Zertifikatsfehler aus. Die Suche leitete zwei Wörter aus dem Adressfeld an den lokalen Testserver und erhielt „ZehOS Suchtest“. Beide Browserprozesse endeten geordnet mit Exit 0.
+
+Das [P1-Referenzbild](tests/chrome-draw/reference-p1.png) ist 798 × 44 Pixel groß und zeigt `about:newtab` nach dem Laden. Beide Gastbilder liefern SHA-256 `fe0b165f2e2537cd1c9db2880518bc8a682dd2d7a1e5ad2b34e25b2dde68c6c0`. TCG, WHPX und VMware wurden für B2b/B3 nicht ausgeführt.
