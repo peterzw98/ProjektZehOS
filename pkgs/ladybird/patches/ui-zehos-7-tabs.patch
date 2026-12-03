@@ -1,0 +1,807 @@
+diff --git a/UI/ZehOS/Chrome.cpp b/UI/ZehOS/Chrome.cpp
+index f643c68..517745a 100644
+--- a/UI/ZehOS/Chrome.cpp
++++ b/UI/ZehOS/Chrome.cpp
+@@ -8,6 +8,7 @@
+ #include <chrono>
+ #include <cstdlib>
+ #include <cstring>
++#include <utility>
+ #include <zehos/zehos.h>
+
+ namespace ZehOS {
+@@ -57,15 +58,20 @@ void Chrome::update(Hub::ViewState const& state)
+
+ void Chrome::tick()
+ {
+-    m_bar.tick(now_ms());
++    auto now = now_ms();
++    m_bar.tick(now);
++    auto step = now / 100;
++    if (step != m_spinner_step && std::any_of(m_tabs.begin(), m_tabs.end(), [](auto const& tab) { return tab.loading; }))
++        m_tabs_redraw = true;
++    m_spinner_step = step;
+ }
+
+ bool Chrome::take_redraw()
+ {
+-    if (!m_bar.take_redraw())
+-        return false;
+-    m_cache_valid = false;
+-    return true;
++    auto bar_dirty = m_bar.take_redraw();
++    if (bar_dirty)
++        m_cache_valid = false;
++    return std::exchange(m_tabs_redraw, false) || bar_dirty;
+ }
+
+ bool Chrome::handle_key(Hub::View& view, Web::KeyEvent const& event)
+@@ -192,6 +198,7 @@ void Chrome::paint(u32* pixels, int width, int rows, int stride) const
+     if (m_bar.invalid()) {
+         // Mit Sprechblase direkt ins Bild, sie liegt ueber der Seite (selten, kein Zwischenspeicher).
+         m_bar.paint(pixels, width, rows, stride);
++        paint_tabs(pixels, width, rows, stride);
+         return;
+     }
+     if (!m_cache_valid || m_bar.redraw_pending() || m_cache_width != width) {
+@@ -202,6 +209,209 @@ void Chrome::paint(u32* pixels, int width, int rows, int stride) const
+     }
+     for (int y = 0; y < chrome_rows; ++y)
+         std::memcpy(pixels + static_cast<size_t>(y) * stride, m_cache.data() + static_cast<size_t>(y) * width, width * sizeof(u32));
++    paint_tabs(pixels, width, rows, stride);
++}
++
++void Chrome::update_tabs(std::vector<Tab> tabs, size_t active, bool can_add)
++{
++    m_tabs = std::move(tabs);
++    m_active_tab = active;
++    m_can_add_tab = can_add;
++    if (m_menu_selection >= m_tabs.size())
++        m_menu_selection = active;
++    if (!Tabs::Layout(m_tab_width, m_tabs.size(), m_active_tab).overflow_rect().w)
++        close_tab_menu();
++    m_tabs_redraw = true;
++}
++
++void Chrome::set_tab_area(int width, int rows)
++{
++    m_tab_width = width;
++    m_tab_rows = rows;
++    if (!Tabs::Layout(width, m_tabs.size(), m_active_tab).overflow_rect().w)
++        close_tab_menu();
++}
++
++void Chrome::close_tab_menu()
++{
++    if (std::exchange(m_tab_menu_open, false))
++        m_tabs_redraw = true;
++}
++
++void Chrome::dismiss()
++{
++    m_bar.close();
++    close_tab_menu();
++}
++
++bool Chrome::handle_tab_key(Web::KeyEvent const& event, TabCommand& command)
++{
++    using namespace Web::UIEvents;
++    if (m_tabs.empty())
++        return false;
++    if (event.modifiers == Mod_Ctrl) {
++        switch (event.key) {
++        case Key_T:
++            if (!event.repeat && m_can_add_tab)
++                command.action = TabAction::New;
++            return true;
++        case Key_W:
++            if (!event.repeat)
++                command = { TabAction::Close, m_active_tab };
++            return true;
++        case Key_PageUp:
++        case Key_PageDown: {
++            auto delta = event.key == Key_PageUp ? m_tabs.size() - 1 : 1;
++            command = { TabAction::Select, (m_active_tab + delta) % m_tabs.size() };
++            return true;
++        }
++        default:
++            break;
++        }
++    }
++    // Esc ohne Adressfang bleibt fuer die Textshell-Recovery reserviert.
++    if (!m_tab_menu_open || !Tabs::Layout(m_tab_width, m_tabs.size(), m_active_tab).overflow_rect().w || event.modifiers != Mod_None)
++        return false;
++    switch (event.key) {
++    case Key_Up:
++        if (m_menu_selection > 0)
++            --m_menu_selection;
++        break;
++    case Key_Down:
++        if (m_menu_selection + 1 < m_tabs.size())
++            ++m_menu_selection;
++        break;
++    case Key_Return:
++        command = { TabAction::Select, m_menu_selection };
++        close_tab_menu();
++        break;
++    default:
++        return false;
++    }
++    m_tabs_redraw = true;
++    return true;
++}
++
++namespace {
++constexpr int menu_row_height = 30;
++
++size_t first_menu_row(size_t selection, size_t count)
++{
++    return selection >= count ? selection - count + 1 : 0;
++}
++}
++
++Draw::Rect Chrome::tab_menu(int width, int rows) const
++{
++    auto menu_width = std::max(0, std::min(width - 16, 300));
++    auto visible = std::min(m_tabs.size(), static_cast<size_t>(std::max(0, rows - 54) / menu_row_height));
++    return { width - menu_width - 8, 40, menu_width, static_cast<int>(visible) * menu_row_height + 8 };
++}
++
++bool Chrome::handle_tab_mouse(int x, int y, u8 type, u8 button, TabCommand& command)
++{
++    Tabs::Layout layout(m_tab_width, m_tabs.size(), m_active_tab);
++    auto menu = tab_menu(m_tab_width, m_tab_rows);
++    auto over_tabs = y >= 0 && y < Tabs::Layout::height;
++    auto over_menu = m_tab_menu_open && layout.overflow_rect().w && menu.contains(x, y);
++    if (type == ZEHOS_EV_POINTER_MOVE && (over_tabs || over_menu || m_tab_y >= 0)) {
++        m_tab_x = x;
++        m_tab_y = over_tabs || over_menu ? y : -1;
++        m_tabs_redraw = true;
++    }
++    if (type != ZEHOS_EV_BUTTON_DOWN || button != 1)
++        return over_tabs || over_menu;
++    if (layout.overflow_rect().contains(x, y)) {
++        m_bar.close();
++        m_tab_menu_open = !m_tab_menu_open;
++        m_menu_selection = m_active_tab;
++        m_tabs_redraw = true;
++        return true;
++    }
++    if (over_menu) {
++        auto visible = static_cast<size_t>((menu.h - 8) / menu_row_height);
++        if (visible && y >= menu.y + 4 && y < menu.bottom() - 4) {
++            command = { TabAction::Select, first_menu_row(m_menu_selection, visible) + static_cast<size_t>((y - menu.y - 4) / menu_row_height) };
++            close_tab_menu();
++        }
++        return true;
++    }
++    close_tab_menu();
++    if (layout.add_rect().contains(x, y) && m_can_add_tab)
++        command.action = TabAction::New;
++    for (size_t slot = 0; slot < layout.visible_count(); ++slot) {
++        if (layout.tab_rect(slot).contains(x, y)) {
++            command = { layout.close_rect(slot).contains(x, y) ? TabAction::Close : TabAction::Select, layout.tab_index(slot) };
++            break;
++        }
++    }
++    return over_tabs;
++}
++
++void Chrome::paint_tabs(u32* pixels, int width, int rows, int stride) const
++{
++    if (m_tabs.empty())
++        return;
++    Tabs::Layout layout(width, m_tabs.size(), m_active_tab);
++    Draw::Canvas canvas(pixels, width, rows, stride);
++    auto const& theme = chrome_theme(false);
++    auto& font = *m_font;
++    auto text = [&](Draw::Rect box, std::vector<uint32_t> const& label, u32 color) {
++        if (box.w <= 0)
++            return;
++        canvas.set_clip(box);
++        font.draw(canvas, box.x, box.y + (box.h - font.line_height()) / 2 + font.ascent(), label.data(), label.size(), color, box.w);
++        canvas.set_clip({ 0, 0, width, rows });
++    };
++    auto button = [&](Draw::Rect rect, Icons::Icon icon, bool enabled) {
++        if (!rect.w)
++            return;
++        if (enabled && rect.contains(m_tab_x, m_tab_y))
++            canvas.fill_rounded_rect(rect, 6, theme.tab_hover);
++        Icons::draw(canvas, icon, rect.x + (rect.w - 16) / 2, rect.y + (rect.h - 16) / 2, enabled ? theme.muted : theme.line);
++    };
++    for (size_t slot = 0; slot < layout.visible_count(); ++slot) {
++        auto rect = layout.tab_rect(slot);
++        auto index = layout.tab_index(slot);
++        auto const& tab = m_tabs[index];
++        if (index == m_active_tab || rect.contains(m_tab_x, m_tab_y))
++            canvas.fill_rounded_rect(rect, 8, index == m_active_tab ? theme.bar : theme.tab_hover);
++        auto tile = Draw::Rect { rect.x + 8, rect.y + 7, 18, 18 };
++        if (tab.loading) {
++            auto angle = static_cast<float>(m_spinner_step % 12) * 30;
++            Icons::Detail::arc(canvas, tile.x, tile.y, 9, 9, 6, angle, angle + 260, theme.accent);
++        } else {
++            canvas.fill_rounded_rect(tile, 4, tab.color);
++            auto x = tile.x + (tile.w - font.glyph(tab.initial).advance) / 2;
++            font.draw_glyph(canvas, x, tile.y + (tile.h - font.line_height()) / 2 + font.ascent(), tab.initial, 0xffffff);
++        }
++        auto close = layout.close_rect(slot);
++        text({ tile.right() + 6, rect.y, close.x - tile.right() - 8, rect.h }, tab.title, theme.text);
++        button(close, Icons::Icon::Close, true);
++    }
++    auto add = layout.add_rect();
++    button(add, Icons::Icon::Plus, m_can_add_tab);
++    button(layout.overflow_rect(), Icons::Icon::Chevron, true);
++    if (m_tab_menu_open && layout.overflow_rect().w) {
++        auto menu = tab_menu(width, rows);
++        auto visible = static_cast<size_t>((menu.h - 8) / menu_row_height);
++        auto first = first_menu_row(m_menu_selection, visible);
++        canvas.shadow(menu, 12, 4, 5, theme.shadow, 96);
++        canvas.fill_rounded_rect(menu, 12, theme.bar);
++        for (size_t row = 0; row < visible; ++row) {
++            auto index = first + row;
++            Draw::Rect rect { menu.x + 4, menu.y + 4 + static_cast<int>(row) * menu_row_height, menu.w - 8, menu_row_height };
++            if (index == m_menu_selection || rect.contains(m_tab_x, m_tab_y))
++                canvas.fill_rounded_rect(rect, 6, theme.tab_hover);
++            text({ rect.x + 8, rect.y, rect.w - 16, rect.h }, m_tabs[index].title, theme.text);
++        }
++    }
++    if (!m_can_add_tab && add.contains(m_tab_x, m_tab_y)) {
++        static auto const label = code_points("Tab-Limit erreicht"sv);
++        Draw::Rect tip { std::max(0, std::min(add.x, width - 146)), 38, std::min(width, 146), 28 };
++        canvas.fill_rounded_rect(tip, 6, theme.bar);
++        text({ tip.x + 8, tip.y, tip.w - 16, tip.h }, label, theme.text);
++    }
+ }
+
+ }
+diff --git a/UI/ZehOS/Chrome.h b/UI/ZehOS/Chrome.h
+index 073523c..4562550 100644
+--- a/UI/ZehOS/Chrome.h
++++ b/UI/ZehOS/Chrome.h
+@@ -5,6 +5,7 @@
+ // die Logik steckt Ladybird-frei in ChromeBar.h, hier wird sie an Hub::View und Web::KeyEvent angeschlossen.
+
+ #include "ChromeBar.h"
++#include "ChromeTabs.h"
+ #include <memory>
+ #include <Hub/View.h>
+ #include <LibWebCommon/Page/InputEvent.h>
+@@ -26,10 +27,41 @@ public:
+
+     // Ergaenzungen zum Plan: Ladebalken weiterschalten (16-ms-Takt des Frontends) und Zeile schliessen (ZEHOS_EV_RESET).
+     void tick();
+-    void dismiss() { m_bar.close(); }
++    void dismiss();
++
++    struct Tab {
++        std::vector<uint32_t> title;
++        uint32_t initial;
++        uint32_t color;
++        bool loading;
++    };
++    enum class TabAction { None, New, Select, Close };
++    struct TabCommand {
++        TabAction action { TabAction::None };
++        size_t index { 0 };
++    };
++    void update_tabs(std::vector<Tab>, size_t active, bool can_add);
++    void set_tab_area(int width, int rows);
++    bool handle_tab_key(Web::KeyEvent const&, TabCommand&);
++    bool handle_tab_mouse(int x, int y, u8 type, u8 button, TabCommand&);
+
+ private:
+     void run(Hub::View&, ChromeBar::Command);
++    void paint_tabs(u32* pixels, int width, int rows, int stride) const;
++    Draw::Rect tab_menu(int width, int rows) const;
++    void close_tab_menu();
++
++    std::vector<Tab> m_tabs;
++    size_t m_active_tab { 0 };
++    size_t m_menu_selection { 0 };
++    bool m_can_add_tab { true };
++    bool m_tab_menu_open { false };
++    bool m_tabs_redraw { true };
++    int m_tab_x { -1 };
++    int m_tab_y { -1 };
++    int m_tab_width { 0 };
++    int m_tab_rows { 0 };
++    long long m_spinner_step { 0 };
+
+     std::unique_ptr<Draw::Font> m_font;
+     mutable ChromeBar m_bar;
+diff --git a/UI/ZehOS/ChromeTabs.h b/UI/ZehOS/ChromeTabs.h
+new file mode 100644
+index 0000000..1b0409b
+--- /dev/null
++++ b/UI/ZehOS/ChromeTabs.h
+@@ -0,0 +1,58 @@
++/* SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++
++#include "ChromeDraw.h"
++#include <algorithm>
++
++namespace ZehOS::Tabs {
++
++class Layout {
++public:
++    static constexpr int height = 40;
++
++    Layout(int width, size_t count, size_t active)
++        : m_width(width)
++        , m_active(active)
++    {
++        constexpr int min_step = 100;
++        auto without_menu = std::min(7, std::max(0, width - 48) / min_step);
++        m_overflow = count > static_cast<size_t>(without_menu);
++        auto capacity = m_overflow ? std::min(7, std::max(0, width - 84) / min_step) : without_menu;
++        m_visible = std::min(count, static_cast<size_t>(capacity));
++        if (!m_visible && m_overflow && count && width >= 132) {
++            m_visible = 1;
++            m_tab_width = width - 88;
++        } else if (m_visible) {
++            m_tab_width = m_overflow ? 96
++                                     : std::min(180, (width - 48) / static_cast<int>(m_visible) - 4);
++        }
++    }
++
++    size_t visible_count() const { return m_visible; }
++    size_t tab_index(size_t slot) const { return slot + 1 == m_visible && m_active >= m_visible ? m_active : slot; }
++    Draw::Rect tab_rect(size_t slot) const
++    {
++        return slot < m_visible ? Draw::Rect { 8 + static_cast<int>(slot) * (m_tab_width + 4), 4, m_tab_width, 32 } : Draw::Rect {};
++    }
++    Draw::Rect close_rect(size_t slot) const
++    {
++        auto tab = tab_rect(slot);
++        return tab.w ? Draw::Rect { tab.right() - 26, 10, 20, 20 } : Draw::Rect {};
++    }
++    Draw::Rect add_rect() const
++    {
++        if (m_width < (m_overflow ? 84 : 48))
++            return {};
++        return { m_overflow ? m_width - 76 : 8 + static_cast<int>(m_visible) * (m_tab_width + 4), 4, 32, 32 };
++    }
++    Draw::Rect overflow_rect() const { return m_overflow && m_width >= 48 ? Draw::Rect { m_width - 40, 4, 32, 32 } : Draw::Rect {}; }
++
++private:
++    int m_width;
++    size_t m_active;
++    size_t m_visible { 0 };
++    int m_tab_width { 0 };
++    bool m_overflow { false };
++};
++
++}
+diff --git a/UI/ZehOS/main.cpp b/UI/ZehOS/main.cpp
+index dd91afd..6c873b3 100755
+--- a/UI/ZehOS/main.cpp
++++ b/UI/ZehOS/main.cpp
+@@ -4,6 +4,7 @@
+ #include "Chrome.h"
+ #include <AK/HashTable.h>
+ #include <AK/LexicalPath.h>
++#include <AK/Utf8View.h>
+ #include <AK/Vector.h>
+ #include <Hub/Application.h>
+ #include <LibCore/EventLoop.h>
+@@ -13,6 +14,7 @@
+ #include <LibMain/Main.h>
+ #include <LibURL/URL.h>
+ #include <LibWebCommon/Page/InputEvent.h>
++#include <algorithm>
+ #include <array>
+ #include <LibWebCommon/WebView/Utilities.h>
+ #include <atomic>
+@@ -119,10 +121,17 @@ public:
+     {
+     }
+
+-    void dispatch(Hub::View& view, InputBatch const& batch)
++    void dispatch(InputBatch const& batch, auto const& active_view, auto const& apply_command)
+     {
+-        if (batch.size == 0)
+-            flush_key(view);
++        auto apply_pending = [&] {
++            auto command = exchange(m_tab_command, Chrome::TabCommand {});
++            if (command.action != Chrome::TabAction::None)
++                apply_command(command);
++        };
++        if (batch.size == 0) {
++            flush_key(active_view());
++            apply_pending();
++        }
+
+         for (size_t i = 0; i < batch.size; ++i) {
+             auto const& event = batch.events[i];
+@@ -134,17 +143,20 @@ public:
+                     m_pending_key->code_point = static_cast<u32>(event.code);
+                     m_pending_key->should_insert_text = true;
+                 }
+-                flush_key(view);
++                flush_key(active_view());
++                apply_pending();
+                 continue;
+             }
+             if (event.type == ZEHOS_EV_RESET) {
+                 m_pending_key.clear();
+-                reset(view);
++                reset(active_view());
+                 m_chrome.dismiss();
+                 continue;
+             }
+
+-            flush_key(view);
++            flush_key(active_view());
++            apply_pending();
++            auto& view = active_view();
+             switch (event.type) {
+             case ZEHOS_EV_KEY_DOWN:
+             case ZEHOS_EV_KEY_UP:
+@@ -160,11 +172,23 @@ public:
+             default:
+                 break;
+             }
++            apply_pending();
++        }
++    }
++
++    void release_delivered(Hub::View& view)
++    {
++        m_pending_key.clear();
++        for (size_t key = 0; key < m_delivered_keys.size(); ++key) {
++            if (exchange(m_delivered_keys[key], false))
++                view.enqueue_input_event(Web::KeyEvent { Web::KeyEvent::Type::KeyUp, static_cast<KeyCode>(key) });
+         }
+-        if (batch.viewport.has_value() && *batch.viewport != m_viewport) {
+-            m_viewport = *batch.viewport;
+-            view.set_window_size(m_viewport);
+-            view.set_viewport(page_size(m_viewport, m_chrome).to_type<Web::DevicePixels>(), 1.0);
++        if (exchange(m_buttons, MouseButton::None) != MouseButton::None) {
++            view.enqueue_input_event(Web::MouseEvent {
++                .type = Web::MouseEvent::Type::MouseCancel,
++                .position = m_position,
++                .screen_position = m_position,
++            });
+         }
+     }
+
+@@ -186,6 +210,12 @@ private:
+     {
+         auto index = static_cast<u8>(event.key);
+         if (event.type == Web::KeyEvent::Type::KeyDown) {
++            Chrome::TabCommand command;
++            if (m_chrome.handle_tab_key(event, command)) {
++                if (command.action != Chrome::TabAction::None)
++                    m_tab_command = command;
++                return;
++            }
+             if (m_chrome.handle_key(view, event))
+                 return;
+             if (event.key != KeyCode::Key_Invalid)
+@@ -212,6 +242,12 @@ private:
+         // Die Leiste bekommt den Zeiger zuerst. Haelt die Seite einen Knopf (Ziehen aus der Seite), gehen Knopf und Bewegung
+         // weiter an die Seite, damit sie ihr Loslassen bekommt; die Leiste sieht dann nur die Bewegung (Hover).
+         if (m_buttons == MouseButton::None) {
++            Chrome::TabCommand command;
++            if (!m_chrome.editing() && m_chrome.handle_tab_mouse(event.x, event.y, static_cast<u8>(event.type), static_cast<u8>(event.code), command)) {
++                if (command.action != Chrome::TabAction::None)
++                    m_tab_command = command;
++                return;
++            }
+             if (m_chrome.handle_mouse(view, event.x, event.y, static_cast<u8>(event.type), static_cast<u8>(event.code)))
+                 return;
+         } else if (event.type == ZEHOS_EV_POINTER_MOVE) {
+@@ -253,21 +289,11 @@ private:
+     void reset(Hub::View& view)
+     {
+         m_held.fill(false);
+-        for (size_t key = 0; key < m_delivered_keys.size(); ++key) {
+-            if (exchange(m_delivered_keys[key], false))
+-                view.enqueue_input_event(Web::KeyEvent { Web::KeyEvent::Type::KeyUp, static_cast<KeyCode>(key) });
+-        }
+-        if (exchange(m_buttons, MouseButton::None) != MouseButton::None) {
+-            view.enqueue_input_event(Web::MouseEvent {
+-                .type = Web::MouseEvent::Type::MouseCancel,
+-                .position = m_position,
+-                .screen_position = m_position,
+-            });
+-        }
++        release_delivered(view);
+     }
+
+     Chrome& m_chrome;
+-    Gfx::IntSize m_viewport { initial_window_size };
++    Chrome::TabCommand m_tab_command;
+     std::array<bool, keys.size()> m_held {};
+     std::array<bool, 256> m_delivered_keys {};
+     Optional<Web::KeyEvent> m_pending_key;
+@@ -316,6 +342,25 @@ public:
+         return batch;
+     }
+
++    void present_blank(Gfx::IntSize size, Chrome const& chrome)
++    {
++        std::lock_guard lock(m_lock);
++        if (m_done.load())
++            return;
++        auto count = static_cast<size_t>(size.width()) * size.height();
++        if (auto result = m_pending.pixels.try_resize(count, true); result.is_error()) {
++            warnln("ZehOS: Bildpuffer nicht verfuegbar: {}", result.error());
++            return;
++        }
++        std::fill_n(m_pending.pixels.data(), count, 0x00ffffff);
++        chrome.paint(m_pending.pixels.data(), size.width(), size.height(), size.width());
++        m_pending.width = size.width();
++        m_pending.height = size.height();
++        m_pending.stride = size.width();
++        m_has_frame = true;
++        m_wake.notify_one();
++    }
++
+     void did_present_frame(WebView::PageBackingStores::Frame const& displayed, Chrome const& chrome)
+     {
+         if (!displayed.shared_image_buffer)
+@@ -541,67 +586,217 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+     }
+
+     Presentation presentation(fd);
+-    Chrome chrome(ZehOS::ChromeLevel::P1);
+-    Hub::View::InitialState state;
+-    state.system_theme = move(theme);
+-    state.local_backing_stores = true;
+-    auto& view = application->create_view(move(state));
+-    view.set_window_size(size);
+-    view.set_viewport(page_size(size, chrome).to_type<Web::DevicePixels>(), 1.0);
+-    view.set_system_visibility_state(Web::HTML::VisibilityState::Visible);
+-    application->set_active_view(view.view_id());
+-    view.on_ready_to_paint = [&] {
+-        if (auto frame = view.backing_stores().displayed_frame(); frame.has_value())
+-            presentation.did_present_frame(*frame, chrome);
++    Chrome chrome(ZehOS::ChromeLevel::P2);
++    chrome.set_tab_area(size.width(), size.height());
++    InputTranslator input(chrome);
++    auto& loop = Core::EventLoop::current();
++    // Vorlaeufige Obergrenze fuer B4. Die Gastmessung mit drei Tabs bleibt Teil der Abnahme.
++    constexpr size_t max_tabs = 8;
++    Vector<Hub::View*> views;
++    Vector<u64> pending_closes;
++    size_t active = 0;
++    bool repaint = true;
++    bool closing = false;
++    auto sync_size = [&](Hub::View& view) {
++        view.set_window_size(size);
++        view.set_viewport(page_size(size, chrome).to_type<Web::DevicePixels>(), 1.0);
+     };
+-    // Ohne UI-Prozess bleibt push_state_to_ui stumm (Hub/View.cpp: ConnectionFromUI::the() ist null). Die Leiste
+-    // liest den Stand deshalb selbst, an denselben Stellen, an denen View ihn sonst an die UI schickt.
+-    auto refresh = [&] { chrome.update(view.current_state()); };
+-    view.on_load_start = [&] { refresh(); };
+-    view.on_load_finish = [&](URL::URL const& url) {
+-        refresh();
+-        outln("ZEHOS_PAGE {}", url);
++    auto refresh = [&] {
++        if (closing)
++            return;
++        std::vector<Chrome::Tab> tabs;
++        tabs.reserve(views.size());
++        constexpr u32 colors[] { 0x43548c, 0x44749a, 0x657742, 0x885487, 0x98603f };
++        for (auto* view : views) {
++            auto const& url = view->displayed_url();
++            // about:blank und data: haben keinen Host; serialized_host setzt einen voraus.
++            auto host = url.host().has_value() ? url.serialized_host() : StringView {};
++            auto utf8_title = view->title().to_well_formed_utf8();
++            auto title = utf8_title.bytes_as_string_view();
++            if (title.is_empty())
++                title = host.is_empty() ? "Neuer Tab"sv : host;
++            Chrome::Tab tab { {}, 'N', colors[host.hash() % 5], view->is_loading() };
++            if (!host.is_empty())
++                tab.initial = to_ascii_uppercase(host[0]);
++            for (auto code_point : Utf8View(title)) {
++                if (tab.title.size() == 160)
++                    break;
++                tab.title.push_back(code_point);
++            }
++            tabs.push_back(std::move(tab));
++        }
++        chrome.update_tabs(std::move(tabs), active, views.size() < max_tabs);
++        chrome.update(views[active]->current_state());
+     };
+-    view.on_url_change = [&](URL::URL const&) { refresh(); };
+-    // N7-B2b: Titelmarke fuer Gasttests (Fehlerseiten tragen ihre Art im Titel); stdout ist eine Pipe, wird beim Ende geleert.
+-    view.on_title_change = [&](Utf16String const& title) {
++    auto activate = [&](size_t index) {
++        if (index != active) {
++            auto& previous = *views[active];
++            input.release_delivered(previous);
++            previous.set_system_visibility_state(Web::HTML::VisibilityState::Hidden);
++        }
++        chrome.dismiss();
++        active = index;
++        auto& next = *views[active];
++        application->set_active_view(next.view_id());
++        sync_size(next);
++        next.set_system_visibility_state(Web::HTML::VisibilityState::Visible);
+         refresh();
+-        outln("ZEHOS_TITLE {}", title);
++        repaint = true;
+     };
+-    view.on_loading_state_change = [&](bool) { refresh(); };
+-    view.on_top_level_navigation_commit = [&] { refresh(); };
+-    view.on_browser_history_traversal_complete = [&] { refresh(); };
++    auto start = LexicalPath::join(WebView::s_ladybird_resource_root, "ladybird"sv, "zehos-start.html"sv);
++    auto start_url = URL::create_with_file_scheme(start.string()).value_or(URL::about_blank());
++    Function<void(Hub::View&)> attach;
++    attach = [&](Hub::View& view) {
++        view.on_ready_to_paint = [&repaint, &views, &active, origin = &view] {
++            if (origin == views[active])
++                repaint = true;
++        };
++        // Ohne UI-Prozess liefert der Hub Zustandsänderungen direkt an dieses Fenster.
++        view.on_load_start = [&] { refresh(); };
++        view.on_load_finish = [&](URL::URL const& url) {
++            refresh();
++            outln("ZEHOS_PAGE {}", url);
++        };
++        view.on_url_change = [&](URL::URL const&) { refresh(); };
++        view.on_title_change = [&](Utf16String const& title) {
++            refresh();
++            outln("ZEHOS_TITLE {}", title);
++        };
++        view.on_loading_state_change = [&](bool) { refresh(); };
++        view.on_close = [&, id = view.view_id()] {
++            // Die View erst nach dem WebContent-Callback aus dem Hub entfernen.
++            pending_closes.append(id);
++        };
++        view.on_top_level_navigation_commit = [&] { refresh(); };
++        view.on_browser_history_traversal_complete = [&] { refresh(); };
++        view.on_web_content_crashed = [&](auto) {
++            refresh();
++            repaint = true;
++        };
++        view.on_new_web_view = [&, origin = &view](Web::HTML::ActivateTab foreground, Web::HTML::WebViewHints, WebView::CanonicalTraversable& traversable) -> String {
++            if (views.size() >= max_tabs)
++                return {};
++            auto initial = origin->initial_state_for_related_view();
++            initial.local_backing_stores = true;
++            auto& related = application->create_view(move(initial), traversable);
++            views.append(&related);
++            attach(related);
++            if (foreground == Web::HTML::ActivateTab::Yes)
++                activate(views.size() - 1);
++            else {
++                sync_size(related);
++                related.set_system_visibility_state(Web::HTML::VisibilityState::Hidden);
++                refresh();
++            }
++            return related.handle();
++        };
++    };
++    Hub::View::InitialState state;
++    state.system_theme = move(theme);
++    state.local_backing_stores = true;
++    auto& first = application->create_view(move(state));
++    views.append(&first);
++    attach(first);
++    activate(0);
+     application->ui_did_start();
+     auto const& options = Hub::Application::browser_options();
+-    if (options.raw_urls.is_empty() || options.urls.is_empty()) {
+-        auto start = LexicalPath::join(WebView::s_ladybird_resource_root, "ladybird"sv, "zehos-start.html"sv);
+-        auto start_url = URL::create_with_file_scheme(start.string());
+-        view.load(start_url.value_or(URL::about_blank()));
+-    } else {
+-        view.load(options.urls.last());
+-    }
++    first.load(options.raw_urls.is_empty() || options.urls.is_empty() ? start_url : options.urls.last());
+
+-    auto& loop = Core::EventLoop::current();
+-    InputTranslator input(chrome);
++    auto apply_command = [&](Chrome::TabCommand command) {
++        if (closing)
++            return;
++        switch (command.action) {
++        case Chrome::TabAction::None:
++            break;
++        case Chrome::TabAction::New:
++            if (views.size() < max_tabs) {
++                auto initial = views[active]->initial_state_for_related_view();
++                initial.local_backing_stores = true;
++                auto& view = application->create_view(move(initial));
++                views.append(&view);
++                attach(view);
++                activate(views.size() - 1);
++                view.load(start_url);
++            }
++            break;
++        case Chrome::TabAction::Select:
++            activate(command.index);
++            break;
++        case Chrome::TabAction::Close: {
++            if (views.size() == 1) {
++                closing = true;
++                loop.quit(0);
++                return;
++            }
++            if (command.index == active)
++                activate(active + 1 < views.size() ? active + 1 : active - 1);
++            auto* closed = views.take(command.index);
++            if (command.index < active)
++                --active;
++            application->destroy_view(closed->view_id());
++            refresh();
++            break;
++        }
++        }
++    };
++    auto active_view = [&]() -> Hub::View& { return *views[active]; };
+     bool pointer_requested = false;
+     auto watch_window = Core::Timer::create_repeating(AK::Duration::from_milliseconds(16), [&] {
+-        if (presentation.should_exit())
++        if (presentation.should_exit()) {
+             loop.quit(presentation.result());
+-        else {
+-            input.dispatch(view, presentation.take_input());
+-            if (pointer_requested != chrome.editing()) {
+-                pointer_requested = chrome.editing();
+-                presentation.request_pointer_capture(pointer_requested);
+-            }
+-            chrome.tick();
+-            if (chrome.take_redraw()) {
+-                view.on_ready_to_paint();
++            return;
++        }
++        for (auto id : exchange(pending_closes, Vector<u64> {})) {
++            for (size_t i = 0; i < views.size(); ++i) {
++                if (views[i]->view_id() == id) {
++                    apply_command({ Chrome::TabAction::Close, i });
++                    break;
++                }
+             }
+         }
++        if (closing)
++            return;
++        auto batch = presentation.take_input();
++        if (batch.viewport.has_value() && *batch.viewport != size) {
++            size = *batch.viewport;
++            chrome.set_tab_area(size.width(), size.height());
++            sync_size(active_view());
++            repaint = true;
++        }
++        input.dispatch(batch, active_view, apply_command);
++        if (closing)
++            return;
++        if (pointer_requested != chrome.editing()) {
++            pointer_requested = chrome.editing();
++            presentation.request_pointer_capture(pointer_requested);
++        }
++        chrome.tick();
++        auto redraw = chrome.take_redraw();
++        if (exchange(repaint, false) || redraw) {
++            auto frame = views[active]->backing_stores().displayed_frame();
++            if (frame.has_value() && frame->size == page_size(size, chrome))
++                presentation.did_present_frame(*frame, chrome);
++            else
++                presentation.present_blank(size, chrome);
++        }
+     });
+     watch_window->start();
+     auto result = application->execute();
+     watch_window->stop();
++    closing = true;
++    for (auto* view : views) {
++        view->on_ready_to_paint = nullptr;
++        view->on_load_start = nullptr;
++        view->on_load_finish = nullptr;
++        view->on_url_change = nullptr;
++        view->on_title_change = nullptr;
++        view->on_loading_state_change = nullptr;
++        view->on_close = nullptr;
++        view->on_top_level_navigation_commit = nullptr;
++        view->on_browser_history_traversal_complete = nullptr;
++        view->on_web_content_crashed = nullptr;
++        view->on_new_web_view = nullptr;
++    }
+     application->destroy_all_views();
+     application->detach_from_host();
+     return result;

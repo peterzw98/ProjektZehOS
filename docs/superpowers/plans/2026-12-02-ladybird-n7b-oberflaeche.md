@@ -147,11 +147,11 @@ public:
   - Schließen, „+“, Strg+T, Strg+W, Strg+Bild↑/↓.
   - `view_open_new_view` (Link mit `target=_blank`) öffnet einen Tab.
   - Grenze `MaxTabs` aus der Messung (B-A3). Am Limit wird „+“ abgeschaltet, und ein Hinweis in der Leiste nennt den Grund.
-  - Überlauf ab 8 Tabs: Pfeilknopf öffnet die Liste aller Tabs als schwebendes Menü, mit Tastatur bedienbar (Pfeile, Enter, Esc).
+  - Überlauf ab 8 Tabs bei 800 px, in schmaleren Fenstern entsprechend früher. Der Pfeilknopf öffnet die Liste aller Tabs als schwebendes Menü. Pfeiltasten wählen, Enter wechselt. Ein Klick neben die Liste oder erneut auf den Pfeil schließt sie. Esc bleibt für die ZehOS-Recovery reserviert. Eine gesonderte Escape-Weitergabe für native Menüs ist eine mögliche spätere Desktop-Aufgabe.
 - **Abnahme:**
   - 3 Tabs öffnen, wechseln und schließen.
-  - Absturz eines Tab-WebContent (N6-G) lässt die anderen Tabs bedienbar.
-  - PSS mit 3 Tabs steht im Bericht.
+  - Absturz eines Tab-WebContent (N6-G) lässt Tabs in anderen WebContent-Prozessen bedienbar. Für `target=_blank` zusätzlich die Prozesszuordnung und das Verhalten bei einem geteilten Prozess prüfen und berichten.
+  - PSS mit 3 Tabs steht im Bericht. Die vorläufige Grenze von acht Tabs anhand der Messung bewerten. Der gepinnte Hub behandelt einen Fehler beim Start eines neuen WebContent als fatal. Die Tab-Grenze ersetzt keine Behandlung dieses Fehlers.
   - KVM smp4 3/3.
 
 ### N7-B5 Lesezeichen (P3)
