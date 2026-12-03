@@ -17,6 +17,8 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
+# Leistenstufe des Pakets (P1: Seite ab y 44); Inhaltsursprung kommt aus content_origin, Klicks brauchen den Fensterursprung.
+CHROME = "P1"
 SERVICES = ("WebContent", "RequestServer", "ImageDecoder", "Compositor")
 PS_LINE = re.compile(r"LBPROBE PS pid=(\d+) exe=(\S+)")
 
@@ -43,7 +45,7 @@ def find_window(guest, helpers, window, background: bytes, name: str, seconds: f
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         frame = picture(guest.shot(name))
-        origin = window["content_origin"](frame, background)
+        origin = window["content_origin"](frame, background, window["Chrome"](CHROME))
         if origin is not None:
             return frame, origin
         time.sleep(1)
@@ -52,7 +54,7 @@ def find_window(guest, helpers, window, background: bytes, name: str, seconds: f
 
 def save_content(guest, window, frame, origin, name: str) -> Path:
     x, y = origin
-    width, height = window["FRAME_SIZE"]
+    width, height = window["Chrome"](CHROME).page_size()
     content = guest.work / f"{name}.png"
     window["save_rgb_png"](content, (frame.row(row, x, x + width) for row in range(y, y + height)))
     return content
@@ -121,7 +123,7 @@ def cycle(guest, helpers, window, compare, background: bytes, service: str, run:
     _, origin = find_window(guest, helpers, window, background, f"{service}-{run}-fenster", 90)
     if origin is None:
         raise RuntimeError("Ladybird-Fenster nicht gefunden")
-    x, y = origin
+    x, y = window["Chrome"](CHROME).window(origin)
     # Vergleichsbild ist der eigene Fensterinhalt nach dem Start, nicht die Linux-Referenz: die Startseite des Testsatzes kann
     # eine andere sein (E2: Formular). F5 muss genau diesen Inhalt wiederherstellen.
     baseline = stable_content(guest, helpers, window, compare, origin, f"{service}-{run}-start", 90)
@@ -264,7 +266,8 @@ def main() -> int:
     package_guest = runpy.run_path(str(ROOT / "scripts/test-ladybird-package-guest.py"))
     helpers = runpy.run_path(str(ROOT / "scripts/test-doom-native-guest.py"))
     png = runpy.run_path(str(ROOT / "scripts/png-compare.py"))
-    reference = window["visible_reference"](args.reference.resolve(), work, png["dekodiere"])
+    reference = window["visible_reference"](args.reference.resolve(), work, png["dekodiere"],
+                                      window["Chrome"](CHROME).page_size())
     _, _, rows, bpp, _ = png["dekodiere"](reference)
     background = bytes(rows[0][:3])
     tools = package_guest["load_tools"]()

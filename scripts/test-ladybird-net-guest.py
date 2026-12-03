@@ -33,6 +33,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HTTP_PORT, HTTPS_PORT = 18080, 18443
 DOWN_PORT = 18081  # N7-B2b: zunaechst geschlossen, fuer "Erneut versuchen" geoeffnet
 IMAGES = 40
+CHROME = "P1"  # Leistenstufe: content_origin liefert den Seitenursprung, Klicks brauchen den Fensterursprung
 BACKGROUND = bytes((34, 102, 68))
 START_PAGE = ('<!doctype html><meta charset="utf-8"><body style="background:#226644">'
               '<script>location.replace("http://10.0.2.2:%d/go")</script>' % HTTP_PORT)
@@ -206,7 +207,7 @@ def page_lines(guest, rechner, mark) -> bytes:
 
 def close_window(guest, rechner, window, origin) -> float:
     """Wie close_window der Fensterprobe, aber mit 15 s statt 5 s: Mit offenen Netzverbindungen dauert das Ende laenger."""
-    x, y = origin
+    x, y = window["Chrome"](CHROME).window(origin)
     mark = guest.mark()
     started = time.monotonic()
     guest.qmp.click(x + window["FRAME_SIZE"][0] - 18, y - 20, *guest.size)
@@ -233,7 +234,7 @@ def wait_error_page(guest, window, picture, name: str) -> tuple:
     time.sleep(8)
     drawn = time.monotonic()
     while True:
-        origin = window["content_origin"](picture(guest.shot(f"ladybird-net-{name}")), b"\xff\xff\xff")
+        origin = window["content_origin"](picture(guest.shot(f"ladybird-net-{name}")), b"\xff\xff\xff", window["Chrome"](CHROME))
         if origin is not None or time.monotonic() - drawn > 90:
             return origin, time.monotonic() - drawn + 8
         time.sleep(3)
@@ -261,7 +262,7 @@ def unreachable_phase(guest, helpers, window, state: State, run: int, mark):
         found = None
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline and found is None:
-            found = window["content_origin"](picture(guest.shot(f"ladybird-net-{name}-retry")), BACKGROUND)
+            found = window["content_origin"](picture(guest.shot(f"ladybird-net-{name}-retry")), BACKGROUND, window["Chrome"](CHROME))
             time.sleep(1)
         if found is None:
             raise RuntimeError("Fensterinhalt nach Erneut versuchen nicht gefunden")
@@ -307,7 +308,7 @@ def phase(guest, helpers, window, state: State, mode: str, run: int, origin):
         drawn = time.monotonic()
         origin = None
         while True:
-            origin = window["content_origin"](picture(guest.shot(f"ladybird-net-{name}")), b"\xff\xff\xff")
+            origin = window["content_origin"](picture(guest.shot(f"ladybird-net-{name}")), b"\xff\xff\xff", window["Chrome"](CHROME))
             if origin is not None or time.monotonic() - drawn > 90:
                 break
             time.sleep(3)
@@ -342,7 +343,7 @@ def phase(guest, helpers, window, state: State, mode: str, run: int, origin):
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline and found is None:
         frame = picture(guest.shot(f"ladybird-net-{name}"))
-        found = window["content_origin"](frame, BACKGROUND)
+        found = window["content_origin"](frame, BACKGROUND, window["Chrome"](CHROME))
         time.sleep(1)
     if found is None:
         raise RuntimeError("Fensterinhalt nicht gefunden")
