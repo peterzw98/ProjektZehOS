@@ -14,10 +14,13 @@ Laden der Anker); Verify prueft den Schluessel des Ankers, der die Kette abschli
 (CheckAnchorKey), auch wenn das Zertifikat selbst vertraut ist.
 Block #766: HasReadableKey lehnt einen leeren Schluessel jeder Art und einen RSA-Schluessel
 ab, der keine Folge zweier INTEGER ist (BouncyCastle dereferenzierte bei leerem RSA-Schluessel null).
-cacert.pem ist das im selben Commit enthaltene Mozilla-Rootbundle.
-Stand 25.09.2026, identisch mit https://curl.se/ca/cacert-2026-09-25.pem
-(SHA-256 a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505);
-certdata.txt: mozilla-firefox/firefox f6dd0159931e
-(SHA-256 beb7e6dfe6499926e52c075c27bcfbe4c957f8609c575b3860273ae2806f63eb).
+cacert.pem ist das Mozilla-Rootbundle von curl.se (Block #823, Freigabe Lars 1.12.2026).
+Stand 05.11.2026 (Kopfzeile "Thu Nov  5 04:12:01 2026 GMT", mk-ca-bundle.pl 1.35, 118 Wurzeln),
+identisch mit https://curl.se/ca/cacert-2026-11-05.pem
+(SHA-256 427c064216761a1e72a8b30f0d954d08cb6e4435a82091fb865afd20c8497285, von curl.se als .sha256 bestaetigt);
+certdata.txt: mozilla-firefox/firefox 7ff62457dcf1
+(SHA-256 3ec2b4d240dc12c747eaf450061db84af757c483bbda302f9e29ceb5d70be510).
+Vorher: Stand 25.09.2026 (cacert-2026-09-25.pem, SHA-256 a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505,
+certdata.txt f6dd0159931e), 121 Wurzeln; entfernt: emSign Root CA - C1, emSign ECC Root CA - C3, emSign ECC Root CA - G3.
 Aktualisierung nur nach Freigabe: docs/regeln/VERSION.md, "TLS-Wurzelbundle".
 Die zugehoerigen Lizenz- und Drittanbieterhinweise liegen hier bei.

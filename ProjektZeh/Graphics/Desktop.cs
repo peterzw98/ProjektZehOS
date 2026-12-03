@@ -211,7 +211,7 @@ internal sealed class Desktop
         var created = app.Create(painter);
         if (created == null)
         {
-            menuStatus = "Es laeuft bereits eine Paket-App; zuerst beenden.";
+            SetMenuStatus("Es laeuft bereits eine Paket-App; zuerst beenden.");
             return false;
         }
         return OpenApplication(app.Name, AppIcon.Pong, created, 640, 400 + Window.TitleHeight, 680, 440 + Window.TitleHeight);
@@ -289,7 +289,7 @@ internal sealed class Desktop
         menu.Focus(search);
         // Jede Suche beginnt leer; sonst haengt neuer Text an die letzte Suche an und findet nichts.
         search.SetText("");
-        menuStatus = "";
+        SetMenuStatus("");
         menuOpen = true;
         RefreshExternal();
     }
@@ -349,7 +349,7 @@ internal sealed class Desktop
 
     private void OpenPowerMenu()
     {
-        menuStatus = "";
+        SetMenuStatus("");
         var rows = new UiRect(0, 0, PopupWidth(powerItems), powerItems.Length * PopupRowHeight + 8);
         OpenPopup(powerItems, power.Bounds.X + power.Bounds.Width - rows.Width, power.Bounds.Y - rows.Height - 8);
     }
@@ -417,12 +417,12 @@ internal sealed class Desktop
         int existing = names.FindIndex(item => string.Equals(item, name, StringComparison.OrdinalIgnoreCase));
         if (existing >= 0) names.RemoveAt(existing);
         // Das Trennzeichen der Einstellungsdatei darf nicht im Namen stehen; mehr Symbole als Plaetze waeren unsichtbar.
-        else if (name.Contains('|', StringComparison.Ordinal)) { menuStatus = "Dieser Name kann nicht auf den Desktop gelegt werden."; return; }
-        else if (shortcuts.Count >= Math.Min(DesktopSettings.MaximumShortcuts, desktopIcons.Capacity)) { menuStatus = "Kein freier Platz fuer weitere Desktopsymbole."; return; }
+        else if (name.Contains('|', StringComparison.Ordinal)) { SetMenuStatus("Dieser Name kann nicht auf den Desktop gelegt werden."); return; }
+        else if (shortcuts.Count >= Math.Min(DesktopSettings.MaximumShortcuts, desktopIcons.Capacity)) { SetMenuStatus("Kein freier Platz fuer weitere Desktopsymbole."); return; }
         else names.Add(name);
         // Apply speichert sofort; ohne Laufwerk gilt die Auswahl nur fuer die Sitzung und der Grund wird angezeigt.
         var result = Preferences.Apply(Preferences.Settings with { Shortcuts = [.. names] });
-        menuStatus = result.IsOK() ? "" : Preferences.Status;
+        SetMenuStatus(result.IsOK() ? "" : Preferences.Status);
         RebuildShortcuts();
     }
 
@@ -585,11 +585,11 @@ internal sealed class Desktop
         try
         {
             var result = shell.ExecuteLine(command, output);
-            menuStatus = result.IsOK() ? "Energieaktion wurde nicht ausgefuehrt." : result.Message;
+            SetMenuStatus(result.IsOK() ? "Energieaktion wurde nicht ausgefuehrt." : result.Message);
         }
         catch (Exception error)
         {
-            menuStatus = "Energieaktion fehlgeschlagen: " + error.Message;
+            SetMenuStatus("Energieaktion fehlgeschlagen: " + error.Message);
         }
         finally { shell.Close(); }
     }
@@ -610,6 +610,19 @@ internal sealed class Desktop
 
     private const int FooterHeight = 64;
 
+    // Eine lange Meldung bricht auf zwei Zeilen um und nimmt dem Kachelraster dafuer eine Zeile; deshalb neu anordnen.
+    private void SetMenuStatus(string value)
+    {
+        if (value == menuStatus) return;
+        menuStatus = value;
+        LayoutMenu();
+    }
+
+    internal UiRect MenuListBounds => appList.Bounds;
+    internal int MenuHintTop => HintTop;
+    internal int MenuSelectedIndex => appList.SelectedIndex;
+    internal int MenuTileAt(int x, int y) => appList.IndexAt(x, y);
+
     private void LayoutMenu()
     {
         // Mittig ueber der Taskleiste wie in Windows 11; unten nur Benutzer und Ein/Aus.
@@ -621,12 +634,15 @@ internal sealed class Desktop
         power.Bounds = new(menuBounds.X + menuWidth - 24 - 44, footerTop + (FooterHeight - 44) / 2, 44, 44);
         int listTop = AppsHeaderTop + glyphHeight + 8;
         appList.Bounds = new(left, listTop, inner, Math.Max(48, HintTop - 8 - listTop));
+        // Schrumpft das Raster (zweizeilige Meldung), darf die Kachel, die sie ausgeloest hat, nicht aus dem Bild rutschen.
+        appList.EnsureSelectedVisible();
     }
 
     private void LayoutIcons() => desktopIcons.Bounds = new(8, 8, Math.Max(1, width - 16), Math.Max(1, height - BarHeight - 16));
 
     private int AppsHeaderTop => search.Bounds.Y + search.Bounds.Height + 20;
-    private int HintTop => menuBounds.Y + menuBounds.Height - FooterHeight - 12 - glyphHeight;
+    private int StatusLines => UiTileGrid.Wrap(menuStatus, Math.Max(1, (menuBounds.Width - 48) / glyphWidth)).Item2.Length > 0 ? 2 : 1;
+    private int HintTop => menuBounds.Y + menuBounds.Height - FooterHeight - 12 - StatusLines * glyphHeight;
     private int ClockWidth => 5 * glyphWidth + 32;
     private int TrayWidth => getNetwork == null ? 0 : 40;
     internal UiRect TrayBounds => new(width - ClockWidth - TrayWidth, height - 48, TrayWidth - 4, 40);
@@ -904,7 +920,12 @@ internal sealed class Desktop
         painter.Text(surface, user, left + 44, footer + (FooterHeight - glyphHeight) / 2, power.Bounds.X - left - 56);
         menu.Draw(surface, painter, 0, 0, popup.Length == 0);
         if (matches.Count == 0) painter.Text(surface, "Keine Programme gefunden", left + 12, appList.Bounds.Y + 12, inner - 24, UiPainter.Secondary);
-        if (menuStatus.Length > 0) painter.Text(surface, menuStatus, left, HintTop, inner, UiPainter.Danger);
+        if (menuStatus.Length > 0)
+        {
+            var (line1, line2) = UiTileGrid.Wrap(menuStatus, Math.Max(1, inner / glyphWidth));
+            painter.Text(surface, line1, left, HintTop, inner, UiPainter.Danger);
+            if (line2.Length > 0) painter.Text(surface, line2, left, HintTop + glyphHeight, inner, UiPainter.Danger);
+        }
         else if (matches.Count > 0) painter.Text(surface, "Rechtsklick: auf Desktop legen", left, HintTop, inner, UiPainter.Secondary);
         if (popup.Length > 0) RenderPopup(surface);
     }

@@ -51,8 +51,9 @@ enum http_result http_response_feed(struct http_response *r, const uint8_t *data
 enum http_result http_response_eof(struct http_response *r);
 
 /* Schreibt eine GET- bzw. POST-Anfrage; liefert die Länge oder 0, wenn der Puffer nicht reicht.
+ * user_agent (nicht NULL, ohne Zeilenumbruch) wird als User-Agent-Kopfzeile gesendet und ersetzt gleichnamige Zeilen aus extra_headers.
  * Host nennt den Port nur, wenn er vom Standardport des Schemas (80 bzw. 443) abweicht. */
 size_t http_request_build(char *out, size_t cap, const char *host, int port, int default_port, const char *target,
-	const char *post_body, const char *const *extra_headers);
+	const char *post_body, const char *user_agent, const char *const *extra_headers);
 
 #endif

@@ -326,6 +326,41 @@ public sealed class DesktopTests
     }
 
     [TestMethod]
+    public void Menu_TwoLineStatus_ReservesRoomAndKeepsTriggeringTileVisible()
+    {
+        // Gastzeichen 16 x 32 wie bei 1024 x 768: zwei Kacheln je Zeile, drei Zeilen; die Meldung nimmt eine Zeile weg.
+        var busy = new ExternalApplication("c", "Rechner", _ => null);
+        var desktop = new Desktop(1024, 768, new byte[4096], 16, 32, () => new ShellService(), () => new FileService("/data"),
+            listExternal: () => [new("a", "Alpha", _ => new CaptureProbeApp()), new("b", "Beta", _ => new CaptureProbeApp()), busy]);
+        desktop.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Alt));
+        desktop.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.F1));
+        desktop.Handle(new(InputEventType.KeyUp, KeyCode: (byte)PhysicalKey.Alt));
+        desktop.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Tab));
+        desktop.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.End));
+        int selected = desktop.MenuSelectedIndex;
+        Assert.AreEqual(8, selected);
+        int heightBefore = desktop.MenuListBounds.Height, hintBefore = desktop.MenuHintTop;
+        Assert.IsTrue(TileVisible(desktop, selected));
+
+        desktop.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Enter));
+
+        Assert.AreEqual(hintBefore - 32, desktop.MenuHintTop, "Die zweite Meldungszeile braucht eine Zeile Platz.");
+        Assert.IsTrue(desktop.MenuListBounds.Height < heightBefore);
+        Assert.IsTrue(desktop.MenuListBounds.Y + desktop.MenuListBounds.Height <= desktop.MenuHintTop);
+        Assert.AreEqual(selected, desktop.MenuSelectedIndex);
+        Assert.IsTrue(TileVisible(desktop, selected), "Die Kachel, die die Meldung ausloeste, muss sichtbar bleiben.");
+    }
+
+    private static bool TileVisible(Desktop desktop, int index)
+    {
+        var list = desktop.MenuListBounds;
+        for (int y = list.Y; y < list.Y + list.Height; y += 4)
+            for (int x = list.X; x < list.X + list.Width; x += 8)
+                if (desktop.MenuTileAt(x, y) == index) return true;
+        return false;
+    }
+
+    [TestMethod]
     public void KeyboardMenu_EnterOnTile_StartsTerminalAndKeepsFocusThere()
     {
         var desktop = new Desktop(1024, 768, new byte[4096], 8, 16, () => new ShellService(), () => new FileService("/data"));
