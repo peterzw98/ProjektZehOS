@@ -40,10 +40,17 @@ internal static class WasmLaunchRequests
     private const int Capacity = 8;
     private static readonly System.Collections.Generic.Queue<string> pending = new();
 
-    // Gesetzt, sobald ein Desktop Anforderungen abholt; ohne Desktop bliebe eine Anforderung sonst unbegrenzt in der Queue.
-    private static volatile bool desktopActive;
+    // Gesetzt, solange ein Desktop Anforderungen abholt; ohne Desktop bliebe eine Anforderung sonst unbegrenzt in der Queue.
+    // Nur unter der Sperre von pending gelesen und geschrieben, damit nach MarkDesktopInactive keine Anforderung mehr nachrutscht.
+    private static bool desktopActive;
 
-    public static void MarkDesktopActive() => desktopActive = true;
+    public static void MarkDesktopActive() { lock (pending) desktopActive = true; }
+
+    /// <summary>
+    /// Review #792 P3(2): Beim Verlassen des Desktops (F4/Esc in die Textshell) verfallen offene Anforderungen, und neue werden abgelehnt,
+    /// bis der Desktop wieder abholt. Sonst öffnete ein <c>run --pkg &lt;id&gt; --wasm</c> aus der Textshell die App später unerwartet.
+    /// </summary>
+    public static void MarkDesktopInactive() { lock (pending) { desktopActive = false; pending.Clear(); } }
 
     /// <summary>
     /// Genau <c>--pkg &lt;id&gt; --wasm</c> mit gültiger Paketkennung (Kleinbuchstaben, Ziffern, Bindestrich, ohne <c>/</c>) ist eine Wasm-Anforderung.
@@ -54,10 +61,9 @@ internal static class WasmLaunchRequests
 
     public static bool Request(string id)
     {
-        if (!desktopActive) return false;
         lock (pending)
         {
-            if (pending.Count >= Capacity) return false;
+            if (!desktopActive || pending.Count >= Capacity) return false;
             pending.Enqueue(id);
             return true;
         }
@@ -73,5 +79,5 @@ internal static class WasmLaunchRequests
         return false;
     }
 
-    internal static void Clear() { desktopActive = false; lock (pending) pending.Clear(); }
+    internal static void Clear() => MarkDesktopInactive();
 }

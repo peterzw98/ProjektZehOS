@@ -1,5 +1,7 @@
-# Builder-Image: pkgs/netsurf/Containerfile (Builder-Image aus deploy/native-builder plus Generatoren); Platzhalter bis zum Bau, dann lokalen Digest eintragen.
-image = "localhost/zehos-native-builder@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+# Builder-Image: pkgs/netsurf/Containerfile auf localhost/zehos-native-builder (Image-ID b9a57702fd46, Digest sha256:29ec7bc1...);
+# eingetragen ist der lokale Digest, mit dem das abgenommene Paket (N5-G/N5-Z, ablage/n5g, build-info.json) gebaut wurde.
+# Ein lokal gebautes Image ist nicht bytegleich reproduzierbar: wer neu baut, traegt den eigenen Digest in eine Rezeptkopie ein.
+image = "localhost/zehos-netsurf-builder@sha256:5e210a2bbd4cc9553cc982d0cfdd75200e0f33027146a78620d6203cec0b7d79"
 # Eigene Quellen (zehos.h, libzehos.c, COPYING: Kopien aus pkgs/libzehos; Seiten aus experiments/NetSurf.Wasi/pages;
 # scripts/tests/test_netsurf_pkg.py prueft Gleichheit). zehos_native.c ist die libnsfb-Flaeche auf libzehos.
 local = ["zehos_native.c", "zehos.h", "libzehos.c", "COPYING", "Makefile.config", "Choices",
