@@ -1,6 +1,6 @@
 # N5-C2: libcurl mit mbedTLS statt OpenSSL (Block #821)
 
-Stand: Lesestudie und Plan, noch keine Umsetzung. Branch `task/lb-n5-curl-mbedtls` ab `origin/story/ladybird`.
+Stand: umgesetzt mit **mbedTLS 3.6.8 (LTS), statisch in libcurl.so**; 4.1.2 und ein eigenes Paket `pkgs/mbedtls` wurden verworfen (Abschnitt „Vorschlag“ ist der ursprüngliche Entwurf). Branch `task/lb-n5-curl-mbedtls` ab `origin/story/ladybird`.
 
 ## Grund
 NetSurf ist GPL-2.0-only. libcurl mit OpenSSL (Apache-2.0 ab 3.0) lässt sich damit nicht als Gesamtwerk verteilen (Apache-2.0 ist mit GPL-2.0 unverträglich). mbedTLS steht unter `Apache-2.0 OR GPL-2.0-or-later`; die GPL-2.0-Option ist verträglich.

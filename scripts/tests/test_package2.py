@@ -264,6 +264,19 @@ exec = ["usr/bin/app"]
         with mock.patch.object(package2, 'CHUNK', 7), self.assertRaisesRegex(package2.PackageError, 'privaten Schluessel'):
             package2.copy_hashed(source, self.dir / 'out-pad', 10000)
 
+    def test_rejects_pem_with_literal_newlines_and_short_lines(self):
+        # JSON/YAML/Env: Kopf und Koerper mit literalem Backslash-n; ausserdem Koerper in kurzen Zeilen (< 16 Zeichen je Zeile).
+        cases = (b'{"k": "-----BEGIN PRIVATE KEY-----\\nMIIEvQIBADANBgkqhkiG9w0BAQEF\\n-----END PRIVATE KEY-----\\n"}',
+                 b'-----BEGIN PRIVATE KEY-----\\r\\nMIIEvQIBADANBgkq\\r\\n',
+                 b'-----BEGIN RSA PRIVATE KEY-----\nMIIEvQIBADAN\nBgkqhkiG9w0B\nAQEFAASC\n')
+        for index, data in enumerate(cases):
+            source = self.input_file(f'pem-lit{index}', b'x' * 3 + data)
+            for chunk in (5, 1 << 20):
+                with self.subTest(case=index, chunk=chunk), mock.patch.object(package2, 'CHUNK', chunk), \
+                        self.assertRaisesRegex(package2.PackageError, 'privaten Schluessel'):
+                    package2.copy_hashed(source, self.dir / f'lit-{index}-{chunk}', 1000)
+                (self.dir / f'lit-{index}-{chunk}').unlink(missing_ok=True)
+
     def test_accepts_pem_literals_without_body(self):
         # mbedTLS-PEM-Parser in libcurl.so: Kopf- und Fusszeilen als Zeichenketten, kein Koerper.
         data = (b'\x7fELF' + b'-----BEGIN RSA PRIVATE KEY-----\0-----END RSA PRIVATE KEY-----\0'

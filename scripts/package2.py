@@ -399,27 +399,40 @@ def read_regular(path: Path, limit: int, what: str) -> bytes:
 
 
 def _classify_pem_body(buf: bytes, start: int, final: bool) -> str:
-    """Was folgt auf einen PEM-Kopf ab start: "key" (Base64-Koerper), "safe" oder "pending" (Puffer endet vor der Entscheidung)."""
+    """Was folgt auf einen PEM-Kopf ab start: "key" (Base64-Koerper), "safe" oder "pending" (Puffer endet vor der Entscheidung).
+
+    Base64-Zeichen werden ueber Leerraum und literale Backslash-n/r/t (JSON, YAML, Env) hinweg summiert; auch kurze Zeilen zaehlen."""
     i, n = start, len(buf)
+    count = 0
     while True:
         while i < n and buf[i] in _PEM_SPACE:
             i += 1
         if i == n:
             return "safe" if final else "pending"
-        if _PEM_NAME.match(buf, i):
+        if buf[i] == 0x5C:  # Backslash: literaler Zeilenumbruch wie Leerraum
+            if i + 1 == n:
+                return "safe" if final else "pending"
+            if buf[i + 1] in b"nrt":
+                i += 2
+                continue
+            return "safe"
+        if count == 0 and _PEM_NAME.match(buf, i):
             eol = i
-            while eol < n and buf[eol] not in b"\r\n":
+            while eol < n and buf[eol] not in b"\r\n\\":
                 eol += 1
             if eol == n:
                 return "safe" if final else "pending"
             i = eol
             continue
-        if not final and _PEM_NAME_PART.match(buf, i):
+        if count == 0 and not final and _PEM_NAME_PART.match(buf, i):
             return "pending"
         run = _B64_RUN.match(buf, i).end() - i
-        if run >= PRIVATE_KEY_BODY:
+        if run == 0:
+            return "safe"
+        count += run
+        if count >= PRIVATE_KEY_BODY:
             return "key"
-        return "safe" if (final or i + run < n) else "pending"
+        i += run
 
 
 def scan_private_key(buf: bytes, final: bool) -> int | None:
