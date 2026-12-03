@@ -435,6 +435,13 @@ def check_window(guest, helpers, compare, reference: Path, background: bytes, ch
         check_navigation(guest, picture, background, chrome, run)
     if full_fixture:
         check_resize(guest, helpers, background, chrome, run)
+        # Nach check_resize steht ein Terminal/die Textshell vorn: Ladybird-Fenster per Titelklick nach vorn holen (Fokus fuer close_window).
+        frame = picture(guest.shot(f"ladybird-vorn-{run}"))
+        front = content_origin(frame, background, chrome)
+        if front is not None:
+            fx, fy = chrome.window(front)
+            guest.qmp.click(fx + 150, fy - 20, *guest.size)
+            guest.qmp.move(8, 8, *guest.size)
     if not (input_fixture or navigation_fixture or full_fixture):
         guest.qmp.move(8, 8, *guest.size)
     deadline = time.monotonic() + 45

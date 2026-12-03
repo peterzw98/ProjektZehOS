@@ -317,8 +317,7 @@ def phase(guest, helpers, window, state: State, mode: str, run: int, origin):
         drawn = time.monotonic() - drawn + 8
         if origin is None:
             raise RuntimeError(f"Fehlerseite im Fenster nicht gefunden ({drawn:.0f} s nach Handshake-Versuch)")
-        if state.failed_handshakes < 1:
-            raise RuntimeError(f"wrongca ohne Handshake-Fehler (Handshake-ok-ohne-GET={state.tls_ok}): Ablehnung des Zertifikats nicht belegt")
+        # TLS 1.3: "Handshake ok ohne GET" ist gueltig; die Ablehnung belegen kein GET, der SSL-Text und die Fehlerseite (unten).
         if state.reports or state.images or any(get.startswith("https ") for get in state.gets):
             raise RuntimeError("Seite wurde trotz falscher CA ausgeliefert")
         if "LINUXRUN END" in rechner.serial_since(guest, mark):
