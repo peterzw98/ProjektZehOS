@@ -19,7 +19,7 @@ ZehOS-Desktop 1024×768: Rahmen, Titel, X (ZehOS zeichnet, eigene Zeichen)
 - **Die Leiste zeichnet das Frontend selbst** in das Bild, bevor es an `zehos_present` geht. Dafür braucht es einen kleinen Software-Zeichner (Entwurf 2, „modern“): gefüllte Flächen mit weichen Ecken (Radius 6, 8, 12 und Pille, Rand per Deckkraftmaske geglättet), Alphamischung für Hover und den einen Schatten der schwebenden Menüs, Symbole als 1,5-px-Striche mit runden Enden (Pfade aus dem Entwurf) und Text mit FreeType. Verläufe, Unschärfe außer dem Menüschatten und Animationen sind ausgeschlossen. Die einzige Bewegung ist die Ladeanzeige. Der Zeichner ist neu gegenüber dem Stand N6-E3, der nur Rechtecke kennt, und wird in B1 zuerst gebaut und mit Hosttests (Pixelvergleich einzelner Formen) abgesichert. Ob er unter TCG schnell genug bleibt, ist nicht gemessen: [Annahme B-A5](#annahmen).
 - **Schrift:** DejaVu Sans proportional, 13 px, Titel und Schaltflächen fett, über FreeType (`fonts-dejavu`, dieselbe Anbindung wie die Zeile in N6-E3, `AddressBar.h`). Gekürzt wird mit „…“ nach gemessener Breite (`FT_Load_Glyph` Vorschub), nicht nach Zeichenzahl. Webfonts gibt es nicht. Die Gastzeichen des Desktops (16×32) gelten nur für Rahmen und Titel, die ZehOS zeichnet.
 - **Fehler-, Start- und Downloadseiten** sind HTML aus dem Paket und werden von Ladybird gezeichnet. Ladybird bringt dafür `Base/res/ladybird/templates/error.html` und `about-pages/newtab.html` mit (englisch, im Quelltext des N6-Paketbaus gelesen). N7-B2 ersetzt sie durch deutsche Seiten im Stil des Entwurfs. Nur die Leiste ist Frontend-Code.
-- **Zustand kommt aus dem Hub.** `Hub::ViewState` (`Services/Hub/HubClient.ipc:201`) liefert unter anderem `url`, `title`, `is_loading`, `can_navigate_back`, `can_navigate_forward` und `crash_overlay_active`. `Hub::DownloadState` (`:98`) liefert Downloads, `view_open_new_view` (`:321`) neue Tabs. Wie `ZehOSApplicationHost` aus N6-E1 diese Meldungen bekommt, ist nicht gelesen: [Annahme B-A1](#annahmen).
+- **Zustand kommt aus dem Hub.** `Hub::ViewState` (`Services/Hub/HubClient.ipc:201`) liefert unter anderem `url`, `title`, `is_loading`, `can_navigate_back`, `can_navigate_forward` und `crash_overlay_active`. `Hub::DownloadState` (`:98`) liefert Downloads, `view_open_new_view` (`:321`) neue Tabs. `ZehOSApplicationHost` bekommt kein `view_state_changed`; die Leiste hängt an den View-Rückrufen (`on_url_change`, `on_title_change`, `on_loading_state_change`, `on_load_*`, Traversal) und liest `view.current_state()`: [Annahme B-A1](#annahmen).
 
 ### Tasten- und Zeigerregeln
 
@@ -61,7 +61,7 @@ Die Koordinaten sind die Klickpunkte der Gasttests (N7-B7). Ändert sich das Ras
 
 | Nr | Annahme | Geprüft in |
 | --- | --- | --- |
-| B-A1 | `ZehOSApplicationHost` bekommt `Hub::ViewState` bei jeder Änderung (`view_state_changed`) und kann `load`, `reload`, `traverse_the_history_by_delta` und einen Stopp auslösen. Die ersten drei nutzt N6-E3 schon. Den Stopp hat niemand gelesen. | N7-B1, erster Schritt |
+| B-A1 | **Korrigiert (senior, `Services/Hub/View.cpp:683-687`):** `ZehOSApplicationHost` bekommt kein `view_state_changed`. Die Leiste hängt an den Rückrufen `on_url_change`, `on_title_change`, `on_loading_state_change`, `on_load_*` und am Traversal und liest bei Bedarf `view.current_state()`. Neu laden und Zurück/Vor wie in N6-E3 (`load`, `reload`, `traverse_the_history_by_delta`); Stopp ist `view.stop_loading()`. Gastprobe der Rückrufe bleibt in N7-B1. | N7-B1, erster Schritt |
 | B-A2 | Ladefehler, Zertifikatsfehler und „Server nicht erreichbar“ laufen alle über `templates/error.html` mit `%failed_url%` und `%error_message%`. Zertifikatsfehler sind nicht gelesen. | N7-B2, mit N6-F |
 | B-A3 | Mehrere Views in einem Hub (Tabs) kosten je einen WebContent-Prozess. Bei rund 334 MiB PSS je `static`-Seite (L1, Linux) begrenzt der Speicher die Zahl der Tabs. | N7-B4, Messung mit N6-H |
 | B-A4 | Downloads laufen über `Hub::DownloadState` ohne eigenen UI-Dialog, das Ziel bestimmt das Frontend. | N7-B6 |
@@ -99,7 +99,7 @@ class Chrome {
 public:
     explicit Chrome(ChromeLevel);
     int height() const;                                  // 44, 84 oder 116 (Raster oben)
-    void update(Hub::ViewState const&);                  // URL, Titel, Laden, Zurück/Vor
+    void update(Hub::ViewState const&);                  // aus view.current_state(), aufgerufen aus den View-Rückrufen
     bool handle_key(Hub::View&, Web::KeyEvent const&);   // true: verbraucht, nicht an die Seite
     bool handle_mouse(Hub::View&, int x, int y, u8 zehos_event_type, u8 buttons); // true: y < height()
     bool editing() const;                                // offene Zeile ⇔ Zeigerfang
@@ -111,7 +111,7 @@ public:
 
 - **Inhalt:**
   - Knöpfe mit Zuständen normal, Hover, gedrückt, aus (`can_navigate_back/forward` falsch) und Fokus (2 px Rahmen `accent`, nur über Tastatur).
-  - Neu laden wird während `is_loading` zu Stopp.
+  - Neu laden wird während `is_loading` zu Stopp (`view.stop_loading()`).
   - Adressfeld in drei Zuständen: ruhend (Host hervorgehoben, Rest `muted`), offen (`field_edit`, 2-px-Ring `accent`, Cursor, Auswahl) und ungültig (`field_invalid`, Ring `danger`, wie N6-E3, dazu eine Sprechblase mit dem Grund).
   - Ladebalken in 8 festen Stufen, höchstens alle 120 ms neu gezeichnet und nur die Leiste.
 - **Abnahme:**
