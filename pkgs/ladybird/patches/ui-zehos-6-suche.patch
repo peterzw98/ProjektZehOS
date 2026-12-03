@@ -1,0 +1,218 @@
+diff --git a/UI/ZehOS/Chrome.cpp b/UI/ZehOS/Chrome.cpp
+index 25519b5..f643c68 100644
+--- a/UI/ZehOS/Chrome.cpp
++++ b/UI/ZehOS/Chrome.cpp
+@@ -1,10 +1,12 @@
+ /* SPDX-License-Identifier: BSD-2-Clause */
+ 
+ #include "Chrome.h"
++#include "ChromeSearch.h"
+ #include <AK/StringBuilder.h>
+ #include <AK/Utf8View.h>
+ #include <LibWebView/URL.h>
+ #include <chrono>
++#include <cstdlib>
+ #include <cstring>
+ #include <zehos/zehos.h>
+ 
+@@ -151,18 +153,31 @@ void Chrome::run(Hub::View& view, ChromeBar::Command command)
+         break;
+     case Command::Load: {
+         StringBuilder typed;
+-        bool has_space = false;
+-        for (auto code_point : m_bar.text()) {
++        for (auto code_point : m_bar.text())
+             typed.append_code_point(code_point);
+-            has_space |= code_point == ' ';
+-        }
+-        if (auto url = WebView::sanitize_url(typed.string_view()); url.has_value()) {
++        // N7-B3: Einordnung in ChromeSearch.h. Suche geht an die Vorlage (Google), Adresse durch sanitize_url.
++        auto kind = classify_input(std::string_view(typed.string_view().characters_without_null_termination(), typed.string_view().length()));
++        if (kind == InputKind::Empty)
++            break;
++        if (kind == InputKind::Search) {
++            std::string_view query_template = default_search_template;
++#ifdef ZEHOS_TESTBUILD
++            // Nur im Testbau: Gastlauf zeigt die Suche auf den Testserver.
++            if (char const* override_template = std::getenv("ZEHOS_SEARCH_URL"); override_template && *override_template)
++                query_template = override_template;
++#endif
++            auto target = search_url(query_template, std::string_view(typed.string_view().characters_without_null_termination(), typed.string_view().length()));
++            if (auto url = WebView::sanitize_url(StringView(target.data(), target.size())); url.has_value()) {
++                m_bar.close();
++                view.load(*url);
++            } else {
++                m_bar.reject(code_points("Suche nicht möglich. Esc verwirft."sv));
++            }
++        } else if (auto url = WebView::sanitize_url(typed.string_view()); url.has_value()) {
+             m_bar.close();
+             view.load(*url);
+         } else {
+-            // Vor N7-B3 (Suche) bleibt eine nicht aufbereitbare Eingabe rot stehen, wie in N6-E3.
+-            m_bar.reject(code_points(has_space ? "Keine gültige Adresse: Leerzeichen in der Eingabe. Esc verwirft."sv
+-                                               : "Keine gültige Adresse. Esc verwirft."sv));
++            m_bar.reject(code_points("Keine gültige Adresse. Esc verwirft."sv));
+         }
+         break;
+     }
+diff --git a/UI/ZehOS/ChromeBar.h b/UI/ZehOS/ChromeBar.h
+index b7b1414..6d3bf9c 100644
+--- a/UI/ZehOS/ChromeBar.h
++++ b/UI/ZehOS/ChromeBar.h
+@@ -461,8 +461,8 @@ private:
+         c.set_clip(Draw::intersect(saved, { x, r.y, width, r.h }));
+         if (!m_editing) {
+             if (m_url.empty()) {
+-                static uint32_t const placeholder[] = { 'A', 'd', 'r', 'e', 's', 's', 'e', ' ', 'e', 'i', 'n', 'g', 'e', 'b', 'e', 'n' };
+-                m_font.draw(c, x, baseline, placeholder, 16, t.muted, width);
++                static uint32_t const placeholder[] = { 'S', 'u', 'c', 'h', 'e', 'n', ' ', 'o', 'd', 'e', 'r', ' ', 'A', 'd', 'r', 'e', 's', 's', 'e', ' ', 'e', 'i', 'n', 'g', 'e', 'b', 'e', 'n' };
++                m_font.draw(c, x, baseline, placeholder, 28, t.muted, width);
+             } else {
+                 size_t host_begin, host_end;
+                 host_range(host_begin, host_end);
+diff --git a/UI/ZehOS/ChromeSearch.h b/UI/ZehOS/ChromeSearch.h
+new file mode 100644
+index 0000000..93fe909
+--- /dev/null
++++ b/UI/ZehOS/ChromeSearch.h
+@@ -0,0 +1,140 @@
++/* SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++
++// Einordnung der Adressfeld-Eingabe (N7-B3): Adresse oder Suche. Ohne AK und ohne Ladybird-Typen,
++// damit der Hosttest (pkgs/ladybird/tests/chrome-draw) sie ohne Ladybird-Bau prueft.
++// Regel: Enthaelt die Eingabe ein Leerzeichen, oder hat sie weder Schema noch Punkt noch Port, wird gesucht.
++// Alles andere ist eine Adresse und geht wie bisher durch WebView::sanitize_url.
++
++#include <cstdint>
++#include <string>
++#include <string_view>
++
++namespace ZehOS {
++
++enum class InputKind : uint8_t { Empty,
++    Address,
++    Search };
++
++namespace search_detail {
++
++inline bool is_space(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
++inline bool is_alpha(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
++inline bool is_digit(char c) { return c >= '0' && c <= '9'; }
++
++inline bool known_scheme(std::string_view s)
++{
++    static constexpr std::string_view names[] = { "http", "https", "file", "about", "data", "javascript", "mailto", "view-source", "ftp", "blob", "resource" };
++    for (auto name : names) {
++        if (s.size() != name.size())
++            continue;
++        bool equal = true;
++        for (size_t i = 0; i < s.size(); ++i)
++            equal &= (s[i] | 0x20) == name[i];
++        if (equal)
++            return true;
++    }
++    return false;
++}
++
++}
++
++// Schnuert Leerraum an beiden Enden ab (die Suche und sanitize_url bekommen die gekuerzte Eingabe).
++inline std::string_view trim_input(std::string_view text)
++{
++    using namespace search_detail;
++    while (!text.empty() && is_space(text.front()))
++        text.remove_prefix(1);
++    while (!text.empty() && is_space(text.back()))
++        text.remove_suffix(1);
++    return text;
++}
++
++// text ist UTF-8. Leer (nur Leerraum): Empty.
++inline InputKind classify_input(std::string_view text)
++{
++    using namespace search_detail;
++    text = trim_input(text);
++    if (text.empty())
++        return InputKind::Empty;
++    for (char c : text) {
++        if (is_space(c))
++            return InputKind::Search;
++    }
++    // Schema "name:" mit Buchstabenanfang. "name://" oder bekanntes Schema ist eine Adresse;
++    // "host:1234" (nur Ziffern bis zum Pfad) ist Host mit Port.
++    if (is_alpha(text[0])) {
++        size_t i = 1;
++        while (i < text.size() && (is_alpha(text[i]) || is_digit(text[i]) || text[i] == '+' || text[i] == '-' || text[i] == '.'))
++            ++i;
++        if (i < text.size() && text[i] == ':') {
++            auto scheme = text.substr(0, i);
++            auto rest = text.substr(i + 1);
++            if (rest.substr(0, 2) == "//" || known_scheme(scheme))
++                return InputKind::Address;
++            size_t k = 0;
++            while (k < rest.size() && is_digit(rest[k]))
++                ++k;
++            if (k > 0 && (k == rest.size() || rest[k] == '/' || rest[k] == '?' || rest[k] == '#'))
++                return InputKind::Address;
++            return InputKind::Search;
++        }
++    }
++    if (text[0] == '/')
++        return InputKind::Address; // absoluter Pfad
++    // Ohne Schema: Punkt im Host-Teil, Port oder IPv6 in Klammern machen eine Adresse.
++    auto host_end = text.find_first_of("/?#");
++    auto host = text.substr(0, host_end);
++    if (host.find('.') != std::string_view::npos)
++        return InputKind::Address;
++    if (!host.empty() && host.front() == '[')
++        return InputKind::Address;
++    auto colon = host.rfind(':');
++    if (colon != std::string_view::npos && colon + 1 < host.size()) {
++        bool digits = true;
++        for (size_t i = colon + 1; i < host.size(); ++i)
++            digits &= is_digit(host[i]);
++        if (digits)
++            return InputKind::Address;
++    }
++    if (host == "localhost")
++        return InputKind::Address;
++    return InputKind::Search;
++}
++
++// Prozentkodiert eine Suchanfrage (UTF-8) fuer den Abfrageteil: Unreserviertes bleibt, Leerzeichen wird '+'.
++inline std::string encode_query(std::string_view text)
++{
++    static constexpr char hex[] = "0123456789ABCDEF";
++    std::string out;
++    for (unsigned char c : trim_input(text)) {
++        if (search_detail::is_alpha(static_cast<char>(c)) || search_detail::is_digit(static_cast<char>(c)) || c == '-' || c == '.' || c == '_' || c == '~')
++            out += static_cast<char>(c);
++        else if (c == ' ')
++            out += '+';
++        else {
++            out += '%';
++            out += hex[c >> 4];
++            out += hex[c & 15];
++        }
++    }
++    return out;
++}
++
++// Such-URL aus Vorlage mit "{}" (wie LibWebView/SearchEngine.cpp). Ohne "{}" in der Vorlage wird die Anfrage angehaengt.
++inline std::string search_url(std::string_view query_template, std::string_view text)
++{
++    std::string url(query_template);
++    auto query = encode_query(text);
++    auto at = url.find("{}");
++    if (at == std::string::npos)
++        url += query;
++    else
++        url.replace(at, 2, query);
++    return url;
++}
++
++// Google (Entscheidung Peter, Frage 2). Im Testbau (-DZEHOS_TESTBUILD) ersetzt ZEHOS_SEARCH_URL die Vorlage.
++inline constexpr std::string_view default_search_template = "https://www.google.com/search?q={}";
++
++}
