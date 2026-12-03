@@ -10,8 +10,8 @@ NetSurf ist noch nicht im öffentlichen Paketkatalog veröffentlicht.
 Die Linux-Bauanleitung steht in [experiments/NetSurf.Wasi/README.md](../experiments/NetSurf.Wasi/README.md).
 `python3 experiments/NetSurf.Wasi/build.py` lädt feste Quellen/Toolchain-Versionen mit SHA-256-Prüfung,
 wendet die Portpatches auf einen zum Patchsatz gehörenden Quellbaum an und liefert
-`experiments/NetSurf.Wasi/bin/package/`. Der CI-Job „NetSurf offline package“ baut denselben Stand und
-liefert diese Dateien als **unsigniertes** Artefakt `NetSurf-offline-files`.
+`experiments/NetSurf.Wasi/bin/package/`. Die CI baut diese Wasm-Fassung seit N5-K nicht mehr; der Workflow
+„Native packages“ baut stattdessen das native Paket `pkgs/netsurf` (Artefakt `native-netsurf`, unsigniert).
 
 Diese Dateien werden mit [build-package.py](../scripts/build-package.py) zu einem signierten Paket
 `netsurf` mit Einstieg `netsurf.wasm` zusammengefasst. Alle Ressourcen, Testseiten und Lizenztexte müssen

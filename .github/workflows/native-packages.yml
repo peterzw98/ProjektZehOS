@@ -1,0 +1,69 @@
+name: Native packages
+
+# N5-K (K1-c): baut die nativen Pakete rechner und netsurf mit scripts/build-native-ci.sh. Das Builder-Image entsteht
+# im Lauf aus deploy/native-builder (netsurf zusaetzlich pkgs/netsurf/Containerfile); sein lokaler Digest steht nur in
+# einer Rezeptkopie, nichts wird veroeffentlicht. Laeuft nur bei Aenderung der Pakete oder des Builders und nachts,
+# nicht bei jedem PR. Kein Teil von "CI ok": ein Pflichtjob mit Pfadfilter bliebe bei anderen PRs auf "Expected" haengen.
+# Der Zeitplan greift nur fuer den Standardbranch (GitHub fuehrt schedule nur dort aus).
+on:
+  pull_request:
+    paths:
+      - pkgs/rechner/**
+      - pkgs/netsurf/**
+      - pkgs/libzehos/**
+      - deploy/native-builder/**
+      - scripts/build-native-package.py
+      - scripts/build-native-ci.sh
+      - scripts/package2.py
+      - .github/workflows/native-packages.yml
+  push:
+    branches: [master]
+    paths:
+      - pkgs/rechner/**
+      - pkgs/netsurf/**
+      - pkgs/libzehos/**
+      - deploy/native-builder/**
+      - scripts/build-native-package.py
+      - scripts/build-native-ci.sh
+      - scripts/package2.py
+      - .github/workflows/native-packages.yml
+  schedule:
+    - cron: '23 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Native package ${{ matrix.package }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [rechner, netsurf]
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Podman ist auf ubuntu-24.04 vorinstalliert; findet ein nur lokal gebautes Image ueber name@sha256 mit --pull=never.
+      - name: Build builder image and package
+        run: |
+          podman --version
+          scripts/build-native-ci.sh "${{ matrix.package }}" "$RUNNER_TEMP/native"
+          echo "Image: $(cat "$RUNNER_TEMP/native/image.txt")" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload unsigned package files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-${{ matrix.package }}
+          path: ${{ runner.temp }}/native/out/
+          if-no-files-found: error
+          retention-days: 14
