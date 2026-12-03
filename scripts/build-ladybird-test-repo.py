@@ -18,6 +18,9 @@ PROGRAMS = (
     "SystemProbe", "VideoDecoderServer", "WebContent", "WebDriver", "WebRTCClient", "js",
 )
 LADYBIRD_VERSION = "0.0.0"
+# N6-H2: groesste PSS-Summe auf static.html (172.144 KiB, 50 Laeufe QEMU/KVM, 1 und 4 CPUs) plus 50 Prozent, aufgerundet.
+# Der Kernel wertet memory-mib bei nativen Paketen derzeit nicht aus; Messung in docs/superpowers/plans/2026-12-02-ladybird-n6-h2-kennzahlen.md.
+MEMORY_MIB = 253
 LADYBIRD_COMMIT = "6fba5b78a1043fe93b3451204e04dcc0e3bd983a"  # pkgs/ladybird/README.md, Quelle und Patches
 # N7-B2b: deutsche Fehlerseiten; ui-zehos-6-seiten.patch waehlt sie in GeneratedPagesLoader.cpp nach Fehlerart.
 ERROR_PAGES = ("fehler-ungueltig.html", "fehler-zertifikat.html", "fehler-nicht-erreichbar.html")
@@ -95,7 +98,7 @@ def package_set(work: Path, dejavu: Path, temporary: Path, *, with_frontend: boo
         dependencies.append("libzehos>=1.0.0-r1")
         links["usr/bin/ladybird"] = "../lib/ladybird/bin/ladybird-zehos"
     app_spec = manifest(temporary, "ladybird", LADYBIRD_VERSION, "BSD-2-Clause", {
-        "entry": entry, "capability": ["net"], "exec": list(programs), "depends": dependencies,
+        "entry": entry, "capability": ["net"], "memory-mib": MEMORY_MIB, "exec": list(programs), "depends": dependencies,
         **({"name": "Ladybird"} if with_frontend else {}),
     }, links)
     yield app_spec, {**programs, "usr/share/licenses/ladybird/LICENSE": source / "LICENSE"}
