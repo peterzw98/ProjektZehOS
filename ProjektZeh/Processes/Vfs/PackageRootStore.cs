@@ -191,7 +191,10 @@ internal sealed class PackageRootStore : ILinuxFileStore
 
     // Blatt unter StorageLock: wird nie unter StorageLock genommen, nimmt ihn aber selbst (Oeffnen, Pruefen, Schliessen).
     private readonly object openGate = new();
-    private readonly Dictionary<string, SharedStream> shared = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, SharedStream> shared = new(StringComparer.Ordinal);
+
+    /// <summary>Zahl der offenen Host-Stroeme (fuer Tests: eine Datei, ein Strom).</summary>
+    internal int OpenHostStreams { get { lock (openGate) return shared.Count; } }
 
     private long ReleaseStream(SharedStream source)
     {

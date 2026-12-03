@@ -225,7 +225,9 @@ public sealed partial class PackageIndex2Tests
         // N6-D: Cosmos erlaubt nur 64 offene Host-Dateien; viele Oeffnungen derselben Paketdatei teilen darum einen Strom.
         var (_, service) = Installed();
         using var lease = service.Bind().Value!;
-        var fs = RootOf(lease.Index, out _);
+        var checks = new List<string>();
+        var store = new PackageRootStore(lease.Index, new MemoryFileStore()) { OnVerify = checks.Add };
+        var fs = new LinuxFileSystem(store, new TerminalDescriptor(new Lines()));
         var files = new List<ILinuxFile>();
         for (int i = 0; i < 200; i++)
         {
@@ -233,6 +235,8 @@ public sealed partial class PackageIndex2Tests
             files.Add(f!);
         }
 
+        Assert.AreEqual(1, store.OpenHostStreams, "ein Strom fuer 200 Oeffnungen");
+        Assert.AreEqual(1, checks.Count, "einmal geprueft");
         string location = lease.Index.Resolve("/usr/bin/app").Value!.Location!;
         var buffer = new byte[6];
         foreach (var f in files) Assert.AreEqual(6, f.Read(buffer));
@@ -240,6 +244,7 @@ public sealed partial class PackageIndex2Tests
         for (int i = 0; i < files.Count - 1; i++) files[i].Close();
         files[^1].Close();
         // Nach dem letzten Schliessen haelt niemand die Datei mehr (FileShare.Read verbietet sonst Schreiben).
+        Assert.AreEqual(0, store.OpenHostStreams);
         File.WriteAllText(location, "app r1", Encoding.ASCII);
         Assert.AreEqual("app r1", ReadAll(fs, "/usr/bin/app"));
     }
