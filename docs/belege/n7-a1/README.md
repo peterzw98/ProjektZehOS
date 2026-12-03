@@ -14,3 +14,5 @@ Dateien je Konfiguration (`kvm1`, `kvm4`, `tcg1`, `tcg4`):
   mit `LINUXRUN BEGIN`/`END`. Das vollständige serielle Protokoll (je 66 bis 148 KB) liegt nicht im Repository.
 
 Alle 26 Läufe: `JITPROBE ende ok fehler=0` und `LINUXRUN END exit 0`.
+
+`linux-host-ausgabe.txt`: dieselbe Probe nativ auf dem Linux-Host (fünf Läufe), Grundlage der Host-Zahlen in `LINUX_ABI.md`.
