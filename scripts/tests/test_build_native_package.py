@@ -169,7 +169,7 @@ class BuildNativePackageTests(unittest.TestCase):
 
     def test_declared_pem_never_reaches_the_container(self):
         self.write_recipe()
-        (self.recipe / 'hello.S').write_bytes(b'-----BEGIN PRIVATE KEY-----\n')
+        (self.recipe / 'hello.S').write_bytes(b'-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n')
         with mock.patch.object(native, 'open_source') as download, mock.patch.object(native.subprocess, 'run') as run:
             with self.assertRaisesRegex(native.package2.PackageError, 'privaten Schluessel'):
                 native.build(self.recipe, self.root / 'output', 'podman')

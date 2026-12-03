@@ -141,3 +141,29 @@ Die E1–E4-Gesamtprobe bestand in sämtlichen sieben Läufen auf dem PC. Alle v
 | KVM, eine vCPU | 3/3 | 1,11 / 4,12 / 1,21 s |
 | KVM, vier vCPUs | 3/3 | 0,50 / 0,50 / 0,50 s |
 | TCG, Standard-vCPU-Zahl | 1/1 | 4,62 s |
+
+## N6-D Bildvergleich mit Linux
+
+Die Linux-Referenzen für `static`, `css` und `img` stammen aus dem Headless-Lauf des signierten N6-Testpakets. Für `js` dient der glibc-Kontrolllauf als Referenz. Die Prüfsummen gelten für den auf 798 × 519 Pixel zugeschnittenen Viewport-Inhalt.
+
+| Seite | SHA-256 der Linux-Referenz |
+| --- | --- |
+| `static` | `4995d6091e912d6c1189e4281317b99d5439dcf060d1e6f68e8b83229b67c29f` |
+| `css` | `fd1be5615234c698edd8f37fb46384c99f8442da77050289957761e61c4f8c92` |
+| `js` (glibc-Kontrolle) | `b2df6c107d600b00ddc294982adbe9d27066ff46548d2079b671de2436770b3d` |
+| `img` | `086fef2128d39bd9a9da1a4c903cfeee5fb0ff336f19b85661f05a7004baadb1` |
+
+Die Gast-ISO aus `c8315b05` enthält sowohl E4 als auch die Korrektur für den Bilddecoder. SHA-256 der ISO `5b319c8d9cf0762ebc52cdf7827d2c25bb88740fa37f59fa04c8a290032bb85d`. Das lokal signierte Testrepo enthält die vier HTML-Dateien, die DejaVu-Webfonts samt Lizenz und `probe.png` im Ressourcenpaket. Die ausführbaren Dateien stammen unverändert aus dem E4-Testpaket.
+
+Je ein QEMU/KVM-Gast mit einer und vier vCPUs öffnete `static`, `css`, `js` und `img` über die Adresszeile. Die Probe schnitt die QMP-Bildschirmfotos auf das Inhaltsrechteck zu und verglich die RGB-Kanäle mit `scripts/png-compare.py`. Ein Pixel zählt als abweichend, sobald ein Kanal um mehr als 1 abweicht.
+
+| Seite | KVM, eine vCPU | KVM, vier vCPUs | Maximale Abweichung R/G/B |
+| --- | ---: | ---: | --- |
+| `static` | 0 / 414.162 | 0 / 414.162 | 0 / 0 / 0 |
+| `css` | 0 / 414.162 | 0 / 414.162 | 0 / 0 / 0 |
+| `js` (glibc-Kontrolle) | 0 / 414.162 | 0 / 414.162 | 0 / 0 / 0 |
+| `img` | 0 / 414.162 | 0 / 414.162 | 0 / 0 / 0 |
+
+Der ursprüngliche musl-Headless-Render für `js` zeigt noch „läuft“ (SHA-256 `e704595a9ad00010fc6c42d08ea376048ebdbc2ae17a811be47fe1c0e80eaaee`). Sein WebContent-Protokoll meldet `TypeError: Maximum call stack size exceeded`. Zwei netzlose Kontrollläufe mit demselben musl-Hub, `LIBJS_JIT=off`, fünf Sekunden Aufnahmeverzögerung und 8 beziehungsweise 32 MiB Prozess-Stack reproduzierten die Ausnahme. Gegen beide Gastbilder weichen jeweils 11.391 Pixel ab, mit maximal 255 je Kanal. Die Ursache der Linux-Ausnahme im nativen Stack bleibt offen.
+
+Die als Referenz freigegebene glibc-Kontrolle lief mit Ladybird aus L1 am selben Upstream-Commit `6fba5b78`, in Debian mit `LIBJS_JIT=off` und den DejaVu-Schriften des Testpakets. Nach fünf Sekunden zeigen die ersten 519 Zeilen des Ganzseitenbilds und beide Gastbilder „sortiert: 100000 Zahlen, kleinste 20736 | Titel: done“ sowie die erzeugten DOM-Knoten. Die drei PNG-Dateien sind bytegleich. Mit dieser JS-Referenz ist der S4-Pixelgrenzwert für alle acht Vergleiche erfüllt. Die beiden ZehOS-Browserprozesse endeten geordnet mit Exit 0. Die Matrix umfasst QEMU/KVM mit einer und vier vCPUs. TCG, WHPX und VMware stehen für N6-D aus.

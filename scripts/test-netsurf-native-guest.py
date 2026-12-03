@@ -3,10 +3,10 @@
 
 Das ISO muss mit -p:ZehOSWasm=true -p:ZehOSLinuxRun=true und dem oeffentlichen Gegenstueck von --key (ausschliesslich
 Testschluessel) in -p:ZehOSPackageKeyPath gebaut sein (wie bei scripts/test-rechner-native-guest.py). --build ist der Ordner
-mit den Bauausgaben von scripts/build-native-package.py: Unterordner netsurf, musl, libcurl, openssl, ca-certificates.
+mit den Bauausgaben von scripts/build-native-package.py: Unterordner netsurf, musl, libcurl, ca-certificates.
 Das Skript erzeugt eine Test-CA (openssl), haengt sie an das Zertifikatspaket des Testrepositorys (nur dort, nie ins echte Paket),
 legt alle Pakete signiert auf eine frische Datenplatte (qcow2; vorhandene Images werden nicht gelesen) und prueft im Gast:
-  1. pkg native install netsurf (zieht musl, libcurl, openssl, ca-certificates nach), Startmenue "NetSurf": Startseite (d8ecff).
+  1. pkg native install netsurf (zieht musl, libcurl, ca-certificates nach), Startmenue "NetSurf": Startseite (d8ecff).
   2. HTTP (lokaler Testserver, Gast sieht ihn als 10.0.2.2): Seite und Weiterleitung.
   3. HTTPS mit Zertifikat der Test-CA: Seite erscheint; HTTPS mit selbstsigniertem Zertifikat: Seite erscheint nicht.
   4. Mixed Content: HTTPS-Seite mit http-Stylesheet zeigt die Stylesheet-Farbe nicht, dieselbe Seite ueber HTTP schon.
@@ -31,7 +31,7 @@ import time
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGES = ("musl", "libcurl", "openssl", "ca-certificates", "netsurf")
+PACKAGES = ("musl", "libcurl", "ca-certificates", "netsurf")
 START = "d8ecff"
 HTTP_PAGE, REDIRECTED, HTTPS_PAGE = "00ff40", "ff8000", "ff00c0"
 BASE_COLOUR, MIXED_COLOUR, UNTRUSTED = "c0c000", "00a0ff", "ff0040"
@@ -149,7 +149,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--iso", type=Path, required=True)
     parser.add_argument("--key", type=Path, required=True, help="privater Testschluessel (PEM), oeffentlicher Teil im ISO")
-    parser.add_argument("--build", type=Path, required=True, help="Ordner mit den Bauausgaben (netsurf, musl, libcurl, openssl, ca-certificates)")
+    parser.add_argument("--build", type=Path, required=True, help="Ordner mit den Bauausgaben (netsurf, musl, libcurl, ca-certificates)")
     parser.add_argument("--accel", choices=["tcg", "whpx", "kvm"], default="tcg")
     parser.add_argument("--wasm-package", type=Path, help="Ordner des Wasm-Pakets (netsurf.wasm, pages/ ...) fuer Schritt 7")
     args = parser.parse_args()
