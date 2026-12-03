@@ -28,6 +28,10 @@ ACCENT = (10, 95, 208)
 # Knopfmitten im Fenster: Zurück, Vor, Neu laden (je 32 x 32 ab x 8, 44, 80, y = Werkzeugleiste + 6).
 BUTTON_X = {"zurueck": 24, "vor": 60, "neu-laden": 96}
 FIELD_X = 400
+# Seiten der K5-Bildprobe; static ist die Startseite, die anderen öffnet die Probe über die Adresszeile.
+PAGES = ("static", "css", "js", "img")
+PAGE_URL = "file:///usr/lib/ladybird/share/Lagom/ladybird/{}.html"
+START_BACKGROUND = b"\xff\xff\xff"
 KLICK_PAGE = "file:///usr/lib/ladybird/share/Lagom/ladybird/klick.html"
 KLICK_OK = (30, 122, 60)
 # WindowManager.cs (PointerDown): Die unteren 5 Fensterzeilen sind Rand für die Größenänderung; davon
@@ -381,9 +385,31 @@ def bar_image(frame, origin, chrome: Chrome, path: Path) -> Path:
     return path
 
 
+def open_page(guest, picture, chrome: Chrome, run: int, page: str):
+    """Öffnet css/js/img über die Adresszeile und liefert den Seitenursprung der (weißen) Startseite.
+
+    Die Seiten haben keine einfarbige erste Zeile; der Ursprung kommt deshalb von der Startseite und bleibt fest."""
+    guest.qmp.move(8, 8, *guest.size)
+    deadline = time.monotonic() + 45
+    origin = None
+    while origin is None and time.monotonic() < deadline:
+        origin = content_origin(picture(guest.shot(f"ladybird-start-{run}")), START_BACKGROUND, chrome)
+        if origin is None:
+            time.sleep(1)
+    if origin is None:
+        raise RuntimeError("Startseite vor dem Seitenwechsel nicht sichtbar")
+    guest.qmp.key("ctrl", True)
+    try:
+        guest.qmp.tap("l")
+    finally:
+        guest.qmp.key("ctrl", False)
+    guest.qmp.line(PAGE_URL.format(page))
+    return origin
+
+
 def check_window(guest, helpers, compare, reference: Path, background: bytes, chrome: Chrome, run: int,
                  *, bar_reference: Path | None = None, input_fixture: bool = False,
-                 navigation_fixture: bool = False, full_fixture: bool = False) -> None:
+                 navigation_fixture: bool = False, full_fixture: bool = False, page: str = "static") -> None:
     picture = helpers["Picture"]
     mark = guest.mark()
     guest.launch("Ladybird")
@@ -405,10 +431,13 @@ def check_window(guest, helpers, compare, reference: Path, background: bytes, ch
         guest.qmp.move(8, 8, *guest.size)
     deadline = time.monotonic() + 45
     result = bar = None
+    fixed_origin = open_page(guest, picture, chrome, run, page) if page != "static" else None
+    if fixed_origin:
+        deadline = time.monotonic() + 45
     while time.monotonic() < deadline:
         shot = guest.shot(f"ladybird-{run}")
         frame = picture(shot)
-        origin = content_origin(frame, background, chrome)
+        origin = fixed_origin or content_origin(frame, background, chrome)
         if origin is not None:
             x, y = origin
             width, height = chrome.page_size()
@@ -449,6 +478,8 @@ def main() -> int:
     parser.add_argument("--repo", type=Path, required=True)
     parser.add_argument("--reference", type=Path, required=True,
                         help="Linux-Referenz derselben Seite, mindestens so hoch wie die Seite (P1: 798x475)")
+    parser.add_argument("--page", choices=PAGES, default="static",
+                        help="Seite im Fenster (K5); --reference muss dieselbe Seite zeigen")
     parser.add_argument("--chrome", choices=sorted(CHROME_LEVELS), default="P1",
                         help="Ausbaustufe der Leiste (Fensterraster im N7b-Plan)")
     parser.add_argument("--bar-reference", type=Path,
@@ -461,6 +492,8 @@ def main() -> int:
     fixture.add_argument("--navigation-fixture", action="store_true", help="Adresszeile und Verlauf vor dem Bildvergleich")
     fixture.add_argument("--full-fixture", action="store_true", help="Eingabe, Navigation, Größenänderung und Shell prüfen")
     args = parser.parse_args()
+    if args.page != "static" and (args.input_fixture or args.navigation_fixture or args.full_fixture):
+        parser.error("--page gilt nur ohne Fixture-Schalter")
     if args.runs < 1:
         parser.error("--runs muss positiv sein")
     work = args.work.resolve()
@@ -476,7 +509,7 @@ def main() -> int:
     bar_reference = args.bar_reference.resolve() if args.bar_reference else None
     _, _, rows, bpp, _ = png["dekodiere"](reference)
     background = bytes(rows[0][:3])
-    if any(rows[0][i:i + 3] != background for i in range(0, len(rows[0]), bpp)):
+    if args.page == "static" and any(rows[0][i:i + 3] != background for i in range(0, len(rows[0]), bpp)):
         parser.error("Die erste Referenzzeile muss einfarbig sein")
     tools = package_guest["load_tools"]()
     disk = work / "data.qcow2"
@@ -496,7 +529,7 @@ def main() -> int:
         for index in range(1, args.runs + 1):
             check_window(guest, helpers, png["vergleiche"], reference, background, chrome, index,
                          bar_reference=bar_reference, input_fixture=args.input_fixture,
-                         navigation_fixture=args.navigation_fixture, full_fixture=args.full_fixture)
+                         navigation_fixture=args.navigation_fixture, full_fixture=args.full_fixture, page=args.page)
         return 0
     finally:
         if vm.poll() is None:

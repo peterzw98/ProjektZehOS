@@ -91,3 +91,18 @@ class LadybirdWindowGuestTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_reference_is_cropped_to_page_height_below_the_toolbar(self):
+        png = runpy.run_path(str(SCRIPTS / "png-compare.py"))
+        with tempfile.TemporaryDirectory() as temporary:
+            scratch = Path(temporary)
+            full = scratch / "voll.png"
+            self.guest.save_rgb_png(full, (bytes([row % 256, 7, 9]) * 798 for row in range(519)), (798, 519))
+            cropped = self.guest.visible_reference(full, scratch, png["dekodiere"], self.chrome.page_size())
+            width, height, rows, _, _ = png["dekodiere"](cropped)
+        self.assertEqual((width, height), (798, 475))
+        self.assertEqual(rows[474][0], 474 % 256)
+
+    def test_pages_cover_the_k5_set(self):
+        self.assertEqual(self.guest.PAGES, ("static", "css", "js", "img"))
+

@@ -119,6 +119,23 @@ class LadybirdTestRepoTests(unittest.TestCase):
         self.assertNotIn("@LADYBIRD_COMMIT@", text)
         self.assertNotIn("upstream", text)
 
+    def test_frontend_repo_carries_image_pages_probe_and_fonts(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            transport = root / "source/Base/res/ladybird/pdfjs/pdfjs-ladybird-transport.mjs"
+            transport.parent.mkdir(parents=True)
+            transport.touch()
+            for subdir in ("build", "web"):
+                (root / "build/vcpkg_installed/x64-linux/share/pdfjs" / subdir).mkdir(parents=True)
+            package = self.builder.package_set(root, root, root, with_frontend=True)
+            next(package)
+            _, resources = next(package)
+        destination = "usr/lib/ladybird/share/Lagom/ladybird"
+        for name in ("static.html", "css.html", "js.html", "img.html", "probe.png",
+                     "fonts/DejaVuSans.ttf", "fonts/DejaVuSerif.ttf"):
+            self.assertTrue(resources[f"{destination}/{name}"].is_file(), name)
+        self.assertEqual(resources[f"{destination}/zehos-start.html"].name, "static.html")
+
     def test_page_patch_names_the_packaged_templates(self):
         patch = (SCRIPT.parents[1] / "pkgs/ladybird/patches/ui-zehos-6-seiten.patch").read_text(encoding="utf-8")
         for name in self.builder.ERROR_PAGES:

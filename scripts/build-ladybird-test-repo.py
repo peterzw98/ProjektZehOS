@@ -26,6 +26,8 @@ LADYBIRD_VERSION = "0.0.0"
 MEMORY_MIB = 450
 LADYBIRD_COMMIT = "6fba5b78a1043fe93b3451204e04dcc0e3bd983a"  # pkgs/ladybird/README.md, Quelle und Patches
 # N7-B2b: deutsche Fehlerseiten; ui-zehos-6-seiten.patch waehlt sie in GeneratedPagesLoader.cpp nach Fehlerart.
+# Seiten und Bild der K5-Bildprobe; css.html lädt die Schriften aus fonts/, img.html das Bild probe.png.
+IMAGE_PAGES = ("css.html", "js.html", "img.html", "probe.png")
 ERROR_PAGES = ("fehler-ungueltig.html", "fehler-zertifikat.html", "fehler-nicht-erreichbar.html")
 RUNTIME_PACKAGES = ("musl", "libcxx", "openssl", "libcurl", "ca-certificates")
 
@@ -156,8 +158,12 @@ def package_set(work: Path, dejavu: Path, temporary: Path, *, with_frontend: boo
         pages = ROOT / "experiments/Ladybird.Probe/pages"
         start_page = "form.html" if input_fixture else "static.html"
         resources[f"{APP}/share/Lagom/ladybird/zehos-start.html"] = pages / start_page
-        if input_fixture:
-            resources[f"{APP}/share/Lagom/ladybird/static.html"] = pages / "static.html"
+        # Seiten der K5-Bildprobe (N6-D): immer im Testrepo mit Fenster, damit die Fensterprobe sie per Adresszeile öffnet.
+        resources[f"{APP}/share/Lagom/ladybird/static.html"] = pages / "static.html"
+        for page in IMAGE_PAGES:
+            resources[f"{APP}/share/Lagom/ladybird/{page}"] = pages / page
+        for font in ("DejaVuSans.ttf", "DejaVuSerif.ttf"):
+            resources[f"{APP}/share/Lagom/ladybird/fonts/{font}"] = pages / "fonts" / font
         if navigation_fixture:
             resources[f"{APP}/share/Lagom/ladybird/nav.html"] = pages / "nav.html"
             # Klickprobe N7-B7: zeigt, ob ein Klick in Fensterzeile 44 als Seitenzeile 0 ankommt.
