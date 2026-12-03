@@ -98,7 +98,7 @@ Grenzen (Review V2, bewusst offen):
 - `LinuxUserProcess` (`ProjektZeh/Processes/LinuxUserProcess.cs`, plattformunabhängig, Hosttests `LinuxUserProcessTests`): `AddressSpaceMap` plus `IUserPages`
   (Frames und Abbildung). Beim Laden bekommen nur Seiten mit Dateibytes und der vorbereitete Teil des Stacks einen Frame; alle anderen (.bss, übriger Stack,
   `brk`, `mmap`) entstehen genullt beim ersten Zugriff (Seitenfehler oder Kernelzugriff über `IUserMemory`, der dieselben Rechte prüft und alles oder nichts kopiert).
-  `mprotect` behält Frame und Inhalt (auch über `PROT_NONE`). `PROT_WRITE|PROT_EXEC` scheitert (W^X: `mmap` `-ENOMEM`, `mprotect` `-ENOMEM`; Abweichung von Linux, bewusst: Ladybird läuft ohne JIT, ein Programm mit JIT bräuchte einen Cosmos-Patch).
+  `mprotect` behält Frame und Inhalt (auch über `PROT_NONE`). `PROT_WRITE|PROT_EXEC` scheitert (W^X: `mmap` `-ENOMEM`, `mprotect` `-ENOMEM`; Abweichung von Linux, bewusst; ein JIT wie der von LibJS wechselt eine Abbildung per `mprotect` zwischen RW und RX, Abschnitt „W^X und ausführbarer Speicher (N7-A1)“).
   Anonyme Abbildungen ab 16 TiB (`MmapBase`), `brk` wächst bis an die nächste Belegung; höchstens 512 MiB Frames je Prozess, darüber Abbruch.
   Grenze (#735 P3-2, offen): Die Frames der Seitentabellen zählen nicht gegen die 512 MiB. Cosmos legt sie beim Abbilden selbst an (`PageTables`, ohne
   Kernel-Reserve) und gibt leere Tabellen erst mit der ganzen Tabelle am Prozessende frei. Dicht belegter Speicher braucht etwa 1/512 dazu; wer Seiten
@@ -910,3 +910,39 @@ und `libzehos.c` (statisch gegen musl gelinkt), Start aus dem Startmenü, erstes
 `exit 0` ohne Signal; Fristfall (App ignoriert `should_exit` und `SIGTERM`, ein Kindprozess): SIGTERM an 2 Prozesse nach etwa 5,7 bis 6,0 s, SIGKILL an 2 nach
 etwa 2,4 s, Lauf endet mit `signal 9`; danach startet das Programm erneut. Nicht geprüft: dynamisch gegen `libzehos.so.1` aus dem Paketbestand, indizierte Bilder und
 Zeigerfang im Gast (nur Hosttests), mehrere Fenster eines Prozesses im Gast, TCG, VMware, echte Hardware.
+
+## W^X und ausführbarer Speicher (N7-A1)
+
+Anlass: der JIT von LibJS (N7-A-Plan `docs/superpowers/plans/2026-12-02-ladybird-n7a-jit.md`, Befund B6; der Plan liegt auf `docs/lb-n7-plan`). Er hält Code in anonymen RX-Abbildungen und schaltet für jeden
+Schreibvorgang die betroffenen Seiten mit `mprotect` auf RW und danach zurück auf RX. ZehOS braucht dafür keine Ausnahme von W^X.
+
+- **Regel:** Eine Abbildung ist nie zugleich schreib- und ausführbar. `mmap` und `mprotect` mit `PROT_WRITE|PROT_EXEC` liefern `-ENOMEM`, der ELF-Lader lehnt
+  W+X-Segmente ab (Abschnitt V3). Linux erlaubt beides; die Abweichung ist gewollt.
+- **Erlaubt:** der Wechsel RW → RX → RW einer Abbildung per `mprotect`. Jeder Schutzwechsel schießt den TLB auf allen CPUs ab, die die Tabelle geladen haben,
+  auch wenn ein Recht dazukommt. Nach der Rückkehr von `mprotect` sieht deshalb jeder Thread des Prozesses die neuen Rechte.
+- **Erlaubt:** eine `memfd`, die zweimal mit `MAP_SHARED` abgebildet ist, einmal RW und einmal RX. W^X gilt je Abbildung, nicht je Frame. Über die Doppelabbildung
+  entscheidet N7-A5.
+- **Ausführen ohne Recht:** Ein Sprung in eine Seite ohne Ausführrecht (NX) endet als `SIGSEGV` mit `si_code=SEGV_ACCERR` und der Adresse des Sprungziels. Ohne
+  Handler beendet das Signal nur diesen Prozess.
+- **Nicht vorhanden:** `pkey_alloc` (330), `pkey_mprotect` (329) und `sched_setaffinity` (203) liefern `-ENOSYS`. Der LibJS-JIT nimmt ohne `pkey_alloc` den
+  `mprotect`-Weg. `sched_yield` (24) liefert `0`, gibt die CPU aber nicht ab: Eine Spinwarte mit `sched_yield` läuft auf einer CPU bis zum nächsten Tick.
+
+Gastprobe `scripts/jit-probe.c` mit `scripts/test-jit-probe-guest.py` (Testbau `-p:ZehOSLinuxRun=true`, Start im Desktop-Terminal). Je Lauf sieben Fälle:
+`rx-flip` (RX abbilden, auf RW, `mov eax, imm32; ret` schreiben, auf RX, aufrufen), `repatch` (10.000-mal neu patchen und aufrufen, gemessen wird die Zeit je
+`mprotect`-Paar), `cross-cpu` (Thread A ruft auf, Thread B patcht, strikt abwechselnd unter einem Mutex, 10.000 Runden; `getcpu` zählt Aufrufe auf einer anderen CPU
+als der des letzten Patches), `wx-refused`, `nx-fault` (im `fork`-Kind), `memfd-dual` (100 Runden) und `pkey`.
+
+Geprüft am 3. Dezember 2026 auf MSI mit QEMU 10.0.13, Kernel aus `story/ladybird` `f6f2f531`. Ein Gast je Konfiguration, darin die Läufe nacheinander:
+
+| Konfiguration | Läufe | `mprotect`-Paar (Median, Min, Max) | `cross-cpu`: Aufrufe auf anderer CPU | Fehler |
+| --- | ---: | --- | --- | --- |
+| KVM, eine vCPU | 10/10 | 3,97 µs (3,10 bis 5,58) | 0 | 0 |
+| KVM, vier vCPUs | 10/10 | 3,77 µs (3,20 bis 5,65) | 9.998 bis 9.999 von 10.000 | 0 |
+| TCG, eine vCPU | 3/3 | 77,9 µs (73,3 bis 79,7) | 0 | 0 |
+| TCG, vier vCPUs | 3/3 | 76,5 µs (69,8 bis 85,0) | 9.997 bis 9.998 von 10.000 | 0 |
+
+In allen 26 Läufen: kein falscher Rückgabewert, kein unerwartetes `SIGSEGV`, `mmap` und `mprotect` mit W+X `-ENOMEM`, `nx-fault` mit `si_code=2` und Signal 11
+im Kind, `pkey_alloc` `-ENOSYS`, Lauf `exit 0`, keine `CPU EXCEPTION`. Zum Vergleich auf dem Linux-Host (MSI, 12 Threads, nicht im Gast): etwa 1 µs je Paar;
+dort scheitern `wx-refused` und `pkey` erwartungsgemäß. Grenzen: In `repatch` läuft nur ein Thread. Der Abschuss trifft dann vermutlich nur die eigene CPU, die
+Zeit sagt nichts über Abschüsse an weitere CPUs. `cross-cpu` zeigt, dass ein Aufruf auf einer anderen CPU den neuen Code sieht. Die Kosten des Abschusses misst
+erst N7-A4. Nicht geprüft: VMware und echte Hardware.
