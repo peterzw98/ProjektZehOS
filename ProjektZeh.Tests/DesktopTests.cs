@@ -1,10 +1,12 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ProjektZeh.Apps.FileManager;
+using ProjektZeh.Apps.Native;
 using ProjektZeh.Apps.Pong;
 using ProjektZeh.Apps.TextEditor;
 using ProjektZeh.Apps.Terminal;
 using ProjektZeh.Graphics;
 using ProjektZeh.Input;
+using ProjektZeh.Processes.Syscalls;
 using ProjektZeh.Apps;
 using ProjektZeh.Runtime.Wasm;
 using ProjektZeh.Shell;
@@ -16,6 +18,68 @@ namespace ProjektZeh.Tests;
 [DoNotParallelize]
 public sealed class DesktopTests
 {
+    private sealed class NativeKeys : IZehosWindowSink
+    {
+        public readonly System.Collections.Generic.List<(int Type, int Key)> Events = [];
+
+        public void Event(int type, int code, int x, int y)
+        {
+            if (type is 1 or 2) Events.Add((type, code));
+        }
+
+        public void Closed() { }
+    }
+
+    [TestMethod]
+    public void AltNavigation_ReachesNativeWindowButDesktopShortcutsTakePriority()
+    {
+        var desktop = new Desktop(1024, 768, new byte[4096], 8, 16, () => new ShellService(), () => new FileService("/data"));
+        var keys = new NativeKeys();
+        var app = (NativeWindowApp)new NativeWindowHost().Open("Probe", 300, 200, keys)!;
+        desktop.Windows.Add(new Window("Probe", 20, 30, 300, 200, app));
+
+        desktop.Handle(new(InputEventType.KeyDown, (byte)PhysicalKey.Alt));
+        desktop.Handle(new(InputEventType.KeyDown, (byte)PhysicalKey.Left));
+        desktop.Handle(new(InputEventType.KeyUp, (byte)PhysicalKey.Left));
+        desktop.Handle(new(InputEventType.KeyUp, (byte)PhysicalKey.Alt));
+        CollectionAssert.AreEqual(new[] { (1, (int)PhysicalKey.Alt), (1, (int)PhysicalKey.Left),
+            (2, (int)PhysicalKey.Left), (2, (int)PhysicalKey.Alt) }, keys.Events);
+
+        keys.Events.Clear();
+        desktop.Handle(new(InputEventType.KeyDown, (byte)PhysicalKey.Alt));
+        desktop.Handle(new(InputEventType.KeyDown, (byte)PhysicalKey.F1));
+        desktop.Handle(new(InputEventType.KeyUp, (byte)PhysicalKey.Alt));
+        Assert.IsTrue(desktop.CloseMenu());
+        CollectionAssert.AreEqual(new[] { (1, (int)PhysicalKey.Alt), (2, (int)PhysicalKey.Alt) }, keys.Events);
+    }
+
+    [TestMethod]
+    public void AltNavigation_ReleasesAltOnFocusChangeAndClose()
+    {
+        var desktop = new Desktop(1024, 768, new byte[4096], 8, 16, () => new ShellService(), () => new FileService("/data"));
+        var keys = new NativeKeys();
+        var otherKeys = new NativeKeys();
+        var host = new NativeWindowHost();
+        var other = new Window("Andere", 340, 30, 300, 200, (NativeWindowApp)host.Open("Andere", 300, 200, otherKeys)!);
+        var window = new Window("Probe", 20, 30, 300, 200, (NativeWindowApp)host.Open("Probe", 300, 200, keys)!);
+        desktop.Windows.Add(other);
+        desktop.Windows.Add(window);
+
+        desktop.Handle(new(InputEventType.KeyDown, (byte)PhysicalKey.Alt));
+        desktop.Handle(new(InputEventType.KeyDown, (byte)PhysicalKey.Tab));
+        desktop.Handle(new(InputEventType.KeyUp, (byte)PhysicalKey.Alt));
+        Assert.AreSame(other, desktop.Windows.ActiveWindow);
+        CollectionAssert.AreEqual(new[] { (1, (int)PhysicalKey.Alt), (2, (int)PhysicalKey.Alt) }, keys.Events);
+        Assert.AreEqual(0, otherKeys.Events.Count);
+
+        desktop.Handle(new(InputEventType.KeyDown, (byte)PhysicalKey.Alt));
+        desktop.Windows.RequestClose(other);
+        desktop.Handle(new(InputEventType.KeyUp, (byte)PhysicalKey.Alt));
+        CollectionAssert.AreEqual(new[] { (1, (int)PhysicalKey.Alt), (2, (int)PhysicalKey.Alt) }, otherKeys.Events);
+        Assert.AreSame(window, desktop.Windows.ActiveWindow);
+        Assert.AreEqual(2, keys.Events.Count);
+    }
+
     [TestMethod]
     public void Escape_WithAppCaptureReachesAppBeforeRecovery()
     {
@@ -259,6 +323,41 @@ public sealed class DesktopTests
         LaunchFromMenu(desktop, "Probe");
         Assert.AreEqual(1, desktop.Windows.Count);
         Assert.AreEqual("Probe", desktop.Windows.ActiveWindow!.Title);
+    }
+
+    [TestMethod]
+    public void Menu_TwoLineStatus_ReservesRoomAndKeepsTriggeringTileVisible()
+    {
+        // Gastzeichen 16 x 32 wie bei 1024 x 768: zwei Kacheln je Zeile, drei Zeilen; die Meldung nimmt eine Zeile weg.
+        var busy = new ExternalApplication("c", "Rechner", _ => null);
+        var desktop = new Desktop(1024, 768, new byte[4096], 16, 32, () => new ShellService(), () => new FileService("/data"),
+            listExternal: () => [new("a", "Alpha", _ => new CaptureProbeApp()), new("b", "Beta", _ => new CaptureProbeApp()), busy]);
+        desktop.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Alt));
+        desktop.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.F1));
+        desktop.Handle(new(InputEventType.KeyUp, KeyCode: (byte)PhysicalKey.Alt));
+        desktop.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Tab));
+        desktop.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.End));
+        int selected = desktop.MenuSelectedIndex;
+        Assert.AreEqual(8, selected);
+        int heightBefore = desktop.MenuListBounds.Height, hintBefore = desktop.MenuHintTop;
+        Assert.IsTrue(TileVisible(desktop, selected));
+
+        desktop.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Enter));
+
+        Assert.AreEqual(hintBefore - 32, desktop.MenuHintTop, "Die zweite Meldungszeile braucht eine Zeile Platz.");
+        Assert.IsTrue(desktop.MenuListBounds.Height < heightBefore);
+        Assert.IsTrue(desktop.MenuListBounds.Y + desktop.MenuListBounds.Height <= desktop.MenuHintTop);
+        Assert.AreEqual(selected, desktop.MenuSelectedIndex);
+        Assert.IsTrue(TileVisible(desktop, selected), "Die Kachel, die die Meldung ausloeste, muss sichtbar bleiben.");
+    }
+
+    private static bool TileVisible(Desktop desktop, int index)
+    {
+        var list = desktop.MenuListBounds;
+        for (int y = list.Y; y < list.Y + list.Height; y += 4)
+            for (int x = list.X; x < list.X + list.Width; x += 8)
+                if (desktop.MenuTileAt(x, y) == index) return true;
+        return false;
     }
 
     [TestMethod]

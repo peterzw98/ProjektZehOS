@@ -1,0 +1,51 @@
+# test-linux-all, Zusammenfassung je Aufruf (Kopf 36982254; n4smp0 = --linuxsmp 0, n4smp1 = --linuxsmp 1)
+n4smp0 s1 rc=0 2/2 Laeufe PASS in 241 s; Logs: s1
+n4smp0 [s3 v3 v7b v9] rc=0 8/8 Laeufe PASS in 321 s; Logs: s3-v3-v7b-v9
+n4smp0 [v10 v11 v14 v15] rc=0 8/8 Laeufe PASS in 119 s; Logs: v10-v11-v14-v15
+n4smp0 [v16 v17 v18] rc=0 6/6 Laeufe PASS in 69 s; Logs: v16-v17-v18
+n4smp0 [v29c v7bfull v50 n4smp] rc=0 8/8 Laeufe PASS in 393 s; Logs: v29c-v7bfull-v50-n4smp
+n4smp0 fertig
+n4smp1 [s1 s3 v3 v7b] rc=0 8/8 Laeufe PASS in 324 s; Logs: s1-s3-v3-v7b
+n4smp1 [v9 v10 v11 v14] rc=0 8/8 Laeufe PASS in 121 s; Logs: v9-v10-v11-v14
+n4smp1 [v15 v16 v17 v18] rc=0 8/8 Laeufe PASS in 94 s; Logs: v15-v16-v17-v18
+n4smp1 [v29c v7bfull v50 n4smp] rc=0 8/8 Laeufe PASS in 242 s; Logs: v29c-v7bfull-v50-n4smp
+n4smp1 fertig
+
+## n4smp0 n4smp kvm1
+  futex_stress: exit 0  out=['mutex_counter=100000', 'broadcast_rounds=100000', 'broadcast_order_errors=0', 'signal_rounds=100000', 'signal_order_errors=0'] [ms=4259 shootdowns=0 longest_us=0]
+  kill_spinner: exit 0  out=['self kill SIGKILL, 1 spinner: signal 9', 'self kill SIGTERM, 1 spinner: signal 15', 'self tgkill spinner SIGKILL: signal 9', 'self tgkill spinner SIGTERM: signal 15', 'self tgkill spinner SIGUSR1: signal 10', 'fault beside 3 spinn
+  sig_spin: exit 0  out=['tgkill spinner SIGUSR1 handler: exit 0', 'tgkill spinner SIGUSR1 handler x20: exit 0', 'kill process, main blocks, spinner takes it: exit 0', 'parent kill, single spinner with handler: exit 0', 'done'] [ms=711 shootdowns=0 longest_us=
+  smp_two_cpus: exit 0  out=['one-cpu'] [ms=128 shootdowns=0 longest_us=0]
+  tlb_mprotect: exit 0  out=['rounds=300', 'every_round_faulted=1', 'reads_differ=0'] [ms=12680 shootdowns=0 longest_us=0]
+  tlb_munmap: exit 0  out=['rounds=300', 'every_round_faulted=1', 'mark_seen=0', 'other_values=0'] [ms=13226 shootdowns=0 longest_us=0]
+Lauf 1 kvm smp=1: PASS (40 s, <worktree>/.tools/linux-run/df90de1a64a7)
+
+## n4smp0 n4smp kvm4
+  futex_stress: exit 0  out=['mutex_counter=100000', 'broadcast_rounds=100000', 'broadcast_order_errors=0', 'signal_rounds=100000', 'signal_order_errors=0'] [ms=9214 shootdowns=0 longest_us=0]
+  kill_spinner: exit 0  out=['self kill SIGKILL, 1 spinner: signal 9', 'self kill SIGTERM, 1 spinner: signal 15', 'self tgkill spinner SIGKILL: signal 9', 'self tgkill spinner SIGTERM: signal 15', 'self tgkill spinner SIGUSR1: signal 10', 'fault beside 3 spinn
+  sig_spin: exit 0  out=['tgkill spinner SIGUSR1 handler: exit 0', 'tgkill spinner SIGUSR1 handler x20: exit 0', 'kill process, main blocks, spinner takes it: exit 0', 'parent kill, single spinner with handler: exit 0', 'done'] [ms=501 shootdowns=0 longest_us=
+  smp_two_cpus: exit 0  out=['two-cpus ok'] [ms=2051 shootdowns=0 longest_us=0]
+  tlb_mprotect: exit 0  out=['rounds=300', 'every_round_faulted=1', 'reads_differ=0'] [ms=1591 shootdowns=600 longest_us=16]
+  tlb_munmap: exit 0  out=['rounds=300', 'every_round_faulted=1', 'mark_seen=0', 'other_values=0'] [ms=1589 shootdowns=600 longest_us=775]
+Lauf 1 kvm smp=4: PASS (21 s, <worktree>/.tools/linux-run/db03a8a3070f)
+
+## n4smp1 n4smp kvm1
+  futex_stress: exit 0  out=['mutex_counter=100000', 'broadcast_rounds=100000', 'broadcast_order_errors=0', 'signal_rounds=100000', 'signal_order_errors=0'] [ms=4291 shootdowns=0 longest_us=0]
+  kill_spinner: exit 0  out=['self kill SIGKILL, 1 spinner: signal 9', 'self kill SIGTERM, 1 spinner: signal 15', 'self tgkill spinner SIGKILL: signal 9', 'self tgkill spinner SIGTERM: signal 15', 'self tgkill spinner SIGUSR1: signal 10', 'fault beside 3 spinn
+  sig_spin: exit 0  out=['tgkill spinner SIGUSR1 handler: exit 0', 'tgkill spinner SIGUSR1 handler x20: exit 0', 'kill process, main blocks, spinner takes it: exit 0', 'parent kill, single spinner with handler: exit 0', 'done'] [ms=694 shootdowns=0 longest_us=
+  smp_two_cpus: exit 0  out=['one-cpu'] [ms=170 shootdowns=0 longest_us=0]
+  tlb_mprotect: exit 0  out=['rounds=300', 'every_round_faulted=1', 'reads_differ=0'] [ms=12909 shootdowns=0 longest_us=0]
+  tlb_munmap: exit 0  out=['rounds=300', 'every_round_faulted=1', 'mark_seen=0', 'other_values=0'] [ms=12860 shootdowns=0 longest_us=0]
+Lauf 1 kvm smp=1: PASS (39 s, <worktree>/.tools/linux-run/a424950bb1ee)
+
+## n4smp1 n4smp kvm4
+  futex_stress: exit 0  out=['mutex_counter=100000', 'broadcast_rounds=100000', 'broadcast_order_errors=0', 'signal_rounds=100000', 'signal_order_errors=0'] [ms=9718 shootdowns=0 longest_us=0]
+  kill_spinner: exit 0  out=['self kill SIGKILL, 1 spinner: signal 9', 'self kill SIGTERM, 1 spinner: signal 15', 'self tgkill spinner SIGKILL: signal 9', 'self tgkill spinner SIGTERM: signal 15', 'self tgkill spinner SIGUSR1: signal 10', 'fault beside 3 spinn
+  sig_spin: exit 0  out=['tgkill spinner SIGUSR1 handler: exit 0', 'tgkill spinner SIGUSR1 handler x20: exit 0', 'kill process, main blocks, spinner takes it: exit 0', 'parent kill, single spinner with handler: exit 0', 'done'] [ms=516 shootdowns=0 longest_us=
+  smp_two_cpus: exit 0  out=['two-cpus ok'] [ms=2058 shootdowns=0 longest_us=0]
+  tlb_mprotect: exit 0  out=['rounds=300', 'every_round_faulted=1', 'reads_differ=0'] [ms=1558 shootdowns=600 longest_us=32]
+  tlb_munmap: exit 0  out=['rounds=300', 'every_round_faulted=1', 'mark_seen=0', 'other_values=0'] [ms=1552 shootdowns=601 longest_us=45]
+Lauf 1 kvm smp=4: PASS (22 s, <worktree>/.tools/linux-run/a1a0fdee96ba)
+
+# Hosttests 36982254
+Passed!  - Failed:     0, Passed:  2382, Skipped:     0, Total:  2382, Duration: 4 m 28 s - ProjektZeh.Tests.dll (net10.0)

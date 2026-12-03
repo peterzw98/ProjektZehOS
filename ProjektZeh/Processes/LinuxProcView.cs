@@ -33,6 +33,25 @@ internal sealed partial class LinuxUserProcess : ILinuxProcView
 
     public string? ExePathOf(int pid) => TryFindInRun(pid, out LinuxUserProcess? target, out _) ? target!.ExePath : null;
 
+#if ZEHOS_LINUX_KILL_PROBE
+    /// <summary>
+    /// N6-G Gastprobe: lebende Prozesse des Laufs mit PID und Programmpfad (nach execve das neue Abbild), Momentaufnahme ohne Zombies.
+    /// Der Probebefehl beendet damit einen Dienst über <see cref="KillProcess"/> und erkennt einen Neustart an einer neuen PID.
+    /// </summary>
+    internal void ListLiveInRun(List<(int Pid, string? Exe)> into)
+    {
+        var all = new List<LinuxUserProcess>();
+        Collect(RunRoot(), all);
+        foreach (LinuxUserProcess p in all)
+        {
+            if (TryFindInRun(p.Pid, out LinuxUserProcess? target, out bool zombie) && !zombie && target!.ExitCode == null)
+            {
+                into.Add((target.Pid, target.ExePath));
+            }
+        }
+    }
+
+#endif
     private LinuxUserProcess RunRoot()
     {
         LinuxUserProcess root = this;

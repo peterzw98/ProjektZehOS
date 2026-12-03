@@ -37,3 +37,63 @@ class LadybirdTestRepoTests(unittest.TestCase):
         self.assertIn(entry, programs)
         self.assertIn("libzehos>=1.0.0-r1", fields["depends"])
         self.assertEqual(fields["link"]["usr/bin/ladybird"], "../lib/ladybird/bin/ladybird-zehos")
+
+    def test_input_fixture_installs_form_and_link_target_together(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            transport = root / "source/Base/res/ladybird/pdfjs/pdfjs-ladybird-transport.mjs"
+            transport.parent.mkdir(parents=True)
+            transport.touch()
+            for subdir in ("build", "web"):
+                (root / "build/vcpkg_installed/x64-linux/share/pdfjs" / subdir).mkdir(parents=True)
+            package = self.builder.package_set(root, root, root, with_frontend=True, input_fixture=True)
+            next(package)
+            _, resources = next(package)
+        destination = "usr/lib/ladybird/share/Lagom/ladybird"
+        self.assertEqual(resources[f"{destination}/zehos-start.html"].name, "form.html")
+        self.assertEqual(resources[f"{destination}/static.html"].name, "static.html")
+
+    def test_navigation_fixture_installs_second_page_with_static_start(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            transport = root / "source/Base/res/ladybird/pdfjs/pdfjs-ladybird-transport.mjs"
+            transport.parent.mkdir(parents=True)
+            transport.touch()
+            for subdir in ("build", "web"):
+                (root / "build/vcpkg_installed/x64-linux/share/pdfjs" / subdir).mkdir(parents=True)
+            package = self.builder.package_set(root, root, root, with_frontend=True, navigation_fixture=True)
+            next(package)
+            _, resources = next(package)
+        destination = "usr/lib/ladybird/share/Lagom/ladybird"
+        self.assertEqual(resources[f"{destination}/zehos-start.html"].name, "static.html")
+        self.assertEqual(resources[f"{destination}/nav.html"].name, "nav.html")
+        self.assertEqual(resources[f"{destination}/klick.html"].name, "klick.html")
+
+    def test_zehos_pages_replace_newtab_and_add_error_templates(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            transport = root / "source/Base/res/ladybird/pdfjs/pdfjs-ladybird-transport.mjs"
+            transport.parent.mkdir(parents=True)
+            transport.touch()
+            newtab = root / "source/Base/res/ladybird/about-pages/newtab.html"
+            newtab.parent.mkdir(parents=True)
+            newtab.write_text("upstream", encoding="utf-8")
+            for subdir in ("build", "web"):
+                (root / "build/vcpkg_installed/x64-linux/share/pdfjs" / subdir).mkdir(parents=True)
+            package = self.builder.package_set(root, root, root)
+            next(package)
+            _, resources = next(package)
+            destination = "usr/lib/ladybird/share/Lagom/ladybird"
+            for kind in ("ungueltig", "zertifikat", "nicht-erreichbar"):
+                page = resources[f"{destination}/templates/zehos-fehler-{kind}.html"]
+                self.assertEqual(page.name, f"fehler-{kind}.html")
+                self.assertTrue(page.is_file())
+            text = resources[f"{destination}/about-pages/newtab.html"].read_text(encoding="utf-8")
+        self.assertIn("Ladybird 6fba5b78 auf ZehOS", text)
+        self.assertNotIn("@LADYBIRD_COMMIT@", text)
+        self.assertNotIn("upstream", text)
+
+    def test_page_patch_names_the_packaged_templates(self):
+        patch = (SCRIPT.parents[1] / "pkgs/ladybird/patches/ui-zehos-6-seiten.patch").read_text(encoding="utf-8")
+        for name in self.builder.ERROR_PAGES:
+            self.assertIn(f'"resource://ladybird/templates/zehos-{name}"sv', patch)

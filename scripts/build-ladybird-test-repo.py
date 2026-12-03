@@ -18,6 +18,9 @@ PROGRAMS = (
     "SystemProbe", "VideoDecoderServer", "WebContent", "WebDriver", "WebRTCClient", "js",
 )
 LADYBIRD_VERSION = "0.0.0"
+LADYBIRD_COMMIT = "6fba5b78a1043fe93b3451204e04dcc0e3bd983a"  # pkgs/ladybird/README.md, Quelle und Patches
+# N7-B2b: deutsche Fehlerseiten; ui-zehos-6-seiten.patch waehlt sie in GeneratedPagesLoader.cpp nach Fehlerart.
+ERROR_PAGES = ("fehler-ungueltig.html", "fehler-zertifikat.html", "fehler-nicht-erreichbar.html")
 RUNTIME_PACKAGES = ("musl", "libcxx", "openssl", "libcurl", "ca-certificates")
 
 
@@ -32,6 +35,19 @@ def files_below(source: Path, destination: str) -> dict[str, Path]:
         (Path(destination) / path.relative_to(source)).as_posix(): path
         for path in sorted(source.rglob("*")) if path.is_file()
     }
+
+
+def zehos_pages(pages: Path, temporary: Path) -> dict[str, Path]:
+    """Fehlerseiten als templates/zehos-*.html, start.html als about:newtab mit eingesetztem Ladybird-Commit."""
+    lagom = f"{APP}/share/Lagom/ladybird"
+    result = {f"{lagom}/templates/zehos-{name}": pages / name for name in ERROR_PAGES}
+    text = (pages / "start.html").read_text(encoding="utf-8")
+    if "@LADYBIRD_COMMIT@" not in text:
+        raise ValueError("start.html ohne @LADYBIRD_COMMIT@")
+    newtab = temporary / "newtab.html"
+    newtab.write_text(text.replace("@LADYBIRD_COMMIT@", LADYBIRD_COMMIT[:8]), encoding="utf-8", newline="")
+    result[f"{lagom}/about-pages/newtab.html"] = newtab
+    return result
 
 
 def manifest(directory: Path, package: str, version: str, license_id: str, extra: dict,
@@ -63,7 +79,8 @@ def add_package(key: Path, repo: Path, spec: Path, files: dict[str, Path]) -> No
     )
 
 
-def package_set(work: Path, dejavu: Path, temporary: Path, *, with_frontend: bool = False):
+def package_set(work: Path, dejavu: Path, temporary: Path, *, with_frontend: bool = False,
+                input_fixture: bool = False, navigation_fixture: bool = False):
     source = work / "source"
     share = work / "build/vcpkg_installed/x64-linux/share"
     programs = ladybird_programs(work)
@@ -89,8 +106,17 @@ def package_set(work: Path, dejavu: Path, temporary: Path, *, with_frontend: boo
         for path in sorted(share.glob("*/copyright"))
     }
     resources = files_below(source / "Base/res", f"{APP}/share/Lagom")
+    resources.update(zehos_pages(ROOT / "pkgs/ladybird/zehos-seiten", temporary))
     if with_frontend:
-        resources[f"{APP}/share/Lagom/ladybird/zehos-start.html"] = ROOT / "experiments/Ladybird.Probe/pages/static.html"
+        pages = ROOT / "experiments/Ladybird.Probe/pages"
+        start_page = "form.html" if input_fixture else "static.html"
+        resources[f"{APP}/share/Lagom/ladybird/zehos-start.html"] = pages / start_page
+        if input_fixture:
+            resources[f"{APP}/share/Lagom/ladybird/static.html"] = pages / "static.html"
+        if navigation_fixture:
+            resources[f"{APP}/share/Lagom/ladybird/nav.html"] = pages / "nav.html"
+            # Klickprobe N7-B7: zeigt, ob ein Klick in Fensterzeile 44 als Seitenzeile 0 ankommt.
+            resources[f"{APP}/share/Lagom/ladybird/klick.html"] = pages / "klick.html"
     pdfjs_destination = f"{APP}/share/Lagom/ladybird/pdfjs"
     transport = resources.pop(f"{pdfjs_destination}/pdfjs-ladybird-transport.mjs")
     resources[f"{pdfjs_destination}/web/pdfjs-ladybird-transport.mjs"] = transport
@@ -125,7 +151,13 @@ def main() -> int:
     parser.add_argument("--key", type=Path, required=True, help="Privater Schlüssel für dieses lokale Testrepo")
     parser.add_argument("--repo", type=Path, required=True, help="Neues Verzeichnis für das signierte Testrepo")
     parser.add_argument("--with-frontend", action="store_true", help="ZehOS-Fenster, Menüeintrag und lokale Teststartseite")
+    fixture = parser.add_mutually_exclusive_group()
+    fixture.add_argument("--input-fixture", action="store_true", help="Formular als Startseite für die Eingabeprobe")
+    fixture.add_argument("--navigation-fixture", action="store_true", help="Zweite lokale Seite für die Navigationsprobe")
+    fixture.add_argument("--full-fixture", action="store_true", help="Formular und Navigationsseiten für die E1–E4-Gesamtprobe")
     args = parser.parse_args()
+    if (args.input_fixture or args.navigation_fixture or args.full_fixture) and not args.with_frontend:
+        parser.error("Die gewählte Gastprobe setzt --with-frontend voraus")
     if args.repo.exists():
         parser.error("--repo muss ein neues Verzeichnis sein")
     args.repo.parent.mkdir(parents=True, exist_ok=True)
@@ -133,7 +165,9 @@ def main() -> int:
         temporary = Path(scratch)
         repo = temporary / "repo"
         repo.mkdir()
-        for spec, files in package_set(args.work, args.dejavu, temporary, with_frontend=args.with_frontend):
+        for spec, files in package_set(args.work, args.dejavu, temporary, with_frontend=args.with_frontend,
+                                       input_fixture=args.input_fixture or args.full_fixture,
+                                       navigation_fixture=args.navigation_fixture or args.full_fixture):
             add_package(args.key, repo, spec, files)
         subprocess.run(
             [sys.executable, str(ROOT / "scripts/package2.py"), "catalog", "--key", str(args.key),

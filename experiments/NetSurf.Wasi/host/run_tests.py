@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Spielt Eingabeszenarien über den Linux-Prüfhost ab und prüft das letzte Bild anhand der Markerfarben der Testseiten.
 
-Aufruf vom Repository-Stamm: python3 experiments/NetSurf.Wasi/host/run_tests.py --wasm3 <zehos-wasm3>
-(gleicher wasm3-Kern wie ZehOS) oder optional --iwasm <iwasm> --host <libzehos_host.so> (WAMR, nur Legacy-EH).
+Aufruf vom Repository-Stamm: python3 experiments/NetSurf.Wasi/host/run_tests.py --iwasm <iwasm> --host <libzehos_host.so>
+(WAMR, nur Legacy-EH; der fruehere wasm3-Pruefhost entfiel mit wasm3, N5-K).
 Voraussetzung: build.py ist gelaufen. Ereignisse folgen dem poll_event-ABI: <ms> <typ> <code> <x> <y>.
 Die Klickpositionen gelten für die Startseite im 798×519-Bild (oben links ausgerichtet wie im 632×392-Bild davor). HTTP-Szenarien laden Seiten von einem lokalen Testserver
 über das Netz-ABI des Prüfhosts.
@@ -11,6 +11,7 @@ Die Klickpositionen gelten für die Startseite im 798×519-Bild (oben links ausg
 import argparse
 import http.server
 import os
+import re
 import shutil
 import socket
 import ssl
@@ -162,12 +163,15 @@ REQUEST_LOG: list[str] = []
 
 
 REFERERS: list[str] = []
+# Jede Anfrage trägt den ehrlichen User-Agent des Fetchers (Wikimedia & Co. weisen Anfragen ohne ihn mit 403 ab).
+USER_AGENTS: list[str] = []
 
 
 def extra_get(handler: TestServer) -> bool:
     REQUESTED.add(handler.path)
     REQUEST_LOG.append(handler.path)
     REFERERS.append(handler.headers.get("Referer") or "")
+    USER_AGENTS.append(handler.headers.get("User-Agent") or "")
     if handler.path == "/marker.css":
         body = b"body{background:#209090}"
         handler.send_response(200)
@@ -371,6 +375,9 @@ def form_scenarios(good: str, base: str, refused: int) -> list:
 def form_checks() -> list[str]:
     paths = [path for path, _ in POSTS]
     problems = []
+    bad = [agent for agent in USER_AGENTS if not re.fullmatch(r"NetSurf/\d+\.\d+ \(ZehOS\)", agent)]
+    if not USER_AGENTS or bad:
+        problems.append(f"User-Agent fehlt oder weicht ab: {sorted(set(bad))[:3] or 'keine Anfrage'}")
     if "/ziel-warnung" in paths or "/ziel-token" in paths:
         problems.append("Formular ohne Bestätigung gesendet")
     if ("/ziel-senden", "geheim=wert42") not in POSTS:
@@ -621,16 +628,11 @@ def colours(path: Path) -> set[tuple[int, int, int]]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--wasm3", type=Path, help="Prüfhost aus zehos_host_wasm3.c")
-    parser.add_argument("--iwasm", type=Path, help="optional: WAMR iwasm, zusammen mit --host")
-    parser.add_argument("--host", type=Path, help="optional: libzehos_host.so für --iwasm")
+    parser.add_argument("--iwasm", type=Path, required=True, help="WAMR iwasm, zusammen mit --host")
+    parser.add_argument("--host", type=Path, required=True, help="libzehos_host.so für --iwasm")
     args = parser.parse_args()
-    if (args.wasm3 is None) == (args.iwasm is None) or (args.iwasm is None) != (args.host is None):
-        parser.error("entweder --wasm3 oder --iwasm mit --host angeben")
 
     def command(package: Path) -> list[str]:
-        if args.wasm3 is not None:
-            return [str(args.wasm3), str(package), str(package / "netsurf.wasm")]
         return [str(args.iwasm), f"--native-lib={args.host.resolve()}", f"--map-dir=/::{package}",
                 "--stack-size=1048576", str(package / "netsurf.wasm")]
     failures = 0

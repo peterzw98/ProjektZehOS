@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using ProjektZeh.Apps.Native;
 using ProjektZeh.Input;
 
 namespace ProjektZeh.Graphics;
@@ -12,6 +13,7 @@ internal sealed class WindowManager
     private int height;
     private Window? moving;
     private Window? pointerCapture;
+    private Window? nativeAltOwner;
     private PointerButtons capturedButtons;
     private int edges;
     private int startX;
@@ -25,6 +27,7 @@ internal sealed class WindowManager
     public int CurrentWorkspace { get; private set; }
     public bool HasPointerCapture => moving != null || pointerCapture != null || AppCapture != null;
     public bool HasAppPointerCapture => AppCapture != null;
+    public bool HasNativeAlt => nativeAltOwner != null && nativeAltOwner == ActiveWindow;
 
     // Eine App mit eingefangenem Zeiger bekommt jede Bewegung und jeden Klick, auch ausserhalb ihres Inhalts.
     private Window? AppCapture => ActiveWindow is { } window && IsShown(window) && window.Application.CapturesPointer ? window : null;
@@ -141,6 +144,34 @@ internal sealed class WindowManager
         Activate(current[index]);
     }
 
+    public void HandleNativeAlt(InputEvent value)
+    {
+        if (value.Type == InputEventType.KeyUp)
+        {
+            if (nativeAltOwner is { } owner)
+            {
+                nativeAltOwner = null;
+                owner.Application.Handle(value);
+            }
+        }
+        else if (!value.IsRepeat && ActiveWindow is { Application: NativeWindowApp } window)
+        {
+            nativeAltOwner = window;
+            window.Application.Handle(value);
+        }
+    }
+
+    private void ResetInput(Window window)
+    {
+        window.Application.Handle(new(InputEventType.Reset));
+        if (nativeAltOwner == window)
+        {
+            nativeAltOwner = null;
+            // Ein Fensterwechsel kann vor dem physischen Loslassen kommen.
+            window.Application.Handle(new(InputEventType.KeyUp, (byte)PhysicalKey.Alt));
+        }
+    }
+
     public void Handle(InputEvent value)
     {
         if (value.Type == InputEventType.Reset) { Reset(); return; }
@@ -195,7 +226,7 @@ internal sealed class WindowManager
                     startX = value.X;
                     startY = value.Y;
                     initial = (hit.X, hit.Y, hit.Width, hit.Height);
-                    hit.Application.Handle(new(InputEventType.Reset));
+                    ResetInput(hit);
                     return;
                 }
             }
@@ -269,7 +300,7 @@ internal sealed class WindowManager
     {
         if (moving == window) moving = null;
         if (pointerCapture == window) { pointerCapture = null; capturedButtons = PointerButtons.None; }
-        window.Application.Handle(new(InputEventType.Reset));
+        ResetInput(window);
         window.Application.Close();
         windows.Remove(window);
         zOrder.Remove(window);
@@ -288,7 +319,7 @@ internal sealed class WindowManager
         moving = null;
         pointerCapture = null;
         capturedButtons = PointerButtons.None;
-        foreach (Window window in windows) window.Application.Handle(new(InputEventType.Reset));
+        foreach (Window window in windows) ResetInput(window);
     }
 
     public void Render(PixelSurface surface, byte[] font, int glyphWidth, int glyphHeight, bool applicationsActive = true)
@@ -299,7 +330,7 @@ internal sealed class WindowManager
 
     private void Activate(Window? window)
     {
-        if (ActiveWindow != window) ActiveWindow?.Application.Handle(new(InputEventType.Reset));
+        if (ActiveWindow is { } previous && previous != window) ResetInput(previous);
         ActiveWindow = window;
         if (window == null) return;
         zOrder.Remove(window);

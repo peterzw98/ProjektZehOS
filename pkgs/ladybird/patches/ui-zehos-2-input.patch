@@ -1,0 +1,299 @@
+diff --git a/UI/ZehOS/main.cpp b/UI/ZehOS/main.cpp
+index bac173f..e3ce4cd 100755
+--- a/UI/ZehOS/main.cpp
++++ b/UI/ZehOS/main.cpp
+@@ -11,6 +11,8 @@
+ #include <LibGfx/SystemTheme.h>
+ #include <LibMain/Main.h>
+ #include <LibURL/URL.h>
++#include <LibWebCommon/Page/InputEvent.h>
++#include <array>
+ #include <LibWebCommon/WebView/Utilities.h>
+ #include <atomic>
+ #include <chrono>
+@@ -24,6 +26,202 @@
+
+ namespace {
+
++using Web::UIEvents::KeyCode;
++using Web::UIEvents::KeyModifier;
++using Web::UIEvents::MouseButton;
++
++constexpr auto keys = [] {
++    std::array<KeyCode, 128> table {};
++    for (auto [first, row] : { std::pair { 2, "1234567890"sv }, std::pair { 16, "QWERTYUIOP"sv },
++             std::pair { 30, "ASDFGHJKL"sv }, std::pair { 44, "ZXCVBNM"sv } }) {
++        for (size_t i = 0; i < row.length(); ++i)
++            table[first + i] = static_cast<KeyCode>(row[i]);
++    }
++    for (int i = 0; i < 10; ++i)
++        table[59 + i] = static_cast<KeyCode>(KeyCode::Key_F1 + i);
++    table[1] = KeyCode::Key_Escape;
++    table[12] = KeyCode::Key_Minus;
++    table[13] = KeyCode::Key_Equal;
++    table[14] = KeyCode::Key_Backspace;
++    table[15] = KeyCode::Key_Tab;
++    table[26] = KeyCode::Key_LeftBracket;
++    table[27] = KeyCode::Key_RightBracket;
++    table[28] = KeyCode::Key_Return;
++    table[29] = KeyCode::Key_LeftControl;
++    table[39] = KeyCode::Key_Semicolon;
++    table[40] = KeyCode::Key_Apostrophe;
++    table[41] = KeyCode::Key_Backtick;
++    table[42] = KeyCode::Key_LeftShift;
++    table[43] = KeyCode::Key_Backslash;
++    table[51] = KeyCode::Key_Comma;
++    table[52] = KeyCode::Key_Period;
++    table[53] = KeyCode::Key_Slash;
++    table[54] = KeyCode::Key_RightShift;
++    table[55] = KeyCode::Key_Asterisk;
++    table[56] = KeyCode::Key_LeftAlt;
++    table[57] = KeyCode::Key_Space;
++    table[58] = KeyCode::Key_CapsLock;
++    table[69] = KeyCode::Key_NumLock;
++    table[70] = KeyCode::Key_ScrollLock;
++    table[71] = KeyCode::Key_Home;
++    table[72] = KeyCode::Key_Up;
++    table[73] = KeyCode::Key_PageUp;
++    table[74] = KeyCode::Key_Minus;
++    table[75] = KeyCode::Key_Left;
++    table[77] = KeyCode::Key_Right;
++    table[78] = KeyCode::Key_Plus;
++    table[79] = KeyCode::Key_End;
++    table[80] = KeyCode::Key_Down;
++    table[81] = KeyCode::Key_PageDown;
++    table[82] = KeyCode::Key_Insert;
++    table[83] = KeyCode::Key_Delete;
++    table[86] = KeyCode::Key_LessThan;
++    table[87] = KeyCode::Key_F11;
++    table[88] = KeyCode::Key_F12;
++    table[96] = KeyCode::Key_AltGr;
++    return table;
++}();
++
++struct InputBatch {
++    std::array<zehos_event, 128> events {};
++    size_t size { 0 };
++
++    void append(zehos_event event)
++    {
++        if (event.type == ZEHOS_EV_RESET || size == events.size()) {
++            size = 0;
++            events[size++] = { ZEHOS_EV_RESET, 0, 0, 0 };
++        }
++        if (event.type != ZEHOS_EV_RESET)
++            events[size++] = event;
++    }
++};
++
++class InputTranslator {
++public:
++    void dispatch(Hub::View& view, InputBatch const& batch)
++    {
++        if (batch.size == 0) {
++            flush_key(view);
++            return;
++        }
++
++        for (size_t i = 0; i < batch.size; ++i) {
++            auto const& event = batch.events[i];
++            // ZehOS liefert druckbaren Text als separates Ereignis direkt nach KeyDown.
++            if (event.type == ZEHOS_EV_TEXT) {
++                if (event.code > 0 && event.code <= 0x10ffff && !(event.code >= 0xd800 && event.code <= 0xdfff)) {
++                    if (!m_pending_key.has_value())
++                        m_pending_key = Web::KeyEvent { Web::KeyEvent::Type::KeyDown, KeyCode::Key_Invalid, modifiers() };
++                    m_pending_key->code_point = static_cast<u32>(event.code);
++                    m_pending_key->should_insert_text = true;
++                }
++                flush_key(view);
++                continue;
++            }
++            if (event.type == ZEHOS_EV_RESET) {
++                m_pending_key.clear();
++                reset(view);
++                continue;
++            }
++
++            flush_key(view);
++            switch (event.type) {
++            case ZEHOS_EV_KEY_DOWN:
++            case ZEHOS_EV_KEY_UP:
++                if (event.code >= 0 && static_cast<size_t>(event.code) < keys.size() && keys[event.code] != KeyCode::Key_Invalid)
++                    key_event(view, static_cast<size_t>(event.code), event.type == ZEHOS_EV_KEY_DOWN);
++                break;
++            case ZEHOS_EV_POINTER_MOVE:
++            case ZEHOS_EV_BUTTON_DOWN:
++            case ZEHOS_EV_BUTTON_UP:
++            case ZEHOS_EV_WHEEL:
++                mouse_event(view, event);
++                break;
++            default:
++                break;
++            }
++        }
++    }
++
++private:
++    KeyModifier modifiers() const
++    {
++        return static_cast<KeyModifier>((m_held[42] || m_held[54] ? Web::UIEvents::Mod_Shift : 0)
++            | (m_held[29] ? Web::UIEvents::Mod_Ctrl : 0)
++            | (m_held[56] ? Web::UIEvents::Mod_Alt : 0));
++    }
++
++    void flush_key(Hub::View& view)
++    {
++        if (m_pending_key.has_value())
++            view.enqueue_input_event(m_pending_key.release_value());
++    }
++
++    void key_event(Hub::View& view, size_t scan, bool down)
++    {
++        auto was_down = exchange(m_held[scan], down);
++        if (down)
++            m_pending_key = Web::KeyEvent { Web::KeyEvent::Type::KeyDown, keys[scan], modifiers(), 0, was_down };
++        else if (was_down)
++            view.enqueue_input_event(Web::KeyEvent { Web::KeyEvent::Type::KeyUp, keys[scan], modifiers() });
++    }
++
++    void mouse_event(Hub::View& view, zehos_event event)
++    {
++        auto type = Web::MouseEvent::Type::MouseMove;
++        auto button = MouseButton::None;
++        if (event.type == ZEHOS_EV_BUTTON_DOWN || event.type == ZEHOS_EV_BUTTON_UP) {
++            if (event.code != 1 && event.code != 2 && event.code != 4)
++                return;
++            button = static_cast<MouseButton>(event.code);
++            if (event.type == ZEHOS_EV_BUTTON_DOWN) {
++                type = Web::MouseEvent::Type::MouseDown;
++                m_buttons |= button;
++            } else {
++                type = Web::MouseEvent::Type::MouseUp;
++                m_buttons &= ~button;
++            }
++        } else if (event.type == ZEHOS_EV_WHEEL) {
++            type = Web::MouseEvent::Type::MouseWheel;
++        }
++        m_position = { event.x, event.y };
++        auto wheel = type == Web::MouseEvent::Type::MouseWheel ? -120.0 * event.code : 0.0;
++        view.enqueue_input_event(Web::MouseEvent {
++            .type = type,
++            .position = m_position,
++            .screen_position = m_position,
++            .button = button,
++            .buttons = m_buttons,
++            .modifiers = modifiers(),
++            .wheel_delta_y = wheel,
++            .wheel_tick_120ths_y = wheel,
++            .click_count = button != MouseButton::None ? 1 : 0,
++        });
++    }
++
++    void reset(Hub::View& view)
++    {
++        auto held = AK::exchange(m_held, {});
++        for (size_t scan = 0; scan < held.size(); ++scan) {
++            if (held[scan])
++                view.enqueue_input_event(Web::KeyEvent { Web::KeyEvent::Type::KeyUp, keys[scan] });
++        }
++        if (exchange(m_buttons, MouseButton::None) != MouseButton::None) {
++            view.enqueue_input_event(Web::MouseEvent {
++                .type = Web::MouseEvent::Type::MouseCancel,
++                .position = m_position,
++                .screen_position = m_position,
++            });
++        }
++    }
++
++    std::array<bool, keys.size()> m_held {};
++    Optional<Web::KeyEvent> m_pending_key;
++    MouseButton m_buttons { MouseButton::None };
++    Web::DevicePixelPoint m_position;
++};
++
+ class Presentation {
+ public:
+     explicit Presentation(int fd)
+@@ -49,6 +247,14 @@ public:
+     bool should_exit() const { return m_done.load(); }
+     int result() const { return m_result; }
+
++    InputBatch take_input()
++    {
++        std::lock_guard lock(m_lock);
++        auto batch = m_input;
++        m_input.size = 0;
++        return batch;
++    }
++
+     void did_present_frame(WebView::PageBackingStores::Frame const& displayed)
+     {
+         if (!displayed.shared_image_buffer)
+@@ -96,6 +302,27 @@ private:
+         int stride { 0 };
+     };
+
++    int collect_input()
++    {
++        InputBatch input;
++        for (size_t i = 0; i < input.events.size(); ++i) {
++            zehos_event event;
++            auto result = zehos_poll_event(m_fd, &event);
++            if (result < 0)
++                return result;
++            if (result == 0)
++                break;
++            input.append(event);
++        }
++
++        if (input.size) {
++            std::lock_guard lock(m_lock);
++            for (size_t i = 0; i < input.size; ++i)
++                m_input.append(input.events[i]);
++        }
++        return 0;
++    }
++
+     void run()
+     {
+         Frame frame;
+@@ -109,6 +336,11 @@ private:
+             }
+             if (zehos_should_exit(m_fd))
+                 break;
++            if (auto result = collect_input(); result < 0) {
++                warnln("ZehOS: zehos_poll_event fehlgeschlagen: {}", result);
++                m_result = 1;
++                break;
++            }
+             {
+                 std::lock_guard lock(m_lock);
+                 if (m_stop)
+@@ -141,6 +373,7 @@ private:
+     std::condition_variable m_wake;
+     std::condition_variable m_finished_wake;
+     Frame m_pending;
++    InputBatch m_input;
+     bool m_has_frame { false };
+     bool m_stop { false };
+     bool m_finished { false };
+@@ -247,9 +480,12 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+     }
+
+     auto& loop = Core::EventLoop::current();
++    InputTranslator input;
+     auto watch_window = Core::Timer::create_repeating(AK::Duration::from_milliseconds(16), [&] {
+         if (presentation.should_exit())
+             loop.quit(presentation.result());
++        else
++            input.dispatch(view, presentation.take_input());
+     });
+     watch_window->start();
+     auto result = application->execute();
+@@ -257,4 +493,4 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+     application->destroy_all_views();
+     application->detach_from_host();
+     return result;
+-}
+\ No newline at end of file
++}

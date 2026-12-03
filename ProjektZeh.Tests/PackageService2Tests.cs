@@ -481,6 +481,33 @@ public sealed class PackageService2Tests
     }
 
     [TestMethod]
+    public void OpenHandleOfOldChainKeepsReadingOldBytesThroughUpgradeAndReconcile()
+    {
+        // N3-Z Punkt 2: "alte laufende Programme laufen nach der Aktivierung fertig". Belegt nur, dass der Store die Dateien der alten
+        // Kette nie an Ort und Stelle ueberschreibt (Host-Dateisystem, nicht Cosmos-ext2); die Gastprobe steht in test-rechner-upgrade-guest.py.
+        var store = Store();
+        var service = InstallChain(store);
+        string oldFile = Directory.GetFiles(Path.Combine(Root, "v2", "app", "1.0.0-r1"), "app", SearchOption.AllDirectories).Single();
+        byte[] before = File.ReadAllBytes(oldFile);
+        using (var handle = new FileStream(oldFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+        {
+            foreach (var pkg in new[] { MuslR2, FooR2, AppR2 }) Publish(pkg);
+            PublishCatalog(2, [MuslR2, FooR2, AppR2]);
+            Assert.IsTrue(service.Update(Source(), CancellationToken.None).IsOK());
+            var upgraded = service.Upgrade(Source(), CancellationToken.None);
+            Assert.IsTrue(upgraded.IsOK(), upgraded.Status.Message);
+            Assert.IsTrue(new PackageStore2(Root, Trust, Kernel).Reconcile().IsOK());
+            Assert.AreEqual("app 2.0.0-r1 requested,libfoo 1.1.0-r1 auto,musl 1.2.5-r2 auto", Describe(store));
+            // Das alte Handle liest weiter genau die alten Bytes, auch wenn Reconcile das Verzeichnis schon entfernt hat.
+            byte[] read = new byte[before.Length];
+            Assert.AreEqual(before.Length, handle.Read(read, 0, read.Length));
+            CollectionAssert.AreEqual(before, read);
+        }
+        Assert.IsTrue(new PackageStore2(Root, Trust, Kernel).Reconcile().IsOK());
+        CollectionAssert.AreEqual(new[] { "app/2.0.0-r1", "libfoo/1.1.0-r1", "musl/1.2.5-r2" }, VersionDirectories(Root));
+    }
+
+    [TestMethod]
     public void FullDiskIsDetectedBeforeStagingAndDuringStaging()
     {
         var store = Store();
@@ -600,5 +627,63 @@ public sealed class PackageService2Tests
         Assert.IsTrue(v1.ReadInstalled().IsOK());
         Assert.IsTrue(v1.Reconcile().IsOK());
         Assert.AreEqual(ChainR1, Describe(store), "Reconcile v1 laesst v2 in Ruhe.");
+    }
+
+    // N5-H: Paket v1 (Wasm) mit derselben id wie die native App "app" der Testkette, im selben Datenstamm.
+    private void InstallWasm(PackageStore v1, string id)
+    {
+        string directory = Path.Combine(work, "repo1");
+        byte[] wasm = Encoding.ASCII.GetBytes(id + " wasm");
+        Directory.CreateDirectory(Path.Combine(directory, "files"));
+        File.WriteAllBytes(Path.Combine(directory, "files", "app.wasm"), wasm);
+        byte[] manifest = Encoding.UTF8.GetBytes($"zehos-package 1\nid={id}\nversion=1.0.0\nruntime=zehos-wasm32-v1\nname=Test {id}\nentry=app.wasm\n" +
+            $"file={PackageTrust.Sha256Hex(wasm)} {wasm.Length} app.wasm\nend\n");
+        File.WriteAllBytes(Path.Combine(directory, "manifest"), manifest);
+        File.WriteAllBytes(Path.Combine(directory, "manifest.sig"), Sign(manifest));
+        var installed = v1.Install(new DirectoryPackageSource(directory), "", PackageTrust.Sha256Hex(manifest), CancellationToken.None);
+        Assert.IsTrue(installed.IsOK(), installed.Status.Message);
+    }
+
+    // Menüliste wie Kernel.ListPackageApplications: v1-Einträge, dann die ids des aktiven Bestands v2.
+    private static string Menu(PackageStore v1, PackageStore2 v2)
+    {
+        var wasm = v1.ReadInstalled().Value!.Select(package => new ProjektZeh.Apps.ExternalApplication(package.Manifest.Id, "wasm", _ => null)).ToArray();
+        var native = v2.ReadActive().Value!.Where(package => package.Manifest.Id == "app")
+            .Select(package => new ProjektZeh.Apps.ExternalApplication(package.Manifest.Id, "nativ", _ => null, _ => null)).ToArray();
+        var merged = ProjektZeh.Apps.ExternalApplicationList.Merge(wasm, native, native.Select(app => app.Id).ToHashSet());
+        return string.Join(",", merged.Where(app => !app.Shadowed).Select(app => app.Id + " " + app.Name));
+    }
+
+    [TestMethod]
+    public void UpgradeToNativeKeepsWasmAndRemovePerFormLeavesTheOther()
+    {
+        var v1 = new PackageStore(Root, Trust, Kernel);
+        InstallWasm(v1, "app");
+        var store = Store();
+        Assert.AreEqual("app wasm", Menu(v1, store));
+
+        // Upgrade v1 -> v2 (pkg native install): v1 bleibt installiert, das Menü zeigt nur noch die native Version.
+        var service = InstallChain(store);
+        Assert.AreEqual("app", v1.ReadInstalled().Value!.Single().Manifest.Id);
+        Assert.AreEqual("app nativ", Menu(v1, store));
+
+        // pkg native remove: v2 weg, v1 unverändert und wieder im Menü; die Abhängigkeiten räumt erst --unused weg.
+        var removed = service.Remove("app", CancellationToken.None);
+        Assert.IsTrue(removed.IsOK(), removed.Status.Message);
+        Assert.AreEqual("libfoo 1.0.0-r1 auto,musl 1.2.5-r1 auto", Describe(store));
+        Assert.AreEqual("app", v1.ReadInstalled().Value!.Single().Manifest.Id);
+        Assert.IsTrue(PackageStore.VerifyFiles(v1.ReadActive("app").Value!, CancellationToken.None).IsOK());
+        Assert.AreEqual("app wasm", Menu(v1, store));
+
+        // Erneut nativ, dann pkg remove (v1): der Bestand v2 bleibt, wie er war.
+        var again = service.Install(Source(), ["app"], CancellationToken.None);
+        Assert.IsTrue(again.IsOK(), again.Status.Message);
+        Assert.IsTrue(v1.Remove("app").IsOK());
+        Assert.AreEqual(0, v1.ReadInstalled().Value!.Length);
+        Assert.AreEqual(ChainR1, Describe(store));
+        Assert.AreEqual("app nativ", Menu(v1, store));
+        Assert.IsTrue(store.Reconcile().IsOK());
+        Assert.IsTrue(v1.Reconcile().IsOK());
+        Assert.AreEqual(ChainR1, Describe(store));
     }
 }

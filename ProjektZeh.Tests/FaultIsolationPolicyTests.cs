@@ -213,12 +213,12 @@ public sealed class FaultIsolationPolicyTests
     // #582: Freigabe des nativen Laufs nach einer Isolation.
 
     [TestMethod]
-    public void NativeRelease_Wasm3EndsArena() =>
-        Assert.AreEqual(NativeReleasePlan.EndArena, NativeReleasePolicy.Plan(NativeEngine.Wasm3, true, AotReclaim.NotActive));
+    public void NativeRelease_NativeEndsArena() =>
+        Assert.AreEqual(NativeReleasePlan.EndArena, NativeReleasePolicy.Plan(NativeEngine.Native, true, AotReclaim.NotActive));
 
     [TestMethod]
-    public void NativeRelease_Wasm3WithoutArenaLeaks() =>
-        Assert.AreEqual(NativeReleasePlan.Leaked, NativeReleasePolicy.Plan(NativeEngine.Wasm3, false, AotReclaim.NotActive));
+    public void NativeRelease_NativeWithoutArenaLeaks() =>
+        Assert.AreEqual(NativeReleasePlan.Leaked, NativeReleasePolicy.Plan(NativeEngine.Native, false, AotReclaim.NotActive));
 
     [TestMethod]
     public void NativeRelease_ReleasedAotEndsArenaForTheRest() =>

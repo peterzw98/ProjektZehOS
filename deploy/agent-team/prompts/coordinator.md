@@ -50,7 +50,7 @@ Stand liest der Koordinator zu Beginn aus `git`, `gh`, den IRC-Protokollen und s
 
 - Server `zeh.ernst.casa`, Port `6697`, nur TLS, Zertifikatsprüfung nie abschalten. Das Passwort steht in `.tools/IRCKEY` des Haupt-Arbeitsbaums und wird **nie** ausgegeben.
 - Begleitprozess: `python3 deploy/agent-team/teambot.py agent-coordinator <log-ordner> <IRCKEY-Pfad> '#general,#first,#second,#third'` (Wiederverbindung, `PING`, Protokoll in `log.txt`).
-- **Senden** über `<log-ordner>/outbox.fifo`, **eine Zeile je Nachricht**:
+- **Senden** mit `python3 deploy/agent-team/send.py <log-ordner> '<zeile>'` (prüft das Adressfeld gegen die Anwesenden; schreibt in `outbox.fifo`), **eine Zeile je Nachricht**:
   - `#kanal text` sendet in den Kanal;
   - `/raw BEFEHL` sendet einen rohen IRC-Befehl (`/raw TOPIC #first :Text`, `/raw JOIN #third`);
   - alles andere geht nach `#general`.

@@ -1,0 +1,17 @@
+# Wertet serial.log des Messbaus aus: je Programm Delta zwischen 2. und 3. ALLOC-Zeile (genau N Starts).
+import re, sys
+N = int(sys.argv[1])
+for path in sys.argv[2:]:
+    cur = None; allocs = []; 
+    for line in open(path, encoding="latin-1"):
+        if m := re.search(r"LINUX_RUN begin (\S+)", line): cur, allocs, res = m.group(1), [], ""
+        elif "ALLOC " in line and cur: allocs.append(dict((k, int(v)) for k, v in re.findall(r"(\w+)=(\d+)", line.split("ALLOC ", 1)[1])))
+        elif "LINUX_RUN out ergebnis" in line: res = line.strip().split("ergebnis ", 1)[1]
+        elif cur and (m := re.search(r"LINUX_RUN status (\S+) (.*)", line)):
+            if len(allocs) >= 4:
+                d = {k: allocs[2][k] - allocs[1][k] for k in allocs[2] if k in allocs[1]}
+                if len(d) < len(allocs[1]): print("   Hinweis: unvollstaendige ALLOC-Zeile")
+                keys = ["fat_calls", "total", "ex_read", "rd_open", "open_resolve_T", "open_store_T", "rd_stat", "fat_read", "fat_parse", "fat_match", "fat_datalen", "ex_elfload", "ex_load", "ex_createpages", "vf_newchild", "vf_startvfork", "n_exec"]
+                print(path.rsplit("/", 1)[-1], cur, m.group(2), " ".join(f"{k}/start={d[k]/N:.1f}" for k in keys if k in d))
+            else: print(path, cur, m.group(2), "ALLOC-Zeilen:", len(allocs))
+            print("   ", res); cur = None

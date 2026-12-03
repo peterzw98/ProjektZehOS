@@ -11,6 +11,10 @@ gelesen) und prueft im Gast:
      Gegenprobe: ein anderes Ergebnis (7 * 7 =) liefert eine andere Zeile (Bildvergleich der Anzeigefelder).
   3. Schliessen ueber X: Marke "LINUXRUN WINDOW CLOSED", "LINUXRUN END exit 0" innerhalb 5 s nach dem Klick, kein SIGTERM.
   4. Wiederstart (der Lauf ist wieder frei): erstes Bild, Schliessen ueber X, Ende innerhalb 5 s.
+Mit --wasm-package (bin/package aus experiments/Rechner.Wasi/build.py) zusaetzlich die N5-H-Abnahme "Upgrade v1 -> v2 im laufenden
+Desktop": vor Schritt 1 das Wasm-Paket rechner 1.0.0 (v1, gleiche id) ueber install-local installieren, im Desktop ueber das Menue
+starten (Marke "APP rechner erstes Bild", kein LINUXRUN) und ueber X schliessen; danach Schritt 1 ohne Neustart des Gastes, dort
+startet das Menue die native Version (LINUXRUN BEGIN, keine APP-Zeile). Am Ende oeffnet "run --pkg rechner --wasm" weiter v1.
 Protokolle und Bildschirmfotos unter .tools/rechner-native-guest/. CPU-Zahl ueber ZEHOS_QEMU_SMP (etwa 1 und 4).
 """
 import argparse
@@ -144,6 +148,24 @@ def start(guest, name: str) -> tuple:
     return mark, layout
 
 
+def wasm_window(guest, mark: int, name: str) -> Layout:
+    """Wasm-Rechner (v1) nach dem Start: erstes Bild, kein nativer Lauf, Anzeigefeld wie nativ."""
+    guest.wait("APP rechner erstes Bild", 180, mark)
+    if "LINUXRUN BEGIN" in serial_since(guest, mark):
+        raise RuntimeError(f"{name}: native Version gestartet statt Wasm v1")
+    time.sleep(2)
+    layout = Layout(Picture(guest.shot(name)))
+    guest.log(f"Wasm-Rechner {name}, Anzeigefeld {layout.box}")
+    return layout
+
+
+def close_wasm(guest, layout: Layout) -> None:
+    """Schliessen ueber das X wie beim nativen Fenster (gleiche Inhaltsgroesse 798 x 519)."""
+    closed = guest.mark()
+    guest.qmp.click(round(layout.x0 + FRAME[0] * layout.scale_x - 19), round(layout.y0 - 20), *guest.size)
+    guest.wait("APP rechner beendet", 60, closed)
+
+
 def click_keys(guest, layout: Layout, labels: str) -> None:
     for label in labels:
         guest.qmp.click(*layout.key(label), *guest.size)
@@ -176,6 +198,7 @@ def main() -> int:
     parser.add_argument("--key", type=Path, required=True, help="privater Testschluessel (PEM), oeffentlicher Teil im ISO")
     parser.add_argument("--build", type=Path, required=True, help="Ordner mit den Bauausgaben rechner/ und musl/")
     parser.add_argument("--accel", choices=["tcg", "whpx", "kvm"], default="tcg")
+    parser.add_argument("--wasm-package", type=Path, help="bin/package aus experiments/Rechner.Wasi/build.py (v1-Paket, N5-H)")
     args = parser.parse_args()
     tools = load("package_guest_tools", "test-wasm-doom-desktop.py")
     work = ROOT / ".tools/rechner-native-guest" / uuid.uuid4().hex[:12]
@@ -185,6 +208,13 @@ def main() -> int:
         package(key, repo, args.build.resolve(), pid)
     subprocess.run([sys.executable, str(ROOT / "scripts/package2.py"), "catalog", "--key", str(key), "--repo", str(repo),
                     "--generation", "1"], check=True, stdout=subprocess.DEVNULL)
+    if args.wasm_package:
+        # Wasm-Paket v1 derselben id, signiert mit demselben Testschluessel (wie test-netsurf-native-guest.py).
+        source = args.wasm_package.resolve()
+        files = [f"{path}={path.relative_to(source).as_posix()}" for path in sorted(source.rglob("*")) if path.is_file()]
+        subprocess.run([sys.executable, str(ROOT / "scripts/build-package.py"), "package", "--key", str(key),
+                        "--repo", str(work / "seed/pkgs"), "--id", "rechner", "--version", "1.0.0", "--name", "Rechner",
+                        "--entry", "rechner.wasm", *files], check=True, stdout=subprocess.DEVNULL)
     vm_dir = work / "vm"
     vm_dir.mkdir(parents=True)
     tools.create_disk(work / "seed", vm_dir / "data.qcow2")
@@ -196,11 +226,23 @@ def main() -> int:
         guest.connect()
         guest.login(first=True)
         guest.shell()
+        if args.wasm_package:
+            guest.pkg("install-local /data/pkgs/rechner/1.0.0", "rechner 1.0.0 installiert.", 300)
+            guest.desktop()
+            mark = guest.mark()
+            guest.launch("Rechner")
+            close_wasm(guest, wasm_window(guest, mark, "v1-menue"))
+            guest.log("v1: Menue startet Wasm-Rechner, ueber X beendet")
+            guest.shell()
         guest.pkg("native update --from /data/repo1", "Katalog v2 geladen (Generation 1, 2 Pakete).", 300)
         guest.pkg("native install --from /data/repo1 rechner", "v2 installiert: musl 1.2.6-r3, rechner 2.0.0-r1.", 300)
         guest.desktop()
 
         mark, layout = start(guest, "Rechner")
+        if args.wasm_package:
+            if "APP rechner " in serial_since(guest, mark):
+                raise RuntimeError("Menue startet nach dem Upgrade weiter Wasm v1")
+            guest.log("Upgrade v1 -> v2 im laufenden Desktop: Menue startet die native Version")
         click_keys(guest, layout, "42")
         mouse_42 = snapshot(guest, layout, "rechner-42-tippen")
         click_keys(guest, layout, "C")
@@ -226,7 +268,15 @@ def main() -> int:
         mark, layout = start(guest, "Rechner")
         seconds = close_window(guest, layout, mark)
         guest.log(f"Wiederstart ueber X beendet (exit 0, {seconds:.1f} s)")
-        print(f"RECHNER_NATIVE_GUEST PASS 2 Starts; Protokolle: {work}", flush=True)
+        upgrade = ""
+        if args.wasm_package:
+            mark = guest.mark()
+            guest.shell("run --pkg rechner --wasm")
+            guest.desktop()
+            close_wasm(guest, wasm_window(guest, mark, "v1-run-wasm"))
+            guest.log("run --pkg rechner --wasm startet weiter v1")
+            upgrade = ", Upgrade v1 -> v2 (Menue nativ, --wasm v1)"
+        print(f"RECHNER_NATIVE_GUEST PASS 2 Starts{upgrade}; Protokolle: {work}", flush=True)
         return 0
     except (RuntimeError, TimeoutError, StopIteration) as error:
         if guest.qmp:

@@ -3,7 +3,8 @@
 
 Das ISO muss mit -p:ZehOSWasm=true, -p:ZehOSPackageKeyPath (Testschluessel) und -p:ZehOSPackageTestCaPath (Test-CA)
 gebaut sein. Das Skript baut daraus ein Testrepository: Doom aus --repo und die kleine App scripts/guest-testapp
-(Version 1.0.0, im Upgrade-Repository 1.1.0), signiert mit --key. Die Paketlogik wird mit der kleinen App geprueft,
+(Version 1.0.0, im Upgrade-Repository 1.1.0), signiert mit --key. Die Testapp bekommt neben testapp.wasm ein .aot, das
+--wamrc (das zugelassene wamrc 2.4.5, build-package.py aot) uebersetzt; wasm3 entfaellt (N5-K Stufe 1). Die Paketlogik wird mit der kleinen App geprueft,
 Doom nur im Szenario full. Ergebnisse erscheinen seriell als "PKG ...", "NET ...", "APP <id> ..." (erstes Bild,
 Ende), "WASM Speicher frei=..." (nach dem Aufraeumen eines Laufs) und "Desktop ist bereit." / "Textshell aktiv.";
 das Skript wartet auf diese Zeilen statt auf feste Zeiten.
@@ -25,15 +26,16 @@ Szenarien (mehrere laufen gleichzeitig in eigenen VMs):
   corrupt  Server liefert eine veraenderte testapp.wasm; die Installation muss mit Pruefsummenfehler scheitern.
   minkernel  testapp 1.1.0 verlangt ZehOS 99.0.0; pkg upgrade muss ablehnen, danach startet testapp (Fotos: 1.0.0).
   aot      AOT-Plan Etappe E, normales ISO (AOT ist Standard): Pakete mit .aot (Fixture-Bytes aus Native/AotProbe, unter
-           Windows gibt es kein wamrc). Ohne Befehl laeuft aotvorher nativ (Exitcode 7 der Fixture); "wasmaot off"
-           -> aotapp unter wasm3; "wasmaot on" -> aotapp nativ; fremde Kennung -> wasm3; .aot mit falscher Formatversion -> Rueckfall auf wasm3; .aot ohne
-           _start -> Abbruch ohne Rueckfall (Gastcode kann beim Instanziieren gelaufen sein). Geprueft ueber die
-           Zeilen "WASM Start <id> Laufzeit=...". Ein nach der Installation veraendertes .aot laesst sich aus der
-           Shell nicht erzeugen ("write" in den Paketbestand: Zugriff verweigert); diese Sperre ist nur hostgetestet.
-  aotold   Paket mit .aot auf einem Kernel ohne AOT-Auswahl (aelteres ISO): Installation und Start unter wasm3.
+           Windows gibt es kein wamrc). aotvorher und aotapp laufen nativ (Exitcode 7 der Fixture); seit N5-K Stufe 1
+           (ohne wasm3) wird der Start abgelehnt bei fremder Kennung (Meldung "Wasm-Version ohne AOT", das System laeuft
+           weiter), bei falscher Formatversion (InvalidModule) und bei .aot ohne _start (EntryMissing). Geprueft ueber
+           die Zeilen "APP <id> Ende: ..." und "WASM Start <id> Laufzeit=..."; keine Zeile darf "Laufzeit=wasm3" nennen.
+           Ein nach der Installation veraendertes .aot laesst sich aus der Shell nicht erzeugen ("write" in den
+           Paketbestand: Zugriff verweigert); diese Sperre ist nur hostgetestet.
+  aotold   Paket mit .aot auf einem Kernel ohne WAMR (-p:ZehOSWasmAot=false): Installation, Start mit der Meldung abgelehnt.
   aotfault  ISO wie aot: .aot, dessen Code nur aus ungueltigen Befehlen besteht -> App endet mit CpuFault, das System laeuft
            weiter; die Ausnahme lag im AOT-Code, die Hauptschleife baut WAMR ab (#582), danach laeuft ein gueltiges .aot
-           wieder nativ (Exitcode 7, kein Rueckfall auf wasm3).
+           wieder nativ (Exitcode 7).
   aotcorrupt  Server liefert ein veraendertes .aot; die Installation muss mit Pruefsummenfehler scheitern.
 Gruppen: quick = remove upgrade corrupt minkernel (fuer jede Aenderung), all = alle Szenarien ausser den AOT-Faellen
 (vor dem PR), aotall = aot aotfault aotcorrupt (Gruppennamen duerfen keine Szenarionamen sein: Kindprozesse expandieren sonst endlos).
@@ -793,39 +795,45 @@ def start_engine(guest: Guest, name: str, result: str, *engines: str) -> int:
     return end
 
 
+def no_wasm3(guest: Guest) -> None:
+    """Seit N5-K Stufe 1 gibt es keine wasm3-Laeufe mehr; eine solche Zeile hiesse, der Kernel enthaelt noch wasm3."""
+    log = (guest.work / "serial.log").read_text(encoding="utf-8", errors="replace")
+    if "Laufzeit=wasm3" in log:
+        raise RuntimeError("Ein Lauf meldet Laufzeit=wasm3.")
+
+
+def without_aot(name: str) -> str:
+    # Wie WasmEngineSelection.WithoutAotMessage im Kernel.
+    return f"Ende: {name}: Wasm-Version ohne AOT wird nicht mehr unterstuetzt; native Version mit pkg native install {name}"
+
+
 def scenario_aot(guest: Guest, args: argparse.Namespace, fixtures: Path, repository: Repository) -> None:
     install_aot_apps(guest, fixtures, repository, "aotvorher", "aotapp", "aotfremd", "aotfallback", "aotnoentry")
-    # Standard an: ohne jeden Befehl laeuft das .aot. Eigenes Paket, weil das Fenster einer beendeten App offen bleibt.
+    # Eigenes Paket je Start, weil das Fenster einer beendeten App offen bleibt.
     end = start_engine(guest, "aotvorher", "Ende: App beendet (Exitcode 7)", "aot wamr245-aot5-x64-bc-nrz")
     guest.wait("WASM Speicher", 60, end)
-    # Abgeschaltet: trotz passendem .aot laeuft das .wasm.
-    guest.shell("wasmaot off")
-    guest.desktop()
-    start_engine(guest, "aotapp", "erstes Bild", "wasm3")
-    guest.quit_testapp_named("aotapp")
-    guest.shell("wasmaot on")
-    guest.desktop()
+    # Fremde Kennung: kein passendes .aot, der Start wird vor dem Worker-Lauf abgelehnt (keine WASM-Start-Zeile).
+    start_engine(guest, "aotfremd", without_aot("aotfremd"))
+    log = (guest.work / "serial.log").read_text(encoding="utf-8", errors="replace")
+    if "WASM Start aotfremd" in log:
+        raise RuntimeError("aotfremd startete trotz fremder AOT-Kennung.")
+    # Das System laeuft weiter: die naechste App startet nativ.
     # Die Host-Fixture endet nach WASI-Ausgabe mit proc_exit(7); testapp.wasm lieferte stattdessen Bilder.
     end = start_engine(guest, "aotapp", "Ende: App beendet (Exitcode 7)", "aot wamr245-aot5-x64-bc-nrz")
     guest.wait("WASM Speicher", 60, end)
-    start_engine(guest, "aotfremd", "erstes Bild", "wasm3")
-    guest.quit_testapp_named("aotfremd")
-    # Falsche AOT-Formatversion: WAMR lehnt beim Laden ab, vor dem Instanziieren; dieselbe App laeuft unter wasm3.
-    start_engine(guest, "aotfallback", "erstes Bild", "aot wamr245-aot5-x64-bc-nrz", "wasm3 AOT-Rueckfall: InvalidModule")
-    guest.quit_testapp_named("aotfallback")
-    # Probe-B-Fixture ohne _start: der Fehler faellt erst nach dem Instanziieren auf, deshalb kein wasm3-Neustart.
-    end = start_engine(guest, "aotnoentry", "Ende: App abgebrochen: EntryMissing", "aot wamr245-aot5-x64-bc-nrz")
-    log = (guest.work / "serial.log").read_text(encoding="utf-8", errors="replace")
-    if "WASM Start aotnoentry Laufzeit=wasm3" in log:
-        raise RuntimeError("aotnoentry lief nach dem Instanziieren erneut unter wasm3.")
+    # Falsche AOT-Formatversion: WAMR lehnt beim Laden ab; ohne wasm3 endet der Start mit diesem Fehler.
+    end = start_engine(guest, "aotfallback", "Ende: App abgebrochen: InvalidModule", "aot wamr245-aot5-x64-bc-nrz")
     guest.wait("WASM Speicher", 60, end)
+    # Probe-B-Fixture ohne _start: der Fehler faellt erst nach dem Instanziieren auf.
+    end = start_engine(guest, "aotnoentry", "Ende: App abgebrochen: EntryMissing", "aot wamr245-aot5-x64-bc-nrz")
+    guest.wait("WASM Speicher", 60, end)
+    no_wasm3(guest)
 
 
 def scenario_aotold(guest: Guest, args: argparse.Namespace, fixtures: Path, repository: Repository) -> None:
     install_aot_apps(guest, fixtures, repository, "aotapp")
-    guest.start_app("aotapp")
-    guest.shot("aotapp-old-kernel")
-    guest.quit_testapp_named("aotapp")
+    start_engine(guest, "aotapp", without_aot("aotapp"))
+    no_wasm3(guest)
 
 
 def scenario_aotfault(guest: Guest, args: argparse.Namespace, fixtures: Path, repository: Repository) -> None:
@@ -834,8 +842,8 @@ def scenario_aotfault(guest: Guest, args: argparse.Namespace, fixtures: Path, re
     end = start_engine(guest, "aotvorher", "Ende: App beendet (Exitcode 7)", "aot wamr245-aot5-x64-bc-nrz")
     guest.wait("WASM Speicher", 60, end)
     start_engine(guest, "aotfault", "Ende: App abgebrochen: CpuFault", "aot wamr245-aot5-x64-bc-nrz")
-    # #582: Die Ausnahme lag im AOT-Code, WAMR ist abgebaut; das gueltige .aot laeuft wieder nativ (Exitcode 7 statt Bilder
-    # des .wasm unter wasm3). Je Paket ein Start: das Fenster einer beendeten App bleibt offen.
+    # #582: Die Ausnahme lag im AOT-Code, WAMR ist abgebaut; das gueltige .aot laeuft wieder nativ (Exitcode 7). Je Paket
+    # ein Start: das Fenster einer beendeten App bleibt offen.
     end = start_engine(guest, "aotapp", "Ende: App beendet (Exitcode 7)", "aot wamr245-aot5-x64-bc-nrz")
     log = (guest.work / "serial.log").read_text(encoding="utf-8", errors="replace")
     if "AOT nach CPU-Fehler bis zum Neustart gesperrt" in log:
@@ -911,9 +919,12 @@ def build_fixtures(args: argparse.Namespace, target: Path) -> Path:
         subprocess.run([str(clang), "--target=wasm32-wasip1", f"--sysroot={args.wasi_sdk / 'share' / 'wasi-sysroot'}",
                         "-O2", "-Wall", "-Wextra", "-Werror", f"-DTESTAPP_COLOR={TESTAPP_COLORS[version]}", "-o", str(wasm),
                         str(ROOT / "scripts" / "guest-testapp" / "testapp.c")], check=True)
+        aot = target / f"testapp-{version}.aot"
+        # Je Aufruf neu: Der Beleg nennt die Pruefsumme genau dieses .wasm.
+        subprocess.run([*tool, "aot", str(args.wamrc), str(wasm), "-o", str(aot)], check=True, stdout=subprocess.DEVNULL)
         subprocess.run([*tool, "package", "--key", str(args.key), "--repo", str(destination), "--id", "testapp",
-                        "--version", version, "--name", "Testapp", "--entry", "testapp.wasm", *extra, f"{wasm}=testapp.wasm"],
-                       check=True, stdout=subprocess.DEVNULL)
+                        "--version", version, "--name", "Testapp", "--entry", "testapp.wasm", "--aot-file", str(aot), *extra,
+                        f"{wasm}=testapp.wasm"], check=True, stdout=subprocess.DEVNULL)
 
     add_testapp(repo, "1.0.0")
     subprocess.run([*tool, "catalog", "--key", str(args.key), "--repo", str(repo), "--generation", str(generation)],
@@ -1094,6 +1105,7 @@ def main() -> int:
     parser.add_argument("--tls", type=Path, help="Ordner mit server.pem und server.key der Test-CA")
     parser.add_argument("--wasi-sdk", type=Path, help="wasi-sdk 25 (Standard: WASI_SDK_PATH oder .tools)",
                         default=Path(os.environ.get("WASI_SDK_PATH", ROOT / ".tools" / "wasi-sdk-25.0-x86_64-windows")))
+    parser.add_argument("--wamrc", type=Path, help="zugelassenes wamrc 2.4.5; uebersetzt die Testapp zu .aot")
     parser.add_argument("--source", help="vorhandenes Repository (https://.../) fuer Szenario full, ohne Testserver")
     parser.add_argument("--doom-version", default="1.0.0",
                         help="Doom-Version, die pkg install doom meldet (Testrepository: 1.0.0; veroeffentlichtes --source: 1.1.0)")
@@ -1117,6 +1129,8 @@ def main() -> int:
         parser.error("--source prueft nur das Szenario full")
     if args.source is None and args.fixtures is None and (args.repo is None or args.key is None or args.tls is None):
         parser.error("ohne --source sind --repo, --key und --tls noetig")
+    if args.source is None and args.fixtures is None and args.wamrc is None:
+        parser.error("ohne --source ist --wamrc noetig (die Testapp braucht ein .aot)")
     args.iso = args.iso.resolve()
 
     run_root = args.run_root or ROOT / ".tools" / "wasm-desktop" / uuid.uuid4().hex

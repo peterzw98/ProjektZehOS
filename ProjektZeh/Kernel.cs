@@ -299,11 +299,12 @@ public sealed class Kernel : Sys.Kernel
 #if ZEHOS_LINUX_RUN
     /// <summary>
     /// N5-H: <c>run --pkg &lt;id&gt; --wasm</c> startet die Wasm-Version (Format 1) einer <c>id</c> im Desktop, auch wenn sie nativ installiert ist
-    /// und das Menü die native Version startet. Alles andere geht unverändert an <c>run</c>.
+    /// und das Menü die native Version startet. Alles andere geht unverändert an <c>run</c>, auch <c>run --pkg /usr/bin/x --wasm</c> (Pfad mit <c>/</c>,
+    /// <c>--wasm</c> ist dann ein Argument des nativen Programms).
     /// </summary>
     private ResultErr RunWasmOrNative(FileService files, string[] arguments, ITextOutput output, ShellService? shell)
     {
-        if (arguments.Length != 3 || arguments[0] != "--pkg" || arguments[2] != "--wasm")
+        if (!Apps.WasmLaunchRequests.IsWasmRunRequest(arguments))
             return Runtime.CosmosLinuxRun.RunFile(files, arguments, output, shell, packages2);
 #if ZEHOS_WASM
         string id = arguments[1];
@@ -313,7 +314,9 @@ public sealed class Kernel : Sys.Kernel
         foreach (var package in installed.Value!) if (package.Manifest.Id == id) found = true;
         if (!found) return ResultErr.CreateFailure(ResultCode.NotFound, "run --pkg --wasm: kein Wasm-Paket " + id + " installiert");
         if (!Apps.WasmLaunchRequests.Request(id)) return ResultErr.CreateFailure(ResultCode.Failure, "run --pkg --wasm: kein Desktop aktiv oder zu viele offene Startanforderungen");
-        output.WriteLine("Wasm-App " + id + " wird im Desktop gestartet.");
+        // Review #792 P3(1): Der Desktop startet erst in seinem naechsten Update; Fehler (Paket-App laeuft schon, kein Fensterplatz)
+        // kann dieses Terminal nicht mehr sehen, sie stehen im Startmenue.
+        output.WriteLine("Startanforderung fuer Wasm-App " + id + " an den Desktop gegeben; Fehler zeigt das Startmenue.");
         return ResultErr.CreateSuccess();
 #else
         return ResultErr.CreateFailure(ResultCode.InvalidArgument, "run --pkg --wasm: dieser Bau enthaelt keine Wasm-Laufzeit");
@@ -385,8 +388,13 @@ public sealed class Kernel : Sys.Kernel
 #endif
 #if ZEHOS_LINUX_RUN
             // Nur Testbau (-p:ZehOSLinuxRun=true, Ladybird V3): startet ein statisches Linux-Programm im Ring 3.
-            new ShellCommand("run", "run [--pkg] [NAME=WERT...] <datei> [argumente...]", "Testbau: startet ein statisches Linux-Programm (x86-64, musl), NAME=WERT davor setzt die Umgebung; --pkg startet eine Paketdatei v2 aus dem Paketindex (Wurzel schreibgeschuetzt, Rest im Arbeitsspeicher); legt /tmp und /.cache in der Prozesswurzel an (nur bei Standardwerten); Enter-Zeilen sind seine Eingabe, Strg+C/Esc bricht ab.", true,
+            new ShellCommand("run", "run [--pkg] [NAME=WERT...] <datei> [argumente...] | run --pkg <id> --wasm", "Testbau: startet ein statisches Linux-Programm (x86-64, musl), NAME=WERT davor setzt die Umgebung; --pkg startet eine Paketdatei v2 aus dem Paketindex (Wurzel schreibgeschuetzt, Rest im Arbeitsspeicher); run --pkg <id> --wasm oeffnet im Desktop die Wasm-Version (Paket v1) derselben id, auch wenn das Menue die native startet (Programmpfade mit / bekommen --wasm als Argument); legt /tmp und /.cache in der Prozesswurzel an (nur bei Standardwerten); Enter-Zeilen sind seine Eingabe, Strg+C/Esc bricht ab.", true,
                 (arguments, output) => RunWasmOrNative(files, arguments, output, shell)),
+#endif
+#if ZEHOS_LINUX_KILL_PROBE
+            // Nur N6-G-Testbau: Prozesse des Linux-Laufs zeigen und einen Dienst mit SIGKILL beenden.
+            new ShellCommand("lbprobe", "lbprobe ps | lbprobe kill <name>", "Testbau N6-G: listet die Prozesse des laufenden Linux-Laufs oder beendet jeden Prozess mit dieser Programmdatei mit SIGKILL.", true,
+                (arguments, output) => Runtime.CosmosLinuxRun.Probe(arguments, output)),
 #endif
 #if ZEHOS_POWER_FAULT_PROBE
             // Nur P4-Testbuild: schaltet genau einen Fehlerpunkt der naechsten Energieaktion scharf.
@@ -570,7 +578,7 @@ public sealed class Kernel : Sys.Kernel
 #if ZEHOS_ISOLATION_PROBE
         Runtime.CosmosIsolationProbe.Start();
 #endif
-#if ZEHOS_ABORT_PROBE && ZEHOS_WASM && !ZEHOS_INSTALLER
+#if ZEHOS_ABORT_PROBE && ZEHOS_WASM_AOT && !ZEHOS_INSTALLER
         Runtime.Wasm.CosmosAbortProbe.Start();
 #endif
 #if ZEHOS_NETWORK_PROBE
@@ -626,9 +634,6 @@ public sealed class Kernel : Sys.Kernel
 #endif
 #if ZEHOS_STORAGE_ROOT_PROBE
         if (RunStorageRootProbeAndPowerOff()) return;
-#endif
-#if ZEHOS_WASM_PROBE
-        if (!CosmosWasmProbe.Run()) { Stop(); return; }
 #endif
 #if ZEHOS_AOT_PROBE
         if (!CosmosAotProbe.Run()) { Stop(); return; }

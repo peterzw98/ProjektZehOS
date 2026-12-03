@@ -1,6 +1,5 @@
 // Prüfhost für Linux: zehos_v1-Dienste hinter dem Rückrufvertrag zehos_wasm_host_* des Kernels.
-// Beide Prüfhosts nutzen diese Datei: zehos_host_wasm3.c (gleicher wasm3-Kern und Importbindung wie ZehOS) und
-// zehos_host_linux.c (WAMR-Native-Bibliothek). Ersetzt nicht den ZehOS-Loader; er macht Bild und Eingabe ohne VM prüfbar.
+// Genutzt von zehos_host_linux.c (WAMR-Native-Bibliothek); der wasm3-Prüfhost entfiel mit wasm3 (N5-K). Ersetzt nicht den ZehOS-Loader; er macht Bild und Eingabe ohne VM prüfbar.
 //
 // Umgebung:
 //   ZEHOS_PPM=<datei>      jedes present als PPM (P6) dorthin schreiben

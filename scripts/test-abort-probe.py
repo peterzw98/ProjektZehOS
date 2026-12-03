@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Gastprobe Roadmap 12.4-I2-A/B: Schliessen beendet eine Paket-App nach 5 s auch ohne should_exit.
 
-Braucht ein ISO mit -p:ZehOSAbortProbe=true. Erwartung: Fall 1 (fragt should_exit) endet Ok in unter 1 s, Fall 2
+Braucht ein ISO mit -p:ZehOSAbortProbe=true; alle Faelle laufen unter WAMR-AOT (N5-K). Erwartung: Fall 1 (fragt should_exit) endet Ok in unter 1 s, Fall 2
 (fragt nie, ruft sleep_ms) und Fall 3 (Schleife ganz ohne Aufruf) enden Aborted nach 5 bis 6 s, je mit der Zeile der
 Hauptschleife; danach ist der Worker frei und ein vierter Lauf endet Ok; anschliessend Anmeldung und Textshell. Jeder Lauf nutzt eine frische Wegwerfplatte unter .tools/abort-probe/.
 """
@@ -19,7 +19,7 @@ spec = importlib.util.spec_from_file_location("package_guest", ROOT / "scripts/t
 tools = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tools)
 
-MARKERS = re.compile(r"[^\r\n]*(?:ABORT_PROBE|WASM Abbruch|CPU EXCEPTION)[^\r\n]*")
+MARKERS = re.compile(r"[^\r\n]*(?:ABORT_PROBE|WASM Abbruch|WASM Start|CPU EXCEPTION)[^\r\n]*")
 MAIN_LOOP_LINE = "WASM Abbruch: App reagierte 5 s nicht auf das Schliessen"
 
 
@@ -51,6 +51,12 @@ def evaluate(log: str) -> list[str]:
         missing.append("ABORT_PROBE PASS fehlt")
     if "CPU EXCEPTION" in log:
         missing.append("CPU-Ausnahme im Lauf")
+    # Seit N5-K laeuft jeder Fall unter WAMR; ein Rueckfall auf wasm3 belegte den Ausstieg aus AOT-Code nicht.
+    for case in (1, 2, 3, 4):
+        if not re.search(rf"WASM Start abortprobe{case} Laufzeit=aot ", log):
+            missing.append(f"Fall {case} lief nicht unter AOT")
+    if "Laufzeit=wasm3" in log:
+        missing.append("Lauf unter wasm3")
     return missing
 
 

@@ -46,9 +46,14 @@ class NetsurfRecipeTests(unittest.TestCase):
         manifest = tomllib.loads((RECIPE / "manifest.toml").read_text())
         self.assertEqual(manifest["id"], "netsurf")
         self.assertEqual(manifest["capability"], ["net"])
-        for dependency in ("libcurl", "openssl", "ca-certificates", "musl"):
+        for dependency in ("libcurl", "ca-certificates", "musl"):
             self.assertTrue(any(entry.startswith(dependency + ">=") for entry in manifest["depends"]), dependency)
         self.assertIn("GPL-2.0-only", manifest["license"])
+        # GPL-2.0-only und OpenSSL (Apache-2.0) vertragen sich nicht (#821): kein OpenSSL in Paket und Rezept.
+        self.assertFalse(any(entry.startswith("openssl") for entry in manifest["depends"]))
+        self.assertIn("NETSURF_USE_OPENSSL := NO", (RECIPE / "Makefile.config").read_text())
+        self.assertNotIn("--with-openssl=", (RECIPE / "build.sh").read_text())
+        self.assertFalse(any("openssl" in source["name"] for source in tomllib.loads((RECIPE / "package.toml").read_text())["source"]))
         # libzehos steht unter GPL-2.0-or-later und ist in das Programm eingebunden.
         self.assertEqual(tomllib.loads((ROOT / "pkgs/libzehos/manifest.toml").read_text())["license"], "GPL-2.0-or-later")
 

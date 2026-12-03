@@ -124,7 +124,7 @@ Der Paketsatz bleibt auf die lokale Abnahme beschränkt. Für eine spätere Weit
 
 Für ein lokales Menü-Testrepo baue zusätzlich `libzehos` unter `$work/packages/libzehos` und übergib `--with-frontend` an `build-ladybird-test-repo.py`. Der Menüeintrag **Ladybird** startet das ELF unter `/usr/lib/ladybird/bin/ladybird-zehos`. `/usr/bin/ladybird` ist der öffentliche Link darauf. Der ZehOS-Menüstart lädt die im Testpaket abgelegte [static.html](../../experiments/Ladybird.Probe/pages/static.html).
 
-Der Hub besitzt genau einen CPU-View. Das Frontend prüft Pixelformat, Abmessungen und Zeilenabstand in Bytes und übergibt den Stride in Pixeln. Ein eigener Worker hält die letzte Bildkopie und ruft `zehos_present`, `zehos_should_exit` und `zehos_close` auf. Beim Schließen verlässt das Frontend den Hub-Eventloop und zerstört den View. Die Plattformfunktionen ohne E1-Implementierung melden sich beim ersten Aufruf. Eingabe, Navigation und Größenänderungen folgen in N6-E2 bis N6-E4.
+Der Hub besitzt genau einen CPU-View. Das Frontend prüft Pixelformat, Abmessungen und Zeilenabstand in Bytes und übergibt den Stride in Pixeln. Ein eigener Worker hält die letzte Bildkopie und ruft `zehos_present`, `zehos_should_exit` und `zehos_close` auf. Beim Schließen verlässt das Frontend den Hub-Eventloop und zerstört den View. Die Plattformfunktionen ohne E1-Implementierung melden sich beim ersten Aufruf.
 
 Erzeuge die Linux-Referenz mit demselben Bau und denselben Schriften. `Hub --headless=screenshot --disable-sandbox --window-width=798 --window-height=519 --screenshot-path=<Referenz.png> file:///<Pfad>/static.html` kann die ganze Seite speichern. Die Gastprobe verwendet daraus den sichtbaren Bereich und vergleicht jeden RGB-Kanal mit Toleranz 1.
 
@@ -136,3 +136,52 @@ ZEHOS_QEMU_SMP=4 python3 scripts/test-ladybird-window-guest.py \
 ```
 
 Jede Stufe verwendet eine neu erzeugte FAT32-Platte und prüft standardmäßig drei Menüstarts. Das Schließen über X muss innerhalb von fünf Sekunden zu Exit 0 führen.
+
+## N6-E2 Eingabe
+
+`ui-zehos-2-input.patch` erweitert den ZehOS-Worker um `zehos_poll_event`. Der Hub-Eventloop übernimmt die gepufferten Ereignisse für den aktiven View. Der Fensterhost verwendet die Textzeichen des ZehOS-Layouts, Maustasten und Koordinaten aus dem zuletzt gezeichneten Bild sowie die Schritte des Mausrads. Fokusverlust setzt gehaltene Tasten und Maustasten zurück. Die Größenänderung folgt in N6-E4.
+
+Für die Eingabeprobe ergänze `--input-fixture` sowohl beim Paketbau mit `--with-frontend` als auch beim Gastskript. Der Menüstart lädt dann [form.html](../../experiments/Ladybird.Probe/pages/form.html). Die Probe hält Shift beim Fokuswechsel, tippt `Abc`, scrollt abwärts und wieder zurück und öffnet anschließend den Link zu `static.html`. Bildvergleich und Schließprüfung laufen danach mit derselben Linux-Referenz wie in N6-E1.
+
+## Netzprobe N6-F
+
+`scripts/build-ladybird-net-repo.py` signiert ein N6-B-Testrepo mit einem Testschlüssel neu, hängt dem Paket `ca-certificates` eine Test-CA an und ersetzt `zehos-start.html` durch eine Startseite, die den Host-Testserver aufruft. `scripts/test-ladybird-net-guest.py` startet im Gast Ladybird dreimal je Durchlauf: HTTPS mit Test-CA, HTTP und HTTPS mit nicht vertrauter CA. Geprüft werden 40 gleichzeitige Abrufe, die Auflösung von `DejaVu Sans`, der Zertifikatsfehler („SSL verification failed“) und das geordnete Schließen. Ein Bild-Decoder-Probe-Element (`<img>` mit PNG) wird mitgemeldet; es lädt im Gast nicht (`onerror`), die Abrufe über `fetch` laufen.
+
+Ablauf (`x` bei `--repo` und `--work` des PKI-Schritts ist nur ein Platzhalter für die Pflichtargumente; `$pki` und `$work` sind neue Ordner, `$source` ein N6-B/E1-Testrepo, `$iso` ein ISO mit dem Testschlüssel wie bei N6-B):
+
+```sh
+python3 scripts/build-package.py keygen "$key_dir"
+python3 scripts/test-ladybird-net-guest.py --iso "$iso" --repo x --pki "$pki" --work x --make-pki-only
+python3 scripts/build-ladybird-net-repo.py --source "$source" --key "$key_dir/private.pem" \
+    --ca "$pki/ca-a.pem" --start-page "$pki/start.html" --repo "$repo"
+ZEHOS_QEMU_SMP=1 python3 scripts/test-ladybird-net-guest.py --iso "$iso" --repo "$repo" --pki "$pki" --work "$work" --accel kvm --runs 3
+```
+
+Der Lauf liest den Fehlertext „SSL verification failed“ aus dem Seriellprotokoll (Ausgabe von WebContent), prüft in https keine fehlgeschlagenen TLS-Handshakes (http hat keinen Handshake) und mindestens zwei gleichzeitige Verbindungen; die Zahl der gleichzeitigen Verbindungen wird nur gemeldet.
+
+## N6-E3 Navigation
+
+Über der Seite steht die 44 Pixel hohe Werkzeugleiste (N7-B1, Entwurf `docs/design/ladybird-browser-ui.html`): Zurück, Vor, Neu laden (während des Ladens Stopp) und das Adressfeld, das ruhend den Host hervorhebt; unten in der Leiste läuft beim Laden ein Balken in acht Stufen. Die Seite beginnt unter der Leiste, ein Klick bei y = 44 im Fenster kommt bei Ladybird als y = 0 an. Strg+L oder ein Klick ins Feld öffnet die Adresszeile mit ausgewählter aktueller URL. Eingabe ersetzt die Auswahl; Pfeiltasten, Pos1, Ende, Rücktaste, Entf und Strg+A bearbeiten, Enter lädt die eingegebene Adresse. Tab und Umschalt+Tab führen den Fokus über die Knöpfe, Enter oder Leertaste lösen den fokussierten Knopf aus. Solange die Zeile offen ist, fängt sie den Mauszeiger ein, damit ZehOS das erste Esc an die Anwendung weitergibt. Enter, Esc, ein Klick in die Seite, Fokusverlust und das Schließen des Fensters geben den Zeiger frei. F4 und ein weiteres Esc erreichen wie gewohnt die Textshell. Kann Ladybird die Eingabe nicht als URL aufbereiten, wird das Feld rot, und eine Sprechblase nennt den Grund. Alt+Links und Alt+Rechts wechseln im Verlauf, F5 lädt die aktuelle Seite neu; Klicks auf die Knöpfe wirken genauso. Nach Alt+Tab mit nur einem Fenster muss Alt für einen weiteren Verlaufsschritt neu gedrückt werden.
+
+Für die Navigationsprobe ergänze `--navigation-fixture` beim Paketbau mit `--with-frontend` und beim Gastskript. Der Menüstart lädt `static.html`. Die Probe bricht eine Eingabe mit Esc ab, tippt den lokalen Pfad von [nav.html](../../experiments/Ladybird.Probe/pages/nav.html), prüft den Verlauf in beide Richtungen und lädt die Seite nach einer sichtbaren Änderung neu. Dieselben Schritte laufen danach über Klicks auf Zurück, Vor und Neu laden an den Rasterpunkten des N7b-Plans; ein Klick ins Feld öffnet die Zeile, Fokusverlust über F4 schließt sie. Zuletzt lädt die Probe [klick.html](../../experiments/Ladybird.Probe/pages/klick.html) mit der erwarteten Seitengröße und klickt in die erste und die tiefste klickbare Seitenzeile des Fensters (P1: Fensterzeile 44 und 514; die 4 Inhaltszeilen darunter sind im nicht maximierten Fenster Rand für die Größenänderung); die Seite färbt ihre Felder grün, wenn die Klicks als Seitenzeile 0 und 470 ankommen. Den Abschluss bilden derselbe Referenzvergleich und die Schließprüfung wie in N6-E1.
+
+Das Gastskript sucht die Seite unter der Werkzeugleiste und vergleicht nur den Seitenbereich (P1: 798 × 475) mit der Linux-Referenz; die Referenz muss dafür mindestens so hoch sein wie die Seite. `--chrome P1|P2|P3` wählt das Fensterraster (Standard P1; P2 und P3 sind ohne Frontend ungeprüft). Jeder Lauf speichert die Werkzeugleiste als `ladybird-leiste-<n>.png` im Arbeitsordner und meldet ihre SHA-256 in `LADYBIRD_BAR`. Ein Leistenbild aus dem ersten abgenommenen Gastlauf dient danach über `--bar-reference` als Referenz (höchstens 1 je Kanal); es liegt außerhalb des Repos, nur seine SHA-256 steht in der Abnahme.
+
+## N7-B2 Fehler- und Startseiten
+
+`zehos-seiten/` enthält die deutschen Seiten aus N7-B2a. `scripts/build-ladybird-test-repo.py` legt sie ins Paket `ladybird-libs`: die drei Fehlerseiten als `share/Lagom/ladybird/templates/zehos-fehler-*.html` und `start.html` mit eingesetztem Commit (`Ladybird 6fba5b78 auf ZehOS`) als `about-pages/newtab.html` (`about:newtab`). Der Patch `ui-zehos-6-seiten.patch` (N7-B2b) wählt in `LibWeb/Loader/GeneratedPagesLoader.cpp` die Seite nach dem Fehlertext:
+
+| Fehlertext enthält | Seite |
+| --- | --- |
+| `SSL verification failed`, `SSL handshake failed` | `fehler-zertifikat.html` („Verbindung nicht sicher“) |
+| `Unable to connect`, `Unable to resolve host`, `Unable to resolve proxy`, `Timeout reached` | `fehler-nicht-erreichbar.html` |
+| `invalid scheme`, `invalid 'about:' URL`, `No such about page`, `not formatted properly` | `fehler-ungueltig.html` |
+| alles andere (etwa HTTP-Fehler ohne Inhalt) oder Vorlage fehlt | Upstream-`error.html` |
+
+Unbekannte Schemata wie `foo:bar` erreichen diese Seiten nicht: `WebView::sanitize_url` nimmt nur Fetch-Schemata an, die Leiste wird rot (N6-E3), und Links darauf gibt Ladybird an externe Programme weiter. Das Frontend schreibt jeden Seitentitel als `ZEHOS_TITLE <titel>` auf stdout. Die Netzprobe prüft damit in `wrongca` die Zertifikatsseite und in der Stufe `unreachable` (`--modes unreachable`) die Seite „Server nicht erreichbar“ und „Erneut versuchen“ (Tab, Enter) nach dem Öffnen des Ports. Derselbe Patch behebt in `ChromeDraw.h` das Face-Leck bei `FT_Set_Pixel_Sizes` und hält Glyphen außerhalb Latin-1 in einer `deque` (Hosttest `tests/chrome-draw/run-host.sh`).
+
+## N6-E4 Fenstergröße
+
+Ziehe am Fensterrand, um Ladybird zu vergrößern oder zu verkleinern. Bei Ereignistyp 10 zeichnet Ladybird den Inhalt in der gemeldeten Größe neu. Ältere Kernel ohne diese Größenmeldung verwenden weiter die anfängliche Bildgröße.
+
+Für die E1–E4-Gesamtprobe ergänze `--full-fixture` beim Testpaketbau mit `--with-frontend` und beim Gastskript. Die Probe prüft Eingabe und Navigation, vergrößert das Fenster, stellt die anfängliche Größe wieder her und prüft das Terminal sowie die Textshell. Bildvergleich und Schließprüfung folgen wie in N6-E1.

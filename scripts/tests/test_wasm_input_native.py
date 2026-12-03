@@ -1,15 +1,21 @@
-"""Prueft poll_event mit der echten C-Bruecke und wasm3 (benoetigt gcc)."""
-import concurrent.futures
+"""Prueft die Hostfunktionen ueber die echte WAMR-Bindung (zehos_host_wamr.c) ohne Wasm-Laufzeit (benoetigt gcc, x86-64).
+
+Die Testmodule bleiben Wasm-Binaerdateien; ein kleiner Ausfuehrer hier spielt den Funktionsrumpf von "run" ab (nur die
+Befehle, die diese Module nutzen) und ruft jeden Import ueber scripts/tests/wamr-call-host.c mit den Argumenten auf, die
+AOT-Code uebergaebe. Grenze: die Vorpruefung, die wamrc-Code fuer bekannte WASI-Importe selbst macht (erstes Byte),
+ist nicht abgebildet; Gasbudgets gibt es unter WAMR nicht (N5-K).
+"""
 import ctypes
-import os
 from pathlib import Path
-import shutil
 import struct
-import subprocess
+import sys
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import wamr_call  # noqa: E402
+
+ROOT = wamr_call.ROOT
 
 
 def leb(value, signed=False):
@@ -214,52 +220,225 @@ def decode_poll(value):
     return value & 255, (value >> 8) & 255, (value >> 16) & 255, value >> 24
 
 
+class WasmTrap(Exception):
+    pass
+
+
+def read_leb(data, position, signed=False, bits=32):
+    result = shift = 0
+    while True:
+        byte = data[position]
+        position += 1
+        result |= (byte & 127) << shift
+        shift += 7
+        if byte < 128:
+            break
+    if signed and byte & 64:
+        result -= 1 << shift
+    return result & ((1 << bits) - 1), position
+
+
+def read_name(data, position):
+    length, position = read_leb(data, position)
+    return data[position:position + length].decode(), position + length
+
+
+def parse_module(data):
+    """Liest nur, was die Testmodule enthalten: Typen, Importe (Funktionen), eine Funktion "run", aktive Datensegmente."""
+    assert data[:8] == b"\x00asm\x01\x00\x00\x00"
+    types, imports, functions, segments, body, run = [], [], [], [], None, None
+    position = 8
+    while position < len(data):
+        kind = data[position]
+        size, position = read_leb(data, position + 1)
+        end = position + size
+        count, cursor = read_leb(data, position) if kind in (1, 2, 3, 7, 10, 11) else (0, position)
+        for _ in range(count):
+            if kind == 1:
+                assert data[cursor] == 0x60
+                params, cursor = read_leb(data, cursor + 1)
+                param_types = bytes(data[cursor:cursor + params])
+                results, cursor = read_leb(data, cursor + params)
+                types.append((param_types, results))
+                cursor += results
+            elif kind == 2:
+                module_name, cursor = read_name(data, cursor)
+                name, cursor = read_name(data, cursor)
+                assert data[cursor] == 0
+                index, cursor = read_leb(data, cursor + 1)
+                imports.append((module_name, name, types[index]))
+            elif kind == 3:
+                index, cursor = read_leb(data, cursor)
+                functions.append(index)
+            elif kind == 7:
+                name, cursor = read_name(data, cursor)
+                assert data[cursor] == 0
+                index, cursor = read_leb(data, cursor + 1)
+                if name == "run":
+                    run = index
+            elif kind == 10:
+                length, cursor = read_leb(data, cursor)
+                body = data[cursor:cursor + length]
+                cursor += length
+            elif kind == 11:
+                assert data[cursor] == 0 and data[cursor + 1] == 0x41
+                offset, cursor = read_leb(data, cursor + 2, signed=True)
+                assert data[cursor] == 0x0b
+                length, cursor = read_leb(data, cursor + 1)
+                segments.append((offset, data[cursor:cursor + length]))
+                cursor += length
+        position = end
+    assert run == len(imports) and len(functions) == 1, "genau eine Funktion run nach den Importen"
+    return imports, body, segments
+
+
+def decode_body(body):
+    """Zerlegt den Rumpf in (Opcode, Argument) und verbindet if/else/end ueber Indizes."""
+    position = 0
+    locals_count = 0
+    groups, position = read_leb(body, position)
+    for _ in range(groups):
+        count, position = read_leb(body, position)
+        locals_count += count
+        position += 1
+    code, stack = [], []
+    while position < len(body):
+        op = body[position]
+        position += 1
+        argument = None
+        if op in (0x04,):
+            assert body[position] == 0x40, "nur Bloecke ohne Ergebnis"
+            position += 1
+            stack.append(len(code))
+            argument = [None, None]
+        elif op == 0x05:
+            code[stack[-1]][1][0] = len(code)
+        elif op == 0x0b:
+            if stack:
+                code[stack.pop()][1][1] = len(code)
+        elif op in (0x10, 0x20, 0x21):
+            argument, position = read_leb(body, position)
+        elif op == 0x41:
+            argument, position = read_leb(body, position, signed=True)
+        elif op == 0x42:
+            argument, position = read_leb(body, position, signed=True, bits=64)
+        elif op in (0x28, 0x2d, 0x2f):
+            _, position = read_leb(body, position)
+            argument, position = read_leb(body, position)
+        elif op not in (0x00, 0x0f, 0x1a, 0x45, 0x6a, 0x6c):
+            raise AssertionError(f"Opcode {op:#x} im Testausfuehrer nicht umgesetzt")
+        code.append((op, argument))
+    return locals_count, code
+
+
+@unittest.skipUnless(wamr_call.AVAILABLE, "gcc auf x86-64 Linux noetig")
 class NativeInputTests(unittest.TestCase):
+    MEMORY = 65536
+
     @classmethod
     def setUpClass(cls):
-        compiler = shutil.which("gcc")
-        if compiler is None:
-            raise RuntimeError("gcc fuer die native ABI-Pruefung erforderlich")
         work = ROOT / ".tools" / "wasm-input-native"
         work.mkdir(parents=True, exist_ok=True)
         cls.temp = tempfile.TemporaryDirectory(dir=work, ignore_cleanup_errors=True)
-        source = ROOT / "ProjektZeh/ThirdParty/wasm3/source"
-        library = Path(cls.temp.name) / ("input.dll" if os.name == "nt" else "input.so")
-        # Die C-Dateien einzeln und parallel uebersetzen (ein gcc-Aufruf braucht sequenziell ~20 s), dann linken.
-        sources = [*(ROOT / "ProjektZeh/Native/Wasm/host" / name for name in ("zehos_host_core.c", "zehos_host_wasm3.c")),
-                   ROOT / "scripts/tests/wasm-input-host.c", *sorted(source.glob("*.c"))]
-        objects = [Path(cls.temp.name) / f"{index}.o" for index in range(len(sources))]
-
-        def compile_one(item):
-            subprocess.run([compiler, "-c", "-fPIC", "-O2", "-I", str(source), str(item[0]), "-o", str(item[1])], check=True)
-
-        with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 2) as pool:
-            list(pool.map(compile_one, zip(sources, objects)))
-        subprocess.run([compiler, "-shared", *map(str, objects), "-lm", "-o", str(library)], check=True)
-        if os.name == "nt":
-            cls.dll_directory = os.add_dll_directory(str(Path(compiler).parent))
-        cls.lib = ctypes.CDLL(str(library))
-        cls.lib.zehos_wasm_run.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_char_p,
-            ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64, ctypes.POINTER(ctypes.c_int32),
-            ctypes.c_void_p, ctypes.c_uint32]
+        cls.lib = wamr_call.build_library(cls.temp.name)
+        cls.lib.wamr_test_memory.restype = ctypes.POINTER(ctypes.c_uint8 * cls.MEMORY)
 
     @classmethod
     def tearDownClass(cls):
-        # Windows haelt geladene DLLs bis Prozessende offen; Reste bleiben im ignorierten Testordner.
         cls.temp.cleanup()
-        if os.name == "nt":
-            cls.dll_directory.close()
 
     def run_guest(self, pointer, available=1, read_frame=False):
         self.lib.input_test_reset(available)
         return self.execute(module(pointer, read_frame))
 
     def execute(self, data):
-        value = ctypes.c_int32()
-        message = ctypes.create_string_buffer(512)
-        status = self.lib.zehos_wasm_run(data, len(data), b"run", 100000, 65536, 65536,
-                                         ctypes.byref(value), message, len(message))
-        return status, value.value, message.value.decode()
+        """Wie frueher zehos_wasm_run: (Status, Ergebnis von run oder Exitcode, Text); 5 = Trap, 9 = Abbruch."""
+        imports, body, segments = parse_module(data)
+        locals_count, code = decode_body(body)
+        self.assertEqual(1, self.lib.wamr_test_begin(self.MEMORY))
+        try:
+            memory = self.lib.wamr_test_memory().contents
+            for offset, payload in segments:
+                memory[offset:offset + len(payload)] = payload
+            try:
+                return 0, self.interpret(imports, locals_count, code, memory), ""
+            except WasmTrap as trap:
+                return trap.args
+        finally:
+            self.lib.wamr_test_end()
+
+    def interpret(self, imports, locals_count, code, memory):
+        stack, local_values, index = [], [0] * locals_count, 0
+
+        def load(address, offset, size):
+            start = address + offset
+            if start + size > self.MEMORY:
+                raise WasmTrap(5, 0, "out of bounds memory access")
+            return int.from_bytes(bytes(memory[start:start + size]), "little")
+
+        while index < len(code):
+            op, argument = code[index]
+            index += 1
+            if op == 0x00:
+                raise WasmTrap(5, 0, "unreachable")
+            if op == 0x04:
+                if stack.pop() == 0:
+                    index = (argument[0] if argument[0] is not None else argument[1]) + 1
+            elif op == 0x05:
+                # Ende des then-Zweigs: hinter das zugehoerige end springen.
+                depth = 0
+                while True:
+                    current = code[index][0]
+                    index += 1
+                    if current == 0x04:
+                        depth += 1
+                    elif current == 0x0b:
+                        if depth == 0:
+                            break
+                        depth -= 1
+            elif op == 0x0b:
+                pass
+            elif op == 0x0f:
+                break
+            elif op == 0x10:
+                module_name, name, (params, results) = imports[argument]
+                values = stack[len(stack) - len(params):]
+                del stack[len(stack) - len(params):]
+                status, result, text = wamr_call.call(self.lib, module_name, name, *values)
+                if status == -1:
+                    raise AssertionError(f"{module_name}.{name}: keine WAMR-Bindung mit {len(params)} Argumenten")
+                if status == 1:
+                    raise WasmTrap(5, 0, text)
+                if status == 2:
+                    raise WasmTrap(0, self.lib.wamr_test_exit_code(), text)
+                if status == 3:
+                    raise WasmTrap(9, 0, text)
+                if results:
+                    stack.append(result)
+            elif op == 0x1a:
+                stack.pop()
+            elif op == 0x20:
+                stack.append(local_values[argument])
+            elif op == 0x21:
+                local_values[argument] = stack.pop()
+            elif op in (0x41, 0x42):
+                stack.append(argument)
+            elif op == 0x28:
+                stack.append(load(stack.pop(), argument, 4))
+            elif op == 0x2d:
+                stack.append(load(stack.pop(), argument, 1))
+            elif op == 0x2f:
+                stack.append(load(stack.pop(), argument, 2))
+            elif op == 0x45:
+                stack.append(int(stack.pop() == 0))
+            elif op == 0x6a:
+                right = stack.pop()
+                stack.append((stack.pop() + right) & 0xffffffff)
+            elif op == 0x6c:
+                right = stack.pop()
+                stack.append((stack.pop() * right) & 0xffffffff)
+        value = stack.pop() if stack else 0
+        return value - (1 << 32) if value >= 1 << 31 else value
 
     def test_network_checks_guest_ranges_before_host_call(self):
         cases = (
@@ -395,9 +574,10 @@ class NativeInputTests(unittest.TestCase):
         self.assertEqual(self.lib.random_test_calls(), 0)
 
     def test_open_files_are_closed_on_every_exit_path(self):
-        # Trap, proc_exit, regulaeres Ende und erschoepftes Gasbudget schliessen die offene Datei in der C-Schicht.
+        # Trap, proc_exit und regulaeres Ende schliessen die offene Datei in der C-Schicht (wamr_test_end wie
+        # zehos_wasm_run_aot); das Gasbudget gab es nur unter wasm3.
         for name, after, expected in (("trap", b"\x00", (5, 0)), ("proc_exit", b"\x41\x07\x10\x01", (0, 7)),
-                                      ("return", b"\x41\x00\x0f", (0, 0)), ("gas", b"\x03\x40\x0c\x00\x0b", (6, 0))):
+                                      ("return", b"\x41\x00\x0f", (0, 0))):
             with self.subTest(name=name):
                 self.lib.file_test_reset()
                 status, value, message = self.execute(open_module(after))

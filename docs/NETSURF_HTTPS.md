@@ -12,7 +12,7 @@ sind mit **OFFEN** markiert. Bezug: [ROADMAP](../ROADMAP.md) 12.2, [NETWORK_TEST
   blockierenden `PollingStream` und hält dabei die Sperre `CosmosNetworkService.Gate` für den ganzen Abruf.
   `TlsTransport` nutzt BouncyCastle 2.7.0 (`TlsClientProtocol`). Erlaubt sind nur TLS 1.2/1.3 mit ECDHE/AEAD,
   höchstens 8 Zertifikate und 32768 Bytes je Handshake-Nachricht. Ketten- und Namensprüfung übernimmt
-  `ThirdParty/CosmosHttp/CertificateVerifier.cs`, Vertrauensanker sind die 121 Mozilla-Wurzeln aus der Ressource
+  `ThirdParty/CosmosHttp/CertificateVerifier.cs`, Vertrauensanker sind die 118 Mozilla-Wurzeln (Stand 5.11.2026) aus der Ressource
   `ZehOS.TlsRoots`. Zufall kommt aus `CosmosSaltSource.Fill` (RDSEED, sonst RDRAND, kein Software-Rückfall), und
   UTC muss im Bereich 2026–2100 liegen. Eine Option zum Abschalten der Prüfung gibt es nicht.
 - **Wasm-Apps** erhalten über `zehos_v1.net_*` nur TCP. `WasmNetworkSession.Open` lehnt `flags != 0` mit `ENOTSUP`
@@ -74,8 +74,8 @@ weiterhin `ENOTSUP`.
 
 - **Abwärtskompatibel:** Ein älterer Kernel antwortet heute schon mit `ENOTSUP` (58). Eine App kann HTTPS dann
   ausdrücklich als nicht verfügbar anzeigen. Ein neuer Import `net_open_tls` bliebe auf älteren Kerneln dagegen
-  ungebunden: `link_host` in `Native/Wasm/host/zehos_host_wasm3.c` bindet nur angebotene Funktionen, und wasm3 meldet
-  `m3Err_functionImportMissing` erst beim ersten Aufruf. Die App startet also, endet aber beim ersten HTTPS-Versuch
+  ungebunden: `link_host` im damaligen `Native/Wasm/host/zehos_host_wasm3.c` (mit N5-K entfernt) band nur angebotene
+  Funktionen, und wasm3 meldete `m3Err_functionImportMissing` erst beim ersten Aufruf. Die App startet also, endet aber beim ersten HTTPS-Versuch
   mit einem Trap.
 - **Gleiche Handles:** `net_status`, `net_send`, `net_recv` und `net_close` bleiben unverändert. Sie übertragen bei
   TLS Klartext der Anwendung; Verschlüsselung und Records erledigt der Kernel.

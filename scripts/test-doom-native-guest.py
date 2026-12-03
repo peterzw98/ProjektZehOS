@@ -79,7 +79,10 @@ def start(guest, base: Picture):
     while True:
         first = Picture(guest.shot("doom-erstes-bild"))
         box = diff_box(base, first)
-        if (box is not None and box[2] - box[0] >= 200 and box[3] - box[1] >= 150) or time.monotonic() > deadline:
+        # Uhr und Zeiger allein ergeben schon ein grosses Rechteck (Minutenwechsel beim Wiederstart unter TCG); erst mit
+        # Doom-Farben im Rechteck gilt das Fenster als da.
+        big = box is not None and box[2] - box[0] >= 200 and box[3] - box[1] >= 150
+        if (big and colours(first, box) >= 12) or time.monotonic() > deadline:
             break
         time.sleep(3)
     if box is None or box[2] - box[0] < 200 or box[3] - box[1] < 150:
@@ -154,7 +157,11 @@ def main() -> int:
         mark, box = start(guest, base)
         if args.messen:
             time.sleep(args.messen)
-            lines = re.findall(r"Bildzeit n=[^\r\n]*", decoded_out(rechner.serial_since(guest, mark)))
+            out = decoded_out(rechner.serial_since(guest, mark))
+            lines = re.findall(r"Bildzeit n=[^\r\n]*", out)
+            # Je Fenster auch die Zerlegung (app/schlaf/present, fps) der Plattformschicht.
+            for line in re.findall(r"Anteile \(ms[^\r\n]*", out):
+                print(line, flush=True)
             for line in lines:
                 print(line, flush=True)
             close(guest, box, mark)

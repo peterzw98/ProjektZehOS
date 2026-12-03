@@ -58,6 +58,19 @@ public sealed class ExternalApplicationListTests
     }
 
     [TestMethod]
+    public void IsWasmRunRequest_OnlyIdFormIsIntercepted()
+    {
+        Assert.IsTrue(WasmLaunchRequests.IsWasmRunRequest(["--pkg", "rechner", "--wasm"]));
+        // Pfad mit / ist ein natives Programm, --wasm ist sein Argument (Review #792 P3).
+        Assert.IsFalse(WasmLaunchRequests.IsWasmRunRequest(["--pkg", "/usr/bin/rechner", "--wasm"]));
+        Assert.IsFalse(WasmLaunchRequests.IsWasmRunRequest(["--pkg", "usr/bin/rechner", "--wasm"]));
+        Assert.IsFalse(WasmLaunchRequests.IsWasmRunRequest(["--pkg", "Rechner", "--wasm"]));
+        Assert.IsFalse(WasmLaunchRequests.IsWasmRunRequest(["--pkg", "rechner"]));
+        Assert.IsFalse(WasmLaunchRequests.IsWasmRunRequest(["--pkg", "rechner", "--wasm", "x"]));
+        Assert.IsFalse(WasmLaunchRequests.IsWasmRunRequest(["rechner", "--wasm"]));
+    }
+
+    [TestMethod]
     public void Desktop_ShadowedWasm_NotInMenuButStartsOnRequest()
     {
         WasmLaunchRequests.Clear();
@@ -72,6 +85,46 @@ public sealed class ExternalApplicationListTests
         Assert.AreEqual(1, created);
         Assert.AreEqual(1, desktop.Windows.Count);
     }
+
+    [TestMethod]
+    public void Desktop_Suspend_DropsPendingAndRefusesNewRequests()
+    {
+        // Review #792 P3(2): nach F4 lag eine Anforderung bis zur Rückkehr in den Desktop und öffnete dann unerwartet.
+        WasmLaunchRequests.Clear();
+        int created = 0;
+        var shadowed = new ExternalApplication("rechner", "Rechner", _ => { created++; return new CaptureOpenProbe(); }, Shadowed: true);
+        var desktop = new Desktop(1024, 768, new byte[4096], 8, 16, () => new ShellService(), () => new FileService("/data"),
+            listExternal: () => [shadowed]);
+        desktop.Update(0);
+        Assert.IsTrue(WasmLaunchRequests.Request("rechner"));
+        desktop.Suspend();
+        Assert.IsFalse(WasmLaunchRequests.Request("rechner"));
+        Assert.IsFalse(WasmLaunchRequests.TryTake(out _));
+        desktop.Update(10);
+        Assert.AreEqual(0, created);
+        Assert.AreEqual(0, desktop.Windows.Count);
+        Assert.IsTrue(WasmLaunchRequests.Request("rechner"));
+        desktop.Update(20);
+        Assert.AreEqual(1, created);
+    }
+
+    [TestMethod]
+    public void Desktop_RequestedWasm_FailureIsShownInStartMenu()
+    {
+        // Review #792 P3(1): Das Terminal meldet nur die Anforderung; ein Fehlschlag muss im Desktop sichtbar sein.
+        WasmLaunchRequests.Clear();
+        var busy = new ExternalApplication("rechner", "Rechner", _ => null, Shadowed: true);
+        var desktop = new Desktop(1024, 768, new byte[4096], 8, 16, () => new ShellService(), () => new FileService("/data"),
+            listExternal: () => [busy]);
+        desktop.Update(0);
+        Assert.IsTrue(WasmLaunchRequests.Request("rechner"));
+        desktop.Update(10);
+        Assert.AreEqual(0, desktop.Windows.Count);
+        Assert.AreEqual("Es laeuft bereits eine Paket-App; zuerst beenden.", MenuStatus(desktop));
+    }
+
+    private static string MenuStatus(Desktop desktop) =>
+        (string)typeof(Desktop).GetField("menuStatus", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(desktop)!;
 
     private sealed class CaptureOpenProbe : IApplication
     {

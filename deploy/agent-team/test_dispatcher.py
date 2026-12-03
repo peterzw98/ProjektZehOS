@@ -61,7 +61,7 @@ class Env:
         os.environ.update(FAKE_CALLS=self.calls, FAKE_EXIT="0", FAKE_SLEEP="0", FAKE_OUT="")
         self.now = 1000.0
         self.args = parse_args(["--nick", NICK, "--irc-dir", self.irc, "--home", self.dir, "--model", "m",
-                                "--claude", self.claude, "--quiet", "5", "--backoff", "60", *extra])
+                                "--claude", self.claude, "--quiet", "5", "--backoff", "60", "--alert-to", "agent-fallback", *extra])
         self.d = self.new()
 
     def new(self):
@@ -153,7 +153,7 @@ assert [x["id"] for x in d4.entries] == [1, 2, 3]
 # --- Fehlschlag: nicht quittieren, mit Abstand wiederholen, nach max_attempts genau einmal warnen ----------
 e = Env("--max-attempts", "2")
 os.environ["FAKE_EXIT"] = "1"
-e.say("agent-coordinator", "agent-x: Aufgabe")
+e.say("agent-peter-lead", "agent-x: Aufgabe")
 e.now += 6
 e.run_until_idle()
 assert e.d.acked == 0 and e.d.failures == 1 and len(e.calls_made()) == 1
@@ -164,7 +164,8 @@ e.now += 31
 e.run_until_idle()
 assert len(e.calls_made()) == 2 and e.d.failures == 2
 warn = e.outbox()
-assert warn.startswith("agent-coordinator: [dispatcher] agent-x:") and "bis #1" in warn, warn
+# an den Auftraggeber, nicht an --alert-to
+assert warn.startswith("agent-peter-lead: [dispatcher] agent-x:") and "bis #1" in warn, warn
 e.now += 10000
 e.run_until_idle()
 assert len(e.calls_made()) == 2 and e.outbox() == ""                      # aufgegeben, kein Dauerversuch
@@ -235,6 +236,7 @@ for i in range(3):
     e.now += 6
     e.run_until_idle()
 assert len(e.calls_made()) == 2 and len(e.d.pending()) == 1
+assert open(e.d._path("dispatch.log")).read().count("Ratengrenze erreicht") == 1   # genau eine Meldung, kein Spam
 e.now += 3600
 e.run_until_idle()
 assert len(e.calls_made()) == 3 and e.d.pending() == []
@@ -623,5 +625,57 @@ e.run_until_idle()
 calls = e.calls_made()
 assert len(calls) == 1 and "pruefe X" in calls[0][-1] and "jetzt du" in calls[0][-1], calls  # Kontext kommt mit
 assert "an andere adressiert" in calls[0][-1] and "Absender startet keine" not in calls[0][-1]
+
+# --- Weckdatei: startet einen Lauf ohne Nennung, nie während eines laufenden Laufs ---------------------
+e = Env()
+os.environ["FAKE_CALLS"] = e.calls
+wake = os.path.join(e.d.a.state, "wake")
+with open(wake, "w") as f:
+    f.write("weiter mit Teil 2\n")
+e.run_until_idle()
+calls = e.calls_made()
+assert len(calls) == 1 and "[WECKER] weiter mit Teil 2" in calls[0][-1], calls
+assert not os.path.exists(wake) and e.d.pending() == []                       # übernommen und quittiert
+assert "Zeitlimit" in calls[0][-1] and wake in calls[0][-1]                    # der Auftrag nennt die Datei
+os.environ["FAKE_SLEEP"] = "0.5"
+e.say("agent-coordinator", f"{NICK}: neuer Block")
+e.now += 6
+e.d.step()
+assert e.d.proc is not None
+with open(wake, "w") as f:
+    f.write("")                                                               # leer: Standardtext
+e.d.step()
+assert os.path.exists(wake)                                                   # während des Laufs nicht übernommen
+os.environ["FAKE_SLEEP"] = "0"
+e.run_until_idle()
+e.run_until_idle()
+calls = e.calls_made()
+assert len(calls) == 3 and "[WECKER] Fortsetzung des eigenen Blocks" in calls[2][-1], calls
+assert not os.path.exists(wake)
+
+# --- run-bg.sh: Ergebnisdateien zuerst, dann die Weckdatei ---------------------------------------------
+here = os.path.dirname(os.path.abspath(__file__))
+res = os.path.join(e.dir, "bg")
+slots = os.path.join(e.dir, "slots"); os.makedirs(slots)
+bgenv = {**os.environ, "RUNBG_SLOTS_DIR": slots, "RUNBG_MAX_PARALLEL": "1"}
+import fcntl
+held = open(os.path.join(slots, "slot0"), "a")
+fcntl.flock(held, fcntl.LOCK_EX)                                              # einziger Platz belegt
+r = subprocess.run(["bash", os.path.join(here, "run-bg.sh"), wake, res, "--", "sh", "-c", "echo hallo; exit 3"],
+                   capture_output=True, text=True, timeout=10, env=bgenv)
+assert r.returncode == 0, r.stderr
+time.sleep(1.5)
+assert not os.path.exists(os.path.join(res, "exit")) and not os.path.exists(wake)   # wartet auf einen Platz
+held.close()                                                                  # Platz frei: der Job läuft (Abfrage alle 10 s)
+end = time.time() + 20
+while not os.path.exists(wake) and time.time() < end:
+    time.sleep(0.05)
+assert os.path.exists(wake)
+with open(os.path.join(res, "exit")) as f: assert f.read().strip() == "3"
+with open(os.path.join(res, "out.log")) as f: assert f.read().strip() == "hallo"
+with open(wake) as f: assert "exit=3" in f.read()
+assert subprocess.run(["bash", os.path.join(here, "run-bg.sh"), wake, res, "sh"], capture_output=True).returncode == 1
+e.run_until_idle()
+assert "[WECKER] Hintergrundjob fertig: exit=3" in e.calls_made()[-1][-1]
 
 print("ok")

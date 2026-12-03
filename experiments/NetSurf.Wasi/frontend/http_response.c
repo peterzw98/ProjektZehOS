@@ -216,7 +216,7 @@ enum http_result http_response_eof(struct http_response *r)
 }
 
 size_t http_request_build(char *out, size_t cap, const char *host, int port, int default_port, const char *target,
-	const char *post_body, const char *const *extra_headers)
+	const char *post_body, const char *user_agent, const char *const *extra_headers)
 {
 	char authority[300];
 	int n = port == default_port ? snprintf(authority, sizeof(authority), "%s", host)
@@ -231,11 +231,15 @@ size_t http_request_build(char *out, size_t cap, const char *host, int port, int
 	if (cap == 0) return 0;
 	APPEND("%s %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\nAccept-Encoding: identity\r\n",
 		post_body != NULL ? "POST" : "GET", target, authority);
+	// Ohne User-Agent antworten Server wie Wikimedia mit 403; der Fetcher setzt ihn selbst (curl-Fetcher: CURLOPT_USERAGENT).
+	if (user_agent != NULL && *user_agent != '\0' && strpbrk(user_agent, "\r\n") == NULL)
+		APPEND("User-Agent: %s\r\n", user_agent);
 	for (const char *const *header = extra_headers; header != NULL && *header != NULL; header++) {
 		// Eigene Rahmung: Kopfzeilen, die Länge oder Verbindung bestimmen, setzt nur der Fetcher.
 		if (strncasecmp(*header, "Connection:", 11) == 0 || strncasecmp(*header, "Content-Length:", 15) == 0
 			|| strncasecmp(*header, "Transfer-Encoding:", 18) == 0 || strncasecmp(*header, "Host:", 5) == 0
-			|| strncasecmp(*header, "Accept-Encoding:", 16) == 0 || strpbrk(*header, "\r\n") != NULL)
+			|| strncasecmp(*header, "Accept-Encoding:", 16) == 0
+			|| (user_agent != NULL && strncasecmp(*header, "User-Agent:", 11) == 0) || strpbrk(*header, "\r\n") != NULL)
 			continue;
 		APPEND("%s\r\n", *header);
 	}

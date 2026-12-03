@@ -7,6 +7,7 @@
 # Paketrezepte und Builder laufen im Linux-Container; aus einem Windows-Checkout (autocrlf) kaemen sonst CRLF-Dateien
 # in Rezepte und Vergleichslisten (toybox commands.txt, N3-D auf WSL).
 pkgs/** text eol=lf
+pkgs/ladybird/tests/chrome-draw/*.png binary
 deploy/native-builder/** text eol=lf
 
 ###############################################################################
