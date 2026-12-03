@@ -32,6 +32,8 @@ FIELD_X = 400
 PAGES = ("static", "css", "js", "img")
 PAGE_URL = "file:///usr/lib/ladybird/share/Lagom/ladybird/{}.html"
 START_BACKGROUND = b"\xff\xff\xff"
+OPEN_PAGE_ATTEMPTS = 3
+OPEN_PAGE_WAIT = 20
 KLICK_PAGE = "file:///usr/lib/ladybird/share/Lagom/ladybird/klick.html"
 KLICK_OK = (30, 122, 60)
 # WindowManager.cs (PointerDown): Die unteren 5 Fensterzeilen sind Rand für die Größenänderung; davon
@@ -405,12 +407,24 @@ def open_page(guest, picture, chrome: Chrome, run: int, page: str):
             time.sleep(1)
     if origin is None:
         raise RuntimeError("Startseite vor dem Seitenwechsel nicht sichtbar")
-    guest.qmp.key("ctrl", True)
-    try:
-        guest.qmp.tap("l")
-    finally:
-        guest.qmp.key("ctrl", False)
-    guest.qmp.line(PAGE_URL.format(page))
+    # Strg+L greift unter TCG nicht immer: nach der Eingabe warten und pruefen, ob die weisse Startseite
+    # verschwunden ist; sonst Fokus auf die Adresszeile erneut setzen (bis zu 3 Versuche).
+    for attempt in range(1, OPEN_PAGE_ATTEMPTS + 1):
+        guest.qmp.move(8, 8, *guest.size)
+        guest.qmp.key("ctrl", True)
+        try:
+            guest.qmp.tap("l")
+        finally:
+            guest.qmp.key("ctrl", False)
+        time.sleep(1)
+        guest.qmp.line(PAGE_URL.format(page))
+        until = time.monotonic() + OPEN_PAGE_WAIT
+        while time.monotonic() < until:
+            time.sleep(1)
+            frame = picture(guest.shot(f"ladybird-seite-{run}-{attempt}"))
+            if content_origin(frame, START_BACKGROUND, chrome) is None:
+                return origin
+        print(f"open_page: Seitenwechsel nach Versuch {attempt} nicht sichtbar", flush=True)
     return origin
 
 
