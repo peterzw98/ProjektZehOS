@@ -65,8 +65,32 @@ public sealed class PerCpuState : SchedulerExtensible
     // interrupt after; this CPU's own request (YieldThread, Park, the swap
     // with the world stopped) is a bare volatile store, since the exit that
     // consumes it runs here, under the lock, and a store that lands after
-    // its read is served by the next exit.
+    // its read is served by the next exit. Park and YieldThread then raise
+    // the reschedule interrupt here so that exit comes at once; YieldThread
+    // stores and raises with interrupts masked, so both name the CPU it runs
+    // on (ZehOS patch yield-now, see PATCHES.md).
     internal bool _needReschedule;
+
+    // ZehOS patch yield-now, see PATCHES.md
+    // The thread that last gave up the CPU here through YieldThread, until the
+    // next switch-out on this CPU takes the request: that switch-out serves a
+    // yield when it takes this same thread off, still Running. Written by
+    // YieldThread with interrupts masked and read by the switch-out in
+    // interrupt context, both on this CPU.
+    internal SchedulerThread? _yieldRequestedBy;
+
+    // ZehOS patch yield-now, see PATCHES.md
+    /// <summary>
+    /// <see langword="true"/> while the reschedule under way on this CPU takes
+    /// off a thread that gave up the CPU through <c>Thread.Yield</c>, not one
+    /// a tick or a wake preempts. Valid in <see cref="IScheduler.PickNext"/>
+    /// and <see cref="IScheduler.OnThreadYield"/> of that reschedule, under
+    /// this CPU's queue lock, <see langword="false"/> everywhere else. Since a
+    /// yield switches at once, before any tick charged the slice, a policy
+    /// that puts a preempted thread back first with the rest of its slice
+    /// would hand a yielding one the CPU again at every turn it takes.
+    /// </summary>
+    public bool SwitchIsYield { get; internal set; }
 
     // The thread the last switch-out on this CPU evicted because its set
     // excludes this CPU (SMP phase 3b): left out of the run structure, still
@@ -85,6 +109,20 @@ public sealed class PerCpuState : SchedulerExtensible
     // interrupt context.
     internal uint _voluntaryTarget = SchedulerManager.NoCpu;
     internal uint _pendingTarget = SchedulerManager.NoCpu;
+    // ===== Address space =====
+
+    // ZehOS patch user-cr3, see PATCHES.md
+    // The user page table this CPU's CR3 holds, null for its kernel root, and
+    // that root, read from CR3 before the first user table replaced it.
+    // Written and read on this CPU alone, with interrupts masked.
+    internal Memory.UserPageTable? _loadedTable;
+    internal ulong _kernelRoot;
+
+    // ZehOS patch tlb-shootdown, see PATCHES.md
+    // Counts this CPU's CR3 writes: odd from just before a write, even from
+    // just after it (UserPageTable.LoadAndCount), both interlocked. Written on
+    // this CPU alone with interrupts masked, read by a shootdown on any CPU.
+    internal long _tlbEpoch;
 
     // ===== Synchronization =====
 

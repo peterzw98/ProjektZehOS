@@ -464,11 +464,31 @@ public static class SocketPlug
 
         // Set status BEFORE sending packet to avoid race condition
         // (SendEmptyPacket calls NetworkStack.Update which can process incoming packets)
+        // ZehOS patch tcp-synsent-rst, see PATCHES.md: a socket reused after
+        // a refused connect must not report the old refusal.
+        sm.Refused = false;
         sm.Status = Status.SYN_SENT;
         sm.SendEmptyPacket(TcpFlags.SYN);
 
-        if (!sm.WaitStatus(Status.ESTABLISHED, 5000))
+        // ZehOS patch tcp-synsent-rst, see PATCHES.md: an RST to the SYN
+        // closes the connection; stop waiting then and report it as refused,
+        // as connect(2) does with ECONNREFUSED.
+        int waited = 0;
+        while (sm.Status == Status.SYN_SENT && waited < 5000)
         {
+            TimerManager.Wait(10);
+            waited += 10;
+        }
+
+        // Past SYN_SENT and not CLOSED means the handshake completed; a peer
+        // that sends FIN right away may already have moved it to CLOSE_WAIT.
+        if (sm.Status is Status.SYN_SENT or Status.CLOSED)
+        {
+            if (sm.Refused)
+            {
+                throw new SocketException((int)SocketError.ConnectionRefused);
+            }
+
             throw new Exception("Failed to open TCP connection!");
         }
     }

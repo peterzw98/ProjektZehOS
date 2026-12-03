@@ -4,10 +4,12 @@
 .global _native_cpu_rdtsc
 .global _native_cpu_disable_interrupts
 .global _native_cpu_enable_interrupts
+.global _native_cpu_enable_machine_check
 .global _native_cpu_save_irq_and_disable
 .global _native_cpu_restore_irq
 .global _native_cpu_read_irq_flags
 .global _native_cpu_read_cr3
+.global _native_cpu_write_cr3
 .global _native_cpu_invlpg
 .global _native_cpu_rdmsr
 .global _native_cpu_set_block
@@ -39,6 +41,14 @@ _native_cpu_disable_interrupts:
 // Enable interrupts (STI)
 _native_cpu_enable_interrupts:
     sti
+    ret
+
+// ZehOS patch mce-enable, see PATCHES.md
+// Der Aufrufer hat MCE per CPUID geprüft. Andere CR4-Bits bleiben erhalten.
+_native_cpu_enable_machine_check:
+    mov     rax, cr4
+    or      rax, (1 << 6)
+    mov     cr4, rax
     ret
 
 // Save RFLAGS and disable interrupts.
@@ -74,6 +84,12 @@ _native_cpu_rdtsc:
 // Returns: CR3 in RAX.
 _native_cpu_read_cr3:
     mov     rax, cr3
+    ret
+
+// ZehOS patch user-cr3, see PATCHES.md
+// Write CR3 from RDI: switches the page-table root, drops non-global translations.
+_native_cpu_write_cr3:
+    mov     cr3, rdi
     ret
 
 // Invalidate the TLB entry covering the virtual address in RDI.

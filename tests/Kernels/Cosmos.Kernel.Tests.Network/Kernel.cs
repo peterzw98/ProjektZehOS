@@ -41,6 +41,9 @@ public class Kernel : Sys.Kernel
     private const ushort TcpClientPort = 5557;  // Kernel connects to test runner
     private const ushort TcpServerPort = 5558;  // Kernel listens, test runner connects
     private const ushort TcpLingerPort = 5559;  // Kernel connects, test runner echoes but never closes its side
+    // ZehOS patch tcp-synsent-rst, see PATCHES.md: nothing listens on the host
+    // here, so QEMU's user-mode backend answers the kernel's SYN with RST|ACK.
+    private const ushort TcpRefusedPort = 1;
 
     // The host request TCP_ServerAccept sends once its listener is up: the
     // engine's TcpTestServer then connects to TcpServerPort and runs the echo
@@ -82,7 +85,7 @@ public class Kernel : Sys.Kernel
         // VirtioNetDriver over either transport, PCI on both arches and MMIO on
         // arm64, through the VirtioPciTransportDriver or VirtioMmioTransportDriver
         // node above it.
-        TR.Start("Network Tests", expectedTests: 27);
+        TR.Start("Network Tests", expectedTests: 28);
 
         // Network initialization tests
         TR.Run("Network_DeviceDetected", TestNetworkDeviceDetected);
@@ -117,6 +120,7 @@ public class Kernel : Sys.Kernel
         TR.Run("TCP_ClientConnect", TestTCPClientConnect);
         TR.Run("TCP_ServerAccept", TestTCPServerAccept);
         TR.Run("TCP_CloseNoPeerFin", TestTCPCloseWithoutPeerFin);
+        TR.Run("TCP_ConnectRefused", TestTCPConnectRefused);
 
         // DNS tests
         TR.Run("DNS_ClientCreate", TestDNSClientCreate);
@@ -1374,6 +1378,49 @@ public class Kernel : Sys.Kernel
         {
             Log.WriteString("[Test] TCP lingering-close test failed with exception\n");
             Assert.True(false, "TCP lingering-close test failed with exception");
+        }
+    }
+
+    // ZehOS patch tcp-synsent-rst, see PATCHES.md: a connect to a closed port
+    // must fail with ConnectionRefused as soon as the RST arrives. Before the
+    // patch SYN_SENT took RST|ACK for the handshake's ACK, and Connect
+    // returned as if connected.
+    private static void TestTCPConnectRefused()
+    {
+        if (!NetworkManager.Ready)
+        {
+            Assert.True(false, "Network device not ready");
+            return;
+        }
+
+        if (!s_networkConfigured)
+        {
+            TestDHCPConfiguration();
+        }
+
+        Log.WriteString("[Test] Connecting to closed host port 10.0.2.2:");
+        Log.WriteNumber(TcpRefusedPort);
+        Log.WriteString("...\n");
+
+        var tcpClient = new DotNetTcpClient();
+        try
+        {
+            tcpClient.Connect(IPAddress.Parse("10.0.2.2"), TcpRefusedPort);
+            Log.WriteString("[Test] Connect to a closed port returned as connected\n");
+            Assert.True(false, "Connect to a closed port should be refused, it reported a connection");
+        }
+        catch (SocketException ex)
+        {
+            Log.WriteString("[Test] Connect threw SocketException ");
+            Log.WriteNumber((int)ex.SocketErrorCode);
+            Log.WriteString("\n");
+            Assert.True(ex.SocketErrorCode == SocketError.ConnectionRefused,
+                "Connect to a closed port should report ConnectionRefused");
+        }
+        catch (Exception)
+        {
+            Log.WriteString("[Test] Connect threw something other than SocketException\n");
+            Assert.True(false, "Connect to a closed port should throw SocketException(ConnectionRefused), not time out");
         }
     }
 

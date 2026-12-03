@@ -58,8 +58,11 @@ internal static unsafe partial class GarbageCollector
     /// </summary>
     /// <param name="ac">The allocation context to refill.</param>
     /// <param name="size">Minimum allocation size that must fit in the new TLAB.</param>
+    /// <param name="mayCollect">Whether the caller collects and retries when the refill fails. Such a
+    /// refill fails once <see cref="s_heapGrowthBudget"/> bytes were handed out since the last
+    /// collection (ZehOS patch gc-freelist, see PATCHES.md).</param>
     /// <returns><c>true</c> if the TLAB was successfully refilled; otherwise, <c>false</c>.</returns>
-    internal static bool RefillAllocContext(ref AllocContext ac, uint size)
+    internal static bool RefillAllocContext(ref AllocContext ac, uint size, bool mayCollect = false)
     {
         using (s_heapLock.AcquireCollectorLock())
         {
@@ -67,6 +70,12 @@ internal static unsafe partial class GarbageCollector
 
             // Return unused portion of old TLAB
             StampUnusedTlab(ref ac);
+
+            // ZehOS patch gc-freelist, see PATCHES.md: the budget is spent, the caller collects first
+            if (mayCollect && s_allocatedSinceCollection >= s_heapGrowthBudget)
+            {
+                return false;
+            }
 
             // Determine TLAB request size: at least the requested size, ideally TlabSize
             uint requestSize = size > TlabSize ? size : TlabSize;
@@ -77,6 +86,20 @@ internal static unsafe partial class GarbageCollector
             if (buffer != null)
             {
                 return SetupTlab(ref ac, buffer, requestSize);
+            }
+
+            // ZehOS patch gc-freelist, see PATCHES.md: a free-list block of at least 1/32 TLAB
+            // (256 bytes) before the bump space. With the bump space first, the small objects went into
+            // the segment the large arrays had just opened while the room the sweep left lay unused:
+            // every collection's survivors kept a few new segments, and the heap grew by about
+            // 2 MiB per 10000 rounds of the sparse test. Smaller blocks follow the bump space as
+            // before, so a refill does not take a TLAB of a few bytes while the segment has room.
+            uint minSize = size > MinBlockSize ? size : MinBlockSize;
+            uint minBeforeBump = minSize > TlabSize / 32 ? minSize : TlabSize / 32;
+            buffer = AllocLargestFromFreeListRaw(minBeforeBump, out uint blockSize);
+            if (buffer != null)
+            {
+                return SetupTlab(ref ac, buffer, blockSize);
             }
 
             // Try bump allocation from segments (raw variant — must zero)
@@ -93,8 +116,7 @@ internal static unsafe partial class GarbageCollector
             // TLAB would leave every partially live segment's free space
             // unusable and burn a fresh segment per refill: one long-lived
             // 26-byte string then pins 3 pages forever.
-            uint minSize = size > MinBlockSize ? size : MinBlockSize;
-            buffer = AllocLargestFromFreeListRaw(minSize, out uint blockSize);
+            buffer = AllocLargestFromFreeListRaw(minSize, out blockSize);
             if (buffer != null)
             {
                 return SetupTlab(ref ac, buffer, blockSize);
@@ -135,6 +157,9 @@ internal static unsafe partial class GarbageCollector
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool SetupTlab(ref AllocContext ac, void* buffer, uint bufferSize)
     {
+        // ZehOS patch gc-freelist, see PATCHES.md: every TLAB counts against the budget, whether it
+        // came from a free list, a segment's bump space or a new segment
+        s_allocatedSinceCollection += bufferSize;
         ac.AllocPtr = (byte*)buffer;
         ac.AllocLimit = (byte*)buffer + bufferSize;
         return true;

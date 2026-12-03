@@ -163,6 +163,31 @@ public class TcpConnectionTest
         }
     }
 
+    // ZehOS patch tcp-synsent-rst: ein RST in SYN_SENT zaehlt nur mit einem ACK,
+    // das unser SYN bestaetigt (ISS < ack <= SndNxt, RFC 9293 3.10.7.3). Der
+    // Zweig selbst protokolliert ueber Serial und laeuft nur im Testkern
+    // (TCP_ConnectRefused); hier die Grenzen der Pruefung, auch ueber den Ueberlauf.
+    [TestFixture]
+    public class SynSentAck : TcpConnectionTest
+    {
+        [TestCase(1000u, 1001u, 1001u, ExpectedResult = true)]
+        [TestCase(1000u, 1001u, 1000u, ExpectedResult = false)]
+        [TestCase(1000u, 1001u, 1002u, ExpectedResult = false)]
+        [TestCase(1000u, 1001u, 0u, ExpectedResult = false)]
+        [TestCase(uint.MaxValue, 0u, 0u, ExpectedResult = true)]
+        [TestCase(uint.MaxValue, 0u, uint.MaxValue, ExpectedResult = false)]
+        [TestCase(uint.MaxValue, 0u, 1u, ExpectedResult = false)]
+        public bool AcceptsOnlyAnAckOfOurSyn(uint iss, uint sndNxt, uint ack)
+        {
+            _target.Status = Status.SYN_SENT;
+            _target.TCB.ISS = iss;
+            _target.TCB.SndUna = iss;
+            _target.TCB.SndNxt = sndNxt;
+
+            return _target.IsSynSentAckAcceptable(ack);
+        }
+    }
+
     // Baut Segmente ueber die experimentelle Paketnaht (TcpPacket, TcpFlags).
 #pragma warning disable COSMOS0002
     // ZehOS patch tcp-receive-window: der Empfangsweg ueber ReceiveData, also

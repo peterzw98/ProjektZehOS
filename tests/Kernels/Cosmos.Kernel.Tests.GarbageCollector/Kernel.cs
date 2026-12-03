@@ -29,7 +29,7 @@ public class Kernel : Sys.Kernel
         Serial.WriteString("[GarbageCollector] BeforeRun() reached!\n");
         Serial.WriteString("[GarbageCollector] Starting tests...\n");
 
-        TR.Start("GarbageCollector Tests", expectedTests: 60 + FinalizerTests.TestCount + FinalizerThreadTests.TestCount);
+        TR.Start("GarbageCollector Tests", expectedTests: 65 + FinalizerTests.TestCount + FinalizerThreadTests.TestCount);
 
         // First: Kernel.Start turned the finalizer thread on, CosmosEnableFinalizerThread being on
         // in this kernel. The cells below check the collector with the finalizers run inline, on
@@ -96,6 +96,13 @@ public class Kernel : Sys.Kernel
 
         TR.Run("GC_MallocHeapNotSwept", TestGCMallocHeapNotSwept);
 
+        // A dead object's runtime header (hash or sync-table index at objRef-4) does not pass to
+        // the next object at its address (ZehOS patch gc-header-clear).
+        TR.Run("GC_Sweep_DeadHeaderNotInherited", TestGCSweepDeadHeaderNotInherited);
+        TR.Run("GC_Sweep_DeadHeaderClearedPinnedSegmentStart", TestGCSweepDeadHeaderClearedPinnedSegmentStart);
+        TR.Run("GC_Sweep_DeadHeaderClearedPinnedBumpReset", TestGCSweepDeadHeaderClearedPinnedBumpReset);
+        TR.Run("GC_Sweep_LiveNeighbourHeaderIntact", TestGCSweepLiveNeighbourHeaderIntact);
+
         // A failed allocation throws instead of returning null (ZehOS patch gc-oom-throw). The
         // suite's guest has 512 MB, so 1 GiB never fits; the heap must stay usable afterwards.
         TR.Run("GC_OutOfMemory_HeapExhaustedThrows", TestGCOutOfMemoryHeapExhaustedThrows);
@@ -121,6 +128,9 @@ public class Kernel : Sys.Kernel
         {
             TR.Skip("GC_LargeArrays_SmallSurvivorsDoNotFragment", "load is sized for a 512 MB guest, the page allocator manages a different amount of memory");
         }
+
+        // Sparse survivors of short-lived churn must not make the heap grow collection after collection (ZehOS patch gc-freelist)
+        TR.Run("GC_Heap_SparseSurvivorsHeapStaysFlat", TestGCHeapSparseSurvivorsHeapStaysFlat);
 
         // GC Info & Configuration Tests
         TR.Run("GC_Info_SimpleMemoryInfo", TestGCInfoSimpleMemoryInfo);
@@ -572,11 +582,16 @@ public class Kernel : Sys.Kernel
         const uint SegmentSize = 4 * 1024 * 1024;
         CoreGC.Collect();
         int collections = GC.CollectionCount(0);
+
+        // ZehOS patch gc-freelist: the growth budget would collect long before the pages run out
+        CoreGC.GrowthBudgetEnabled = false;
         while (PageAllocator.FreePageCount >= 512 && GC.CollectionCount(0) == collections)
         {
             byte[] garbage = new byte[OpaqueLength(4096)];
             garbage[0] = 1;
         }
+
+        CoreGC.GrowthBudgetEnabled = true;
 
         Assert.True(GC.CollectionCount(0) == collections, "GC: the heap filled without a collection");
         byte* plain = Heap.Alloc(SegmentSize);
@@ -669,6 +684,22 @@ public class Kernel : Sys.Kernel
 
     private static void TestGCRefillFreeListServesExhaustedHeap()
     {
+        // ZehOS patch gc-freelist: without the growth budget, as the test was written for. With it the
+        // fill collects some 25 times, and fewer gaps are left whole for the count (1873 arrays served
+        // for 18 free pages and 2000 gaps): the gaps the fill's own small nodes take are not lost.
+        CoreGC.GrowthBudgetEnabled = false;
+        try
+        {
+            RefillFreeListServesExhaustedHeap();
+        }
+        finally
+        {
+            CoreGC.GrowthBudgetEnabled = true;
+        }
+    }
+
+    private static void RefillFreeListServesExhaustedHeap()
+    {
         CoreGC.Collect();
         object[] survivors = FragmentHeap();
         CoreGC.Collect();
@@ -722,6 +753,110 @@ public class Kernel : Sys.Kernel
         byte[] after = new byte[OpaqueLength(1 << 20)];
         after[after.Length - 1] = 0x3C;
         Assert.Equal((byte)0x3C, after[after.Length - 1], "GC: allocation after the exhausted heap was released");
+    }
+
+    // ZehOS patch gc-freelist: each round allocates a 16 KiB array and twenty small arrays that die,
+    // every sixteenth round one small array survives for good (the pattern of the ZehOS N5 fuzz loop:
+    // sockets and pipes die, a few objects stay). 200000 rounds are about 3.4 GB, the 512 MB guest
+    // many times over. The collector used to run only when the pages ran out, so the survivors landed
+    // all over memory, a few per segment, and kept their segments. With a budget on new segments only,
+    // each collection's survivors still kept a budget of fresh segments (about 1.4 MiB more heap per
+    // collection with 0.1 MiB live). The heap after a collection is taken every 10000 rounds; once
+    // warm it must stay flat although the 12500 survivors (about 0.5 MiB) keep adding up.
+    private const int SparseRounds = 200000;
+    private const int SparseCheckpointRounds = 10000;
+    private const int SparseWarmCheckpoints = 2;
+    private const ulong SparseMaxFlatGrowthMiB = 4;
+    private const ulong SparseMaxPeakGrowthMiB = 96;
+
+    private static void TestGCHeapSparseSurvivorsHeapStaysFlat()
+    {
+        CoreGC.Collect();
+        ulong heapBefore = CoreGC.GetGenerationSize(0);
+        int budgetBefore = CoreGC.BudgetCollections;
+        CoreGC.GetStats(out int collsBefore, out _);
+
+        object?[] survivors = new object?[SparseRounds / 16 + 1];
+        int kept = 0;
+        object? sink = null;
+        ulong peak = heapBefore;
+        ulong warm = 0;
+        ulong maxAfterWarm = 0;
+        Serial.WriteString("[GarbageCollector] sparse survivors: heap after collection (KiB)");
+        for (int i = 1; i <= SparseRounds; i++)
+        {
+            if (i % 1000 == 0)
+            {
+                ulong size = CoreGC.GetGenerationSize(0);
+                peak = size > peak ? size : peak;
+            }
+
+            sink = new byte[OpaqueLength(16384)];
+            for (int k = 0; k < 20; k++)
+            {
+                sink = new object[OpaqueLength(4)];
+            }
+
+            if ((i & 15) == 0)
+            {
+                survivors[kept++] = new object[OpaqueLength(2)];
+            }
+
+            if (i % SparseCheckpointRounds == 0)
+            {
+                CoreGC.Collect();
+                ulong after = CoreGC.GetGenerationSize(0);
+                Serial.WriteString(" ");
+                Serial.WriteNumber(after >> 10);
+                int checkpoint = i / SparseCheckpointRounds;
+                if (checkpoint == SparseWarmCheckpoints)
+                {
+                    warm = after;
+                }
+                else if (checkpoint > SparseWarmCheckpoints)
+                {
+                    maxAfterWarm = after > maxAfterWarm ? after : maxAfterWarm;
+                }
+            }
+        }
+
+        GC.KeepAlive(sink);
+        CoreGC.Collect();
+        ulong heapAfter = CoreGC.GetGenerationSize(0);
+        ulong free = CoreGC.GetCurrentFragmentation(0);
+        CoreGC.GetStats(out int collsAfter, out _);
+        int budget = CoreGC.BudgetCollections - budgetBefore;
+        ulong flatGrowthMiB = maxAfterWarm > warm ? (maxAfterWarm - warm) >> 20 : 0;
+        ulong peakGrowthMiB = (peak - heapBefore) >> 20;
+
+        Serial.WriteString("\n[GarbageCollector] sparse survivors: heap ");
+        Serial.WriteNumber(heapBefore >> 10);
+        Serial.WriteString(" -> ");
+        Serial.WriteNumber(heapAfter >> 10);
+        Serial.WriteString(" KiB, warm ");
+        Serial.WriteNumber(warm >> 10);
+        Serial.WriteString(" KiB, max after warm ");
+        Serial.WriteNumber(maxAfterWarm >> 10);
+        Serial.WriteString(" KiB, peak ");
+        Serial.WriteNumber(peak >> 10);
+        Serial.WriteString(" KiB, free ");
+        Serial.WriteNumber(free >> 10);
+        Serial.WriteString(" KiB, collections ");
+        Serial.WriteNumber((ulong)(collsAfter - collsBefore));
+        Serial.WriteString(", for the budget ");
+        Serial.WriteNumber((ulong)budget);
+        Serial.WriteString("\n");
+
+        Assert.Equal(SparseRounds / 16, kept, "GC: every sixteenth round kept a survivor");
+        for (int i = 0; i < kept; i++)
+        {
+            Assert.True(survivors[i] is object[] { Length: 2 }, "GC: the survivors are intact");
+        }
+
+        Assert.True(peakGrowthMiB <= SparseMaxPeakGrowthMiB, "GC: the heap does not grow over memory between collections");
+        Assert.True(flatGrowthMiB <= SparseMaxFlatGrowthMiB, "GC: the heap after a collection stays flat while survivors add up");
+        Assert.True(budget > 0, "GC: the churn collected for the growth budget before the pages ran out");
+        GC.KeepAlive(survivors);
     }
 
     // ZehOS patch page-alloc-split: memory the page allocator may manage for the fragmentation test
@@ -2063,6 +2198,352 @@ public class Kernel : Sys.Kernel
         Assert.Equal((ulong)(KernelCpus.Count - 1), acksOuter, "GC: the outer entry stopped every other CPU");
         Assert.Equal(0UL, acksInner, "GC: the nested collection stopped nobody again");
         Assert.Equal(collsBefore + 1, collsAfter, "GC: the nested collection ran");
+    }
+
+    // ==================== Dead Object Header (ZehOS patch gc-header-clear) ====================
+
+    /// <summary>Object of 40 bytes with its header: every dead one is big enough for a free block.</summary>
+    private sealed class HeaderProbe
+    {
+        public long A;
+        public long B;
+        public long C;
+    }
+
+    private const int HeaderProbeGroups = 8;
+    private const int HeaderProbeDeadPerGroup = 260;
+
+    /// <summary>
+    /// Fills the heap with groups of one kept probe and a run of dead ones that each carry a
+    /// sync-table entry (hash code, then a lock: the header holds the entry's index). A dead run
+    /// is larger than a TLAB, so after the collection a refill takes it from the free list and the
+    /// first new object starts where the first dead one of the run did.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static unsafe HeaderProbe[] FillHeaderProbes(out int dirtyBefore)
+    {
+        var keep = new HeaderProbe[HeaderProbeGroups];
+        dirtyBefore = 0;
+        for (int g = 0; g < HeaderProbeGroups; g++)
+        {
+            keep[g] = new HeaderProbe();
+            for (int i = 0; i < HeaderProbeDeadPerGroup; i++)
+            {
+                var dead = new HeaderProbe();
+                RuntimeHelpers.GetHashCode(dead);
+                lock (dead)
+                {
+                    dead.A = i;
+                    dead.C = i;
+                }
+
+                if (*(uint*)(Unsafe.As<HeaderProbe, nint>(ref dead) - sizeof(uint)) != 0)
+                {
+                    dirtyBefore++;
+                }
+            }
+        }
+
+        return keep;
+    }
+
+    /// <summary>
+    /// Allocates new probes and counts those whose header is not zero before any use: a new
+    /// object has no hash and no lock, whatever lay at its address before.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static unsafe int CountDirtyNewProbes(int count, out uint firstDirty)
+    {
+        int dirty = 0;
+        firstDirty = 0;
+        for (int i = 0; i < count; i++)
+        {
+            var probe = new HeaderProbe();
+            uint header = *(uint*)(Unsafe.As<HeaderProbe, nint>(ref probe) - sizeof(uint));
+            if (header != 0)
+            {
+                if (dirty == 0)
+                {
+                    firstDirty = header;
+                }
+
+                dirty++;
+            }
+
+            // A lock on the new object: with an inherited index it would take a freed entry.
+            lock (probe)
+            {
+                probe.B = i;
+            }
+        }
+
+        return dirty;
+    }
+
+    private static void TestGCSweepDeadHeaderNotInherited()
+    {
+        for (int round = 0; round < 3; round++)
+        {
+            CoreGC.Collect();
+            HeaderProbe[] keep = FillHeaderProbes(out int dirtyBefore);
+            Assert.Equal(HeaderProbeGroups * HeaderProbeDeadPerGroup, dirtyBefore,
+                "GC: every dead probe carries a header before the collection");
+
+            // Twice: the second collection also frees the sync-table entries of the dead probes.
+            CoreGC.Collect();
+            CoreGC.Collect();
+
+            int dirty = CountDirtyNewProbes(2 * HeaderProbeGroups * HeaderProbeDeadPerGroup, out uint firstDirty);
+            if (dirty != 0)
+            {
+                Serial.WriteString("[GC] new object with header 0x");
+                Serial.WriteHex(firstDirty);
+                Serial.WriteString(", count ");
+                Serial.WriteNumber((uint)dirty);
+                Serial.WriteString("\n");
+            }
+
+            Assert.Equal(0, dirty, "GC: a new object inherits no header from a dead one (round " + round + ")");
+            Assert.Equal(HeaderProbeGroups, keep.Length, "GC: kept probes stay reachable");
+            GC.KeepAlive(keep);
+        }
+    }
+
+    // The cells below keep dead objects only as their bitwise inverted address: the conservative
+    // stack scan (interior pointers included) would take a real address as a root.
+
+    private static unsafe nint AddressOf(object obj) => Unsafe.As<object, nint>(ref obj);
+
+    private static unsafe uint HeaderAt(long encoded) => *(uint*)((nint)~encoded - sizeof(uint));
+
+    /// <summary>Gives the object a sync-table entry (hash code, then a lock).</summary>
+    private static void TakeSyncEntry(object obj)
+    {
+        RuntimeHelpers.GetHashCode(obj);
+        lock (obj)
+        {
+        }
+    }
+
+    private static bool AllBytes(byte[] data, byte value)
+    {
+        for (int i = 0; i < data.Length; i++)
+        {
+            if (data[i] != value)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Size of a pinned array that fills most of a 16-page segment: two never share one.</summary>
+    private const int SegmentStartPinnedLength = 60000;
+
+    /// <summary>
+    /// Allocates a pinned array that cannot share the segment of the one before it, so it starts a
+    /// new segment, and a small live pinned array behind it that keeps the segment from being freed.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static unsafe long AllocDeadPinnedAtSegmentStart(out byte[] before, out byte[] after, out bool atStart, out uint headerBefore)
+    {
+        before = GC.AllocateArray<byte>(SegmentStartPinnedLength, pinned: true);
+        byte[] dead = GC.AllocateArray<byte>(SegmentStartPinnedLength, pinned: true);
+        after = GC.AllocateArray<byte>(64, pinned: true);
+        nint address = AddressOf(dead);
+        atStart = CoreGC.TryGetSegmentOf(address, out nint start, out _) && start == address;
+        TakeSyncEntry(dead);
+        headerBefore = *(uint*)(address - sizeof(uint));
+        return ~(long)address;
+    }
+
+    /// <summary>
+    /// The header of a dead object at <see cref="GCSegment.Start"/> lies in the padding in front of
+    /// the segment's first object; the sweep clears it there without touching the segment itself.
+    /// </summary>
+    private static void TestGCSweepDeadHeaderClearedPinnedSegmentStart()
+    {
+        CoreGC.Collect();
+        long dead = AllocDeadPinnedAtSegmentStart(out byte[] before, out byte[] after, out bool atStart, out uint headerBefore);
+        Assert.True(atStart, "GC: the dead pinned array starts a segment");
+        Assert.True(headerBefore != 0, "GC: the dead pinned array carries a header before the collection");
+        after.AsSpan().Fill(0x5A);
+        int afterHash = RuntimeHelpers.GetHashCode(after);
+
+        CoreGC.Collect();
+        CoreGC.Collect();
+
+        Assert.Equal(0u, HeaderAt(dead), "GC: the sweep cleared the header in front of the segment start");
+        bool found = CoreGC.TryGetSegmentOf((nint)~dead, out nint start, out _);
+        Assert.True(found && start == (nint)~dead, "GC: the segment keeps its start after the clear");
+        Assert.True(AllBytes(after, 0x5A), "GC: the live pinned array behind it keeps its data");
+        Assert.Equal(afterHash, RuntimeHelpers.GetHashCode(after), "GC: the live pinned array behind it keeps its hash");
+        lock (after)
+        {
+            after[0] = 1;
+        }
+
+        GC.KeepAlive(before);
+        GC.KeepAlive(after);
+    }
+
+    /// <summary>Length of the live pinned array in front of the dead run: a multiple of 8, no padding.</summary>
+    private const int BumpResetLeadLength = 4096;
+    private const int BumpResetDeadCount = 16;
+
+    /// <summary>
+    /// Allocates a live pinned array and directly behind it a run of dead pinned arrays with a
+    /// sync-table entry each, the last allocations in their segment. Reports whether the first
+    /// dead one follows the live one without a gap.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static unsafe long AllocPinnedDeadRunBehind(out byte[] lead, out bool adjacent)
+    {
+        lead = GC.AllocateArray<byte>(BumpResetLeadLength, pinned: true);
+        lead.AsSpan().Fill(0xA5);
+        nint leadAddress = AddressOf(lead);
+        long first = 0;
+        for (int i = 0; i < BumpResetDeadCount; i++)
+        {
+            byte[] dead = GC.AllocateArray<byte>(56, pinned: true);
+            TakeSyncEntry(dead);
+            if (i == 0)
+            {
+                first = ~(long)AddressOf(dead);
+            }
+        }
+
+        // Array: MethodTable, Length, data, then the header slot of the next object.
+        adjacent = (nint)~first == leadAddress + 2 * sizeof(nint) + BumpResetLeadLength + sizeof(nint);
+        return first;
+    }
+
+    /// <summary>
+    /// A trailing dead run in a pinned segment moves the bump pointer back to its first object.
+    /// The header of that object lies in the last word of the live array in front of it: the sweep
+    /// clears it, and the live array keeps its data and hash.
+    /// </summary>
+    private static void TestGCSweepDeadHeaderClearedPinnedBumpReset()
+    {
+        long first = 0;
+        byte[] lead = null;
+        bool adjacent = false;
+        for (int attempt = 0; attempt < 3 && !adjacent; attempt++)
+        {
+            CoreGC.Collect();
+            first = AllocPinnedDeadRunBehind(out lead, out adjacent);
+        }
+
+        Assert.True(adjacent, "GC: the dead run directly follows the live pinned array");
+        Assert.True(HeaderAt(first) != 0, "GC: the first dead pinned array carries a header before the collection");
+        int leadHash = RuntimeHelpers.GetHashCode(lead);
+
+        CoreGC.Collect();
+        CoreGC.Collect();
+
+        bool found = CoreGC.TryGetSegmentOf((nint)~first, out _, out nint bump);
+        Assert.True(found && bump == (nint)~first, "GC: the bump pointer moved back to the first dead pinned array");
+        Assert.Equal(0u, HeaderAt(first), "GC: the sweep cleared the header in the live neighbour's last word");
+        Assert.True(AllBytes(lead, 0xA5), "GC: the live pinned array in front keeps its data");
+        Assert.Equal(leadHash, RuntimeHelpers.GetHashCode(lead), "GC: the live pinned array in front keeps its hash");
+        lock (lead)
+        {
+            lead[0] = 0xA5;
+        }
+
+        GC.KeepAlive(lead);
+    }
+
+    private const int NeighbourProbes = 256;
+    private const long NeighbourPatternA = 0x1111111111111111;
+    private const long NeighbourPatternC = 0x7EEEEEEEEEEEEEEE;
+
+    /// <summary>
+    /// Allocates triples of a live, a dead and a live probe back to back, before anything else
+    /// allocates (a lock takes a sync-table entry and a <c>Lock</c>). Every live probe has a hash
+    /// code and patterned fields, every dead one a sync-table entry. Returns how many dead probes
+    /// start directly behind a live one (header slot in the live probe's last word) and, in
+    /// <paramref name="liveBehindDead"/>, how many live ones directly behind a dead one.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int FillNeighbourProbes(HeaderProbe[] keep, int[] hashes, out int liveBehindDead)
+    {
+        int deadBehindLive = 0;
+        liveBehindDead = 0;
+        for (int i = 0; i + 1 < keep.Length; i += 2)
+        {
+            var front = new HeaderProbe { A = NeighbourPatternA, B = i, C = NeighbourPatternC };
+            var dead = new HeaderProbe { A = i, C = i };
+            var back = new HeaderProbe { A = NeighbourPatternA, B = i + 1, C = NeighbourPatternC };
+            keep[i] = front;
+            keep[i + 1] = back;
+            if (AddressOf(dead) == AddressOf(front) + 40)
+            {
+                deadBehindLive++;
+            }
+
+            if (AddressOf(back) == AddressOf(dead) + 40)
+            {
+                liveBehindDead++;
+            }
+
+            hashes[i] = RuntimeHelpers.GetHashCode(front);
+            hashes[i + 1] = RuntimeHelpers.GetHashCode(back);
+            TakeSyncEntry(dead);
+        }
+
+        return deadBehindLive;
+    }
+
+    /// <summary>Allocates probes with a lock, so new objects take the dead probes' slots.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ReuseNeighbourSlots(int count)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            var probe = new HeaderProbe { A = ~i, B = ~i, C = ~i };
+            lock (probe)
+            {
+                probe.B = i;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Clearing a dead object's header and handing its slot out again leaves the live neighbours on
+    /// both sides as they were: hash code, fields (the last one ends at the next header slot) and lock.
+    /// </summary>
+    private static void TestGCSweepLiveNeighbourHeaderIntact()
+    {
+        CoreGC.Collect();
+        var keep = new HeaderProbe[NeighbourProbes];
+        var hashes = new int[NeighbourProbes];
+        int deadBehindLive = FillNeighbourProbes(keep, hashes, out int liveBehindDead);
+        Assert.True(deadBehindLive > 0, "GC: some dead probes start directly behind a live one");
+        Assert.True(liveBehindDead > 0, "GC: some live probes start directly behind a dead one");
+
+        CoreGC.Collect();
+        CoreGC.Collect();
+        ReuseNeighbourSlots(NeighbourProbes);
+        CoreGC.Collect();
+
+        int broken = 0;
+        for (int i = 0; i < keep.Length; i++)
+        {
+            HeaderProbe live = keep[i];
+            if (RuntimeHelpers.GetHashCode(live) != hashes[i] || live.A != NeighbourPatternA || live.B != i || live.C != NeighbourPatternC)
+            {
+                broken++;
+            }
+
+            lock (live)
+            {
+                live.B = i;
+            }
+        }
+
+        Assert.Equal(0, broken, "GC: every live neighbour keeps hash code and fields");
     }
 
     /// <summary>

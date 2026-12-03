@@ -119,6 +119,7 @@ internal static unsafe partial class GarbageCollector
             {
                 // Dead object - add to free run
                 freed++;
+                ClearDeadObjectHeader(ptr);
 
                 if (freeRunStart == null)
                 {
@@ -146,6 +147,59 @@ internal static unsafe partial class GarbageCollector
         }
 
         return freed;
+    }
+
+    /// <summary>
+    /// Clears the runtime object header (objRef-4: identity hash or sync-table index) of a dead object.
+    /// </summary>
+    /// <remarks>
+    /// The header lies in the last bytes before the object, outside the bytes an allocation hands out:
+    /// the allocators zero from the block start on, so the object that next starts at this address
+    /// would inherit the header. A stale sync-table index then names an entry the runtime has freed
+    /// or given to another object (lock on a null <c>Lock</c>, page fault at 0x14). CoreCLR zeroes from
+    /// the allocation pointer minus the header for the same reason. The write stays inside the segment:
+    /// before an object at <see cref="GCSegment.Start"/> it lands in the padding the segment manager
+    /// reserves there (<see cref="ReservedHeaderSlotSize"/>); before any other object it lands in the
+    /// tail of the preceding entry, which every object size already counts as the next object's header.
+    /// </remarks>
+    /// <param name="obj">Start of the dead object.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void ClearDeadObjectHeader(byte* obj)
+    {
+        // ZehOS patch gc-header-clear, see PATCHES.md
+        *(uint*)(obj - sizeof(uint)) = 0;
+    }
+
+    /// <summary>
+    /// Test probe: finds the regular or pinned segment that holds <paramref name="address"/>
+    /// and returns its start and bump pointer (ZehOS patch gc-header-clear, see PATCHES.md).
+    /// </summary>
+    /// <param name="address">Any address inside the segment's object area.</param>
+    /// <param name="start">The segment's first object address.</param>
+    /// <param name="bump">The segment's bump pointer.</param>
+    /// <returns><c>true</c> if a segment holds the address.</returns>
+    internal static bool TryGetSegmentOf(nint address, out nint start, out nint bump)
+    {
+        using (s_heapLock.AcquireCollectorLock())
+        {
+            for (int heap = 0; heap < 2; heap++)
+            {
+                GCSegment* seg = heap == 0 ? s_segmentManager.Segments : s_pinnedSegmentManager.Segments;
+                for (; seg != null; seg = seg->Next)
+                {
+                    if (address >= (nint)seg->Start && address < (nint)seg->End)
+                    {
+                        start = (nint)seg->Start;
+                        bump = (nint)seg->Bump;
+                        return true;
+                    }
+                }
+            }
+        }
+
+        start = 0;
+        bump = 0;
+        return false;
     }
 
     /// <summary>
