@@ -1,0 +1,418 @@
+diff --git a/UI/ZehOS/ChromeDraw.h b/UI/ZehOS/ChromeDraw.h
+new file mode 100644
+index 000000000..332e50822
+--- /dev/null
++++ b/UI/ZehOS/ChromeDraw.h
+@@ -0,0 +1,412 @@
++/* SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++
++// Kleiner Software-Zeichner fuer die ZehOS-Browserleiste (N7-B1, Entwurf 2 "modern").
++// Bewusst ohne AK und ohne Ladybird-Typen, damit derselbe Code im Hosttest und in der Gastmessung (B-A5) laeuft.
++// Pixel sind 0x00RRGGBB wie im Bild fuer zehos_present; das obere Byte wird nie gelesen und als 0 geschrieben.
++// Kantenglaettung analytisch ueber den Abstand des Pixelmittelpunkts zur Form (eine Deckkraft je Pixel, kein
++// Supersampling). Verlaeufe, Unschaerfe (ausser dem einen Menueschatten) und Animationen gibt es nicht.
++
++#include <cmath>
++#include <cstdint>
++#include <cstring>
++#include <vector>
++
++#if __has_include(<ft2build.h>)
++#    include <ft2build.h>
++#    include FT_FREETYPE_H
++#    define ZEHOS_CHROME_HAS_FREETYPE 1
++#endif
++
++namespace ZehOS::Draw {
++
++struct Rect {
++    int x { 0 }, y { 0 }, w { 0 }, h { 0 };
++    int right() const { return x + w; }
++    int bottom() const { return y + h; }
++    bool contains(int px, int py) const { return px >= x && py >= y && px < right() && py < bottom(); }
++};
++
++inline Rect intersect(Rect a, Rect b)
++{
++    int x0 = a.x > b.x ? a.x : b.x, y0 = a.y > b.y ? a.y : b.y;
++    int x1 = a.right() < b.right() ? a.right() : b.right(), y1 = a.bottom() < b.bottom() ? a.bottom() : b.bottom();
++    return x1 > x0 && y1 > y0 ? Rect { x0, y0, x1 - x0, y1 - y0 } : Rect {};
++}
++
++// Mischt color mit Deckkraft alpha (0..255) ueber das Ziel. Ganzzahlig und rundend; alpha 255 ersetzt exakt.
++inline uint32_t blend(uint32_t dst, uint32_t color, unsigned alpha)
++{
++    if (alpha >= 255)
++        return color & 0x00ffffffu;
++    if (alpha == 0)
++        return dst & 0x00ffffffu;
++    unsigned inv = 255 - alpha;
++    auto ch = [&](unsigned shift) {
++        unsigned v = ((color >> shift) & 255) * alpha + ((dst >> shift) & 255) * inv + 128;
++        return ((v + (v >> 8)) >> 8) << shift;
++    };
++    return ch(16) | ch(8) | ch(0);
++}
++
++// Deckkraft 0..255 aus einem vorzeichenbehafteten Abstand (negativ = innen) mit 1 px breiter Kante.
++inline unsigned coverage(float distance)
++{
++    float c = 0.5f - distance;
++    if (c <= 0.0f)
++        return 0;
++    if (c >= 1.0f)
++        return 255;
++    return static_cast<unsigned>(c * 255.0f + 0.5f);
++}
++
++// Abstand zum Rundrechteck (Mitte cx/cy, halbe Ausdehnung hx/hy, Radius r); klassische SDF.
++inline float rounded_rect_distance(float px, float py, float cx, float cy, float hx, float hy, float r)
++{
++    float qx = std::fabs(px - cx) - (hx - r), qy = std::fabs(py - cy) - (hy - r);
++    float ox = qx > 0 ? qx : 0, oy = qy > 0 ? qy : 0;
++    float inside = qx > qy ? qx : qy;
++    return std::sqrt(ox * ox + oy * oy) + (inside < 0 ? inside : 0) - r;
++}
++
++class Canvas {
++public:
++    Canvas(uint32_t* pixels, int width, int height, int stride)
++        : m_pixels(pixels)
++        , m_width(width)
++        , m_height(height)
++        , m_stride(stride)
++        , m_clip { 0, 0, width, height }
++    {
++    }
++
++    int width() const { return m_width; }
++    int height() const { return m_height; }
++    uint32_t at(int x, int y) const { return m_pixels[y * m_stride + x]; }
++    void set_clip(Rect clip) { m_clip = intersect(clip, Rect { 0, 0, m_width, m_height }); }
++    Rect clip() const { return m_clip; }
++
++    void fill_rect(Rect r, uint32_t color, unsigned alpha = 255)
++    {
++        r = intersect(r, m_clip);
++        for (int y = r.y; y < r.bottom(); ++y) {
++            auto* row = m_pixels + y * m_stride;
++            if (alpha >= 255) {
++                for (int x = r.x; x < r.right(); ++x)
++                    row[x] = color & 0x00ffffffu;
++            } else {
++                for (int x = r.x; x < r.right(); ++x)
++                    row[x] = blend(row[x], color, alpha);
++            }
++        }
++    }
++
++    void blend_pixel(int x, int y, uint32_t color, unsigned alpha)
++    {
++        if (alpha == 0 || !m_clip.contains(x, y))
++            return;
++        auto& p = m_pixels[y * m_stride + x];
++        p = blend(p, color, alpha);
++    }
++
++    // Gefuelltes Rundrechteck. radius >= h/2 ergibt eine Pille. Nur die vier Eckfelder rechnen Abstaende,
++    // der Rest wird zeilenweise gefuellt; so bleibt die Leiste unter TCG billig.
++    void fill_rounded_rect(Rect r, int radius, uint32_t color, unsigned alpha = 255)
++    {
++        if (r.w <= 0 || r.h <= 0)
++            return;
++        int max_radius = (r.w < r.h ? r.w : r.h) / 2;
++        if (radius > max_radius)
++            radius = max_radius;
++        if (radius <= 0) {
++            fill_rect(r, color, alpha);
++            return;
++        }
++        fill_rect({ r.x + radius, r.y, r.w - 2 * radius, r.h }, color, alpha);
++        fill_rect({ r.x, r.y + radius, radius, r.h - 2 * radius }, color, alpha);
++        fill_rect({ r.right() - radius, r.y + radius, radius, r.h - 2 * radius }, color, alpha);
++        float cx = r.x + r.w * 0.5f, cy = r.y + r.h * 0.5f, hx = r.w * 0.5f, hy = r.h * 0.5f;
++        Rect corners[4] = { { r.x, r.y, radius, radius }, { r.right() - radius, r.y, radius, radius },
++            { r.x, r.bottom() - radius, radius, radius }, { r.right() - radius, r.bottom() - radius, radius, radius } };
++        for (auto corner : corners) {
++            corner = intersect(corner, m_clip);
++            for (int y = corner.y; y < corner.bottom(); ++y)
++                for (int x = corner.x; x < corner.right(); ++x) {
++                    unsigned c = coverage(rounded_rect_distance(x + 0.5f, y + 0.5f, cx, cy, hx, hy, static_cast<float>(radius)));
++                    if (c)
++                        blend_pixel(x, y, color, c * alpha / 255);
++                }
++        }
++    }
++
++    // Ring der Breite thickness, der ausserhalb von r liegt (wie CSS box-shadow 0 0 0 Npx: Fokus- und Bearbeitungsring).
++    void stroke_rounded_rect_outside(Rect r, int radius, int thickness, uint32_t color, unsigned alpha = 255)
++    {
++        Rect outer { r.x - thickness, r.y - thickness, r.w + 2 * thickness, r.h + 2 * thickness };
++        int max_radius = (r.w < r.h ? r.w : r.h) / 2;
++        if (radius > max_radius)
++            radius = max_radius;
++        float cx = r.x + r.w * 0.5f, cy = r.y + r.h * 0.5f;
++        float ihx = r.w * 0.5f, ihy = r.h * 0.5f, ir = static_cast<float>(radius);
++        float ohx = ihx + thickness, ohy = ihy + thickness, orr = ir + thickness;
++        auto band = [&](Rect area) {
++            area = intersect(area, m_clip);
++            for (int y = area.y; y < area.bottom(); ++y)
++                for (int x = area.x; x < area.right(); ++x) {
++                    float px = x + 0.5f, py = y + 0.5f;
++                    int out = static_cast<int>(coverage(rounded_rect_distance(px, py, cx, cy, ohx, ohy, orr)));
++                    int in = static_cast<int>(coverage(rounded_rect_distance(px, py, cx, cy, ihx, ihy, ir)));
++                    if (out > in)
++                        blend_pixel(x, y, color, static_cast<unsigned>(out - in) * alpha / 255);
++                }
++        };
++        int edge = radius + thickness + 1;
++        // Gerade Kanten ohne Abstandsrechnung, Ecken mit.
++        fill_rect({ r.x + radius, outer.y, r.w - 2 * radius, thickness }, color, alpha);
++        fill_rect({ r.x + radius, r.bottom(), r.w - 2 * radius, thickness }, color, alpha);
++        fill_rect({ outer.x, r.y + radius, thickness, r.h - 2 * radius }, color, alpha);
++        fill_rect({ r.right(), r.y + radius, thickness, r.h - 2 * radius }, color, alpha);
++        band({ outer.x, outer.y, edge, edge });
++        band({ outer.right() - edge, outer.y, edge, edge });
++        band({ outer.x, outer.bottom() - edge, edge, edge });
++        band({ outer.right() - edge, outer.bottom() - edge, edge, edge });
++    }
++
++    // Weicher Schatten unter einem Rundrechteck (CSS "0 dy blur" angenaehert): Deckkraft folgt einer Gausskante
++    // ueber dem Abstand zur verschobenen Form, sigma = blur/2. Innen wird nicht gezeichnet (das Menue deckt es).
++    void shadow(Rect r, int radius, int dy, int blur, uint32_t color, unsigned alpha)
++    {
++        if (blur <= 0 || alpha == 0)
++            return;
++        float sigma = blur * 0.5f;
++        int reach = blur + 2;
++        // Tabelle der Kante: Wert je 1/4 px Abstand, einmal je Aufruf (blur ist klein, hoechstens ein Menue je Bild).
++        int steps = reach * 4 + 1;
++        unsigned table[4 * 64 + 1];
++        if (steps > 4 * 64 + 1)
++            steps = 4 * 64 + 1;
++        for (int i = 0; i < steps; ++i) {
++            float d = i * 0.25f;
++            float v = 0.5f * std::erfc(d / (sigma * 1.41421356f));
++            table[i] = static_cast<unsigned>(v * 2.0f * alpha + 0.5f); // 2x: am Rand (d=0) volle Deckkraft*0.5 -> alpha
++            if (table[i] > alpha)
++                table[i] = alpha;
++        }
++        Rect s { r.x, r.y + dy, r.w, r.h };
++        int max_radius = (r.w < r.h ? r.w : r.h) / 2;
++        if (radius > max_radius)
++            radius = max_radius;
++        float cx = s.x + s.w * 0.5f, cy = s.y + s.h * 0.5f, hx = s.w * 0.5f, hy = s.h * 0.5f;
++        Rect area = intersect({ s.x - reach, s.y - reach, s.w + 2 * reach, s.h + 2 * reach }, m_clip);
++        for (int y = area.y; y < area.bottom(); ++y)
++            for (int x = area.x; x < area.right(); ++x) {
++                if (r.contains(x, y) && x >= r.x + radius && x < r.right() - radius)
++                    continue; // vom Menue verdeckt
++                float d = rounded_rect_distance(x + 0.5f, y + 0.5f, cx, cy, hx, hy, static_cast<float>(radius));
++                if (d < 0)
++                    d = 0;
++                int i = static_cast<int>(d * 4.0f);
++                if (i >= steps)
++                    continue;
++                blend_pixel(x, y, color, table[i]);
++            }
++    }
++
++    // Polylinie mit Strichbreite width und runden Enden/Ecken. Je Pixel zaehlt das Maximum ueber alle Teilstrecken,
++    // damit Gelenke nicht doppelt gemischt werden. points: x0,y0,x1,y1,... in Pixeln (Mitte = .5).
++    void stroke_polyline(float const* points, int count, float width, uint32_t color, unsigned alpha = 255)
++    {
++        if (count < 1)
++            return;
++        float half = width * 0.5f;
++        float minx = points[0], maxx = points[0], miny = points[1], maxy = points[1];
++        for (int i = 1; i < count; ++i) {
++            float x = points[2 * i], y = points[2 * i + 1];
++            minx = x < minx ? x : minx, maxx = x > maxx ? x : maxx;
++            miny = y < miny ? y : miny, maxy = y > maxy ? y : maxy;
++        }
++        Rect box = intersect({ static_cast<int>(std::floor(minx - half - 1)), static_cast<int>(std::floor(miny - half - 1)),
++                                 static_cast<int>(std::ceil(maxx - minx + 2 * half + 3)), static_cast<int>(std::ceil(maxy - miny + 2 * half + 3)) },
++            m_clip);
++        for (int y = box.y; y < box.bottom(); ++y)
++            for (int x = box.x; x < box.right(); ++x) {
++                float px = x + 0.5f, py = y + 0.5f, best = 1e9f;
++                for (int i = 0; i < (count > 1 ? count - 1 : 1); ++i) {
++                    float ax = points[2 * i], ay = points[2 * i + 1];
++                    float bx = count > 1 ? points[2 * i + 2] : ax, by = count > 1 ? points[2 * i + 3] : ay;
++                    float dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
++                    float t = len2 > 0 ? ((px - ax) * dx + (py - ay) * dy) / len2 : 0;
++                    t = t < 0 ? 0 : (t > 1 ? 1 : t);
++                    float ex = ax + t * dx - px, ey = ay + t * dy - py, d2 = ex * ex + ey * ey;
++                    best = d2 < best ? d2 : best;
++                }
++                unsigned c = coverage(std::sqrt(best) - half);
++                if (c)
++                    blend_pixel(x, y, color, c * alpha / 255);
++            }
++    }
++
++    // Graustufenmaske (z. B. Glyphe) an x/y mit Farbe mischen.
++    void blit_mask(int x, int y, uint8_t const* mask, int w, int h, int pitch, uint32_t color, unsigned alpha = 255)
++    {
++        Rect r = intersect({ x, y, w, h }, m_clip);
++        for (int yy = r.y; yy < r.bottom(); ++yy) {
++            auto const* src = mask + (yy - y) * pitch - x;
++            auto* row = m_pixels + yy * m_stride;
++            for (int xx = r.x; xx < r.right(); ++xx) {
++                unsigned a = src[xx];
++                if (a)
++                    row[xx] = blend(row[xx], color, alpha >= 255 ? a : a * alpha / 255);
++            }
++        }
++    }
++
++private:
++    uint32_t* m_pixels;
++    int m_width, m_height, m_stride;
++    Rect m_clip;
++};
++
++// Eine gerenderte Glyphe; coverage gehoert dem Cache der Schrift.
++struct Glyph {
++    int left { 0 }, top { 0 }, width { 0 }, height { 0 }, advance { 0 };
++    std::vector<uint8_t> coverage;
++};
++
++// Schrift mit Glyphencache. Die Quelle (FreeType oder im Test eine feste Tabelle) wird ueber load() gefuellt;
++// jede Glyphe wird genau einmal gerastert. Gemessen wird ueber den ganzzahligen Vorschub, wie gezeichnet wird.
++class Font {
++public:
++    virtual ~Font() = default;
++    int ascent() const { return m_ascent; }
++    int line_height() const { return m_line_height; }
++
++    Glyph const& glyph(uint32_t code_point)
++    {
++        if (code_point < 256) {
++            auto& slot = m_latin[code_point];
++            if (!slot.loaded) {
++                load(code_point, slot.glyph);
++                slot.loaded = true;
++            }
++            return slot.glyph;
++        }
++        for (auto& entry : m_other)
++            if (entry.code_point == code_point)
++                return entry.glyph;
++        if (m_other.size() >= 512)
++            m_other.erase(m_other.begin());
++        m_other.push_back({ code_point, {} });
++        load(code_point, m_other.back().glyph);
++        return m_other.back().glyph;
++    }
++
++    int measure(uint32_t const* text, size_t length)
++    {
++        int width = 0;
++        for (size_t i = 0; i < length; ++i)
++            width += glyph(text[i]).advance;
++        return width;
++    }
++
++    // Wie viele Zeichen passen in max_width? Passt nicht alles, wird Platz fuer "…" gelassen (*ellipsis = true).
++    size_t fit(uint32_t const* text, size_t length, int max_width, bool* ellipsis)
++    {
++        if (measure(text, length) <= max_width) {
++            *ellipsis = false;
++            return length;
++        }
++        *ellipsis = true;
++        int room = max_width - glyph(0x2026).advance, width = 0;
++        size_t count = 0;
++        while (count < length && width + glyph(text[count]).advance <= room)
++            width += glyph(text[count++]).advance;
++        return count;
++    }
++
++    // Zeichnet ab x auf der Grundlinie baseline, gekuerzt auf max_width (<= 0: ohne Grenze). Ergebnis: Ende in x.
++    int draw(Canvas& canvas, int x, int baseline, uint32_t const* text, size_t length, uint32_t color, int max_width = 0)
++    {
++        bool ellipsis = false;
++        size_t count = max_width > 0 ? fit(text, length, max_width, &ellipsis) : length;
++        for (size_t i = 0; i < count; ++i)
++            x = draw_glyph(canvas, x, baseline, text[i], color);
++        if (ellipsis)
++            x = draw_glyph(canvas, x, baseline, 0x2026, color);
++        return x;
++    }
++
++protected:
++    virtual void load(uint32_t code_point, Glyph& out) = 0;
++    int m_ascent { 0 };
++    int m_line_height { 0 };
++
++private:
++    int draw_glyph(Canvas& canvas, int x, int baseline, uint32_t code_point, uint32_t color)
++    {
++        auto const& g = glyph(code_point);
++        if (g.width > 0 && g.height > 0)
++            canvas.blit_mask(x + g.left, baseline - g.top, g.coverage.data(), g.width, g.height, g.width, color);
++        return x + g.advance;
++    }
++
++    struct Slot {
++        bool loaded { false };
++        Glyph glyph;
++    };
++    struct Entry {
++        uint32_t code_point;
++        Glyph glyph;
++    };
++    Slot m_latin[256];
++    std::vector<Entry> m_other;
++};
++
++#ifdef ZEHOS_CHROME_HAS_FREETYPE
++// DejaVu Sans ueber FreeType, wie die Zeile aus N6-E3; Groesse in Pixeln (Entwurf: 13).
++class FreeTypeFont final : public Font {
++public:
++    FreeTypeFont(char const* path, int pixel_size)
++    {
++        if (FT_Init_FreeType(&m_library) != 0 || FT_New_Face(m_library, path, 0, &m_face) != 0
++            || FT_Set_Pixel_Sizes(m_face, 0, static_cast<FT_UInt>(pixel_size)) != 0) {
++            m_face = nullptr;
++            return;
++        }
++        m_ascent = static_cast<int>(m_face->size->metrics.ascender / 64);
++        m_line_height = static_cast<int>(m_face->size->metrics.height / 64);
++    }
++    ~FreeTypeFont() override
++    {
++        if (m_face)
++            FT_Done_Face(m_face);
++        if (m_library)
++            FT_Done_FreeType(m_library);
++    }
++    bool ok() const { return m_face != nullptr; }
++
++protected:
++    void load(uint32_t code_point, Glyph& out) override
++    {
++        if (!m_face || FT_Load_Char(m_face, code_point, FT_LOAD_RENDER) != 0)
++            return;
++        auto const& slot = *m_face->glyph;
++        out.advance = static_cast<int>((slot.advance.x + 32) / 64);
++        if (slot.bitmap.pixel_mode != FT_PIXEL_MODE_GRAY || slot.bitmap.pitch <= 0)
++            return;
++        out.left = slot.bitmap_left;
++        out.top = slot.bitmap_top;
++        out.width = static_cast<int>(slot.bitmap.width);
++        out.height = static_cast<int>(slot.bitmap.rows);
++        out.coverage.resize(static_cast<size_t>(out.width) * out.height);
++        for (int row = 0; row < out.height; ++row)
++            std::memcpy(out.coverage.data() + row * out.width, slot.bitmap.buffer + row * slot.bitmap.pitch, out.width);
++    }
++
++private:
++    FT_Library m_library { nullptr };
++    FT_Face m_face { nullptr };
++};
++#endif
++
++}
