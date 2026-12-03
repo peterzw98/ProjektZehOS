@@ -314,7 +314,9 @@ public sealed class Kernel : Sys.Kernel
         foreach (var package in installed.Value!) if (package.Manifest.Id == id) found = true;
         if (!found) return ResultErr.CreateFailure(ResultCode.NotFound, "run --pkg --wasm: kein Wasm-Paket " + id + " installiert");
         if (!Apps.WasmLaunchRequests.Request(id)) return ResultErr.CreateFailure(ResultCode.Failure, "run --pkg --wasm: kein Desktop aktiv oder zu viele offene Startanforderungen");
-        output.WriteLine("Wasm-App " + id + " wird im Desktop gestartet.");
+        // Review #792 P3(1): Der Desktop startet erst in seinem naechsten Update; Fehler (Paket-App laeuft schon, kein Fensterplatz)
+        // kann dieses Terminal nicht mehr sehen, sie stehen im Startmenue.
+        output.WriteLine("Startanforderung fuer Wasm-App " + id + " an den Desktop gegeben; Fehler zeigt das Startmenue.");
         return ResultErr.CreateSuccess();
 #else
         return ResultErr.CreateFailure(ResultCode.InvalidArgument, "run --pkg --wasm: dieser Bau enthaelt keine Wasm-Laufzeit");

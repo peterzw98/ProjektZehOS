@@ -277,6 +277,7 @@ internal sealed class Desktop
     {
         display?.Revert();
         Handle(new(InputEventType.Reset));
+        WasmLaunchRequests.MarkDesktopInactive();
     }
 
     private void ToggleMenu()
@@ -681,7 +682,12 @@ internal sealed class Desktop
             ExternalApplication? target = null;
             foreach (var app in listExternal?.Invoke() ?? []) if (app.Launch == null && app.Id == id) target = app;
             if (target == null) menuStatus = "Keine Wasm-App " + id + " installiert.";
-            else OpenExternal(target);
+            else
+            {
+                // Review #792 P3(1): Das Terminal hat nur die Anforderung gemeldet; jeder Fehlschlag steht im Startmenü.
+                menuStatus = "";
+                if (!OpenExternal(target) && menuStatus.Length == 0) menuStatus = "Kein Platz fuer ein weiteres Fenster (Wasm-App " + id + ").";
+            }
             sceneDirty = true;
         }
     }
