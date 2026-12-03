@@ -1,0 +1,124 @@
+# Branch-Liste origin (Stand 2026-12-03, Basis origin/master)
+
+Klassen: HAUPT, PR (offen), GEMERGT-ANC (Spitze ist Vorfahre von story/*, cosmos, master), GEMERGT-PATCH (alle Commits patch-aequivalent enthalten), UNGEMERGT (OFFEN:n/m = n von m Commits nicht in story/ladybird), DIAG.
+
+## HAUPT / offener PR / DIAG (Name|PR|gemergt|Commits vor master|letzter Commit)
+- DIAG|diag/674-messung-a|||ahead=1|2026-11-26
+- DIAG|diag/674-v2-messung|||ahead=3|2026-11-26
+- DIAG|diag/716-yield-gegenprobe|||ahead=104|2026-11-26
+- DIAG|diag/gc-header-clear-gegen|||ahead=127|2026-11-27
+- DIAG|diag/gc-poison|||ahead=129|2026-11-27
+- DIAG|diag/lb-gate-null|||ahead=385|2026-11-27
+- DIAG|diag/lb-n4z-gegenprobe|||ahead=516|2026-12-01
+- DIAG|diag/lb-n4z-gegenprobe-cosmos|||ahead=146|2026-12-01
+- DIAG|diag/n1a4-nmi-zaehler|||ahead=88|2026-11-26
+- DIAG|diag/n1a6-mutant1-switch|||ahead=89|2026-11-26
+- DIAG|diag/n1a6-mutant2-switch|||ahead=90|2026-11-26
+- DIAG|diag/v43-oom-cosmos|||ahead=121|2026-11-27
+- HAUPT|cosmos||gemergt:cosmos|ahead=79|2026-12-02
+- HAUPT|disc-bridge|||ahead=5|2026-11-18
+- HAUPT|master||gemergt:master|ahead=0|2026-12-03
+- HAUPT|packages||gemergt:packages|ahead=18|2026-11-17
+- HAUPT|story/ladybird|||ahead=747|2026-12-03
+- HAUPT|story/ladybird-bin|||ahead=4|2026-11-26
+- HAUPT|story/ladybird-cosmos|||ahead=165|2026-12-02
+- PR|fix/828-netsurf-mehrfachseiten|PR#835||ahead=2|2026-12-03
+
+DIAG-Beleg im Doku-Text (Namenssuche in docs/ von master, story/ladybird, story/ladybird-cosmos, cosmos): gc-header-clear-gegen, gc-poison, lb-gate-null, lb-n4z-gegenprobe(-cosmos), v43-oom-cosmos: je 1 Treffer. 674-*, 716, n1a6-*: Nummer/Begriff in Plaenen/Specs genannt, Messwerte nicht einzeln geprueft. n1a4-nmi-zaehler: kein Treffer.
+
+## Gemergt (Spitze Vorfahre eines Hauptbranchs): Loeschkandidaten
+- cosmos-patch/gc-freelist|ANC:story/ladybird-cosmos
+- cosmos-patch/tcp-synsent-rst|ANC:story/ladybird-cosmos
+- cosmos-patch/yield-now|ANC:story/ladybird-cosmos
+- docs/lb-n2z-ergebnis|ANC:story/ladybird
+- docs/lb-n2z-t4-pc|ANC:story/ladybird
+- docs/lb-n2z-tor-erfuellt|ANC:story/ladybird
+- docs/lb-n5-f8-kommentar|ANC:story/ladybird
+- docs/lb-n5-n6-plaene|ANC:story/ladybird
+- docs/lb-n6-webcontent-groesse|ANC:story/ladybird
+- docs/lb-plan-nach-demo|ANC:story/ladybird
+- docs/lb-uebergabe-leads|ANC:story/ladybird
+- docs/lb-uebergabe-stand2|ANC:story/ladybird
+- task/lb-libzehos-lizenz|ANC:story/ladybird
+- task/lb-n2z-fat-lookup|ANC:story/ladybird
+- task/lb-n3-b1-index|ANC:story/ladybird
+- task/lb-n3f-anzeige|ANC:story/ladybird
+- task/lb-n3f-flake-fix|ANC:story/ladybird
+- task/lb-n3-katalog-pkg|ANC:story/ladybird
+- task/lb-n3-server|ANC:story/ladybird
+- task/lb-n3-sysroot|ANC:story/ladybird
+- task/lb-n3z-sysroot-gast|ANC:story/ladybird
+- task/lb-n4-irq-signal|ANC:story/ladybird
+- task/lb-n5-classicube|ANC:story/ladybird
+- task/lb-n5-classicube-save|ANC:story/ladybird
+- task/lb-n5-cosmos-master|ANC:story/ladybird-cosmos
+- task/lb-n5-curl-mbedtls|ANC:story/ladybird
+- task/lb-n5-doom|ANC:story/ladybird
+- task/lb-n5-doom-readme|ANC:story/ladybird
+- task/lb-n5-fix-limits|ANC:story/ladybird
+- task/lb-n5-fix-misc|ANC:story/ladybird
+- task/lb-n5-fix-socket|ANC:story/ladybird
+- task/lb-n5-fuzz|ANC:story/ladybird
+- task/lb-n5-fuzz-p2|ANC:story/ladybird
+- task/lb-n5-gc-freelist|ANC:story/ladybird
+- task/lb-n5-g-containerfile-freigabe|ANC:story/ladybird
+- task/lb-n5-g-reste|ANC:story/ladybird
+- task/lb-n5-leistung|ANC:story/ladybird
+- task/lb-n5-menue|ANC:story/ladybird
+- task/lb-n5-netsurf|ANC:story/ladybird
+- task/lb-n5-netz|ANC:story/ladybird
+- task/lb-n5-netz-p3|ANC:story/ladybird
+- task/lb-n5-neutral|ANC:story/ladybird
+- task/lb-n5-rechner|ANC:story/ladybird
+- task/lb-n5-rseq|ANC:story/ladybird
+- task/lb-n5-save|ANC:story/ladybird
+- task/lb-n5-z-luecken|ANC:story/ladybird
+- task/lb-n6-bilddecoder|ANC:story/ladybird
+- task/lb-n6-bilder|ANC:story/ladybird
+- task/lb-n6-e1-host|ANC:story/ladybird
+- task/lb-n6-e2-eingabe|ANC:story/ladybird
+- task/lb-n6-e3-navigation|ANC:story/ladybird
+- task/lb-n6-e4-groesse|ANC:story/ladybird
+- task/lb-n6-js|ANC:story/ladybird
+- task/lb-n6-netz|ANC:story/ladybird
+- task/lb-n6-paket|ANC:story/ladybird
+- task/lb-n6-smaps|ANC:story/ladybird
+- task/lb-pin-gc-tcp|ANC:story/ladybird
+
+## Ungemergt (Branch|Stand|Datum|Autor|letzter Commit)
+- cosmos-patch/fat-read-runs|OFFEN:101/101|2026-11-27|Peter|fat-read-runs: FAT liest ganze Cluster laufweise dire
+- cosmos-patch/gc-freelist-gegenprobe2|OFFEN:136/136|2026-12-01|Peter|Gegenprobe: alter gc-freelist-Code (db7727b) mit Lang
+- cosmos-patch/gc-freelist-gegenprobe|OFFEN:130/130|2026-12-01|Peter|GEGENPROBE gc-freelist: Budget aus, nie mergen
+- cosmos-patch/sigreturn-iretq|OFFEN:104/104|2026-11-27|Peter|sigreturn-iretq: Patchdatei nennt den Patch-Commit 32
+- cosmos-patch/tlb-shootdown-stats|OFFEN:129/129|2026-12-01|Peter|tlb-shootdown-stats: Pruefung N4-Z nachgetragen
+- cosmos-upstream/smp-base|OFFEN:2527/2532|2026-11-01|valentinbreiz|🔖 Bump version to 3.0.97
+- cosmos-upstream/smp-phase5b|OFFEN:2580/2585|2026-11-17|valentinbreiz|💚 Smp x64: the parallel cell's bound holds
+- docs/lb-master-integration|OFFEN:3/3|2026-11-28|Peter|T6: Integrationsbericht auf V47 und V49 nachziehen
+- docs/lb-n2z-messbau|OFFEN:1/1|2026-11-28|Peter|docs: Messbau und Zaehler fuer N2Z (FatLookupProbe, v
+- docs/lb-n6z-checkliste|OFFEN:1/1|2026-12-03|Peter|docs: Checkliste fuer das Tor N6-Z (#806)
+- docs/lb-n7-plan|OFFEN:7/7|2026-12-03|Peter|N7-B Plan: B-A1 korrigiert, kein view_state_changed; 
+- docs/lb-pausenpruefung|OFFEN:1/1|2026-11-28|Peter|docs: Ladybird-Hosttests und TCG-Prüfungen festhalte
+- task/660-rest-messung|OFFEN:2/2|2026-11-26|Peter|probe(#660): 400 Wiederholungen je Boot
+- task/ladybird-n1d1-js|OFFEN:5/5|2026-11-26|Peter|Ladybird: statischen musl-Bau unter Alpine abschliess
+- task/ladybird-n1d2-alles|OFFEN:4/7|2026-11-26|Peter|Ladybird: statischen LibUnicode-Linkzyklus abbilden
+- task/lb-laser-kvm|OFFEN:2/2|2026-11-29|laser|docs(ladybird): KVM-Pruefungen Laser zu N2-Z FAT-Look
+- task/lb-n2z-pool|OFFEN:1/1|2026-11-28|Peter|N2-Z: execve legt Kopfpuffer und AT_RANDOM-Array nich
+- task/lb-n4z-linuxsmp|OFFEN:1/1|2026-12-01|Peter|Doku N4-Z: Satz zur alten Standardkonfiguration als S
+- task/lb-n4z-probe|OFFEN:2/2|2026-12-01|Peter|N4-Z Probe: Cosmos-Pin tlb-shootdown-stats cc45931d (
+- task/lb-n5-fix-oom|OFFEN:1/1|2026-12-01|Peter|DIAG N5 OOM: Heapprobe (nur ZEHOS_LINUX_RUN_PROBE), n
+- task/lb-n5-fuzz-hang|OFFEN:1/1|2026-12-01|Peter|WIP N5-J Fuzz-Haenger: cfg-Datei, Wiederholungsmodi, 
+- task/lb-n5-z-mess|OFFEN:1/1|2026-12-02|Peter|N5-Z: --messen verlangt mindestens 70 s (Review-P3 N5
+- task/lb-n6-absturz|OFFEN:3/3|2026-12-03|Peter|N6-G: Abnahme Dienstabsturz, KVM 4 vCPUs je Dienst 3/
+- task/lb-n6-kennzahlen|OFFEN:1/1|2026-12-02|laser|N6-H2: Auswertungsskript fuer Kennzahlen, Bericht mit
+- task/lb-n7-a1-probe|OFFEN:2/2|2026-12-03|Peter|N7-A1: cross-cpu wartet ueber Bedingungsvariable (sch
+- task/lb-n7-b1-bau|OFFEN:6/6|2026-12-03|Peter|Fix Ladybird chrome font allocation
+- task/lb-n7-b1-leiste|OFFEN:6/6|2026-12-03|Peter|Fix Ladybird chrome font allocation
+- task/lb-n7-b2a-seiten|OFFEN:7/7|2026-12-03|Peter|N7-B2a: drei Fehlerseiten, Suchfeld mit Label/Lupe, F
+- task/lb-n7-b7-gasttest|OFFEN:6/6|2026-12-03|Peter|N7-B7: Gasttest fuer die Leiste (Seite ab y 44, 798x4
+- task/lb-syscall-trace|OFFEN:1/1|2026-11-27|Peter|Diagnose: Aufruf-Mitschnitt im Gast (-p:ZehOSLinuxTra
+- task/lb-v40-page-cache|OFFEN:2/2|2026-11-27|Peter|V40: 4-KiB-Bloecke statt 64 KiB (Vorauslesen im Gast 
+- task/lb-v43-probe|OFFEN:6/6|2026-11-27|laser|v43mem/befunde: Gate-Halt auf d1d06dc0 (2x smp4), GCH
+- task/lb-v44-fat-read|OFFEN:1/1|2026-11-27|Peter|V44: Cosmos-Pin auf cosmos-patch/fat-read-runs a497bd
+- task/lb-v46-sigsuspend|OFFEN:1/1|2026-11-27|Peter|V46: rt_sigsuspend mit Wartemaske und alter Maske im 
+- task/lb-v5-pruefung|OFFEN:2/2|2026-11-26|Peter|V5: Programmplatte auf ahci.1 (ahci.0 belegt appdisk)
+- task/pin-user-cr3-probe|OFFEN:2/2|2026-11-26|Peter|Probe: Cosmos user-cr3 5f884fe2 (N1-B3 #632, Review-F
