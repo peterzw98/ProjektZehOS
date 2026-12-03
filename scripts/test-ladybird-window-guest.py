@@ -113,6 +113,13 @@ def content_origin(picture, background: bytes, chrome: Chrome, window=FRAME_SIZE
     return None
 
 
+def close_terminal(guest) -> None:
+    """Schliesst das nach F4 fokussierte Terminal; gestaffelte Terminals (Kaskade) verdecken sonst das Ladybird-Fenster (content_origin=None)."""
+    guest.qmp.line("exit")
+    time.sleep(1)
+    guest.qmp.move(8, 8, *guest.size)
+
+
 def close_window(guest, rechner, origin: tuple[int, int], chrome: Chrome) -> float:
     x, y = chrome.window(origin)
     mark = guest.mark()
@@ -411,6 +418,7 @@ def check_window(guest, helpers, compare, reference: Path, background: bytes, ch
                  *, bar_reference: Path | None = None, input_fixture: bool = False,
                  navigation_fixture: bool = False, full_fixture: bool = False, page: str = "static") -> None:
     picture = helpers["Picture"]
+    close_terminal(guest)
     mark = guest.mark()
     guest.launch("Ladybird")
     guest.wait("LINUXRUN BEGIN /usr/lib/ladybird/bin/ladybird-zehos", 180, mark)
