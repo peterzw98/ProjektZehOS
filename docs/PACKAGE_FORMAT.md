@@ -77,7 +77,7 @@ ZehOS nimmt einen Katalog nur an, wenn seine Generation nicht kleiner ist als di
 
 ## Vertrauensschlüssel
 
-Pakete verwenden einen eigenen Ed25519-Schlüssel, nicht den Kernelupdate-Schlüssel. Der öffentliche Schlüssel kommt nur über `-p:ZehOSPackageKeyPath=<Datei mit Base64 der 32 Bytes>` in einen Build. Ohne ihn sind alle ändernden `pkg`-Befehle gesperrt und es erscheinen keine Paket-Apps. Ein produktiver Herausgeberschlüssel ist noch nicht festgelegt.
+Pakete verwenden einen eigenen Ed25519-Schlüssel, nicht den Kernelupdate-Schlüssel. Der öffentliche Schlüssel kommt nur über `-p:ZehOSPackageKeyPath=<Datei mit Base64 der 32 Bytes>` in einen Build. Ohne ihn sind alle ändernden `pkg`-Befehle gesperrt und es erscheinen keine Paket-Apps. Ein produktiver Herausgeberschlüssel ist noch nicht festgelegt (Vorschlag zum Schutz: [PAKETSCHLUESSEL.md](PAKETSCHLUESSEL.md)).
 
 Für Tests mit lokalem HTTPS-Repository ergänzt `-p:ZehOSPackageTestCaPath=<PEM>` die TLS-Wurzeln, aber nur für Paketdownloads.
 
