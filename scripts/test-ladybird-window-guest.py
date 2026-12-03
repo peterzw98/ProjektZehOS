@@ -38,8 +38,8 @@ def visible_reference(reference: Path, scratch: Path, decode) -> Path:
     return content
 
 
-def content_origin(picture, background: bytes):
-    width, height = FRAME_SIZE
+def content_origin(picture, background: bytes, size=FRAME_SIZE):
+    width, height = size
     # Die erste Zeile von static.html ist eine gleichfarbige Fläche über die gesamte Viewportbreite.
     # Änderungen hinter dem Fenster, etwa am Taskleistenfokus, ändern diesen Ausschnitt nicht.
     stripe = background * width
@@ -211,7 +211,6 @@ def check_navigation(guest, picture, background: bytes, run: int) -> None:
 
 def check_resize(guest, helpers, background: bytes, run: int) -> None:
     picture = helpers["Picture"]
-    serial_since = helpers["rechner"].serial_since
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         screen = picture(guest.shot(f"ladybird-vor-groessenaenderung-{run}"))
@@ -226,32 +225,33 @@ def check_resize(guest, helpers, background: bytes, run: int) -> None:
     def resize(previous, target):
         width, height = previous
         target_width, target_height = target
-        mark = guest.mark()
         guest.qmp.drag(x + width - 1, y + height - 1, x + target_width - 1,
                        y + target_height - 1, *guest.size)
+        guest.qmp.move(8, 8, *guest.size)
         until = time.monotonic() + 30
         while time.monotonic() < until:
-            output = serial_since(guest, mark)
-            data = b"".join(bytes.fromhex(value) for value in re.findall(r"LINUXRUN OUT ([0-9A-Fa-f]+)", output))
-            for frame in FRAME_DIMENSIONS.finditer(data):
-                if tuple(map(int, frame.group(1, 2))) == target and target_width <= int(frame[3]) <= 4096:
-                    return
-            time.sleep(0.1)
-        raise RuntimeError(f"Kein präsentiertes Ladybird-Bild nach Größenänderung auf {target}")
+            frame = picture(guest.shot(f"ladybird-groesse-{target_width}x{target_height}-{run}"))
+            if content_origin(frame, background, target) == (x, y):
+                return
+            time.sleep(0.3)
+        raise RuntimeError(f"Kein sichtbarer Ladybird-Inhalt nach Größenänderung auf {target}")
 
     grown = (958, 615)
     resize(FRAME_SIZE, grown)
-    guest.shot(f"ladybird-vergroessert-{run}")
     resize(grown, FRAME_SIZE)
     guest.launch("Terminal")
     time.sleep(1)
-    guest.pkg("native resolve /usr/bin/ladybird", "v2 resolve usr/lib/ladybird/bin/ladybird-zehos: ladybird ")
+    guest.pkg("native resolve /usr/bin/ladybird", "v2 resolve usr/lib/ladybird/bin/ladybird-zehos: ladybird ", 30)
     guest.shell()
-    guest.pkg("native resolve /usr/bin/ladybird", "v2 resolve usr/lib/ladybird/bin/ladybird-zehos: ladybird ")
+    guest.pkg("native resolve /usr/bin/ladybird", "v2 resolve usr/lib/ladybird/bin/ladybird-zehos: ladybird ", 30)
     guest.desktop()
     guest.qmp.click(x + 150, y - 20, *guest.size)
     guest.qmp.move(8, 8, *guest.size)
-    print(f"LADYBIRD_RESIZE PASS Lauf={run} Groesse=958x615->798x519 Terminal=1 Textshell=1", flush=True)
+
+
+def frame_dimensions(output: str):
+    payload = b"".join(bytes.fromhex(value) for value in re.findall(r"LINUXRUN OUT ([0-9A-Fa-f]+)", output))
+    return [tuple(map(int, frame.groups())) for frame in FRAME_DIMENSIONS.finditer(payload)]
 
 
 def check_window(guest, helpers, compare, reference: Path, background: bytes, run: int,
@@ -290,6 +290,14 @@ def check_window(guest, helpers, compare, reference: Path, background: bytes, ru
             result = compare(reference, content)
             if result is not None and result[3] == 0:
                 seconds = close_window(guest, helpers["rechner"], origin)
+                if full_fixture:
+                    frames = frame_dimensions(helpers["rechner"].serial_since(guest, mark))
+                    grown = next((i for i, (w, h, stride) in enumerate(frames)
+                                  if (w, h) == (958, 615) and w <= stride <= 4096), None)
+                    if grown is None or not any((w, h) == FRAME_SIZE and w <= stride <= 4096
+                                                for w, h, stride in frames[grown + 1:]):
+                        raise RuntimeError(f"Größenwechsel fehlt in präsentierten Bildern: {frames}")
+                    print(f"LADYBIRD_RESIZE PASS Lauf={run} Groesse=958x615->798x519 Terminal=1 Textshell=1", flush=True)
                 if navigation_fixture or full_fixture:
                     print(f"LADYBIRD_NAV PASS Lauf={run} Enter=1 Esc=1 Zurueck=1 Vor=1 F5=1", flush=True)
                 print(f"LADYBIRD_WINDOW PASS Lauf={run} Stride={int(stride[1])} "
