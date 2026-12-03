@@ -955,8 +955,9 @@ Zeiten als Median über die Läufe (Minimum bis Maximum):
 In allen 26 Läufen gab es keinen falschen Rückgabewert und keinen falsch gelesenen Wert. Kein unerwartetes `SIGSEGV` trat auf, auch nicht in den rund 100.000
 `stale`-Runden unter KVM smp4. `nx-flip` endete in allen 260 Kindern mit `si_code=2` und Signal 11, auch in den 126, in denen die Ausführung mit
 altem Recht auf einer anderen CPU lag. Weitere Ergebnisse: `mmap` und `mprotect` mit W+X `-ENOMEM`, `nx-fault` mit `si_code=2`, `pkey_alloc` `-ENOSYS`, jeder Lauf `exit 0`, keine `CPU EXCEPTION`.
-Auf dem Linux-Host (MSI, 12 Threads, nicht im Gast) kostet ein Paar etwa 1,7 µs mit einem Thread und 3,5 µs mit zwei; `cross-cpu` und `nx-flip`
-bestehen dort ebenfalls, `wx-refused` und `pkey` scheitern erwartungsgemäß.
+Auf dem Linux-Host (MSI, Linux 6.12, 12 Threads, nicht im Gast, fünf Läufe, andere Arbeiten liefen mit) kostet ein Paar im Median 1,69 µs (1,67 bis 1,75) mit einem
+Thread und 2,36 µs (2,23 bis 2,56) in `cross-cpu`; `cross-cpu` und `nx-flip` bestehen dort ebenfalls, `wx-refused` und `pkey` scheitern erwartungsgemäß
+(Beleg: [`linux-host-ausgabe.txt`](belege/n7-a1/linux-host-ausgabe.txt)).
 
 Grenzen:
 - Ein ausgebliebener Abschuss führt nur dann zu einem Fehler, wenn die CPU den alten Eintrag noch im TLB hält. Dass sie ihn gecacht hat, kann die Probe

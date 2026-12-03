@@ -1,0 +1,57 @@
+# N7-A1 Linux-Host-Lauf (MSI, 6.12.118+deb13-amd64, 12 Threads, gcc 14, gcc -O2 -pthread scripts/jit-probe.c, 2026-12-03, Kopf 0ba72bcef)
+# 5 Laeufe; exit 1 kommt von wx-refused/pkey (auf Linux erwartungsgemaess FAIL). Keine Messung im strengen Sinn: andere Arbeiten liefen auf dem Rechner mit.
+JITPROBE start cpus=12
+JITPROBE rx-flip ok wert=0x1234567
+JITPROBE repatch ok runden=10000 falsch=0 errno=0 ns_je_paar=1668 gesamt_ms=17
+JITPROBE cross-cpu ok runden=10000 aufrufe=10000 patches=9999 falsch=0 lesen_falsch=0 errno=0 bindung_a=0 bindung_b=0 cpus_a=0x2 cpus_b=0x4 fremd=9999 stale=9999 ns_je_paar=2376 gesamt_ms=111
+JITPROBE wx-refused FAIL mmap_errno=0 mprotect_errno=0
+JITPROBE nx-fault ok si_code=2 si_addr_off=0 kind_signal=11 kind_exit=-1
+JITPROBE nx-flip ok kinder=10 bestanden=10 fremd=10 alle SIGSEGV mit si_code=2
+JITPROBE memfd-dual ok runden=100 falsch=0
+JITPROBE pkey FAIL rc=1 errno=0
+JITPROBE ende FAIL fehler=2
+exit 1
+JITPROBE start cpus=12
+JITPROBE rx-flip ok wert=0x1234567
+JITPROBE repatch ok runden=10000 falsch=0 errno=0 ns_je_paar=1678 gesamt_ms=17
+JITPROBE cross-cpu ok runden=10000 aufrufe=10000 patches=9999 falsch=0 lesen_falsch=0 errno=0 bindung_a=0 bindung_b=0 cpus_a=0x2 cpus_b=0x4 fremd=9999 stale=9999 ns_je_paar=2361 gesamt_ms=109
+JITPROBE wx-refused FAIL mmap_errno=0 mprotect_errno=0
+JITPROBE nx-fault ok si_code=2 si_addr_off=0 kind_signal=11 kind_exit=-1
+JITPROBE nx-flip ok kinder=10 bestanden=10 fremd=10 alle SIGSEGV mit si_code=2
+JITPROBE memfd-dual ok runden=100 falsch=0
+JITPROBE pkey FAIL rc=1 errno=0
+JITPROBE ende FAIL fehler=2
+exit 1
+JITPROBE start cpus=12
+JITPROBE rx-flip ok wert=0x1234567
+JITPROBE repatch ok runden=10000 falsch=0 errno=0 ns_je_paar=1681 gesamt_ms=17
+JITPROBE cross-cpu ok runden=10000 aufrufe=10000 patches=9999 falsch=0 lesen_falsch=0 errno=0 bindung_a=0 bindung_b=0 cpus_a=0x2 cpus_b=0x4 fremd=9999 stale=9999 ns_je_paar=2228 gesamt_ms=108
+JITPROBE wx-refused FAIL mmap_errno=0 mprotect_errno=0
+JITPROBE nx-fault ok si_code=2 si_addr_off=0 kind_signal=11 kind_exit=-1
+JITPROBE nx-flip ok kinder=10 bestanden=10 fremd=10 alle SIGSEGV mit si_code=2
+JITPROBE memfd-dual ok runden=100 falsch=0
+JITPROBE pkey FAIL rc=1 errno=0
+JITPROBE ende FAIL fehler=2
+exit 1
+JITPROBE start cpus=12
+JITPROBE rx-flip ok wert=0x1234567
+JITPROBE repatch ok runden=10000 falsch=0 errno=0 ns_je_paar=1745 gesamt_ms=17
+JITPROBE cross-cpu ok runden=10000 aufrufe=10000 patches=9999 falsch=0 lesen_falsch=0 errno=0 bindung_a=0 bindung_b=0 cpus_a=0x2 cpus_b=0x4 fremd=9999 stale=9999 ns_je_paar=2329 gesamt_ms=112
+JITPROBE wx-refused FAIL mmap_errno=0 mprotect_errno=0
+JITPROBE nx-fault ok si_code=2 si_addr_off=0 kind_signal=11 kind_exit=-1
+JITPROBE nx-flip ok kinder=10 bestanden=10 fremd=10 alle SIGSEGV mit si_code=2
+JITPROBE memfd-dual ok runden=100 falsch=0
+JITPROBE pkey FAIL rc=1 errno=0
+JITPROBE ende FAIL fehler=2
+exit 1
+JITPROBE start cpus=12
+JITPROBE rx-flip ok wert=0x1234567
+JITPROBE repatch ok runden=10000 falsch=0 errno=0 ns_je_paar=1692 gesamt_ms=17
+JITPROBE cross-cpu ok runden=10000 aufrufe=10000 patches=9999 falsch=0 lesen_falsch=0 errno=0 bindung_a=0 bindung_b=0 cpus_a=0x2 cpus_b=0x4 fremd=9999 stale=9999 ns_je_paar=2564 gesamt_ms=113
+JITPROBE wx-refused FAIL mmap_errno=0 mprotect_errno=0
+JITPROBE nx-fault ok si_code=2 si_addr_off=0 kind_signal=11 kind_exit=-1
+JITPROBE nx-flip ok kinder=10 bestanden=10 fremd=10 alle SIGSEGV mit si_code=2
+JITPROBE memfd-dual ok runden=100 falsch=0
+JITPROBE pkey FAIL rc=1 errno=0
+JITPROBE ende FAIL fehler=2
+exit 1
