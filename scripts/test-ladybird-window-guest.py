@@ -30,6 +30,10 @@ BUTTON_X = {"zurueck": 24, "vor": 60, "neu-laden": 96}
 FIELD_X = 400
 KLICK_PAGE = "file:///usr/lib/ladybird/share/Lagom/ladybird/klick.html"
 KLICK_OK = (30, 122, 60)
+# WindowManager.cs (PointerDown): Die unteren 5 Fensterzeilen sind Rand für die Größenänderung; davon
+# gehören 4 zum Inhalt (ContentHeight endet eine Zeile über dem Fensterrand). Diese Zeilen erreichen
+# die App nur im maximierten Fenster. Die tiefste klickbare Seitenzeile liegt deshalb 4 Zeilen höher.
+RESIZE_ROWS_IN_CONTENT = 4
 
 
 class Chrome:
@@ -294,11 +298,13 @@ def check_navigation(guest, picture, background: bytes, chrome: Chrome, run: int
     print(f"LADYBIRD_CHROME PASS Lauf={run} Stufe={chrome.level} Feldklick=1 Fokusverlust=1 "
           f"Klick-Zurueck=1 Klick-Vor=1 Klick-Neuladen=1", flush=True)
 
-    # Ein Klick in die erste und die letzte Fensterzeile der Seite kommt als Seitenzeile 0 und letzte Zeile an.
+    # Ein Klick in die erste und die tiefste klickbare Fensterzeile der Seite kommt als Seitenzeile 0
+    # und als dieselbe Seitenzeile an (unter ihr liegt der Rand für die Größenänderung).
     width, height = chrome.page_size()
     chord("ctrl", "l")
     wait_screen(editing, "klickseite-adresse")
-    guest.qmp.line(f"{KLICK_PAGE}?breite={width}&hoehe={height}&x={FIELD_X}")
+    bottom = height - 1 - RESIZE_ROWS_IN_CONTENT
+    guest.qmp.line(f"{KLICK_PAGE}?breite={width}&hoehe={height}&x={FIELD_X}&unten={bottom}")
 
     def box(name: str, top: int):
         def shown(frame):
@@ -312,13 +318,13 @@ def check_navigation(guest, picture, background: bytes, chrome: Chrome, run: int
     box("viewport", 32)
     guest.qmp.click(wx + FIELD_X, wy + chrome.page, *guest.size)
     box("zeile-0", 96)
-    guest.qmp.click(wx + FIELD_X, wy + chrome.page + height - 1, *guest.size)
+    guest.qmp.click(wx + FIELD_X, wy + chrome.page + bottom, *guest.size)
     box("letzte-zeile", 160)
     guest.qmp.move(8, 8, *guest.size)
     chord("alt", "left")
     wait_screen(start_shown, "nach-klickseite")
     print(f"LADYBIRD_KLICK PASS Lauf={run} Seite={width}x{height} Fensterzeile={chrome.page}->0 "
-          f"Fensterzeile={chrome.page + height - 1}->{height - 1}", flush=True)
+          f"Fensterzeile={chrome.page + bottom}->{bottom}", flush=True)
     guest.qmp.move(8, 8, *guest.size)
 
 
