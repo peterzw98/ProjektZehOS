@@ -34,6 +34,13 @@ if [[ ${N6_WITH_ZEHOS_FRONTEND:-0} == 1 ]]; then
     targets+=(ladybird-zehos)
 fi
 
+mkdir -p "$build"
+# Der Cache allein belegt nach einer reinen Konfiguration keinen erfolgreichen Bau.
+mode_file="$build/zehos-js-jit-mode"
+mode_temp=$(mktemp "$mode_file.XXXXXX")
+printf '%s\n' pending > "$mode_temp"
+mv -f -- "$mode_temp" "$mode_file"
+
 cd "$src"
 cmake --preset Distribution -S "$src" -B "$build" \
     -DVCPKG_MANIFEST_INSTALL=OFF -DVCPKG_TARGET_TRIPLET=x64-linux -DVCPKG_HOST_TRIPLET=x64-linux \
@@ -65,5 +72,10 @@ rc=0
 /usr/bin/time -v cmake --build "$build" --parallel "$jobs" --target "${targets[@]}" || rc=$?
 if [[ -r /sys/fs/cgroup/memory.peak ]]; then
     cat /sys/fs/cgroup/memory.peak > "$build/memory-peak-bytes.txt"
+fi
+if [[ $rc == 0 ]]; then
+    mode_temp=$(mktemp "$mode_file.XXXXXX")
+    printf '%s\n' "$jit" > "$mode_temp"
+    mv -f -- "$mode_temp" "$mode_file"
 fi
 exit "$rc"

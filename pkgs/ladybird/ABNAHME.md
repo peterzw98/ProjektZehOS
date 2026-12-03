@@ -186,3 +186,19 @@ Die Probe wertet `LINUXRUN END exit 0` und das Fehlen von `LINUXRUN WINDOW SIGTE
 Die Spalte „Neustart“ zählt die erste neue PID des Programms. Bei den Diensten mit zwei Prozessen sah das so aus (die beendeten PIDs waren in allen drei Läufen dieselben): RequestServer, beendet 5 und 67, danach zwei neue Prozesse (88 und 95 bzw. 97), beide auch nach F5 noch da. WebContent, beendet 18 und 60, danach ein neuer Prozess (88); nach F5 lief statt seiner ein anderer (107). Dass Ladybird nach dem Absturz wieder genau so viele Prozesse hat wie vorher, belegt die Probe nicht. Nach F5 war das Formularfeld bei WebContent, RequestServer und Compositor wieder leer, die Eingabe vor dem Absturz geht also verloren. ImageDecoder startet der Hub nicht sofort neu: Ladybird fordert den Dienst erst beim nächsten Bild wieder an. Das Bild erschien danach unverändert. Einen Befund für einen Hub-Patch sehen wir hier nicht.
 
 Nicht geprüft: eine vCPU, TCG, WHPX und VMware. Ebenfalls nicht geprüft ist, wie sich ein Absturz während eines laufenden Ladevorgangs auswirkt. Die ISO enthält die N6-D-Korrektur für `PackageRootStore` noch nicht, weil sie auf `1607d4b3` beruht. Der Merge von `story/ladybird` brachte nur diese Kerneländerung mit, die Probe selbst bleibt davon unberührt.
+
+## N7-A3: musl-JIT-Testpaket
+
+Der A3-Zwischenstand basiert auf Story `5a5d29e1` und Ladybird `6fba5b78`. Patch 0009 begrenzt den optionalen `pkey_*`-Pfad auf glibc. Der netzlose musl-Vollbau mit `ZEHOS_JS_JIT=1` und drei Jobs lief vom vorhandenen N6-Cache in 8:09,50 Minuten durch. GNU time meldete maximal 1.951.460 KiB Prozess-RSS, die Container-cgroup 4.404.523.008 Byte. Der Cargo-Baum kommt unter x86-64 mit der zusätzlichen lokalen BSD-2-Clause-Crate `libjs_jit` aus. Die benötigten Registry-Crates waren bereits im gesperrten Vendor-Bestand. Der musl-Patchsatz wächst von acht auf neun Patches, zuzüglich der Frontend-Patches.
+
+| Programm | Ausgangsbau JIT aus | Erster A3-Bau JIT an |
+| --- | ---: | ---: |
+| `js` | 29.042.400 B | 32.620.648 B |
+| `Hub` | 49.404.712 B | 49.404.880 B |
+| `WebContent` | 166.473.608 B | 170.087.920 B |
+
+Das separate, signierte Testrepo enthält `ladybird 0.0.0-r2` mit acht Abhängigkeiten. Unter KVM mit einer vCPU endeten `js` und der Headless-`Hub` mit Exit 0. Beide zeigten mit `LIBJS_JIT=help` die Konfiguration `LIBJS_JIT=on`. Der Hub gab `JITSAMPLE` für eine lokale Daten-URL aus. Die Probe verwendete das ungestrippte Testrepo.
+
+Zwei getrennte Caches lieferten bytegleiche signierte Testrepos einschließlich Katalog und Programmen (`diff -qr` ohne Treffer). Der zweite Vollbau hatte eine Kontingentpause. Ein erneuter Aufruf mit unveränderlicher Rezeptkopie bestätigte danach den erfolgreichen Buildmodus. Die Paketierung prüft den Abschlussvermerk, weil eine reine CMake-Konfiguration die vorhandenen Binärdateien stehen lässt.
+
+Ein getrennt gemessener Linklauf des A3-Baus mit `--gc-sections` dauerte 7,16 Sekunden bei maximal 960.188 KiB Prozess-RSS. `WebContent` hatte danach 147.227.672 Byte. Nach `--strip-unneeded` und Einfügen eines GNU-Debuglinks zur externen Debugdatei blieben **105.910.624 Byte (101,005 MiB)**. SHA-256 `52eb4a9279b2c60b3f9c92d1cc5a8b69abe8ea652eda19fbde3e2af3271c1cd6`. Das sind 1.053.024 Byte über der 100-MiB-Grenze. Die Messung fand am getrennten A3-Bau statt. Die gemeinsame Strip-Rezeptintegration und ein Gasttest des gestrippten Pakets stehen aus.

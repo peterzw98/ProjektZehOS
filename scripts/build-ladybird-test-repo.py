@@ -69,6 +69,11 @@ def package_set(work: Path, dejavu: Path, temporary: Path, *, with_frontend: boo
     built_with_jit = cache.is_file() and "ENABLE_JS_JIT:BOOL=ON" in cache.read_text(encoding="utf-8").splitlines()
     if jit != built_with_jit:
         raise ValueError("Ein Bau mit ENABLE_JS_JIT=ON braucht --jit und umgekehrt.")
+    mode = work / "build/zehos-js-jit-mode"
+    if (jit or mode.exists()) and (
+        not mode.is_file() or mode.read_text(encoding="utf-8").strip() != ("ON" if jit else "OFF")
+    ):
+        raise ValueError("Für diesen JIT-Modus fehlt ein erfolgreich abgeschlossener Bau.")
     source = work / "source"
     share = work / "build/vcpkg_installed/x64-linux/share"
     programs = ladybird_programs(work)

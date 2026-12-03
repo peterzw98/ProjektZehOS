@@ -36,6 +36,7 @@ class LadybirdTestRepoTests(unittest.TestCase):
             self.assertEqual(tomllib.loads(baseline.read_text(encoding="utf-8"))["release"], 1)
 
             cache.write_text("ENABLE_JS_JIT:BOOL=ON\n", encoding="utf-8")
+            cache.with_name("zehos-js-jit-mode").write_text("ON\n", encoding="utf-8")
             jit, _ = next(self.builder.package_set(root, root, root, jit=True))
             fields = tomllib.loads(jit.read_text(encoding="utf-8"))
             self.assertEqual((fields["id"], fields["version"], fields["release"]), ("ladybird", "0.0.0", 2))
@@ -50,6 +51,18 @@ class LadybirdTestRepoTests(unittest.TestCase):
             cache.write_text("ENABLE_JS_JIT:BOOL=ON\n", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "ENABLE_JS_JIT"):
                 next(self.builder.package_set(root, root, root))
+
+    def test_jit_rejects_reconfiguration_without_completed_build(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            cache = root / "build/CMakeCache.txt"
+            cache.parent.mkdir()
+            mode = cache.with_name("zehos-js-jit-mode")
+            mode.write_text("pending\n", encoding="utf-8")
+            for jit in (False, True):
+                cache.write_text(f"ENABLE_JS_JIT:BOOL={'ON' if jit else 'OFF'}\n", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "erfolgreich abgeschlossener Bau"):
+                    next(self.builder.package_set(root, root, root, jit=jit))
 
     def test_frontend_manifest_resolves_menu_entry_and_public_link(self):
         with tempfile.TemporaryDirectory() as temporary:
