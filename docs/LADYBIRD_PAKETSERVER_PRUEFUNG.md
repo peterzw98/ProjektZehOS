@@ -5,7 +5,7 @@ Kennzeichnung: **BELEGT** = im Code, in der Konfiguration oder in der Doku nachg
 
 ## Urteil
 
-Das Format trägt die Menge, der Server trägt sie mit Auflagen. Zwei Dinge verdienen Aufmerksamkeit: die **Quelle `packages` auf GitHub** (100-MB-Grenze je Datei, wachsende Historie) und die **Bedienung** (kein Byte-Fortschritt bei `pkg install` für v2, Dauer unter TCG in Ddutzenden Minuten). Kein Blocker im Format selbst.
+Das Format trägt die Menge, der Server trägt sie mit Auflagen. Zwei Dinge verdienen Aufmerksamkeit: die **Quelle `packages` auf GitHub** (100-MB-Grenze je Datei, wachsende Historie) und die **Bedienung** (kein Byte-Fortschritt bei `pkg install` für v2, Dauer unter TCG in Dutzenden Minuten). Kein Blocker im Format selbst.
 
 ## 1. Paketformat v2 (`docs/PACKAGE_FORMAT.md`, `PackageManifest2.cs`, `PackageCatalog2.cs`)
 
