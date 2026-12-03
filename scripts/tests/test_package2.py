@@ -246,14 +246,48 @@ exec = ["usr/bin/app"]
         self.assertEqual(result.returncode, 1)
         self.assertIn('privaten Schluessel', result.stderr)
         self.assert_nothing_written()
-        for header in (b'-----BEGIN ENCRYPTED PRIVATE KEY-----', b'-----BEGIN RSA PRIVATE KEY-----',
+        body = b'MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7\n'
+        for header in (b'-----BEGIN ENCRYPTED PRIVATE KEY-----', b'-----BEGIN PRIVATE KEY-----', b'-----BEGIN RSA PRIVATE KEY-----',
                        b'-----BEGIN EC PRIVATE KEY-----', b'-----BEGIN OPENSSH PRIVATE KEY-----',
                        b'-----BEGIN PGP PRIVATE KEY BLOCK-----'):
-            with self.subTest(header=header):
-                source = self.input_file('pem', b'x' * 5 + header + b'\n')
-                # Kleine Bloecke: Der Kopf liegt ueber mehreren Blockgrenzen.
-                with mock.patch.object(package2, 'CHUNK', 7), self.assertRaisesRegex(package2.PackageError, 'privaten Schluessel'):
-                    package2.copy_hashed(source, self.dir / f'out-{header[11:14].decode()}-{len(header)}', 1000)
+            for sep in (b'\n', b'\r\n', b'\n\n  \r\n', b'\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0011\n\n'):
+                with self.subTest(header=header, sep=sep):
+                    source = self.input_file('pem', b'x' * 5 + header + sep + body)
+                    # Kleine Bloecke: Kopf, Leerraum und Koerper liegen ueber mehreren Blockgrenzen.
+                    for chunk in (7, 1 << 20):
+                        with mock.patch.object(package2, 'CHUNK', chunk), \
+                                self.assertRaisesRegex(package2.PackageError, 'privaten Schluessel'):
+                            package2.copy_hashed(source, self.dir / f'out-{chunk}', 1000)
+                        (self.dir / f'out-{chunk}').unlink(missing_ok=True)
+        # Viel Leerraum zwischen Kopf und Koerper schmuggelt nichts durch (Block 7 Byte).
+        source = self.input_file('pem-pad', b'-----BEGIN RSA PRIVATE KEY-----' + b'\n \r' * 500 + body)
+        with mock.patch.object(package2, 'CHUNK', 7), self.assertRaisesRegex(package2.PackageError, 'privaten Schluessel'):
+            package2.copy_hashed(source, self.dir / 'out-pad', 10000)
+
+    def test_rejects_pem_with_literal_newlines_and_short_lines(self):
+        # JSON/YAML/Env: Kopf und Koerper mit literalem Backslash-n; ausserdem Koerper in kurzen Zeilen (< 16 Zeichen je Zeile).
+        cases = (b'{"k": "-----BEGIN PRIVATE KEY-----\\nMIIEvQIBADANBgkqhkiG9w0BAQEF\\n-----END PRIVATE KEY-----\\n"}',
+                 b'-----BEGIN PRIVATE KEY-----\\r\\nMIIEvQIBADANBgkq\\r\\n',
+                 b'-----BEGIN RSA PRIVATE KEY-----\nMIIEvQIBADAN\nBgkqhkiG9w0B\nAQEFAASC\n')
+        for index, data in enumerate(cases):
+            source = self.input_file(f'pem-lit{index}', b'x' * 3 + data)
+            for chunk in (5, 1 << 20):
+                with self.subTest(case=index, chunk=chunk), mock.patch.object(package2, 'CHUNK', chunk), \
+                        self.assertRaisesRegex(package2.PackageError, 'privaten Schluessel'):
+                    package2.copy_hashed(source, self.dir / f'lit-{index}-{chunk}', 1000)
+                (self.dir / f'lit-{index}-{chunk}').unlink(missing_ok=True)
+
+    def test_accepts_pem_literals_without_body(self):
+        # mbedTLS-PEM-Parser in libcurl.so: Kopf- und Fusszeilen als Zeichenketten, kein Koerper.
+        data = (b'\x7fELF' + b'-----BEGIN RSA PRIVATE KEY-----\0-----END RSA PRIVATE KEY-----\0'
+                b'-----BEGIN EC PRIVATE KEY-----\0-----END EC PRIVATE KEY-----\0-----BEGIN PRIVATE KEY-----\0'
+                b'-----BEGIN ENCRYPTED PRIVATE KEY-----\0-----BEGIN PRIVATE KEY-----\n-----END PRIVATE KEY-----\n'
+                b'-----BEGIN RSA PRIVATE KEY-----\n')
+        source = self.input_file('lib', data)
+        for chunk in (7, 1 << 20):
+            with self.subTest(chunk=chunk), mock.patch.object(package2, 'CHUNK', chunk):
+                out = self.dir / f'lib-out-{chunk}'
+                self.assertEqual(package2.copy_hashed(source, out, 10000)[0], len(data))
         public = self.input_file('pub', self.public.read_bytes())
         self.assertEqual(package2.copy_hashed(public, self.dir / 'pub-out', 1000)[0], len(self.public.read_bytes()))
 
