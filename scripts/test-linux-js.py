@@ -28,8 +28,9 @@ from pathlib import Path
 PKG_REPO = "/data/testrepo"
 PKG_PATH = "/usr/lib/ladybird/bin/js"
 PKG_NAME = "ladybird"
-# N6-B: ladybird und seine acht Abhaengigkeiten (wie PACKAGES in scripts/test-ladybird-package-guest.py).
-PKG_COUNT = 9
+# N6-B: ladybird und seine acht Abhaengigkeiten (PACKAGES in scripts/test-ladybird-package-guest.py) plus libzehos aus dem
+# Testrepo mit Frontend (wie crash-/net-/window-guest); der Test prueft die Zahl gegen PACKAGES.
+PKG_COUNT = 10
 PKG_MEMORY = "2048M"
 
 # Sortierprobe (sort.js im N6-Plan): 10000 Zahlen aus MINSTD (x*48271 mod 2^31-1, bleibt unter 2^53 und damit exakt), numerisch

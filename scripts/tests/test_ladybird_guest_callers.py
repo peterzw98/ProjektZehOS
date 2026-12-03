@@ -26,14 +26,17 @@ class GuestCallerTests(unittest.TestCase):
     def test_aufrufer_uebergeben_chrome_und_groesse(self):
         found = 0
         for path in sorted(SCRIPTS.glob("test-ladybird-*-guest.py")):
-            # Die Kennzahlenprobe bringt eigene Funktionen im E2-Stand mit (798x519 ohne Leiste).
-            if path.name == "test-ladybird-kennzahlen-guest.py":
-                continue
             for name, node in calls(path):
                 found += 1
                 given = len(node.args) + len(node.keywords)
                 self.assertGreaterEqual(given, MINIMUM[name], f"{path.name}:{node.lineno} {name} mit {given} Argumenten")
-        self.assertGreaterEqual(found, 10)
+        self.assertGreaterEqual(found, 12)
+
+    def test_kennzahlen_hat_keine_eigene_geometrie(self):
+        # K7 nutzt Chrome, content_origin und save_rgb_png der Fensterprobe, keine eigene E2-Kopie (798x519 ohne Leiste).
+        names = {n.name for n in ast.walk(ast.parse((SCRIPTS / "test-ladybird-kennzahlen-guest.py").read_text(encoding="utf-8")))
+                 if isinstance(n, ast.FunctionDef)}
+        self.assertFalse(names & {"content_origin", "save_png"})
 
 
 if __name__ == "__main__":
