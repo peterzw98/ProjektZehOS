@@ -14,6 +14,8 @@ SHA-256  28adad1c17dc31c0d1b7f6e95dc86e572c8863238a26f47823269498a688e4f5
 
 Die ersten vier musl-Patches stammen aus `task/ladybird-n1d2-alles` bei `99fb75b7` und umfassen 87 geänderte Zeilen. Der Qt-Patch fügt fünf Zeilen hinzu und entfernt zwei. Der curl-Feature-Patch und der FFmpeg-Feature-Patch fügen jeweils eine Zeile hinzu und entfernen fünf. Der Sysroot-Import für curl fügt 14 Zeilen hinzu und entfernt eine.
 
+Patch 0009 begrenzt die optionalen `pkey_*`-Aufrufe auf Linux x86-64 mit glibc. Für musl verwendet der JIT den vorhandenen `mprotect`-Pfad mit getrennten RW- und RX-Phasen.
+
 ```sh
 recipe="$PWD/pkgs/ladybird"
 for patch in "$recipe"/patches/*.patch; do
@@ -88,6 +90,8 @@ Das Lizenzinventar erfasste 38 statisch eingebundene vcpkg-Archive aus 27 Ports 
 ## N6-B im lokalen Testrepo
 
 `ladybird` enthält die zwölf Programme unter `/usr/lib/ladybird/bin/`. Der vorgesehene Headless-Aufruf nimmt eine URL entgegen, etwa `run --pkg /usr/lib/ladybird/bin/Hub --headless=text --disable-sandbox file:///data/static.html`. Der Lauf dieses Programms im Gast gehört zur Headless-Abnahme. `ladybird-libs` enthält die Ressourcen des statischen Baus und die Lizenztexte der vcpkg-Ports. `icu-data` installiert die vom Programm relativ zur eigenen Datei gesuchten Daten unter `/usr/lib/ladybird/share/Lagom/icu/`. `fonts-dejavu` enthält DejaVu 2.37 und die Konfiguration für das in Ladybird statisch gelinkte Fontconfig. `musl`, `libcxx`, `openssl`, `libcurl` und `ca-certificates` ergänzen die Kette aus N3-D und N5-C. Der Desktop-Einstieg `/usr/bin/ladybird` gehört zu N6-E.
+
+Der Rezeptschalter `ZEHOS_JS_JIT` steht standardmäßig auf `0`. Setze ihn im Builder auf `1`, um `ENABLE_JS_JIT=ON` zu konfigurieren. Paketieren erfolgt dann mit `scripts/build-ladybird-test-repo.py --jit` in ein neues, separates Testrepo. Der Paketname bleibt `ladybird`, die Version lautet `0.0.0-r2`. Der Paketbauer prüft den CMake-Cache und verlangt `--jit` für einen JIT-Bau. Im Gast zeigt `run --pkg LIBJS_JIT=help /usr/lib/ladybird/bin/js -c 1+1` die wirksame Konfiguration. `LIBJS_JIT=off` schaltet den JIT zur Laufzeit ab.
 
 Entpacke das [offizielle Archiv `dejavu-fonts-ttf-2.37.tar.bz2`](https://dejavu-fonts.github.io/Download.html) nach Prüfung der SHA-256 `fa9ca4d13871dd122f61258a80d01751d603b4d3ee14095d65453b4e846e17d7`. Die fünf vorhandenen Laufzeitpakete liegen mitsamt `manifest.toml` und `files/` unter `$work/packages/<id>/`. Verwende einen eigenen Testschlüssel. Für den Gastbau wird nur dessen `public.b64` gebraucht.
 

@@ -21,6 +21,12 @@ export RUSTFLAGS="-C link-arg=--sysroot=$sysroot -C link-arg=-B$sysroot/usr/lib 
 export ZEHOS_SYSROOT="$sysroot"
 
 frontend=OFF
+jit=OFF
+case ${ZEHOS_JS_JIT:-0} in
+    0) ;;
+    1) jit=ON ;;
+    *) echo 'ZEHOS_JS_JIT muss 0 oder 1 sein.' >&2; exit 2 ;;
+esac
 targets=(AudioServer Compositor Hub ImageDecoder MediaServer RequestServer SystemProbe
     VideoDecoderServer WebContent WebDriver WebRTCClient js)
 if [[ ${N6_WITH_ZEHOS_FRONTEND:-0} == 1 ]]; then
@@ -28,12 +34,19 @@ if [[ ${N6_WITH_ZEHOS_FRONTEND:-0} == 1 ]]; then
     targets+=(ladybird-zehos)
 fi
 
+mkdir -p "$build"
+# Der Cache allein belegt nach einer reinen Konfiguration keinen erfolgreichen Bau.
+mode_file="$build/zehos-js-jit-mode"
+mode_temp=$(mktemp "$mode_file.XXXXXX")
+printf '%s\n' pending > "$mode_temp"
+mv -f -- "$mode_temp" "$mode_file"
+
 cd "$src"
 cmake --preset Distribution -S "$src" -B "$build" \
     -DVCPKG_MANIFEST_INSTALL=OFF -DVCPKG_TARGET_TRIPLET=x64-linux -DVCPKG_HOST_TRIPLET=x64-linux \
     -DVCPKG_INSTALLED_DIR="$build/vcpkg_installed" -DVCPKG_CHAINLOAD_TOOLCHAIN_FILE="$toolchain" \
     -DZEHOS_SYSROOT="$sysroot" -DLADYBIRD_CACHE_DIR="$work/cache" -DENABLE_NETWORK_DOWNLOADS=OFF \
-    -DENABLE_GUI_TARGETS=ON -DENABLE_QT_FRONTEND=OFF -DENABLE_JS_JIT=OFF -DBUILD_TESTING=OFF \
+    -DENABLE_GUI_TARGETS=ON -DENABLE_QT_FRONTEND=OFF -DENABLE_JS_JIT="$jit" -DBUILD_TESTING=OFF \
     -DENABLE_ZEHOS_FRONTEND="$frontend" \
     -DLADYBIRD_ENABLE_CCACHE=OFF -DLADYBIRD_ENABLE_LTO=OFF -DLADYBIRD_GENERATE_SYMBOL_FILES=OFF \
     -DLADYBIRD_ENABLE_CPPTRACE=OFF -DENABLE_INSTALL_FREEDESKTOP_FILES=OFF \
@@ -66,5 +79,10 @@ rc=0
 /usr/bin/time -v cmake --build "$build" --parallel "$jobs" --target "${targets[@]}" || rc=$?
 if [[ -r /sys/fs/cgroup/memory.peak ]]; then
     cat /sys/fs/cgroup/memory.peak > "$build/memory-peak-bytes.txt"
+fi
+if [[ $rc == 0 ]]; then
+    mode_temp=$(mktemp "$mode_file.XXXXXX")
+    printf '%s\n' "$jit" > "$mode_temp"
+    mv -f -- "$mode_temp" "$mode_file"
 fi
 exit "$rc"
