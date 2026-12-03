@@ -1,6 +1,6 @@
 #!/bin/sh
 # ZehOS-Paket netsurf 2.0.0 (N5-G): NetSurf 3.11 mit Framebuffer-Frontend (libnsfb-Flaeche zehos_native.c auf libzehos),
-# NetSurfs curl-Fetcher gegen libcurl/OpenSSL (N5-C), dynamisch gegen musl; libzehos und zlib sind statisch eingebunden.
+# NetSurfs curl-Fetcher gegen libcurl/mbedTLS (N5-C), dynamisch gegen musl; libzehos und zlib sind statisch eingebunden.
 set -eu
 INST=/tmp/inst/usr
 mkdir -p /tmp/inst /tmp/s /tmp/b/zehos
@@ -8,19 +8,22 @@ export PATH="$INST/bin:$PATH" PERL_HASH_SEED=0 PERL_PERTURB_KEYS=0 PYTHONHASHSEE
 export PKG_CONFIG_PATH="$INST/lib/pkgconfig" PKG_CONFIG_LIBDIR="$INST/lib/pkgconfig"
 JOBS=4
 
-# OpenSSL-Header und Linkbibliotheken (Alpine, geprueft) und curl: nur zum Linken, nicht im Paket.
-/sbin/apk verify /sources/libcrypto3-3.5.9-r2.apk /sources/libssl3-3.5.9-r2.apk /sources/openssl-dev-3.5.9-r2.apk
-/sbin/apk extract --no-chown --destination /tmp/inst /sources/libcrypto3-3.5.9-r2.apk /sources/libssl3-3.5.9-r2.apk /sources/openssl-dev-3.5.9-r2.apk
-sed -i "s|^prefix=/usr|prefix=$INST|;s|^libdir=/usr/lib|libdir=$INST/lib|;s|^includedir=/usr/include|includedir=$INST/include|" "$INST"/lib/pkgconfig/*.pc
-
 cd /tmp/s
+# mbedTLS 3.6.8 (LTS, Apache-2.0 OR GPL-2.0-or-later) statisch mit -fPIC; nur zum Linken, nicht im Paket (#821).
+tar -xjf /sources/mbedtls-3.6.8.tar.bz2
+cmake -S mbedtls-3.6.8 -B /tmp/mbed-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$INST" \
+    -DUSE_SHARED_MBEDTLS_LIBRARY=OFF -DUSE_STATIC_MBEDTLS_LIBRARY=ON -DENABLE_PROGRAMS=OFF -DENABLE_TESTING=OFF \
+    -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_INSTALL_LIBDIR=lib \
+    "-DCMAKE_C_FLAGS=-O2 -g0 -ffile-prefix-map=$PWD=/mbedtls-src" >/dev/null
+cmake --build /tmp/mbed-build -j4 >/dev/null
+cmake --install /tmp/mbed-build >/dev/null
 tar -xzf /sources/zlib-1.3.1.tar.gz
 (cd zlib-1.3.1 && ./configure --static --prefix="$INST" >/dev/null && make -j$JOBS libz.a >/dev/null && make install >/dev/null)
 
 tar -xJf /sources/curl-8.23.0.tar.xz
 (cd curl-8.23.0 && ./configure --enable-option-checking=fatal --prefix="$INST" --libdir="$INST/lib" --enable-shared --disable-static \
     --enable-http --enable-websockets --enable-ipv6 --enable-threaded-resolver --disable-docs --disable-manual \
-    --with-openssl="$INST" --with-ca-bundle=/etc/ssl/certs/ca-certificates.crt --without-ca-path \
+    --with-mbedtls="$INST" --without-openssl --with-ca-bundle=/etc/ssl/certs/ca-certificates.crt --without-ca-path \
     --without-libpsl --without-libidn2 --without-zlib --without-brotli --without-zstd \
     --without-nghttp2 --without-nghttp3 --without-libssh2 --without-libssh \
     --disable-dict --disable-file --disable-ftp --disable-gopher --disable-imap --disable-ipfs \
@@ -59,7 +62,7 @@ strip --strip-unneeded /tmp/b/netsurf
 readelf -l /tmp/b/netsurf | grep -q 'Requesting program interpreter: /lib/ld-musl-x86_64.so.1' || {
     echo 'Baufehler: netsurf ist nicht dynamisch gegen ld-musl gelinkt.' >&2; exit 1; }
 needed=$(readelf -d /tmp/b/netsurf | awk '/NEEDED/ { print $NF }' | tr -d '[]' | sort | tr '\n' ' ')
-[ "$needed" = "libc.musl-x86_64.so.1 libcrypto.so.3 libcurl.so.4 libssl.so.3 " ] || { echo "Baufehler: NEEDED '$needed' weicht ab." >&2; exit 1; }
+[ "$needed" = "libc.musl-x86_64.so.1 libcurl.so.4 " ] || { echo "Baufehler: NEEDED '$needed' weicht ab." >&2; exit 1; }
 
 out=/output/files
 mkdir -p "$out/usr/bin" "$out/usr/share/netsurf/res" "$out/usr/share/netsurf/pages" "$out/usr/share/licenses/netsurf"
