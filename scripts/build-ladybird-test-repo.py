@@ -18,6 +18,9 @@ PROGRAMS = (
     "SystemProbe", "VideoDecoderServer", "WebContent", "WebDriver", "WebRTCClient", "js",
 )
 LADYBIRD_VERSION = "0.0.0"
+LADYBIRD_COMMIT = "6fba5b78a1043fe93b3451204e04dcc0e3bd983a"  # pkgs/ladybird/README.md, Quelle und Patches
+# N7-B2b: deutsche Fehlerseiten; ui-zehos-6-seiten.patch waehlt sie in GeneratedPagesLoader.cpp nach Fehlerart.
+ERROR_PAGES = ("fehler-ungueltig.html", "fehler-zertifikat.html", "fehler-nicht-erreichbar.html")
 RUNTIME_PACKAGES = ("musl", "libcxx", "openssl", "libcurl", "ca-certificates")
 
 
@@ -32,6 +35,19 @@ def files_below(source: Path, destination: str) -> dict[str, Path]:
         (Path(destination) / path.relative_to(source)).as_posix(): path
         for path in sorted(source.rglob("*")) if path.is_file()
     }
+
+
+def zehos_pages(pages: Path, temporary: Path) -> dict[str, Path]:
+    """Fehlerseiten als templates/zehos-*.html, start.html als about:newtab mit eingesetztem Ladybird-Commit."""
+    lagom = f"{APP}/share/Lagom/ladybird"
+    result = {f"{lagom}/templates/zehos-{name}": pages / name for name in ERROR_PAGES}
+    text = (pages / "start.html").read_text(encoding="utf-8")
+    if "@LADYBIRD_COMMIT@" not in text:
+        raise ValueError("start.html ohne @LADYBIRD_COMMIT@")
+    newtab = temporary / "newtab.html"
+    newtab.write_text(text.replace("@LADYBIRD_COMMIT@", LADYBIRD_COMMIT[:8]), encoding="utf-8", newline="")
+    result[f"{lagom}/about-pages/newtab.html"] = newtab
+    return result
 
 
 def manifest(directory: Path, package: str, version: str, license_id: str, extra: dict,
@@ -90,6 +106,7 @@ def package_set(work: Path, dejavu: Path, temporary: Path, *, with_frontend: boo
         for path in sorted(share.glob("*/copyright"))
     }
     resources = files_below(source / "Base/res", f"{APP}/share/Lagom")
+    resources.update(zehos_pages(ROOT / "pkgs/ladybird/zehos-seiten", temporary))
     if with_frontend:
         pages = ROOT / "experiments/Ladybird.Probe/pages"
         start_page = "form.html" if input_fixture else "static.html"

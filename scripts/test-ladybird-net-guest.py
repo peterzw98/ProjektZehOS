@@ -8,7 +8,10 @@ bestimmt der Testlauf per 302, was geladen wird. Drei Stufen je Gast:
            je 0,3 s verzoegert), Schriftmessung 'DejaVu Sans' gegen Ersatzschrift, Meldung an /report. Bildschirmfoto.
   http     dieselbe Seite ueber HTTP.
   wrongca  Zertifikat einer zweiten, nicht vertrauten CA: TLS-Versuch (Server zaehlt Handshake-Fehler oder ok-ohne-GET), die Seite wird nicht
-           ausgeliefert, das Fenster bleibt bedienbar und schliesst mit exit 0 (Hub beendet sich geordnet).
+           ausgeliefert, das Fenster bleibt bedienbar und schliesst mit exit 0 (Hub beendet sich geordnet). Ab N7-B2b zusaetzlich:
+           Titel der Fehlerseite "Verbindung nicht sicher" (Marke ZEHOS_TITLE).
+  unreachable  N7-B2b: /go leitet auf einen geschlossenen Port (18081). Erwartet die Fehlerseite "Server nicht erreichbar";
+           danach oeffnet der Host den Port, Tab + Enter loest "Erneut versuchen" aus, und die Seite meldet sich wie in http.
 Bildschirmfotos und Protokolle liegen im Arbeitsordner. Ein Gast je Aufruf; --runs wiederholt die drei Stufen im selben Gast.
 """
 
@@ -28,6 +31,7 @@ from urllib.parse import urlparse, parse_qs
 
 ROOT = Path(__file__).resolve().parents[1]
 HTTP_PORT, HTTPS_PORT = 18080, 18443
+DOWN_PORT = 18081  # N7-B2b: zunaechst geschlossen, fuer "Erneut versuchen" geoeffnet
 IMAGES = 40
 BACKGROUND = bytes((34, 102, 68))
 START_PAGE = ('<!doctype html><meta charset="utf-8"><body style="background:#226644">'
@@ -127,6 +131,8 @@ def make_handler(state: State, scheme: str):
                 state.go += 1
                 if state.mode == "http":
                     target = f"http://10.0.2.2:{HTTP_PORT}/index.html"
+                elif state.mode == "unreachable":
+                    target = f"http://10.0.2.2:{DOWN_PORT}/index.html"
                 else:
                     target = f"https://10.0.2.2:{HTTPS_PORT}/index.html"
                 self.send(302, extra=(("Location", target), ("Cache-Control", "no-store")))
@@ -217,6 +223,60 @@ def close_window(guest, rechner, window, origin) -> float:
     return ended - started
 
 
+def titles(guest, rechner, mark) -> list[str]:
+    return [line[len("ZEHOS_TITLE "):] for line in page_lines(guest, rechner, mark).decode("utf-8", "replace").splitlines()
+            if line.startswith("ZEHOS_TITLE ")]
+
+
+def wait_error_page(guest, window, picture, name: str) -> tuple:
+    """Fehlerseiten haben im hellen Thema weissen Grund; unter TCG kommt das Bild Sekunden nach dem Fehler (siehe wrongca)."""
+    time.sleep(8)
+    drawn = time.monotonic()
+    while True:
+        origin = window["content_origin"](picture(guest.shot(f"ladybird-net-{name}")), b"\xff\xff\xff")
+        if origin is not None or time.monotonic() - drawn > 90:
+            return origin, time.monotonic() - drawn + 8
+        time.sleep(3)
+
+
+def unreachable_phase(guest, helpers, window, state: State, run: int, mark):
+    rechner, picture = helpers["rechner"], helpers["Picture"]
+    name = f"unreachable-{run}"
+    wait_until(lambda: state.go >= 1, 150, "kein Aufruf von /go")
+    origin, drawn = wait_error_page(guest, window, picture, name)
+    if origin is None:
+        raise RuntimeError(f"Fehlerseite im Fenster nicht gefunden ({drawn:.0f} s nach /go)")
+    if state.reports:
+        raise RuntimeError("Seite trotz geschlossenem Port gemeldet")
+    retry = Server(DOWN_PORT, state, False)
+    threading.Thread(target=retry.serve_forever, daemon=True).start()
+    try:
+        # Bei geschlossener Adresszeile gehen Tab und Enter an die Seite; der erste Link ist "Erneut versuchen".
+        guest.qmp.tap("tab")
+        time.sleep(1)
+        guest.qmp.tap("ret")
+        report = wait_until(lambda: state.reports[0] if state.reports else None, 120, "keine Seitenmeldung nach Erneut versuchen")
+        if int(report["loaded"]) != IMAGES or int(report["failed"]) != 0:
+            raise RuntimeError(f"Bilder nach Erneut versuchen: {report}")
+        found = None
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and found is None:
+            found = window["content_origin"](picture(guest.shot(f"ladybird-net-{name}-retry")), BACKGROUND)
+            time.sleep(1)
+        if found is None:
+            raise RuntimeError("Fensterinhalt nach Erneut versuchen nicht gefunden")
+        seconds = close_window(guest, rechner, window, found)
+    finally:
+        retry.shutdown()
+        retry.server_close()
+    seen = wait_until(lambda: (t := titles(guest, rechner, mark)) and "N6-F" in t and t, 15, "Titelmarken")
+    if "Server nicht erreichbar" not in seen or seen.index("Server nicht erreichbar") > seen.index("N6-F"):
+        raise RuntimeError(f"Fehlerseite 'Server nicht erreichbar' nicht vor der Seite: Titel {seen}")
+    print(f"LADYBIRD_NET PASS Lauf={run} Stufe=unreachable Fehlerseite=Server-nicht-erreichbar Fehlerseite-nach={drawn:.0f}s "
+          f"Erneut-versuchen=1 Abrufe={report['loaded']}/{IMAGES} Ende={seconds:.2f}s", flush=True)
+    return found
+
+
 def phase(guest, helpers, window, state: State, mode: str, run: int, origin):
     rechner, picture = helpers["rechner"], helpers["Picture"]
     state.mode = mode
@@ -226,6 +286,8 @@ def phase(guest, helpers, window, state: State, mode: str, run: int, origin):
     guest.launch("Ladybird")
     guest.wait("LINUXRUN BEGIN /usr/lib/ladybird/bin/ladybird-zehos", 180, mark)
     name = f"{mode}-{run}"
+    if mode == "unreachable":
+        return unreachable_phase(guest, helpers, window, state, run, mark)
     if mode == "wrongca":
         waited = time.monotonic()
         try:
@@ -259,6 +321,10 @@ def phase(guest, helpers, window, state: State, mode: str, run: int, origin):
         # Der Fehlertext kommt aus der Ausgabe von WebContent (ResourceLoader) im Seriellprotokoll.
         wait_until(lambda: b"SSL verification failed" in page_lines(guest, rechner, mark), 20, "Fehlertext 'SSL verification failed'")
         seconds = close_window(guest, rechner, window, origin)
+        # N7-B2b: ui-zehos-6-seiten.patch waehlt fuer "SSL verification failed" die Seite fehler-zertifikat.html.
+        seen = wait_until(lambda: titles(guest, rechner, mark), 15, "Titelmarke der Fehlerseite")
+        if "Verbindung nicht sicher" not in seen:
+            raise RuntimeError(f"Fehlerseite 'Verbindung nicht sicher' fehlt: Titel {seen}")
         print(f"LADYBIRD_NET PASS Lauf={run} Stufe=wrongca Handshake-Fehler={state.failed_handshakes} Handshake-ok-ohne-GET={state.tls_ok} "
               f"Handshake-nach={waited:.0f}s Fehlerseite-nach={drawn:.0f}s Hub-lebt=1 Ende={seconds:.2f}s", flush=True)
         return origin
@@ -298,7 +364,7 @@ def main() -> int:
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--accel", choices=("kvm", "tcg", "whpx"), default="kvm")
     parser.add_argument("--runs", type=int, default=1)
-    parser.add_argument("--modes", default="https,http,wrongca")
+    parser.add_argument("--modes", default="https,http,wrongca", help="Stufen, zusaetzlich unreachable (N7-B2b)")
     parser.add_argument("--make-pki-only", action="store_true", help="nur CAs und die Startseite pki/start.html anlegen")
     args = parser.parse_args()
     if not (args.pki / "ca-a.pem").exists():
