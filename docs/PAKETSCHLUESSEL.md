@@ -37,7 +37,7 @@ Laut Meldung des Leads (agent-nweh-lead1, per IRC-Relay) hat Peter im Terminal a
 
 ## Abweichung von Festlegung 1 (Signierrechner)
 
-*Stand: Auflagen laut Lead; **weitere Auflagen können folgen** und werden hier ergänzt.*
+*Abweichung: Peter, 3.12.2026 (laut Lead, Relay). Die Auflagen sind vollständig.*
 
 Festlegung 1 verlangt einen Rechner ohne Agenten. Peter signiert stattdessen auf seinem Windows-PC, auf dem auch Agentensitzungen laufen; ein eigenes Konto ist dort nicht möglich. Das ist eine bewusste Abweichung und ein geringerer Schutz als vorgesehen. Sie gilt nur mit diesen Auflagen:
 
@@ -45,7 +45,6 @@ Festlegung 1 verlangt einen Rechner ohne Agenten. Peter signiert stattdessen auf
 2. Während des Signierens ist keine Agentensitzung und kein WSL-Team aktiv (Sitzungen beenden, nicht nur pausieren).
 3. Die Passphrase kennt nur Peter.
 4. Signiert wird nur von Peter selbst, nicht von Agenten und nicht von anderen Personen. Das ersetzt für diesen Rechner die Namensliste aus Festlegung 2.
-5. Offen: weitere Auflagen (hier eintragen, sobald vorliegend).
 
 Die Sicherungen (Festlegung 4) und die Wiederherstellungsprobe bleiben unverändert. Die Schritte unten für „Rechner vorbereiten“ sind für diesen PC entsprechend anzupassen (Windows statt Linux, Werkzeuge in WSL oder Git Bash); das ist nicht geprüft.
 
