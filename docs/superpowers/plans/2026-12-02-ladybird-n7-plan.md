@@ -61,6 +61,6 @@ Rollen wie im [N6-Plan](2026-12-01-ladybird-n6-plan.md#arbeitspakete). **Opus** 
 
 ## Offene Fragen an Peter
 
-1. **JIT-Schutzmodell** (nach N7-A0): Ist ein Umschalten RW↔RX je Seite (W^X bleibt im Kernel) die einzige zulässige Form, oder ist auch eine Doppelabbildung derselben `memfd` (eine Sicht RW, eine RX) zulässig? Sie ist heute schon möglich (siehe N7-A, B4). Vorschlag: beide zulassen, solange keine einzelne Abbildung W+X ist.
+1. **JIT-Schutzmodell** (nach N7-A0): **vorläufig entschieden (Peter, 3.12.): beides erlaubt, als WIP.** Ergibt die Recherche (N7-A0) etwas anderes, wird neu entschieden; für die Story ist noch Zeit. Ursprüngliche Frage: Ist ein Umschalten RW↔RX je Seite (W^X bleibt im Kernel) die einzige zulässige Form, oder ist auch eine Doppelabbildung derselben `memfd` (eine Sicht RW, eine RX) zulässig? Sie ist heute schon möglich (siehe N7-A, B4). Vorschlag: beide zulassen, solange keine einzelne Abbildung W+X ist.
 2. **Suchmaschine** (N7-B3): entschieden, Google.
 3. **Schreibbarer Ort** (N7-B5, B6): entschieden, Profilordner `/home/<benutzer>/.ladybird/`, Downloads in `/home/<benutzer>/Downloads/` (wie Firefox). Schreibbarkeit im Gast noch zu prüfen.
