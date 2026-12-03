@@ -123,7 +123,11 @@ static void paint_menu(Canvas& c, Font& regular)
 
 int main(int argc, char** argv)
 {
-    int rounds = argc > 2 ? std::atoi(argv[2]) : 50;
+    // Die LinuxRun-Probe des Kernels startet jedes Programm mit den festen Argumenten "a1" "b 2" (CosmosLinuxRunProbe);
+    // ungueltige Rundenzahl und fehlende Schriftdatei fallen deshalb auf den Standard zurueck.
+    int rounds = argc > 2 ? std::atoi(argv[2]) : 0;
+    if (rounds <= 0)
+        rounds = 100;
     std::vector<uint32_t> pixels(800 * 560, 0x1f2227);
     Canvas canvas(pixels.data(), 800, 560, 800);
     Font* regular;
