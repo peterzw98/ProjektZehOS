@@ -125,3 +125,11 @@ TCG mit einer vCPU bestand Navigation und Bildvergleich im ersten Lauf. Der Schl
 Der isolierte TCG-Wiederholungslauf auf einer neuen Testplatte bestand mit derselben ISO, demselben signierten Testrepo und unveränderter Fünf-Sekunden-Grenze. Alle 414.162 Bildpunkte stimmten überein, Klick auf X bis Exit 0 dauerte 4,62 Sekunden. Die beiden Läufe zeigen eine Streuung von 0,72 Sekunden. Eine E3-spezifische Ursache lässt sich daraus nicht ableiten.
 
 KVM mit vier vCPUs bestand anschließend drei von drei Läufen mit derselben ISO und demselben Testrepo. Alle Bilder waren pixelgenau. Jeder Klick auf X führte nach 0,50 Sekunden zu Exit 0. Die KVM-Protokolle, der erste TCG-Lauf und seine Wiederholung sind unter `~/zehos-team-pc/agent-nweh-clerk/dispatch/results/n6e3-final/` archiviert.
+
+## N6-E4 Fenstergröße
+
+Der Qt-freie Fensterhost wurde im netzlosen musl-Builder gebaut. Ein Host-Geräte-Stub sandte zwei gültige Größenereignisse, Reset und eine ungültige Größe. Der E3-Vergleichslauf blieb bei der Ausgangsgröße. Der E4-Lauf präsentierte die letzte gültige Größe 958 × 615 mit einem Stride von 1.214 Pixeln und endete geordnet. Alle vier gezielten Python-Pakettests bestanden. Das signierte Testrepo enthält weiterhin WebContent mit 103.702.704 Byte.
+
+Die erste WHPX-Probe installierte zehn Pakete in 364 Sekunden. Ihre Größenprüfung wartete auf serielle Frame-Daten, die in diesem Ablauf erst beim Prozessende vollständig vorlagen. Die korrigierte Probe prüft die Fenstergeometrie sofort per Screenshot und liest beim Exit die präsentierten Größen und den Stride aus dem Protokoll. Die erste Wiederholung zeigte beide Größen und erreichte Exit 0 nach 5,03 Sekunden. Damit verfehlte sie die unveränderte Fünf-Sekunden-Grenze.
+
+Die zweite Wiederholung auf einer Kopie der installierten Testplatte bestand unter WHPX mit einer vCPU. Eingabe, Navigation, Änderung von 798 × 519 auf 958 × 615 und zurück, Terminal und Textshell funktionierten. Nach dem Wiederherstellen der Ausgangsgröße stimmten alle 414.162 Bildpunkte mit der Linux-Referenz überein. Klick auf X bis Exit 0 dauerte 2,79 Sekunden. Für den vergrößerten Inhalt gibt es keinen pixelweisen Referenzvergleich. KVM und TCG stehen aus. Das an den Clerk übergebene Archiv hat SHA-256 `5473f52aa36ffa94bb497e8a4a419e4fa6d1ffabf0aff1401a688b34fa6d8d5f`.
