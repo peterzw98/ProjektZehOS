@@ -202,3 +202,11 @@ Das separate, signierte Testrepo enthält `ladybird 0.0.0-r2` mit acht Abhängig
 Zwei getrennte Caches lieferten bytegleiche signierte Testrepos einschließlich Katalog und Programmen (`diff -qr` ohne Treffer). Der zweite Vollbau hatte eine Kontingentpause. Ein erneuter Aufruf mit unveränderlicher Rezeptkopie bestätigte danach den erfolgreichen Buildmodus. Die Paketierung prüft den Abschlussvermerk, weil eine reine CMake-Konfiguration die vorhandenen Binärdateien stehen lässt.
 
 Ein getrennt gemessener Linklauf des A3-Baus mit `--gc-sections` dauerte 7,16 Sekunden bei maximal 960.188 KiB Prozess-RSS. `WebContent` hatte danach 147.227.672 Byte. Nach `--strip-unneeded` und Einfügen eines GNU-Debuglinks zur externen Debugdatei blieben **105.910.624 Byte (101,005 MiB)**. SHA-256 `52eb4a9279b2c60b3f9c92d1cc5a8b69abe8ea652eda19fbde3e2af3271c1cd6`. Das sind 1.053.024 Byte über der 100-MiB-Grenze. Die Messung fand am getrennten A3-Bau statt. Die gemeinsame Strip-Rezeptintegration und ein Gasttest des gestrippten Pakets stehen aus.
+
+### Größenstufe 1
+
+Der isolierte A3-Bau verwendete GNU Gold aus `binutils-gold=2.45.1-r1`. Gold lehnte den im CMake-Cache für den alten Linker ermittelten Schalter `-z pack-relative-relocs` ab. Der Messbau setzte diesen Cachewert auf nicht unterstützt. Der Vorab-Link mit `--icf=safe`, `--gc-sections` und den vorhandenen Objekten ergab nach dem Strippen 109.875.656 Byte.
+
+Der Vollbau mit `-O3 -DNDEBUG -ffunction-sections -fdata-sections` für C und C++, `--gc-sections` und Gold-ICF bestand bei vier Jobs in 28:09,07 Minuten. GNU time meldete maximal 2.104.284 KiB Prozess-RSS, die Container-cgroup 3.855.626.240 Byte. Nach `--strip-unneeded` und dem GNU-Debuglink misst `WebContent` **104.665.648 Byte**, also 191.952 Byte unter 100 MiB. SHA-256 `6f6c33bc190f3f9ec1329985686eedf8a94518cef17b85fabfb049f0ff3b80d4`.
+
+Das signierte lokale Testrepo enthält diese bytegleiche Datei. Sämtliche zwölf ELF-Programme bleiben unter 100 MiB und ihre Debug-Dateien liegen außerhalb des Testrepos. In einem frischen KVM-Gast mit einer vCPU installierten alle neun Pakete. `js` und der Headless-`Hub` meldeten `LIBJS_JIT=on` und endeten mit Exit 0. Der Hub gab `JITSAMPLE` aus. Die Größenflags wurden in einem getrennten Bau angewandt. Ihre Integration in den gemeinsamen Arbeitsbranch steht aus.
