@@ -192,6 +192,13 @@ internal sealed class Desktop
     // Installierte Paket-Apps: ein offenes Fenster derselben App wird nach vorn geholt statt eine zweite Instanz zu starten.
     private bool OpenExternal(ExternalApplication app)
     {
+        if (app.Launch != null)
+        {
+            // N3-F: natives Programm; seine Fenster stellt Update auf, sobald es ein Bild zeigt (NativeWindows).
+            string? error = app.Launch(NativeWindows);
+            menuStatus = error ?? "";
+            return error == null;
+        }
         for (int index = 0; index < Windows.Count; index++)
         {
             Window window = Windows.GetWindow(index);
@@ -204,7 +211,7 @@ internal sealed class Desktop
         var created = app.Create(painter);
         if (created == null)
         {
-            menuStatus = "Es laeuft bereits eine Paket-App; zuerst beenden.";
+            SetMenuStatus("Es laeuft bereits eine Paket-App; zuerst beenden.");
             return false;
         }
         return OpenApplication(app.Name, AppIcon.Pong, created, 640, 400 + Window.TitleHeight, 680, 440 + Window.TitleHeight);
@@ -270,6 +277,7 @@ internal sealed class Desktop
     {
         display?.Revert();
         Handle(new(InputEventType.Reset));
+        WasmLaunchRequests.MarkDesktopInactive();
     }
 
     private void ToggleMenu()
@@ -281,7 +289,7 @@ internal sealed class Desktop
         menu.Focus(search);
         // Jede Suche beginnt leer; sonst haengt neuer Text an die letzte Suche an und findet nichts.
         search.SetText("");
-        menuStatus = "";
+        SetMenuStatus("");
         menuOpen = true;
         RefreshExternal();
     }
@@ -290,12 +298,14 @@ internal sealed class Desktop
     private void RefreshExternal()
     {
         var apps = listExternal?.Invoke() ?? [];
-        external = new ApplicationEntry[apps.Length];
-        for (int index = 0; index < apps.Length; index++)
+        var entries = new List<ApplicationEntry>(apps.Length);
+        foreach (var app in apps)
         {
-            var app = apps[index];
-            external[index] = new(app.Name, AppIcon.Pong, () => OpenExternal(app));
+            if (app.Shadowed) continue;
+            var shown = app;
+            entries.Add(new(shown.Name, AppIcon.Pong, () => OpenExternal(shown)));
         }
+        external = [.. entries];
         FilterApplications();
         RebuildShortcuts();
     }
@@ -339,7 +349,7 @@ internal sealed class Desktop
 
     private void OpenPowerMenu()
     {
-        menuStatus = "";
+        SetMenuStatus("");
         var rows = new UiRect(0, 0, PopupWidth(powerItems), powerItems.Length * PopupRowHeight + 8);
         OpenPopup(powerItems, power.Bounds.X + power.Bounds.Width - rows.Width, power.Bounds.Y - rows.Height - 8);
     }
@@ -407,12 +417,12 @@ internal sealed class Desktop
         int existing = names.FindIndex(item => string.Equals(item, name, StringComparison.OrdinalIgnoreCase));
         if (existing >= 0) names.RemoveAt(existing);
         // Das Trennzeichen der Einstellungsdatei darf nicht im Namen stehen; mehr Symbole als Plaetze waeren unsichtbar.
-        else if (name.Contains('|', StringComparison.Ordinal)) { menuStatus = "Dieser Name kann nicht auf den Desktop gelegt werden."; return; }
-        else if (shortcuts.Count >= Math.Min(DesktopSettings.MaximumShortcuts, desktopIcons.Capacity)) { menuStatus = "Kein freier Platz fuer weitere Desktopsymbole."; return; }
+        else if (name.Contains('|', StringComparison.Ordinal)) { SetMenuStatus("Dieser Name kann nicht auf den Desktop gelegt werden."); return; }
+        else if (shortcuts.Count >= Math.Min(DesktopSettings.MaximumShortcuts, desktopIcons.Capacity)) { SetMenuStatus("Kein freier Platz fuer weitere Desktopsymbole."); return; }
         else names.Add(name);
         // Apply speichert sofort; ohne Laufwerk gilt die Auswahl nur fuer die Sitzung und der Grund wird angezeigt.
         var result = Preferences.Apply(Preferences.Settings with { Shortcuts = [.. names] });
-        menuStatus = result.IsOK() ? "" : Preferences.Status;
+        SetMenuStatus(result.IsOK() ? "" : Preferences.Status);
         RebuildShortcuts();
     }
 
@@ -441,7 +451,12 @@ internal sealed class Desktop
         if (value.Type is InputEventType.KeyDown or InputEventType.KeyUp)
         {
             bool down = value.Type == InputEventType.KeyDown;
-            if (value.KeyCode == (byte)PhysicalKey.Alt) { alt = down; return; }
+            if (value.KeyCode == (byte)PhysicalKey.Alt)
+            {
+                alt = down;
+                if (!menuOpen || !down) Windows.HandleNativeAlt(value);
+                return;
+            }
             if (value.KeyCode == (byte)PhysicalKey.Control) control = down;
             if (alt && control && down && WorkspaceShortcut(value.KeyCode)) return;
             if (value.KeyCode == (byte)PhysicalKey.LeftShift) leftShift = down;
@@ -455,6 +470,12 @@ internal sealed class Desktop
                 return;
             }
             if (down && value.KeyCode == (byte)PhysicalKey.Escape && (ClosePopup() || CloseMenu())) return;
+            if (alt && !control && !leftShift && !rightShift && Windows.HasNativeAlt
+                && value.KeyCode is (byte)PhysicalKey.Left or (byte)PhysicalKey.Right)
+            {
+                Windows.Handle(value);
+                return;
+            }
         }
         if (alt && value.Type is InputEventType.KeyDown or InputEventType.Text) return;
         if (Windows.HasPointerCapture && value.Type is InputEventType.PointerMove or InputEventType.PointerDown or InputEventType.PointerUp or InputEventType.PointerScroll)
@@ -564,11 +585,11 @@ internal sealed class Desktop
         try
         {
             var result = shell.ExecuteLine(command, output);
-            menuStatus = result.IsOK() ? "Energieaktion wurde nicht ausgefuehrt." : result.Message;
+            SetMenuStatus(result.IsOK() ? "Energieaktion wurde nicht ausgefuehrt." : result.Message);
         }
         catch (Exception error)
         {
-            menuStatus = "Energieaktion fehlgeschlagen: " + error.Message;
+            SetMenuStatus("Energieaktion fehlgeschlagen: " + error.Message);
         }
         finally { shell.Close(); }
     }
@@ -589,6 +610,19 @@ internal sealed class Desktop
 
     private const int FooterHeight = 64;
 
+    // Eine lange Meldung bricht auf zwei Zeilen um und nimmt dem Kachelraster dafuer eine Zeile; deshalb neu anordnen.
+    private void SetMenuStatus(string value)
+    {
+        if (value == menuStatus) return;
+        menuStatus = value;
+        LayoutMenu();
+    }
+
+    internal UiRect MenuListBounds => appList.Bounds;
+    internal int MenuHintTop => HintTop;
+    internal int MenuSelectedIndex => appList.SelectedIndex;
+    internal int MenuTileAt(int x, int y) => appList.IndexAt(x, y);
+
     private void LayoutMenu()
     {
         // Mittig ueber der Taskleiste wie in Windows 11; unten nur Benutzer und Ein/Aus.
@@ -600,12 +634,15 @@ internal sealed class Desktop
         power.Bounds = new(menuBounds.X + menuWidth - 24 - 44, footerTop + (FooterHeight - 44) / 2, 44, 44);
         int listTop = AppsHeaderTop + glyphHeight + 8;
         appList.Bounds = new(left, listTop, inner, Math.Max(48, HintTop - 8 - listTop));
+        // Schrumpft das Raster (zweizeilige Meldung), darf die Kachel, die sie ausgeloest hat, nicht aus dem Bild rutschen.
+        appList.EnsureSelectedVisible();
     }
 
     private void LayoutIcons() => desktopIcons.Bounds = new(8, 8, Math.Max(1, width - 16), Math.Max(1, height - BarHeight - 16));
 
     private int AppsHeaderTop => search.Bounds.Y + search.Bounds.Height + 20;
-    private int HintTop => menuBounds.Y + menuBounds.Height - FooterHeight - 12 - glyphHeight;
+    private int StatusLines => UiTileGrid.Wrap(menuStatus, Math.Max(1, (menuBounds.Width - 48) / glyphWidth)).Item2.Length > 0 ? 2 : 1;
+    private int HintTop => menuBounds.Y + menuBounds.Height - FooterHeight - 12 - StatusLines * glyphHeight;
     private int ClockWidth => 5 * glyphWidth + 32;
     private int TrayWidth => getNetwork == null ? 0 : 40;
     internal UiRect TrayBounds => new(width - ClockWidth - TrayWidth, height - 48, TrayWidth - 4, 40);
@@ -634,8 +671,47 @@ internal sealed class Desktop
     internal UiRect PagerBounds(int index) =>
         new(width - ClockWidth - TrayWidth - (WindowManager.WorkspaceCount - index) * PagerSlot - 8, height - 46, PagerSlot, 36);
 
+    /// <summary>N3-F: Fensterhost für <c>/dev/zehos</c>; native Programme dieses Desktops legen ihre Fenster hier an.</summary>
+    public Apps.Native.NativeWindowHost NativeWindows { get; } = new();
+
+    // Fenster nativer Programme, die seit dem letzten Durchlauf ihr erstes Bild gezeigt haben. Ohne Platz gilt das Fenster für das
+    // Programm als geschlossen (POLLHUP), statt dass sein Present ewig auf ein Zeichnen wartet.
+    private void ShowNativeWindows()
+    {
+        foreach (Apps.Native.NativeWindowApp app in NativeWindows.TakePending())
+        {
+            if (app.IsCloseRequested) continue;
+            if (!OpenApplication(app.Title, AppIcon.Pong, app, 320, 240 + Window.TitleHeight, app.Width, app.Height + Window.TitleHeight))
+            {
+                menuStatus = "Kein Platz fuer ein weiteres Fenster.";
+                app.Refuse();
+            }
+        }
+    }
+
+    // N5-H: run --pkg <id> --wasm; öffnet immer die v1-Version, auch wenn das Menü für die id den nativen Eintrag zeigt.
+    private void OpenRequestedWasm()
+    {
+        WasmLaunchRequests.MarkDesktopActive();
+        while (WasmLaunchRequests.TryTake(out string id))
+        {
+            ExternalApplication? target = null;
+            foreach (var app in listExternal?.Invoke() ?? []) if (app.Launch == null && app.Id == id) target = app;
+            if (target == null) menuStatus = "Keine Wasm-App " + id + " installiert.";
+            else
+            {
+                // Review #792 P3(1): Das Terminal hat nur die Anforderung gemeldet; jeder Fehlschlag steht im Startmenü.
+                menuStatus = "";
+                if (!OpenExternal(target) && menuStatus.Length == 0) menuStatus = "Kein Platz fuer ein weiteres Fenster (Wasm-App " + id + ").";
+            }
+            sceneDirty = true;
+        }
+    }
+
     public void Update(long milliseconds)
     {
+        ShowNativeWindows();
+        OpenRequestedWasm();
         if (getNetwork != null && milliseconds / 500 != networkSample)
         {
             networkSample = milliseconds / 500;
@@ -844,7 +920,12 @@ internal sealed class Desktop
         painter.Text(surface, user, left + 44, footer + (FooterHeight - glyphHeight) / 2, power.Bounds.X - left - 56);
         menu.Draw(surface, painter, 0, 0, popup.Length == 0);
         if (matches.Count == 0) painter.Text(surface, "Keine Programme gefunden", left + 12, appList.Bounds.Y + 12, inner - 24, UiPainter.Secondary);
-        if (menuStatus.Length > 0) painter.Text(surface, menuStatus, left, HintTop, inner, UiPainter.Danger);
+        if (menuStatus.Length > 0)
+        {
+            var (line1, line2) = UiTileGrid.Wrap(menuStatus, Math.Max(1, inner / glyphWidth));
+            painter.Text(surface, line1, left, HintTop, inner, UiPainter.Danger);
+            if (line2.Length > 0) painter.Text(surface, line2, left, HintTop + glyphHeight, inner, UiPainter.Danger);
+        }
         else if (matches.Count > 0) painter.Text(surface, "Rechtsklick: auf Desktop legen", left, HintTop, inner, UiPainter.Secondary);
         if (popup.Length > 0) RenderPopup(surface);
     }

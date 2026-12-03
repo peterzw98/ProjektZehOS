@@ -8,7 +8,7 @@ SPEC.toml enthaelt die Manifestfelder ohne Dateizeilen (Beispiel und Regeln in d
 ausfuehrbar sind, nennt die Liste exec (nur Pfade); Hash und Groesse rechnet das Werkzeug aus. Schluessel und Signatur
 kommen unveraendert aus scripts/build-package.py (OpenSSL, Ed25519); dessen Befehle fuer Version 1 bleiben gleich.
 
-Format 2 ist noch nicht an pkg, Kernel oder Server angeschlossen. Das Werkzeug fuehrt keine Paketinhalte aus, ruft keine
+Format 2 erreicht die Shell ueber "pkg native" (Server noch nicht). Das Werkzeug fuehrt keine Paketinhalte aus, ruft keine
 Shell auf und gibt Text aus Spec, Argumenten oder Repository nur gefiltert (druckbares ASCII, hoechstens 64 Zeichen) wieder.
 """
 
@@ -51,10 +51,18 @@ MAX_ENTRIES = 4096
 MAX_GENERATION = 9_999_999_999          # hoechstens zehn Ziffern (PackageManifest2.TryParseSize)
 MAX_SPEC = 1024 * 1024
 CHUNK = 1024 * 1024
-# PEM-Kopf eines privaten Schluessels (PKCS#8, ENCRYPTED, RSA, EC, OPENSSH, PGP ... BLOCK). Ein so markierter Inhalt wird nie
-# signiert, auch nicht als Kopie der Schluesseldatei; ein Schluessel ohne PEM-Huelle (DER, roh) faellt nicht auf.
+# PEM-Kopf eines privaten Schluessels (PKCS#8, ENCRYPTED, RSA, EC, OPENSSH, PGP ... BLOCK). Ein Kopf zaehlt nur, wenn danach (nach
+# Leerraum und PEM-Kopfzeilen wie "Proc-Type:") ein Base64-Koerper von mindestens 16 Zeichen folgt; dasselbe Literal ohne Koerper
+# (etwa der PEM-Parser von mbedTLS in libcurl.so) ist kein Schluessel. Ein so markierter Inhalt wird nie signiert, auch nicht als
+# Kopie der Schluesseldatei; ein Schluessel ohne PEM-Huelle (DER, roh) faellt nicht auf.
 PRIVATE_KEY = re.compile(rb"-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----")
 PRIVATE_KEY_OVERLAP = 80
+PRIVATE_KEY_BODY = 16
+PRIVATE_KEY_MAX_PENDING = 64 * 1024     # laengerer Leerraum nach einem Kopf: abgelehnt (fail closed)
+_PEM_SPACE = frozenset(b" \t\r\n")
+_PEM_NAME = re.compile(rb"[A-Za-z0-9-]+:")
+_PEM_NAME_PART = re.compile(rb"[A-Za-z0-9-]*\Z")
+_B64_RUN = re.compile(rb"[A-Za-z0-9+/]*")
 
 # Eigene Muster mit fullmatch: "$" in re.match liesse ein abschliessendes LF durch ("hello\n").
 ID = re.compile(r"[a-z0-9][a-z0-9-]{0,47}")
@@ -390,6 +398,55 @@ def read_regular(path: Path, limit: int, what: str) -> bytes:
     return data
 
 
+def _classify_pem_body(buf: bytes, start: int, final: bool) -> str:
+    """Was folgt auf einen PEM-Kopf ab start: "key" (Base64-Koerper), "safe" oder "pending" (Puffer endet vor der Entscheidung).
+
+    Base64-Zeichen werden ueber Leerraum und literale Backslash-n/r/t (JSON, YAML, Env) hinweg summiert; auch kurze Zeilen zaehlen."""
+    i, n = start, len(buf)
+    count = 0
+    while True:
+        while i < n and buf[i] in _PEM_SPACE:
+            i += 1
+        if i == n:
+            return "safe" if final else "pending"
+        if buf[i] == 0x5C:  # Backslash: literaler Zeilenumbruch wie Leerraum
+            if i + 1 == n:
+                return "safe" if final else "pending"
+            if buf[i + 1] in b"nrt":
+                i += 2
+                continue
+            return "safe"
+        if count == 0 and _PEM_NAME.match(buf, i):
+            eol = i
+            while eol < n and buf[eol] not in b"\r\n\\":
+                eol += 1
+            if eol == n:
+                return "safe" if final else "pending"
+            i = eol
+            continue
+        if count == 0 and not final and _PEM_NAME_PART.match(buf, i):
+            return "pending"
+        run = _B64_RUN.match(buf, i).end() - i
+        if run == 0:
+            return "safe"
+        count += run
+        if count >= PRIVATE_KEY_BODY:
+            return "key"
+        i += run
+
+
+def scan_private_key(buf: bytes, final: bool) -> int | None:
+    """Wirft PackageError bei Kopf mit Base64-Koerper; sonst Anfang des noch unentschiedenen Kopfes (oder None)."""
+    pending = None
+    for match in PRIVATE_KEY.finditer(buf):
+        verdict = _classify_pem_body(buf, match.end(), final)
+        if verdict == "key":
+            raise PackageError("Inhalt enthaelt einen privaten Schluessel (PEM)")
+        if verdict == "pending":
+            pending = match.start()
+    return pending
+
+
 def copy_hashed(source: Path, destination: Path, budget: int) -> tuple[int, str]:
     """Kopiert und hasht dieselben Bytes in einem Durchgang; Groesse und Hash beschreiben genau die geschriebene Kopie."""
     digest = hashlib.sha256()
@@ -400,12 +457,25 @@ def copy_hashed(source: Path, destination: Path, budget: int) -> tuple[int, str]
             size += len(chunk)
             if size > budget:
                 raise PackageError("Paketinhalt groesser als 1 GiB.")
-            # Ganze Datei durchsuchen; der Ueberlapp findet auch einen Kopf, der ueber eine Blockgrenze reicht.
-            if PRIVATE_KEY.search(tail + chunk):
-                raise PackageError(f"Inhalt enthaelt einen privaten Schluessel (PEM): {quote(source)}")
-            tail = (tail + chunk)[-PRIVATE_KEY_OVERLAP:]
+            # Ganze Datei durchsuchen; der Ueberlapp findet auch einen Kopf, der ueber eine Blockgrenze reicht, und ein noch
+            # unentschiedener Kopf (Leerraum bis Blockende) bleibt samt Rest im Puffer.
+            buf = tail + chunk
+            try:
+                pending = scan_private_key(buf, False)
+            except PackageError:
+                raise PackageError(f"Inhalt enthaelt einen privaten Schluessel (PEM): {quote(source)}") from None
+            if pending is not None:
+                tail = buf[pending:]
+                if len(tail) > PRIVATE_KEY_MAX_PENDING:
+                    raise PackageError(f"Inhalt enthaelt einen privaten Schluessel (PEM): {quote(source)}")
+            else:
+                tail = buf[-PRIVATE_KEY_OVERLAP:]
             digest.update(chunk)
             writer.write(chunk)
+    try:
+        scan_private_key(tail, True)
+    except PackageError:
+        raise PackageError(f"Inhalt enthaelt einen privaten Schluessel (PEM): {quote(source)}") from None
     return size, digest.hexdigest()
 
 

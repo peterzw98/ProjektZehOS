@@ -33,6 +33,9 @@ BEGIN = re.compile(r"LINUX_RUN begin (\S+) size=(\d+)")
 OUT = re.compile(r"LINUX_RUN out (.*)$")
 STATUS = re.compile(r"LINUX_RUN status (\S+) (exit \d+|signal \d+|notrun)(?: \((.*)\))?\s*$")
 DONE = re.compile(r"LINUX_RUN done count=(\d+)")
+TIME = re.compile(r"LINUX_RUN time (\S+) (.*)$")  # N4-S5: Laufzeit und TLB-Abschuesse je Programm, nicht verglichen
+# N5-J F1 (Review P3): Threads mit Kernelstapel-Waechter je Programm; armed=0 heisst, die Probe haette nichts geprueft -> Fehler.
+CANARY = re.compile(r"LINUX_RUN canary (\S+) armed=(\d+) failed=(\d+)")
 _probe = None
 
 
@@ -81,6 +84,9 @@ def parse(log: str) -> tuple[dict[str, dict], bool]:
             entry["status"] = m.group(2)
             entry["detail"] = m.group(3) or ""
             current = None
+        elif m := CANARY.search(line):
+            entry = results.setdefault(m.group(1), {"out": [], "status": None, "detail": ""})
+            entry["canary"] = (int(m.group(2)), int(m.group(3)))
     return results, DONE.search(log) is not None
 
 
@@ -111,6 +117,16 @@ def evaluate(results: dict[str, dict], done: bool, wanted: dict) -> list[str]:
             continue
         if got["status"] != status:
             problems.append(f"{name}: Status {got['status']!r} statt {status!r} {got['detail']}".rstrip())
+        # Review F1 P3: Der Probe-Bau schreibt die canary-Zeile fuer jedes Programm. Fehlt sie, kein Thread gesichert (armed=0) oder ein
+        # Thread ungesichert (failed>0), waere der Lauf gruen, ohne den Stapel geprueft zu haben. Ein Programm, das erwartet nicht laeuft,
+        # legt keinen Waechter an.
+        if status != "notrun":
+            if "canary" not in got:
+                problems.append(f"{name}: canary-Zeile fehlt")
+            elif got["canary"][0] == 0:
+                problems.append(f"{name}: Kernelstapel-Waechter in keinem Thread angelegt (failed={got['canary'][1]})")
+            elif got["canary"][1] > 0:
+                problems.append(f"{name}: Kernelstapel-Waechter in {got['canary'][1]} Thread(s) nicht angelegt (armed={got['canary'][0]})")
         if lines is not None and got["out"] != lines:
             problems.append(f"{name}: Ausgabe {got['out']!r} statt {lines!r}")
     for name in results:
@@ -149,8 +165,12 @@ def run_once(args, number: int, wanted: dict) -> bool:
             time.sleep(0.5)
         results, done = parse(text())
         problems = evaluate(results, done, wanted)
+        times = {m.group(1): m.group(2).strip() for m in (TIME.search(l) for l in text().splitlines()) if m}
         for name, got in results.items():
-            print(f"  {name}: {got['status']} {got['detail']} out={got['out']!r}".rstrip(), flush=True)
+            extra = f" [{times[name]}]" if name in times else ""
+            if "canary" in got:
+                extra += f" [canary armed={got['canary'][0]} failed={got['canary'][1]}]"
+            print(f"  {name}: {got['status']} {got['detail']} out={got['out']!r}{extra}".rstrip(), flush=True)
         verdict = "PASS" if not problems else "FAIL " + "; ".join(problems)
         print(f"Lauf {number} {args.accel} smp={args.smp}: {verdict} ({time.monotonic() - started:.0f} s, {work})", flush=True)
         return not problems

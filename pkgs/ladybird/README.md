@@ -1,0 +1,174 @@
+# Ladybird ohne Qt für ZehOS vorbereiten
+
+Der Qt-freie Vollbau und die ELF-Prüfung aller zwölf Ziele liefen in WSL ohne Container-Netz. Die Programme und Ressourcen liegen in einem signierten lokalen Testrepo.
+
+## Quelle und Patches
+
+Ladybird `6fba5b78a1043fe93b3451204e04dcc0e3bd983a` stammt aus dem [Quellarchiv des Upstreams](https://codeload.github.com/LadybirdBrowser/ladybird/tar.gz/6fba5b78a1043fe93b3451204e04dcc0e3bd983a).
+
+```text
+SHA-256  28adad1c17dc31c0d1b7f6e95dc86e572c8863238a26f47823269498a688e4f5
+```
+
+`ENABLE_GUI_TARGETS=OFF` lässt `Services` und Teile der Browserbibliotheken aus. Der neue Schalter `ENABLE_QT_FRONTEND=OFF` lässt bei `ENABLE_GUI_TARGETS=ON` nur die Qt-Suche und das UI-Frontend aus. Der Hub und seine Dienste bleiben in der Zielmenge. Patch 0006 lässt für curl die vcpkg-Features `openssl` und `websockets` stehen. Brotli, HTTP/2, HTTP/3 und zstd sind für die gemeinsame N5-C-Laufzeit vorerst deaktiviert. Patch 0007 bindet `CURL::libcurl` an die N5-C-Bibliothek, sobald `ZEHOS_SYSROOT` gesetzt ist. Die CMake-Suchparameter allein hatten den vcpkg-Config-Import nicht überstimmt.
+
+Die ersten vier musl-Patches stammen aus `task/ladybird-n1d2-alles` bei `99fb75b7` und umfassen 87 geänderte Zeilen. Der Qt-Patch fügt fünf Zeilen hinzu und entfernt zwei. Der curl-Feature-Patch und der FFmpeg-Feature-Patch fügen jeweils eine Zeile hinzu und entfernen fünf. Der Sysroot-Import für curl fügt 14 Zeilen hinzu und entfernt eine.
+
+```sh
+recipe="$PWD/pkgs/ladybird"
+for patch in "$recipe"/patches/*.patch; do
+    git -C "$src" apply --check "$patch"
+    git -C "$src" apply "$patch"
+done
+```
+
+## Cargo-Quellen für den netzlosen Bau
+
+Die Lockdatei im Hauptverzeichnis enthält 423 Registry-Pakete mit Prüfsumme und 32 lokale Einträge. Die zweite Lockdatei gehört zu Flap. Das Skript vendort beide mit `--locked` und prüft beide Metadatensätze mit leerem Cargo-Cache und `--offline`. Erzeuge das Archiv unter Linux oder WSL mit GNU tar und GNU Coreutils. Im Alpine-Builder wird es nur entpackt und verwendet.
+
+```sh
+bash pkgs/ladybird/prepare-cargo-vendor.sh "$src" "$work/cargo-vendor.tar.gz"
+```
+
+Mit Cargo 1.96.1 waren zwei Archive aus dem gefüllten lokalen Cache bytegleich. SHA-256 `72c04cc0d742a039c921bc4adcc7f50b21b2fdd12d21355fc508851387d5a149`. Cargo 1.98.0 aus dem N3-D-Container hat beide Lockdateien aus dem entpackten Archiv ohne Netzwerk und ohne vorgefüllten Registry-Cache aufgelöst. Nach dem Entpacken liegen `.cargo/config.toml` und `vendor/` nebeneinander. Cargo bestimmt den Vendor-Pfad relativ zum Elternordner von `.cargo`. [Cargo-Dokumentation](https://doc.rust-lang.org/cargo/reference/config.html#config-relative-paths)
+
+## Vorbereitung mit Netz
+
+Vor der Konfiguration werden der N3-D-Sysroot mit den N5-C-Bibliotheken und das Cargo-Archiv bereitgestellt. Der Bausysroot braucht außerdem die Linux-UAPI-Header `linux`, `asm` und `asm-generic` aus `linux-headers=7.0.0-r1` des N3-D-Builders.
+
+Der HSTS-Datensatz von Chromium `9b11d8e5ba397c2b843defa634210e8baabfc925` gehört nach `$cache/HSTSPreload/transport_security_state_static.json`. SHA-256 nach Base64-Dekodierung `fafed0c6c578cd51575a9808137db1268b44c55b31b41dd5a1ff1d5b8e475018`. Ladybirds HSTS-Generator erzeugte aus dieser Datei Header und Implementierung. [Chromium-Datensatz](https://chromium.googlesource.com/chromium/src/+/9b11d8e5ba397c2b843defa634210e8baabfc925/net/http/transport_security_state_static.json?format=TEXT)
+
+Baue das Zusatzimage mit den versionierten Werkzeugen. `base_image` bezeichnet das bereits lokal gebaute N3-D-Image mit Manifest-Digest. Dieser Schritt braucht Zugriff auf Alpine. Halte den ermittelten Digest für alle folgenden Läufe fest.
+
+```sh
+podman build --pull=never --build-arg "ZEHOS_BUILDER_IMAGE=$base_image" \
+    -t localhost/zehos-ladybird-builder pkgs/ladybird
+podman image inspect --format '{{.Digest}}' localhost/zehos-ladybird-builder
+```
+
+Lege den Arbeitsordner auf dem nativen WSL-Dateisystem an. Er enthält `source/`, `build/`, `sysroot/`, `cache/`, `host-home/` und den Story-Stand `f9a04c9b` mit der N3-D-Toolchain unter `project/`. vcpkg liegt am Baseline-Commit `8f363bdc11359ede4bc51e5eb32a2617538049c8` als echtes Verzeichnis unter `source/Build/vcpkg-distribution/`. Im Container zeigen `source/Build/distribution` auf `/work/build` und `source/Build/caches` auf `/work/cache`.
+
+Der geprüfte Lauf übernahm den vcpkg-Quellcache aus der früheren musl-Probe desselben Commits. SHA-256 des dort gebauten vcpkg-Programms `a47694e8a09c49991e8689b0e1e11daf6459353b7f8e38870211b5681bbd68a7`. Bei leerem Cache für den unten gezeigten vcpkg-Aufruf während der Vorbereitung `--network=none` weglassen und `--fetch` an den Python-Aufruf anhängen. Die Portrezepte prüfen ihre Quellarchive. Der optionale lokale Binärcache liegt unter `cache/vcpkg-binary-cache/` und wird beim Restore über die vcpkg-ABI-Hashes bestimmt.
+
+## Netzloser Bau
+
+Setze `image` auf `localhost/zehos-ladybird-builder@sha256:…` mit dem festgehaltenen Digest. Der vcpkg-Lauf ohne `--fetch` befüllt `build/vcpkg_installed/`.
+
+```sh
+podman run --rm --pull=never --network=none --read-only --userns=keep-id --user "$(id -u):$(id -g)" \
+    --tmpfs /tmp:rw,exec,nosuid,nodev --volume "$work:/work:rw" --workdir /work/source \
+    --env HOME=/work/host-home --env LADYBIRD_SOURCE_DIR=/work/source \
+    --env LADYBIRD_MAIN_SOURCE_DIR=/work/source --env VCPKG_ROOT=/work/source/Build/vcpkg-distribution \
+    --env VCPKG_FORCE_SYSTEM_BINARIES=1 --env VCPKG_MAX_CONCURRENCY=2 \
+    --entrypoint /usr/bin/python3 "$image" \
+    Meta/ladybird.py deps --preset Distribution --cc gcc --cxx g++ --jobs 2
+
+mkdir -p "$work/vendor-bundle"
+tar -xzf "$work/cargo-vendor.tar.gz" -C "$work/vendor-bundle"
+podman run --rm --pull=never --network=none --read-only --userns=keep-id --user "$(id -u):$(id -g)" \
+    --tmpfs /tmp:rw,exec,nosuid,nodev --volume "$work:/work:rw" \
+    --volume "$PWD/pkgs/ladybird/build-headless.sh:/build-headless.sh:ro" \
+    --entrypoint /bin/bash "$image" /build-headless.sh /work 2
+```
+
+Mit `--env N6_CONFIGURE_ONLY=1` endet der Container nach erfolgreicher Konfiguration und Prüfung der RequestServer-Linkzeile. Der Vollbau misst Laufzeit und maximalen Prozess-RSS mit GNU time. Wenn verfügbar, schreibt er das Speichermaximum des Containers nach `build/memory-peak-bytes.txt`.
+
+Compiler und Laufzeitprüfung bestätigten für den RequestServer `curl/curl.h`, `libcurl.so.4`, `libcrypto.so.3` und `libssl.so.3` aus dem N5-C-Sysroot. Der vcpkg-Curl-Overlay enthält zwei lokale Änderungen am Connection-Polling, die N5-C nicht übernimmt. Gleichzeitige Requests und Wiederverwendung einer Verbindung sind deshalb Teil der Netzabnahme in N6-F.
+
+Für den Vollbau werden die Hub-Dienste und `js` als Ziele gewählt. Der Build deaktiviert `cpptrace`, damit LibGC libdwarf unter LGPL nicht statisch einbindet. LibGC nutzt den Upstream-Fallback mit `backtrace.h`, sofern der Header verfügbar ist. Patch 0008 schaltet das Vulkan-Feature von FFmpeg und damit seine libdrm-Anbindung ab. Der Software-Decoder dav1d bleibt erhalten. `js` verwendet wie in der N1-Probe das statische ncursesw-Archiv des versionierten Build-Images.
+
+## Bauprotokoll und Lizenzen
+
+Der erste Vollbau absolvierte mit zwei Jobs 2.814 Ninja-Schritte in 1:48:34. GNU time meldete 3.283.052 KiB maximalen Prozess-RSS, die Container-cgroup 7,18 GiB Speichermaximum. Die erste ELF-Prüfung fand zwei zusätzliche dynamische Abhängigkeiten im Builder. Für den geprüften Endstand wurde FFmpeg ohne Vulkan neu gebaut. `js` wurde mit statischem ncursesw neu gelinkt. Der anschließende inkrementelle Build für die FFmpeg-Änderung lief 14,41 Sekunden. Der zweite Vollbau und der Vergleich der ELF-Dateien stehen in der [N6-B-Abnahme](ABNAHME.md).
+
+Bei allen zwölf finalen ELF-Dateien waren die Laufzeitbibliotheken im N3-D/N5-C-Sysroot auflösbar. Der musl-Loader des Builders war bytegleich mit dem aus dem Sysroot. Die Prüfung fand keinen ELF-Suchpfad und keine dynamischen Abhängigkeiten von Qt, libdwarf, libdrm oder ncursesw.
+
+Das Lizenzinventar erfasste 38 statisch eingebundene vcpkg-Archive aus 27 Ports mit Lizenztext sowie die Lizenzangaben aller 423 vendorten Rust-Abhängigkeiten. Statisches ncursesw kommt zusätzlich aus dem versionierten Alpine-Build-Image.
+
+## N6-B im lokalen Testrepo
+
+`ladybird` enthält die zwölf Programme unter `/usr/lib/ladybird/bin/`. Der vorgesehene Headless-Aufruf nimmt eine URL entgegen, etwa `run --pkg /usr/lib/ladybird/bin/Hub --headless=text --disable-sandbox file:///data/static.html`. Der Lauf dieses Programms im Gast gehört zur Headless-Abnahme. `ladybird-libs` enthält die Ressourcen des statischen Baus und die Lizenztexte der vcpkg-Ports. `icu-data` installiert die vom Programm relativ zur eigenen Datei gesuchten Daten unter `/usr/lib/ladybird/share/Lagom/icu/`. `fonts-dejavu` enthält DejaVu 2.37 und die Konfiguration für das in Ladybird statisch gelinkte Fontconfig. `musl`, `libcxx`, `openssl`, `libcurl` und `ca-certificates` ergänzen die Kette aus N3-D und N5-C. Der Desktop-Einstieg `/usr/bin/ladybird` gehört zu N6-E.
+
+Entpacke das [offizielle Archiv `dejavu-fonts-ttf-2.37.tar.bz2`](https://dejavu-fonts.github.io/Download.html) nach Prüfung der SHA-256 `fa9ca4d13871dd122f61258a80d01751d603b4d3ee14095d65453b4e846e17d7`. Die fünf vorhandenen Laufzeitpakete liegen mitsamt `manifest.toml` und `files/` unter `$work/packages/<id>/`. Verwende einen eigenen Testschlüssel. Für den Gastbau wird nur dessen `public.b64` gebraucht.
+
+```sh
+python3 scripts/build-package.py keygen "$test_key_dir"
+python3 scripts/build-ladybird-test-repo.py \
+    --work "$work" --dejavu "$dejavu" --key "$test_key_dir/private.pem" --repo "$repo"
+ZEHOS_QEMU_SMP=1 python3 scripts/test-ladybird-package-guest.py \
+    --iso "$iso" --repo "$repo" --work "$run1" --accel kvm
+ZEHOS_QEMU_SMP=4 python3 scripts/test-ladybird-package-guest.py \
+    --iso "$iso" --repo "$repo" --work "$run4" --accel kvm
+```
+
+Baue das Test-ISO mit `-p:ZehOSWasm=true`, `-p:ZehOSLinuxRun=true` und `-p:ZehOSPackageKeyPath=<Testschlüsselordner>/public.b64`. Im Gast lädt `pkg native update --from /data/testrepo` zuerst den signierten Katalog. Dann installiert `pkg native install --from /data/testrepo ladybird` die Kette. Die Probe prüft die Installation und Entfernung auf jeweils einer neu erzeugten Datenplatte. Sie startet keinen Browser.
+
+### ELF, Lizenzen und erneutes Linken
+
+Führe die beiden Prüfungen im selben netzlosen Builder wie den Vollbau aus, mit `$work` unter `/work` und dem Rezept unter `/recipe`. Die Relink-Probe braucht einen beschreibbaren Ordner zur Ablage der Kopien.
+
+```sh
+bash /recipe/check-headless.sh /work > /work/elf-und-lizenzen.txt
+python3 /recipe/check-lgpl-relink.py /work/build /work/relink > /work/relink.txt
+```
+
+Das ELF-Skript verwendet den musl-Loader aus dem Sysroot und protokolliert die Auflösung, die statischen Archive je Programm und die Lizenzangaben der Rust-Vendor-Quellen. Der Lizenztest meldet aus `libavutil-ladybird.a` die tatsächlich wirksame Lizenz und Konfiguration. FFmpeg 9.0.2 meldete `LGPL version 2.1 or later`. `--enable-gpl`, `--enable-version3` und `--enable-nonfree` fehlten, und `--disable-vulkan` war gesetzt. [FFmpeg-Lizenzhinweise](https://ffmpeg.org/legal.html)
+
+Die vcpkg-Ports libidn2 2.3.7 und libunistring 1.2 liefern laut ihrem `copyright` jeweils die Bibliothek unter LGPL-3.0-or-later oder GPL-2.0-or-later. Für die statischen Bibliotheken in diesem Testbau wird LGPL-3.0-or-later gewählt. Die Probe kopiert die betroffenen vcpkg-Archive, ergänzt je Archiv ein Testsymbol und linkt die betroffenen Programme mit der gespeicherten Ninja-Linkzeile erneut. Der Linker muss jedes Testsymbol aus der Ersatzkopie auflösen. Das Original aus dem Vollbau und der signierte Paketsatz behalten ihren Inhalt.
+
+Der Paketsatz bleibt auf die lokale Abnahme beschränkt. Für eine spätere Weitergabe müssten zusammengehörige Quellarchive, Port-Patches, Anwendungsobjekte, Werkzeuge und Linkanweisungen bereitgestellt werden. [LGPL 2.1, Abschnitt 6](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html) · [LGPL 3, Abschnitt 4](https://www.gnu.org/licenses/lgpl-3.0.html)
+
+## N6-E1 ZehOS-Fenster
+
+`ui-zehos-1-host.patch` fügt das Qt-freie Ziel `ladybird-zehos` hinzu. Setze beim Aufruf von `build-headless.sh` im Container zusätzlich `N6_WITH_ZEHOS_FRONTEND=1`. Der Builder verwendet die Header und die Bibliothek aus dem N3-D-Sysroot.
+
+Für ein lokales Menü-Testrepo baue zusätzlich `libzehos` unter `$work/packages/libzehos` und übergib `--with-frontend` an `build-ladybird-test-repo.py`. Der Menüeintrag **Ladybird** startet das ELF unter `/usr/lib/ladybird/bin/ladybird-zehos`. `/usr/bin/ladybird` ist der öffentliche Link darauf. Der ZehOS-Menüstart lädt die im Testpaket abgelegte [static.html](../../experiments/Ladybird.Probe/pages/static.html).
+
+Der Hub besitzt genau einen CPU-View. Das Frontend prüft Pixelformat, Abmessungen und Zeilenabstand in Bytes und übergibt den Stride in Pixeln. Ein eigener Worker hält die letzte Bildkopie und ruft `zehos_present`, `zehos_should_exit` und `zehos_close` auf. Beim Schließen verlässt das Frontend den Hub-Eventloop und zerstört den View. Die Plattformfunktionen ohne E1-Implementierung melden sich beim ersten Aufruf.
+
+Erzeuge die Linux-Referenz mit demselben Bau und denselben Schriften. `Hub --headless=screenshot --disable-sandbox --window-width=798 --window-height=519 --screenshot-path=<Referenz.png> file:///<Pfad>/static.html` kann die ganze Seite speichern. Die Gastprobe verwendet daraus den sichtbaren Bereich und vergleicht jeden RGB-Kanal mit Toleranz 1.
+
+```sh
+ZEHOS_QEMU_SMP=1 python3 scripts/test-ladybird-window-guest.py \
+    --iso "$iso" --repo "$repo" --reference "$reference" --work "$run1" --accel kvm
+ZEHOS_QEMU_SMP=4 python3 scripts/test-ladybird-window-guest.py \
+    --iso "$iso" --repo "$repo" --reference "$reference" --work "$run4" --accel kvm
+```
+
+Jede Stufe verwendet eine neu erzeugte FAT32-Platte und prüft standardmäßig drei Menüstarts. Das Schließen über X muss innerhalb von fünf Sekunden zu Exit 0 führen.
+
+## N6-E2 Eingabe
+
+`ui-zehos-2-input.patch` erweitert den ZehOS-Worker um `zehos_poll_event`. Der Hub-Eventloop übernimmt die gepufferten Ereignisse für den aktiven View. Der Fensterhost verwendet die Textzeichen des ZehOS-Layouts, Maustasten und Koordinaten aus dem zuletzt gezeichneten Bild sowie die Schritte des Mausrads. Fokusverlust setzt gehaltene Tasten und Maustasten zurück. Die Größenänderung folgt in N6-E4.
+
+Für die Eingabeprobe ergänze `--input-fixture` sowohl beim Paketbau mit `--with-frontend` als auch beim Gastskript. Der Menüstart lädt dann [form.html](../../experiments/Ladybird.Probe/pages/form.html). Die Probe hält Shift beim Fokuswechsel, tippt `Abc`, scrollt abwärts und wieder zurück und öffnet anschließend den Link zu `static.html`. Bildvergleich und Schließprüfung laufen danach mit derselben Linux-Referenz wie in N6-E1.
+
+## Netzprobe N6-F
+
+`scripts/build-ladybird-net-repo.py` signiert ein N6-B-Testrepo mit einem Testschlüssel neu, hängt dem Paket `ca-certificates` eine Test-CA an und ersetzt `zehos-start.html` durch eine Startseite, die den Host-Testserver aufruft. `scripts/test-ladybird-net-guest.py` startet im Gast Ladybird dreimal je Durchlauf: HTTPS mit Test-CA, HTTP und HTTPS mit nicht vertrauter CA. Geprüft werden 40 gleichzeitige Abrufe, die Auflösung von `DejaVu Sans`, der Zertifikatsfehler („SSL verification failed“) und das geordnete Schließen. Ein Bild-Decoder-Probe-Element (`<img>` mit PNG) wird mitgemeldet; es lädt im Gast nicht (`onerror`), die Abrufe über `fetch` laufen.
+
+Ablauf (`x` bei `--repo` und `--work` des PKI-Schritts ist nur ein Platzhalter für die Pflichtargumente; `$pki` und `$work` sind neue Ordner, `$source` ein N6-B/E1-Testrepo, `$iso` ein ISO mit dem Testschlüssel wie bei N6-B):
+
+```sh
+python3 scripts/build-package.py keygen "$key_dir"
+python3 scripts/test-ladybird-net-guest.py --iso "$iso" --repo x --pki "$pki" --work x --make-pki-only
+python3 scripts/build-ladybird-net-repo.py --source "$source" --key "$key_dir/private.pem" \
+    --ca "$pki/ca-a.pem" --start-page "$pki/start.html" --repo "$repo"
+ZEHOS_QEMU_SMP=1 python3 scripts/test-ladybird-net-guest.py --iso "$iso" --repo "$repo" --pki "$pki" --work "$work" --accel kvm --runs 3
+```
+
+Der Lauf liest den Fehlertext „SSL verification failed“ aus dem Seriellprotokoll (Ausgabe von WebContent), prüft in https keine fehlgeschlagenen TLS-Handshakes (http hat keinen Handshake) und mindestens zwei gleichzeitige Verbindungen; die Zahl der gleichzeitigen Verbindungen wird nur gemeldet.
+
+## N6-E3 Navigation
+
+Über der Seite steht die 44 Pixel hohe Werkzeugleiste (N7-B1, Entwurf `docs/design/ladybird-browser-ui.html`): Zurück, Vor, Neu laden (während des Ladens Stopp) und das Adressfeld, das ruhend den Host hervorhebt; unten in der Leiste läuft beim Laden ein Balken in acht Stufen. Die Seite beginnt unter der Leiste, ein Klick bei y = 44 im Fenster kommt bei Ladybird als y = 0 an. Strg+L oder ein Klick ins Feld öffnet die Adresszeile mit ausgewählter aktueller URL. Eingabe ersetzt die Auswahl; Pfeiltasten, Pos1, Ende, Rücktaste, Entf und Strg+A bearbeiten, Enter lädt die eingegebene Adresse. Tab und Umschalt+Tab führen den Fokus über die Knöpfe, Enter oder Leertaste lösen den fokussierten Knopf aus. Solange die Zeile offen ist, fängt sie den Mauszeiger ein, damit ZehOS das erste Esc an die Anwendung weitergibt. Enter, Esc, ein Klick in die Seite, Fokusverlust und das Schließen des Fensters geben den Zeiger frei. F4 und ein weiteres Esc erreichen wie gewohnt die Textshell. Kann Ladybird die Eingabe nicht als URL aufbereiten, wird das Feld rot, und eine Sprechblase nennt den Grund. Alt+Links und Alt+Rechts wechseln im Verlauf, F5 lädt die aktuelle Seite neu; Klicks auf die Knöpfe wirken genauso. Nach Alt+Tab mit nur einem Fenster muss Alt für einen weiteren Verlaufsschritt neu gedrückt werden.
+
+Für die Navigationsprobe ergänze `--navigation-fixture` beim Paketbau mit `--with-frontend` und beim Gastskript. Der Menüstart lädt `static.html`. Die Probe bricht eine Eingabe mit Esc ab, tippt den lokalen Pfad von [nav.html](../../experiments/Ladybird.Probe/pages/nav.html), prüft den Verlauf in beide Richtungen und lädt die Seite nach einer sichtbaren Änderung neu. Dieselben Schritte laufen danach über Klicks auf Zurück, Vor und Neu laden an den Rasterpunkten des N7b-Plans; ein Klick ins Feld öffnet die Zeile, Fokusverlust über F4 schließt sie. Zuletzt lädt die Probe [klick.html](../../experiments/Ladybird.Probe/pages/klick.html) mit der erwarteten Seitengröße und klickt in die erste und die tiefste klickbare Seitenzeile des Fensters (P1: Fensterzeile 44 und 514; die 4 Inhaltszeilen darunter sind im nicht maximierten Fenster Rand für die Größenänderung); die Seite färbt ihre Felder grün, wenn die Klicks als Seitenzeile 0 und 470 ankommen. Den Abschluss bilden derselbe Referenzvergleich und die Schließprüfung wie in N6-E1.
+
+Das Gastskript sucht die Seite unter der Werkzeugleiste und vergleicht nur den Seitenbereich (P1: 798 × 475) mit der Linux-Referenz; die Referenz muss dafür mindestens so hoch sein wie die Seite. `--chrome P1|P2|P3` wählt das Fensterraster (Standard P1; P2 und P3 sind ohne Frontend ungeprüft). Jeder Lauf speichert die Werkzeugleiste als `ladybird-leiste-<n>.png` im Arbeitsordner und meldet ihre SHA-256 in `LADYBIRD_BAR`. Ein Leistenbild aus dem ersten abgenommenen Gastlauf dient danach über `--bar-reference` als Referenz (höchstens 1 je Kanal); es liegt außerhalb des Repos, nur seine SHA-256 steht in der Abnahme.
+
+## N6-E4 Fenstergröße
+
+Ziehe am Fensterrand, um Ladybird zu vergrößern oder zu verkleinern. Bei Ereignistyp 10 zeichnet Ladybird den Inhalt in der gemeldeten Größe neu. Ältere Kernel ohne diese Größenmeldung verwenden weiter die anfängliche Bildgröße.
+
+Für die E1–E4-Gesamtprobe ergänze `--full-fixture` beim Testpaketbau mit `--with-frontend` und beim Gastskript. Die Probe prüft Eingabe und Navigation, vergrößert das Fenster, stellt die anfängliche Größe wieder her und prüft das Terminal sowie die Textshell. Bildvergleich und Schließprüfung folgen wie in N6-E1.

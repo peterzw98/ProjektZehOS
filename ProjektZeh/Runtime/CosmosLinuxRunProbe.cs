@@ -4,6 +4,7 @@ using System.Buffers.Binary;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using Cosmos.Kernel.System.Diagnostics;
 using Cosmos.Kernel.System.FileSystem;
 using ProjektZeh.Storage;
@@ -30,7 +31,8 @@ namespace ProjektZeh.Runtime;
 internal static unsafe partial class CosmosLinuxRunProbe
 {
     private const uint Magic = 0x3152_4C5A; // "ZLR1"
-    private const int TimeoutSeconds = 20;
+    // 60 s: oom_loop braucht unter TCG (~2 s je Runde, 12 Runden) mehr als 20 s; das Limit fängt nur Hänger ab.
+    private const int TimeoutSeconds = 60;
     private const string RootBase = "/data/linuxrun";
 
     /// <summary>
@@ -53,6 +55,12 @@ internal static unsafe partial class CosmosLinuxRunProbe
     }
 
     private static void Write(string text) => Log.WriteString("LINUX_RUN " + text + "\n");
+
+#pragma warning disable COSMOS0001 // UserPageTable gilt als Vorschau.
+    private static long ShootdownCount() => Cosmos.Kernel.Core.Memory.UserPageTable.Shootdowns;
+
+    private static long LongestShootdownMicroseconds() => Cosmos.Kernel.Core.Memory.UserPageTable.LongestShootdownMicroseconds;
+#pragma warning restore COSMOS0001
 
     /// <summary>Immer false: nach der Probe hält der Kernel an.</summary>
     internal static bool Run()
@@ -122,11 +130,22 @@ internal static unsafe partial class CosmosLinuxRunProbe
                     }
                 }
 
+                long started = System.Diagnostics.Stopwatch.GetTimestamp();
+                long shootdowns = ShootdownCount();
+                int canaryArmed = Volatile.Read(ref CosmosKernelStackCanary.Armed), canaryFailed = Volatile.Read(ref CosmosKernelStackCanary.Failed);
                 CosmosLinuxRun.Outcome outcome = CosmosLinuxRun.Run(elf, [name, "a1", "b 2"], CosmosLinuxRun.Environment, new SerialOutput(), TimeoutSeconds,
                     root: root, cwd: ProbeCwd, exePath: exePath);
                 Write(outcome.Ran
                     ? "status " + name + " " + outcome.Status + (outcome.Detail.Length > 0 ? " (" + outcome.Detail + ")" : string.Empty)
                     : "status " + name + " notrun (" + outcome.Detail + ")");
+                // N4-S5: Laufzeit und TLB-Abschüsse je Programm (Entwurf, Risiken: längste Wartezeit je Lauf ausgeben). Die Zeile gehört
+                // nicht zur verglichenen Ausgabe; test-linux-run.py zeigt sie im Protokoll. longest_us gilt seit dem Boot.
+                long elapsedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000 / System.Diagnostics.Stopwatch.Frequency;
+                Write("time " + name + " ms=" + elapsedMs + " shootdowns=" + (ShootdownCount() - shootdowns)
+                    + " longest_us=" + LongestShootdownMicroseconds());
+                // Review F1 P3: Zahl der Threads mit Stapelwächter je Programm; test-linux-run.py wertet fehlende Zeile, armed=0 und failed>0 als Fehler (sonst grün ohne Prüfung).
+                Write("canary " + name + " armed=" + (Volatile.Read(ref CosmosKernelStackCanary.Armed) - canaryArmed)
+                    + " failed=" + (Volatile.Read(ref CosmosKernelStackCanary.Failed) - canaryFailed));
                 count++;
             }
         }

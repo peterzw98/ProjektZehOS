@@ -33,6 +33,41 @@ internal interface IUserPages
 }
 
 /// <summary>
+/// V38, optional neben <see cref="IUserPages"/>: Ist die Seite schon mit diesem Frame abgebildet (mit <paramref name="write"/> auch
+/// schreibbar)? Für den Seitenfehler, den ein anderer Thread zwischen Ausnahme und <c>_memGate</c> schon erledigt hat (Linux: "spurious
+/// fault", der Befehl wird einfach wiederholt); V38b auch für ein mprotect, das die Seite inzwischen schreibbar gemacht hat.
+/// </summary>
+internal interface IUserPagesQuery
+{
+    bool MapsTo(ulong page, ulong frame, bool write);
+}
+
+/// <summary>
+/// N4-S2, optional neben <see cref="IUserPages"/>: zusammenhängende Seiten mit einem TLB-Abschuss für alle statt einem je Seite. Auf
+/// mehreren CPUs wartet jeder Abschuss auf die Bestätigung jeder CPU, die die Tabelle geladen hat; munmap über viele Seiten zahlte sonst
+/// diese Wartezeit je Seite. Bedeutung wie die Einzelaufrufe: Nach der Rückkehr erreicht keine CPU die Seite mehr über den alten Eintrag.
+/// </summary>
+internal interface IUserPagesRange
+{
+    /// <summary>Wie <see cref="IUserPages.Unmap"/> für <paramref name="count"/> Seiten ab <paramref name="start"/>; <paramref name="gone"/>[i]: Seite danach nicht (mehr) abgebildet.</summary>
+    void UnmapRange(ulong start, int count, Span<bool> gone);
+
+    /// <summary>Setzt den Zugriff (nicht <see cref="MapAccess.None"/>) aller Seiten; false ohne jede Änderung, wenn eine nicht abgebildet ist oder die Tabelle ablehnt.</summary>
+    bool ProtectRange(ulong start, int count, MapAccess access);
+}
+
+/// <summary>
+/// Issue #735 (Review P2-1), optional neben <see cref="IUserPages"/>: Darf das Abbilden einer Seite, für die kein neuer Frame belegt wird
+/// (geteilter Frame einer memfd oder Datei), noch Seitentabellen anlegen? Cosmos legt Tabellen ohne die Kernel-Reserve an; nur
+/// <see cref="IUserPages.AllocateFrame"/> hält sie frei. Ohne diese Prüfung füllte ein Programm, das einen geteilten Frame an immer neuen
+/// Adressen abbildet, den Speicher samt Reserve mit Tabellen. false heißt Speichermangel wie ein fehlender Frame.
+/// </summary>
+internal interface IUserPagesReserve
+{
+    bool TablesMayGrow { get; }
+}
+
+/// <summary>
 /// Ein Linux-Prozess mit einem Thread (V3 des Plans <c>2026-11-26-ladybird-vorstellung.md</c>): Speicher, brk, anonyme
 /// Abbildungen, Deskriptoren 0 bis 2 auf das Terminal und Dateien über ein <see cref="ILinuxFileSystem"/> (V8: Deskriptortabelle und
 /// Arbeitsverzeichnis, <see cref="ILinuxFiles"/>). Die Bereiche führt <see cref="AddressSpaceMap"/>; Frames kommen erst bei
@@ -46,7 +81,7 @@ internal interface IUserPages
 /// </para>
 /// </summary>
 internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, IUserMemory, ILinuxHost, ILinuxFiles, ILinuxAddressSpace, ILinuxThreads, ILinuxAbort, ILinuxExe,
-    ILinuxSystemInfo, ILinuxSpawn, ILinuxFdFlags, ILinuxOpenFileCount, ILinuxWait, ILinuxInFlight, ILinuxFileLocking
+    ILinuxSystemInfo, ILinuxCpus, ILinuxSpawn, ILinuxFdFlags, ILinuxOpenFileCount, ILinuxWait, ILinuxInFlight, ILinuxFileLocking
 {
     /// <summary>
     /// Größe der Deskriptortabelle; gleich der Grenze, bis zu der der Verteiler bei close nach weiteren Nummern derselben Datei sucht
@@ -84,9 +119,21 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
     private readonly LinuxOpenFiles _openFiles;
     private readonly ulong _maxFrames;
 
+    /// <summary>
+    /// V43b: Grenze über private Seiten und die Frames der memfds dieses Prozesses (<see cref="LinuxFrameBudget"/>). Privat heißt hier:
+    /// alle Seiten in <c>_frames</c> außer geteilten aus einer gebuchten Datei (<c>_budgetedShared</c>), die schon beim Erzeuger zählen.
+    /// </summary>
+    private readonly LinuxFrameBudget _budget;
+    private int _budgetedShared;
+
+    /// <summary>V43: Ein <see cref="NewFrame"/> unter <see cref="_memGate"/> bekam keinen Frame; nur für den laufenden Seitenfehler.</summary>
+    private bool _noFrame;
+    /// <summary>V47: <see cref="_noFrame"/> kam vom Kernel (kein freier Frame), nicht von der Prozessgrenze; nur dann lohnt GC.Collect.</summary>
+    private bool _frameShort;
+
     // V10: Threads teilen den Adressraum. Diese Sperre schützt Karte, Frames und brk; sie wird in Aufrufen und Seitenfehlern
-    // genommen (Threadkontext, Interrupts an), nie im Interrupt. Platz in der Reihenfolge: nach der Sperre der futex-Tabelle
-    // (LinuxFutexTable liest den Wert unter ihrer Sperre), vor der Sperre der UserPageTable (in IUserPages) und des PageAllocator.
+    // genommen (Threadkontext, Interrupts an), nie im Interrupt. Platz in der Reihenfolge: nach den Eimersperren der futex-Tabelle
+    // (LinuxFutexTable liest den Wert unter der Sperre des Eimers, N4-S4), vor der Sperre der UserPageTable (in IUserPages) und des PageAllocator.
     private readonly object _memGate = new();
     private ulong _brkStart;
     private ulong _brk;
@@ -121,6 +168,7 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
         _pgid = pid; // V35: allein in Gruppe und Sitzung, bis fork, vfork oder execve sie vom Elternprozess übernehmen
         _sid = pid;
         _maxFrames = maxBytes / Page;
+        _budget = new LinuxFrameBudget(_maxFrames);
 
         // Der Hauptthread trägt die PID als TID (Linux: Thread-Gruppenführer); weitere TIDs vergibt _ids (NextTid über alle Prozesse).
         MainThread = new LinuxThread(pid);
@@ -215,7 +263,7 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
     private readonly List<LinuxThread> _threads = new();
     private int _liveThreads;
 
-    // Anhängige Signale (Bit = Nummer - 1), unter _threadGate: tgkill eines blockierten Signals; je Prozess wie Signals.Blocked.
+    // Anhängige Signale (Bit = Nummer - 1), unter _threadGate: tgkill eines blockierten Signals; je Prozess (die Maske seit V38 je Thread).
     private ulong _pendingSignals;
 
     /// <summary>Liefert den Thread des laufenden Aufrufs; im Kernel über den Kernelthread, ohne Brücke der Hauptthread.</summary>
@@ -226,6 +274,13 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
 
     /// <summary>Ein Thread endet mit exit, andere laufen weiter; im Kernel verlässt nur er den Ring 3.</summary>
     public Action<LinuxThread, int>? OnThreadExit { get; set; }
+
+    /// <summary>
+    /// N4 IRQ-Signal: Ein Signal mit Handler ist frei anhängig geworden, für den genannten Thread (tgkill) oder, bei null, für jeden Thread
+    /// des Prozesses. Im Kernel lässt die Brücke die Threads vor ihrer nächsten Rückkehr in den Ring 3 zustellen, auch nach einem Interrupt
+    /// (Cosmos-Patch user-return-work), sonst sähe ein Thread, der ohne Aufrufe rechnet, das Signal nie. Gerufen außerhalb von _threadGate.
+    /// </summary>
+    public Action<LinuxThread?>? OnSignalPending { get; set; }
 
     /// <summary>Signal, das den Prozess beendet hat (tgkill ohne Handler), sonst null.</summary>
     public int? TerminatedBySignal { get; private set; }
@@ -285,6 +340,12 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
 
     public long CloneThread(ulong flags, ulong stack, ulong parentTid, ulong childTid, ulong tls)
     {
+        // F5: FS.base nur aus der Benutzerhälfte (wie arch_prctl); eine nichtkanonische Adresse brächte erst beim Start des Threads den Prozess um.
+        if ((flags & CloneSettls) != 0 && tls >= 0x0000_8000_0000_0000UL)
+        {
+            return -LinuxSyscalls.EPERM;
+        }
+
         // Linux: CLONE_THREAD braucht CLONE_SIGHAND, CLONE_SIGHAND braucht CLONE_VM (EINVAL).
         if (((flags & CloneThreadFlag) != 0 && (flags & CloneSighand) == 0) || ((flags & CloneSighand) != 0 && (flags & CloneVm) == 0))
         {
@@ -332,6 +393,7 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
                 StackPointer = stack,
                 FsBase = (flags & CloneSettls) != 0 ? tls : CurrentThread.FsBase,
                 ClearChildTid = (flags & CloneChildCleartid) != 0 ? childTid : 0,
+                Blocked = CurrentThread.Blocked, // V38: ein neuer Thread erbt die Maske des Threads, der clone ruft (Linux copy_process)
             };
             _threads.Add(child);
             _liveThreads++;
@@ -479,14 +541,14 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
             return -LinuxSyscalls.ESRCH;
         }
 
-        return DeliverSignal(signal, fromOutside: false, SiTkill, Pid);
+        return DeliverSignal(signal, fromOutside: false, SiTkill, Pid, target: target);
     }
 
     /// <summary>
     /// Zustellen an den Prozess (tgkill, tkill, kill). <paramref name="fromOutside"/>: Der Aufrufer ist ein Thread eines anderen Prozesses
     /// (kill aus LinuxWait.cs); dann verlässt nicht der aufrufende Thread den Ring 3, sondern die Threads dieses Prozesses (<see cref="OnKilled"/>).
     /// </summary>
-    private long DeliverSignal(int signal, bool fromOutside, int code = SiUser, int senderPid = 0, int status = 0)
+    private long DeliverSignal(int signal, bool fromOutside, int code = SiUser, int senderPid = 0, int status = 0, LinuxThread? target = null)
     {
         if (signal == 0)
         {
@@ -503,14 +565,17 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
         // Blockiert oder mit Handler (V18): anhängig, bis ein Thread den Ring 3 nach einem Aufruf wieder betritt (TakeSignal, LinuxSignals.cs),
         // sigprocmask es freigibt oder sigaction es ignoriert (Linux reiht auch ignorierte blockierte ein, denn der Handler kann sich bis zur
         // Freigabe ändern). Prüfen und Eintragen unter derselben Sperre wie SignalStateChanged und TakeSignal.
+        // V38: Maske je Thread. An den Prozess: blockiert heißt in jedem lebenden Thread, sonst kann einer es nehmen. An einen Thread (tgkill):
+        // dessen Maske; ohne Handler und frei beendet es trotzdem den ganzen Prozess wie bei Linux.
         ulong bit = 1UL << (signal - 1);
         bool wake = false;
         lock (_threadGate)
         {
-            if ((Signals.Blocked & bit) != 0 || Signals.Handler[signal] > 1)
+            bool blocked = ((target?.Blocked ?? BlockedEverywhereLocked()) & bit) != 0;
+            if (blocked || Signals.Handler[signal] > 1)
             {
-                Queue(signal, code, senderPid, status);
-                wake = (Signals.Blocked & bit) == 0;
+                Queue(signal, code, senderPid, status, target);
+                wake = !blocked;
                 if (!wake)
                 {
                     return 0;
@@ -520,6 +585,8 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
 
         if (wake)
         {
+            // N4 IRQ-Signal: rechnende Threads im Ring 3 nehmen es bei der nächsten Rückkehr aus einem Interrupt (die Brücke stößt ihre CPU an).
+            OnSignalPending?.Invoke(target);
             Futexes.Kick(); // Wartende (futex, pause, nanosleep) kehren mit -EINTR zurück, die Brücke springt den Handler an
             return 0;
         }
@@ -551,7 +618,14 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
         {
             lock (_threadGate)
             {
-                return _pendingSignals;
+                // V38: mit den an Threads gerichteten (rt_sigpending und /proc nennen sie zusammen; Linux je Thread, hier für alle).
+                ulong all = _pendingSignals;
+                foreach (LinuxThread t in _threads)
+                {
+                    all |= t.Exited ? 0 : t.Pending;
+                }
+
+                return all;
             }
         }
     }
@@ -563,32 +637,47 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
     /// </summary>
     public void SignalStateChanged()
     {
-        if (SignalWaiting)
-        {
-            Futexes.Kick(); // andere Threads, die warten, sollen es ebenfalls sehen
-        }
-
         int deliver = 0;
+        bool kick;
         lock (_threadGate)
         {
-            for (int sig = 1; sig <= 64 && _pendingSignals != 0; sig++)
+            // V38: Frei ist ein Signal an den Prozess, sobald es ein Thread nicht blockiert, eins an einen Thread, wenn dieser es nicht
+            // blockiert; wartende Threads sollen es sehen.
+            ulong all = _pendingSignals;
+            ulong free = _pendingSignals & ~BlockedEverywhereLocked();
+            foreach (LinuxThread t in _threads)
+            {
+                if (!t.Exited)
+                {
+                    all |= t.Pending;
+                    free |= t.Pending & ~t.Blocked;
+                }
+            }
+
+            kick = free != 0;
+            for (int sig = 1; sig <= 64 && all != 0; sig++)
             {
                 ulong bit = 1UL << (sig - 1);
-                if ((_pendingSignals & bit) == 0)
+                if ((all & bit) == 0)
                 {
                     continue;
                 }
 
-                if (IsIgnored(sig))
+                if (IsIgnored(sig) || (deliver == 0 && (free & bit) != 0 && Signals.Handler[sig] == 0))
                 {
+                    deliver = IsIgnored(sig) ? deliver : sig;
                     _pendingSignals &= ~bit;
-                }
-                else if (deliver == 0 && (Signals.Blocked & bit) == 0 && Signals.Handler[sig] == 0)
-                {
-                    _pendingSignals &= ~bit;
-                    deliver = sig;
+                    foreach (LinuxThread t in _threads)
+                    {
+                        t.Pending &= ~bit;
+                    }
                 }
             }
+        }
+
+        if (kick)
+        {
+            Futexes.Kick(); // andere Threads, die warten, sollen es ebenfalls sehen
         }
 
         // Außerhalb der Sperre: Exit nimmt _threadGate selbst und weckt die futex-Tabelle.
@@ -607,10 +696,21 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
         Signals.Handler[signal] == 1 || (Signals.Handler[signal] == 0 && signal is 17 or 18 or 20 or 21 or 22 or 23 or 28);
 
     // Standardaktion "beenden": den ganzen Prozess, wie bei Linux (Status "signal <n>").
-    private void Terminate(int signal)
+    // P3-9 (Risiko-Review 2) und S3-Review P3-1: Signal und ExitCode entstehen in einem Sperrabschnitt (ExitCore). Kam exit_group eines
+    // anderen Threads zuvor, gilt dessen Code allein; getrennte Abschnitte ließen dazwischen ExitCode 0 zu "signal n" zu, und auf mehreren
+    // CPUs ist dieses Fenster offen.
+    private void Terminate(int signal) => ExitCore(128 + signal, signal);
+
+    /// <summary>
+    /// sigaction (<see cref="ILinuxThreads.ExchangeSignalAction"/>): unter <c>_threadGate</c>, wie TakeSignal, TakeFaultSignal und
+    /// SA_RESETHAND, damit kein Thread eine halb geschriebene Aktion zustellt (Risiko-Review 2, P3-1).
+    /// </summary>
+    public void ExchangeSignalAction(int signal, bool set, Span<ulong> action)
     {
-        TerminatedBySignal ??= signal;
-        Exit(128 + signal);
+        lock (_threadGate)
+        {
+            LinuxSyscalls.ExchangeAction(Signals, signal, set, action);
+        }
     }
 
     public LinuxSignalState Signals { get; } = new();
@@ -636,6 +736,11 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
         freeBytes = 0;
         return false;
     }
+
+    // ILinuxCpus (N4-S2): die CPU-Menge kennt nur der Host des Kernels; ohne ihn eine CPU wie vor S2.
+    public int CpuCount => _host is ILinuxCpus cpus ? Math.Clamp(cpus.CpuCount, 1, 64) : 1;
+
+    public int CurrentCpu => _host is ILinuxCpus cpus ? cpus.CurrentCpu : 0;
 
     /// <summary>Abbruch des Programms (über <see cref="LinuxFutexTable.Abort"/>, das Strg+C, Zeitlimit und exit_group auslösen).</summary>
     public bool IsAborted => Futexes.IsAborted;
@@ -709,13 +814,21 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
     public int LockOwner => Pid;
 
     /// <summary>V16 (SCM_RIGHTS): eine Unix-Socket-Nachricht hält <paramref name="d"/> wie eine Nummer. Der Aufrufer hält FileGate.</summary>
-    public void HoldInFlight(ILinuxDescriptor d) => _openFiles.Add(d);
+    public void HoldInFlight(ILinuxDescriptor d)
+    {
+        _openFiles.Add(d);
+        _openFiles.InFlight++;
+    }
+
+    /// <summary>N5-J F3: Dateien unterwegs im ganzen Lauf. Der Aufrufer hält FileGate.</summary>
+    public int InFlightCount => _openFiles.InFlight;
 
     /// <summary>V16: die Nachricht gibt <paramref name="d"/> ab; war es der letzte Verweis im Lauf, schließt die Datei. Der Aufrufer hält FileGate.</summary>
-    public void ReleaseInFlight(ILinuxDescriptor d)
+    public void ReleaseInFlight(ILinuxDescriptor d, LinuxSocketRelease work)
     {
         _openFiles.Remove(d);
-        _ = LinuxSyscalls.ReleaseIfUnused(this, d);
+        _openFiles.InFlight--;
+        _ = LinuxSyscalls.ReleaseIfUnused(this, d, work);
     }
 
     /// <summary>Leert Nummer <paramref name="fd"/> und schließt die Datei, wenn es die letzte Nummer im Lauf war. Der Aufrufer hält FileGate.</summary>
@@ -785,11 +898,23 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
     /// zurück und verlassen den Ring 3. Ein Schreiben hätte keinen Leser und würde in den Speicher eines sterbenden Prozesses fallen,
     /// während andere Threads ihn noch auf ihrer CPU benutzen.
     /// </remarks>
-    public void Exit(int code)
+    public void Exit(int code) => ExitCore(code, 0);
+
+    // Gemeinsamer Weg von Exit und Terminate: Status (Code und gegebenenfalls Signal) einmal unter _threadGate setzen; der erste
+    // Abschluss gewinnt. Ein Signal aus RecordFault vor dem Ende bleibt stehen (??=).
+    private void ExitCore(int code, int signal)
     {
         lock (_threadGate)
         {
-            ExitCode ??= code;
+            if (ExitCode == null)
+            {
+                if (signal != 0)
+                {
+                    TerminatedBySignal ??= signal;
+                }
+
+                ExitCode = code;
+            }
         }
 
         Futexes.Abort();
@@ -835,7 +960,7 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
                 bool content = page >= stackContent && page < image.StackTop;
                 foreach (UserSegment segment in image.Segments)
                 {
-                    content |= segment.FileSize > 0 && (!lazyProgram || segment.Interpreter)
+                    content |= segment.FileSize > 0 && !(segment.Interpreter ? image.InterpreterLazy : lazyProgram)
                         && page < segment.Address + segment.FileSize && page + Page > segment.Address;
                 }
 
@@ -858,6 +983,7 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
                 }
 
                 _frames[page] = frame;
+                SyncBudget();
             }
         }
 
@@ -876,16 +1002,54 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
     /// Wie <see cref="HandlePageFault(ulong, ulong)"/>; <paramref name="busError"/> (V30-P3) meldet bei false, dass eine Dateiseite sich nicht
     /// lesen ließ (Lesefehler oder Seite ganz hinter dem Dateiende): Linux schickt dann SIGBUS statt SIGSEGV.
     /// </summary>
-    public bool HandlePageFault(ulong address, ulong error, out bool busError)
+    public bool HandlePageFault(ulong address, ulong error, out bool busError) => HandlePageFault(address, error, out busError, out _);
+
+    /// <summary>
+    /// Wie <see cref="HandlePageFault(ulong, ulong, out bool)"/>; <paramref name="outOfMemory"/> (V43) meldet bei false, dass für eine
+    /// erlaubte Seite kein Frame mehr kam (Prozessgrenze oder Kernel-Reserve). Linux beendet den Prozess dann mit SIGKILL (OOM-Killer).
+    /// </summary>
+    public bool HandlePageFault(ulong address, ulong error, out bool busError, out bool outOfMemory)
     {
         if (_vforkOf != null)
         {
-            return _vforkOf.HandlePageFault(address, error, out busError);
+            return _vforkOf.HandlePageFault(address, error, out busError, out outOfMemory);
         }
 
+        // V47: Fehlt ein Frame, wird einmal gesammelt und der Fehler neu behandelt, aber nach dem Loslassen von _memGate (und damit auch von
+        // _gate und StorageLock, die darunter liegen): Ein Voll-GC unter Sperre hielte jeden anderen Thread des Prozesses fest.
+        // Heißpfad ohne Closure: der erste Versuch läuft direkt; nur bei echtem Frame-Mangel (nicht bei Prozessgrenze) kommt der Retry.
+        bool handled = AttemptFault(address, error, out bool bus, out bool oom, out bool shortFrames);
+        if (!handled && oom && shortFrames)
+        {
+            bool b2 = false;
+            bool o2 = false;
+            bool h2 = false;
+            FrameReclaim.Retry(() =>
+            {
+                h2 = AttemptFault(address, error, out b2, out o2, out bool s2);
+                return !(o2 && s2);
+            }, static () => GC.Collect(), static () => System.Diagnostics.Stopwatch.GetTimestamp() * 1000 / System.Diagnostics.Stopwatch.Frequency);
+            handled = h2;
+            bus = b2;
+            oom = o2;
+        }
+
+        busError = bus;
+        outOfMemory = oom;
+        return handled;
+    }
+
+    /// <summary>Ein Versuch der Seitenfehlerbehandlung unter <c>_memGate</c>; <paramref name="shortFrames"/>: der Kernel hatte keinen Frame (GC kann helfen), nicht nur die Prozessgrenze.</summary>
+    private bool AttemptFault(ulong address, ulong error, out bool bus, out bool oom, out bool shortFrames)
+    {
         lock (_memGate)
         {
-            return HandlePageFaultLocked(address, error, out busError);
+            _noFrame = false;
+            _frameShort = false;
+            bool handled = HandlePageFaultLocked(address, error, out bus);
+            oom = !handled && _noFrame;
+            shortFrames = oom && _frameShort;
+            return handled;
         }
     }
 
@@ -909,12 +1073,17 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
     private bool HandlePageFaultLocked(ulong address, ulong error, out bool busError)
     {
         busError = false;
-        if ((error & FaultPresent) != 0 || address >= ElfLoader.UserEnd)
+        if (address >= ElfLoader.UserEnd)
         {
             return false;
         }
 
         ulong page = address & ~(Page - 1);
+        if ((error & FaultPresent) != 0)
+        {
+            return IsStaleWriteFault(page, error);
+        }
+
         if (!_map.TryFind(page, out MapAccess access) || access == MapAccess.None)
         {
             return false;
@@ -927,13 +1096,42 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
 
         // Frame da, Seite nicht abgebildet: Protect konnte sie nach dem Aufheben nicht neu abbilden (V3-Review P3 b).
         // Jetzt mit dem Zugriff aus der Karte nachholen; Inhalt und Frame bleiben.
+        // V38: Oder zwei Threads liefen zugleich in dieselbe neue Seite (WebContent: SIGSEGV beim Befehlsabruf, Fehlercode 0x14, RIP =
+        // Adresse im Programmtext): Der erste hat sie geholt und abgebildet, während dieser auf _memGate wartete. Die Tabelle lehnt das
+        // zweite Abbilden ab (Cosmos TryMap: schon vorhanden); ist sie mit demselben Frame da, ist der Fehler erledigt.
         if (_frames.TryGetValue(page, out ulong held))
         {
-            return _pages.Map(page, held, access);
+            // #735 Re-Review P2-1: Abbilden ohne neuen Frame kann Tabellen anlegen (etwa im fork-Kind für PROT_NONE-Seiten); ohne
+            // Reserve Speichermangel wie ohne Frame. Ist die Seite schon da (V38), braucht es keine Tabelle.
+            if (_pages is IUserPagesQuery mapped && mapped.MapsTo(page, held, write: false))
+            {
+                return true;
+            }
+
+            if (!TablesMayGrow())
+            {
+                return false;
+            }
+
+            return _pages.Map(page, held, access) || (_pages is IUserPagesQuery query && query.MapsTo(page, held, write: false));
         }
 
         return Populate(page, access, out busError) != 0;
     }
+
+    /// <summary>
+    /// V38b: Schreibfehler auf einer vorhandenen Seite, die beim Fehler nur lesbar abgebildet war. Lief zwischen Ausnahme und
+    /// <c>_memGate</c> ein mprotect(PROT_WRITE) eines anderen Threads (oder sah diese CPU noch den alten TLB-Eintrag), ist die Seite jetzt
+    /// schreibbar: wie bei Linux den Befehl wiederholen statt SIGSEGV. true nur, wenn Karte <em>und</em> Tabelle das Schreiben schon
+    /// erlauben und derselbe Frame abgebildet ist; sonst liefe der wiederholte Befehl endlos in denselben Fehler. Ein Seitenfehler
+    /// invalidiert auf x86 den TLB-Eintrag der Adresse, die Wiederholung liest also die neue Tabelle. Ausführfehler (NX) und Lesefehler auf
+    /// vorhandenen Seiten bleiben Schutzverletzungen: Die Tabelle meldet kein NX-Bit, und PROT_NONE hebt die Abbildung ganz auf.
+    /// </summary>
+    private bool IsStaleWriteFault(ulong page, ulong error) =>
+        (error & FaultWrite) != 0 && (error & FaultFetch) == 0
+        && _map.TryFind(page, out MapAccess access) && access == MapAccess.ReadWrite
+        && _frames.TryGetValue(page, out ulong held)
+        && _pages is IUserPagesQuery query && query.MapsTo(page, held, write: true);
 
     public bool TrySetBrk(ulong newBrk)
     {
@@ -1044,21 +1242,88 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
             return false;
         }
 
+        // Frame weg, Bereich bleibt: der nächste Zugriff füllt die Seite über den Seitenfehler mit Nullen.
+        return UnmapAndDrop(PagesWithFrames(addr, addr + len), addr, addr + len, stuck: null);
+    }
+
+    /// <summary>
+    /// Hebt die Seiten (mit Frame, in [start, end)) auf und gibt danach ihre Frames zurück (<see cref="DropFrame"/>); mit
+    /// <see cref="IUserPagesRange"/> ein Abschuss je Folge zusammenhängender Seiten. Eine Seite, die abgebildet bleibt, behält ihren
+    /// Frame und landet in <paramref name="stuck"/>; false, wenn es eine gab. Unter _memGate.
+    /// </summary>
+    private bool UnmapAndDrop(List<ulong> pages, ulong start, ulong end, List<ulong>? stuck)
+    {
         bool ok = true;
-        foreach (ulong page in PagesWithFrames(addr, addr + len))
+        if (_pages is IUserPagesRange range)
         {
-            // Frame weg, Bereich bleibt: der nächste Zugriff füllt die Seite über den Seitenfehler mit Nullen.
-            if (_pages.Unmap(page))
+            Span<bool> gone = stackalloc bool[RangeChunk];
+            foreach ((ulong first, int count) in FrameRuns(pages, start, end))
             {
-                DropFrame(page); // V17: geteilte Seiten geben nur ihren Verweis zurück, der Inhalt bleibt in der memfd
+                range.UnmapRange(first, count, gone);
+
+                // Erst nach dem Abschuss des ganzen Stücks frei: Vorher könnte eine andere CPU den Frame noch über ihren TLB erreichen.
+                for (int i = 0; i < count; i++)
+                {
+                    ok &= DropOrKeep(first + (ulong)i * Page, gone[i], stuck);
+                }
             }
-            else
-            {
-                ok = false;
-            }
+
+            return ok;
+        }
+
+        foreach (ulong page in pages)
+        {
+            ok &= DropOrKeep(page, _pages.Unmap(page), stuck);
         }
 
         return ok;
+    }
+
+    private bool DropOrKeep(ulong page, bool gone, List<ulong>? stuck)
+    {
+        if (gone)
+        {
+            DropFrame(page); // V17: geteilte Seiten geben nur ihren Verweis zurück, der Inhalt bleibt in der memfd
+            return true;
+        }
+
+        _refusedUnmaps++;
+        stuck?.Add(page);
+        return false;
+    }
+
+    /// <summary>
+    /// N4-S2: Die Seiten mit Frame als Folgen zusammenhängender Seiten in [start, end), je höchstens <see cref="RangeChunk"/> lang. Ohne
+    /// Sortieren: Eine Folge beginnt dort, wo die Seite davor keinen Frame hat oder vor <paramref name="start"/> liegt.
+    /// </summary>
+    private List<(ulong First, int Count)> FrameRuns(List<ulong> pages, ulong start, ulong end)
+    {
+        var runs = new List<(ulong First, int Count)>();
+        foreach (ulong page in pages)
+        {
+            if (page > start && _frames.ContainsKey(page - Page))
+            {
+                continue;
+            }
+
+            ulong first = page;
+            int count = 1;
+            for (ulong next = page + Page; next < end && _frames.ContainsKey(next); next += Page)
+            {
+                if (count == RangeChunk)
+                {
+                    runs.Add((first, count));
+                    first = next;
+                    count = 0;
+                }
+
+                count++;
+            }
+
+            runs.Add((first, count));
+        }
+
+        return runs;
     }
 
     public bool Unmap(ulong addr, ulong len)
@@ -1112,10 +1377,11 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
         // Der alte Zugriff je Seite mit Frame, damit eine Seite, die die Tabelle nicht freigibt, in der Karte so bleibt, wie die
         // Tabelle sie abbildet (V3-Review P3 b). Sonst erlaubte die Karte dem Kernel, was die Tabelle dem Programm verwehrt, oder umgekehrt.
         List<ulong> pages = PagesWithFrames(addr, addr + len);
-        var before = new MapAccess[pages.Count];
-        for (int i = 0; i < pages.Count; i++)
+        var before = new Dictionary<ulong, MapAccess>(pages.Count);
+        foreach (ulong page in pages)
         {
-            _map.TryFind(pages[i], out before[i]);
+            _map.TryFind(page, out MapAccess old);
+            before[page] = old;
         }
 
         if (!_map.Protect(addr, len, access).IsOK())
@@ -1123,32 +1389,80 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
             return false;
         }
 
+        // N4-S2: mit IUserPagesRange ein Abschuss je Folge zusammenhängender Seiten statt Aufheben und neu Abbilden je Seite; die
+        // Seite bleibt dabei abgebildet, ein anderer Thread bekommt keinen unechten Seitenfehler. PROT_NONE hebt weiter auf (die
+        // Tabelle kennt keinen Eintrag ohne Zugriff), der Frame bleibt beim Prozess. Lehnt die Tabelle ein Stück ab (eine Seite nicht
+        // abgebildet, etwa nach gescheitertem Abbilden unten), geht dieses Stück Seite für Seite den alten Weg.
         bool ok = true;
-        for (int i = 0; i < pages.Count; i++)
+        if (_pages is IUserPagesRange range)
         {
-            ulong page = pages[i];
+            Span<bool> gone = stackalloc bool[RangeChunk];
+            foreach ((ulong first, int count) in FrameRuns(pages, addr, addr + len))
+            {
+                if (access == MapAccess.None)
+                {
+                    range.UnmapRange(first, count, gone);
+                    for (int i = 0; i < count; i++)
+                    {
+                        ulong page = first + (ulong)i * Page;
+                        if (!gone[i])
+                        {
+                            _map.Protect(page, Page, before[page], enforceLimit: false); // wie ProtectPage: Karte folgt der Tabelle
+                            ok = false;
+                        }
+                    }
 
-            // Neu abbilden statt umschreiben: IUserPages kennt nur Map und Unmap, der Frame und sein Inhalt bleiben.
-            if (!_pages.Unmap(page))
-            {
-                _map.Protect(page, Page, before[i]);
-                ok = false;
-                continue;
+                    continue;
+                }
+
+                bool changed = range.ProtectRange(first, count, access);
+                for (int i = 0; i < count; i++)
+                {
+                    ulong page = first + (ulong)i * Page;
+                    ok &= changed ? Protected(page, access) : ProtectPage(page, before[page], access);
+                }
             }
 
-            // Scheitert das neue Abbilden, bleibt der Frame beim Prozess und die Seite unabgebildet: Karte und Tabelle widersprechen
-            // sich nicht, der nächste Zugriff des Programms bildet über HandlePageFault nach, der Kernel liest über den Frame.
-            if (access != MapAccess.None && !_pages.Map(page, _frames[page], access))
-            {
-                ok = false;
-            }
-            else if (access == MapAccess.ReadWrite && _shared.TryGetValue(page, out LinuxSharedFrame? sf))
-            {
-                sf.Owner.MarkDirty(sf); // V32-P2: ab jetzt ohne Seitenfehler beschreibbar
-            }
+            return ok;
+        }
+
+        foreach (ulong page in pages)
+        {
+            ok &= ProtectPage(page, before[page], access);
         }
 
         return ok;
+    }
+
+    /// <summary>Eine Seite mit Frame auf den neuen Zugriff, durch Aufheben und neu Abbilden; unter _memGate, Karte schon geändert.</summary>
+    private bool ProtectPage(ulong page, MapAccess before, MapAccess access)
+    {
+        // Neu abbilden statt umschreiben: IUserPages kennt nur Map und Unmap, der Frame und sein Inhalt bleiben.
+        if (!_pages.Unmap(page))
+        {
+            _map.Protect(page, Page, before, enforceLimit: false); // Zurücksetzen darf am Limit nicht scheitern (V48-Review)
+            return false;
+        }
+
+        // Scheitert das neue Abbilden, bleibt der Frame beim Prozess und die Seite unabgebildet: Karte und Tabelle widersprechen
+        // sich nicht, der nächste Zugriff des Programms bildet über HandlePageFault nach, der Kernel liest über den Frame.
+        // #735 Re-Review P2-1: ohne Kernel-Reserve ebenso (mprotect meldet ENOMEM wie Linux bei fehlendem Kernelspeicher).
+        if (access != MapAccess.None && (!TablesMayGrow() || !_pages.Map(page, _frames[page], access)))
+        {
+            return false;
+        }
+
+        return Protected(page, access);
+    }
+
+    private bool Protected(ulong page, MapAccess access)
+    {
+        if (access == MapAccess.ReadWrite && _shared.TryGetValue(page, out LinuxSharedFrame? sf))
+        {
+            sf.Owner.MarkDirty(sf); // V32-P2: ab jetzt ohne Seitenfehler beschreibbar
+        }
+
+        return true;
     }
 
     public bool TryRead(ulong addr, Span<byte> dst) => Copy(addr, dst, default, write: false);
@@ -1217,11 +1531,63 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
         }
     }
 
+    private bool _memoryDestroyed;
+
+    // N4-S2: Seiten, deren Aufheben die Tabelle abgelehnt hat (Frame bleibt beim Prozess, Seite gesperrt). Sollte mit dem
+    // Cosmos-Abschuss nicht mehr vorkommen; der Lauf meldet die Zahl am Ende. Unter _memGate.
+    private int _refusedUnmaps;
+
+    /// <summary>N4-S2: Zahl der Seiten, deren Aufheben die Tabelle abgelehnt hat.</summary>
+    public int RefusedUnmaps
+    {
+        get
+        {
+            lock (_memGate)
+            {
+                return _refusedUnmaps;
+            }
+        }
+    }
+
+    /// <summary>N4-S2: Höchstzahl Seiten je Bereichsaufruf; begrenzt den Stack für die Ergebnisse (Cosmos braucht 8 Bytes je Seite).</summary>
+    private const int RangeChunk = 64;
+
+    /// <summary>
+    /// V50: Dateien schließen und Speicher freigeben, <b>bevor</b> das Ende dem Elternprozess gemeldet wird. Linux gibt den Adressraum in
+    /// <c>do_exit</c> (exit_mm) vor dem Zombie frei; meldete ZehOS erst danach, sähe ein Elternprozess nach wait4 noch den ganzen Speicher
+    /// des Kindes belegt (gemessen: nach einem Kind mit 380 MiB frei 64 statt 426 MiB) und liefe beim nächsten Seitenfehler in den OOM-Kill.
+    /// Doppelter Aufruf und das spätere <see cref="Destroy"/> sind wirkungslos.
+    /// </summary>
+    public void ReleaseMemoryBeforeReport()
+    {
+        try
+        {
+            CloseAllFiles();
+        }
+        finally
+        {
+            DestroyMemory();
+        }
+    }
+
     /// <summary>Gibt Tabelle und Frames frei; ein vfork-Kind besitzt keinen eigenen Speicher (er gehört dem Elternprozess).</summary>
     private void DestroyMemory()
     {
-        if (_vforkOf == null)
+        if (_vforkOf != null)
         {
+            return;
+        }
+
+        // V50 P3: unter _memGate wie jeder andere Zugriff auf Tabelle und Frames; ein /proc-Leser auf einer anderen CPU
+        // (Copy, Seitenfehler) sieht sonst halb freigegebene Tabellen. Die Sperre ist wiederholbar, DropFrame darf sie erneut nehmen.
+        lock (_memGate)
+        {
+            if (_memoryDestroyed)
+            {
+                return;
+            }
+
+            _memoryDestroyed = true;
             // Erst die Tabelle: Solange sie besteht, könnte eine CPU über sie noch einen Frame erreichen.
             _pages.DestroyTable();
             foreach (ulong page in new List<ulong>(_frames.Keys))
@@ -1346,28 +1712,66 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
         }
 
         _frames[page] = frame;
+        SyncBudget();
         return frame;
     }
 
-    private ulong NewFrame() => (ulong)_frames.Count >= _maxFrames ? 0 : _pages.AllocateFrame();
+    /// <summary>V43b: Seiten, die gegen diesen Prozess zählen, ohne die Frames seiner memfds; unter <c>_memGate</c>.</summary>
+    private long PrivateFrames => _frames.Count - _budgetedShared;
+
+    /// <summary>V43b: meldet <see cref="PrivateFrames"/> an die Grenze, nach jeder Änderung von <c>_frames</c>; unter <c>_memGate</c>.</summary>
+    private void SyncBudget() => _budget.SetPrivate(PrivateFrames);
+
+    /// <summary>
+    /// #735 Review P2-1: Darf ein Abbilden ohne vorheriges <see cref="NewFrame"/> noch Seitentabellen anlegen (<see cref="IUserPagesReserve"/>)?
+    /// Sonst Speichermangel wie ohne Frame (<c>_noFrame</c>, mit GC-Versuch). Jedes <c>Map</c> ohne neuen Frame geht hier durch:
+    /// PopulateShared, der Seitenfehler auf einen vorhandenen Frame und ProtectPage. Load, Populate und das fork-Kind belegen vorher
+    /// einen Frame, dessen Allokation die Reserve schon prüft.
+    /// </summary>
+    private bool TablesMayGrow()
+    {
+        if (_pages is not IUserPagesReserve reserve || reserve.TablesMayGrow)
+        {
+            return true;
+        }
+
+        _noFrame = true;
+        _frameShort = true;
+        return false;
+    }
+
+    private ulong NewFrame()
+    {
+        if (!_budget.AllowsPrivate(PrivateFrames))
+        {
+            _noFrame = true; // Prozessgrenze: SIGKILL, aber kein GC-Retry
+            return 0;
+        }
+
+        ulong frame = _pages.AllocateFrame();
+        if (frame == 0)
+        {
+            _noFrame = true;
+            _frameShort = true;
+        }
+
+        return frame;
+    }
 
     /// <summary>Gibt [start, end) frei; start und end ausgerichtet und im Adressraum der Karte.</summary>
     private bool Release(ulong start, ulong end)
     {
-        List<ulong> stuck = new();
-        foreach (ulong page in PagesWithFrames(start, end))
+        // #735 Re-Review P3-1: Teilt die Freigabe einen geteilten Bereich in der Mitte, wächst dessen Liste; über der Grenze scheitert
+        // sie vor jeder Änderung (Linux: ENOMEM, auch für munmap).
+        if (SharedSplitExceedsLimit(start, end))
         {
-            // Bleibt die Seite abgebildet (die Tabelle lehnt ab), darf der Frame nicht frei werden: er bleibt beim Prozess,
-            // bis Destroy die Tabelle aufgelöst hat.
-            if (_pages.Unmap(page))
-            {
-                DropFrame(page);
-            }
-            else
-            {
-                stuck.Add(page);
-            }
+            return false;
         }
+
+        // Bleibt eine Seite abgebildet (die Tabelle lehnt ab), darf der Frame nicht frei werden: er bleibt beim Prozess,
+        // bis Destroy die Tabelle aufgelöst hat.
+        List<ulong> stuck = new();
+        _ = UnmapAndDrop(PagesWithFrames(start, end), start, end, stuck);
 
         if (!_map.Release(start, end - start).IsOK())
         {

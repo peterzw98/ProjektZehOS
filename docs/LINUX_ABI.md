@@ -42,7 +42,7 @@ Hosttests: `ProjektZeh.Tests/Processes/LinuxSyscallsTests.cs`.
 | 7 | `poll` | höchstens 1024 Einträge; offene fd melden POLLOUT, POLLIN nur eine Eingabe mit Bytes, Eingabeende oder Abbruch (sonst nie POLLIN), unbekannte fd POLLNVAL; wartet ein Eintrag auf Eingabe, wartet poll darauf in 50-ms-Scheiben (auch mit Frist -1, Abbruch beendet), warten mehrere (Pipe-Enden, V13), reihum in 10-ms-Scheiben; ohne bereite Einträge und mit Frist > 0 schläft sie die Frist über `ILinuxHost.SleepNanos` ab (ohne Host nicht); Frist -1 (unendlich) schläft nie, Ergebnis 0 |
 | 28 | `madvise` | Hinweise 0-3 und 10-21 liefern 0 (ohne Wirkung); `MADV_DONTNEED`/`MADV_FREE` verwerfen den Inhalt, der Bereich liest sich danach als Nullen (V2c; bei memfd nur der Verweis, V17); Unbekanntes und unausgerichtete Adresse `-EINVAL` |
 | 202 | `futex` | mit Threads siehe V10; ohne Thread-Fähigkeit (Hosttests) wie S1, Einzelthread: WAIT/WAIT_BITSET mit abweichendem Wert `-EAGAIN`, mit Frist `-ETIMEDOUT` (ohne zu schlafen), ohne Frist `-EDEADLK` (Linux hängt; glibc bricht bei diesem unbekannten Fehler ab, musl dreht in einer Schleife); Wert wird vor der Frist gelesen: kaputte Frist bei abweichendem Wert liefert `-EAGAIN` statt `-EFAULT`/`-EINVAL` (Abweichung); WAKE* 0; CMP_REQUEUE prüft den Wert; WAKE_OP `-ENOSYS` |
-| 334 | `rseq` | `-ENOSYS` (Laufzeitbibliotheken fallen zurück) |
+| 334 | `rseq` | `-ENOSYS` bewusst (#817): ohne Neuabgleich von `cpu_id` und Abbruch kritischer Abschnitte beim CPU-Wechsel wäre eine Registrierung falsch; glibc und musl fallen zurück. Fuzzer prüft gezielt |
 
 Grenze: `write` verlässt sich auf `ILinuxDescriptor.Write` ≤ angebotene Länge (größere Rückgaben werden nicht abgefangen); je Aufruf ein 4-KiB-Puffer.
 
@@ -98,12 +98,27 @@ Grenzen (Review V2, bewusst offen):
 - `LinuxUserProcess` (`ProjektZeh/Processes/LinuxUserProcess.cs`, plattformunabhängig, Hosttests `LinuxUserProcessTests`): `AddressSpaceMap` plus `IUserPages`
   (Frames und Abbildung). Beim Laden bekommen nur Seiten mit Dateibytes und der vorbereitete Teil des Stacks einen Frame; alle anderen (.bss, übriger Stack,
   `brk`, `mmap`) entstehen genullt beim ersten Zugriff (Seitenfehler oder Kernelzugriff über `IUserMemory`, der dieselben Rechte prüft und alles oder nichts kopiert).
-  `mprotect` behält Frame und Inhalt (auch über `PROT_NONE`). `PROT_WRITE|PROT_EXEC` scheitert (W^X: `mmap` `-ENOMEM`, `mprotect` `-ENOMEM`; Abweichung von Linux, bewusst: Ladybird läuft ohne JIT, ein Programm mit JIT bräuchte einen Cosmos-Patch).
+  `mprotect` behält Frame und Inhalt (auch über `PROT_NONE`). `PROT_WRITE|PROT_EXEC` scheitert (W^X: `mmap` `-ENOMEM`, `mprotect` `-ENOMEM`; Abweichung von Linux, bewusst; ein JIT wie der von LibJS wechselt eine Abbildung per `mprotect` zwischen RW und RX, Abschnitt „W^X und ausführbarer Speicher (N7-A1)“).
   Anonyme Abbildungen ab 16 TiB (`MmapBase`), `brk` wächst bis an die nächste Belegung; höchstens 512 MiB Frames je Prozess, darüber Abbruch.
+  Grenze (#735 P3-2, offen): Die Frames der Seitentabellen zählen nicht gegen die 512 MiB. Cosmos legt sie beim Abbilden selbst an (`PageTables`, ohne
+  Kernel-Reserve) und gibt leere Tabellen erst mit der ganzen Tabelle am Prozessende frei. Dicht belegter Speicher braucht etwa 1/512 dazu; wer Seiten
+  verstreut abbildet (auch nach `munmap` an immer neuen Adressen), sammelt Tabellen ohne lebende Frames, die die 512 MiB nicht begrenzen. Gebremst werden
+  sie nur durch die Kernel-Reserve (V43): Ein neuer Nutzer-Frame entsteht nur, solange mehr als die Reserve frei ist; ein Abbilden ohne neuen Frame
+  (geteilter Frame von memfd oder Datei, Seitenfehler auf einen vorhandenen, nicht abgebildeten Frame, etwa im `fork`-Kind nach `PROT_NONE`, und
+  `mprotect`) nur, solange mehr als die Reserve plus drei Seiten frei sind (#735 Review P2-1; sonst Seitenfehler als Speichermangel, SIGKILL, und
+  `mprotect` `-ENOMEM`, die Seite bleibt dann unabgebildet und wird beim nächsten Zugriff nachgeholt). Die Prüfung ist ein Schnappschuss ohne Sperre:
+  gleichzeitige Seitenfehler mehrerer Threads oder Prozesse können je bis zu drei Tabellen in die Reserve legen. Ob der Kernel nach dem Füllen bis an die
+  Reserve bedienbar bleibt, ist nicht im Gast geprüft (kein Gastprogramm treibt Tabellen bis dorthin). Die Tabellen in die Grenze je Prozess einzurechnen
+  braucht einen Cosmos-Patch.
 - Deskriptoren 0–2: `TerminalDescriptor` schreibt zeilenweise ins Terminal (UTF-8 erst am Zeilenende, Zeilen über 4096 Bytes werden geteilt); weitere Nummern sind Dateien (V8).
   Lesen (fd 0) über `LinuxTerminalSession`: Enter-Zeilen des Fensters mit `\n`, Strg+D Eingabeende; ohne Sitzung (Gastprobe) leer wie `/dev/null`.
-  Wartet das Programm auf Eingabe, wird die angefangene Zeile (`> `) zur Eingabeaufforderung im Fenster. Ausgabe: ANSI-Folgen fallen weg, `\r` beginnt die
-  Zeile erst beim nächsten sichtbaren Zeichen neu, die Teilung nach 4096 Bytes trennt keine ESC-Folge und kein UTF-8-Zeichen.
+  Wartet das Programm auf Eingabe, wird die angefangene Zeile (`> `) zur Eingabeaufforderung im Fenster. Ausgabe: ANSI-Folgen fallen weg (auch ESC mit
+  Zwischenbytes wie `ESC ( B` samt Endbyte), `\r` beginnt die Zeile erst beim nächsten sichtbaren Zeichen neu, die Teilung nach 4096 Bytes trennt keine
+  ESC-Folge und kein UTF-8-Zeichen. Unsichtbare Formatzeichen zeigt das Fenster nicht (#735 P3-4): U+00AD, U+061C, U+180E, U+200B–U+200F,
+  U+2028–U+202E, U+2060–U+2064, U+2066–U+206F, U+FEFF, U+FFF9–U+FFFB und die Tag-Zeichen U+E0000–U+E007F (Bidi-Steuerung, Nullbreiten, Zeilentrenner);
+  U+200C/U+200D fallen mit weg (Ligaturen und Emoji-Folgen zeigt das Fenster ohnehin nicht). Eine ESC-Folge mit Zwischenbytes endet nur mit einem Endbyte
+  0x30–0x7E; jedes andere Zeichen (ESC, CR, BS, Zeichen ab 0x80) bricht sie ab und wirkt normal. Grenze: Programmausgabe und Statuszeile (`[exit 0]`) teilen sich das Fenster; ein
+  Programm kann eine solche Zeile als gewöhnlichen Text ausgeben, wie an jedem Terminal. Der serielle Spiegel (`LINUXRUN OUT`) bleibt ungefiltert.
 - termios (V3 termios): Mit Sitzung (Fenster) sind fd 0–2 ein Terminal, `isatty` ist wahr und musl puffert stdout zeilenweise (musl prüft `TIOCGWINSZ`).
   `TCGETS` liefert die Kernelstruktur (36 Bytes) eines frischen Linux-Terminals: kanonisch mit Echo (`ICANON ECHO ISIG IEXTEN …`, `OPOST ONLCR`, `^C ^D`, VMIN 1).
   `TCSETS*` setzt den Zustand für fd 0–2; davon wirken `ICANON`, `ISIG` und `ICRNL` (V3 raw), der Rest wird nur gespeichert;
@@ -126,7 +141,12 @@ Grenzen (Review V2, bewusst offen):
 - Brücke im Kernel: `ProjektZeh/Runtime/CosmosLinuxRun.cs`, nur mit `-p:ZehOSLinuxRun=true`; dann gibt es `run [NAME=WERT...] <datei> [argumente...]` (ladbarer Teil des ELF bis 128 MiB,
   ein Programm zugleich, eigener Kernelthread mit eigener `UserPageTable`). Aus der Shell läuft es neben der Ereignisschleife (V3 stdin): der Befehl kehrt
   sofort zurück, die Shell holt die Ausgabe je Bild ab, Enter-Zeilen gehen an fd 0, Strg+C oder Esc bricht ab (`signal 2`), ein zweites Strg+C gibt das
-  Fenster frei, falls das Programm nicht endet; ohne Zeitgrenze. Die Gastprobe läuft weiter synchron mit Zeitgrenze (120 s, danach `signal 9`). AT_RANDOM aus `HardwareRandom` (ohne Ersatz),
+  Fenster frei, falls das Programm nicht endet; ohne Zeitgrenze. Jeder Schreibaufruf auf fd 1/2 geht zusätzlich hexadezimal ins serielle Protokoll
+  (`LINUXRUN OUT <hex>`, ein Stück zu höchstens 4 KiB je Zeile, auch im Fenster); die Gastskripte vergleichen darüber Bytes. Grenze (#735 P3-5): Der
+  Spiegel ist nicht begrenzt und kostet an einer echten seriellen Schnittstelle Zeit (115200 Baud: etwa 0,7 s je 4 KiB), aber keinen bleibenden Speicher
+  (je Zeile kurzlebige Zeichenketten). Cosmos `Serial.WriteString` sperrt dabei die Interrupts der CPU und den Port für die ganze Zeile, an einer echten
+  Schnittstelle also bis etwa 0,7 s. Es gibt ihn nur
+  im Testbau mit `ZehOSLinuxRun`, das Produkt ohne diesen Schalter hat weder `run` noch Spiegel. Die Gastprobe läuft weiter synchron mit Zeitgrenze (120 s, danach `signal 9`). AT_RANDOM aus `HardwareRandom` (ohne Ersatz),
   AT_HWCAP aus CPUID. Ein Fehler im Ring 3, den der Prozess nicht als Seitenfehler bedient, beendet nur das Programm (Status `signal <n>` wie Linux: #PF/#GP 11,
   #UD 4, #DE 8, #SS/#NP/#AC 7), seit V24 nur noch, wenn kein Handler ihn nimmt (Abschnitt „Ausnahmen als Signal (V24)“); eine Ausnahme in der Brücke ebenso (`signal 9`).
 - Gastprobe: `-p:ZehOSLinuxRunProbe=true -p:ZehOSLinuxRunBundle=<bündel>` startet beim Boot die Programme eines Bündels (`scripts/test-linux-run.py`).
@@ -299,13 +319,16 @@ Umsetzung und Grenzen:
   genullten Registern; sein erster Aufruf übernimmt den gesicherten Frame des Elternthreads (rax 0, neuer Stack) statt verteilt zu werden. Das geht ohne
   Cosmos-Patch, weil der Rückweg aus `syscall` jedes Register aus dem Frame herstellt. FS-Basis je Thread (`CLONE_SETTLS`, `arch_prctl`).
 - Der FPU-/SSE-Zustand des Kindes ist der Startzustand (FCW 0x37F, MXCSR 0x1F80), nicht die Kopie des Elternthreads (musl und glibc setzen nichts voraus).
-- Alle Threads eines Programms laufen auf **einer** CPU (die erste der Menge des Programmthreads; Kinder erben sie): `UserPageTable` hat noch keinen TLB-Shootdown
-  (N4) und lehnt `munmap`/`mprotect` ab, solange eine andere CPU auf der Tabelle läuft. Nebenläufig ja, parallel nein.
-- Speicher (Karte, Frames, brk) schützt eine Sperre im Prozess; futex liest den Wert unter der Sperre der futex-Tabelle (Reihenfolge: futex-Tabelle vor
-  Speicher vor `UserPageTable` vor `PageAllocator`). Schlafen in Scheiben von 50 ms, damit Abbruch und Zeitlimit jeden Thread erreichen.
+- Seit Tor N4-Z (Vorgabe, `zehos.linuxsmp=1`) laufen die Threads eines Programms auf der ganzen CPU-Menge seines Laufs (N4-S2; `munmap`/`mprotect`
+  schießen seit dem Cosmos-Patch tlb-shootdown auf allen CPUs ab). Mit `zehos.linuxsmp=0` (Opt-out) laufen sie wie vorher auf **einer** CPU (die erste
+  der Menge des Programmthreads; Kinder erben sie). Im Gast belegt der Satz `n4smp` (`experiments/LinuxAbi/README.md`, N4-S5) das Laufen auf mehreren CPUs;
+  `test-linux-all.py --linuxsmp 0` prüft das Opt-out.
+- Speicher (Karte, Frames, brk) schützt eine Sperre im Prozess; futex liest den Wert unter der Sperre seines Eimers (N4-S4: 16 Eimer nach
+  `(Adresse >> 2) % 16`, Requeue hält beide in aufsteigender Nummer; Reihenfolge: futex-Eimer vor Speicher vor `UserPageTable` vor `PageAllocator`).
+  `FUTEX_WAKE` weckt nur die gewählten Wartenden (ein Warteobjekt je Thread), nicht alle des Prozesses. Schlafen in Scheiben von 50 ms, damit Abbruch und Zeitlimit jeden Thread erreichen.
 - Ein Absturz in einem Thread (Ausnahme, ungültige Register, Fehler der Brücke) beendet den ganzen Prozess wie bei Linux. `pthread_exit` in `main` lässt die
   anderen weiterlaufen; der Prozess endet mit dem letzten Thread.
-- Signalmaske, anhängige Signale und Alternativstack sind noch je Prozess, nicht je Thread (V18 stellt zu, siehe dort); `rt_sigsuspend` fehlt; `rt_sigpending` (V23) meldet anhängig und blockiert der einen Prozessmenge (Echtzeitsignale gibt es nicht).
+- Signalmaske je Thread seit V38, ebenso an einen Thread gerichtete anhängige Signale (tgkill, tkill); Signale an den Prozess und der Alternativstack sind je Prozess (V18 stellt zu, siehe dort); `rt_sigsuspend` gibt es seit v46 (Wartemaske wie ppoll, immer -EINTR); `rt_sigpending` (V23) meldet anhängig und blockiert der einen Prozessmenge (Echtzeitsignale gibt es nicht).
 - Dateien (V11): Deskriptortabelle, Arbeitsverzeichnis, `LinuxFileSystem` und die offenen Dateien schützt eine Sperre je Prozess (`ILinuxFiles.FileGate`). Jeder Datei- und Pfadaufruf läuft ganz unter ihr, auch `pread` (Position sichern, lesen, zurücksetzen) ist dadurch atomar; Dateiaufrufe verschiedener Threads laufen nacheinander, auch während einer langsamen Platte. Schreiben auf das Terminal und Lesen von fd 0 halten sie nicht (Lesen wartet auf Eingabe). Reihenfolge: Dateisperre vor Speichersperre und vor `StorageLock`, nie zusammen mit der futex-Tabelle. Grenze: Ersetzt ein Thread fd 0 per `dup2`, während ein anderer `read` darauf beginnt, kann dieser `-EBADF` sehen (die Art des Deskriptors wird vor der Sperre bestimmt).
 - Ein Thread, der in `read` auf fd 0 wartet, endet beim Prozessende über das Dateiende der Sitzung; ohne Sitzung (Gastprobe) liest fd 0 ohnehin leer.
 
@@ -401,7 +424,10 @@ Plattformunabhängig in `ProjektZeh/Processes/Syscalls/LinuxUnixSocket.cs` und `
 | 5 | `fstat` | `S_IFSOCK` mit 0777, Größe 0 |
 
 Grenzen: Ein Socket, das sich selbst (oder einen Kreis von Sockets) in einer ungelesenen Nachricht trägt, wird nie geschlossen (Linux räumt solche Kreise mit
-einem Garbage Collector ab). Der Puffer zählt Nutzbytes, nicht den Verwaltungsaufwand je Nachricht wie Linux; wie viele Bytes bis `-EAGAIN` passen, weicht ab.
+einem Garbage Collector ab). Deshalb gilt wie in Linux 6.12 (`too_many_unix_fds`) eine Grenze: Sind im Lauf mehr als 1024 Dateien
+(RLIMIT_NOFILE) in Nachrichten unterwegs, lehnt `sendmsg` mit `SCM_RIGHTS` mit `-ETOOMANYREFS` ab (geprüft nach den Nummern, also `-EBADF` zuerst, und vor dem Anhängen, wie Linux). Abweichung: Linux nimmt Prozesse mit `CAP_SYS_RESOURCE` oder `CAP_SYS_ADMIN` (root) aus, hier gilt die Grenze auch für uid 0 (ohne GC wäre sie sonst wirkungslos); ohne GC bleibt
+ein Lauf mit verwaisten Kreisen danach an der Grenze, Linux gibt sie nach `unix_gc` wieder frei (N5-J F3). Das letzte `close` einer langen Kette
+(Socket in Socket) gibt iterativ frei, nicht rekursiv (N5-J F1). Der Puffer zählt Nutzbytes, nicht den Verwaltungsaufwand je Nachricht wie Linux; wie viele Bytes bis `-EAGAIN` passen, weicht ab.
 Rechte: `bind` legt die Socketdatei mit 0755 an, ohne `umask` (es gibt keine), und `connect` prüft nur, dass der Pfad ein Socket ist, nicht das
 Schreibrecht darauf (Linux verlangt `w`); da alle Prozesse eines Laufs eine UID haben, weicht nur ein bewusst schreibgeschützter Socketpfad ab. Pfadnamen
 werden als UTF-8 gelesen: ungültige Bytefolgen werden zu U+FFFD, zwei solche Namen können zusammenfallen. Die Socket-Sperre ist eine Blattsperre (Dateisperre vor Socket-Sperre); Senden und Empfangen warten ohne Dateisperre. Pipes und Sockets warten seit V16 mit dem
@@ -434,15 +460,62 @@ Empfänger (Linux: `ECONNREFUSED` nach ICMP). Kein `SO_LINGER`, `SO_RCVTIMEO`, `
 V27b (Review-Nachträge): `connect` mit `AF_UNSPEC` löst bei UDP die Gegenstelle (`udp_disconnect`: ohne `bind` mit Adresse wird sie 0.0.0.0, ohne `bind` mit
 Port ungleich 0 wird der Port frei) und lässt ein unverbundenes TCP-Socket ein verweigertes `connect` vergessen; ein lauschendes oder verbundenes TCP-Socket
 trennt Linux (Rückstand verwerfen, RST), hier `-EOPNOTSUPP`. Ein nichtblockierendes `connect` bei vollem Rückstand wird hier sofort angestellt (früher
-schreibbereit als bei Linux, das das SYN verwirft und wiederholt; kein `ETIMEDOUT`, wenn nie jemand `accept` ruft). `bind`, automatisches Binden und
+schreibbereit als bei Linux, das das SYN verwirft und wiederholt), aber höchstens 128 über den Rückstand hinaus: Danach verwirft der Lauschende das
+`connect` (`-EINPROGRESS`, dann `SO_ERROR` 110 `ETIMEDOUT` und `POLLERR`), sofort statt nach den SYN-Wiederholungen wie Linux, wenn nie jemand
+`accept` ruft (N5-J F2: geschlossene Verbinder ließen ihr Ende sonst ohne Grenze im Rückstand). `bind`, automatisches Binden und
 UDP-Trennen laufen unter einer Sperre je Socket (kein kurzes `-EINVAL` von `listen` neben einem `bind`); das letzte `close` gibt nur den eigenen Port frei,
 ohne die Porttabellen zu durchsuchen.
+
+### AF_INET nach außen (N5-A)
+
+`ProjektZeh/Processes/Syscalls/LinuxInetRemote.cs` (Hosttests `LinuxInetRemoteTests` mit einem Fake-`IAppNetworkConnector`, Gastprobe
+`scripts/test-linux-inet-guest.py` mit `experiments/LinuxAbi/src/s3/inet_remote.c`). Ein `AF_INET`/`SOCK_STREAM`-Socket, dessen `connect` auf eine
+Adresse außerhalb 127.0.0.0/8 zielt, wird zu einer TCP-Verbindung über den Connector aus N5-0 (`CosmosAppNetworkConnector`, ohne TLS; TLS machen native
+Programme selbst, N5-C). Loopback bleibt der V27-Weg oben. Netz bekommen nur Paketläufe (`run --pkg`, Startmenü) eines Pakets mit `capability=net`
+(gelesen aus dem Manifest beim Start in `CosmosLinuxRun`); Läufe von der Datenplatte behalten `-ENETUNREACH` wie in V27.
+
+| Fall | Verhalten |
+| --- | --- |
+| `connect` blockierend | wartet auf den Aufbau; Fehler des Connectors als `-ECONNREFUSED`, `-ECONNRESET`, `-EHOSTUNREACH`, `-ETIMEDOUT`, sonst `-EIO` (im Kernel meldet Cosmos einen gescheiterten Aufbau nur allgemein: `-EIO`, Zeitlimit `-ETIMEDOUT`) |
+| `connect` mit `O_NONBLOCK` | `-EINPROGRESS`; `poll`/`epoll` meldet `POLLOUT` nach dem Aufbau, `POLLERR` nach einem Fehler; `SO_ERROR` liefert den Fehler einmal, danach 0 |
+| ohne `capability=net` | `connect` nach außen `-EACCES` (auch nichtblockierend sofort); Loopback und `AF_UNIX` bleiben erlaubt |
+| Grenze | 64 gleichzeitige entfernte Verbindungen je Lauf (getrennt vom Wasm-Zähler), die 65. `-EMFILE`; Empfangspuffer 64 KiB je Verbindung |
+| `read`/`recv`, `write`/`send` | wie TCP oben (`MSG_PEEK` sieht nur den vorgeholten Block, `MSG_DONTWAIT`, EOF nach dem Ende der Gegenstelle); nach einem Fehler einmal dieser, danach `-EPIPE`, ebenso nach `shutdown(SHUT_WR)` |
+| `getpeername` | Zieladresse und -port; `getsockname` 0.0.0.0:0 (der Connector nennt den lokalen Port nicht) |
+| `listen` | auf einem nach außen verbundenen Socket `-EINVAL` |
+
+**DNS ohne UDP nach außen:** Paketläufe sehen `/etc/resolv.conf` mit `nameserver 127.0.0.53`. Unter 127.0.0.53:53 antwortet ein Kerneldienst auf dem
+Loopback-UDP (V27): A über die Kernel-Auflösung (`CosmosNetworkService.Resolve`, Namensserver aus DHCP), AAAA und andere Typen leer (`NOERROR` ohne Eintrag);
+kann der Kernel den Namen nicht auflösen, `SERVFAIL` (musl: `EAI_AGAIN`), ohne `capability=net` `REFUSED`, ohne dass der Name den Kernel verlässt.
+Die Auflösung läuft in einem gemeinsamen Worker aller Läufe, nicht im `sendto` des Programms; höchstens 64 Anfragen warten, weitere verfallen wie verlorene Pakete.
+Ist die Warteschlange voll, fallen zuerst Anfragen inzwischen geschlossener Sockets heraus. Eine Wiederholung (gleiches Socket, gleiche Bytes) einer wartenden
+oder laufenden Anfrage bekommt deren Antwort, Anfragen eines inzwischen geschlossenen Sockets verfallen. Grenze (Stau): Einen Namen, den der Kernel nicht
+auflösen kann, beantwortet er erst nach seinem Zeitlimit (5 s, Cosmos unterscheidet NXDOMAIN nicht vom Ausbleiben); so lange warten auch Anfragen anderer
+Läufe. Verschiedene unbekannte Namen stehen nacheinander an, je 5 s (nur A-Anfragen fragen den Kernel; AAAA wird sofort leer beantwortet): Fragt ein
+Programm drei solche Namen, wartet jede spätere Anfrage aller Läufe bis zu 15 s, und musl meldet in der Zeit `EAI_AGAIN`. Abhilfe wäre ein zweiter Worker oder
+ein Cache negativer Antworten, beides nicht umgesetzt.
+
+Am Laufende schließt `CosmosLinuxRun` jede Verbindung, die noch offen ist, beim Connector (`LinuxInetNet.CloseAll`), auch wenn eine fd-Tabelle ihr Socket nicht
+geschlossen hat; die serielle Zeile `LINUXRUN NET CLOSEALL <n>` zeigt dann ein Leck im Schließweg an.
+
+Grenzen: `shutdown(SHUT_WR)` sendet kein FIN (der Connector kennt kein halbes Schließen; die Gegenstelle sieht das Ende erst beim `close`). `POLLOUT` steht bei
+einer verbundenen Verbindung immer (der Füllstand des Sendepuffers ist nicht abfragbar). Kein DNS-Cache, keine Socketoptionen mit Wirkung, kein `AF_INET6`,
+kein UDP nach außen. **Cosmos 5f4a517:** `TcpConnection.ProcessSynSent` prüft ACK vor RST; ein RST|ACK auf ein SYN (geschlossener Port der Gegenstelle)
+gilt deshalb als Verbindungsaufbau, `connect` meldet 0 statt `-ECONNREFUSED`, das Programm sieht danach EOF. Behebung als Cosmos-Patch `tcp-synsent-rst` (Connect meldet dann `SocketError.ConnectionRefused`); bis ZehOS ihn pinnt, gilt die Grenze.
+
+Geprüft im Gast (`test-linux-inet-guest.py`, QEMU-Benutzernetz in eigenem Namensraum mit Test-DNS für `web.zehos-test`): Paket mit `capability=net` löst den
+Namen über 127.0.0.53 auf (keine AAAA-Adresse), nichtblockierendes `connect` mit `SO_ERROR` 0, HTTP/1.0-GET über 40 KiB, unbekannter Name scheitert;
+Gegenproben ohne `capability=net`: `connect` `EACCES` (`SO_ERROR` 13), Namensauflösung scheitert. Ergebnisse je Stufe stehen im PR.
 
 ## Geteilter Speicher (V17)
 
 Plattformunabhängig in `ProjektZeh/Processes/Syscalls/LinuxMemFile.cs` und `ProjektZeh/Processes/LinuxUserProcessShared.cs` (Hosttests `LinuxMemFileTests`,
 Gastprogramm `experiments/LinuxAbi/src/v17/shm.c`, Erwartung Linux 6.12 in `expected/v17/shm.txt`). Anlass: Ladybird teilt Bitmaps zwischen Prozessen über
 `AnonymousBuffer` (`memfd_create`, `ftruncate`, `mmap(MAP_SHARED)`, Weitergabe der Datei über `SCM_RIGHTS`).
+Geteilte Abbildungen zählen je Prozess höchstens 65530 Bereiche wie `vm.max_map_count` (`AddressSpaceMap.MaxRegions`), darüber `mmap` `-ENOMEM`
+(#735 Review P3-3: in der Karte verschmelzen gleichartige Nachbarn, die Liste der geteilten Bereiche wuchs sonst ohne Grenze). Auch ein Loch mitten in
+einem geteilten Bereich (`munmap`, `mmap` mit `MAP_FIXED`) teilt ihn; über der Grenze scheitert das vor jeder Änderung: `mmap` `-ENOMEM`, `munmap`
+`-EINVAL` (Abweichung, wie an der Grenze der Karte; Linux meldet `ENOMEM`).
 
 | Nr. | Aufruf | Verhalten |
 | --- | --- | --- |
@@ -470,9 +543,13 @@ Prüfung: `experiments/LinuxAbi/src/v18/sig.c` und `badrsp.c` (Erwartung von Lin
   (uc_stack, sigcontext mit allen Registern, uc_sigmask), dann `siginfo`; darüber das fxsave-Abbild (fpstate, 64-Byte-ausgerichtet). Der Handler
   beginnt mit rdi = Signal, rsi = &siginfo, rdx = &ucontext, RSP ≡ 8 (mod 16), 128 Byte rote Zone frei, DF/TF gelöscht, FPU im Grundzustand.
   Ohne `SA_RESTORER` oder wenn der Rahmen nicht passt, endet der Prozess mit SIGSEGV (Linux: force_sigsegv).
-- **`rt_sigreturn` (15)**: Register, RFLAGS (nur CF, PF, AF, ZF, SF, DF, OF, AC), Maske, Alternativstack und FPU aus dem Rahmen; MXCSR wird mit
-  der MXCSR-Maske der CPU gefiltert (ein ungültiges Bit wäre bei fxrstor im Ring 0 ein #GP). Rückkehr über `sysretq`: rcx und r11 kommen wie nach
-  jedem Aufruf als RIP und RFLAGS zurück (ein unterbrochener Aufruf hatte sie ohnehin so).
+- **`rt_sigreturn` (15)**: Register, RFLAGS (nur CF, PF, AF, ZF, SF, TF, DF, OF, RF, AC wie Linux `FIX_EFLAGS`; TF seit V45-P3: der Befehl nach der Rückkehr fängt SIGTRAP `TRAP_TRACE`), Maske, Alternativstack und FPU aus dem Rahmen; MXCSR wird mit
+  der MXCSR-Maske der CPU gefiltert (ein ungültiges Bit wäre bei fxrstor im Ring 0 ein #GP). Seit V45 (Cosmos-Patch `sigreturn-iretq`) kommen auch
+  rcx und r11 aus dem Rahmen: Der Rückweg nimmt `sysretq` nur, wenn rcx = RIP und r11 = RFLAGS (ohne RF, TF), sonst `iretq` mit allen Registern. Das
+  braucht ein Handler für eine Ausnahme (V24), der zurückkehrt statt `siglongjmp`; vorher kamen rcx und r11 als RIP und RFLAGS zurück. Gastprogramm
+  `experiments/LinuxAbi/src/v45/sigret.c`, dazu `sigret_flags.c` (V45-P3: nur rcx = RIP, nur r11 = RFLAGS, beide, TF und RF im Rahmen), `sigtrap_blocked.c` (SIGTRAP aus TF
+  bei blockiertem SIGTRAP, SIG_IGN, SIG_DFL und nach rt_sigreturn mit blockierender Maske: Ende mit Signal 5 wie Linux) und `step_syscall.c` (Einzelschritt
+  über syscall für getpid, -ENOSYS und rt_sigprocmask: Folge der Fallen, RCX und R11 mit TF); Erwartung Linux 6.12 in `expected/v45`.
   Ein Handler, der RSP im Rahmen verbiegt: nichtkanonisch endet der Prozess mit SIGBUS (Linux: #SS beim ersten Stapelzugriff), ein Wert in der
   Kernelhälfte mit SIGSEGV, weil `UserMode.Prepare` jede Rückkehr mit RIP oder RSP ab `0x0000_8000_0000_0000` ablehnt (Gastprogramm `v18/badrsp.c`,
   als `rspnc` und `rspkern`).
@@ -486,9 +563,12 @@ Prüfung: `experiments/LinuxAbi/src/v18/sig.c` und `badrsp.c` (Erwartung von Lin
   (`SignalsTaken`); ein `-EINTR` ohne Signal (abgehängtes Terminal) bleibt `-EINTR`, statt endlos neu zu starten.
 - **SIGCHLD** beim Ende eines Kinds an die Eltern; Standard und SIG_IGN verwerfen es (SIG_IGN und `SA_NOCLDWAIT` holen das Kind weiter selbst ab).
 - **SIGPIPE** nach `-EPIPE` aus write, writev, pwrite, sendto, sendmsg (nicht mit `MSG_NOSIGNAL`); Standardaktion beendet den Prozess wie Linux.
-- **Grenzen**: Maske, anhängige Signale und Alternativstack je Prozess, nicht je Thread; ein Handler blockiert sein Signal für alle Threads, bis
-  rt_sigreturn die Maske des Rahmens zurückschreibt. Echtzeitsignale reihen sich nicht mehrfach ein. Kein Zustellen in einer Rechenschleife ohne
-  Aufruf (Cosmos hat keinen Haken am Rücksprung eines Interrupts in den Ring 3); Handler für Ausnahmen seit V24 (eigener Abschnitt). sigaltstack meldet `SS_ONSTACK` nicht. Gestoppte Prozesse, `rt_sigsuspend`, `rt_sigtimedwait` und
+- **Grenzen**: Die Maske ist seit V38 je Thread (ein Handler blockiert sein Signal nur im eigenen Thread, bis rt_sigreturn die Maske des
+  Rahmens zurückschreibt), an einen Thread gerichtete Signale stehen bei ihm; Signale an den Prozess und der Alternativstack sind je Prozess. Echtzeitsignale reihen sich nicht mehrfach ein. Ein Thread, der ohne Aufruf rechnet, bekommt
+  ein Signal mit Handler seit N4 IRQ-Signal beim Rücksprung eines Interrupts in den Ring 3 (Cosmos-Patch `user-return-work`: Merker am Thread und Anstoß `0xF0`
+  an seine CPU, Rückruf `OnReturnWork` mit offenen Interrupts, Zustellung wie nach rt_sigreturn; Satz `n4smp`, `sig_spin`). Auf einer CPU wirkt das mit dem
+  nächsten Takt oder Wechsel. Ein Kindthread vor seinem ersten Aufruf (Register aus clone noch nicht geladen) nimmt es erst nach einem späteren Aufruf. Verlässt ein Thread den Ring 3, während ein Signal an den Prozess anhängt (der Merker verfällt am Ende von `Enter`), stößt er die übrigen Threads erneut an (`PassOnSignals`). SIGKILL und Signale mit Standardaktion „beenden“ beenden einen rechnenden Thread trotzdem (`RequestLeave`, Satz `n4smp`,
+  `kill_spinner`); Handler für Ausnahmen seit V24 (eigener Abschnitt). sigaltstack meldet `SS_ONSTACK` nicht. Gestoppte Prozesse, `rt_sigtimedwait` und
   `signalfd` fehlen.
 
 ## Harte Startlücken: ppoll, prctl, close_range, /proc/self/fd, execve (V19)
@@ -656,6 +736,7 @@ Es gibt kein Dateisystem `/proc`: `open`/`openat`, `stat`/`newfstatat`, `access`
 | `/proc/self/status`, `/proc/<pid>/status` | Felder und Reihenfolge wie Linux 6.1 (`Name` = comm, Dateiname des Programms auf 15 Bytes gekürzt, Zeilenumbruch und Backslash als `\n` und `\\` maskiert wie Linux (V29b); `State` R für den Leser selbst, S für andere, Z für nicht abgeholte; `TracerPid` 0; Speicherzeilen in kB mit Tab und Breite 8: `VmSize` Summe der Bereiche, `VmRSS` = `RssAnon` (private Frames) + `RssShmem` (geteilte memfd-Seiten), `VmData` brk, `VmStk` Stackgröße, `VmSwap` 0; bei Zombies ohne Speicherzeilen; `Threads`, `SigPnd`/`SigBlk`/`SigIgn`/`SigCgt` aus dem Signalzustand des Prozesses) |
 | `/proc/self/stat`, `/proc/<pid>/stat` | 52 Felder wie Linux 6.1 (pid, (comm), Zustand, ppid, pgrp, session, …, `num_threads`, `vsize`, `rss` in Seiten, `startstack`, `start_brk`, Signalfelder als untere 32 Bit; comm unmaskiert wie Linux); utime, stime, starttime und Fehlerzähler 0 |
 | `/proc/self/maps`, `/proc/<pid>/maps` | eine Zeile je Bereich der Karte, `start-end rwxp 00000000 00:00 0`, Name ab Spalte 74: `[heap]` (brk), `[stack]` (Hauptstack), geteilte memfd-Bereiche mit `s` und `/memfd:<name> (deleted)`. Ein Zeilenumbruch im Namen erscheint wie Linux als `\012`. Nebeneinanderliegende anonyme Bereiche mit gleichem Schutz stehen in einer Zeile; an den Grenzen von Heap, Stack und memfd wird geteilt (V29b; `[stack]` heißt jeder Teil des Hauptstacks, Linux nur die VMA mit `start_stack`); Programmdatei und Versatz fehlen (Abbild und Datei-`mmap` sind Kopien, V12) |
+| `/proc/self/smaps_rollup`, `/proc/<pid>/smaps_rollup` | N6-H1, für die PSS-Messung: Kopfzeile vom ersten bis zum letzten Bereich mit `[rollup]` ab Spalte 74, dann die 22 Zeilen von Linux 6.12 in Reihenfolge und Breite. Gezählt wird je Frame des Adressraums unter der Speichersperre: `Rss` alle Frames, `Pss` teilt jeden geteilten Frame (memfd, `MAP_SHARED`) durch die Zahl seiner Abbildungen in allen Prozessen (Momentwert, Rechnung mit `PSS_SHIFT` wie Linux), `Pss_Shmem` memfd und `MAP_SHARED|MAP_ANONYMOUS`, `Pss_File` geteilte Dateiseiten, `Pss_Anon` und `Anonymous` die privaten Frames; `Shared_*` Frames mit mindestens zwei Abbildungen, `Private_*` die übrigen. Ohne Dirty-Bit gilt jede private Seite als geschrieben und eine geteilte, wenn eine Abbildung sie beschreibbar hielt; `Referenced` = `Rss`, Swap, KSM, Hugepages und `Locked` 0. Private Seiten haben immer eine Abbildung (fork, Programm und Datei-`mmap` sind Kopien), Linux zählt Programmseiten dagegen als `*_Clean` im Seitencache. Zombie: Lesen `-ESRCH` wie Linux |
 | `/proc/self/fd` | Verzeichnis wie V19 (nur der Aufrufer selbst) |
 | `/proc/<pid>/exe` | Link auf den Programmpfad jedes Prozesses im Lauf (V12 nur der eigene) |
 | `/proc/stat` | `cpu` und `cpu0` mit aller Zeit seit dem Start als idle in USER_HZ (100), übrige Felder 0; `btime`, `processes` (laufende Prozesse des Laufs), `procs_running 1` |
@@ -669,7 +750,7 @@ bei Linux (seq_file) bei jedem Lesen ab Position 0 neu und setzt sich ab einer a
 `SEEK_END` `-EINVAL`. Ist der Prozess einer offenen Datei inzwischen abgeholt, liefert das Lesen `-ESRCH`.
 
 Grenzen: CPU-Zeiten zählt der Kernel je Prozess nicht (Ladybirds CPU-Anzeige bleibt 0 %); `/proc/self/mem`, `/proc/self/fd/<n>` als Link, `environ`,
-`cmdline`, `smaps`, `task/` und das Auflisten von `/proc` fehlen. `cpuinfo` nennt keine echte CPU (Modell und Flags erfragen Skia und musl über CPUID).
+`cmdline`, `smaps` (je Bereich; `smaps_rollup` gibt es), `task/` und das Auflisten von `/proc` fehlen. `cpuinfo` nennt keine echte CPU (Modell und Flags erfragen Skia und musl über CPUID).
 Geprüft im Gast (KVM, smp1 und smp4 je 5 Läufe): `proc` (Ladybird-Muster: `TracerPid`, `sscanf` auf `/proc/stat` vor und nach `seek(0)`, `stat` und
 `status` eines Kindes über `posix_spawn`, `exe` des Kindes, ENOENT nach dem Abholen, `maps` mit `[stack]`, `meminfo`, `cpuinfo`, Rechte).
 
@@ -788,3 +869,100 @@ Geprüft im Gast (KVM, smp1 und smp4 je ein Lauf, Datenplatte FAT): `mmap_shared
 `exec`, `memfd_seal`, `start`, `spawn`, `shm` (11/11). V32-P2: Hosttests `RenameAlterDeskriptor…`, `UnlinkUndNeu…`, `NurGeschriebeneSeiten…`,
 `RenameEinesVerzeichnisses…` (scheitern auf dem Stand vor P2), Gast KVM smp1 Sätze v32, v30, v17 PASS. Nicht geprüft: sqlite selbst (Hub-Lauf), VMware,
 smp4 nach P2, Fehlerweg `-EIO` bei `msync` (kein Hosttest).
+
+## Fenster über /dev/zehos (N3-F)
+
+Anlass: Die nativen Ports der Wasm-Apps (N5) und Ladybird (N6) brauchen Fenster, Bild und Eingabe des Desktops. Vertrag und `libzehos`-Schnittstelle im N5-Plan
+(`docs/superpowers/plans/2026-12-01-ladybird-n5-plan.md`, Abschnitt „Vertrag libzehos“); Header `zehos/zehos.h` und Bibliothek in `pkgs/libzehos` und `pkgs/libzehos-dev`.
+Plattformunabhängig in `ZehosDeviceProtocol.cs` (ioctl-Nummern, Strukturen, Prüfungen), `LinuxZehosDevice.cs` (Gerät je `open`, Ereignisse, Hub je Lauf),
+`LinuxFileSystem.cs` (Eintrag), `Apps/Native/NativeWindowApp.cs` (Desktopfenster); Start und Frist in `CosmosLinuxRun.cs` (`StartFromMenu`, `CloseDeadline`).
+Hosttests `ZehosDeviceProtocolTests`, `LinuxZehosDeviceTests`, `LinuxZehosOpenTests`, `NativeWindowAppTests`.
+
+| Nr. | Aufruf | Verhalten |
+| --- | --- | --- |
+| 2, 257 | `open("/dev/zehos")` | Zeichengerät (`rdev` 0xAF0), in `/dev` aufgelistet, `unlink` `-EACCES`. Jedes `open` ist ein eigenes, noch unsichtbares Fenster; höchstens 4 je Prozess (`-EMFILE`). Ohne Desktop (Start mit `run` aus Terminal oder Textshell) `-ENODEV`. Keine `capability` nötig |
+| 16 | `ioctl` `ZEHOS_IOC_CREATE` `_IOW('Z', 1, 72)` | `{u32 width, height; char title[64]}`; Größe 1..1920 × 1..1200, Titel UTF-8 mit NUL, sonst `-EINVAL`; zweites CREATE oder CREATE nach dem ersten Bild `-EBUSY` |
+| 16 | `ioctl` `ZEHOS_IOC_PRESENT` `_IOW('Z', 2, 32)` | `{i32 memfd; u32 format; u64 offset; u32 width, height, stride_px, palette_offset}`; Format 1 = `0x00RRGGBB`, 2 = 8 Bit mit 256 × u32 Palette im selben memfd. `width` ≤ `stride_px` ≤ 4096, Bereich muss im memfd liegen (`-EFAULT`/`-EINVAL`), fd kein memfd `-EBADF`, PRESENT ohne CREATE `-EINVAL`. Der Kernel kopiert das Bild; das erste Bild macht das Fenster sichtbar. Bei verdecktem oder inaktivem Fenster wartet der Aufruf wie `present` der Wasm-Apps; ein Signal bricht mit `-EINTR` ab, nach dem Schließen `-EPIPE` |
+| 16 | `ioctl` `ZEHOS_IOC_POINTER_CAPTURE` `_IOW('Z', 3, 4)` | `u32` an/aus; `-EAGAIN` ohne Fokus. Unbekannte Nummern `-ENOTTY` |
+| 0 | `read` | ganze Ereignisse `{i32 type, code, x, y}` (Typen 1-10 wie `poll_event`, `docs/PAKETE_ERSTELLEN.md`), so viele in den Puffer passen; Puffer unter 16 Bytes `-EINVAL`; ohne Ereignis `-EAGAIN` bei `O_NONBLOCK`, sonst blockierend (`-EINTR` bei Signal); nach dem Schließen erst die restlichen Ereignisse, dann 0 |
+| 1 | `write` | `-EINVAL` (Bilder nur per ioctl) |
+| 7, 271, 232 | `poll`, `ppoll`, `epoll_wait` | `POLLIN` bei wartendem Ereignis, `POLLHUP` nach dem Schließen des Fensters (auch ungefragt) |
+| 3 | `close` | das letzte `close` des Geräts schließt das Fenster |
+
+- **Start aus dem Startmenü:** Pakete v2 mit `entry` (und optional `name`) erscheinen im Startmenü, wenn der Kernel mit `-p:ZehOSLinuxRun=true` gebaut ist.
+  Der Start nimmt denselben Weg wie `run --pkg` (gebundener Paketindex, Umgebung, Prozesse des Laufs), aber ohne Terminal: Ausgaben gehen als `LINUXRUN OUT`
+  ins serielle Protokoll, das Ende als `LINUXRUN END`. Wie bei `run` läuft höchstens ein Programm zugleich; ein zweiter Start meldet „Es laeuft schon ein Programm“
+  in der Statuszeile des Menüs. Nur Programme aus dem Menüstart haben ein Gerät (`run` im Terminal: `-ENODEV`).
+  Grenze: Das Menü prüft beim Klick nur, was sofort feststeht (Paket, `entry`, laufendes Programm); die ELF-Datei liest und lädt der Lauf danach in seinem
+  eigenen Thread, damit ein großes Programm den Desktop nicht anhält. Scheitert das (Datei beschädigt, kein Speicher, ungültiges ELF), steht der Fehler nur im
+  seriellen Protokoll (`LINUXRUN FAILED <Grund>`); im Desktop erscheint dann einfach kein Fenster.
+- **Schließen durch den Benutzer** (X am Fenster, `LINUXRUN WINDOW CLOSED pid=<n>`): kein eigenes Ereignis; `POLLHUP`, `read` liefert 0 nach dem Rest, PRESENT
+  `-EPIPE`, `zehos_should_exit` 1. Lebt der Prozess mit diesem Fenster nach 5 s noch, bekommen **alle Prozesse des Laufs** `SIGTERM` (`LINUXRUN WINDOW SIGTERM <Anzahl>`),
+  nach weiteren 2 s `SIGKILL` (`LINUXRUN WINDOW SIGKILL <Anzahl>`). Endet der Lauf vorher, kommt kein Signal. Die Frist läuft in einem eigenen Kernelthread,
+  nicht im Desktopthread.
+- **Sperren:** Gerätesperre vor Fenstersperre; das Fenster ruft das Gerät nie unter seiner eigenen Sperre zurück, der Fensterhost hält nur seine Warteliste
+  (Blattsperre). PRESENT wartet ohne Gerätesperre.
+- **Grenzen:** Das Bild wird kopiert (kein geteilter Puffer). Ein Fenster, für das der Desktop keinen Platz hat (Fenstergrenze), gilt sofort als geschlossen.
+  Die Fenstergröße folgt den Regeln des Desktops (mindestens 800 × 560, größere mittig); das Bild wird bei anderer Größe eingepasst.
+
+Geprüft im Gast (`scripts/test-zehos-window-guest.py`, KVM smp1 und smp4 je ein Lauf, QEMU 10.0.13, MSI): Paket v2 mit `entry` aus `scripts/zehos-window-probe.c`
+und `libzehos.c` (statisch gegen musl gelinkt), Start aus dem Startmenü, erstes Bild (Farbe in der Fenstermitte), Taste und Mausklick als Ereignis, Schließen über X mit
+`exit 0` ohne Signal; Fristfall (App ignoriert `should_exit` und `SIGTERM`, ein Kindprozess): SIGTERM an 2 Prozesse nach etwa 5,7 bis 6,0 s, SIGKILL an 2 nach
+etwa 2,4 s, Lauf endet mit `signal 9`; danach startet das Programm erneut. Nicht geprüft: dynamisch gegen `libzehos.so.1` aus dem Paketbestand, indizierte Bilder und
+Zeigerfang im Gast (nur Hosttests), mehrere Fenster eines Prozesses im Gast, TCG, VMware, echte Hardware.
+
+## W^X und ausführbarer Speicher (N7-A1)
+
+Anlass: der JIT von LibJS (N7-A-Plan `docs/superpowers/plans/2026-12-02-ladybird-n7a-jit.md`, Befund B6; der Plan liegt auf `docs/lb-n7-plan`). Er hält Code in anonymen RX-Abbildungen und schaltet für jeden
+Schreibvorgang die betroffenen Seiten mit `mprotect` auf RW und danach zurück auf RX. ZehOS braucht dafür keine Ausnahme von W^X.
+
+- **Regel:** Eine Abbildung ist nie zugleich schreib- und ausführbar. `mmap` und `mprotect` mit `PROT_WRITE|PROT_EXEC` liefern `-ENOMEM`, der ELF-Lader lehnt
+  W+X-Segmente ab (Abschnitt V3). Linux erlaubt beides; die Abweichung ist gewollt.
+- **Erlaubt:** der Wechsel RW → RX → RW einer Abbildung per `mprotect`. Jeder Schutzwechsel schießt den TLB auf allen CPUs ab, die die Tabelle geladen haben,
+  auch wenn ein Recht dazukommt. Nach der Rückkehr von `mprotect` sieht deshalb jeder Thread des Prozesses die neuen Rechte.
+- **Erlaubt:** eine `memfd`, die zweimal mit `MAP_SHARED` abgebildet ist, einmal RW und einmal RX. W^X gilt je Abbildung, nicht je Frame. Über die Doppelabbildung
+  entscheidet N7-A5.
+- **Ausführen ohne Recht:** Ein Sprung in eine Seite ohne Ausführrecht (NX) endet als `SIGSEGV` mit `si_code=SEGV_ACCERR` und der Adresse des Sprungziels. Ohne
+  Handler beendet das Signal nur diesen Prozess.
+- **Nicht vorhanden:** `pkey_alloc` (330), `pkey_mprotect` (329) und `sched_setaffinity` (203) liefern `-ENOSYS`. Der LibJS-JIT nimmt ohne `pkey_alloc` den
+  `mprotect`-Weg. `sched_yield` (24) liefert `0`, gibt die CPU aber nicht ab: Eine Spinwarte mit `sched_yield` läuft auf einer CPU bis zum nächsten Tick.
+
+Gastprobe `scripts/jit-probe.c` mit `scripts/test-jit-probe-guest.py` (Testbau `-p:ZehOSLinuxRun=true`, Start im Desktop-Terminal). Je Lauf acht Fälle:
+- `rx-flip`: RX abbilden, auf RW, `mov eax, imm32; ret` schreiben, auf RX, aufrufen.
+- `repatch`: 10.000-mal neu patchen und aufrufen, ein Thread; gemessen wird die Zeit je `mprotect`-Paar.
+- `cross-cpu`: zwei Threads, 10.000 Runden unter einem Mutex in vier Schritten. B schaltet auf RW und schreibt, A liest die Seite (damit hat A's CPU
+  einen TLB-Eintrag mit NX), B schaltet auf RX, A ruft auf. Fehlte beim Wechsel RW → RX der Abschuss auf A's CPU, gäbe es einen unechten
+  Ausführfehler (B5). `stale` zählt die Runden, in denen A auf derselben CPU las und aufrief und B auf einer anderen auf RX schaltete. Die Zeit je
+  `mprotect`-Paar misst nur die beiden Aufrufe in B, während A's Thread die Tabelle auf einer anderen CPU geladen hat (A3). `sched_setaffinity` fehlt,
+  die Threads laufen deshalb ungebunden; `getcpu` zeigt, wo.
+- `wx-refused`.
+- `nx-fault`: Sprung in eine RW-Seite im `fork`-Kind, ein Thread.
+- `nx-flip` (A5): zehn `fork`-Kinder mit je zwei Threads. T führt die RX-Seite aus (Eintrag mit Ausführrecht auf T's CPU), der Hauptthread schaltet sie auf
+  RW und schreibt, danach führt T erneut aus. Erwartet: `SIGSEGV` mit `si_code=SEGV_ACCERR` in T, das Kind stirbt, die Probe läuft weiter. `fremd` zählt
+  Kinder, in denen T und `mprotect` auf verschiedenen CPUs liefen.
+- `memfd-dual` (100 Runden) und `pkey`.
+
+Geprüft am 3. Dezember 2026 auf MSI mit QEMU 10.0.13, Kernel aus `story/ladybird` `f6f2f531`, Probe aus `task/lb-n7-a1-probe` nach dem Review. Ein Gast je Konfiguration, darin die Läufe nacheinander. Protokolle der Läufe: `docs/belege/n7-a1/`.
+Zeiten als Median über die Läufe (Minimum bis Maximum):
+
+| Konfiguration | Läufe | `mprotect`-Paar mit zweitem Thread (`cross-cpu`) | Paar ein Thread (`repatch`) | `cross-cpu`: anderer CPU / `stale` je Lauf | `nx-flip`: bestanden / fremd | Fehler |
+| --- | ---: | --- | --- | --- | --- | --- |
+| KVM, eine vCPU | 10/10 | 4,20 µs (3,98 bis 7,15) | 4,41 µs (3,72 bis 5,28) | 0 / 0 | 100/100, 0 | 0 |
+| KVM, vier vCPUs | 10/10 | 4,82 µs (4,57 bis 6,87) | 3,89 µs (3,08 bis 5,39) | 9.997 bis 9.999 / 9.996 bis 9.999 von 10.000 | 100/100, 96 | 0 |
+| TCG, eine vCPU | 3/3 | 110,5 µs (89,3 bis 110,9) | 106,4 µs (80,2 bis 128,3) | 0 / 0 | 30/30, 0 | 0 |
+| TCG, vier vCPUs | 3/3 | 107,0 µs (106,8 bis 109,1) | 77,7 µs (75,8 bis 89,5) | 9.993 bis 9.995 / 9.979 bis 9.985 von 10.000 | 30/30, 30 | 0 |
+
+In allen 26 Läufen gab es keinen falschen Rückgabewert und keinen falsch gelesenen Wert. Kein unerwartetes `SIGSEGV` trat auf, auch nicht in den rund 100.000
+`stale`-Runden unter KVM smp4. `nx-flip` endete in allen 260 Kindern mit `si_code=2` und Signal 11, auch in den 126, in denen die Ausführung mit
+altem Recht auf einer anderen CPU lag. Weitere Ergebnisse: `mmap` und `mprotect` mit W+X `-ENOMEM`, `nx-fault` mit `si_code=2`, `pkey_alloc` `-ENOSYS`, jeder Lauf `exit 0`, keine `CPU EXCEPTION`.
+Auf dem Linux-Host (MSI, Linux 6.12, 12 Threads, nicht im Gast, fünf Läufe, andere Arbeiten liefen mit) kostet ein Paar im Median 1,69 µs (1,67 bis 1,75) mit einem
+Thread und 2,36 µs (2,23 bis 2,56) in `cross-cpu`; `cross-cpu` und `nx-flip` bestehen dort ebenfalls, `wx-refused` und `pkey` scheitern erwartungsgemäß
+(Beleg: [`linux-host-ausgabe.txt`](belege/n7-a1/linux-host-ausgabe.txt)).
+
+Grenzen:
+- Ein ausgebliebener Abschuss führt nur dann zu einem Fehler, wenn die CPU den alten Eintrag noch im TLB hält. Dass sie ihn gecacht hat, kann die Probe
+  nicht sehen. Belegt ist deshalb: In 10⁵ Gelegenheiten (KVM smp4) trat kein unechter Ausführfehler auf. Bewiesen ist nicht, dass jeder einzelne
+  Wechsel abschießt.
+- Mit vier vCPUs kostet das Paar unter KVM rund 1 µs mehr, wenn ein zweiter Thread die Tabelle auf einer anderen CPU geladen hat (4,82 statt 3,89 µs).
+  Das ist der Takt aus A3 für eine Probe mit einer Seite. Wie oft der LibJS-JIT wechselt und was das je Lauf kostet, misst N7-A4.
+- Nicht geprüft: VMware und echte Hardware.

@@ -183,8 +183,9 @@ Pakete mit `capability=storage` erhalten einen eigenen, schreibbaren Ordner als 
 ## Grenzen
 
 - **Grafische Apps:** Eine App startet nur als Fenster aus dem Startmenü. Reine Konsolen-Apps und einen Shellbefehl `run` gibt es noch nicht.
+- **Gleiche `id` in Format 1 und 2 (N5-H):** Ist eine `id` als Wasm-Paket (dieses Format) und als natives Paket (Format 2, mit `entry`) installiert, zeigt das Startmenü einen Eintrag und startet die native Version; das Wasm-Paket bleibt nur im Menü, wenn der Index v2 die `id` nicht als Menüeintrag enthält (nicht installiert oder Index beschädigt, der Kernel schreibt dann eine Zeile `Startmenue: Index v2 unbrauchbar, nur Pakete v1 (…)` ins Systemprotokoll). Die Wasm-Version startet mit `run --pkg <id> --wasm` aus einem Terminal des Desktops (Testbau mit `-p:ZehOSLinuxRun=true`); die Ausgabe bestätigt nur die Anforderung, ob das Fenster aufgeht (Wasm-Laufzeit frei, Platz im Desktop), zeigt der Desktop. Abgefangen wird nur genau diese Form mit einer gültigen Paketkennung; ein Programmpfad mit `/` (`run --pkg /usr/bin/x --wasm`) startet das native Programm und gibt ihm `--wasm` als Argument. `pkg native install <id>` lässt das Wasm-Paket stehen; `pkg remove` entfernt nur v1, `pkg native remove` nur v2.
 - **Eine App zur Zeit:** Alle Paket-Apps teilen einen Worker. Läuft eine, startet keine zweite.
-- **CPU-Fehler:** Löst der App-Code eine der Ausnahmen #DE (Division durch null), #UD (ungültiger Befehl), #GP (allgemeine Schutzverletzung) oder #PF (Seitenfehler) aus (etwa durch einen Fehler im Interpreter oder im AOT-Code), beendet der Kernel nur die App. Andere Ausnahmen wie NMI, Machine Check oder Double Fault halten das System wie bisher an. Das Fenster meldet „CPU-Fehler im App-Code; die App wurde beendet. Neustart empfohlen.“ Bis zum Neustart bleiben Thread, 8-MiB-Stack und nativer Speicher dieses Laufs belegt, außerdem die verwalteten Objekte, auf die sein Stack noch verweist (etwa Modul- und `.aot`-Bytes), weil die Speicherbereinigung den aufgegebenen Stack weiter durchsucht; nach drei solchen Fehlern starten Paket-Apps erst nach einem Neustart wieder. Eine Ausnahme in einer Hostfunktion hält das System wie bisher an.
+- **CPU-Fehler:** Löst der App-Code eine der Ausnahmen #DE (Division durch null), #UD (ungültiger Befehl), #GP (allgemeine Schutzverletzung) oder #PF (Seitenfehler) aus (etwa durch einen Fehler im Interpreter oder im AOT-Code), beendet der Kernel nur die App. Andere Ausnahmen wie NMI, Machine Check oder Double Fault halten das System wie bisher an. Das Fenster meldet „CPU-Fehler im App-Code; die App wurde beendet. Neustart empfohlen.“ Der Kernel gibt Thread, 8-MiB-Stack und nativen Speicher dieses Laufs wieder frei. Unter AOT gilt das nur, wenn die Ausnahme im AOT-Code der App lag; lag sie in der Laufzeit WAMR selbst, bleibt ihr Speicher belegt, und Apps laufen bis zum Neustart unter wasm3. Erst nach drei Fehlern, nach denen etwas belegt blieb oder offen war (auch nicht sauber geschlossene Dateien oder Verbindungen), starten Paket-Apps bis zum Neustart nicht mehr. Eine Ausnahme in einer Hostfunktion hält das System wie bisher an.
 - **Ressourcen:** höchstens 256 MiB lineare Memory, 1 MiB Wasm-Stack, Modul höchstens 64 MiB, kein Gaslimit für Paket-Apps. Die 256 MiB sind eine Obergrenze, keine Zusage: Nach Anmeldung, Netzstart und Paketinstallation waren unter QEMU/KVM rund 425 MB belegt (18. November 2026, vor dem Start von ClassiCube). In einer VM mit 512 MiB blieben damit für eine App rund 80 MB frei; Messwerte für ClassiCube stehen in der [README](../README.md).
 - **Beenden:** Nach dem Schließen des Fensters hat die App 5 s Zeit, über `should_exit()` selbst zu enden. Danach beendet der Kernel den Lauf (Roadmap 12.4-I2-A): Er endet am nächsten Prüfpunkt als Trap mit Status `Aborted`, das Protokoll zeigt `WASM Abbruch: App reagierte 5 s nicht auf das Schliessen`, und das Paket ist wieder frei. Prüfpunkte sind vor und nach jedem Hostaufruf (nie mitten darin) und unter wasm3 jeder Aufruf einer Wasm-Funktion und jeder Schleifendurchlauf (Roadmap 12.4-I2-B), also auch eine Schleife ganz ohne Aufruf. Unter AOT beendet der Scheduler-Tick eine solche Schleife, sobald er den Lauf im übersetzten Code antrifft (#423, R8). Grenzen: Ein langer Hostaufruf verzögert den Abbruch bis zu seinem Ende (heute höchstens 10 s im Netz, 1 s je `sleep_ms`). Die Hauptschleife sollte deshalb `should_exit()` abfragen. Ein Abbruch kann Speicherstände unvollständig hinterlassen.
 - **Speicherstände nur mit `capability=storage`:** Ohne diese Fähigkeit können Apps nichts dauerhaft speichern; mit ihr nur im eigenen Ordner `/save` (siehe [App-Speicher](#app-speicher-save-etappe-134)).
@@ -255,3 +256,41 @@ python scripts/build-package.py package --key <privater-Schlüssel.pem> --repo <
 ```
 
 Die Belegdatei `<app.aot>.json` muss neben `<app.aot>` mit auf die Signiermaschine; ist das `.wasm` in Schritt 2 ein anderes als in Schritt 1, bricht `package` ab.
+
+## Natives Paket auf dem Host bauen
+
+N3-C baut unter Linux oder WSL. Ein Rezeptordner wie `pkgs/hello/` enthält
+`package.toml`, `manifest.toml` und `build.sh`. Für `manifest.toml` gilt
+[Paketformat 2](PACKAGE_FORMAT.md). `package.toml` nennt ein bereits lokal
+vorhandenes Container-Image per vollständigem Digest. Für jede externe
+Quelle enthält es einen `[[source]]`-Abschnitt mit `name`, öffentlicher
+HTTPS-`url` und `sha256`. Der Bau erhält nur die drei Rezeptdateien,
+`patches/*.patch` und ausdrücklich unter `local = ["datei"]` benannte
+Dateien aus dem Rezeptordner. Für alle Downloads zusammen gilt 1 GiB.
+
+`build.sh` läuft unter `/bin/sh` ohne Netzwerk. `/recipe` und die vorab
+geprüften Downloads in `/sources` sind nur lesbar. Zwischenprodukte gehören
+nach `/tmp`, reguläre Paketdateien unter `usr/`, `lib/` oder `etc/` nach
+`/output/files`. Virtuelle Links stehen im Manifest. Lizenztexte werden
+zum Beispiel unter `/output/files/usr/share/licenses/hello/` abgelegt.
+Ein Signaturschlüssel gehört außerhalb des Rezeptordners.
+
+```bash
+python3 scripts/build-native-package.py pkgs/hello --output out/hello
+python3 scripts/package2.py package --key /sicher/test-key.pem --repo out/test-repo \
+  --spec out/hello/manifest.toml out/hello/files/usr/bin/hello=usr/bin/hello \
+  out/hello/files/usr/share/licenses/hello/LICENSE=usr/share/licenses/hello/LICENSE
+```
+
+Der erste Befehl verwendet standardmäßig Rootless-Podman mit der Identität
+des aufrufenden Benutzers. Alternativ ist `--runtime docker` mit einem lokalen
+Docker-Dienst ohne Umabbildung der Benutzerkennungen möglich. Rootless-Docker
+und automatische SELinux-Relabels für eingehängte Pfade sind nicht eingerichtet.
+Verwende pro
+gleichzeitigem Bau ein eigenes Ausgabeverzeichnis. Die Umbenennung folgt dem
+[Verhalten des Paketwerkzeugs](PACKAGE_FORMAT.md#werkzeug).
+Die neue Ausgabe enthält `files/`, `manifest.toml` und `build-info.json`
+mit Image-Digest, Lizenz, Quellen und Prüfsummen der Eingaben und Produkte.
+Der zweite Befehl signiert
+das Paket für das angegebene lokale Repository. Toolchain-Freigabe,
+Gastabnahme und Veröffentlichung folgen in eigenen Arbeitsschritten.

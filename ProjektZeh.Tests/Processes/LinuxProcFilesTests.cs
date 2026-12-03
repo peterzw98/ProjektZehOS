@@ -52,11 +52,20 @@ public sealed class LinuxProcFilesTests
         public readonly LinuxUserProcess Parent;
         public readonly ulong Mem;
         public LinuxUserProcess? Child;
+        public readonly List<LinuxUserProcess> Forked = new();
 
         public Fixture(int pid = Pid)
         {
             var term = new TerminalDescriptor(new Lines());
-            Parent = new LinuxUserProcess(new Pages(), term, pid, 64 << 20, Clock, new LinuxFileSystem(new MemoryFileStore(), term));
+            var pages = new Pages(); // eine Frame-Quelle für alle Prozesse, wie der PageAllocator im Kernel (geteilte memfd-Frames)
+            Parent = new LinuxUserProcess(pages, term, pid, 64 << 20, Clock, new LinuxFileSystem(new MemoryFileStore(), term));
+            Parent.CreatePages = () => pages;
+            Parent.StartFork = (c, _) =>
+            {
+                c.CreatePages = () => pages;
+                Forked.Add(c);
+                return true;
+            };
             Parent.StartThread = _ => true;
             Parent.StartVfork = (c, _) =>
             {
@@ -157,7 +166,7 @@ public sealed class LinuxProcFilesTests
     public void SignalmaskenInStatus()
     {
         var f = new Fixture();
-        f.Parent.Signals.Blocked = 1UL << 9;
+        f.Parent.MainThread.Blocked = 1UL << 9;
         f.Parent.Signals.Handler[13] = 1; // SIGPIPE ignoriert
         f.Parent.Signals.Handler[15] = 0x401000; // SIGTERM abgefangen
         string status = f.ReadFile(f.Parent, "/proc/self/status");
@@ -455,5 +464,141 @@ public sealed class LinuxProcFilesTests
         Assert.IsTrue(maps.Contains(" /memfd:skia (deleted)\n" + X(m + Page) + "-", StringComparison.Ordinal), maps);
         Assert.IsTrue(maps.Contains(X(f.Mem) + "-" + X(m) + " rw-p 00000000 00:00 0\n", StringComparison.Ordinal), maps);
         Assert.IsTrue(maps.Contains(X(m + Page) + "-" + X(m + (2 * Page)) + " rw-p 00000000 00:00 0\n", StringComparison.Ordinal), maps);
+    }
+
+    private static readonly string[] RollupNames =
+    [
+        "Rss", "Pss", "Pss_Dirty", "Pss_Anon", "Pss_File", "Pss_Shmem", "Shared_Clean", "Shared_Dirty", "Private_Clean", "Private_Dirty",
+        "Referenced", "Anonymous", "KSM", "LazyFree", "AnonHugePages", "ShmemPmdMapped", "FilePmdMapped", "Shared_Hugetlb", "Private_Hugetlb",
+        "Swap", "SwapPss", "Locked",
+    ];
+
+    private static Dictionary<string, long> Rollup(string text)
+    {
+        string[] lines = text.TrimEnd('\n').Split('\n');
+        Assert.AreEqual(RollupNames.Length + 1, lines.Length, text);
+        var values = new Dictionary<string, long>();
+        for (int i = 0; i < RollupNames.Length; i++)
+        {
+            string line = lines[i + 1];
+            Assert.AreEqual(27, line.Length, "Breite wie Linux 6.12: " + line);
+            Assert.IsTrue(line.StartsWith(RollupNames[i] + ":", StringComparison.Ordinal), line);
+            Assert.IsTrue(line.EndsWith(" kB", StringComparison.Ordinal), line);
+            values[RollupNames[i]] = long.Parse(line[(RollupNames[i].Length + 1)..^3].Trim(), CultureInfo.InvariantCulture);
+        }
+
+        return values;
+    }
+
+    [TestMethod]
+    public void SmapsRollupFormWieLinux()
+    {
+        // Ein Frame mit drei Abbildungen: 4096 << 12 / 3 kürzt erst bei der Ausgabe (Linux: PSS_SHIFT), 7 × 4/3 kB = 9 kB statt 7 × 1 kB.
+        var u = new LinuxProcMemUsage();
+        for (int i = 0; i < 7; i++)
+        {
+            u.AddShared(3, dirty: false, file: true);
+        }
+
+        u.AddPrivate();
+        var s = new LinuxProcSnapshot
+        {
+            Regions =
+            [
+                new LinuxProcRegion(0x400000, 0x401000, MapAccess.ReadExecute, false, string.Empty),
+                new LinuxProcRegion(0x7ffc_0000_0000, 0x7ffc_0002_1000, MapAccess.ReadWrite, false, "[stack]"),
+            ],
+            Usage = u,
+        };
+
+        string text = LinuxProcFiles.SmapsRollup(s)!;
+        string head = text[..text.IndexOf('\n', StringComparison.Ordinal)];
+        Assert.AreEqual("00400000-7ffc00021000 ---p 00000000 00:00 0", head[..43]);
+        Assert.AreEqual(73, head.IndexOf("[rollup]", StringComparison.Ordinal), "Spalte 74 wie maps");
+        Dictionary<string, long> v = Rollup(text);
+        Assert.AreEqual(32, v["Rss"]);
+        Assert.AreEqual(13, v["Pss"], "7 × 4096/3 + 4096 Bytes = 13 kB");
+        Assert.AreEqual(9, v["Pss_File"]);
+        Assert.AreEqual(4, v["Pss_Anon"]);
+        Assert.AreEqual(4, v["Pss_Dirty"]);
+        Assert.AreEqual(28, v["Shared_Clean"]);
+        Assert.AreEqual(4, v["Private_Dirty"]);
+        Assert.AreEqual(4, v["Anonymous"]);
+        Assert.AreEqual(32, v["Referenced"]);
+        Assert.AreEqual(0, v["Swap"]);
+        Assert.IsNull(LinuxProcFiles.SmapsRollup(new LinuxProcSnapshot { State = 'Z' }), "Zombie: -ESRCH beim Lesen wie Linux");
+    }
+
+    [TestMethod]
+    public void SmapsRollupTeiltGeteiltenMemfdDurchSeineAbbildungen()
+    {
+        // Wie auf Linux 6.12 nachgestellt: memfd mit 8 Seiten, alle in den Eltern beschrieben; nach fork greift das Kind auf 4 davon zu.
+        // Eltern: 4 Seiten zu zweit (8 kB PSS) + 4 allein (16 kB) = 24 kB Pss_Shmem; Kind 8 kB. Seiten der Eltern und des Kinds sind
+        // auch nach dem Lesen des Kinds geschrieben, weil die Abbildung beschreibbar ist (ohne Dirty-Bit, LinuxProcMemUsage).
+        var f = new Fixture();
+        long mfd = Fixture.Call(f.Parent, 319 /* memfd_create */, f.Path("skia"), 0);
+        Assert.IsTrue(mfd >= 0, "memfd_create: " + mfd);
+        Assert.AreEqual(0, Fixture.Call(f.Parent, 77 /* ftruncate */, (ulong)mfd, 8 * Page));
+        long at = Fixture.Call(f.Parent, 9 /* mmap */, 0, 8 * Page, 3, 0x01 /* MAP_SHARED */, (ulong)mfd);
+        Assert.IsTrue(at > 0, "mmap memfd: " + at);
+        ulong m = (ulong)at;
+        for (ulong i = 0; i < 8; i++)
+        {
+            Assert.IsTrue(f.Parent.TryWrite(m + (i * Page), new byte[] { (byte)(i + 1) }));
+        }
+
+        Dictionary<string, long> before = Rollup(f.ReadFile(f.Parent, "/proc/self/smaps_rollup"));
+        Assert.AreEqual(32, before["Pss_Shmem"]);
+        Assert.AreEqual(0, before["Shared_Dirty"]);
+        Assert.AreEqual(before["Rss"], before["Pss"], "allein: PSS = RSS");
+        Assert.AreEqual(before["Rss"] - 32, before["Anonymous"], "memfd ist Shmem, nicht Anonymous");
+
+        Assert.IsTrue(Fixture.Call(f.Parent, LinuxSyscalls.Fork) > 0);
+        LinuxUserProcess child = f.Forked[0];
+        Span<byte> one = stackalloc byte[1];
+        for (ulong i = 0; i < 4; i++)
+        {
+            Assert.IsTrue(child.TryRead(m + (i * Page), one));
+            Assert.AreEqual((byte)(i + 1), one[0], "Kind sieht dieselben Frames");
+        }
+
+        string childPid = child.Pid.ToString(CultureInfo.InvariantCulture);
+        Dictionary<string, long> parent = Rollup(f.ReadFile(f.Parent, "/proc/self/smaps_rollup"));
+        Dictionary<string, long> kid = Rollup(f.ReadFile(f.Parent, "/proc/" + childPid + "/smaps_rollup"));
+        Assert.AreEqual(24, parent["Pss_Shmem"]);
+        Assert.AreEqual(16, parent["Shared_Dirty"]);
+        Assert.AreEqual(8, kid["Pss_Shmem"]);
+        Assert.AreEqual(16, kid["Shared_Dirty"]);
+        Assert.AreEqual(parent["Rss"] - 8, parent["Pss"], "4 geteilte Seiten zählen halb");
+        Assert.AreEqual(kid["Rss"] - 8, kid["Pss"]);
+        Assert.AreEqual(Rollup(f.ReadFile(child, "/proc/self/smaps_rollup"))["Pss_Shmem"], 8, "self im Kind");
+
+        // Nach munmap im Kind zählen die Seiten wieder allein bei den Eltern.
+        Assert.AreEqual(0, Fixture.Call(child, 11 /* munmap */, m, 8 * Page));
+        parent = Rollup(f.ReadFile(f.Parent, "/proc/self/smaps_rollup"));
+        Assert.AreEqual(32, parent["Pss_Shmem"]);
+        Assert.AreEqual(0, parent["Shared_Dirty"]);
+        Assert.AreEqual(0, Rollup(f.ReadFile(f.Parent, "/proc/" + childPid + "/smaps_rollup"))["Pss_Shmem"]);
+    }
+
+    [TestMethod]
+    public void NurSmapsRollupZaehltDieFrames()
+    {
+        // Review N6-H1 (P2): status, stat und maps laufen nicht über alle Frames unter der Speichersperre; nur smaps_rollup zählt.
+        var f = new Fixture();
+        long at = Fixture.Call(f.Parent, 9 /* mmap */, 0, 4 * Page, 3, 0x22 /* MAP_PRIVATE|MAP_ANONYMOUS */, unchecked((ulong)-1));
+        Assert.IsTrue(at > 0, "mmap: " + at);
+        for (ulong i = 0; i < 4; i++)
+        {
+            Assert.IsTrue(f.Parent.TryWrite((ulong)at + (i * Page), new byte[] { 1 }));
+        }
+
+        // über die Schnittstelle, wie die /proc-Dateien sie aufrufen (Default-Parameter dort)
+        LinuxProcSnapshot plain = ((ILinuxProcView)f.Parent).ProcSnapshot(f.Parent.Pid)!;
+        LinuxProcSnapshot counted = ((ILinuxProcView)f.Parent).ProcSnapshot(f.Parent.Pid, usage: true)!;
+        Assert.AreEqual(0, plain.Usage.RssPages, "ohne usage keine Zählung");
+        Assert.IsTrue(counted.Usage.RssPages >= 4, "mit usage: " + counted.Usage.RssPages);
+        Assert.AreEqual(counted.RssAnonPages, plain.RssAnonPages, "status bleibt gleich");
+        Assert.IsTrue(Rollup(f.ReadFile(f.Parent, "/proc/self/smaps_rollup"))["Rss"] >= counted.Usage.RssPages * 4, "Datei zählt (Lesepuffer kann eine Seite mehr belegen)");
     }
 }

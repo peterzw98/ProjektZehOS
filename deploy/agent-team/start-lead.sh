@@ -1,5 +1,5 @@
 #!/bin/bash
-# Startet eine interaktive Lead- oder Koordinator-Sitzung: IRC-Bot im Hintergrund (alle vier Kanaele) und Claude Code
+# Startet eine interaktive Lead-Sitzung: IRC-Bot im Hintergrund (alle vier Kanaele) und Claude Code
 # mit der passenden Rolle. Aufruf aus einer Arbeitskopie des Repositorys:
 #   start-lead.sh <nick> [vorlage] [modell]        vorlage: lead (Standard) oder coordinator; modell: Standard Sonnet
 # Danach im Claude-Fenster nur noch die Aufgabe nennen. Nur Linux (der Bot braucht FIFOs); unter Windows in WSL starten.

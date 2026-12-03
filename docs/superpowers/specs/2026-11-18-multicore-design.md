@@ -220,6 +220,8 @@ die Proben starten Threads direkt und bleiben Normal) und `SchedulerManager.SetP
 | Normal | Wasm-Worker, Kennwort-Worker, Shell-Jobs | 2 Ticks (wie heute) |
 | Hintergrund | `BackgroundTaskService`, Netzautomatik, Downloads | 4 Ticks |
 
+Nachtrag #770: Der App-Netzworker ist Normal, läuft aber für die Rechenschritte des TLS-Handshakes vorübergehend als Interaktiv (ohne Socketaufrufe); Begründung und Messung in `docs/NETWORK_TESTS.md`.
+
 **Auswahl je CPU.** Die höchste nicht leere Klasse läuft, innerhalb der Klasse reihum. Wird ein Thread einer höheren
 Klasse bereit, verdrängt er sofort. Gegen Verhungern gilt eine feste Regel statt Alterung: Wartet eine niedrigere
 Klasse, kommt sie nach 8 aufeinanderfolgenden Scheiben der höheren einmal dran. Ab Etappe 5 behält eine dauernd

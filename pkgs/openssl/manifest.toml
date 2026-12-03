@@ -1,0 +1,11 @@
+id = "openssl"
+version = "3.5.9"
+release = 2
+runtime = "linux-x64-v1"
+license = "Apache-2.0"
+depends = ["musl>=1.2.6-r3"]
+provides = ["so:libcrypto.so.3", "so:libssl.so.3"]
+
+[link]
+"usr/lib/libcrypto.so" = "libcrypto.so.3"
+"usr/lib/libssl.so" = "libssl.so.3"

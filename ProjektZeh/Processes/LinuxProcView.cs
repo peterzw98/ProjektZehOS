@@ -21,18 +21,37 @@ internal sealed partial class LinuxUserProcess : ILinuxProcView
         }
     }
 
-    public LinuxProcSnapshot? ProcSnapshot(int pid)
+    public LinuxProcSnapshot? ProcSnapshot(int pid, bool usage = false)
     {
         if (!TryFindInRun(pid, out LinuxUserProcess? target, out bool zombie))
         {
             return null;
         }
 
-        return target!.Describe(zombie, running: ReferenceEquals(target, this));
+        return target!.Describe(zombie, running: ReferenceEquals(target, this), usage);
     }
 
     public string? ExePathOf(int pid) => TryFindInRun(pid, out LinuxUserProcess? target, out _) ? target!.ExePath : null;
 
+#if ZEHOS_LINUX_KILL_PROBE
+    /// <summary>
+    /// N6-G Gastprobe: lebende Prozesse des Laufs mit PID und Programmpfad (nach execve das neue Abbild), Momentaufnahme ohne Zombies.
+    /// Der Probebefehl beendet damit einen Dienst über <see cref="KillProcess"/> und erkennt einen Neustart an einer neuen PID.
+    /// </summary>
+    internal void ListLiveInRun(List<(int Pid, string? Exe)> into)
+    {
+        var all = new List<LinuxUserProcess>();
+        Collect(RunRoot(), all);
+        foreach (LinuxUserProcess p in all)
+        {
+            if (TryFindInRun(p.Pid, out LinuxUserProcess? target, out bool zombie) && !zombie && target!.ExitCode == null)
+            {
+                into.Add((target.Pid, target.ExePath));
+            }
+        }
+    }
+
+#endif
     private LinuxUserProcess RunRoot()
     {
         LinuxUserProcess root = this;
@@ -71,7 +90,7 @@ internal sealed partial class LinuxUserProcess : ILinuxProcView
         }
     }
 
-    private LinuxProcSnapshot Describe(bool zombie, bool running)
+    private LinuxProcSnapshot Describe(bool zombie, bool running, bool countUsage)
     {
         LinuxProcFiles.SignalSets(Signals, out ulong ignored, out ulong caught);
         int threads = zombie ? 1 : LiveThreads;
@@ -79,6 +98,7 @@ internal sealed partial class LinuxUserProcess : ILinuxProcView
         LinuxUserProcess mem = _vforkOf ?? this; // vfork-Kind: Adressraum des Elternprozesses
         var regions = new List<LinuxProcRegion>();
         long anon, shmem;
+        var usage = new LinuxProcMemUsage();
         ulong brkStart, brk, stackTop, stackSize;
         lock (mem._memGate)
         {
@@ -90,6 +110,24 @@ internal sealed partial class LinuxUserProcess : ILinuxProcView
             stackSize = mem._stackSize;
             shmem = mem._shared.Count;
             anon = mem._frames.Count - shmem; // geteilte Seiten stehen auch in _frames (LinuxUserProcessShared.cs)
+
+            // N6-H1: je Frame des Adressraums; geteilte mit ihrer Zahl an Abbildungen (Momentwert ohne Sperre der Datei, siehe Mapped).
+            // Nur für smaps_rollup: O(Frames) unter der Speichersperre hält Seitenfehler des Ziels auf (status, stat, maps brauchen es nicht).
+            if (countUsage)
+            {
+                foreach (ulong page in mem._frames.Keys)
+                {
+                    if (mem._shared.TryGetValue(page, out LinuxSharedFrame? f))
+                    {
+                        usage.AddShared(f.Mapped, f.Dirty, f.Owner.IsBacked);
+                    }
+                    else
+                    {
+                        usage.AddPrivate();
+                    }
+                }
+            }
+
             var shared = new List<(ulong Start, ulong End, string Name)>(mem._regions.Count);
             foreach (SharedRegion r in mem._regions)
             {
@@ -114,7 +152,7 @@ internal sealed partial class LinuxUserProcess : ILinuxProcView
             Threads = threads,
             CpuNanos = ProcessCpuNanos,
             SigPending = pending,
-            SigBlocked = Signals.Blocked,
+            SigBlocked = MainThread.Blocked, // V38: Maske je Thread; /proc/<pid>/status zeigt die des Gruppenführers
             SigIgnored = ignored,
             SigCaught = caught,
             RssAnonPages = zombie ? 0 : anon,
@@ -124,6 +162,7 @@ internal sealed partial class LinuxUserProcess : ILinuxProcView
             StackTop = stackTop,
             StackSize = stackSize,
             Regions = zombie ? new List<LinuxProcRegion>() : regions,
+            Usage = zombie ? default : usage,
         };
     }
 }

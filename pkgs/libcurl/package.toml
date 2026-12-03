@@ -1,0 +1,11 @@
+image = "localhost/zehos-native-builder@sha256:82a05d23dad14d9fbd8d9b8a805a372053b14598b12b24586f872dbaf10bc353"
+
+[[source]]
+name = "curl-8.23.0.tar.xz"
+url = "https://curl.se/download/curl-8.23.0.tar.xz"
+sha256 = "8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5"
+
+[[source]]
+name = "mbedtls-3.6.8.tar.bz2"
+url = "https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.8/mbedtls-3.6.8.tar.bz2"
+sha256 = "bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b"

@@ -168,7 +168,13 @@ internal sealed class LinuxTerminalSession : ITextOutput, IShellForeground
     /// Liest wie von einer Pipe: wartet, bis Bytes da sind, liefert 0 einmal je Strg+D (bei leerer Eingabe) und -EINTR nach dem
     /// Abbruch oder der Abmeldung.
     /// </summary>
-    public long ReadInput(Span<byte> dst)
+    public long ReadInput(Span<byte> dst) => ReadInput(dst, null);
+
+    /// <summary>
+    /// Wie <see cref="ReadInput(Span{byte})"/>, bricht aber auch ab, sobald der Aufrufer abgebrochen ist (kill, exit_group) oder ein Signal
+    /// ansteht (-EINTR). Ohne das hing ein von der Shell oder einem Elternprozess beendetes Kind bis zum nächsten Tastendruck im read (N5-J F6).
+    /// </summary>
+    public long ReadInput(Span<byte> dst, ILinuxAbort? abort)
     {
         if (dst.Length == 0)
         {
@@ -179,7 +185,7 @@ internal sealed class LinuxTerminalSession : ITextOutput, IShellForeground
         {
             lock (_gate)
             {
-                if (_interrupted || _detached)
+                if (_interrupted || _detached || LinuxInterrupt.Check(abort))
                 {
                     return -LinuxSyscalls.EINTR;
                 }
@@ -231,11 +237,19 @@ internal sealed class LinuxTerminalSession : ITextOutput, IShellForeground
     }
 
     /// <summary>Wartet in Scheiben auf <see cref="InputReady"/>; <paramref name="timeoutMs"/> negativ heißt ohne Frist.</summary>
-    public bool WaitInput(long timeoutMs)
+    public bool WaitInput(long timeoutMs) => WaitInput(timeoutMs, null);
+
+    /// <summary>Wie <see cref="WaitInput(long)"/>; der Abbruch oder ein anstehendes Signal des Aufrufers beendet das Warten (N5-J F6).</summary>
+    public bool WaitInput(long timeoutMs, ILinuxAbort? abort)
     {
         long waited = 0;
         while (!InputReady)
         {
+            if (LinuxInterrupt.Check(abort))
+            {
+                return false;
+            }
+
             if (timeoutMs >= 0 && waited >= timeoutMs)
             {
                 return false;

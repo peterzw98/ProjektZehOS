@@ -1,0 +1,24 @@
+--- a/Meta/CMake/check_for_dependencies.cmake
++++ b/Meta/CMake/check_for_dependencies.cmake
+@@ -67,7 +67,20 @@
+     set(USE_VULKAN_DMABUF_IMAGES OFF CACHE BOOL "" FORCE)
+ endif()
+
+-find_package(CURL REQUIRED)
++if (DEFINED ZEHOS_SYSROOT)
++    # The vcpkg CURL config would select its own archive instead of the N5-C library.
++    set(zehos_curl_library "${ZEHOS_SYSROOT}/usr/lib/libcurl.so.4")
++    set(zehos_curl_headers "${ZEHOS_SYSROOT}/usr/include")
++    if (NOT EXISTS "${zehos_curl_library}" OR NOT EXISTS "${zehos_curl_headers}/curl/curl.h")
++        message(FATAL_ERROR "The N5-C libcurl package must be present in ZEHOS_SYSROOT")
++    endif()
++    add_library(CURL::libcurl SHARED IMPORTED)
++    set_target_properties(CURL::libcurl PROPERTIES
++        IMPORTED_LOCATION "${zehos_curl_library}"
++        INTERFACE_INCLUDE_DIRECTORIES "${zehos_curl_headers}")
++else()
++    find_package(CURL REQUIRED)
++endif()
+ find_package(ICU 78.3 EXACT REQUIRED COMPONENTS data i18n uc)
+ find_package(OpenSSL REQUIRED)
+ find_package(SDL3 CONFIG REQUIRED)

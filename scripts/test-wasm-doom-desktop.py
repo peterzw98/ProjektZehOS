@@ -32,7 +32,8 @@ Szenarien (mehrere laufen gleichzeitig in eigenen VMs):
            Shell nicht erzeugen ("write" in den Paketbestand: Zugriff verweigert); diese Sperre ist nur hostgetestet.
   aotold   Paket mit .aot auf einem Kernel ohne AOT-Auswahl (aelteres ISO): Installation und Start unter wasm3.
   aotfault  ISO wie aot: .aot, dessen Code nur aus ungueltigen Befehlen besteht -> App endet mit CpuFault, das System laeuft
-           weiter; danach startet dasselbe gueltige .aot bis zum Neustart unter wasm3 (zehos_host_aot_guard.h), wiederholt.
+           weiter; die Ausnahme lag im AOT-Code, die Hauptschleife baut WAMR ab (#582), danach laeuft ein gueltiges .aot
+           wieder nativ (Exitcode 7, kein Rueckfall auf wasm3).
   aotcorrupt  Server liefert ein veraendertes .aot; die Installation muss mit Pruefsummenfehler scheitern.
 Gruppen: quick = remove upgrade corrupt minkernel (fuer jede Aenderung), all = alle Szenarien ausser den AOT-Faellen
 (vor dem PR), aotall = aot aotfault aotcorrupt (Gruppennamen duerfen keine Szenarionamen sein: Kindprozesse expandieren sonst endlos).
@@ -281,6 +282,12 @@ MACHINE = ["-machine", "q35", "-m", "512M", "-vga", "std", "-boot", "d", "-displ
            "-device", "qemu-xhci,id=tabletbus", "-device", "usb-tablet,bus=tabletbus.0"]
 
 
+def disk_cache_option() -> str:
+    """Zusatz fuer -drive aus ZEHOS_QEMU_DISK_CACHE (leer: QEMU-Standard); der Aufrufer setzt ihn nur fuer Wegwerfkopien."""
+    cache = os.environ.get("ZEHOS_QEMU_DISK_CACHE")
+    return f",cache={cache}" if cache else ""
+
+
 def start_qemu(iso: Path, disk: Path, work: Path, port: int, accel: str, loadvm: str | None,
                memory: str | None = None) -> subprocess.Popen:
     qemu = qemu_tool("qemu-system-x86_64")
@@ -295,9 +302,12 @@ def start_qemu(iso: Path, disk: Path, work: Path, port: int, accel: str, loadvm:
     # Kennwortanlage und TLS brauchen RDSEED/RDRAND, die das Standardmodell nicht bietet. Unter WHPX bricht der
     # Gast mit -cpu max oder host jedoch sofort ab (Unexpected VP exit code 4); dort bleibt das Standardmodell.
     cpu = {"tcg": ["-cpu", "max"], "kvm": ["-cpu", "qemu64,+rdrand,+rdseed"]}.get(accel, [])
+    # ZEHOS_QEMU_CPU ersetzt das CPU-Modell, etwa "host" fuer SMEP in der Ring-3-Probe (qemu64 bietet es nicht an).
+    if os.environ.get("ZEHOS_QEMU_CPU"):
+        cpu = ["-cpu", os.environ["ZEHOS_QEMU_CPU"]]
     arguments = [str(qemu), "-L", str(share), "-accel", accel, *cpu, *machine, "-cdrom", str(iso),
                  "-serial", f"file:{work / 'serial.log'}", "-qmp", f"tcp:127.0.0.1:{port},server=on,wait=off",
-                 "-drive", f"file={disk},format=qcow2,if=none,id=appdisk",
+                 "-drive", f"file={disk},format=qcow2,if=none,id=appdisk" + disk_cache_option(),
                  *(["-loadvm", loadvm] if loadvm else [])]
     if os.environ.get("ZEHOS_QEMU_SMP"):
         arguments.extend(["-smp", os.environ["ZEHOS_QEMU_SMP"]])
@@ -363,10 +373,23 @@ def wait_serial(work: Path, text: str, timeout: float, start: int = 0) -> int:
     raise TimeoutError(f"Kein '{text}' im seriellen Protokoll.")
 
 
+# Erstes "pkg update" im Gast: unter TCG mit 1 CPU 304-315 s (Issue #674: smp.13 304 s, smp.16 315 s; Login 124 s,
+# gesamt 530 s), unter KVM etwa 28 s. 120 s reichen unter TCG nicht (Matrixzelle doomquick 0/24).
+CATALOG_TIMEOUT_TCG = 600
+CATALOG_TIMEOUT = 120
+
+
+def catalog_timeout(accel: str) -> float:
+    """Zeitgrenze fuer 'PKG Katalog geladen' je Beschleuniger."""
+    return CATALOG_TIMEOUT_TCG if accel == "tcg" else CATALOG_TIMEOUT
+
+
 class Guest:
     """Bedienschritte einer laufenden VM; jeder Schritt wartet auf die passende serielle Marke."""
 
-    def __init__(self, work: Path, port: int, source: str, started: float, doom_version: str = "1.0.0"):
+    def __init__(self, work: Path, port: int, source: str, started: float, doom_version: str = "1.0.0",
+                 accel: str = "kvm"):
+        self.accel = accel
         self.work, self.port, self.source, self.started = work, port, source, started
         # Das Testrepository liefert Doom 1.0.0; ein fremdes --source (veroeffentlichte Pakete) hat eine andere Version.
         self.doom_version = doom_version
@@ -448,7 +471,7 @@ class Guest:
     def update_catalog(self) -> None:
         for attempt in range(3):
             try:
-                self.pkg("update", "Katalog geladen", 120)
+                self.pkg("update", "Katalog geladen", catalog_timeout(self.accel))
                 return
             except RuntimeError as error:
                 self.shot("update-failed")
@@ -811,11 +834,15 @@ def scenario_aotfault(guest: Guest, args: argparse.Namespace, fixtures: Path, re
     end = start_engine(guest, "aotvorher", "Ende: App beendet (Exitcode 7)", "aot wamr245-aot5-x64-bc-nrz")
     guest.wait("WASM Speicher", 60, end)
     start_engine(guest, "aotfault", "Ende: App abgebrochen: CpuFault", "aot wamr245-aot5-x64-bc-nrz")
-    # Das gueltige .aot laeuft jetzt nicht mehr nativ: Der Exitcode 7 bleibt aus, das .wasm zeigt Bilder.
-    for _ in range(2):
-        start_engine(guest, "aotapp", "erstes Bild", "aot wamr245-aot5-x64-bc-nrz",
-                     "wasm3 AOT-Rueckfall: LoadFailed AOT nach CPU-Fehler bis zum Neustart gesperrt")
-        guest.quit_testapp_named("aotapp")
+    # #582: Die Ausnahme lag im AOT-Code, WAMR ist abgebaut; das gueltige .aot laeuft wieder nativ (Exitcode 7 statt Bilder
+    # des .wasm unter wasm3). Je Paket ein Start: das Fenster einer beendeten App bleibt offen.
+    end = start_engine(guest, "aotapp", "Ende: App beendet (Exitcode 7)", "aot wamr245-aot5-x64-bc-nrz")
+    log = (guest.work / "serial.log").read_text(encoding="utf-8", errors="replace")
+    if "AOT nach CPU-Fehler bis zum Neustart gesperrt" in log:
+        raise RuntimeError("AOT blieb nach der Ausnahme im AOT-Code gesperrt.")
+    if not re.search(r"WASM CPU-Ausnahme im App-Code \(Vektor 6,[^\r\n]*nativ frei", log):
+        raise RuntimeError("Die Hauptschleife meldet den nativen Lauf nach #UD nicht als frei.")
+    guest.wait("WASM Speicher", 60, end)
 
 
 def scenario_aotcorrupt(guest: Guest, args: argparse.Namespace, fixtures: Path, repository: Repository) -> None:
@@ -952,7 +979,7 @@ def prepare_snapshot(args: argparse.Namespace, fixtures: Path, run_root: Path) -
     create_disk(fixtures / "disk", image)
     repository = Repository(fixtures / "repo", args.tls)
     port = free_port()
-    guest = Guest(work, port, repository.source, time.monotonic())
+    guest = Guest(work, port, repository.source, time.monotonic(), accel="tcg")
     vm = start_qemu(args.iso, image, work, port, "tcg", None)
     try:
         guest.setup(with_doom=True)
@@ -999,7 +1026,7 @@ def run_scenario(args: argparse.Namespace, scenario: str, fixtures: Path | None,
         empty.mkdir()
         create_disk(fixtures / "disk" if fixtures else empty, disk)
     port = free_port()
-    guest = Guest(work, port, source, time.monotonic(), args.doom_version)
+    guest = Guest(work, port, source, time.monotonic(), args.doom_version, args.accel)
     vm = start_qemu(args.iso, disk, work, port, args.accel, "base" if base else None)
     try:
         if base is not None:

@@ -34,16 +34,22 @@ internal sealed partial class LinuxUserProcess : ILinuxSharedMemory
     /// <summary>Anzahl geteilter Bereiche (für Tests).</summary>
     public int SharedRegionCount => _vforkOf?.SharedRegionCount ?? _regions.Count;
 
+    /// <summary>Höchstzahl geteilter Bereiche (#735 Review P3-3, wie vm.max_map_count); nur Hosttests setzen einen kleineren Wert.</summary>
+    internal int SharedRegionLimit { get; set; } = AddressSpaceMap.MaxRegions;
+
     private int _memFiles;
 
     // Inode: Prozessnummer und laufende Nummer, eindeutig unter den lebenden Prozessen eines Laufs; Threads zählen atomar hoch.
+    // V43b: Die Frames zählen gegen die Grenze des Erzeugers (im vfork-Kind die des Elternprozesses, dessen Speicher es benutzt).
     public LinuxMemFile CreateMemFile(string name, bool sealing) => new(_vforkOf?._pages ?? _pages, name, sealing, (long)(_maxFrames * Page),
-        0x6d65_6d00_0000_0000UL | ((ulong)(uint)Pid << 24) | (uint)System.Threading.Interlocked.Increment(ref _memFiles));
+        0x6d65_6d00_0000_0000UL | ((ulong)(uint)Pid << 24) | (uint)System.Threading.Interlocked.Increment(ref _memFiles),
+        (_vforkOf ?? this)._budget);
 
     // Länge bis zum Ende des Benutzeradressraums: Ohne Deskriptor gibt es kein write und kein ftruncate, jeder Frame kommt über einen
-    // Seitenfehler oder Kernelzugriff dieses Prozesses (PopulateShared) und zählt dort gegen _maxFrames.
+    // Seitenfehler oder Kernelzugriff (PopulateShared) und zählt gegen die Grenze dieses Prozesses (V43b: gebucht wie memfd).
     public LinuxMemFile CreateAnonymousSharedFile() => new(_vforkOf?._pages ?? _pages, "dev/zero", false, 1L << 47,
-        0x6d65_6d00_0000_0000UL | ((ulong)(uint)Pid << 24) | (uint)System.Threading.Interlocked.Increment(ref _memFiles));
+        0x6d65_6d00_0000_0000UL | ((ulong)(uint)Pid << 24) | (uint)System.Threading.Interlocked.Increment(ref _memFiles),
+        (_vforkOf ?? this)._budget);
 
     // V32: Seitenablage einer regulären Datei; Frames aus demselben Allokator wie memfd (im Kernel der gemeinsame PageAllocator).
     public LinuxMemFile CreateFilePages(LinuxSharedStoreFile backing, bool backingWritable, string path, ulong ino) =>
@@ -61,6 +67,13 @@ internal sealed partial class LinuxUserProcess : ILinuxSharedMemory
             if (len == 0 || (len & (Page - 1)) != 0 || pageOffset < 0 || !TryAccess(prot, out MapAccess access))
             {
                 return -LinuxSyscalls.EINVAL;
+            }
+
+            // #735 Review P3-3: Gleichartige Nachbarn verschmelzen in der Karte, ihre Grenze (V48) greift dann nicht; die Liste der
+            // geteilten Bereiche bekommt dieselbe Grenze wie vm.max_map_count (Linux: ENOMEM).
+            if (_regions.Count >= SharedRegionLimit)
+            {
+                return -LinuxSyscalls.ENOMEM;
             }
 
             long r = file.AddMapping((prot & ProtWrite) != 0, allowWrite, out bool mayWrite);
@@ -130,16 +143,31 @@ internal sealed partial class LinuxUserProcess : ILinuxSharedMemory
             }
 
             isShared = true;
-            if ((ulong)_frames.Count >= _maxFrames)
+
+            // V43b: Frames einer gebuchten Datei (memfd) zählen beim Erzeuger, die Datei prüft die Grenze selbst. Seitenablagen regulärer
+            // Dateien zählen wie private Seiten gegen diesen Prozess.
+            if (!r.Mem.Budgeted && !_budget.AllowsPrivate(PrivateFrames))
+            {
+                _noFrame = true; // V43-Review P2: wie bei privaten Seiten SIGKILL
+                return 0;
+            }
+
+            // #735 Review P2-1: Der Frame kann schon da sein (kein AllocateFrame, das die Kernel-Reserve prüft), das Abbilden legt aber
+            // vielleicht Seitentabellen an, die Cosmos ohne Reserve nimmt. Ist die Reserve erreicht, Speichermangel wie ohne Frame.
+            if (!TablesMayGrow())
             {
                 return 0;
             }
 
             // V32-P2: beschreibbar abgebildet zählt als geschrieben (nur solche Seiten gehen in die Datei zurück).
-            LinuxSharedFrame? f = r.Mem.Acquire(r.FirstIndex + (long)((page - r.Start) / Page), access == MapAccess.ReadWrite);
+            LinuxSharedFrame? f = r.Mem.Acquire(r.FirstIndex + (long)((page - r.Start) / Page), access == MapAccess.ReadWrite, out bool noFrame);
             if (f == null)
             {
-                busError = true; // hinter dem Dateiende: Linux gibt SIGBUS (V30-P3)
+                // V43-Review P2: Ohne Frame (Grenze, Kernel-Reserve) SIGKILL wie bei privaten Seiten; nur hinter dem Dateiende oder bei
+                // einem Lesefehler SIGBUS (V30-P3).
+                _noFrame |= noFrame;
+                _frameShort |= noFrame;
+                busError = !noFrame;
                 return 0;
             }
 
@@ -151,6 +179,15 @@ internal sealed partial class LinuxUserProcess : ILinuxSharedMemory
 
             _frames[page] = f.Frame;
             _shared[page] = f;
+            if (f.Owner.Budgeted)
+            {
+                _budgetedShared++;
+            }
+            else
+            {
+                SyncBudget();
+            }
+
             return f.Frame;
         }
 
@@ -164,12 +201,19 @@ internal sealed partial class LinuxUserProcess : ILinuxSharedMemory
         _frames.Remove(page);
         if (_shared.Remove(page, out LinuxSharedFrame? f))
         {
+            if (f.Owner.Budgeted)
+            {
+                _budgetedShared--;
+            }
+
             f.Owner.Release(f);
         }
         else
         {
             _pages.FreeFrame(frame);
         }
+
+        SyncBudget();
     }
 
     /// <summary>
@@ -220,6 +264,21 @@ internal sealed partial class LinuxUserProcess : ILinuxSharedMemory
         ulong from = start > r.Start ? start : r.Start;
         ulong to = end < r.End ? end : r.End;
         return r.Mem.Flush(r.FirstIndex + (long)((from - r.Start) / Page), (long)((to - from + Page - 1) / Page));
+    }
+
+    /// <summary>true, wenn das Kürzen um [start, end) Bereiche in der Mitte teilte und die Liste damit über <see cref="SharedRegionLimit"/> brächte.</summary>
+    private bool SharedSplitExceedsLimit(ulong start, ulong end)
+    {
+        int growth = 0;
+        foreach (SharedRegion r in _regions)
+        {
+            if (r.Start < start && r.End > end)
+            {
+                growth++;
+            }
+        }
+
+        return growth > 0 && _regions.Count + growth > SharedRegionLimit;
     }
 
     /// <summary>Kürzt geteilte Bereiche um [start, end); Reststücke links und rechts bleiben eigene Bereiche derselben Datei.</summary>

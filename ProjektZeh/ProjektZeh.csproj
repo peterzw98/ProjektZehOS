@@ -9,7 +9,7 @@
     <!-- Version = Prefix.(PatchBase + Merges auf master seit der letzten Aenderung dieser beiden Elementzeilen), Ziel
          ZehOSVersionFromGit. Jede Aenderung einer der beiden Zeilen setzt den Zaehler zurueck: PatchBase dann auf den aktuellen
          Patch + 1 (oder 0 mit neuem Prefix, etwa 0.6). PRs aendern keine Version; -p:Version (Release) gewinnt. -->
-    <ZehOSVersionPrefix>0.6</ZehOSVersionPrefix>
+    <ZehOSVersionPrefix>0.7</ZehOSVersionPrefix>
     <ZehOSPatchBase>0</ZehOSPatchBase>
     <!-- Vor den SDK-Targets ausgewertet: nicht leer nur bei -p:Version von aussen (das SDK setzt sonst spaeter 1.0.0). -->
     <ZehOSVersionFromBuild>$(Version)</ZehOSVersionFromBuild>
@@ -38,10 +38,18 @@
     <ZehOSUserModeProbe Condition="'$(ZehOSUserModeProbeNegative)' == 'true'">true</ZehOSUserModeProbe>
     <DefineConstants Condition="'$(ZehOSUserModeProbe)' == 'true'">$(DefineConstants);ZEHOS_USER_MODE_PROBE</DefineConstants>
     <DefineConstants Condition="'$(ZehOSUserModeProbeNegative)' == 'true'">$(DefineConstants);ZEHOS_USER_MODE_PROBE_NEGATIVE</DefineConstants>
+    <!-- Ladybird N1-A (#733): rechengebundene Lasten fuer den Vergleich mit und ohne Ring-3-Patches; nur Messbau. -->
+    <DefineConstants Condition="'$(ZehOSLoadProbe)' == 'true'">$(DefineConstants);ZEHOS_LOAD_PROBE</DefineConstants>
     <!-- Ladybird V3: Befehl run fuer statische Linux-Programme, nur Testbau. Die Probe startet beim Boot ein eingebettetes Buendel und haelt an. -->
     <ZehOSLinuxRun Condition="'$(ZehOSLinuxRunProbe)' == 'true'">true</ZehOSLinuxRun>
     <DefineConstants Condition="'$(ZehOSLinuxRun)' == 'true'">$(DefineConstants);ZEHOS_LINUX_RUN</DefineConstants>
     <DefineConstants Condition="'$(ZehOSLinuxRunProbe)' == 'true'">$(DefineConstants);ZEHOS_LINUX_RUN_PROBE</DefineConstants>
+    <!-- Ladybird N6-G: Befehl lbprobe listet die Prozesse des laufenden Linux-Laufs und beendet einen Dienst mit SIGKILL; nur Testbau mit ZehOSLinuxRun. -->
+    <DefineConstants Condition="'$(ZehOSLinuxRun)' == 'true' and '$(ZehOSLinuxKillProbe)' == 'true'">$(DefineConstants);ZEHOS_LINUX_KILL_PROBE</DefineConstants>
+    <!-- N4-S5: Probe wie mit zehos.linuxsmp=1, ohne die Limine-Kommandozeile zu aendern (scripts/test-linux-all.py mit linuxsmp 1, Satz n4smp). -->
+    <DefineConstants Condition="'$(ZehOSLinuxRunProbe)' == 'true' and '$(ZehOSLinuxRunSmp)' == 'true'">$(DefineConstants);ZEHOS_LINUX_RUN_SMP</DefineConstants>
+    <!-- N4-Z: Probe wie mit zehos.linuxsmp=0 (Opt-out; seit N4-Z ist 1 die Vorgabe), test-linux-all.py mit linuxsmp 0. -->
+    <DefineConstants Condition="'$(ZehOSLinuxRunProbe)' == 'true' and '$(ZehOSLinuxRunSmp)' == 'false'">$(DefineConstants);ZEHOS_LINUX_RUN_NO_SMP</DefineConstants>
     <DefineConstants Condition="'$(ZehOSSimdProbe)' == 'true'">$(DefineConstants);ZEHOS_SIMD_PROBE</DefineConstants>
     <DefineConstants Condition="'$(ZehOSStorageProbe)' == 'true'">$(DefineConstants);ZEHOS_STORAGE_PROBE</DefineConstants>
     <DefineConstants Condition="'$(ZehOSStorageRootProbe)' == 'true'">$(DefineConstants);ZEHOS_STORAGE_ROOT_PROBE</DefineConstants>
@@ -100,6 +108,9 @@
   <!-- Nur fuer die SIMD-Probe: ILC-Befehlssatz ausdruecklich vorgeben (z. B. x86-64-v3, native). Ohne Angabe bleibt der Cosmos-Standard. -->
   <ItemGroup Condition="'$(ZehOSSimdProbe)' == 'true' and '$(ZehOSSimdInstructionSet)' != ''">
     <IlcArg Include="--instruction-set:$(ZehOSSimdInstructionSet)" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(ZehOSLoadProbe)' == 'true'">
+    <AsmFiles Include="$(MSBuildThisFileDirectory)Native/LoadProbe/breakpoints.s" />
   </ItemGroup>
   <ItemGroup Condition="'$(ZehOSUserModeProbe)' == 'true'">
     <AsmFiles Include="$(MSBuildThisFileDirectory)Native/UserProbe/probe.S;$(MSBuildThisFileDirectory)Native/UserProbe/entry.s" />

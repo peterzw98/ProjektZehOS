@@ -1,0 +1,32 @@
+getpid: Schritte=6
+  bei nop si_code=2
+  bei syscall si_code=2
+  bei mov_rcx si_code=2
+  bei mov_r11 si_code=2
+  bei nop2 si_code=2
+  bei ende si_code=2
+  ergebnis=ok
+  rcx = hinter syscall=1
+  r11 mit TF=1
+unbekannt: Schritte=6
+  bei nop si_code=2
+  bei syscall si_code=2
+  bei mov_rcx si_code=2
+  bei mov_r11 si_code=2
+  bei nop2 si_code=2
+  bei ende si_code=2
+  ergebnis=-ENOSYS
+  rcx = hinter syscall=1
+  r11 mit TF=1
+rt_sigprocmask: Schritte=6
+  bei nop si_code=2
+  bei syscall si_code=2
+  bei mov_rcx si_code=2
+  bei mov_r11 si_code=2
+  bei nop2 si_code=2
+  bei ende si_code=2
+  ergebnis=ok
+  rcx = hinter syscall=1
+  r11 mit TF=1
+50 x getpid gleiche Folge=50
+fertig

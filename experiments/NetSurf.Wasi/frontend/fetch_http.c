@@ -21,6 +21,7 @@
 
 #include "utils/corestrings.h"
 #include "utils/log.h"
+#include "desktop/version.h"
 #include "utils/nsurl.h"
 #include "utils/ring.h"
 #include "content/fetch.h"
@@ -453,6 +454,15 @@ static bool on_body(void *ctx, const uint8_t *data, size_t len)
 	return !f->aborted;
 }
 
+/* Ehrlich und kennzeichnend, kein Vortäuschen eines anderen Browsers; die Version kommt aus dem NetSurf-Quellbaum
+ * (netsurf_version_major/minor), nicht aus einer eigenen Konstante. Keine Angaben zu Person oder Rechner. */
+static const char *user_agent(void)
+{
+	static char value[48];
+	if (value[0] == '\0') snprintf(value, sizeof(value), "NetSurf/%d.%d (ZehOS)", netsurf_version_major, netsurf_version_minor);
+	return value;
+}
+
 static const struct http_callbacks callbacks = { on_header, on_headers_done, on_body };
 
 static bool fetch_http_initialise(lwc_string *scheme) { return true; }
@@ -569,7 +579,7 @@ static void *fetch_http_setup(struct fetch *parent, nsurl *url, bool only_2xx, b
 			if (count > 0) memcpy(all, headers, count * sizeof(*all));
 			all[count] = cookie_line;
 			f->request_len = http_request_build(f->request, cap, f->host, f->port, f->tls ? 443 : 80,
-				target_len > 0 ? target : "/", post, all);
+				target_len > 0 ? target : "/", post, user_agent(), all);
 			if (f->request_len == 0) f->error = "Die Anfrage ist zu groß.";
 		}
 		free(cookie_line);

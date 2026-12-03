@@ -99,6 +99,73 @@ public sealed class LinuxForkTests
     private static void Put(LinuxUserProcess p, ulong at, byte value) => Assert.IsTrue(p.TryWrite(at, new[] { value }));
 
     [TestMethod]
+    public void EpollEintragUeberlebtCloseImKindNachFork()
+    {
+        // N5-J F8: Der Eintrag gehört an die offene Datei: close im Kind plus epoll_wait im Kind entfernt ihn nicht für die Eltern.
+        const long Pipe2 = 293, EpollCreate1 = 291, EpollCtl = 233, EpollWait = 232;
+        LinuxUserProcess parent = NewParent();
+        ulong buf = MapAnon(parent, 2 * Page, MapPrivate);
+        Assert.AreEqual(0L, Call(parent, Pipe2, buf, 0x800)); // O_NONBLOCK
+        var fds = new byte[8];
+        Assert.IsTrue(parent.TryRead(buf, fds));
+        int rd = BitConverter.ToInt32(fds, 0), wr = BitConverter.ToInt32(fds, 4);
+        long ep = Call(parent, EpollCreate1, 0);
+        Assert.IsTrue(ep >= 0);
+        var ev = new byte[12];
+        BitConverter.TryWriteBytes(ev.AsSpan(0, 4), 1u); // EPOLLIN
+        BitConverter.TryWriteBytes(ev.AsSpan(4, 8), 77UL);
+        Assert.IsTrue(parent.TryWrite(buf + 0x100, ev));
+        Assert.AreEqual(0L, Call(parent, EpollCtl, (ulong)ep, 1, (ulong)rd, buf + 0x100));
+
+        Assert.IsTrue(Call(parent, LinuxSyscalls.Fork) > 0);
+        LinuxUserProcess child = _children[0];
+        Assert.AreEqual(0L, Call(child, Close, (ulong)rd));
+        Assert.AreEqual(0L, Call(child, EpollWait, (ulong)ep, buf + 0x200, 1, 0), "im Kind nichts bereit");
+
+        Assert.IsTrue(parent.TryWrite(buf + 0x300, "x"u8));
+        Assert.AreEqual(1L, Call(parent, Write, (ulong)wr, buf + 0x300, 1));
+        Assert.AreEqual(1L, Call(parent, EpollWait, (ulong)ep, buf + 0x200, 1, 0), "die Eltern haben fd und Eintrag noch");
+    }
+
+    [TestMethod]
+    public void NummerNachCloseWiederVergebenDasKindHaeltDieAlteDatei()
+    {
+        // N5-J F8 (Review P2): Das Kind hält die alte Pipe offen, die Eltern schließen die Nummer, eine neue Pipe bekommt dieselbe Nummer.
+        // ADD darf nicht -EEXIST liefern (veralteter Eintrag), und gemeldet wird die neue Datei mit den neuen Nutzdaten.
+        const long Pipe2 = 293, EpollCreate1 = 291, EpollCtl = 233, EpollWait = 232;
+        LinuxUserProcess parent = NewParent();
+        ulong buf = MapAnon(parent, 2 * Page, MapPrivate);
+        Assert.AreEqual(0L, Call(parent, Pipe2, buf, 0x800));
+        var fds = new byte[8];
+        Assert.IsTrue(parent.TryRead(buf, fds));
+        int rd = BitConverter.ToInt32(fds, 0), wr = BitConverter.ToInt32(fds, 4);
+        long ep = Call(parent, EpollCreate1, 0);
+        var ev = new byte[12];
+        BitConverter.TryWriteBytes(ev.AsSpan(0, 4), 1u);
+        BitConverter.TryWriteBytes(ev.AsSpan(4, 8), 77UL);
+        Assert.IsTrue(parent.TryWrite(buf + 0x100, ev));
+        Assert.AreEqual(0L, Call(parent, EpollCtl, (ulong)ep, 1, (ulong)rd, buf + 0x100));
+
+        Assert.IsTrue(Call(parent, LinuxSyscalls.Fork) > 0); // Kind hält rd und wr
+        Assert.AreEqual(0L, Call(parent, Close, (ulong)rd));
+        Assert.AreEqual(0L, Call(parent, Close, (ulong)wr));
+        Assert.AreEqual(0L, Call(parent, Pipe2, buf, 0x800));
+        Assert.IsTrue(parent.TryRead(buf, fds));
+        int rd2 = BitConverter.ToInt32(fds, 0), wr2 = BitConverter.ToInt32(fds, 4);
+        Assert.AreEqual(rd, rd2, "Nummer wiederverwendet");
+
+        BitConverter.TryWriteBytes(ev.AsSpan(4, 8), 88UL);
+        Assert.IsTrue(parent.TryWrite(buf + 0x100, ev));
+        Assert.AreEqual(0L, Call(parent, EpollCtl, (ulong)ep, 1, (ulong)rd2, buf + 0x100), "kein -EEXIST");
+        Assert.IsTrue(parent.TryWrite(buf + 0x300, "x"u8));
+        Assert.AreEqual(1L, Call(parent, Write, (ulong)wr2, buf + 0x300, 1));
+        Assert.AreEqual(1L, Call(parent, EpollWait, (ulong)ep, buf + 0x200, 1, 0));
+        var got = new byte[12];
+        Assert.IsTrue(parent.TryRead(buf + 0x200, got));
+        Assert.AreEqual(88UL, BitConverter.ToUInt64(got, 4), "gemeldet wird die neue Datei");
+    }
+
+    [TestMethod]
     public void ForkMitUngelesenenDateiseitenLiestImKind()
     {
         // V30-P3: Seiten einer privaten Dateiabbildung, die die Eltern vor fork nicht berührt haben, liest das Kind selbst aus der Datei,
@@ -224,6 +291,31 @@ public sealed class LinuxForkTests
 
         parent.Destroy();
         Assert.AreEqual(0, _store.Live.Count, "nach dem Ende beider Prozesse ist jeder Frame zurück");
+    }
+
+    [TestMethod]
+    public void SpeicherIstVorDemZombieFreiUndDoppelAufrufWirkungslos()
+    {
+        LinuxUserProcess parent = NewParent();
+        Assert.IsTrue(Call(parent, LinuxSyscalls.Fork) > 0);
+        LinuxUserProcess child = _children[0];
+        ulong mem = MapAnon(child, 4 * Page, MapPrivate);
+        for (ulong i = 0; i < 4; i++)
+        {
+            Put(child, mem + (i * Page), 1);
+        }
+
+        Assert.IsTrue(child.FrameCount > 0);
+        int childFrames = 0;
+        child.Exit(3);
+        child.ReleaseMemoryBeforeReport();
+        Assert.AreEqual(0, child.FrameCount, "Speicher weg, bevor das Ende gemeldet wird");
+        child.ReleaseMemoryBeforeReport(); // zweiter Aufruf: wirkungslos
+        child.ReportEnd(child.WaitStatusOf(9));
+        Assert.AreEqual(childFrames, child.FrameCount, "auch beim Zombie noch frei");
+        child.Destroy(); // wirkungslos für den Speicher, gibt die Ids frei
+        parent.Destroy();
+        Assert.AreEqual(0, _store.Live.Count);
     }
 
     [TestMethod]

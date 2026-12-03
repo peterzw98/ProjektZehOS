@@ -7,8 +7,8 @@
 #   PROJECT_COORDINATOR_BASE Basisverzeichnis (Standard: $HOME/ProjectCoordinator/team)
 #   IRCKEY_FILE              IRC-Passwortdatei, wird je Agent mit Rechten 600 kopiert
 #   CLONE_REFERENCE          vorhandener Klon, dessen Objekte neue Klone mitbenutzen (spart je Agent den ganzen Download)
-#   TEAM_ASSIGNERS           Nicks, die Auftraege erteilen duerfen (Kommaliste, Standard: agent-coordinator)
-#   DISPATCH_ALLOW           Absender, deren Nennungen einen Lauf starten (Kommaliste; leer = alle)
+#   TEAM_ASSIGNERS           Nicks, die Auftraege erteilen duerfen (Kommaliste, Pflicht: die Leads des Benutzers; der erste erhaelt Warnungen ohne Auftraggeber)
+#   DISPATCH_ALLOW           Absender, deren Nennungen einen Lauf starten (Kommaliste; leer = alle; Option allow-team ergaenzt die Agenten der Liste)
 #   DISPATCH_PARALLEL        gleichzeitige Laeufe aller Agenten dieses Rechners (Standard 2)
 #   PATH_PREFIX              Verzeichnisse vor dem PATH der Laeufe (z. B. $HOME/.dotnet)
 set -eu
@@ -16,7 +16,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 base=${PROJECT_COORDINATOR_BASE:-$HOME/ProjectCoordinator/team}
 key=${IRCKEY_FILE:-$HOME/ProjectCoordinator/ProjektZehOS/.tools/IRCKEY}
 agents=${AGENTS_FILE:-$here/agents.tsv}
-assigners=${TEAM_ASSIGNERS:-agent-coordinator}
+# Kein Standard mehr: den Koordinator gibt es nicht, und fremde Leads sollen keine Agenten dieses Benutzers fuehren
+assigners=${TEAM_ASSIGNERS:?TEAM_ASSIGNERS fehlt (Kommaliste der Leads, etwa agent-peter-lead)}
 assigners=${assigners// /}
 DISPATCH_ALLOW=${DISPATCH_ALLOW:-}
 DISPATCH_ALLOW=${DISPATCH_ALLOW// /}
@@ -82,21 +83,29 @@ PYEOF
   pgrep -f "teambot.py $nick " >/dev/null || \
     nohup python3 -I "$here/teambot.py" "$nick" "$home/ProjektZehOS/.tools/irc" "$home/ProjektZehOS/.tools/IRCKEY" \
       '#general,#first,#second,#third' </dev/null >>"$home/bot.out" 2>&1 &
-  # Optionen aus der fuenften Spalte: kvm (Laeufe mit Gruppe kvm fuer Gastlaeufe), budget-claude=N, pool=NAME:N (oben), mem=5G (Speichergrenze je Lauf).
+  # Optionen aus der fuenften Spalte: kvm (Laeufe mit Gruppe kvm fuer Gastlaeufe), runs-per-hour=N (Ratengrenze, Standard 6), budget-claude=N, pool=NAME:N (oben), mem=5G (Speichergrenze je Lauf), allow-team (oben).
   local usekvm=0 opt slots=$base/.dispatch-slots parallel=${DISPATCH_PARALLEL:-2}
   # pool=NAME:N: eigener Topf gleichzeitiger Laeufe (etwa der leichte Reviewer neben den bauenden Agenten); das Kontingent
   # bleibt fuer alle gemeinsam (--quota-dir)
+  # allow-team: Nennungen der Agenten aus der Agentenliste starten auch Laeufe dieses Agenten (etwa Auftraege der Seniors an den Clerk)
+  local allow=${DISPATCH_ALLOW:-} other
   for opt in $opts; do
     case $opt in pool=?*:[1-9]*) slots=$base/.dispatch-slots/pool-${opt#pool=}; slots=${slots%:*}; parallel=${opt##*:} ;; esac
+    if [ "$opt" = allow-team ] && [ -n "$allow" ]; then  # leeres DISPATCH_ALLOW heisst "alle"; die Liste wuerde Leads und Menschen aussperren
+      for other in $(grep -v '^#' "$agents" | tr -d '\r' | cut -f1); do
+        [ "$other" = "$nick" ] || allow=${allow:+$allow,}$other
+      done
+    fi
   done
   local -a cmd=(python3 -I "$here/dispatcher.py" --nick "$nick" --irc-dir "$home/ProjektZehOS/.tools/irc" --home "$home"
                 --role "$home/role.md" --slots-dir "$slots" --max-parallel "$parallel" --quota-dir "$base/.dispatch-slots"
-                --allow "${DISPATCH_ALLOW:-}" --alert-to "${assigners%%,*}" --model "$model")
+                --allow "$allow" --alert-to "${assigners%%,*}" --model "$model")
   for opt in $opts; do
     case $opt in
       kvm) usekvm=1 ;;
-      pool=*) ;;
+      pool=*|allow-team) ;;
       mem=?*) cmd+=(--memory-max "${opt#mem=}") ;;
+      runs-per-hour=*) cmd+=(--max-runs-per-hour "${opt#*=}") ;;
       budget-claude=*) cmd+=("--${opt%%=*}" "${opt#*=}") ;;
       *) echo "start-agent: unbekannte Option '$opt' fuer $nick" >&2 ;;
     esac

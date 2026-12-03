@@ -24,13 +24,15 @@
   </ItemGroup>
   <ItemGroup>
     <!-- Dieselben Shellquellen ohne den Bare-Metal-Kernel auf dem Host testen. -->
-    <Compile Include="..\ProjektZeh\Runtime\Wasm\CosmosWasmNetwork.cs" Link="Runtime\Wasm\CosmosWasmNetwork.cs" />
+    <Compile Include="..\ProjektZeh\Network\CosmosAppNetworkConnector.cs" Link="Network\CosmosAppNetworkConnector.cs" />
+    <Compile Include="..\ProjektZeh\Storage\AppSave\AppSaveEnvironment.cs" Link="Storage\AppSave\AppSaveEnvironment.cs" />
     <Compile Include="..\ProjektZeh\Runtime\Wasm\WasmNetwork.cs" Link="Runtime\Wasm\WasmNetwork.cs" />
     <Compile Include="..\ProjektZeh\Runtime\Wasm\WasmFrameTimes.cs" Link="Runtime\Wasm\WasmFrameTimes.cs" />
     <Compile Include="..\ProjektZeh\Runtime\Wasm\WasmFrameProfile.cs" Link="Runtime\Wasm\WasmFrameProfile.cs" />
     <Compile Include="..\ProjektZeh\Runtime\Wasm\WasmEngineSelection.cs" Link="Runtime\Wasm\WasmEngineSelection.cs" />
     <Compile Include="..\ProjektZeh\Runtime\Wasm\WasmImageFit.cs" Link="Runtime\Wasm\WasmImageFit.cs" />
-    <Compile Include="..\ProjektZeh\Runtime\Wasm\WasmSaveStore.cs" Link="Runtime\Wasm\WasmSaveStore.cs" />
+    <Compile Include="..\ProjektZeh\Storage\AppSave\AppSaveStore.cs" Link="Storage\AppSave\AppSaveStore.cs" />
+    <Compile Include="..\ProjektZeh\Runtime\Wasm\WasiDirectoryEntries.cs" Link="Runtime\Wasm\WasiDirectoryEntries.cs" />
     <Compile Include="..\ProjektZeh\Runtime\Wasm\WasmInputBuffer.cs" Link="Runtime\Wasm\WasmInputBuffer.cs" />
     <Compile Include="..\ProjektZeh\Runtime\Wasm\WasmPackagePaths.cs" Link="Runtime\Wasm\WasmPackagePaths.cs" />
     <Compile Include="..\ProjektZeh\Runtime\Wasm\IWasmSession.cs" Link="Runtime\Wasm\IWasmSession.cs" />
@@ -60,6 +62,7 @@
     <Compile Include="..\ProjektZeh\SystemServices\BootService.cs" Link="SystemServices\BootService.cs" />
     <Compile Include="..\ProjektZeh\SystemServices\LocalTime.cs" Link="SystemServices\LocalTime.cs" />
     <Compile Include="..\ProjektZeh\Shared\**\*.cs" Link="Shared\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="..\ProjektZeh\Processes\FrameReclaim.cs" Link="Processes\FrameReclaim.cs" />
     <Compile Include="..\ProjektZeh\Processes\AddressSpaceMap.cs" Link="Processes\AddressSpaceMap.cs" />
     <Compile Include="..\ProjektZeh\Processes\ElfFile.cs" Link="Processes\ElfFile.cs" />
     <Compile Include="..\ProjektZeh\Processes\ElfLoader.cs" Link="Processes\ElfLoader.cs" />
@@ -76,6 +79,7 @@
     <Compile Include="..\ProjektZeh\Processes\LinuxProcessGroups.cs" Link="Processes\LinuxProcessGroups.cs" />
     <Compile Include="..\ProjektZeh\Processes\LinuxSpawn.cs" Link="Processes\LinuxSpawn.cs" />
     <Compile Include="..\ProjektZeh\Processes\LinuxRunEnvironment.cs" Link="Processes\LinuxRunEnvironment.cs" />
+    <Compile Include="..\ProjektZeh\Processes\LinuxRunGate.cs" Link="Processes\LinuxRunGate.cs" />
     <Compile Include="..\ProjektZeh\Processes\Syscalls\LinuxSyscallsStart.cs" Link="Processes\Syscalls\LinuxSyscallsStart.cs" />
     <Compile Include="..\ProjektZeh\Processes\Syscalls\LinuxProcFiles.cs" Link="Processes\Syscalls\LinuxProcFiles.cs" />
     <Compile Include="..\ProjektZeh\Processes\LinuxProcView.cs" Link="Processes\LinuxProcView.cs" />
@@ -107,9 +111,12 @@
     <Compile Include="..\ProjektZeh\Processes\Syscalls\LinuxUnixSocket.Inet.cs" Link="Processes\Syscalls\LinuxUnixSocket.Inet.cs" />
     <Compile Include="..\ProjektZeh\Processes\Syscalls\LinuxSyscallsInet.cs" Link="Processes\Syscalls\LinuxSyscallsInet.cs" />
     <Compile Include="..\ProjektZeh\Processes\Syscalls\LinuxInetPorts.cs" Link="Processes\Syscalls\LinuxInetPorts.cs" />
+    <Compile Include="..\ProjektZeh\Processes\Syscalls\LinuxInetRemote.cs" Link="Processes\Syscalls\LinuxInetRemote.cs" />
     <Compile Include="..\ProjektZeh\Processes\Syscalls\LinuxSyscallsUnixBind.cs" Link="Processes\Syscalls\LinuxSyscallsUnixBind.cs" />
     <Compile Include="..\ProjektZeh\Processes\Syscalls\LinuxEventFd.cs" Link="Processes\Syscalls\LinuxEventFd.cs" />
     <Compile Include="..\ProjektZeh\Processes\Syscalls\LinuxEpoll.cs" Link="Processes\Syscalls\LinuxEpoll.cs" />
+    <Compile Include="..\ProjektZeh\Processes\Syscalls\ZehosDeviceProtocol.cs" Link="Processes\Syscalls\ZehosDeviceProtocol.cs" />
+    <Compile Include="..\ProjektZeh\Processes\Syscalls\LinuxZehosDevice.cs" Link="Processes\Syscalls\LinuxZehosDevice.cs" />
     <Compile Include="..\ProjektZeh\Processes\Syscalls\LinuxTimerFd.cs" Link="Processes\Syscalls\LinuxTimerFd.cs" />
     <Compile Include="..\ProjektZeh\Processes\Syscalls\LinuxSyscallsSoft.cs" Link="Processes\Syscalls\LinuxSyscallsSoft.cs" />
     <Compile Include="..\ProjektZeh\Processes\Vfs\*.cs" Exclude="..\ProjektZeh\Processes\Vfs\Cosmos*.cs" Link="Processes\Vfs\%(Filename)%(Extension)" />

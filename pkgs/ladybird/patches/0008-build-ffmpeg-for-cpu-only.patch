@@ -1,0 +1,15 @@
+--- a/vcpkg.json
++++ b/vcpkg.json
+@@ -44,11 +44,7 @@
+         "dav1d",
+         "opus",
+         "zlib",
+-        "ladybird-components",
+-        {
+-          "name": "vulkan",
+-          "platform": "linux"
+-        }
++        "ladybird-components"
+       ]
+     },
+     {

@@ -18,7 +18,7 @@ internal delegate void ByteSink(ReadOnlySpan<byte> data);
 /// Nur mit Sitzung ist der Deskriptor ein Terminal (<see cref="ILinuxTerminal"/>, V3 termios): Prüfläufe ohne Fenster behalten
 /// voll gepuffertes stdout wie bei einer Umleitung in eine Datei, damit ihre erwarteten Ausgaben gleich bleiben.
 /// </summary>
-internal sealed class TerminalDescriptor : ILinuxInput, ILinuxTerminal
+internal sealed class TerminalDescriptor : ILinuxAbortableInput, ILinuxTerminal
 {
     /// <summary>Höchstens so viele Bytes ohne Zeilenende werden gesammelt, dann als Zeile ausgegeben.</summary>
     public const int MaxLine = 4096;
@@ -120,7 +120,9 @@ internal sealed class TerminalDescriptor : ILinuxInput, ILinuxTerminal
         }
     }
 
-    public long ReadInput(Span<byte> dst)
+    public long ReadInput(Span<byte> dst) => ReadInputAs(dst, null);
+
+    public long ReadInputAs(Span<byte> dst, ILinuxAbort? abort)
     {
         if (_session == null)
         {
@@ -128,7 +130,7 @@ internal sealed class TerminalDescriptor : ILinuxInput, ILinuxTerminal
         }
 
         PublishPrompt();
-        return _session.ReadInput(dst);
+        return _session.ReadInput(dst, abort);
     }
 
     /// <summary>ioctl FIONREAD (V33): Bytes im Eingabepuffer, die ein read sofort liefert (fertige Zeilen, im Rohmodus alle Zeichen).</summary>
@@ -136,7 +138,9 @@ internal sealed class TerminalDescriptor : ILinuxInput, ILinuxTerminal
 
     public bool InputReady => _session?.InputReady ?? true;
 
-    public bool WaitInput(long timeoutMs)
+    public bool WaitInput(long timeoutMs) => WaitInputAs(timeoutMs, null);
+
+    public bool WaitInputAs(long timeoutMs, ILinuxAbort? abort)
     {
         if (_session == null)
         {
@@ -145,7 +149,7 @@ internal sealed class TerminalDescriptor : ILinuxInput, ILinuxTerminal
 
         // poll wartet wie read auf eine Zeile (etwa REPLs, die erst pollen): die Aufforderung muss schon dabei sichtbar sein.
         PublishPrompt();
-        return _session.WaitInput(timeoutMs);
+        return _session.WaitInput(timeoutMs, abort);
     }
 
     /// <summary>
@@ -286,6 +290,20 @@ internal sealed class TerminalDescriptor : ILinuxInput, ILinuxTerminal
             return esc;
         }
 
+        if (TerminalLine.IsIntermediate((char)kind))
+        {
+            // ESC ( B und ähnliche: fertig erst mit dem Byte nach den Zwischenbytes.
+            for (int i = esc + 2; i < length; i++)
+            {
+                if (!TerminalLine.IsIntermediate((char)line[i]))
+                {
+                    return -1;
+                }
+            }
+
+            return esc;
+        }
+
         if (kind == (byte)']')
         {
             for (int i = esc + 2; i < length; i++)
@@ -312,9 +330,10 @@ internal sealed class TerminalDescriptor : ILinuxInput, ILinuxTerminal
 
     /// <summary>
     /// Was ein Zeilenterminal von einer Zeile zeigen kann (V3-Review P3 c): Die Terminals von ZehOS kennen keine Steuerfolgen und
-    /// zeigten ESC und andere Steuerzeichen als Zeichen. ANSI-Folgen (CSI <c>ESC [ … Endbyte</c>, OSC <c>ESC ] … BEL|ST</c>, sonst
-    /// ESC und ein Zeichen) fallen weg, Backspace löscht das Zeichen davor, ein <c>\r</c> mitten in der Zeile beginnt sie neu
-    /// (Fortschrittsanzeigen), eines am Ende gehört zum Zeilenende. Tab bleibt, die übrigen Steuerzeichen fallen weg.
+    /// zeigten ESC und andere Steuerzeichen als Zeichen. ANSI-Folgen (CSI <c>ESC [ … Endbyte</c>, OSC <c>ESC ] … BEL|ST</c>, ESC mit
+    /// Zwischenbytes und Endbyte wie <c>ESC ( B</c>, sonst ESC und ein Zeichen) und unsichtbare Formatzeichen
+    /// (<see cref="TerminalLine.Hidden"/>) fallen weg, Backspace löscht das Zeichen davor, ein <c>\r</c> mitten in der Zeile
+    /// beginnt sie neu (Fortschrittsanzeigen), eines am Ende gehört zum Zeilenende. Tab bleibt, die übrigen Steuerzeichen fallen weg.
     /// Das Neubeginnen geschieht erst beim nächsten sichtbaren Zeichen (V3-Review P3 a): Nach "ab\r" nur noch Steuerfolgen
     /// (etwa "\x1b[0m") ist das <c>\r</c> noch Zeilenende, die Zeile bleibt "ab".
     /// </summary>
@@ -349,6 +368,13 @@ internal sealed class TerminalDescriptor : ILinuxInput, ILinuxTerminal
 
             if ((c < ' ' && c != '\t') || c == '\x7f' || (c >= '\x80' && c < '\xa0'))
             {
+                continue;
+            }
+
+            int hidden = TerminalLine.Hidden(text, i);
+            if (hidden > 0)
+            {
+                i += hidden - 1;
                 continue;
             }
 
@@ -402,6 +428,25 @@ internal sealed class TerminalDescriptor : ILinuxInput, ILinuxTerminal
             }
 
             return text.Length - 1;
+        }
+
+        if (TerminalLine.IsIntermediate(kind))
+        {
+            // ESC, Zwischenbytes, Endbyte (ECMA-35, etwa ESC ( B aus tput sgr0): sonst bliebe das Endbyte sichtbar (Issue #735 P3-4).
+            int i = at + 2;
+            while (i < text.Length && TerminalLine.IsIntermediate(text[i]))
+            {
+                i++;
+            }
+
+            // Nur 0x30 bis 0x7E beendet die Folge; jedes andere Zeichen (ESC, CR, BS, ab 0x80) bricht sie ab und wird normal
+            // verarbeitet (#735 Review P3-1), sonst würde eine folgende CSI sichtbar oder ein Surrogatpaar halbiert.
+            if (i >= text.Length)
+            {
+                return text.Length - 1;
+            }
+
+            return TerminalLine.IsFinal(text[i]) ? i : i - 1;
         }
 
         return at + 1;

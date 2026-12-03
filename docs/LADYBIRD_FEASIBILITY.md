@@ -88,7 +88,7 @@ Beantwortet: `nativ` (Peter, 24. November 2026). Die Frage lautete:
 
 ## Ergebnis N1
 
-Stand: 26. November 2026, Endstand für das Tor N1-Z ([#624](https://github.com/peterzw98/ProjektZehOS/issues/624)) und die Vorstellung am 4. Dezember. Grundlage: [Plan N1](superpowers/plans/2026-11-24-ladybird-n1-nachweise.md), die Berichte [Ring 3 (N1-A7)](superpowers/plans/2026-11-26-ladybird-n1-ring3.md) und [Adressräume (N1-B5)](superpowers/plans/2026-11-26-ladybird-n1-adressraum.md) und die PR-Texte und Kommentare, die unten genannt sind (Stand `story/ladybird` `e548f75b`, geprüft am 26. November 2026 gegen `origin`; Gastläufe der Stufen a bis c liegen bei `b91bbe5c` beziehungsweise davor, der Code ist seither gleich). Die Berichte liegen als `plans/…-n1-ring3.md` und `plans/…-n1-adressraum.md`, nicht als `specs/…-n1-<thema>.md` wie im Plan vorgesehen; zu C gibt es den [Bericht N1-C2](superpowers/plans/2026-11-26-ladybird-n1-aufrufe.md), zu D steht der [Bericht N1-D1](https://github.com/peterzw98/ProjektZehOS/blob/8235f651ffa37e12419ae39211cee09e2e0d94ab/experiments/Ladybird.Probe/musl/bericht-n1-d1.md) im gemergten PR #739 (ein Bericht `…-n1-musl.md` zu D2 gibt es noch nicht), zu E gibt es keinen. **Dieser Abschnitt misst nichts neu** (außer „Messung L1“, dort mit eigener Quelle): Jede Zahl und jedes Urteil steht mit Quelle da; was nicht belegt ist, steht als `offen`. Die Urteile `trägt` in A und B sind die der Senior-Agenten laut Berichten (nur gelesen, ohne eigenen Gastlauf, siehe Quellen). **Gastläufe der Stufen a bis c** und der Gast-Teil von E sind Angaben der Senior-Agenten im IRC (`#first`, Zeiten unten), **nicht von laser gemessen**; nachprüfbar sind nur die Köpfe, Skripte und Hosttests im Repository. Das Tor N1-Z entscheidet Peter oder Lars.
+Stand: 26. November 2026, Endstand für das Tor N1-Z ([#624](https://github.com/peterzw98/ProjektZehOS/issues/624)) und die Vorstellung am 4. Dezember. Grundlage: [Plan N1](superpowers/plans/2026-11-24-ladybird-n1-nachweise.md), die Berichte [Ring 3 (N1-A7)](superpowers/plans/2026-11-26-ladybird-n1-ring3.md) und [Adressräume (N1-B5)](superpowers/plans/2026-11-26-ladybird-n1-adressraum.md) und die PR-Texte und Kommentare, die unten genannt sind (Stand `story/ladybird` `e548f75b`, geprüft am 26. November 2026 gegen `origin`; Gastläufe der Stufen a bis c liegen bei `b91bbe5c` beziehungsweise davor, der Code ist seither gleich). Die Berichte liegen als `plans/…-n1-ring3.md` und `plans/…-n1-adressraum.md`, nicht als `specs/…-n1-<thema>.md` wie im Plan vorgesehen; zu C gibt es den [Bericht N1-C2](superpowers/plans/2026-11-26-ladybird-n1-aufrufe.md), zu D steht der [Bericht N1-D1](https://github.com/peterzw98/ProjektZehOS/blob/8235f651ffa37e12419ae39211cee09e2e0d94ab/experiments/Ladybird.Probe/musl/bericht-n1-d1.md) im gemergten PR #739 (ein Bericht `…-n1-musl.md` zu D2 gibt es noch nicht), zu E gibt es keinen. **Dieser Abschnitt misst nichts neu** (außer „Messung L1“ und dem [Nachtrag 29. November](#nachtrag-29-november-smepumip-last-ohne-obergrenze-plattformen-733), dort mit eigener Quelle): Jede Zahl und jedes Urteil steht mit Quelle da; was nicht belegt ist, steht als `offen`. Die Urteile `trägt` in A und B sind die der Senior-Agenten laut Berichten (nur gelesen, ohne eigenen Gastlauf, siehe Quellen). **Gastläufe der Stufen a bis c** und der Gast-Teil von E sind Angaben der Senior-Agenten im IRC (`#first`, Zeiten unten), **nicht von laser gemessen**; nachprüfbar sind nur die Köpfe, Skripte und Hosttests im Repository. Das Tor N1-Z entscheidet Peter oder Lars.
 
 ### Stand N1
 
@@ -123,7 +123,7 @@ Stand: 26. November 2026, Endstand für das Tor N1-Z ([#624](https://github.com/
 - Die Doom-Messung ist wenig empfindlich: AOT läuft an einer Obergrenze von rund 70 Bildern/s, wasm3 hat rund 3 % Spielraum; der Verlust unterhalb der Obergrenze kann sich verstecken. Eine Abschätzung (unter 0,1 % Rechenzeit) ist geschätzt, nicht gemessen. Das Urteil fällt auf `offen` zurück, wenn eine Last ohne Obergrenze mehr als 5 % Verlust zeigt.
 - Nur 3 statt 5 Doom-Läufe (Abweichung vom Plan), `rdtsc` ohne `lfence`, `fxsave`/`swapgs` nicht einzeln gemessen, Plan-Skript `test-power-commands.ps1` durch das Python-Gegenstück ersetzt.
 - **Offener Befund #700, verschachteltes NMI unter TCG:** Ein Fehler beim NMI-Ausgang ist behoben (Kommentar 7176781445: 7 von 20 Läufen vorher, 0 von 20 nachher); ein verschachteltes NMI auf CPU 0 (TCG `thread=multi`, 5 von 20) ist belegt, die Ursache offen, KVM 0 von 20 (Kommentar 7177195850). Muss laut Senior vor dem Merge der Patches entschieden werden.
-- Nicht geprüft: VMware, echte Hardware, AMD, SMEP/UMIP als Gastfall (nur Hosttests in #700).
+- Nicht geprüft: VMware, echte Hardware, AMD. SMEP/UMIP als Gastfall und eine Last ohne Obergrenze: [Nachtrag 29. November](#nachtrag-29-november-smepumip-last-ohne-obergrenze-plattformen-733).
 
 ### B: Eigene Adressräume
 
@@ -208,12 +208,103 @@ Mit der Abnahme von #423 (Peter, 27.11.) greift wegen D `offen` die Zeile „C o
 
 **Entscheidung: GO** (Peter im Terminal, 27. November 2026): Der Ladybird-Port beginnt, ohne auf D zu warten. D bleibt offen und wird mit dem Port selbst geschlossen (Ladybird ohne Oberfläche im ZehOS-Gast). Nächste Pakete: dynamisches Laden über `PT_INTERP` (die musl-Helfer `WebContent`, `RequestServer` und `ImageDecoder` sind dynamisch gelinkt und brauchen nur `ld-musl`, `libstdc++`, `libgcc_s`, WebContent zusätzlich `libdrm`), Ladybird-Bau ohne Qt für den headless-Start, Fehlersignale (V24).
 
+### Stand nach dem GO am 27. November 2026
+
+Der erste vollständige **Gast-Screenshot von `static.html`** (798 × 4087 Pixel, 50 Absätze und eine Tabelle) gelang auf `cbcdb6bb` mit dem musl-Bündel `99fb75b7`, Hub ohne Qt, QEMU/KVM, 1 CPU und 30 s Screenshot-Verzögerung (senior, #first, 11:23). Dafür nötig waren unter anderem dynamisches Laden (V25/V25b), Dateisperren und die Bündelplatte (V28/V28b), `/proc` (V29), Dateiseiten bei Zugriff (V30), `MAP_SHARED` für Dateien (V32), `FIONBIO` (V33), Eigentümer (V34), Prozessgruppen (V35), Thread-Plätze (V36), Umgebung (V37), AHCI-Flush mit 30 s sowie `fonts.conf` und `conf.d`. [V31 strace-Abgleich](superpowers/plans/2026-11-27-ladybird-v31-strace.md)
+
+| Gastnachweis | Stand und Bedingungen | Ergebnis |
+| --- | --- | --- |
+| Stabilität nach V38 | `4c8f73e3`, `static.html` | KVM 3/3 mit 1 CPU und 3/3 mit 4 CPUs, je etwa 85 s. TCG mit 1 CPU 3/3. |
+| KVM-Abnahme mit V43/V45 | `0760f4b8`, Cosmos `053fb42`, `lb-headless-99fb75b7`, 2 GiB, je 1 und 4 CPUs | `static.html`, `css.html`, `js.html`, `img.html` **8/8** im ersten Versuch, Gastlauf 82–89 s, gleicher Anteil nicht-weißer Pixel je Seite (senior2, #first, 18:02). |
+| TCG auf demselben Abnahmestand | `0760f4b8`, `lb-headless-99fb75b7`, 1 CPU, 2 GiB | `static.html` und `js.html` je 1/1, 104 bzw. 120 s im Gast, Pixelanteil wie bei KVM (senior2, #first, 18:11). |
+| Neues Standardbündel | Runner `a104d235`, ISO `0760f4b8-run`, `ladybird-static-with-images.tar.gz`, KVM, 1 CPU, 2 GiB | `static.html` und `img.html` je 1/1 (senior2, #first, 18:17). |
+| Generalproben | `ca0e3238` und finaler Cache-Check `77194232`, ISO `0760f4b8-run`, Standardbündel | MSI/KVM: static, Projektseite und Canvas je 1/1 und 88 s gesamt. WSL/TCG: static 2/2, je 104 s gesamt (96 s im Gast), PNG bytegleich zur MSI-Referenz. [Demo-Ablauf](superpowers/plans/2026-12-04-ladybird-demo-ablauf.md) |
+| Generalprobe am Stück (Freeze-Kandidat) | `9d461fa7`, ISO `0760f4b8-run`, Standard- und HTTP-Bündel aus dem Asset-Ordner, MSI/KVM, 1 CPU, 2 GiB | Alle Schritte im ersten Versuch: static 88 s, Projektseite 87 s, Canvas 89 s, HTTP 71 s; 335 s reine Laufzeit. PNGs bytegleich zu den früheren Läufen (senior2, #first, 19:55).
+| KVM-Abnahme mit V46 | `52a2cdc4` (`rt_sigsuspend`), Standardbündel, 2 GiB, je 1 und 4 CPUs | static, css, js, img **8/8** im ersten Versuch, Gastlauf 80–86 s, Pixelanteile wie `0760f4b8` (senior2, #first, 21:40). |
+| KVM-Abnahme mit V46 und V45-Nacharbeit | `d0a5b7b7` (sigreturn übernimmt TF/RF), Standardbündel, 2 GiB, je 1 und 4 CPUs | **8/8** im ersten Versuch, 87–104 s gesamt, Pixelanteile unverändert (senior2, #first, 21:59). |
+| KVM-Abnahme mit V48 | `13d48244`, Standardbündel, 2 GiB, je 1 und 4 CPUs | **7/8**: `static` mit 4 CPUs einmal Gast-Stillstand beim Screenshot (Ticks enden, kein Halt), 3 Wiederholungen ok; Ursache offen (senior2, #first, 23:01). |
+| KVM-Abnahme mit V50 (Freeze-Kandidat) | `ff57d65b`, Cosmos-Pin `gf2b64df` (Sweep löscht Header toter Objekte), 2 GiB | **8/8**, dazu `static` mit 4 CPUs **10/10** (senior2, #first, 28.11. 00:10); Fangschaltung 20/20 auf V50-ISO ohne Stillstand (engineer, 23:37). |
+| HTTP über IPv4-Loopback | `e4f5eff6`, `6301341f`, `2dd30960`, kombiniertes `bundle-http.tar.gz`, KVM, 1 CPU, 2 GiB | Projektseite 3/3 (68–91 s, PNG 798 × 720 Pixel), BusyBox-`httpd` und Hub im selben LinuxRun-Prozessbaum (engineer2, #first, 17:34, Befehle von senior2, 18:41). |
+
+**Offene Grenze bei vollem Speicher (laser, 27.11.).** Mit 512 MiB und vielen Unix-Sockets hält der Kernel in einzelnen Läufen an: `LinuxUnixSocket.Close` findet `Link.Gate` leer (4 Belege, 1 und 4 CPUs, `c95ab059` und `d1d06dc0`, jeweils nach mindestens einer GC). Laut Codelesung (senior) hält die Cosmos-GC alle CPUs an und behandelt GC-Handles korrekt; die Ursache ist offen, ein Diagnosebau läuft. Dazu getrennt: Bei erschöpftem Speicher endet der Lauf mit Kernel-OOM statt `ENOMEM`, und `AllocateHandle` liefert ungeprüft `null`. Alle Demo- und Abnahmeläufe mit 2 GiB waren davon frei. Belege: `task/lb-v43-probe` (`5cbcf1a6`, `experiments/LinuxAbi/src/v43mem/befunde/`).
+
+**Grenzen der Demo.** Die Gastläufe verwenden Headless mit `--disable-sandbox`. Der geprüfte HTTP-Pfad bleibt auf IPv4-Loopback beschränkt. Die WSL-HTTP-Zusatzprobe mit dem ursprünglichen Archiv-Wrapper speicherte ein bytegleiches PNG, blieb danach beim Warten auf den Server stehen. Der KVM-Ablauf verwendet den gesondert geprüften Wrapper ohne diesen Warteaufruf. VMware und echte Hardware stehen aus. Die Demo nutzt 2 GiB Gast-RAM. Bei 512 MiB kann V43 `WebContent` per `SIGKILL` beenden. In der V38-Startmessung lud die Seite im Gast in 5–8 s, unter Linux in 0,3 s.
+
+Der [Risiko-Review](superpowers/specs/2026-11-27-ladybird-risk-uebersicht.md) umfasst fünf Blöcke. P1 `readv` und die P2-Befunde bis auf die `SCM_RIGHTS`-Grenze wurden behoben und von laser nachgeprüft.
+
+### Stand 28. November 2026
+
+Bezug ist der Story-Kopf [`058c03eb`](https://github.com/peterzw98/ProjektZehOS/commit/058c03ebfd568f3b7adc61a5921a00173019e847) mit Cosmos-Pin `0fb91b8df`. Die Gastbelege gelten für die jeweils genannten Stände.
+
+- **N2-Z ist erfüllt.** S1 einschließlich FAT-Gastbeleg und der Torlauf zur Fehlerisolation sind belegt. T4 verglich `c042ab90` und `161f03ae` auf Windows/QEMU-TCG mit 4/4 Prüfungen je Stand, einschließlich Rechner und Doom. Die Speichergrenze (Punkt 3, 1.000 Starts unter 1 MiB nach Aufwärmen und GC) hält `863d2e1fb` mit 704–768 KiB bei 1 und 4 CPUs (KVM, je 2 Läufe); vorher lagen `502942a2` bei 852–1.236 KiB. Nicht geprüft: VMware, echte Hardware. [Torplan](superpowers/plans/2026-11-28-ladybird-n2z-tor.md) · [Messbericht](superpowers/plans/2026-12-01-ladybird-n2z-messung.md) · [T4-Bericht](superpowers/plans/2026-11-28-ladybird-n2z-t4-pc.md)
+- **N3 A, B1–B3, C, E-Vorarbeit und G sind auf der Story.** A/B/E liefen auf `502942a2` mit KVM/4 CPUs und TCG/1 CPU in je zwei Gastproben. Ein Upgrade bei laufendem Programm ist auf `738936ea` mit KVM/4 CPUs belegt. `f59c4477` prüfte die Paketproben einschließlich des seitenweisen Interpreter-Ladepfads mit KVM/1 CPU, sieben PASS-Zeilen. C ist als PR #754 gemergt. Der Updater aus G bestand fünf lokale Fälle mit `alpine/git:2.47.2`, einschließlich des verhinderten v2-Rückfalls. Offen bleiben die Toolchain-Freigabe für D, der vollständige sysroot und S2, F sowie die Ablage und der Gasttransfer für große Paketdateien. [N3-Plan](superpowers/plans/2026-11-24-ladybird-n3-paketdienst.md)
+- **N4 S0–S5 und IRQ-Signalzustellung sind gemergt.** Bis zum Tor N4-Z band die Standardkonfiguration je Linux-Lauf an eine CPU, SMP lief nur über `zehos.linuxsmp=1` oder den Testbau (Stand seit 1.12. in der nächsten Zeile). Der IRQ-Stand `4b595fc0` mit Pin `0fb91b8df` meldete auf MSI/KVM 30/30 Standardfälle bei 1 und 4 CPUs ohne Opt-in und 15/15 auf 4 CPUs mit Opt-in, dazu 5/5 gezielte `n4smp`-Läufe. Die S5-Matrix und N4-Z folgten am 1. Dezember. [N4-Plan](superpowers/plans/2026-11-24-ladybird-n4-posix.md)
+- **Tor N4-Z ist erfüllt (1. Dezember).** Die Threads eines Linux-Laufs laufen jetzt in der Vorgabe auf allen CPUs (`zehos.linuxsmp=1`; Opt-out `zehos.linuxsmp=0`). Belege auf MSI/KVM: Ladybird smp4 mit 0 und 1 je 10 Läufe ohne messbaren Zeitunterschied, TLB-Gegenprobe ohne Abschuss 3/3 rot, Abschusszähler 5/5 ohne erneute Sendungen, `test-linux-all` 32/32 (kvm:1, kvm:4) und 16/16 mit Opt-out, Fehlerisolation 23/23, Ladybird 8/8 (1 und 4 CPUs). **TCG (nachgetragen):** `test-linux-all` mit `tcg:1` und `tcg:4` 32/32 bestanden (636 s, Kopf `ef8bd4153`), Ladybird `static` mit 1 CPU 1/1 (Screenshot 798x4087, 145 s). VMware und echte Hardware offen. [N4-Plan](superpowers/plans/2026-11-24-ladybird-n4-posix.md#tor-n4-z-1-dezember-2026)
+
+### Nachtrag 29. November: SMEP/UMIP, Last ohne Obergrenze, Plattformen (#733)
+
+Rechner für alle neuen Zahlen: Intel Celeron J3455 (Goldmont, 4 CPUs), Linux 6.12.90, QEMU 10.0.13, .NET SDK 10.0.404. Das ist ein zweiter Intel-Rechner, aber wieder QEMU: **Außerhalb von QEMU ist weiterhin nichts geprüft.**
+
+**Plattform × Fall.** Ein Lauf der Ring-3-Probe sind 32 Fälle: 21 aus A (die A6-Fälle samt `sysmed` und neu `smep`, `umip`) und 11 aus B (B4 und die Zeitfälle). Probebau `-p:ZehOSUserModeProbe=true`, Story-Code mit Pin `0fb91b8df`; „n/n“ heißt n von n Läufen mit allen 32 Fällen bestanden.
+
+| Plattform | CPUs | A (21) und B (11) | SMEP | UMIP | Last A/B | Normalbau Desktop und Netz |
+| --- | --- | --- | --- | --- | --- | --- |
+| QEMU/KVM, J3455, `-cpu host` | 1 | 3/3 | belegt | belegt ohne `smsw` | nicht mit diesem CPU-Modell | offen |
+| QEMU/KVM, J3455, `-cpu host` | 4 | 3/3 | belegt | belegt ohne `smsw` | nicht mit diesem CPU-Modell | offen |
+| QEMU/KVM, J3455, `qemu64,+rdrand,+rdseed` | 1 | 1/1 | nicht angeboten | nicht angeboten | 5 je Seite (unten) | offen |
+| QEMU/KVM, J3455, `qemu64,+rdrand,+rdseed` | 4 | 1/1 | nicht angeboten | nicht angeboten | 5 je Seite (unten) | offen |
+| QEMU/TCG, J3455, `-cpu max` | 1 | 3/3 | belegt | belegt, alle 5 Befehle | nicht gemessen (TCG-Zeiten sagen nichts) | offen |
+| QEMU/TCG, J3455, `-cpu max` | 4 | 3/3 | belegt | belegt, alle 5 Befehle | nicht gemessen | offen |
+| QEMU/KVM und TCG, MSI (Intel), frühere Stände | 1, 4 | KVM je 10/10, TCG je 3/3 (A6 #704, B4 #712; ohne `smep`/`umip`) | nicht geprüft | nicht geprüft | Doom, siehe A | B5: KVM 18/18 (zählt nicht als außerhalb von QEMU) |
+| VMware | – | **offen** | **offen** | **offen** | **offen** | **offen** |
+| Echte Hardware (Intel) | – | **offen** | **offen** | **offen** | **offen** | **offen** |
+| AMD (Hardware oder QEMU) | – | **offen** | **offen** | **offen** | **offen** | **offen** |
+
+Die A6-Abnahme (10 KVM- und 3 TCG-Läufe) ist auf diesem Rechner mit KVM nur mit 3 Läufen je CPU-Zahl wiederholt. Die Zeile KVM `-cpu host` mit 4 CPUs (3/3) stammt aus zwei Aufrufen mit derselben ISO (1 und 2 Läufe). **Herkunft der Bauten:** Die Probe-ISO entstand aus dem damals noch nicht eingecheckten Arbeitsbaum (Bootzeile `0.6.317+41c1b01fc2-dirty`); eingecheckt wurde danach `db141efd`, ohne dass die Quellen dazwischen geändert wurden. Die Lastprobedateien in den beiden inzwischen gelöschten Mess-Arbeitsbäumen wurden vor dem Löschen mit dem Commit verglichen (gleich). Beides ist eine Angabe aus der Messsitzung und aus dem Repository allein nicht nachprüfbar.
+
+**SMEP und UMIP im Gast.** `smep` und `umip` laufen nacheinander auf jeder CPU (`CosmosUserModeProbe.cs`):
+
+- `smep`: CR4.SMEP steht auf jeder CPU, wenn CPUID es meldet. Ein Aufruf einer Programmseite aus Ring 0 endet mit #PF, Fehlercode `0x11`, CR2 und RIP gleich der Zieladresse; der Handler der Probe fängt genau diesen Fehler ab, der Kernel läuft weiter (die folgenden Fälle und `done failed=0`). Gegenprobe je CPU: ohne CR4.SMEP läuft derselbe Aufruf durch. Ohne diesen Probehandler wäre so ein Zugriff ein Kernelfehler wie jeder andere (Panik oder Ausnahme-Hook); das ist nicht Teil des Falls.
+- `umip`: CR4.UMIP steht auf jeder CPU, wenn CPUID es meldet. `sgdt`, `sidt`, `sldt`, `str` und `smsw` enden im Ring 3 mit #GP(0), nur das Programm endet. Gegenprobe je CPU und Befehl: ohne CR4.UMIP laufen sie durch.
+- **Einschränkung unter KVM:** Der J3455 hat kein UMIP, KVM bildet es mit `-cpu host` nach. Dabei lief `smsw` trotz gesetztem Bit auf jeder CPU durch (erster Lauf rot, `ran_with_umip=0x10`); die vier anderen Befehle endeten mit #GP. Erklärung (aus dem Verhalten und Intels „descriptor-table exiting“ geschlossen, KVM-Quellen nicht geprüft): Die Nachbildung erfasst SMSW nicht. Der Fall wertet das nur unter KVM nicht als Fehler und meldet `smsw_open`; **für `smsw` mit KVM-UMIP belegt er nichts.** Hat der Host selbst UMIP (`umip` in `/proc/cpuinfo`), wertet `test-user-mode-probe.py` ein offenes `smsw` unter KVM als Fehler (nach diesen Läufen ergänzt, mit Skripttest; der J3455 hat das Merkmal nicht). Ohne lesbares `/proc/cpuinfo` bleibt es beim Hinweis. Unter TCG trapt `smsw`. Echte UMIP-Hardware ist offen.
+- Das bisherige Standardmodell der Gastskripte unter KVM (`qemu64,+rdrand,+rdseed`) bietet weder SMEP noch UMIP an: Die früheren KVM-Läufe (A6, B4) liefen ohne beide. `--cpu host` (`ZEHOS_QEMU_CPU`) und `--require-offered smep` verhindern, dass ein Lauf ohne das Merkmal als Beleg zählt.
+
+**Last ohne Bildobergrenze.** Gleicher ZehOS-Quellstand (`master` `53cba9cd5` plus Lastprobe `-p:ZehOSLoadProbe=true`), Unterschied nur der Cosmos-Pin: ohne Ring-3-Patches smp.13 (`6b28fc44`), mit A1 bis A4 `4027f1c9` (direkter Nachfolger). KVM, Standard-CPU-Modell, 512 MiB, `scripts/measure-ring3-load.py`: je CPU-Zahl 5 Paare, Reihenfolge je Paar gewechselt, je Start Median aus 3 Wiederholungen, ganze Reihe je CPU-Zahl unter dem Bau-Lock, vor jedem Start kein anderes QEMU und CPU-Last des Rechners 7,3–10,0 % (Grenze 10 %). Prüfwerte beider Seiten gleich. Verlust = 1 − Zeit(ohne) / Zeit(mit).
+
+| CPUs | Last | ohne: Median s (min–max) | mit: Median s (min–max) | Verlust |
+| --- | --- | --- | --- | --- |
+| 1 | `int` (Ganzzahlschleife) | 4,321 (4,274–4,361) | 4,274 (4,263–4,324) | −1,12 % |
+| 1 | `fp` (Matrixprodukt) | 2,584 (2,507–2,607) | 2,548 (2,517–2,603) | −1,40 % |
+| 1 | `mt` (4 Threads je CPU) | 3,855 (3,824–3,874) | 3,848 (3,752–3,883) | −0,18 % |
+| 1 | `alloc` (12 Mio. Objekte, GC) | 6,729 (6,613–7,419) | 6,749 (6,590–7,487) | +0,30 % |
+| 4 | `int` | 4,116 (4,112–4,124) | 4,118 (4,102–4,120) | +0,05 % |
+| 4 | `fp` | 2,383 (2,376–2,387) | 2,379 (2,373–2,382) | −0,18 % |
+| 4 | `mt` | 4,248 (4,205–4,273) | 4,237 (4,215–4,247) | −0,24 % |
+| 4 | `alloc` | 6,527 (6,289–6,768) | 6,578 (6,364–6,673) | +0,78 % |
+
+Streuung (max − min, bezogen auf den Median je Seite): `int` 0,3–2,0 %, `fp` 0,4–3,9 %, `mt` 0,8–3,4 %, `alloc` 4,7–13,3 % (mit 1 CPU sinken die Zeiten beider Seiten über die Reihe; ein einzelnes Paar zeigt +5,74 %, der Median +0,30 %). Alle vier Rechenlasten verlieren im Median weniger als 5 %.
+
+**Was die Rechenlasten zeigen können, ist wenig.** Sie laufen in Ring 0; dort kosten die Patches im Wesentlichen nur je Interrupt und Threadwechsel etwas (`fxsave64`/`fxrstor64`, Prüfung der Herkunft). Der Scheduler meldet einen Takt von 10 ms; bei angenommenen 100 bis 1000 Interrupts je Sekunde und CPU und den unten gemessenen rund 140 ns wären das 0,001 bis 0,014 % Rechenzeit (gerechnet, die Interruptrate ist nicht gemessen). Die Streuung liegt bei 0,3 bis 13,3 %. Die vier Lasten können einen Verlust dieser Größe also nicht sichtbar machen; sie zeigen nur, dass unter Rechenlast, Threadwechseln und GC nichts Grobes langsamer geworden ist. Zu der Sorge aus A7, ein Verlust verstecke sich, sagen die Interrupt-Diagnose und die Hochrechnung mehr.
+
+**Interrupt-Diagnose (Stubschleife).** 2 Mio. `int3` aus Ring 0 ohne EOI dauern mit den Patches länger:
+
+| CPUs | je Interrupt ohne → mit | Mehrkosten | Verlust dieser Schleife |
+| --- | --- | --- | --- |
+| 1 | 331 → 455 ns | 124 ns | 27,26 % |
+| 4 | 253 → 396 ns | 143 ns | 36,06 % |
+
+Die Mehrkosten passen zur Schätzung in A7 („zusammen einige hundert Takte“, rund 0,1 % bei 10 000 Interrupts je Sekunde): Hochgerechnet (nicht gemessen) sind es dort rund 0,14 % Rechenzeit, 5 % erst ab rund 350 000 Interrupts je Sekunde und CPU.
+
+**Urteil A: hier nicht entschieden.** A7 lässt das Urteil auf `offen` zurückfallen, wenn eine Messung ohne Obergrenze mehr als 5 % Verlust zeigt, und nennt als Beispiel auch „einen Lastfall mit einer hohen Interruptrate“. Die Rechenlasten liegen unter 5 %, die Stubschleife verliert 27 und 36 %. Dass die Stubschleife nicht als Last zählt (`DIAGNOSTIC` in `measure-ring3-load.py`), ist eine Einordnung des Messenden (Agent dieser Messung), nicht des Urteilsführenden; dass sie vor Beginn der Messreihe feststand, ist nicht belegt (der Commit dazu entstand während der Reihe). Ob die Schleife unter die Rückfallbedingung fällt, **entscheidet, wer das Urteil führt.** Eine Last mit realen Geräteinterrupts hoher Rate ist nicht gemessen.
+
+Grenzen der Messung: ein Rechner, nur KVM; Lasten in Ring 0 (die Basis hat kein Ring 3); spätere Patches auf dem heutigen Pin (CR3 je Thread, `user-return-work`, Signale) sind in diesem Vergleich nicht enthalten; QEMU nicht auf Kerne festgelegt, Frequenzregler `schedutil`. Beim Bauen gefunden: Der gemeinsame NuGet-Cache des Messrechners enthielt für smp.13 ein `Cosmos.Sdk`, das auf smp.16 verweist (die Prüfung in `build-cosmos.sh` sieht nur `Cosmos.Kernel`). Die erste Basis-ISO war dadurch gemischt und wurde vor der Messung verworfen; die gemessene Basis ist mit eigenem Cache gebaut (22 von 22 Cosmos-Paketen smp.13). **Nach der Messung gefunden:** Die gepufferte Kopie der ISO mit Patches wich in **einem Bit** ab (ISO-Offset `0x835AEA`, im `.rodata` des Kernels, `0xBA` wurde `0xFA`); direkt von der Platte gelesen (`O_DIRECT`) und nach dem Verwerfen der gepufferten Seiten stimmte die Prüfsumme wieder (`ba84fa39…`). Das spricht für einen Speicherfehler des Rechners (Ursache nicht untersucht). Vor der Messreihe war die Prüfsumme richtig; ab wann das Bit falsch war, ist unbekannt, einige oder alle Starts mit Patches können es enthalten haben. Alle 20 Starts liefen durch und lieferten je Last gleiche Prüfwerte; die Reihe wurde nicht wiederholt.
+
 ### Offene Punkte
 
-1. **N1-D2 (#636):** Ursache von `no_screenshot` klären, `static.html` headless mit Screenshot, Branch `task/ladybird-n1d2-alles` mergen, Bericht `…-n1-musl.md`, Urteil D (`trägt` oder `glibc`).
+1. **N1-D2 (#636):** Der Headless-Screenshot ist im [Stand nach dem GO](#stand-nach-dem-go-am-27-november-2026) belegt. Offen sind der Merge von `task/ladybird-n1d2-alles`, der D2-Bericht und das förmliche Urteil D (`trägt` oder `glibc`).
 2. **#749:** AOT-Reste nach #423 (Schlüsselschutz §5.1, erste `.aot`-Pakete, VMware); keine Voraussetzung des Tors mehr.
 3. **#716:** Kosten je Adressraumwechsel erst nach sofortigem Yield messbar.
 4. **#700-Rest:** verschachteltes NMI unter TCG, Ursache offen.
-5. **Messung ohne Obergrenze** für A (Doom ist an 70 Bildern/s gedeckelt), VMware und echte Hardware für A und B.
+5. **A und B außerhalb von QEMU:** VMware, echte Hardware und AMD sind offen. Last ohne Obergrenze [nachgemessen](#nachtrag-29-november-smepumip-last-ohne-obergrenze-plattformen-733) (KVM): Rechenlasten unter 5 % (für die Kosten der Patches wenig empfindlich), Interrupt-Stubschleife 27 und 36 %; **ob das A auf `offen` zurückfallen lässt, ist nicht entschieden.** Eine Last mit hoher Rate echter Interrupts und `smsw` mit echtem UMIP sind offen.
 6. **Gastläufe a bis c:** nur Angaben der Senior-Agenten; TCG, VMware und echte Hardware nicht geprüft; ein Lauf von `test-linux-js.py` mit dem Kopf `b91bbe5c` ist nicht genannt; `EIO` statt `ENOSPC` bei voller Platte (#743), `badptr` wegen FAT.
 7. **Reviews:** Das Delta `5802b0abe` von #704 (nur `scripts/`) ist nach dem Bericht noch nicht nachgeprüft; die Berichte N1-A7 und N1-B5 sind Entwurf, die Urteile nur gelesen. Ein förmliches Urteil für E fehlt.

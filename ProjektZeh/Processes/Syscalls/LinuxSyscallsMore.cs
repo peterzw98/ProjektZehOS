@@ -33,6 +33,21 @@ internal interface ILinuxSystemInfo
     bool TryGetMemory(out ulong totalBytes, out ulong freeBytes);
 }
 
+/// <summary>
+/// N4-S2: CPUs des Laufs für sched_getaffinity, getcpu, /proc/stat und /proc/cpuinfo. Gezählt wird dicht ab 0: Ein Lauf auf den
+/// Kernel-CPUs 1 bis 3 meldet die CPUs 0 bis 2 (Abweichung von Linux, das die echten Nummern nennt). musl leitet
+/// sysconf(_SC_NPROCESSORS_CONF) und _ONLN aus der Maske ab, Programme indizieren mit getcpu Tabellen dieser Größe. Ohne die
+/// Schnittstelle gilt eine CPU (Nummer 0).
+/// </summary>
+internal interface ILinuxCpus
+{
+    /// <summary>Zahl der CPUs des Laufs, 1 bis 64.</summary>
+    int CpuCount { get; }
+
+    /// <summary>Dichte Nummer der CPU, auf der der Aufrufer gerade läuft (0 bis <see cref="CpuCount"/> - 1); kann schon beim Lesen veraltet sein.</summary>
+    int CurrentCpu { get; }
+}
+
 /// <summary>Zustand der Signale eines Prozesses (Handler, Maske, Alternativstack); zugestellt wird seit V18 (LinuxSignals.cs).</summary>
 internal sealed class LinuxSignalState
 {
@@ -40,6 +55,7 @@ internal sealed class LinuxSignalState
     public readonly ulong[] Flags = new ulong[65];
     public readonly ulong[] Restorer = new ulong[65];
     public readonly ulong[] Mask = new ulong[65];
+    /// <summary>Maske eines Prozesses ohne Threads (Testattrappen); <see cref="ProjektZeh.Processes.LinuxUserProcess"/> führt sie seit V38 je Thread (<see cref="ProjektZeh.Processes.LinuxThread.Blocked"/>).</summary>
     public ulong Blocked;
     public ulong AltSp, AltSize;
     public int AltFlags = 2; // SS_DISABLE
@@ -48,7 +64,7 @@ internal sealed class LinuxSignalState
 internal static partial class LinuxSyscalls
 {
     public const long Poll = 7, RtSigaction = 13, RtSigprocmask = 14, SchedYield = 24, Msync = 26, Madvise = 28, Nanosleep = 35, Getuid = 102, Getgid = 104, Geteuid = 107, Getegid = 108, ClockNanosleep = 230, Uname = 63,
-        Sigaltstack = 131, Futex = 202, ClockGettime = 228, Getrandom = 318, Pause = 34, Sysinfo = 99, RtSigpending = 127, Getrusage = 98;
+        Sigaltstack = 131, Futex = 202, ClockGettime = 228, Getrandom = 318, Pause = 34, Sysinfo = 99, RtSigpending = 127, Getrusage = 98, RtSigsuspend = 130;
 
     public const long EAGAIN = 11, EDEADLK = 35, ETIMEDOUT = 110;
 
@@ -91,7 +107,11 @@ internal static partial class LinuxSyscalls
             case Getgid:
             case Getegid: return (long)p.Gid;
             case Futex: return p is ILinuxThreads threads ? DoFutexThreads(p, threads.Futexes, ref a) : DoFutex(p, ref a);
-            case Pause: return p is ILinuxThreads paused ? paused.Futexes.Sleep(-1) : -ENOSYS; // bis ein Signal mit Handler kommt (-EINTR, V18) oder der Prozess endet
+            case Pause: return p is ILinuxThreads paused ? paused.Futexes.Sleep(-1, paused.CurrentThread.FutexWait) : -ENOSYS; // bis ein Signal mit Handler kommt (-EINTR, V18) oder der Prozess endet
+            // rt_sigsuspend(mask, 8): Wartemaske setzen und schlafen, bis ein Signal mit Handler kommt (immer -EINTR). busybox ash wartet in wait
+            // so auf SIGCHLD (wait_block_or_sig); ohne den Aufruf kehrte sigsuspend sofort mit -ENOSYS zurück, und wait drehte endlos.
+            // Die Brücke stellt die alte Maske über den Signalrahmen wieder her (wie bei ppoll mit -EINTR, LinuxSyscallsStart.cs).
+            case RtSigsuspend: return DoSigsuspend(p, a.A0, a.A1);
             case Wait4:
             case Waitid:
             case Getppid:
@@ -263,6 +283,17 @@ internal static partial class LinuxSyscalls
 
     private static LinuxSignalState Signals(ILinuxProcess p) => p.Signals;
 
+    /// <summary>V38: Maske des aufrufenden Threads (Linux je Thread); ein Prozess ohne Threads hat nur die eine in <see cref="LinuxSignalState"/>.</summary>
+    private static ref ulong BlockedOf(ILinuxProcess p)
+    {
+        if (p is ILinuxThreads threads)
+        {
+            return ref threads.CurrentThread.Blocked;
+        }
+
+        return ref p.Signals.Blocked;
+    }
+
     private static long DoSigaction(ILinuxProcess p, int sig, ulong act, ulong oact, ulong sigsetsize)
     {
         if (sigsetsize != 8 || sig < 1 || sig > 64)
@@ -291,12 +322,29 @@ internal static partial class LinuxSyscalls
             newMask = BitConverter.ToUInt64(b.Slice(24, 8));
         }
 
+        // P3-1 (Risiko-Review 2): Lesen der alten und Setzen der neuen Aktion unter der Sperre, unter der ein anderer Thread sie
+        // zustellt (TakeSignal, SA_RESETHAND). Die alte schreibt erst danach in den Speicher des Programms, außerhalb der Sperre
+        // (_threadGate steht zuunterst); scheitert das, gilt die neue trotzdem, wie bei Linux (do_sigaction vor copy_to_user).
+        Span<ulong> action = stackalloc ulong[4];
+        action[0] = newHandler;
+        action[1] = newFlags;
+        action[2] = newRestorer;
+        action[3] = newMask & ~SigKillStopMask;
+        if (p is ILinuxThreads threads)
+        {
+            threads.ExchangeSignalAction(sig, act != 0, action);
+        }
+        else
+        {
+            ExchangeAction(st, sig, act != 0, action);
+        }
+
         if (oact != 0)
         {
-            BitConverter.TryWriteBytes(b.Slice(0, 8), st.Handler[sig]);
-            BitConverter.TryWriteBytes(b.Slice(8, 8), st.Flags[sig]);
-            BitConverter.TryWriteBytes(b.Slice(16, 8), st.Restorer[sig]);
-            BitConverter.TryWriteBytes(b.Slice(24, 8), st.Mask[sig]);
+            BitConverter.TryWriteBytes(b.Slice(0, 8), action[0]);
+            BitConverter.TryWriteBytes(b.Slice(8, 8), action[1]);
+            BitConverter.TryWriteBytes(b.Slice(16, 8), action[2]);
+            BitConverter.TryWriteBytes(b.Slice(24, 8), action[3]);
             if (!p.Memory.TryWrite(oact, b))
             {
                 return -EFAULT;
@@ -305,16 +353,29 @@ internal static partial class LinuxSyscalls
 
         if (act != 0)
         {
-            st.Handler[sig] = newHandler;
-            st.Flags[sig] = newFlags;
-            st.Restorer[sig] = newRestorer;
-            st.Mask[sig] = newMask & ~SigKillStopMask;
-
             // SIG_IGN verwirft ein anhängiges Signal (Linux do_sigaction), auch ein blockiertes.
             (p as ILinuxThreads)?.SignalStateChanged();
         }
 
         return 0;
+    }
+
+    /// <summary>Tauscht die Aktion eines Signals (Handler, Flags, Restorer, Maske); der Aufrufer hält die Sperre, falls es eine gibt.</summary>
+    internal static void ExchangeAction(LinuxSignalState st, int sig, bool set, Span<ulong> action)
+    {
+        ulong handler = st.Handler[sig], flags = st.Flags[sig], restorer = st.Restorer[sig], mask = st.Mask[sig];
+        if (set)
+        {
+            st.Handler[sig] = action[0];
+            st.Flags[sig] = action[1];
+            st.Restorer[sig] = action[2];
+            st.Mask[sig] = action[3];
+        }
+
+        action[0] = handler;
+        action[1] = flags;
+        action[2] = restorer;
+        action[3] = mask;
     }
 
     private static long DoSigprocmask(ILinuxProcess p, int how, ulong set, ulong oldset, ulong sigsetsize)
@@ -324,7 +385,7 @@ internal static partial class LinuxSyscalls
             return -EINVAL;
         }
 
-        var st = Signals(p);
+        ref ulong blocked = ref BlockedOf(p);
         Span<byte> b = stackalloc byte[8];
         ulong value = 0;
         if (set != 0)
@@ -339,7 +400,7 @@ internal static partial class LinuxSyscalls
 
         if (oldset != 0)
         {
-            BitConverter.TryWriteBytes(b, st.Blocked);
+            BitConverter.TryWriteBytes(b, System.Threading.Volatile.Read(ref blocked));
             if (!p.Memory.TryWrite(oldset, b))
             {
                 return -EFAULT;
@@ -348,8 +409,9 @@ internal static partial class LinuxSyscalls
 
         if (set != 0)
         {
-            ulong next = how == 0 ? st.Blocked | value : how == 1 ? st.Blocked & ~value : value;
-            st.Blocked = next & ~SigKillStopMask;
+            ulong old = System.Threading.Volatile.Read(ref blocked);
+            ulong next = how == 0 ? old | value : how == 1 ? old & ~value : value;
+            System.Threading.Volatile.Write(ref blocked, next & ~SigKillStopMask);
 
             // Ein freigegebenes anhängiges Signal (tgkill während der Blockade) folgt jetzt seiner Standardaktion.
             (p as ILinuxThreads)?.SignalStateChanged();
@@ -374,7 +436,7 @@ internal static partial class LinuxSyscalls
             return -ENOSYS;
         }
 
-        ulong value = threads.PendingSignals & Signals(p).Blocked;
+        ulong value = threads.PendingSignals & System.Threading.Volatile.Read(ref BlockedOf(p));
         Span<byte> b = stackalloc byte[8];
         BitConverter.TryWriteBytes(b, value);
         int n = (int)Math.Min(sigsetsize, 8UL);
@@ -478,7 +540,7 @@ internal static partial class LinuxSyscalls
                 first = false;
                 long slice = waitables == 1 || left == 0 ? left : (left < 0 ? PollMultiSliceMs : Math.Min(PollMultiSliceMs, left));
                 // V16: Pipes und Sockets warten mit dem Abbruch des Aufrufers (sie gehören oft einem anderen Prozess, der vorher enden darf).
-                _ = waitFor is ILinuxPollable pollable ? pollable.WaitPoll(waitEvents, slice, p as ILinuxAbort) : ((ILinuxInput)waitFor).WaitInput(slice);
+                _ = waitFor is ILinuxPollable pollable ? pollable.WaitPoll(waitEvents, slice, p as ILinuxAbort) : waitFor is ILinuxAbortableInput abortable ? abortable.WaitInputAs(slice, p as ILinuxAbort) : ((ILinuxInput)waitFor).WaitInput(slice);
                 ready = PollScan(p, b, (int)nfds, out _, out _, out _);
                 if (ready > 0 || LinuxInterrupt.Check(p as ILinuxAbort) || waitables == 1 || (timeoutMs >= 0 && LinuxPipe.ElapsedMs(start) >= timeoutMs))
                 {
@@ -682,7 +744,7 @@ internal static partial class LinuxSyscalls
         if (p is ILinuxThreads threads && p is ILinuxHost clock)
         {
             long now = clock.MonotonicNanos;
-            return threads.Futexes.Sleep(ns > long.MaxValue - now ? long.MaxValue : now + ns);
+            return threads.Futexes.Sleep(ns > long.MaxValue - now ? long.MaxValue : now + ns, threads.CurrentThread.FutexWait);
         }
 
         (p as ILinuxHost)?.SleepNanos(ns);
@@ -898,7 +960,8 @@ internal static partial class LinuxSyscalls
                 }
 
                 // V21: ohne FUTEX_PRIVATE_FLAG kann der Wecker ein anderer Prozess sein (MAP_SHARED nach fork); siehe LinuxFutexTable.Wait.
-                return table.Wait(p.Memory, a.A0, (int)a.A2, bitset, deadline, shared: ((int)a.A1 & 128) == 0);
+                return table.Wait(p.Memory, a.A0, (int)a.A2, bitset, deadline, shared: ((int)a.A1 & 128) == 0,
+                    waiter: (p as ILinuxThreads)?.CurrentThread.FutexWait);
             }
 
             case Wake:

@@ -186,11 +186,152 @@ public sealed class CertificateStrengthTests
         var anchors = TlsTransport.LoadAnchors(Encoding.ASCII.GetBytes(pem));
         Assert.AreEqual(1, anchors.Count, "nur die starke Wurzel");
 
-        // Gepruefter Stand 17.11.2026: 121 Wurzeln, keine faellt durch die Regeln heraus (Spec §5.2).
+        // Gepruefter Stand 17.11.2026 (121 Wurzeln) und 2.12.2026 (118 Wurzeln, Bundle vom 5.11.2026): keine faellt durch die Regeln heraus (Spec §5.2).
         // Zahl der Wurzeln aus den PEM-Kopfzeilen statt aus einem zweiten Parserlauf; die Anker kommen aus dem Cache.
         int shipped = System.Text.RegularExpressions.Regex.Count(Encoding.ASCII.GetString(TlsRoots.Load()), "-----BEGIN CERTIFICATE-----");
         Assert.AreEqual(shipped, TlsTransport.CachedAnchors(TlsRoots.Load()).Count,
             "Stolperdraht: eine neue Wurzel faellt heraus (Schluessel, kritische Erweiterung oder Zweck) - Bundle pruefen, Regel nicht still lockern.");
+    }
+
+    [TestMethod]
+    public void WeakAnchorIsRejectedWhereItEndsTheChain()
+    {
+        // Block #761: Verify prueft den Anker selbst, auch fuer eine Liste, die nicht durch LoadAnchors lief.
+        var weakKey = Rsa(1024);
+        var weakRoot = Issue("CN=Weak Root", weakKey, "CN=Weak Root", weakKey.Private, "SHA256WITHRSA", ca: true);
+        var leaf = Issue("CN=www.example.com", Rsa(2048), "CN=Weak Root", weakKey.Private, "SHA256WITHRSA", ca: false, "www.example.com");
+        StringAssert.Contains(CertificateVerifier.Verify([leaf], "www.example.com", [weakRoot], Now), "weak key", "Anker als Aussteller");
+        StringAssert.Contains(CertificateVerifier.Verify([leaf, weakRoot], "www.example.com", [weakRoot], Now), "weak key",
+            "Anker vom Server mitgesendet");
+
+        var curveKey = Ec(SecObjectIdentifiers.SecP256k1);
+        var curveRoot = Issue("CN=Curve Root", curveKey, "CN=Curve Root", curveKey.Private, "SHA256WITHECDSA", ca: true);
+        var curveLeaf = Issue("CN=www.example.com", Rsa(2048), "CN=Curve Root", curveKey.Private, "SHA256WITHECDSA", ca: false, "www.example.com");
+        StringAssert.Contains(CertificateVerifier.Verify([curveLeaf], "www.example.com", [curveRoot], Now), "weak key", "secp256k1-Anker");
+
+        // Das Zertifikat selbst liegt in trusted (Zweig Contains): auch dann nur mit starkem Schluessel.
+        var selfKey = Rsa(1024);
+        var self = Issue("CN=www.example.com", selfKey, "CN=www.example.com", selfKey.Private, "SHA256WITHRSA", ca: false, "www.example.com");
+        StringAssert.Contains(CertificateVerifier.Verify([self], "www.example.com", [self], Now), "weak key", "vertrautes Blatt");
+        var intermediateKey = Rsa(1024);
+        var intermediate = Issue("CN=Intermediate", intermediateKey, "CN=Test Root", RootKey.Private, "SHA256WITHRSA", ca: true);
+        var below = Issue("CN=www.example.com", Rsa(2048), "CN=Intermediate", intermediateKey.Private, "SHA256WITHRSA", ca: false, "www.example.com");
+        StringAssert.Contains(CertificateVerifier.Verify([below, intermediate], "www.example.com", [intermediate, Root], Now), "weak key",
+            "schwache Zwischenstelle in trusted");
+
+        // Gegenprobe: starke Anker in beiden Zweigen.
+        var strongKey = Rsa(2048);
+        var strongSelf = Issue("CN=www.example.com", strongKey, "CN=www.example.com", strongKey.Private, "SHA256WITHRSA", ca: false, "www.example.com");
+        Assert.IsNull(CertificateVerifier.Verify([strongSelf], "www.example.com", [strongSelf], Now));
+        Assert.IsNull(Verify(Leaf()));
+    }
+
+    [TestMethod]
+    public void KeySizeCheckForAnchorsMatchesTheFullCheck()
+    {
+        // Gleichheit nur fuer gueltige Schluessel; einen Modulus, den BouncyCastle ablehnt, faengt Verify ab (Kommentar an
+        // HasStrongKeySize).
+        var edGenerator = new Ed25519KeyPairGenerator();
+        edGenerator.Init(new Ed25519KeyGenerationParameters(Random));
+        var keys = new[]
+        {
+            Rsa(1024), Rsa(2047), Rsa(2048), Rsa(3072), Ec(SecObjectIdentifiers.SecP256r1), Ec(SecObjectIdentifiers.SecP384r1),
+            Ec(SecObjectIdentifiers.SecP256k1), Ec(SecObjectIdentifiers.SecP224r1), edGenerator.GenerateKeyPair(),
+        };
+        foreach (var key in keys)
+        {
+            var certificate = Issue("CN=Root", key, "CN=Test Root", RootKey.Private, "SHA256WITHRSA", ca: true);
+            Assert.AreEqual(CertificateVerifier.HasStrongKey(certificate), CertificateVerifier.HasStrongKeySize(certificate), key.Public.GetType().Name);
+        }
+    }
+
+    [TestMethod]
+    public void LoadingTheShippedBundleSkipsTheModulusCheck()
+    {
+        // Urspruenglicher Fehler (Spec 2026-11-29 §4): GetPublicKey fuer die 80 RSA-Wurzeln kostete am Host 23 s, im Gast
+        // 24 s (KVM) bis 285 s (TCG). Eigene Kopie, damit der gemeinsame Cache nicht vorher greift.
+        // Statt einer festen Zeitschranke ein Vergleich auf demselben Rechner: Das Laden aller 118 Wurzeln muss schneller
+        // sein als das volle Lesen von acht RSA-Wurzelschluesseln (am Host rund 0,2 s gegen 2 s; mit der Modulus-Pruefung
+        // beim Laden waeren es 80 Schluessel, also das Zehnfache).
+        byte[] bundle = (byte[])TlsRoots.Load().Clone();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var anchors = TlsTransport.LoadAnchors(bundle);
+        long load = clock.ElapsedTicks;
+        var sample = new X509CertificateParser().ReadCertificates(bundle).Cast<X509Certificate>()
+            .Where(root => root.SubjectPublicKeyInfo.Algorithm.Algorithm.Equals(PkcsObjectIdentifiers.RsaEncryption)).Take(8).ToList();
+        Assert.AreEqual(8, sample.Count);
+        clock.Restart();
+        foreach (var root in sample) root.GetPublicKey();
+        long full = clock.ElapsedTicks;
+        Assert.IsTrue(load < full, $"Laden aller Wurzeln {load} Ticks, volles Lesen von 8 RSA-Schluesseln {full} Ticks.");
+        int shipped = System.Text.RegularExpressions.Regex.Count(Encoding.ASCII.GetString(bundle), "-----BEGIN CERTIFICATE-----");
+        Assert.AreEqual(shipped, anchors.Count, "keine Wurzel faellt heraus");
+    }
+
+    // Zertifikat mit beliebigem Schluesselinhalt, vom Test-Root signiert; BouncyCastle erzeugt so etwas nicht von selbst.
+    private static X509Certificate WithRawKey(string subject, AlgorithmIdentifier keyAlgorithm, byte[] keyBits, bool ca, string? dnsName = null)
+    {
+        var signature = new AlgorithmIdentifier(PkcsObjectIdentifiers.Sha256WithRsaEncryption, DerNull.Instance);
+        var tbs = new V3TbsCertificateGenerator();
+        tbs.SetSerialNumber(new DerInteger(BigInteger.ProbablePrime(64, Random)));
+        tbs.SetSignature(signature);
+        tbs.SetIssuer(new X509Name("CN=Test Root"));
+        tbs.SetSubject(new X509Name(subject));
+        tbs.SetStartDate(new Time(Now.AddDays(-1)));
+        tbs.SetEndDate(new Time(Now.AddDays(30)));
+        tbs.SetSubjectPublicKeyInfo(new SubjectPublicKeyInfo(keyAlgorithm, keyBits));
+        var extensions = new X509ExtensionsGenerator();
+        extensions.AddExtension(X509Extensions.BasicConstraints, true, new BasicConstraints(ca));
+        if (dnsName != null)
+            extensions.AddExtension(X509Extensions.SubjectAlternativeName, false, new GeneralNames(new GeneralName(GeneralName.DnsName, dnsName)));
+        tbs.SetExtensions(extensions.Generate());
+        var tbsCertificate = tbs.GenerateTbsCertificate();
+        var calculator = new Asn1SignatureFactory("SHA256WITHRSA", RootKey.Private, Random).CreateCalculator();
+        using (var stream = calculator.Stream) tbsCertificate.EncodeTo(stream, Asn1Encodable.Der);
+        return new X509Certificate(new X509CertificateStructure(tbsCertificate, signature, new DerBitString(calculator.GetResult().Collect())));
+    }
+
+    [TestMethod]
+    public void EmptyOrMalformedKeyIsRejectedWithoutNullDereference()
+    {
+        // Block #766: Ein leerer RSA-Schluessel liess BouncyCastle beim Lesen null dereferenzieren; am Host faengt catch das,
+        // im Cosmos-Kernel nicht (Kernel-Panic). Gezaehlt wird jede NullReferenceException in diesem Thread, auch gefangene.
+        var rsa = new AlgorithmIdentifier(PkcsObjectIdentifiers.RsaEncryption, DerNull.Instance);
+        var pss = new AlgorithmIdentifier(PkcsObjectIdentifiers.IdRsassaPss);
+        var ec = new AlgorithmIdentifier(X9ObjectIdentifiers.IdECPublicKey, SecObjectIdentifiers.SecP256r1);
+        var cases = new (string Name, AlgorithmIdentifier Algorithm, byte[] Bits)[]
+        {
+            ("RSA leer", rsa, []), ("RSA-PSS leer", pss, []), ("EC leer", ec, []),
+            ("RSA ohne Folge", rsa, DerNull.Instance.GetEncoded()), ("RSA ein Wert", rsa, new DerSequence(DerInteger.ValueOf(5)).GetEncoded()),
+            ("RSA keine Zahlen", rsa, new DerSequence(DerNull.Instance, DerNull.Instance).GetEncoded()), ("RSA kein DER", rsa, [0x30, 0x80, 1, 2]),
+        };
+        int thread = Environment.CurrentManagedThreadId;
+        int nullDereferences = 0;
+        EventHandler<System.Runtime.ExceptionServices.FirstChanceExceptionEventArgs> count = (_, args) =>
+        {
+            if (args.Exception is NullReferenceException && Environment.CurrentManagedThreadId == thread) nullDereferences++;
+        };
+        AppDomain.CurrentDomain.FirstChanceException += count;
+        try
+        {
+            foreach (var (name, algorithm, bits) in cases)
+            {
+                var root = WithRawKey("CN=Broken", algorithm, bits, ca: true);
+                Assert.IsFalse(CertificateVerifier.HasReadableKey(root), name);
+                Assert.IsFalse(CertificateVerifier.HasStrongKey(root), name);
+                Assert.IsFalse(CertificateVerifier.HasStrongKeySize(root), name);
+                Assert.AreEqual(1, TlsTransport.LoadAnchors(Encoding.ASCII.GetBytes(ToPem(root) + ToPem(Root))).Count, name);
+
+                // Als Aussteller des Blatts (IsSignedBy) und als selbst vertrautes Blatt (Zweig Contains).
+                var leaf = Issue("CN=www.example.com", Rsa(2048), "CN=Broken", RootKey.Private, "SHA256WITHRSA", ca: false, "www.example.com");
+                Assert.IsNotNull(CertificateVerifier.Verify([leaf, root], "www.example.com", [Root], Now), name);
+                var self = WithRawKey("CN=www.example.com", algorithm, bits, ca: false, "www.example.com");
+                Assert.IsNotNull(CertificateVerifier.Verify([self], "www.example.com", [self], Now), name);
+            }
+        }
+        finally { AppDomain.CurrentDomain.FirstChanceException -= count; }
+        Assert.AreEqual(0, nullDereferences, "Kein Weg darf einen unlesbaren Schluessel bis zur Null-Dereferenzierung lesen.");
+        Assert.IsNull(Verify(Leaf()), "Gegenprobe: gueltige Kette");
     }
 
     [TestMethod]

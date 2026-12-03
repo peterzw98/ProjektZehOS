@@ -19,6 +19,17 @@ internal interface ILinuxInput : ILinuxDescriptor
     bool WaitInput(long timeoutMs);
 }
 
+/// <summary>
+/// N5-J F6: Eingabe, die mit dem Abbruch des Aufrufers wartet (das Terminal), nicht nur mit ihrem eigenen: kill/exit_group und anstehende
+/// Signale beenden read und poll mit -EINTR beziehungsweise "nicht bereit", statt bis zur nächsten Taste zu hängen.
+/// </summary>
+internal interface ILinuxAbortableInput : ILinuxInput
+{
+    long ReadInputAs(Span<byte> dst, ILinuxAbort? abort);
+
+    bool WaitInputAs(long timeoutMs, ILinuxAbort? abort);
+}
+
 internal static partial class LinuxSyscalls
 {
     public const long Read = 0, Readv = 19;
@@ -94,7 +105,9 @@ internal static partial class LinuxSyscalls
         // Wie bei read: nur Einträge bis Chunk Bytes, und die müssen beschreibbar sein, bevor gewartet wird.
         ulong room = Math.Min(total, (ulong)Chunk);
         ulong left = room;
-        for (ulong i = 0; i < cnt && left > 0; i++)
+        // Ohne Abbruch bei left == 0: Restliche Eintraege werden 0, sonst behielten sie ihre OriginalLaenge (bis MaxRw) und
+        // ReadToUser summierte sie zu einem Riesenpuffer und schriebe in ungepruefte Bereiche.
+        for (ulong i = 0; i < cnt; i++)
         {
             ulong take = Math.Min(lens[i], left);
             lens[i] = take;
@@ -120,7 +133,8 @@ internal static partial class LinuxSyscalls
 
         byte[] tmp = new byte[(int)room];
         // V16: Pipes und Unix-Sockets warten mit dem Abbruch des lesenden Prozesses, nicht des Erzeugers (vfork, SCM_RIGHTS).
-        long got = input is ILinuxPollable pollable ? pollable.ReadAs(tmp, p as ILinuxAbort) : input.ReadInput(tmp);
+        long got = input is ILinuxPollable pollable ? pollable.ReadAs(tmp, p as ILinuxAbort)
+            : input is ILinuxAbortableInput abortable ? abortable.ReadInputAs(tmp, p as ILinuxAbort) : input.ReadInput(tmp);
         if (got <= 0)
         {
             return got;

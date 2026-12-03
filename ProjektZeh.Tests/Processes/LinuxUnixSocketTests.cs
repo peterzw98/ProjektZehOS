@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -20,7 +21,7 @@ public sealed class LinuxUnixSocketTests
     private const int Stream = 1, Seqpacket = 5, Dgram = 2, SockNonblock = 0x800, SockCloexec = 0x80000;
     private const int MsgPeek = 2, MsgCtrunc = 8, MsgTrunc = 0x20, MsgDontwait = 0x40, MsgWaitall = 0x100;
     private const long EBADF = 9, EAGAIN = 11, EFAULT = 14, EINVAL = 22, EPIPE = 32, ENOTSOCK = 88, EMSGSIZE = 90, ESOCKTNOSUPPORT = 94,
-        EAFNOSUPPORT = 97, EISCONN = 106, ECONNREFUSED = 111;
+        EAFNOSUPPORT = 97, EISCONN = 106, ETOOMANYREFS = 109, ECONNREFUSED = 111;
 
     private sealed class Pages : IUserPages
     {
@@ -62,6 +63,18 @@ public sealed class LinuxUnixSocketTests
         public ulong Ctrl => Mem + 0x300;
         public ulong Data => Mem + 0x1000;
         public ulong RBuf => Mem + 0x2000;
+        public ulong Addr => Mem + 0x600;
+
+        /// <summary>Abstrakter sockaddr_un (führendes Nullbyte) bei <paramref name="at"/>; liefert die Länge.</summary>
+        public ulong PutAbstractName(ulong at, string name)
+        {
+            byte[] n = System.Text.Encoding.ASCII.GetBytes(name);
+            var b = new byte[3 + n.Length];
+            b[0] = 1; // AF_UNIX
+            n.CopyTo(b, 3);
+            Put(at, b);
+            return (ulong)b.Length;
+        }
 
         public Fixture()
         {
@@ -313,6 +326,44 @@ public sealed class LinuxUnixSocketTests
     }
 
     [TestMethod]
+    [DataRow(Seqpacket)]
+    [DataRow(Stream)]
+    public void EinByteNachrichtenZaehlenMitVerwaltungsaufschlag(int type)
+    {
+        // P2-2: ohne Aufschlag nähmen 212992 Nachrichten zu je 1 Byte an (rund 19 MiB Heap); Linux knapp 300.
+        var f = new Fixture();
+        var (a, b) = f.SocketPair(type | SockNonblock);
+        int accepted = 0;
+        while (f.SendMsg(a, B("x")) == 1)
+        {
+            accepted++;
+            Assert.IsTrue(accepted < 1000, "Aufschlag fehlt: Warteschlange unbegrenzt");
+        }
+
+        Assert.AreEqual(LinuxUnixSocket.Capacity / (LinuxUnixSocket.MessageOverhead + 1), accepted, "Nachrichten bis zur Puffergrenze");
+        Assert.AreEqual(1, f.RecvMsg(b, 1, 0, out _, out _, out _));
+        Assert.AreEqual(1, f.SendMsg(a, B("x")), "nach dem Lesen wieder Platz (Aufschlag freigegeben)");
+        Assert.AreEqual(-EAGAIN, f.SendMsg(a, B("x")));
+    }
+
+    [TestMethod]
+    public void SeqpacketLeereNachrichtenSindAnzahlBegrenzt()
+    {
+        var f = new Fixture();
+        var (a, b) = f.SocketPair(Seqpacket | SockNonblock);
+        for (int i = 0; i < LinuxUnixSocket.MaxEmptyQueue; i++)
+        {
+            Assert.AreEqual(0, f.SendMsg(a, []), "leere Nachricht " + i);
+        }
+
+        Assert.AreEqual(-EAGAIN, f.SendMsg(a, []), "über der Grenze: EAGAIN statt unbegrenzt puffern");
+        Assert.AreEqual(1, f.SendMsg(a, B("x")), "Nachrichten mit Daten bleiben nur durch Capacity begrenzt");
+        Assert.AreEqual(0, f.RecvMsg(b, 16, 0, out _, out _, out _));
+        Assert.AreEqual(0, f.RecvMsg(b, 16, 0, out _, out _, out _));
+        Assert.AreEqual(0, f.SendMsg(a, []), "nach dem Lesen wieder Platz");
+    }
+
+    [TestMethod]
     public void DgramPollMeldetPolloutNurSolangeDieWarteschlangeNichtVollIst()
     {
         var f = new Fixture();
@@ -396,6 +447,152 @@ public sealed class LinuxUnixSocketTests
         Assert.AreEqual(0, f.ReadBytes(r, 16, out _), "die mitgeschickte Pipe ist zu: EOF");
         Assert.AreEqual(-104, f.SendMsg(a, B("y")), "Linux: ECONNRESET einmal, weil Ungelesenes verworfen wurde");
         Assert.AreEqual(-EPIPE, f.SendMsg(a, B("y")));
+    }
+
+    [TestMethod]
+    public void LangeScmRightsKetteWirdOhneRekursionFreigegeben()
+    {
+        // N5-J F1: Je Runde trägt ein neues Paar das alte; das letzte close gab früher Glied für Glied rekursiv frei und lief über den
+        // Stapel. Ein Thread mit kleinem Stapel macht den Überlauf auf dem Host sichtbar (ohne Fix stürzt der Testprozess ab). Seit F3
+        // endet die Kette nach gut 512 Gliedern (zwei Dateien je Nachricht, 1024 unterwegs) mit ETOOMANYREFS; 64 KiB Stapel reichen dafür
+        // ohne Fix nicht. Gegenprobe (F2/F3-Review P3, MSI 1. Dezember): mit sofortiger statt abgelegter Freigabe in LinuxSocketRelease.Add
+        // (Rekursion wie vor F1, F3 aktiv) stürzen alle drei Kettentests mit Stack overflow ab, auch bei 128 und 256 KiB Stapel.
+        ScmChainOnSmallStack(f => f.SocketPair(Stream));
+    }
+
+    [TestMethod]
+    public void LangeDgramScmRightsKetteWirdOhneRekursionFreigegeben()
+    {
+        // Review F1 P3: dieselbe Kette über Datagramm-Paare (eigene Warteschlange, gleicher Freigabeweg über LinuxSocketFds).
+        ScmChainOnSmallStack(f => f.SocketPair(Dgram));
+    }
+
+    [TestMethod]
+    public void ScmRightsKetteUeberListenerRueckstandWirdOhneRekursionFreigegeben()
+    {
+        // Review F1 P3: Glied = Listener L mit einer nicht angenommenen Verbindung von C. C schickt das alte Glied (C, L) an sein noch nicht
+        // angenommenes Gegenende, das nur der Rückstand von L hält. Das letzte close von L verwirft den Rückstand (OnLastClose), das
+        // verworfene Ende seine Nachricht, die das nächste L trägt. Vor F1 schloss OnLastClose die Enden direkt: wieder Rekursion je Glied.
+        int round = 0;
+        ScmChainOnSmallStack(f =>
+        {
+            int l = (int)Fixture.Call(f.Parent, LinuxSyscalls.Socket, 1, Stream, 0);
+            Assert.IsTrue(l >= 0, "socket " + l);
+            ulong len = f.PutAbstractName(f.Addr, "kette" + round++);
+            Assert.AreEqual(0, Fixture.Call(f.Parent, LinuxSyscalls.Bind, (ulong)l, f.Addr, len));
+            Assert.AreEqual(0, Fixture.Call(f.Parent, LinuxSyscalls.Listen, (ulong)l, 1));
+            int c = (int)Fixture.Call(f.Parent, LinuxSyscalls.Socket, 1, Stream, 0);
+            Assert.IsTrue(c >= 0, "socket " + c);
+            Assert.AreEqual(0, Fixture.Call(f.Parent, LinuxSyscalls.Connect, (ulong)c, f.Addr, len), "connect in den Rückstand");
+            return (c, l); // gesendet wird über C; zuletzt geschlossen wird L (gibt die Kette frei)
+        });
+    }
+
+    /// <summary>
+    /// Baut eine SCM_RIGHTS-Kette aus Gliedern von <paramref name="link"/> (A sendet, B wird zuletzt geschlossen) auf einem Thread mit
+    /// 64 KiB Stapel, bis F3 sie mit ETOOMANYREFS beendet, und prüft, dass das letzte close alles bis zur Pipe am Ende freigibt.
+    /// </summary>
+    private static void ScmChainOnSmallStack(Func<Fixture, (int A, int B)> link)
+    {
+        Exception? error = null;
+        var t = new System.Threading.Thread(() =>
+        {
+            try
+            {
+                var f = new Fixture();
+                var (r, w) = f.MakePipe();
+                var (a, b) = link(f);
+                Assert.AreEqual(1, f.SendMsg(a, B("p"), [w]));
+                Assert.AreEqual(0, Fixture.Call(f.Parent, Close, (ulong)w));
+                int links = 0;
+                for (int i = 0; i < 20000; i++)
+                {
+                    var (x, y) = link(f);
+                    long sent = f.SendMsg(x, B("s"), [a, b]);
+                    if (sent == -ETOOMANYREFS)
+                    {
+                        Assert.AreEqual(0, Fixture.Call(f.Parent, Close, (ulong)x));
+                        Assert.AreEqual(0, Fixture.Call(f.Parent, Close, (ulong)y));
+                        break;
+                    }
+
+                    Assert.AreEqual(1, sent);
+                    links++;
+                    Assert.AreEqual(0, Fixture.Call(f.Parent, Close, (ulong)a));
+                    Assert.AreEqual(0, Fixture.Call(f.Parent, Close, (ulong)b));
+                    (a, b) = (x, y);
+                }
+
+                Assert.IsTrue(links >= 500, "Kette: " + links);
+                Assert.AreEqual(0, Fixture.Call(f.Parent, Close, (ulong)a));
+                Assert.AreEqual(0, Fixture.Call(f.Parent, Close, (ulong)b), "letztes close gibt die ganze Kette frei");
+                Assert.AreEqual(0, f.ReadBytes(r, 16, out _), "die Pipe am Ende der Kette ist zu: EOF");
+            }
+            catch (Exception e)
+            {
+                error = e;
+            }
+        }, 64 * 1024);
+        t.Start();
+        t.Join();
+        if (error != null)
+        {
+            throw error;
+        }
+    }
+
+    [TestMethod]
+    public void DateienUnterwegsSindAufRlimitNofileBegrenzt()
+    {
+        // N5-J F3: wie Linux too_many_unix_fds: Sind mehr als RLIMIT_NOFILE (1024) Dateien unterwegs, lehnt sendmsg mit ETOOMANYREFS ab;
+        // geprüft vor dem Anhängen. Fünf Nachrichten zu je 250 Dateien: die fünfte geht noch (1000 unterwegs), die sechste nicht (1250).
+        var f = new Fixture();
+        var (a, b) = f.SocketPair(Seqpacket);
+        var (r, w) = f.MakePipe();
+        int[] many = Enumerable.Repeat(w, 250).ToArray();
+        for (int i = 0; i < 5; i++)
+        {
+            Assert.AreEqual(1, f.SendMsg(a, B("m"), many), "Nachricht " + i);
+        }
+
+        Assert.AreEqual(-ETOOMANYREFS, f.SendMsg(a, B("m"), many));
+        Assert.AreEqual(-ETOOMANYREFS, f.SendMsg(a, B("m"), [w]), "auch eine einzelne Datei");
+        Assert.AreEqual(1, f.SendMsg(a, B("n")), "ohne Dateien geht es weiter");
+
+        // Empfangen gibt die Verweise der Nachricht ab: 1000 unterwegs, wieder erlaubt.
+        Assert.AreEqual(1, f.RecvMsg(b, 16, 2048, out _, out int[] got, out _));
+        Assert.AreEqual(250, got.Length);
+        foreach (int fd in got)
+        {
+            Assert.AreEqual(0, Fixture.Call(f.Parent, Close, (ulong)fd));
+        }
+
+        Assert.AreEqual(1, f.SendMsg(a, B("m"), [w]));
+
+        // Schließen verwirft alles Ungelesene; danach ist kein Schreiber der Pipe mehr offen.
+        Assert.AreEqual(0, Fixture.Call(f.Parent, Close, (ulong)w));
+        Assert.AreEqual(0, Fixture.Call(f.Parent, Close, (ulong)b));
+        Assert.AreEqual(0, Fixture.Call(f.Parent, Close, (ulong)a));
+        Assert.AreEqual(0, f.ReadBytes(r, 16, out _), "alle Verweise frei: EOF");
+        Assert.AreEqual(0, f.Parent.InFlightCount, "Zähler wieder bei 0 (auch der Close-Pfad gibt ab)");
+    }
+
+    [TestMethod]
+    public void UngueltigeNummerGehtVorDateienUnterwegs()
+    {
+        // F2/F3-Review P3: Linux prüft die Nummern in __scm_send (scm_fp_copy, EBADF) vor too_many_unix_fds (ETOOMANYREFS).
+        var f = new Fixture();
+        var (a, _) = f.SocketPair(Seqpacket);
+        var (_, w) = f.MakePipe();
+        int[] many = Enumerable.Repeat(w, 250).ToArray();
+        for (int i = 0; i < 5; i++)
+        {
+            Assert.AreEqual(1, f.SendMsg(a, B("m"), many), "Nachricht " + i);
+        }
+
+        Assert.AreEqual(-EBADF, f.SendMsg(a, B("m"), [w, 999]), "über der Grenze, aber ungültige Nummer: EBADF");
+        Assert.AreEqual(-ETOOMANYREFS, f.SendMsg(a, B("m"), [w]));
+        Assert.AreEqual(1250, f.Parent.InFlightCount, "abgelehnte Nachrichten halten nichts");
     }
 
     [TestMethod]

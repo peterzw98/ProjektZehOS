@@ -1,5 +1,6 @@
 #if ZEHOS_LINUX_RUN
 using System;
+using ProjektZeh.Storage.AppSave;
 using System.IO;
 using System.Text;
 using System.Runtime.CompilerServices;
@@ -31,6 +32,17 @@ internal static unsafe class CosmosLinuxRun
 {
     /// <summary>Speicher je Programm (Frames), danach endet ein Seitenfehler mit Abbruch.</summary>
     private const ulong MaxBytes = 512UL << 20;
+
+    /// <summary>
+    /// V43: Seiten, die Nutzer-Frames dem Kernel lassen (<see cref="UserPageTable.ReservedPages"/>): ein Achtel des Speichers,
+    /// mindestens 64 MiB, höchstens 128 MiB. Ohne Reserve nahmen die Frames aller Programme (Ladybird: mehrere Prozesse je bis
+    /// <see cref="MaxBytes"/>) dem Kernel-Heap die letzte Seite, und der Kernel hielt mit OutOfMemoryException an; mit ihr
+    /// scheitert der Seitenfehler oder mmap des Programms.
+    /// </summary>
+    private const ulong ReserveMinPages = (64UL << 20) / AddressSpaceMap.PageSize;
+
+    /// <summary>Obergrenze der Reserve (<see cref="ReserveMinPages"/>).</summary>
+    private const ulong ReserveMaxPages = (128UL << 20) / AddressSpaceMap.PageSize;
 
     /// <summary>Größter ladbarer Teil eines Programms (V28: ohne Debugabschnitte, <see cref="FileService.ReadExecutable"/>).</summary>
     public const int MaxFileSize = 128 << 20;
@@ -83,8 +95,18 @@ internal static unsafe class CosmosLinuxRun
         /// <summary>Prozesswurzel auf der Datenplatte (Kernelpfad) oder null für ein leeres Dateisystem im Arbeitsspeicher (V8).</summary>
         public string? Root;
 
+        /// <summary>
+        /// N3-B2: Prozesswurzel aus dem Paketindex (statt <see cref="Root"/>) und die Bindung an diesen Indexstand. Die Bindung gilt
+        /// fuer alle Prozesse des Laufs (Kinder teilen das Dateisystem) und endet mit <see cref="Release"/> des letzten Beteiligten.
+        /// </summary>
+        public ILinuxFileStore? Store;
+        public IDisposable? Lease;
+
         /// <summary>V37: Umgebung des Programms; ihre Standardordner legt <see cref="Execute"/> vor dem Start an.</summary>
         public string[] Envp = [];
+
+        /// <summary>N5-B: Speicher von /save (capability=storage), vom Lauf geoeffnet und am Ende zurueckgeschrieben; sonst null.</summary>
+        public SaveFileStore? Save;
 
         /// <summary>Anfängliches Arbeitsverzeichnis im Prozess (wird angelegt) oder null für "/"; nur die Gastprobe setzt es.</summary>
         public string? StartCwd;
@@ -132,6 +154,18 @@ internal static unsafe class CosmosLinuxRun
         /// <summary>Kernelthreads des Programms, die noch laufen; der Hauptthread räumt erst auf, wenn er der letzte ist.</summary>
         public int KernelThreads;
 
+        /// <summary>
+        /// N4-S2: CPU-Menge des Laufs, festgehalten beim Start des Programmthreads (vor dem ersten Linux-Aufruf, danach nur gelesen).
+        /// Kindthreads, fork- und execve-Prozesse erben sie als Affinität; sched_getaffinity, getcpu und /proc melden sie.
+        /// </summary>
+        public Cosmos.Kernel.System.Threading.CpuSet Cpus = Cosmos.Kernel.System.Threading.CpuSet.Single(0);
+
+        /// <summary>N3-F: Gerät <c>/dev/zehos</c> des Laufs (nur beim Start aus dem Desktop); ohne Hub liefert open -ENODEV.</summary>
+        public ZehosDeviceHub? Hub;
+
+        /// <summary>N3-F: true, sobald der Lauf ganz beendet ist; die Frist nach dem Schließen eines Fensters endet dann ohne Signal.</summary>
+        public volatile bool Finished;
+
         public Running(TerminalDescriptor terminal) => Terminal = terminal;
     }
 
@@ -144,6 +178,14 @@ internal static unsafe class CosmosLinuxRun
         public required LinuxUserProcess Process;
         public SchedulerThread? Sched;
         public int Slot;
+#if ZEHOS_LINUX_RUN_PROBE
+
+        /// <summary>Probe N5-J F1: Wächtermuster am Boden des Kernelstapels angelegt (<see cref="CosmosKernelStackCanary"/>).</summary>
+        public bool StackCanary;
+
+        /// <summary>Probe: Fehlschlag des Anlegens schon gemeldet und gezählt (einmal je Thread, Arm wird bei jedem Aufruf neu versucht).</summary>
+        public bool StackCanaryReported;
+#endif
 
         /// <summary>Frame des laufenden Aufrufs (nur auf dem eigenen Kernelstack gültig, nur dort gelesen).</summary>
         public UserFrame* Frame;
@@ -178,6 +220,15 @@ internal static unsafe class CosmosLinuxRun
         public bool Fault;
         public ulong FaultVector;
         public int FaultSignal; // V30-P3: wie Running.FaultSignal
+
+        /// <summary>V38: Fehlercode, Adresse (CR2) und RIP der Ausnahme; im Handler nur gespeichert, gemeldet nach dem Verlassen des Ring 3.</summary>
+        public ulong FaultError, FaultAddress, FaultRip;
+
+        /// <summary>
+        /// V38: Ein Signalhandler des Programms hat die Ausnahme übernommen (etwa der Absturzbericht von Ladybird, der danach mit 128 + Signal
+        /// endet). Die Felder oben tragen sie; der nächste Aufruf dieses Threads meldet sie im Threadkontext (<see cref="ReportFault"/>).
+        /// </summary>
+        public bool FaultReportPending;
     }
 
     /// <summary>Ergebnis eines Laufs: Status wie bei run-linux.py (<c>exit n</c>, <c>signal n</c>) oder ein Fehlertext.</summary>
@@ -194,11 +245,17 @@ internal static unsafe class CosmosLinuxRun
     /// (etwa <c>cd /data/s1</c>, dann <c>run files</c>); in "/" oder direkt auf einem Laufwerk bekommt es ein leeres Dateisystem im Arbeitsspeicher.
     /// Eine Wurzel auf der Platte braucht Schreib- und Verwaltungsrecht des angemeldeten Nutzers (<see cref="FileService.AuthorizeProcessRoot"/>).
     /// </summary>
-    public static ResultErr RunFile(FileService files, string[] words, ITextOutput output, ShellService? shell)
+    public static ResultErr RunFile(FileService files, string[] words, ITextOutput output, ShellService? shell,
+        ProjektZeh.Packages.PackageService2? packages = null)
     {
         if (words.Length == 0)
         {
-            return ResultErr.CreateFailure(ResultCode.InvalidArgument, "Verwendung: run [NAME=WERT...] <datei> [argumente...]");
+            return ResultErr.CreateFailure(ResultCode.InvalidArgument, "Verwendung: run [--pkg] [NAME=WERT...] <datei> [argumente...]");
+        }
+
+        if (words[0] == "--pkg")
+        {
+            return RunPackage(packages, words[1..], output, shell);
         }
 
         // V37: führende NAME=WERT-Wörter setzen die Umgebung wie env; der Rest ist der Programmaufruf.
@@ -246,6 +303,134 @@ internal static unsafe class CosmosLinuxRun
     }
 
     /// <summary>
+    /// N3-B2: <c>run --pkg [NAME=WERT...] /usr/bin/x [argumente...]</c> startet eine Paketdatei v2 in einer Wurzel aus dem gebundenen
+    /// Paketindex (schreibgeschuetzt) und einem Speicher im Arbeitsspeicher (<c>/tmp</c>, <c>/.cache</c>). Der Pfad gilt im
+    /// Paketbestand, nicht im Verzeichnis der Shell. Die Datei wird beim Lesen gegen das Manifest geprueft; ein Upgrade waehrend des
+    /// Laufs gilt erst fuer den naechsten Start.
+    /// </summary>
+    private static ResultErr RunPackage(ProjektZeh.Packages.PackageService2? packages, string[] words, ITextOutput output, ShellService? shell)
+    {
+        if (packages == null)
+        {
+            return ResultErr.CreateFailure(ResultCode.Failure, "run --pkg: kein Paketdienst v2");
+        }
+
+        if (!LinuxRunEnvironment.Split(words, out string[] envp, out string[] arguments, out string envError))
+        {
+            return ResultErr.CreateFailure(ResultCode.InvalidArgument, "run --pkg: " + envError);
+        }
+
+        if (arguments[0].Length == 0)
+        {
+            return ResultErr.CreateFailure(ResultCode.InvalidArgument, "run --pkg: Programmpfad fehlt");
+        }
+
+        // Pfade gelten im Paketbestand; ".." kuerzt Normalize innerhalb der Wurzel, der Index nimmt danach nur kanonische Pfade.
+        string path = LinuxPath.Normalize(arguments[0][0] == '/' ? arguments[0] : "/" + arguments[0]);
+
+        // N3-B3: Versionen, die ein frueherer Lauf nach einem Upgrade zuletzt freigegeben hat, hier im Shellthread entfernen (das
+        // Laufende selbst greift nicht auf die Platte zu). Ein Fehler laesst sie liegen und haelt den Start nicht auf.
+        packages.CollectUnused();
+        ResultObject<ProjektZeh.Packages.PackageIndexLease> bound = packages.Bind();
+        if (!bound.IsOK())
+        {
+            return ResultErr.CreateFailure(ResultCode.Failure, "run --pkg: " + bound.Status.Message);
+        }
+
+        ProjektZeh.Packages.PackageIndexLease? lease = bound.Value!;
+        try
+        {
+            var resolved = lease.Index.Resolve(path);
+            if (!resolved.IsOK())
+            {
+                return ResultErr.CreateFailure(resolved.Status.Code, "run --pkg: " + resolved.Status.Message);
+            }
+
+            if (resolved.Value!.Kind != ProjektZeh.Packages.PackageIndexKind.File || !resolved.Value.Executable)
+            {
+                return ResultErr.CreateFailure(ResultCode.Failure, "run --pkg: " + resolved.Value.Path + " ist keine ausfuehrbare Paketdatei");
+            }
+
+            var store = new PackageRootStore(lease.Index, new MemoryFileStore());
+            ResultObject<byte[]> elf = ReadPackageFile(store, resolved.Value.Path);
+            if (!elf.IsOK())
+            {
+                return elf.Status;
+            }
+
+            string exe = "/" + resolved.Value.Path;
+            string[] argv = [path, .. arguments[1..]];
+            if (shell != null)
+            {
+                ResultErr started = StartForeground(elf.Value!, argv, envp, shell, null, exe, store, lease);
+                if (started.IsOK())
+                {
+                    lease = null; // gehoert jetzt dem Lauf
+                }
+
+                return started;
+            }
+
+            Serial("LINUXRUN BEGIN " + path);
+            Outcome outcome = Run(elf.Value!, argv, envp, output, 120, data => Serial("LINUXRUN OUT " + Convert.ToHexString(data)),
+                exePath: exe, store: store, lease: lease);
+            lease = null;
+            Serial("LINUXRUN END " + (outcome.Ran ? outcome.Status : "notrun " + outcome.Detail));
+            if (!outcome.Ran)
+            {
+                return ResultErr.CreateFailure(ResultCode.Failure, "run --pkg: " + outcome.Detail);
+            }
+
+            output.WriteLine("[" + outcome.Status + (outcome.Detail.Length > 0 ? ", " + outcome.Detail : string.Empty) + "]");
+            return ResultErr.CreateSuccess();
+        }
+        finally
+        {
+            lease?.Dispose();
+
+            // Nach einem Lauf ohne Shell (Gastprobe) ist die Bindung hier schon frei; was sie zuletzt hielt, gleich entfernen.
+            packages.CollectUnused();
+        }
+    }
+
+    /// <summary>Liest eine Paketdatei ueber die Prozesswurzel (geprueft gegen das Manifest), hoechstens <see cref="MaxFileSize"/>.</summary>
+    private static ResultObject<byte[]> ReadPackageFile(PackageRootStore store, string path)
+    {
+        long opened = store.OpenFile(path, false, out ILinuxStoreFile? file);
+        if (opened < 0)
+        {
+            return ResultObjectFactory.CreateFailure<byte[]>(ResultCode.Failure, "run --pkg: " + path + " nicht lesbar (errno " + (-opened) + ")");
+        }
+
+        try
+        {
+            long length = file!.Length();
+            if (length > MaxFileSize)
+            {
+                return ResultObjectFactory.CreateFailure<byte[]>(ResultCode.Failure, "run --pkg: " + path + " ist zu gross");
+            }
+
+            var bytes = new byte[length];
+            for (long at = 0; at < length;)
+            {
+                long read = file.ReadAt(at, bytes.AsSpan((int)at));
+                if (read <= 0)
+                {
+                    return ResultObjectFactory.CreateFailure<byte[]>(ResultCode.Failure, "run --pkg: " + path + " nicht lesbar");
+                }
+
+                at += read;
+            }
+
+            return ResultObjectFactory.CreateSuccess(bytes);
+        }
+        finally
+        {
+            file!.Close();
+        }
+    }
+
+    /// <summary>
     /// Prozesswurzel für <c>run</c> aus dem Verzeichnis der Shell; null (Arbeitsspeicher) für "/" und für einen Einhängepunkt selbst.
     /// "/" nimmt <see cref="DirectoryFileStore"/> nicht an, und ein ganzes Laufwerk (etwa <c>/data</c>) gäbe dem Programm die
     /// Systemdateien darauf (Konten, Pakete); erst ein Unterordner wie <c>/data/s1</c> wird Wurzel.
@@ -288,15 +473,20 @@ internal static unsafe class CosmosLinuxRun
         return LinuxPath.Normalize(argv[0][0] == '/' ? argv[0] : (cwd ?? "/") + "/" + argv[0]);
     }
 
-    private static ResultErr StartForeground(byte[] elf, string[] arguments, string[] envp, ShellService shell, string? root, string? exePath)
+    private static ResultErr StartForeground(byte[] elf, string[] arguments, string[] envp, ShellService shell, string? root, string? exePath,
+        ILinuxFileStore? store = null, IDisposable? lease = null)
     {
+        // Abweisungen auch seriell melden: Die Shellmeldung steht nur am Bildschirm, Gastproben brauchen einen Beleg, dass der Start
+        // ankam und abgewiesen wurde (sonst sieht eine verlorene Eingabe genauso aus wie eine Abweisung).
         if (shell.HasForeground)
         {
+            Serial("LINUXRUN REFUSED session");
             return ResultErr.CreateFailure(ResultCode.Failure, "run: in dieser Sitzung läuft schon ein Programm");
         }
 
         if (Interlocked.CompareExchange(ref busy, 1, 0) != 0)
         {
+            Serial("LINUXRUN REFUSED busy");
             return ResultErr.CreateFailure(ResultCode.Failure, "run: es läuft schon ein Programm");
         }
 
@@ -304,7 +494,9 @@ internal static unsafe class CosmosLinuxRun
         bool started = false;
         try
         {
-            if (!Prepare(elf, arguments, envp, root, out UserImage? image, out string why))
+            // Auch der Shell-Weg (run, Ladybird-Demo) braucht die Reserve, nicht nur Run().
+            ReserveKernelPages();
+            if (!Prepare(elf, arguments, envp, root, store, out UserImage? image, out string why))
             {
                 return ResultErr.CreateFailure(ResultCode.Failure, "run: " + why);
             }
@@ -315,6 +507,8 @@ internal static unsafe class CosmosLinuxRun
             {
                 Session = session,
                 Root = root,
+                Store = store,
+                Lease = lease,
                 Envp = envp,
                 ExePath = exePath,
                 StartPath = StartPathOf(arguments, null, exePath),
@@ -345,6 +539,203 @@ internal static unsafe class CosmosLinuxRun
                 Volatile.Write(ref busy, 0);
             }
         }
+    }
+
+    /// <summary>N3-F: Frist nach dem Schließen eines Fensters durch den Benutzer, bis SIGTERM an alle Prozesse des Laufs (Vertrag im N5-Plan).</summary>
+    internal const int WindowCloseGraceMs = 5000;
+
+    /// <summary>N3-F: weitere Frist nach SIGTERM bis SIGKILL.</summary>
+    internal const int WindowKillGraceMs = 2000;
+
+    private const int SigTerm = 15, SigKill = 9;
+
+    /// <summary>
+    /// N3-F: startet die native App eines Pakets v2 aus dem Startmenü (<c>entry</c> des aktiven, geprüften Bestands) mit demselben Weg wie
+    /// <c>run --pkg</c>, aber ohne Terminal: Ausgaben gehen ins serielle Protokoll, Fenster über <paramref name="windows"/> (<c>/dev/zehos</c>).
+    /// Auf dem Desktopthread laufen nur die kurzen Prüfungen (belegt, Index, Starteintrag); Lesen und Laden des ELF (bei Ladybird viele MiB)
+    /// macht der Thread des Laufs, damit der Desktop nicht steht. Liefert null oder eine Fehlermeldung für die Statuszeile des Menüs; Fehler
+    /// beim Laden meldet der Lauf nur seriell (<c>LINUXRUN FAILED</c>). Es läuft höchstens ein Programm zugleich (wie <c>run</c>).
+    /// </summary>
+    public static string? StartFromMenu(ProjektZeh.Packages.PackageService2 packages, string packageId, IZehosWindowHost windows)
+    {
+        if (Interlocked.CompareExchange(ref busy, 1, 0) != 0)
+        {
+            Serial("LINUXRUN REFUSED busy");
+            return "Es laeuft schon ein Programm; zuerst beenden.";
+        }
+
+        ProjektZeh.Packages.PackageIndexLease? lease = null;
+        bool started = false;
+        try
+        {
+            packages.CollectUnused();
+            ResultObject<ProjektZeh.Packages.PackageIndexLease> bound = packages.Bind();
+            if (!bound.IsOK())
+            {
+                return bound.Status.Message;
+            }
+
+            lease = bound.Value!;
+            string? entry = EntryOf(lease.Index, packageId);
+            if (entry == null)
+            {
+                return "Paket " + packageId + " hat keinen Starteintrag.";
+            }
+
+            var resolved = lease.Index.Resolve(entry);
+            if (!resolved.IsOK() || resolved.Value!.Kind != ProjektZeh.Packages.PackageIndexKind.File || !resolved.Value.Executable)
+            {
+                return "Starteintrag " + entry + " ist keine ausfuehrbare Paketdatei.";
+            }
+
+            string path = resolved.Value.Path;
+            ProjektZeh.Packages.PackageIndexLease owned = lease;
+            new Thread(() => LoadAndRun(owned, path, windows)).Start();
+            started = true;
+            return null;
+        }
+        finally
+        {
+            if (!started)
+            {
+                lease?.Dispose();
+                Volatile.Write(ref busy, 0);
+            }
+        }
+    }
+
+    /// <summary>Pfad aus <c>entry</c> des Pakets im gebundenen Index; null ohne Paket oder Starteintrag.</summary>
+    private static string? EntryOf(ProjektZeh.Packages.PackageIndex2 index, string packageId)
+    {
+        foreach (ProjektZeh.Packages.ActivePackage2 package in index.Packages)
+        {
+            if (package.Manifest.Id == packageId)
+            {
+                // entry steht im Manifest ohne führenden Schrägstrich wie die Dateipfade; der Index löst Pfade ab "/" auf.
+                return package.Manifest.Entry is string entry ? "/" + entry.TrimStart('/') : null;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// N3-F: Thread eines Menüstarts. Besitzt <paramref name="lease"/> und den Platz in <c>busy</c>; beides gibt bei einem Fehler vor dem Start
+    /// dieser Thread frei, nach dem Start der Lauf selbst (<see cref="Body"/>).
+    /// </summary>
+    private static void LoadAndRun(ProjektZeh.Packages.PackageIndexLease lease, string path, IZehosWindowHost windows)
+    {
+        bool running = false;
+        try
+        {
+            var store = new PackageRootStore(lease.Index, new MemoryFileStore());
+            ResultObject<byte[]> elf = ReadPackageFile(store, path);
+            if (!elf.IsOK())
+            {
+                Serial("LINUXRUN FAILED " + elf.Status.Message);
+                return;
+            }
+
+            string exe = "/" + path;
+            string[] argv = [exe];
+            string[] envp = [.. Environment];
+            ReserveKernelPages();
+            if (!Prepare(elf.Value!, argv, envp, null, store, out UserImage? image, out string why))
+            {
+                Serial("LINUXRUN FAILED " + why);
+                return;
+            }
+
+            var run = new Running(new TerminalDescriptor(new SerialOutput()) { Mirror = data => Serial("LINUXRUN OUT " + Convert.ToHexString(data)) })
+            {
+                Store = store,
+                Lease = lease,
+                Envp = envp,
+                ExePath = exe,
+                StartPath = exe,
+                Hub = new ZehosDeviceHub(windows),
+                Owners = 1,
+            };
+            Running target = run;
+            run.Hub.WindowClosed = device => StartCloseDeadline(target, device);
+            Serial("LINUXRUN BEGIN " + argv[0]);
+            running = true;
+            Body(target, image!, elf.Value!);
+        }
+        catch (Exception exception)
+        {
+            if (running)
+            {
+                throw;
+            }
+
+            Serial("LINUXRUN FAILED " + exception.GetType().Name + ": " + exception.Message);
+        }
+        finally
+        {
+            if (!running)
+            {
+                lease.Dispose();
+                Volatile.Write(ref busy, 0);
+            }
+        }
+    }
+
+    /// <summary>Ausgabe eines Laufs ohne Terminal: Zeilen ins serielle Protokoll (die Rohbytes spiegelt Mirror schon).</summary>
+    private sealed class SerialOutput : ITextOutput
+    {
+        public void WriteLine(string text)
+        {
+        }
+
+        public void Clear()
+        {
+        }
+    }
+
+    /// <summary>
+    /// N3-F: Der Benutzer hat ein Fenster geschlossen (Desktopthread). Ein eigener Kernelthread wartet <see cref="WindowCloseGraceMs"/>; ist der
+    /// Lauf dann nicht zu Ende und hält noch ein Prozess das Gerät (auch ein Kind, das den fd über fork, dup oder SCM_RIGHTS teilt) oder lebt
+    /// der Öffner noch, bekommen alle Prozesse des Laufs SIGTERM und nach <see cref="WindowKillGraceMs"/> SIGKILL. Sonst blieben
+    /// Hilfsprozesse (Ladybird-Dienste) ohne Fenster zurück.
+    /// </summary>
+    private static void StartCloseDeadline(Running run, LinuxZehosDevice device)
+    {
+        Serial("LINUXRUN WINDOW CLOSED pid=" + device.OwnerPid);
+        new Thread(() => CloseDeadline(run, device)).Start();
+    }
+
+    private static void CloseDeadline(Running run, LinuxZehosDevice device)
+    {
+        if (WaitFinished(run, WindowCloseGraceMs) || Volatile.Read(ref run.Process) is not LinuxUserProcess first
+            || (!device.Held && !first.IsLiveInRun(device.OwnerPid)))
+        {
+            return;
+        }
+
+        Serial("LINUXRUN WINDOW SIGTERM " + first.SignalWholeRun(SigTerm));
+        if (WaitFinished(run, WindowKillGraceMs) || Volatile.Read(ref run.Process) is not LinuxUserProcess still)
+        {
+            return;
+        }
+
+        Serial("LINUXRUN WINDOW SIGKILL " + still.SignalWholeRun(SigKill));
+    }
+
+    /// <summary>Wartet in Scheiben bis zum Ende des Laufs; true, wenn er innerhalb von <paramref name="ms"/> endete.</summary>
+    private static bool WaitFinished(Running run, int ms)
+    {
+        for (int waited = 0; waited < ms; waited += SleepSlice)
+        {
+            if (run.Finished)
+            {
+                return true;
+            }
+
+            Thread.Sleep(SleepSlice);
+        }
+
+        return run.Finished;
     }
 
     /// <summary>Lässt das Programm den Ring 3 verlassen (Zeitlimit oder Strg+C); Schlafen und Lesen im Kernel enden mit der nächsten Scheibe.</summary>
@@ -428,7 +819,8 @@ internal static unsafe class CosmosLinuxRun
     }
 
     /// <summary>Initialisiert den Ring 3 und lädt das Abbild (Kernelseite, noch ohne Programmthread).</summary>
-    private static bool Prepare(byte[] elf, string[] argv, string[] envp, string? root, out UserImage? image, out string why)
+    /// <param name="store">Prozesswurzel als Speicher (etwa die gebundene Paketwurzel von <c>run --pkg</c>); geht vor <paramref name="root"/>.</param>
+    private static bool Prepare(byte[] elf, string[] argv, string[] envp, string? root, ILinuxFileStore? store, out UserImage? image, out string why)
     {
         image = null;
         if (!Initialize(out why))
@@ -441,12 +833,18 @@ internal static unsafe class CosmosLinuxRun
             // AT_RANDOM ist die Stack-Kanarie von musl: nur aus der Hardware, ohne Ersatz (V1-Review P3 (2)).
             byte[] random = new byte[16];
             CosmosSaltSource.Fill(random);
-            image = ElfLoader.Load(elf, argv, envp, new ElfLoadOptions
-            {
-                Random = random,
-                HwCap = (uint)X86Base.CpuId(1, 0).Edx,
-                ReadInterpreter = root == null ? null : (string path, out byte[] content) => ReadFromRoot(root, path, out content),
-            });
+            // N3-E: Mit einem Speicher kommt der Interpreter aus demselben Dateisystem, das der Prozess danach bekommt (bei run --pkg der
+            // gebundene Indexstand, Links und Inhaltspruefung inklusive); ohne gab es fuer dynamische Paketprogramme keinen Leser (ENOENT).
+            uint hwCap = (uint)X86Base.CpuId(1, 0).Edx;
+            ElfLoadOptions options = store != null
+                ? LinuxInterpreterFile.LoadOptions(store, random, hwCap)
+                : new ElfLoadOptions
+                {
+                    Random = random,
+                    HwCap = hwCap,
+                    ReadInterpreter = root == null ? null : (string path, out byte[] content) => ReadFromRoot(root, path, out content),
+                };
+            image = ElfLoader.Load(elf, argv, envp, options);
             return true;
         }
         catch (ElfLoadException exception)
@@ -511,15 +909,88 @@ internal static unsafe class CosmosLinuxRun
         return 0;
     }
 
+    /// <summary>Setzt die Kernel-Reserve (<see cref="ReserveMinPages"/>) beim ersten Programm; Threadkontext, vor jedem Prozess.</summary>
+    private static void ReserveKernelPages()
+    {
+        if (UserPageTable.ReservedPages != 0)
+        {
+            return;
+        }
+
+        ulong pages = Math.Clamp(UserPageTable.TotalPages / 8, ReserveMinPages, ReserveMaxPages);
+        UserPageTable.ReservedPages = pages;
+        Serial("[linux-run] Kernel-Reserve " + (pages * AddressSpaceMap.PageSize >> 20).ToString() + " MiB, frei "
+            + (UserPageTable.FreePages * AddressSpaceMap.PageSize >> 20).ToString() + " von "
+            + (UserPageTable.TotalPages * AddressSpaceMap.PageSize >> 20).ToString() + " MiB");
+    }
+
     private static void Serial(string text) => Cosmos.Kernel.System.Diagnostics.Log.WriteString(text + "\n");
+
+#if ZEHOS_LINUX_KILL_PROBE
+    /// <summary>
+    /// N6-G Gastprobe (nur Testbau <c>-p:ZehOSLinuxKillProbe=true</c>): <c>lbprobe ps</c> listet die lebenden Prozesse des laufenden Laufs,
+    /// <c>lbprobe kill &lt;name&gt;</c> schickt SIGKILL an jeden, dessen Programmdatei so heißt (Ladybird-Dienst). Die Zeilen gehen auch an die
+    /// serielle Schnittstelle, die Gastprobe wertet sie dort aus. Läuft im Shellthread; das Signal geht wie kill(2) über den Prozessbaum.
+    /// </summary>
+    internal static ResultErr Probe(string[] words, ITextOutput output)
+    {
+        bool kill = words.Length == 2 && words[0] == "kill";
+        if (!kill && !(words.Length == 1 && words[0] == "ps"))
+        {
+            return ResultErr.CreateFailure(ResultCode.InvalidArgument, "Verwendung: lbprobe ps | lbprobe kill <name>");
+        }
+
+        if (Volatile.Read(ref current) is not Running run || Volatile.Read(ref run.Process) is not LinuxUserProcess first)
+        {
+            Serial("LBPROBE NORUN");
+            return ResultErr.CreateFailure(ResultCode.Failure, "lbprobe: kein Linux-Lauf aktiv");
+        }
+
+        var live = new System.Collections.Generic.List<(int Pid, string? Exe)>();
+        first.ListLiveInRun(live);
+        if (!kill)
+        {
+            foreach ((int pid, string? exe) in live)
+            {
+                string line = "LBPROBE PS pid=" + pid.ToString() + " exe=" + (exe ?? "?");
+                Serial(line);
+                output.WriteLine(line);
+            }
+
+            Serial("LBPROBE PS END n=" + live.Count.ToString());
+            output.WriteLine("LBPROBE PS END n=" + live.Count.ToString());
+            return ResultErr.CreateSuccess();
+        }
+
+        string killed = string.Empty;
+        int count = 0;
+        foreach ((int pid, string? exe) in live)
+        {
+            if (exe == null || !(exe == words[1] || exe.EndsWith("/" + words[1], StringComparison.Ordinal)))
+            {
+                continue;
+            }
+
+            long result = first.KillProcess(pid, 9);
+            killed += " " + pid.ToString() + "=" + result.ToString();
+            count++;
+        }
+
+        string done = "LBPROBE KILL " + words[1] + " n=" + count.ToString() + killed;
+        Serial(done);
+        output.WriteLine(done);
+        return count > 0 ? ResultErr.CreateSuccess() : ResultErr.CreateFailure(ResultCode.NotFound, "lbprobe: kein Prozess " + words[1]);
+    }
+#endif
 
     /// <summary>Lädt und startet das Programm und wartet auf sein Ende, höchstens <paramref name="timeoutSeconds"/> Sekunden.</summary>
     /// <param name="root">Prozesswurzel (Kernelpfad, wird bei Bedarf angelegt) oder null für ein leeres Dateisystem im Arbeitsspeicher.</param>
     /// <param name="cwd">Arbeitsverzeichnis im Prozess (absolut, wird angelegt) oder null für "/".</param>
     public static Outcome Run(byte[] elf, string[] argv, string[] envp, ITextOutput output, int timeoutSeconds, ByteSink? mirror = null,
-        string? root = null, string? cwd = null, string? exePath = null)
+        string? root = null, string? cwd = null, string? exePath = null, ILinuxFileStore? store = null, IDisposable? lease = null)
     {
-        if (Interlocked.CompareExchange(ref busy, 1, 0) != 0)
+        // Run übernimmt die Bindung immer, auch wenn schon ein Programm läuft (Review B2, P2): Der Aufrufer hat sie abgegeben.
+        if (!LinuxRunGate.TryEnter(ref busy, lease))
         {
             return new Outcome(false, string.Empty, "es läuft schon ein Programm");
         }
@@ -527,12 +998,13 @@ internal static unsafe class CosmosLinuxRun
         Running? run = null;
         try
         {
-            if (!Prepare(elf, argv, envp, root, out UserImage? image, out string why))
+            ReserveKernelPages();
+            if (!Prepare(elf, argv, envp, root, store, out UserImage? image, out string why))
             {
                 return new Outcome(false, string.Empty, why);
             }
 
-            var started = new Running(new TerminalDescriptor(output) { Mirror = mirror }) { Root = root, Envp = envp, StartCwd = cwd, ExePath = exePath, StartPath = StartPathOf(argv, cwd, exePath) };
+            var started = new Running(new TerminalDescriptor(output) { Mirror = mirror }) { Root = root, Store = store, Lease = lease, Envp = envp, StartCwd = cwd, ExePath = exePath, StartPath = StartPathOf(argv, cwd, exePath) };
             var thread = new Thread(() => Body(started, image!, elf));
             thread.Start();
             run = started;
@@ -557,6 +1029,12 @@ internal static unsafe class CosmosLinuxRun
         finally
         {
             Release(run);
+
+            // Ohne Lauf (Prepare gescheitert, schon belegt) gibt niemand sonst die Bindung frei.
+            if (run == null)
+            {
+                lease?.Dispose();
+            }
         }
     }
 
@@ -565,7 +1043,25 @@ internal static unsafe class CosmosLinuxRun
     {
         if (run == null || Interlocked.Decrement(ref run.Owners) == 0)
         {
-            Volatile.Write(ref busy, 0);
+            // N5-A-Review P3(b): Verbindungen, die keine fd-Tabelle geschlossen hat, schließt das Laufende beim Connector. Eine Zahl über 0 ist
+            // ein Leck im Schließweg; die Zeile macht es im Gast sichtbar.
+            int leaked = run?.Process?.UnixNames.Net?.CloseAll() ?? 0;
+            if (leaked > 0)
+            {
+                Serial("LINUXRUN NET CLOSEALL " + leaked);
+            }
+
+            // Erst nach dem Ende aller Threads und Destroy: kein Prozess des Laufs liest danach noch Paketdateien dieses Stands.
+            try
+            {
+                run?.Save?.CloseAll(); // N5-B: noch offene /save-Dateien zurueckschreiben, Puffer freigeben
+            }
+            finally
+            {
+                // Auch wenn das Zurueckschreiben wirft, darf busy nicht stehen bleiben.
+                run?.Lease?.Dispose();
+                Volatile.Write(ref busy, 0);
+            }
         }
     }
 
@@ -632,16 +1128,152 @@ internal static unsafe class CosmosLinuxRun
                 }
             }
 
+            if (run.Session == null && run.Hub != null)
+            {
+                // N3-F: Start aus dem Desktop ohne Terminalsitzung; das Ende steht nur im seriellen Protokoll.
+                Outcome outcome = Describe(run, false);
+                Serial("LINUXRUN END " + (outcome.Ran ? outcome.Status : "notrun " + outcome.Detail));
+            }
+
+            run.Finished = true;
+
             // Zuletzt: danach darf ein neues run beginnen.
             Release(run);
         }
+    }
+
+    /// <summary>
+    /// N5-B: Mit <c>capability=storage</c> des Pakets der Programmdatei, angemeldetem Konto und eingebundenem /data hängt der Lauf
+    /// <c>/save</c> auf den App-Ordner der Paket-ID ein (derselbe wie bei Wasm); sonst bleibt die Wurzel ohne /save (-ENOENT).
+    /// </summary>
+    private static ILinuxFileStore MountSave(Running run)
+    {
+        var store = run.Store!;
+        if (run.Lease is not ProjektZeh.Packages.PackageIndexLease lease || SaveRoot(lease, run, out string? root) is not { } id)
+        {
+            return store;
+        }
+
+        var backend = new AppSaveStore(root!, () => AppStorageGate.IsBlocked || ProjektZeh.Storage.AppSave.AppSaveEnvironment.WritesBlocked(),
+            ProjektZeh.Storage.AppSave.AppSaveEnvironment.PathGuard, ProjektZeh.Storage.AppSave.AppSaveEnvironment.DiskSpace,
+            disk: operation => AppStorageGate.Run(operation, AppSaveErrno.Busy),
+            comparison: ProjektZeh.Storage.AppSave.AppSaveEnvironment.Comparison);
+        var save = new SaveFileStore(backend, ProjektZeh.Storage.AppSave.AppSaveEnvironment.Comparison);
+        run.Save = save;
+        Serial("LINUXRUN SAVE " + id);
+        return new SaveMountStore(store, save);
+    }
+
+    private static string? SaveRoot(ProjektZeh.Packages.PackageIndexLease lease, Running run, out string? root)
+    {
+        root = null;
+        string? id = SaveMountStore.StoragePackageOf(lease.Index, run.ExePath);
+        if (id == null || ProjektZeh.Storage.AppSave.AppSaveEnvironment.RootFor is not { } rootFor)
+        {
+            return null;
+        }
+
+        root = rootFor(id);
+        return root == null ? null : id;
+    }
+
+    /// <summary>
+    /// N5-A: Paket der gestarteten Datei (run --pkg, Start aus dem Menü) oder null für einen Lauf von der Datenplatte. Liest den Indexstand der
+    /// Bindung des Laufs, also dasselbe Manifest, aus dem die Datei geladen wurde.
+    /// </summary>
+    internal static ProjektZeh.Packages.PackageManifest2? PackageOf(string? exePath, IDisposable? lease)
+    {
+        if (exePath == null || lease is not ProjektZeh.Packages.PackageIndexLease bound)
+        {
+            return null;
+        }
+
+        var entry = bound.Index.Resolve(exePath);
+        if (!entry.IsOK() || entry.Value!.PackageId == null)
+        {
+            return null;
+        }
+
+        foreach (ProjektZeh.Packages.ActivePackage2 package in bound.Index.Packages)
+        {
+            if (package.Manifest.Id == entry.Value.PackageId)
+            {
+                return package.Manifest;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// N5-A: Netz eines Paketlaufs. TCP nach außen nur mit capability=net (sonst -EACCES), DNS über den Dienst unter 127.0.0.53 und
+    /// <c>/etc/resolv.conf</c> im Arbeitsspeicher der Wurzel. Läufe von der Datenplatte haben kein Manifest und bleiben bei Loopback (V27).
+    /// </summary>
+    private static void AttachNetwork(Running run, LinuxUserProcess process)
+    {
+        if (run.Lease == null)
+        {
+            return;
+        }
+
+        bool allowed = PackageOf(run.ExePath, run.Lease)?.AllowsNetwork == true;
+        var connector = new ProjektZeh.Network.CosmosAppNetworkConnector(LinuxInetNet.NewQuota());
+        process.UnixNames.Net = new LinuxInetNet(connector, allowed, new LinuxDnsService(ResolveForLinux, allowed));
+
+        // Liefert das Paket selbst /etc/resolv.conf, gilt dessen Datei (schreibgeschützt); dann nur eine Warnung.
+        ILinuxFile? file = null;
+        long r = process.FileSystem.Mkdir("/etc", 0x1ED);
+        if (r >= 0 || r == -LinuxErrno.EEXIST)
+        {
+            r = process.FileSystem.Open("/etc/resolv.conf", LinuxFileSystem.OWrOnly | LinuxFileSystem.OCreat | LinuxFileSystem.OTrunc, 0x1A4, out file);
+        }
+
+        if (r >= 0 && file != null)
+        {
+            r = file.Write(Encoding.ASCII.GetBytes("nameserver 127.0.0.53\n"));
+            file.Close();
+        }
+
+        if (r < 0)
+        {
+            run.Terminal.Write(Encoding.UTF8.GetBytes("run: Warnung: /etc/resolv.conf nicht angelegt (errno " + (-r) + ")\n"));
+        }
+    }
+
+    /// <summary>
+    /// N5-A: Name zu IPv4 (Rechnerreihenfolge) für den DNS-Dienst, im Worker des Dienstes. Wie der Connector unter CosmosNetworkService.Gate, das
+    /// Kernel-DNS hält dort seinen Client; die Frist setzt Resolve selbst.
+    /// </summary>
+    private static uint ResolveForLinux(string name)
+    {
+        while (!Monitor.TryEnter(ProjektZeh.Network.CosmosNetworkService.Gate, 50))
+        {
+        }
+
+        string text;
+        try
+        {
+            ProjektZeh.Network.CosmosNetworkService.EnsureAddress();
+            text = ProjektZeh.Network.CosmosNetworkService.Resolve(name, CancellationToken.None).ToString()!;
+        }
+        finally
+        {
+            Monitor.Exit(ProjektZeh.Network.CosmosNetworkService.Gate);
+        }
+
+        byte[] b = ProjektZeh.Network.Ipv4Configuration.ParseAddress(text);
+        return ((uint)b[0] << 24) | ((uint)b[1] << 16) | ((uint)b[2] << 8) | b[3];
     }
 
     private static void Execute(Running run, UserImage image, byte[] elf)
     {
         Volatile.Write(ref run.Thread, FaultIsolation.CurrentSchedulerThread());
         ILinuxFileSystem? fileSystem = null;
-        if (run.Root != null)
+        if (run.Store != null)
+        {
+            fileSystem = new LinuxFileSystem(MountSave(run), run.Terminal, uid: (uint)image.Uid, gid: (uint)image.Gid);
+        }
+        else if (run.Root != null)
         {
             // Datenplatte FAT: Namen ohne Groß-/Kleinschreibung. Fehlt die Wurzel oder lässt sie sich nicht anlegen, startet das
             // Programm nicht, statt still ohne Dateien zu laufen.
@@ -670,6 +1302,7 @@ internal static unsafe class CosmosLinuxRun
             StartPath = run.StartPath,
             HwCap = (uint)X86Base.CpuId(1, 0).Edx,
         };
+        AttachNetwork(run, process); // N5-A: vor dem ersten Linux-Aufruf, alle Prozesse des Laufs teilen UnixNames
         Wire(run, table, process);
 
         // V10: exit_group (oder das Ende des letzten Threads) beendet alle Threads; exit nur den aufrufenden.
@@ -687,6 +1320,11 @@ internal static unsafe class CosmosLinuxRun
         run.ThreadsUsed = 1;
         run.KernelThreads = 1;
         run.Process = process;
+        if (run.Hub != null && process.FileSystem is LinuxFileSystem withDevice)
+        {
+            // Alle Prozesse des Laufs teilen dieses Dateisystem (fork, spawn): ein Hub, eine Fenstergrenze je Prozess.
+            withDevice.ZehosHub = run.Hub;
+        }
 
         // V37: Standardordner der Umgebung (TMPDIR, XDG_*) beschreibbar anlegen; ein vorhandener Ordner bleibt, wie er ist.
         foreach ((string path, uint mode) in LinuxRunEnvironment.DirectoriesFor(run.Envp))
@@ -716,13 +1354,25 @@ internal static unsafe class CosmosLinuxRun
         bool bound = false;
         try
         {
-            // Alle Threads eines Programms auf einer CPU: UserPageTable kennt noch keinen TLB-Shootdown (N4) und lehnt Unmap und
-            // Protect ab, solange eine andere CPU auf der Tabelle läuft. Kindthreads erben die Menge ihres Erzeugers.
+            // N4-S2: Seit dem Cosmos-Patch tlb-shootdown (N4-S1) wirken Unmap und Protect auf allen CPUs, bevor ein Frame frei wird;
+            // die Threads eines Programms laufen deshalb auf der ganzen Menge (Vorgabe seit Tor N4-Z). Mit zehos.linuxsmp=0 wie vor N4
+            // alle Threads auf einer CPU. Kindthreads erben die Menge ihres Erzeugers.
             var cpus = Cosmos.Kernel.System.Threading.ThreadAffinity.Current;
-            if (cpus.Count > 1)
+            bool linuxSmp = CosmosBootOptions.Current.LinuxSmp;
+#if ZEHOS_LINUX_RUN_SMP
+            // N4-S5: Testbau -p:ZehOSLinuxRunSmp=true wirkt wie zehos.linuxsmp=1 (Gastsatz n4smp, test-linux-all.py --linuxsmp 1).
+            linuxSmp = true;
+#elif ZEHOS_LINUX_RUN_NO_SMP
+            // N4-Z: Testbau -p:ZehOSLinuxRunSmp=false wirkt wie zehos.linuxsmp=0 (test-linux-all.py --linuxsmp 0, Gegenstueck zur Vorgabe).
+            linuxSmp = false;
+#endif
+            if (cpus.Count > 1 && !linuxSmp)
             {
-                Cosmos.Kernel.System.Threading.ThreadAffinity.Current = Cosmos.Kernel.System.Threading.CpuSet.Single(cpus.First);
+                cpus = Cosmos.Kernel.System.Threading.CpuSet.Single(cpus.First);
+                Cosmos.Kernel.System.Threading.ThreadAffinity.Current = cpus;
             }
+
+            run.Cpus = cpus;
 
             ResultErr loaded = process.Load(image, elf);
             if (!loaded.IsOK())
@@ -755,6 +1405,7 @@ internal static unsafe class CosmosLinuxRun
         {
             // V19: execve ohne vfork hat den Prozess ersetzt (run.Process und der Hauptthread zeigen auf das neue Abbild).
             process = main.Process;
+            PassOnSignals(run, process);
 
             // Erst wenn kein anderer Thread mehr im Ring 3 oder im Kernel auf dem Adressraum arbeitet, darf er weg.
             WaitForThreads(run, process, main);
@@ -822,8 +1473,25 @@ internal static unsafe class CosmosLinuxRun
     }
 
     /// <summary>Trägt den Thread in <see cref="Running.Threads"/> ein (alle Prozesse des Laufs zusammen); false, wenn voll oder abgebrochen.</summary>
+    /// <summary>
+    /// V43b (laser risk1 P2): Seiten des Kernelstapels eines neuen Threads (<see cref="Cosmos.Kernel.Core.Scheduler.SchedulerThread.DefaultStackSize"/>,
+    /// 256 KiB). Er kommt nicht über <see cref="UserPageTable.AllocateFrame"/> und darf die Reserve deshalb nehmen; 256 Threads wären 64 MiB.
+    /// </summary>
+    private const ulong KernelStackPages = (ulong)Cosmos.Kernel.Core.Scheduler.SchedulerThread.DefaultStackSize / AddressSpaceMap.PageSize;
+
+    /// <summary>
+    /// Belegt einen Platz für einen neuen Thread oder Prozess; false (clone, fork, posix_spawn melden EAGAIN), wenn keiner frei ist oder sein
+    /// Kernelstapel in die Kernel-Reserve griffe (V43b). Die freien Seiten sind ein Schnappschuss ohne Sperre und zählen keine
+    /// zusammenhängenden Läufe; die Prüfung hält die Reserve nur von vielen Threads frei, sie garantiert sie nicht.
+    /// </summary>
     private static bool TakeSlot(Running run, Bridge b)
     {
+        ulong reserved = UserPageTable.ReservedPages;
+        if (reserved != 0 && UserPageTable.FreePages < reserved + KernelStackPages)
+        {
+            return false;
+        }
+
         lock (run.Threads)
         {
             int slot = Array.IndexOf(run.Threads, null);
@@ -892,6 +1560,7 @@ internal static unsafe class CosmosLinuxRun
             UserMode.Enter(b.EntryRip, b.Start.Rsp);
             if (b.Fault && !ReferenceEquals(process, run.Process))
             {
+                ReportFault(process, b);
                 process.RecordFault(b.FaultSignal);
             }
 
@@ -915,6 +1584,7 @@ internal static unsafe class CosmosLinuxRun
             }
 
             process.ThreadGone(b.Linux);
+            PassOnSignals(run, process);
             ReleaseSlot(run, b);
         }
     }
@@ -939,6 +1609,7 @@ internal static unsafe class CosmosLinuxRun
         NativeMemory.Free(probe);
         UserMode.SyscallHandler = &OnSyscall;
         UserMode.FaultHandler = &OnFault;
+        UserMode.ReturnHandler = &OnReturnWork; // N4 IRQ-Signal, Cosmos-Patch user-return-work
         if (!UserMode.Initialize())
         {
             why = "Ring 3 auf dieser CPU nicht verfügbar";
@@ -1008,6 +1679,27 @@ internal static unsafe class CosmosLinuxRun
         me.Frame = frame;
         try
         {
+#if ZEHOS_LINUX_RUN_PROBE
+            if (!me.StackCanary)
+            {
+                me.StackCanary = CosmosKernelStackCanary.Arm(me.Sched, out int canaryReason, out nuint canarySp);
+                if (!me.StackCanary && !me.StackCanaryReported)
+                {
+                    // Review F1 P3: nicht still ohne Prüfung weiterlaufen. Systemaufruf, kein Interruptkontext: Protokoll erlaubt.
+                    me.StackCanaryReported = true;
+                    Interlocked.Increment(ref CosmosKernelStackCanary.Failed);
+                    Serial("LINUX_RUN canary-unarmed reason=" + canaryReason + " sp=0x" + ((ulong)canarySp).ToString("x")
+                        + " base=0x" + (me.Sched?.StackBase ?? 0).ToString("x") + " size=0x" + (me.Sched?.StackSize ?? 0).ToString("x"));
+                }
+            }
+
+#endif
+            if (me.FaultReportPending)
+            {
+                me.FaultReportPending = false;
+                ReportFault(me.Process, me, handled: true);
+            }
+
             // V18 rt_sigreturn: Register aus dem Signalrahmen statt eines Ergebnisses; danach können weitere Signale warten.
             if (frame->Rax == LinuxSignalFrame.RtSigreturn)
             {
@@ -1021,6 +1713,13 @@ internal static unsafe class CosmosLinuxRun
             var args = call;
             long takenBefore = me.Process.SignalsTaken;
             long result = LinuxSyscalls.Dispatch(ref args, me.Process);
+#if ZEHOS_LINUX_RUN_PROBE
+            if (me.StackCanary && !CosmosKernelStackCanary.Intact(me.Sched!))
+            {
+                throw new InvalidOperationException("Kernelstapel übergelaufen (Probe)"); // beendet den Lauf, nicht den Kernel
+            }
+
+#endif
             if (me.Resume)
             {
                 ResumeParent(me, frame);
@@ -1043,6 +1742,88 @@ internal static unsafe class CosmosLinuxRun
         finally
         {
             me.Frame = null;
+        }
+    }
+
+    /// <summary>
+    /// N4 IRQ-Signal: Rückkehr in den Ring 3 nach <see cref="UserMode.RequestWork"/> (Cosmos-Patch user-return-work), auch aus einem Interrupt.
+    /// Läuft wie <see cref="OnSyscall"/> auf dem Kernelstack des Threads mit offenen Interrupts; der Frame trägt alle Register des Programms,
+    /// das fxsave-Abbild liegt darunter. Stellt die anhängigen Signale zu wie nach rt_sigreturn: kein Aufruf, also kein Neustart und kein EINTR.
+    /// </summary>
+    [UnmanagedCallersOnly]
+    private static void OnReturnWork(UserFrame* frame)
+    {
+        Running? run = Volatile.Read(ref current);
+        Bridge? me = run == null ? null : CurrentBridge(run);
+
+        // Ein Kindthread vor seinem ersten Aufruf steht mit genullten Registern auf dem syscall des Elternthreads (Bridge.Pending): kein
+        // Signalrahmen dort, das Signal bleibt anhängig bis zum nächsten Rücksprung. Beim Abbruch verlässt der Thread den Ring 3 ohnehin.
+        if (run == null || me == null || me.Pending || run.Cancelled)
+        {
+            return;
+        }
+
+        me.Frame = frame;
+        try
+        {
+            DeliverSignals(me, frame, new SyscallArgs { Number = -1 }, 0, 0);
+        }
+        catch (Exception exception)
+        {
+            // Wie im Aufruf: Ein Fehler der Brücke beendet das Programm, nicht den Kernel.
+            run.Error = "Signalzustellung: " + exception.GetType().Name + ": " + exception.Message;
+            UserMode.LeaveCurrent(Killed);
+            LeaveAll(run, me, Killed);
+        }
+        finally
+        {
+            me.Frame = null;
+        }
+    }
+
+    /// <summary>
+    /// N4 IRQ-Signal, nach <see cref="UserMode.Enter"/>: Cosmos löscht den Merker von <see cref="UserMode.RequestWork"/> beim Ende von Enter
+    /// (user-return-work ab 2ecd10951). Eine Anfrage zwischen der letzten Rückkehr dieses Threads und diesem Löschen ist damit weg, und hatte
+    /// <see cref="RequestSignalWork"/> einen anderen Thread des Prozesses ausgelassen (Kernelthread noch ohne <see cref="Bridge.Sched"/>), nimmt
+    /// niemand das Signal an den Prozess, bis ein anderer Thread einen Aufruf macht. Jeder Kernelthread betritt den Ring 3 nur einmal (Haupt-,
+    /// Kind- und Prozessthread), ein späteres Enter gibt es nicht; deshalb stößt der Thread hier die übrigen an, solange der Prozess lebt und
+    /// etwas anhängt. An diesen Thread gerichtete Signale (tgkill) verfallen mit ihm wie bei Linux. Ein Anstoß zu viel kostet nur einen leeren
+    /// Durchlauf von <see cref="OnReturnWork"/>.
+    /// </summary>
+    private static void PassOnSignals(Running run, LinuxUserProcess process)
+    {
+        if (process.ExitCode.HasValue || process.PendingSignals == 0)
+        {
+            return;
+        }
+
+        RequestSignalWork(run, process, null);
+    }
+
+    /// <summary>
+    /// N4 IRQ-Signal (<see cref="LinuxUserProcess.OnSignalPending"/>): Die Kernelthreads von <paramref name="process"/> (oder nur der von
+    /// <paramref name="target"/>) stellen vor ihrer nächsten Rückkehr in den Ring 3 zu; <see cref="UserMode.RequestWork"/> stößt ihre CPU an,
+    /// wenn der Merker neu ist. Wer zuerst zurückkehrt, nimmt das Signal, die anderen finden nichts (Maske und Anhängiges stehen im Prozess).
+    /// Der aufrufende Thread nicht: Er stellt nach seinem Aufruf ohnehin zu. Ohne Sperre und ohne Allokation, wie <see cref="CurrentBridge"/>.
+    /// </summary>
+    private static void RequestSignalWork(Running run, LinuxUserProcess process, LinuxThread? target)
+    {
+        SchedulerThread? me = FaultIsolation.CurrentSchedulerThread();
+        Bridge?[] threads = run.Threads;
+        int used = Math.Min(Volatile.Read(ref run.ThreadsUsed), threads.Length);
+        for (int i = 0; i < used; i++)
+        {
+            Bridge? b = Volatile.Read(ref threads[i]);
+            if (b == null || !ReferenceEquals(b.Process, process) || (target != null && !ReferenceEquals(b.Linux, target)))
+            {
+                continue;
+            }
+
+            SchedulerThread? sched = Volatile.Read(ref b.Sched);
+            if (sched != null && !ReferenceEquals(sched, me))
+            {
+                UserMode.RequestWork(sched);
+            }
         }
     }
 
@@ -1081,6 +1862,8 @@ internal static unsafe class CosmosLinuxRun
             return;
         }
 
+        // V45: rcx und r11 aus dem Rahmen gelten; trägt er sie nicht als RIP und RFLAGS (Rahmen einer Ausnahme, V24), kehrt
+        // UserMode.s per iretq zurück statt per sysretq (Cosmos-Patch sigreturn-iretq).
         FromRegs(frame, regs);
         DeliverSignals(me, frame, new SyscallArgs { Number = -1 }, 0, 0);
     }
@@ -1140,6 +1923,7 @@ internal static unsafe class CosmosLinuxRun
         process.CurrentThreadSource = () => CurrentBridge(run)?.Linux ?? process.MainThread;
         process.StartThread = child => StartChild(run, table, process, child);
         process.OnThreadExit = (_, code) => UserMode.LeaveCurrent((ulong)code);
+        process.OnSignalPending = target => RequestSignalWork(run, process, target);
         process.StartVfork = (child, stack) => StartVfork(run, child, stack);
         process.CreatePages = () =>
         {
@@ -1279,6 +2063,7 @@ internal static unsafe class CosmosLinuxRun
 
         child.OnFsBase = UserMode.SetFsBase;
         child.CurrentThreadSource = () => CurrentBridge(run)?.Linux ?? child.MainThread;
+        child.OnSignalPending = target => RequestSignalWork(run, child, target);
         child.CreatePages = () =>
         {
             UserPageTable? created = UserPageTable.TryCreate();
@@ -1360,6 +2145,7 @@ internal static unsafe class CosmosLinuxRun
                 UserMode.Enter(entry, stack);
                 if (b.Fault)
                 {
+                    ReportFault(b.Process, b);
                     b.Process.RecordFault(b.FaultSignal);
                 }
             }
@@ -1371,6 +2157,7 @@ internal static unsafe class CosmosLinuxRun
         finally
         {
             process = b.Process; // V19: execve ohne vfork ersetzt den Prozess auf diesem Thread
+            PassOnSignals(run, process);
 
             // Wie WaitForThreads, nur für diesen Prozess: erst wenn kein eigener Thread mehr läuft, darf der Adressraum weg.
             while (HasOtherThreads(run, process, b))
@@ -1385,9 +2172,45 @@ internal static unsafe class CosmosLinuxRun
                 UserPageTable.UnbindCurrentThread();
             }
 
-            process.ReportEnd(process.WaitStatusOf(9));
-            process.Destroy();
-            ReleaseSlot(run, b);
+            try
+            {
+                process.ReleaseMemoryBeforeReport(); // V50: erst der Speicher, dann der Zombie (wie exit_mm vor exit_notify)
+
+                // N4-S2: Seit dem Cosmos-Abschuss sollte die Tabelle kein Aufheben mehr ablehnen; kommt es doch vor, steht es im Protokoll.
+                int refused = process.RefusedUnmaps;
+                if (refused > 0)
+                {
+                    Serial("[linux-run] pid " + process.Pid + " Tabelle lehnte Aufheben ab: " + refused + " Seiten");
+                }
+            }
+            catch (Exception exception)
+            {
+                run.Error ??= exception.GetType().Name + ": " + exception.Message;
+            }
+            finally
+            {
+                // V50 P3: Ende melden, Ids und Slot freigeben, auch wenn das Schließen einer Datei geworfen hat.
+                try
+                {
+                    try
+                    {
+                        process.ReportEnd(process.WaitStatusOf(9));
+                    }
+                    finally
+                    {
+                        process.Destroy(); // auch wenn ReportEnd wirft, sonst leaken die Ids
+                    }
+                }
+                finally
+                {
+                    ReleaseSlot(run, b);
+                }
+            }
+
+            if (FrameReclaim.ShouldCollectAtExit(UserPageTable.FreePages, UserPageTable.TotalPages, UserPageTable.ReservedPages))
+            {
+                GC.Collect();
+            }
         }
     }
 
@@ -1416,10 +2239,11 @@ internal static unsafe class CosmosLinuxRun
         }
 
         bool busError = false; // V30-P3: Dateiseite nicht lesbar, Linux schickt SIGBUS statt SIGSEGV
+        bool outOfMemory = false; // V43: kein Frame mehr (Kernel-Reserve), Linux beendet mit SIGKILL (OOM-Killer)
         try
         {
             // Im vfork-Kind leitet der Prozess an den Speicher des Elternprozesses weiter (V15).
-            if (vector == PageFault && me.Process.HandlePageFault(address, error, out busError))
+            if (vector == PageFault && me.Process.HandlePageFault(address, error, out busError, out outOfMemory))
             {
                 return 1;
             }
@@ -1438,10 +2262,19 @@ internal static unsafe class CosmosLinuxRun
 
         // V24: Hat der Prozess einen Handler für das Signal, läuft er statt des Prozessendes (Linux force_sig_fault). Nicht im vfork-Kind:
         // Es läuft auf dem Kernelthread und im Speicher des Elternprozesses, ein Handler mit siglongjmp darin bliebe ungeprüft.
+        ulong faultRip = frame->Rip; // DeliverFault setzt den Rahmen auf den Handler
         try
         {
-            if (!me.Process.InVfork && DeliverFault(me, frame, vector, error, address, busError))
+            // V43: Ohne Speicher kein Handler: Er bräuchte selbst Seiten (Stack, Absturzbericht), SIGKILL lässt sich nicht abfangen.
+            if (!outOfMemory && !me.Process.InVfork && DeliverFault(me, frame, vector, error, address, busError))
             {
+                // Nur merken (kein Protokoll im Ausnahmehandler); Fault bleibt false, der Thread läuft im Handler weiter.
+                me.FaultVector = vector;
+                me.FaultSignal = busError ? LinuxFault.SigBus : SignalOf(vector);
+                me.FaultError = error;
+                me.FaultAddress = address;
+                me.FaultRip = faultRip;
+                me.FaultReportPending = true;
                 return 1;
             }
         }
@@ -1452,10 +2285,13 @@ internal static unsafe class CosmosLinuxRun
 
         // V15: Eine Ausnahme in einem Kindprozess (nach execve) beendet nur ihn; sein Thread meldet sie nach dem Verlassen.
         // Im vfork-Kind (vor execve) bricht sie den ganzen Lauf ab: Der Thread trägt die Register des blockierten Elternthreads.
-        int signal = busError ? LinuxFault.SigBus : SignalOf(vector);
+        int signal = outOfMemory ? LinuxFault.SigKill : busError ? LinuxFault.SigBus : SignalOf(vector);
         me.Fault = true;
         me.FaultVector = vector;
         me.FaultSignal = signal;
+        me.FaultError = error;
+        me.FaultAddress = address;
+        me.FaultRip = frame->Rip;
         if (!ReferenceEquals(me.Process, run.Process) && !me.Process.InVfork)
         {
             return 0;
@@ -1491,11 +2327,60 @@ internal static unsafe class CosmosLinuxRun
         return true;
     }
 
+    /// <summary>
+    /// V38: Eine Ausnahme ohne Handler beendet einen Kindprozess sonst still (nur der Wartestatus des Elternprozesses trägt das Signal).
+    /// Eine Zeile ins serielle Protokoll mit Prozess, Thread, Vektor, Fehlercode, Adresse und RIP samt Ort (Bibliothek+Versatz). Läuft im
+    /// Threadkontext nach dem Verlassen des Ring 3 (OnFault darf weder allokieren noch protokollieren); der Adressraum lebt noch, denn er
+    /// wird erst nach dem letzten Thread des Prozesses freigegeben. Der Hauptprozess des Laufs meldet seine Ausnahme schon über Describe.
+    /// </summary>
+    private static void ReportFault(LinuxUserProcess process, Bridge b, bool handled = false)
+    {
+        try
+        {
+            Serial((handled ? "LINUXRUN FAULT HANDLER pid " : "LINUXRUN FAULT pid ") + process.Pid + " tid " + b.Linux.Tid + " " + process.ExePath + " signal " + b.FaultSignal
+                + " Ausnahme " + b.FaultVector + " Fehlercode 0x" + b.FaultError.ToString("x") + " Adresse 0x" + b.FaultAddress.ToString("x")
+                + " (" + process.DescribeAddress(b.FaultAddress) + ") RIP 0x" + b.FaultRip.ToString("x") + " (" + process.DescribeAddress(b.FaultRip) + ")");
+        }
+        catch (Exception)
+        {
+            // Nur Diagnose: Ein Fehler beim Beschreiben darf das Prozessende nicht verhindern.
+        }
+    }
+
     private static readonly CosmosLinuxHost Host = new();
 
     /// <summary>Zeit, Zufall, Schlafen und Speicher für die Aufrufe aus V2b (clock_gettime, getrandom, poll mit Frist) und V13 (sysinfo).</summary>
-    private sealed class CosmosLinuxHost : ILinuxHost, ILinuxSystemInfo
+    private sealed class CosmosLinuxHost : ILinuxHost, ILinuxSystemInfo, ILinuxCpus
     {
+        /// <summary>N4-S2: Größe der Laufmenge (<see cref="Running.Cpus"/>); ohne Lauf des Aufrufers eine CPU.</summary>
+        public int CpuCount => Current() is Running run ? Math.Min(run.Cpus.Count, 64) : 1;
+
+        /// <summary>Platz der aktuellen CPU in der Laufmenge, gezählt dicht ab 0; ohne Allokation, ohne Sperre.</summary>
+        public int CurrentCpu
+        {
+            get
+            {
+                if (Current() is not Running run)
+                {
+                    return 0;
+                }
+
+                // Der Thread kann gleich danach umziehen; getcpu verspricht auch unter Linux nur einen Augenblickswert.
+                uint here = Cosmos.Kernel.System.Threading.KernelCpus.Current;
+                var cpus = run.Cpus;
+                int index = 0;
+                for (uint cpu = 0; cpu < here && index < 63; cpu++)
+                {
+                    if (cpus.Contains(cpu))
+                    {
+                        index++;
+                    }
+                }
+
+                return cpus.Contains(here) ? index : 0;
+            }
+        }
+
         /// <summary>sysinfo (V13): dieselbe Quelle wie <c>CosmosSystemInfo.MemoryText</c> und die Speicherzeilen der Proben.</summary>
         public bool TryGetMemory(out ulong totalBytes, out ulong freeBytes)
         {
@@ -1553,14 +2438,18 @@ internal static unsafe class CosmosLinuxRun
     }
 
     /// <summary>Seiten über eine <see cref="UserPageTable"/>; Frames liest und schreibt der Kernel über das HHDM.</summary>
-    private sealed class CosmosUserPages : IUserPages
+    private sealed class CosmosUserPages : IUserPages, IUserPagesQuery, IUserPagesRange, IUserPagesReserve
     {
+        /// <summary>Höchstens so viele Tabellen legt ein Abbilden an (PDPT, PD, PT; die PML4 entsteht mit der Tabelle).</summary>
+        private const ulong TablesPerMap = 3;
+
         private readonly UserPageTable _table;
 
         public CosmosUserPages(UserPageTable table) => _table = table;
 
         public UserPageTable Table => _table;
 
+        // V47: Sammeln vor ENOMEM geschieht nicht hier (der Aufrufer hält _memGate, _gate oder StorageLock), sondern im Aufrufer ohne Sperre.
         public ulong AllocateFrame() => UserPageTable.AllocateFrame();
 
         public void FreeFrame(ulong frame) => UserPageTable.FreeFrame(frame);
@@ -1570,7 +2459,36 @@ internal static unsafe class CosmosLinuxRun
         public bool Map(ulong page, ulong frame, MapAccess access) =>
             access != MapAccess.None && _table.TryMap(page, frame, access == MapAccess.ReadWrite, access == MapAccess.ReadExecute);
 
+        // #735 Review P2-1: wie AllocateFrame (Cosmos aKeepFree) die Kernel-Reserve freihalten, hier für die Tabellen eines Abbildens ohne
+        // neuen Frame. Schnappschuss ohne Sperre wie TakeSlot: hält die Reserve von vielen Abbildungen frei, garantiert sie nicht.
+        public bool TablesMayGrow
+        {
+            get
+            {
+                ulong reserved = UserPageTable.ReservedPages;
+                return reserved == 0 || UserPageTable.FreePages >= reserved + TablesPerMap;
+            }
+        }
+
         public bool Unmap(ulong page) => _table.Unmap(page) != 0 || !_table.TryTranslate(page, false, out _);
+
+        // N4-S2: ein Abschuss für alle Seiten (Cosmos tlb-shootdown). Frame 0 heißt "war nicht abgebildet"; abgelehnt ist eine Seite
+        // nur, wenn sie danach noch abgebildet ist (wie Unmap oben).
+        public void UnmapRange(ulong start, int count, Span<bool> gone)
+        {
+            Span<ulong> frames = stackalloc ulong[count];
+            _ = _table.UnmapRange(start, count, frames);
+            for (int i = 0; i < count; i++)
+            {
+                gone[i] = frames[i] != 0 || !_table.TryTranslate(start + (ulong)i * AddressSpaceMap.PageSize, false, out _);
+            }
+        }
+
+        public bool ProtectRange(ulong start, int count, MapAccess access) =>
+            access != MapAccess.None && _table.TryProtectRange(start, count, access == MapAccess.ReadWrite, access == MapAccess.ReadExecute);
+
+        public bool MapsTo(ulong page, ulong frame, bool write) =>
+            _table.TryTranslate(page, write, out ulong physical) && (physical & ~(AddressSpaceMap.PageSize - 1)) == frame;
 
         public void DestroyTable() => _table.Dispose();
     }

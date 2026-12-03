@@ -170,6 +170,75 @@ public sealed class LinuxProcessWaitTests
         return (mid, grand!);
     }
 
+    /// <summary>Startet unter <paramref name="parent"/> (schon nach execve) ein Kind per vfork und execve.</summary>
+    private static LinuxUserProcess SpawnUnder(LinuxUserProcess parent)
+    {
+        LinuxUserProcess? grand = null;
+        LinuxUserProcess? vforked = null;
+        parent.StartVfork = (c, _) =>
+        {
+            vforked = c;
+            c.CreatePages = () => new Pages();
+            c.StartExec = (n, _) =>
+            {
+                grand = n;
+                return true;
+            };
+            return true;
+        };
+        Assert.AreEqual(0L, Sys(parent, LinuxSyscalls.Clone, Spawn));
+        Assert.AreEqual(0L, vforked!.Exec("/hello", ["/hello"], []));
+        vforked.Release();
+        return grand!;
+    }
+
+    [TestMethod]
+    public void LebenderEnkelUnterZombieKindBleibtErreichbar()
+    {
+        // N5-J F7 (Review P2): H -> G (Zombie, nicht geerntet) -> X (lebt). Räumt ein späterer Waisentod die Halterliste auf, darf H nicht
+        // fallen, sonst findet kill(X) nichts mehr.
+        var r = new Root();
+        (LinuxUserProcess h, LinuxUserProcess g) = SpawnGrandchild(r);
+        LinuxUserProcess x = SpawnUnder(g);
+        int killed = 0;
+        x.OnKilled = _ => killed++;
+        h.ReportEnd(LinuxWaitStatus.Exited(0));
+        h.Destroy();
+        Assert.AreEqual((long)h.Pid, r.Wait4(h.Pid, 0, 0));
+        Assert.AreEqual(1, r.P.OrphanHolders.Length, "h hält den lebenden g");
+        // g endet, ist aber (noch) nicht aus der Liste von h ausgetragen (Fenster zwischen ReportEnd und FreeIds): Zombie mit lebendem x
+        g.ReportEnd(LinuxWaitStatus.Exited(0));
+
+        // Anderer Waisentod löst die Aufräumrunde aus
+        (LinuxUserProcess h2, LinuxUserProcess g2) = SpawnGrandchild(r);
+        h2.ReportEnd(LinuxWaitStatus.Exited(0));
+        h2.Destroy();
+        Assert.AreEqual((long)h2.Pid, r.Wait4(h2.Pid, 0, 0));
+        CollectionAssert.Contains(r.P.OrphanHolders, h, "h muss bleiben: unter dem Zombie lebt ein Nachfahre");
+        Assert.AreEqual(0L, Sys(r.P, KillNr, (ulong)x.Pid, 0), "kill(x) findet den Enkel hinter dem Zombie");
+        Assert.AreEqual(0L, Sys(r.P, KillNr, (ulong)x.Pid, 9));
+        Assert.AreEqual(1, killed);
+    }
+
+    [TestMethod]
+    public void WaisenhalterBleibenNichtFuerImmerInDerListe()
+    {
+        // N5-J F7: Schleife fork; Kind forkt Enkel und endet; Eltern ernten. Tote Halter ohne laufendes Kind dürfen nicht anwachsen.
+        var r = new Root();
+        for (int i = 0; i < 12; i++)
+        {
+            (LinuxUserProcess mid, LinuxUserProcess grand) = SpawnGrandchild(r);
+            mid.ReportEnd(LinuxWaitStatus.Exited(0));
+            mid.Destroy();
+            Assert.AreEqual((long)mid.Pid, r.Wait4(mid.Pid, 0, 0));
+            Assert.AreEqual(1, r.P.OrphanHolders.Length, "Halter, solange der Enkel läuft");
+            grand.ReportEnd(LinuxWaitStatus.Exited(0));
+            grand.Destroy();
+        }
+
+        Assert.IsTrue(r.P.OrphanHolders.Length <= 1, "höchstens der letzte Halter; war: " + r.P.OrphanHolders.Length);
+    }
+
     [TestMethod]
     public void KillErreichtDenWaisenHinterEinemZombie()
     {
@@ -362,15 +431,15 @@ public sealed class LinuxProcessWaitTests
         Assert.IsTrue(r.P.SignalWaiting);
         Assert.IsTrue(r.P.TakeSignal(out LinuxSignalDelivery d));
         Assert.AreEqual((17, 1, a.Pid, 3), (d.Signal, d.Code, d.Pid, d.Status), "CLD_EXITED mit Exitcode");
-        Assert.AreEqual(1UL << 16, r.P.Signals.Blocked, "im Handler blockiert");
-        r.P.Signals.Blocked = 0;
+        Assert.AreEqual(1UL << 16, r.P.MainThread.Blocked, "im Handler blockiert");
+        r.P.MainThread.Blocked = 0;
         b.ReportEnd(LinuxWaitStatus.Signaled(9));
         Assert.IsTrue(r.P.TakeSignal(out d));
         Assert.AreEqual((2, b.Pid, 9), (d.Code, d.Pid, d.Status), "CLD_KILLED mit Signal");
         Assert.AreEqual(a.Pid, r.Wait4(a.Pid, 0, 0), "Zombie bleibt für wait4");
 
         r.P.Signals.Handler[17] = 0; // SIG_DFL, nicht blockiert: ignoriert, nichts anhängig
-        r.P.Signals.Blocked = 0;
+        r.P.MainThread.Blocked = 0;
         LinuxUserProcess c = r.Spawn();
         c.ReportEnd(LinuxWaitStatus.Exited(0));
         Assert.AreEqual(0UL, r.P.PendingSignals);
@@ -576,6 +645,97 @@ public sealed class LinuxProcessWaitTests
         Assert.AreEqual(0L, Sys(r.P, KillNr, RootPid, 15));
         Assert.AreEqual(143, r.P.ExitCode);
         Assert.AreEqual(15, r.P.TerminatedBySignal);
+    }
+
+    [TestMethod]
+    public void SignalNachExitGroupLaesstDessenStatus()
+    {
+        // Risiko-Review 2, P3-9: exit_group(0) kam zuerst; ein Signal mit Standardaktion danach darf den Status nicht auf "signal 15" drehen.
+        var r = new Root();
+        r.P.Exit(0);
+        Assert.AreEqual(0L, Sys(r.P, KillNr, RootPid, 15));
+        Assert.AreEqual(0, r.P.ExitCode);
+        Assert.IsNull(r.P.TerminatedBySignal);
+        r.P.RecordFault(11);
+        Assert.IsNull(r.P.TerminatedBySignal, "auch der Fehler eines Geschwisters nach exit_group nicht");
+    }
+
+    [TestMethod]
+    public void ExitGroupGegenSignalGleichzeitigErgibtEinenStatus()
+    {
+        // S3-Review P3-1: exit_group(0) und ein Signal mit Standardaktion auf zwei Threads gleichzeitig. Gewinnt einer, gilt sein Status ganz:
+        // ExitCode 0 ohne Signal oder 143 mit Signal 15, nie ExitCode 0 zu "signal 15" (getrennte Sperrabschnitte in Terminate und Exit).
+        int exitWon = 0, signalWon = 0;
+        for (int round = 0; round < 300; round++)
+        {
+            var r = new Root();
+            using var start = new Barrier(2);
+            Task exit = Task.Run(() =>
+            {
+                start.SignalAndWait();
+                r.P.Exit(0);
+            });
+            Task kill = Task.Run(() =>
+            {
+                start.SignalAndWait();
+                Sys(r.P, KillNr, RootPid, 15);
+            });
+            Task.WaitAll(exit, kill);
+            if (r.P.TerminatedBySignal == null)
+            {
+                Assert.AreEqual(0, r.P.ExitCode, $"Runde {round}");
+                exitWon++;
+            }
+            else
+            {
+                Assert.AreEqual(15, r.P.TerminatedBySignal, $"Runde {round}");
+                Assert.AreEqual(143, r.P.ExitCode, $"Runde {round}: Signal ohne seinen Code");
+                signalWon++;
+            }
+        }
+
+        Assert.AreEqual(300, exitWon + signalWon);
+    }
+
+    [TestMethod]
+    public void SigactionTauschGleichzeitigLiestNieEineHalbeAktion()
+    {
+        // S3-Review P3-2: ExchangeSignalAction tauscht Handler, Flags, Restorer und Maske unter _threadGate. Ein Leser auf einem anderen
+        // Thread sieht immer alle vier Werte einer Aktion, nie eine Mischung aus alter und neuer.
+        var r = new Root();
+        const int Rounds = 100_000;
+        using var start = new Barrier(2);
+        Task writer = Task.Run(() =>
+        {
+            Span<ulong> action = stackalloc ulong[4];
+            start.SignalAndWait();
+            for (int i = 0; i < Rounds; i++)
+            {
+                ulong v = (ulong)(i & 1) + 0x1000;
+                action[0] = v;
+                action[1] = v;
+                action[2] = v;
+                action[3] = v;
+                r.P.ExchangeSignalAction(10, set: true, action);
+            }
+        });
+        int torn = 0;
+        Task reader = Task.Run(() =>
+        {
+            Span<ulong> action = stackalloc ulong[4];
+            start.SignalAndWait();
+            for (int i = 0; i < Rounds; i++)
+            {
+                r.P.ExchangeSignalAction(10, set: false, action);
+                if (action[0] != action[1] || action[1] != action[2] || action[2] != action[3])
+                {
+                    torn++;
+                }
+            }
+        });
+        Task.WaitAll(writer, reader);
+        Assert.AreEqual(0, torn, "halb geschriebene Aktion gelesen");
+        Assert.AreEqual(0x1001UL, r.P.Signals.Handler[10]);
     }
 
     [TestMethod]

@@ -116,6 +116,12 @@ internal sealed class LinuxUnixNames
     /// <summary>V27: Ports von AF_INET-Sockets (nur Loopback) desselben Laufs.</summary>
     public LinuxInetPorts Ports { get; } = new();
 
+    /// <summary>
+    /// N5-A: Netz nach außen und DNS-Dienst des Laufs oder null (nur Loopback wie V27). Gesetzt beim Start, bevor ein Thread des Laufs läuft;
+    /// danach nur gelesen.
+    /// </summary>
+    public LinuxInetNet? Net { get; set; }
+
     /// <summary>Bytes eins zu eins in Zeichen (ohne Encoding.Latin1, das im Kernel nicht belegt ist).</summary>
     public static string KeyOf(ReadOnlySpan<byte> name)
     {

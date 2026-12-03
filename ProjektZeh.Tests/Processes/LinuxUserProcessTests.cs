@@ -21,7 +21,7 @@ public sealed class LinuxUserProcessTests
     private const ulong NotPresentRead = 0x4, NotPresentWrite = 0x6, NotPresentFetch = 0x14, PresentWrite = 0x7;
 
     /// <summary>Seitentabelle als Wörterbuch; zählt, was der Prozess abbildet und freigibt.</summary>
-    private sealed class FakePages : IUserPages
+    internal sealed class FakePages : IUserPages, IUserPagesQuery, IUserPagesRange
     {
         public readonly Dictionary<ulong, byte[]> Frames = new();
         public readonly Dictionary<ulong, (ulong Frame, MapAccess Access)> Mapped = new();
@@ -57,6 +57,9 @@ public sealed class LinuxUserProcessTests
             return true;
         }
 
+        public bool MapsTo(ulong page, ulong frame, bool write) =>
+            Mapped.TryGetValue(page, out var m) && m.Frame == frame && (!write || m.Access == MapAccess.ReadWrite);
+
         public bool Unmap(ulong page)
         {
             if (RefuseUnmap && Mapped.ContainsKey(page)) return false;
@@ -68,6 +71,39 @@ public sealed class LinuxUserProcessTests
         {
             Mapped.Clear();
             Events.Add("table");
+        }
+
+        // N4-S2: Länge jedes Bereichsaufrufs (ein Abschuss je Aufruf).
+        public readonly List<int> UnmapRanges = new();
+        public readonly List<int> ProtectRanges = new();
+
+        public void UnmapRange(ulong start, int count, Span<bool> gone)
+        {
+            Assert.IsTrue(count >= 1 && count <= gone.Length, "Länge");
+            UnmapRanges.Add(count);
+            for (int i = 0; i < count; i++)
+            {
+                gone[i] = Unmap(start + (ulong)i * Page);
+            }
+        }
+
+        public bool ProtectRange(ulong start, int count, MapAccess access)
+        {
+            Assert.AreNotEqual(MapAccess.None, access);
+            ProtectRanges.Add(count);
+            if (RefuseUnmap || RefuseMap) return false; // abgelehnt: der Prozess fällt auf Seite für Seite zurück
+            for (int i = 0; i < count; i++)
+            {
+                if (!Mapped.ContainsKey(start + (ulong)i * Page)) return false;
+            }
+
+            for (int i = 0; i < count; i++)
+            {
+                ulong page = start + (ulong)i * Page;
+                Mapped[page] = (Mapped[page].Frame, access);
+            }
+
+            return true;
         }
     }
 
@@ -159,8 +195,44 @@ public sealed class LinuxUserProcessTests
         Assert.IsFalse(process.HandlePageFault(image.StackBottom - Page, NotPresentRead), "Schutzseite");
         Assert.IsFalse(process.HandlePageFault(0x10_0000_0000, NotPresentRead), "unbelegt");
         Assert.IsFalse(process.HandlePageFault(ElfLoader.UserEnd + 5, NotPresentRead), "über dem Benutzerraum");
-        Assert.IsFalse(process.HandlePageFault(Data + Page, NotPresentWrite), "schon abgebildet");
+        // V38: "nicht vorhanden" auf einer inzwischen abgebildeten Seite: ein anderer Thread war schneller, der Befehl wird wiederholt.
+        Assert.IsTrue(process.HandlePageFault(Data + Page, NotPresentWrite), "schon abgebildet (gleichzeitiger Fehler)");
+        Assert.AreEqual(MapAccess.ReadWrite, pages.Mapped[Data + Page].Access);
+        Assert.IsTrue(process.HandlePageFault(Code, NotPresentFetch), "Codeseite, die ein anderer Thread schon holte (WebContent)");
+        Assert.IsTrue(process.HandlePageFault(Data + Page, PresentWrite), "V38b: Seite schon schreibbar abgebildet, Befehl wiederholen");
+        Assert.AreEqual(MapAccess.ReadWrite, pages.Mapped[Data + Page].Access);
         Assert.IsTrue(process.HandlePageFault(image.StackBottom, NotPresentWrite), "Stack wächst bei Bedarf");
+    }
+
+    [TestMethod]
+    public void PresentWriteFaultAfterProtectToWriteIsRetried()
+    {
+        // V38b: Thread A schreibt auf eine nur lesbare Seite (#PF vorhanden+schreiben), Thread B macht sie per mprotect schreibbar,
+        // bevor A _memGate bekommt. Linux wiederholt den Befehl; vorher endete A mit SIGSEGV.
+        var (process, pages, _, _) = Start();
+        ulong a = process.MapAnonymous(2 * Page, 3);
+        Assert.IsTrue(process.TryWrite(a, new byte[] { 7 }));
+        Assert.IsTrue(process.Protect(a, 2 * Page, 1));
+        ulong frame = pages.Mapped[a].Frame;
+        Assert.IsFalse(process.HandlePageFault(a + 8, PresentWrite), "noch nur lesbar: Schutzverletzung bleibt");
+
+        Assert.IsTrue(process.Protect(a, Page, 3));
+        int frames = process.FrameCount;
+        Assert.IsTrue(process.HandlePageFault(a + 8, PresentWrite), "inzwischen schreibbar: wiederholen");
+        Assert.AreEqual(frame, pages.Mapped[a].Frame, "derselbe Frame, nichts neu geholt");
+        Assert.AreEqual(MapAccess.ReadWrite, pages.Mapped[a].Access);
+        Assert.AreEqual(frames, process.FrameCount);
+        byte[] back = new byte[1];
+        Assert.IsTrue(process.TryRead(a, back));
+        Assert.AreEqual(7, back[0], "Inhalt erhalten");
+
+        // Gegenproben: zweite Seite weiter nur lesbar; Karte erlaubt, Tabelle noch nicht (sonst endlose Wiederholung); Ausführen.
+        Assert.IsFalse(process.HandlePageFault(a + Page, PresentWrite), "Nachbarseite weiter nur lesbar");
+        pages.Mapped[a] = (frame, MapAccess.Read);
+        Assert.IsFalse(process.HandlePageFault(a, PresentWrite), "Tabelle noch nur lesbar: keine Wiederholungsschleife");
+        pages.Mapped[a] = (frame, MapAccess.ReadWrite);
+        Assert.IsFalse(process.HandlePageFault(a, PresentWrite | 0x10), "Ausführfehler bleibt Schutzverletzung");
+        Assert.IsFalse(process.HandlePageFault(a, PresentWrite & ~2UL), "Lesefehler auf vorhandener Seite bleibt Schutzverletzung");
     }
 
     [TestMethod]
@@ -170,6 +242,23 @@ public sealed class LinuxUserProcessTests
         var (process, pages, _, _) = Start(maxBytes: (ulong)loaded * Page);
         Assert.IsFalse(process.HandlePageFault(Data + Page, NotPresentWrite));
         Assert.IsFalse(pages.Mapped.ContainsKey(Data + Page));
+    }
+
+    [TestMethod]
+    public void FaultWithoutFrameReportsOutOfMemory()
+    {
+        // V43: Verweigert der Kernel den Frame (Reserve), meldet der Fehler "kein Speicher": Der Lauf beendet den Prozess mit SIGKILL
+        // wie der OOM-Killer von Linux, statt SIGSEGV an einen Handler zu geben, der selbst wieder Speicher braucht.
+        var (process, pages, image, _) = Start();
+        pages.Limit = pages.Frames.Count;
+        Assert.IsFalse(process.HandlePageFault(Data + Page, NotPresentWrite, out bool bus, out bool noMemory));
+        Assert.IsTrue(noMemory);
+        Assert.IsFalse(bus);
+        Assert.IsFalse(process.HandlePageFault(Code, PresentWrite, out _, out noMemory), "Schutzverletzung");
+        Assert.IsFalse(noMemory, "Schutzverletzung ist kein Speichermangel");
+        pages.Limit = int.MaxValue;
+        Assert.IsTrue(process.HandlePageFault(Data + Page, NotPresentWrite, out _, out noMemory));
+        Assert.IsFalse(noMemory);
     }
 
     [TestMethod]
@@ -295,6 +384,78 @@ public sealed class LinuxUserProcessTests
         Assert.IsFalse(process.Discard(ElfLoader.UserEnd, Page));
     }
 
+    private static readonly int[] ExpectedUnmapRuns = { 64, 64, 1, 1 };
+    private static readonly int[] SinglePageRun = { 1 };
+
+    [TestMethod]
+    public void UnmapCollectsContiguousPages()
+    {
+        // N4-S2: ein Bereichsaufruf je Folge zusammenhängender Seiten mit Frame, höchstens 64 Seiten je Aufruf.
+        var (process, pages, _, _) = Start();
+        ulong a = process.MapAnonymous(200 * Page, 3);
+        for (int i = 0; i < 130; i++)
+        {
+            Assert.IsTrue(process.TryWrite(a + (ulong)i * Page, new byte[] { 1 }));
+        }
+
+        Assert.IsTrue(process.TryWrite(a + 140 * Page, new byte[] { 1 }));
+        int frames = process.FrameCount;
+        Assert.IsTrue(process.Unmap(a + Page, 199 * Page));
+        CollectionAssert.AreEquivalent(ExpectedUnmapRuns, pages.UnmapRanges);
+        Assert.AreEqual(frames - 130, process.FrameCount);
+        Assert.IsTrue(pages.Mapped.ContainsKey(a), "Seite vor dem Bereich bleibt");
+        Assert.AreEqual(0, process.RefusedUnmaps);
+
+        // madvise(DONTNEED) nimmt denselben Weg; der Bereich bleibt, der nächste Zugriff liest Nullen.
+        pages.UnmapRanges.Clear();
+        Assert.IsTrue(process.Discard(a, Page));
+        CollectionAssert.AreEqual(SinglePageRun, pages.UnmapRanges);
+        byte[] b = new byte[1];
+        Assert.IsTrue(process.TryRead(a, b));
+        Assert.AreEqual(0, b[0]);
+        process.Destroy();
+        Assert.AreEqual(0, pages.Frames.Count);
+    }
+
+    private static readonly int[] ThreePageRun = { 3 };
+    private static readonly int[] ThreePageRunTwice = { 3, 3 };
+
+    [TestMethod]
+    public void ProtectChangesRangeInPlace()
+    {
+        // N4-S2: mprotect ändert die Rechte abgebildeter Seiten in einem Bereichsaufruf, ohne Aufheben; Frames und Inhalt bleiben.
+        var (process, pages, _, _) = Start();
+        ulong a = process.MapAnonymous(3 * Page, 3);
+        for (int i = 0; i < 3; i++)
+        {
+            Assert.IsTrue(process.TryWrite(a + (ulong)i * Page, new byte[] { (byte)(i + 1) }));
+        }
+
+        ulong frame = pages.Mapped[a].Frame;
+        Assert.IsTrue(process.Protect(a, 3 * Page, 1));
+        CollectionAssert.AreEqual(ThreePageRun, pages.ProtectRanges);
+        Assert.AreEqual(0, pages.UnmapRanges.Count, "nicht aufgehoben");
+        Assert.AreEqual(MapAccess.Read, pages.Mapped[a + 2 * Page].Access);
+        Assert.AreEqual(frame, pages.Mapped[a].Frame);
+
+        // PROT_NONE hebt in einem Bereichsaufruf auf, die Frames bleiben beim Prozess.
+        int frames = process.FrameCount;
+        Assert.IsTrue(process.Protect(a, 3 * Page, 0));
+        CollectionAssert.AreEqual(ThreePageRun, pages.UnmapRanges);
+        Assert.AreEqual(0, pages.Mapped.Count(m => m.Key >= a && m.Key < a + 3 * Page));
+        Assert.AreEqual(frames, process.FrameCount);
+
+        // Zurück auf RW: die Tabelle lehnt den Bereich ab (nichts abgebildet), der Prozess bildet Seite für Seite neu ab.
+        Assert.IsTrue(process.Protect(a, 3 * Page, 3));
+        CollectionAssert.AreEqual(ThreePageRunTwice, pages.ProtectRanges);
+        Assert.AreEqual(MapAccess.ReadWrite, pages.Mapped[a + Page].Access);
+        byte[] b = new byte[1];
+        Assert.IsTrue(process.TryRead(a + 2 * Page, b));
+        Assert.AreEqual(3, b[0], "Inhalt über die Schutzwechsel erhalten");
+        process.Destroy();
+        Assert.AreEqual(0, pages.Frames.Count);
+    }
+
     [TestMethod]
     public void RefusedUnmapKeepsTheFrame()
     {
@@ -305,6 +466,7 @@ public sealed class LinuxUserProcessTests
         int frames = process.FrameCount;
         Assert.IsTrue(process.Unmap(a, Page));
         Assert.AreEqual(frames, process.FrameCount, "abgebildet: nicht frei");
+        Assert.AreEqual(1, process.RefusedUnmaps, "N4-S2: gezählt");
 
         // Die Seite bleibt gesperrt: kein neuer Bereich mit dem alten Frame, kein Kernelzugriff, Fehler brechen ab.
         ulong b = process.MapAnonymous(Page, 3);
@@ -1022,6 +1184,29 @@ public sealed class LinuxUserProcessTests
         Assert.AreEqual(0L, shared.ReleaseChecked());
     }
 
+    [TestMethod]
+    public void AdresseBeschreibenNenntDateiVersatzOderBereich()
+    {
+        // V38: Für die Serial-Zeile einer Ausnahme ohne Handler: Datei mit Dateioffset und Versatz ab der Abbildung mit Offset 0, ein Ausschnitt
+        // ab Offset 0x1000 an anderer Stelle nennt nur den Dateioffset, anonymer Speicher seinen Bereich, Unbelegtes "ungemappt".
+        var (process, _) = StartWithFile(3 * (int)Page);
+        long fd = OpenIcu(process, LinuxFileSystem.ORdOnly);
+        long at = Sys(process, LinuxSyscalls.Mmap, 0, 3 * Page, ProtR, MapPrivateFlag, (ulong)fd, 0);
+        Assert.IsTrue(at > 0, "mmap " + at);
+        ulong b = (ulong)at;
+        Assert.AreEqual("/icu.dat Dateioffset 0x1010 Basis 0x" + b.ToString("x", System.Globalization.CultureInfo.InvariantCulture) + "+0x1010", process.DescribeAddress(b + Page + 0x10));
+
+        ulong anon = (ulong)Sys(process, LinuxSyscalls.Mmap, 0, Page, ProtRW, MapAnon, ulong.MaxValue, 0);
+        string anonText = process.DescribeAddress(anon + 8);
+        StringAssert.StartsWith(anonText, "anon 0x"); // Nachbarn gleicher Rechte verschmelzen, die Grenzen hängen vom Aufbau ab
+        StringAssert.EndsWith(anonText, " rw-");
+        Assert.AreEqual("ungemappt", process.DescribeAddress(0x7000_0000_0000));
+
+        Assert.AreEqual(0L, Sys(process, LinuxSyscalls.Munmap, b, Page), "Abbildung mit Offset 0 weg");
+        Assert.AreEqual("/icu.dat Dateioffset 0x2004", process.DescribeAddress(b + (2 * Page) + 4));
+        process.Destroy();
+    }
+
     private sealed class FailingSource : ILinuxPageSource
     {
         public int Refs { get; private set; } = 1;
@@ -1188,6 +1373,53 @@ public sealed class TerminalDescriptorTests
         Assert.AreEqual("ab", TerminalDescriptor.Printable("ab\r\x1b[0m"), "\\r vor Steuerfolgen ist noch Zeilenende (Review P3 a)");
         Assert.AreEqual("neu", TerminalDescriptor.Printable("alt\r\x1b[Kneu"), "\\r ESC[K Text");
         Assert.AreEqual("x", TerminalDescriptor.Printable("abc\r\bx"));
+    }
+
+    [TestMethod]
+    public void FormatZeichenUndZeichensatzFolgenFallenWeg()
+    {
+        // Issue #735 P3-4: Bidi-Steuerzeichen, Nullbreiten und Zeilentrenner zeigt das Fenster nicht (sie verschleierten Text).
+        Assert.AreEqual("abcdefgh", TerminalDescriptor.Printable("a\u200Bb\u200Fc\u2028d\u202Ee\u2066f\u2069g\uFEFFh\u061C"));
+        Assert.AreEqual("[exit 0] x", TerminalDescriptor.Printable("[exit 0] \u202Ex"));
+        Assert.AreEqual("äöü€", TerminalDescriptor.Printable("äöü€"), "gewöhnliche Zeichen bleiben");
+        // ESC mit Zwischenbytes (ECMA-35, etwa ESC ( B aus tput sgr0) endet erst mit dem Endbyte; das B war sichtbar.
+        Assert.AreEqual("rot", TerminalDescriptor.Printable("\x1b(Brot\x1b[m"));
+        Assert.AreEqual("ok", TerminalDescriptor.Printable("\x1b)0\x1b#8ok"));
+        Assert.AreEqual("x", TerminalDescriptor.Printable("x\x1b("), "abgeschnittene Folge");
+        Assert.AreEqual(2, TerminalDescriptor.IncompleteTail("ab\x1b("u8.ToArray(), 4));
+        Assert.AreEqual(2, TerminalDescriptor.IncompleteTail("ab\x1b%"u8.ToArray(), 4));
+        Assert.AreEqual(-1, TerminalDescriptor.IncompleteTail("ab\x1b(B"u8.ToArray(), 5));
+    }
+
+    [TestMethod]
+    public void ZeichensatzFolgeEndetNurMitEndbyte()
+    {
+        // #735 Review P3-1: Endbyte ist nur 0x30 bis 0x7E (ECMA-35). Jedes andere Zeichen bricht die Folge ab und wirkt normal: ESC, CR,
+        // BS, BEL, Zeichen ab 0x80 (auch ein Surrogatpaar bleibt ganz).
+        Assert.AreEqual("ax", TerminalDescriptor.Printable("a\x1b(\x1b[31mx"), "folgende CSI bleibt Steuerfolge");
+        Assert.AreEqual("ab", TerminalDescriptor.Printable("a\x1b \x1b]0;T\ab"), "folgende OSC bleibt Steuerfolge");
+        Assert.AreEqual("xy", TerminalDescriptor.Printable("abc\x1b(\rxy"), "CR wirkt");
+        Assert.AreEqual("ab", TerminalDescriptor.Printable("abc\x1b(\b"), "BS wirkt");
+        Assert.AreEqual("ab", TerminalDescriptor.Printable("a\x1b(\ab"), "BEL faellt weg, b bleibt");
+        Assert.AreEqual("a\U0001F600b", TerminalDescriptor.Printable("a\x1b(\U0001F600b"), "kein halbes Surrogatpaar");
+
+        // Auch über Schreibgrenzen: Die Zeile sammelt die Bytes, die Auswertung sieht die ganze Folge.
+        var lines = new Lines();
+        var terminal = new TerminalDescriptor(lines);
+        terminal.Write("a\x1b("u8);
+        terminal.Write("\x1b[31mx\n"u8);
+        terminal.Write("abc\x1b("u8);
+        terminal.Write("\rxy\n"u8);
+        Assert.AreEqual("ax|xy", string.Join("|", lines.Text));
+    }
+
+    [TestMethod]
+    public void WeitereUnsichtbareZeichenFallenWeg()
+    {
+        // #735 Review P3-2: weiches Trennzeichen, mongolischer Vokaltrenner, unsichtbare Operatoren, veraltete Formatzeichen,
+        // Interlinear-Anmerkungen und Tag-Zeichen (außerhalb der BMP, als Surrogatpaar).
+        Assert.AreEqual("abcdefgh", TerminalDescriptor.Printable("a\u00ADb\u180Ec\u2062d\u206Ae\uFFF9f\U000E0041g\U000E007Fh"));
+        Assert.AreEqual("a\U0001F600", TerminalDescriptor.Printable("a\U0001F600"), "andere Zeichen außerhalb der BMP bleiben");
     }
 
     [TestMethod]

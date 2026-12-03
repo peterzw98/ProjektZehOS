@@ -1,0 +1,10 @@
+# Header zehos/zehos.h, statisches libzehos.a und Linkername libzehos.so.
+id = "libzehos-dev"
+version = "1.0.0"
+release = 1
+runtime = "linux-x64-v1"
+license = "GPL-2.0-or-later"
+depends = ["libzehos>=1.0.0-r1", "musl-dev>=1.2.6-r3"]
+
+[link]
+"usr/lib/libzehos.so" = "libzehos.so.1"

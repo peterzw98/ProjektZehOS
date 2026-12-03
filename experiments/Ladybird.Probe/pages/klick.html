@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="de">
+<meta charset="utf-8">
+<title>Ladybird Klickprobe</title>
+<style>
+    html, body { margin: 0; height: 100%; background: #f4f4f4; font: 16px sans-serif; }
+    div { position: absolute; left: 32px; width: 220px; height: 48px; background: #9a9a9a; color: white;
+        line-height: 48px; padding-left: 12px; }
+    #viewport { top: 32px; }
+    #oben { top: 96px; }
+    #unten { top: 160px; }
+    #zuletzt { top: 224px; width: 420px; background: #3a3a3a; }
+</style>
+<!-- Prüfseite N7-B7 (Plan 2026-12-02-ladybird-n7b-oberflaeche.md, Fensterraster): Bei P1 liegt die Seite
+     im Fenster ab y 44 und ist 798 x 475 groß. Ein Klick in Fensterzeile 44 muss als clientY 0 ankommen,
+     ein Klick in die tiefste klickbare Fensterzeile (514) als clientY 470; die 4 Zeilen darunter sind
+     im nicht maximierten Fenster Rand für die Größenänderung (WindowManager.cs) und erreichen die Seite nicht. Grün heißt angekommen wie erwartet,
+     Rot heißt ein Klick mit anderer Koordinate; die letzte Koordinate steht im Klartext darunter. -->
+<div id="viewport">Viewport</div>
+<div id="oben">Zeile 0</div>
+<div id="unten">Unterste klickbare Zeile</div>
+<div id="zuletzt">noch kein Klick</div>
+<script>
+    const ok = "#1e7a3c", falsch = "#a32a2a";
+    // Erwartete Seitengröße, Klickspalte und unterste Klickzeile; ohne Angabe gilt P1 (?breite=798&hoehe=475&x=400&unten=470).
+    const angabe = new URLSearchParams(location.search);
+    const breite = Number(angabe.get("breite") ?? 798), hoehe = Number(angabe.get("hoehe") ?? 475);
+    const klickX = Number(angabe.get("x") ?? 400), unten = Number(angabe.get("unten") ?? hoehe - 5);
+    const viewport = document.getElementById("viewport");
+    viewport.style.background = innerWidth === breite && innerHeight === hoehe ? ok : falsch;
+    viewport.textContent = `Viewport ${innerWidth}x${innerHeight}`;
+    addEventListener("mousedown", event => {
+        document.getElementById("zuletzt").textContent = `x=${event.clientX} y=${event.clientY}`;
+        const ziel = event.clientY === 0 ? "oben" : event.clientY === unten ? "unten" : null;
+        const treffer = ziel !== null && event.clientX === klickX;
+        for (const id of ziel ? [ziel] : ["oben", "unten"]) {
+            const feld = document.getElementById(id);
+            // Ein falscher Klick bleibt sichtbar, auch wenn danach ein richtiger kommt.
+            if (feld.dataset.falsch)
+                continue;
+            if (!treffer)
+                feld.dataset.falsch = "1";
+            feld.style.background = treffer ? ok : falsch;
+        }
+    });
+</script>
+</html>

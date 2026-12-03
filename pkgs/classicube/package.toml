@@ -1,0 +1,11 @@
+# Builder-Image aus deploy/native-builder/Containerfile; Platzhalter bis zum ersten Bau, dann lokalen Digest eintragen (alle Rezepte gemeinsam).
+image = "localhost/zehos-native-builder@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+# Eigene Quellen; zehos.h und libzehos.c sind Kopien aus pkgs/libzehos, die Patches und Texturen Kopien aus
+# experiments/ClassiCube.Wasi (scripts/tests/test_classicube_pkg.py prueft Gleichheit).
+local = ["Platform_ZehOS.c", "Window_ZehOS.c", "Measure_ZehOS.c", "mkzip.c", "zehos.h", "libzehos.c", "COPYING",
+         "char.png", "default.png", "gui.png", "icons.png", "terrain.png", "TEXTURES.txt", "CC-BY-SA-3.0.txt"]
+
+[[source]]
+name = "classicube-2b01bee867fe81331d0a898e7ad40a71882131de.tar.gz"
+url = "https://github.com/ClassiCube/ClassiCube/archive/2b01bee867fe81331d0a898e7ad40a71882131de.tar.gz"
+sha256 = "a977ce6f1b28234917b4c2affa0a0ae4434d22989c52cf027e9ab25510756ca4"

@@ -10,7 +10,11 @@ Tabelle der bisherigen Laeufe aus und endet mit Exit 130. Aufraeumen: Die Datenp
 
 Nutzung (aus dem Repository-Wurzelordner):
   python3 -I scripts/test-linux-all.py [--sets s1 s3 ...] [--configs kvm:1 kvm:4 tcg:1] [--work <ordner>]
-                                       [--cosmos-tools <ordner>] [--timeout <s>] [--keep-images]
+                                       [--cosmos-tools <ordner>] [--timeout <s>] [--keep-images] [--linuxsmp 0|1]
+
+Vorgabe --linuxsmp 1 wie die Kernel-Vorgabe seit Tor N4-Z (Threads eines Programms auf allen CPUs der Stufe, N4-S2).
+--linuxsmp 0 baut alle Saetze mit -p:ZehOSLinuxRunSmp=false (wie zehos.linuxsmp=0, Bindung an eine CPU). Der Satz n4smp laeuft
+immer mit -p:ZehOSLinuxRunSmp=true (er prueft das Laufen auf mehreren CPUs).
 
 Voraussetzungen: musl-gcc (oder $CC), dotnet (DOTNET_ROOT/PATH), Cosmos-Werkzeuge (Standard: neuester Ordner unter
 .tools/cosmos-tools), QEMU/KVM. Ein Gast zur selben Zeit (die Stufen laufen nacheinander).
@@ -36,20 +40,42 @@ ISO = ROOT / "ProjektZeh/bin/Release/net10.0/linux-x64/cosmos/ProjektZeh.iso"
 
 # Abweichungen vom Standard (alle Programme aus out/<satz>, Erwartung expected/<satz>, alle Stufen).
 #   build:   Saetze fuer build.sh (Standard: der Satz selbst)
+#   exclude: Programme aus out/<satz>, die nicht ins Buendel kommen (Gast kann sie nicht)
 #   files:   (Satz, Programm), woraus das Buendel besteht (Standard: alle Dateien aus out/<satz>)
 #   status:  Status fuer Programme ohne Erwartung (--status name=status)
 #   expected: Erwartungsordner (None: keiner)
 #   runner:  anderes Laufskript; configs: nur diese Stufen (Praefix des Beschleunigers)
+#   linuxsmp: immer mit -p:ZehOSLinuxRunSmp=true bauen
+#   smp1:    Erwartungsordner, der vor expected/<satz> gilt, wenn der Lauf nur eine CPU bekommt: Stufen mit smp <= 2, weil
+#            CpuSelection.Workers CPU 0 der Hauptschleife laesst und die Worker (Laufmenge) erst ab CPU 1 zaehlt
 SPECIAL = {
+    # symlinks braucht ein Dateisystem mit Symlinks; das FAT-Datenlaufwerk des Gastes liefert -EPERM (wie vfat unter Linux), belegt durch v7bsymlink.
+    "s1": {"exclude": ["symlinks"]},
     # spin kommt aus v3neg: Es laeuft endlos und wird mit signal 9 beendet.
     "v3": {"build": ["v3", "v3neg"], "extra": [("v3neg", "spin")], "status": {"spin": "signal 9"}},
-    # drei v7b-Programme ohne Erwartungsdatei, nur Exit 0; v7bfull braucht eine fast volle Datenplatte (Fuelldatei).
-    "v7b": {"build": ["v7b"], "files": [("v7b", "v7bnames"), ("v7b", "v7bopen"), ("v7b", "v7bquota")], "expected": None,
-            "status": {"v7bnames": "exit 0", "v7bopen": "exit 0", "v7bquota": "exit 0"}},
+    # vier v7b-Programme ohne Erwartungsdatei, nur Exit 0; v7bfull braucht eine fast volle Datenplatte (Fuelldatei).
+    "v7b": {"build": ["v7b"], "files": [("v7b", "v7bnames"), ("v7b", "v7bopen"), ("v7b", "v7bquota"), ("v7b", "v7bsymlink")], "expected": None,
+            "status": {"v7bnames": "exit 0", "v7bopen": "exit 0", "v7bquota": "exit 0", "v7bsymlink": "exit 0"}},
     "v7bfull": {"build": ["v7b"], "files": [("v7b", "v7bfull")], "expected": None, "status": {"v7bfull": "exit 0"},
                 "runner": FULL, "accel": {"kvm"}},
+    # V50: Speicher bis zum Ende fuellen; das Ende ist je nach Pfad ENOMEM (Exit 0) oder SIGKILL des Prozesses, der Kernel muss leben (zz_alive).
+    # N4-S5 (Tor N4-Z): smp_two_cpus, tlb_munmap, tlb_mprotect, futex_stress, kill_spinner auf mehreren CPUs eines Laufs.
+    # Mit einer CPU im Lauf (smp1, smp2) meldet smp_two_cpus "one-cpu" (expected/n4smp/smp1); die uebrigen Programme erwarten
+    # dasselbe wie auf mehreren.
+    # Nur KVM: tlb_munmap/tlb_mprotect brauchen auf einer CPU schon unter KVM je 12 s (A dreht bis zum Tick), unter TCG mehr als
+    # das Probelimit; der Satz prueft ohnehin das Laufen auf mehreren CPUs.
+    "n4smp": {"linuxsmp": True, "smp1": ABI / "expected/n4smp/smp1", "accel": {"kvm"}},
+    # N5-J: Fuzz mit fester Saat (2,5*10^5 Aufrufe, rund 20 s unter KVM (10^6 brauchten ~70 s, über dem Gastlimit 60 s); Waechterprozess daneben), danach zz_alive. Nur KVM (Plan: KVM 1 und 4 CPUs); die
+    # Ausgabe ist deterministisch, geprueft wird der Status (Fehler enden mit Exit 1, ein Haenger mit signal 9).
+    "fuzz": {"expected": None, "accel": {"kvm"}, "status": {"syscall_fuzz": "exit 0", "zz_alive": "exit 0"}},
+    # N5-J F7/F8: Schleife mit Waisenhaltern (orphan_loop) und epoll-Eintrag ueber fork und close im Kind (epoll_fork). F6 (read/poll
+    # auf dem Terminal mit kill) braucht das Desktop-Terminal: scripts/test-linux-stdin.py (killread).
+    "n5misc": {},
+    # N5-J Fixproben (Socket-Dateien): selbstpruefend, Exit 0 (scm_chain F1, scm_cycle F3, tcp_backlog F2).
+    "n5fix": {"expected": None, "status": {"scm_chain": "exit 0", "scm_cycle": "exit 0", "tcp_backlog": "exit 0"}},
+    "v50": {"expected": None, "status": {"oom_brk": "exit 0", "oom_mmap": "signal 9", "oom_big": "signal 9", "oom_shared": "signal 9", "oom_small": "exit 0", "oom_fork": "exit 0", "oom_thr": "signal 9", "oom_memfd": "exit 0", "oom_edge": "signal 9", "oom_loop": "exit 0", "oom_probe": "exit 0", "zz_alive": "exit 0"}},
 }
-DEFAULT_SETS = ["s1", "s3", "v3", "v7b", "v9", "v10", "v11", "v14", "v15", "v16", "v17", "v18", "v29c", "v7bfull"]
+DEFAULT_SETS = ["s1", "s3", "v3", "v7b", "v9", "v10", "v11", "v14", "v15", "v16", "v17", "v18", "v29c", "v7bfull", "v50", "n4smp", "fuzz", "n5fix", "n5misc", "n6h"]
 # Saetze ohne Gast-Lauf ueber das Buendel (Hilfsprogramme anderer Saetze oder eigener Bau)
 SKIPPED = {"v3neg": "Hilfsprogramme fuer v3 (spin)", "v3stdin": "Desktop-Terminal: scripts/test-linux-stdin.py",
            "tools": "eigener Bau (toybox/Rust), kein Buendellauf"}
@@ -113,6 +139,7 @@ def summary_line(log: Path) -> str:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--sets", nargs="+", default=DEFAULT_SETS, help="Saetze (Standard: alle Buendelsaetze)")
+    ap.add_argument("--linuxsmp", choices=["0", "1"], default="1", help="0: alle Saetze ausser n4smp wie mit zehos.linuxsmp=0 bauen")
     ap.add_argument("--configs", nargs="+", default=["kvm:1", "kvm:4", "tcg:1"], help="<kvm|tcg>:<smp> je Stufe")
     ap.add_argument("--work", type=Path, help="Ausgabeordner (Standard: .tools/linux-all/<Zeit>)")
     ap.add_argument("--cosmos-tools", help="Werkzeugordner (Standard: .tools/cosmos-tools/<deploy/cosmos/VERSION>)")
@@ -161,7 +188,7 @@ def main(argv=None) -> int:
             if "files" in cfg:
                 files = [ABI / "out" / d / n for d, n in cfg["files"]]
             else:
-                files = sorted(p for p in (ABI / "out" / s).iterdir() if p.is_file())
+                files = sorted(p for p in (ABI / "out" / s).iterdir() if p.is_file() and p.name not in cfg.get("exclude", []))
             files += [ABI / "out" / d / n for d, n in cfg.get("extra", [])]
             programs = [f.name for f in files]
             bundle = work / f"{s}.bundle"
@@ -170,6 +197,10 @@ def main(argv=None) -> int:
                 continue
             build = ["dotnet", "build", ROOT / "ProjektZeh/ProjektZeh.csproj", "--configuration", "Release", "-warnaserror",
                      "-p:ZehOSLinuxRunProbe=true", f"-p:ZehOSLinuxRunBundle={bundle}"]
+            if cfg.get("linuxsmp"):
+                build.append("-p:ZehOSLinuxRunSmp=true")
+            elif args.linuxsmp == "0":
+                build.append("-p:ZehOSLinuxRunSmp=false")
             ISO.unlink(missing_ok=True)  # kein Alt-ISO, falls der Bau still nichts erzeugt
             if run(build, work / f"{s}.build.log", env=env, timeout=BUILD_TIMEOUT) != 0:
                 row["*"] = (False, "Kernelbau fehlgeschlagen")
@@ -187,8 +218,9 @@ def main(argv=None) -> int:
                     row[key] = (None, "entfaellt")
                     continue
                 log = work / f"{s}.{key}.log"
+                stage_expected = ["--expected", cfg["smp1"], *expected] if smp <= 2 and "smp1" in cfg and expected else expected
                 runner = cfg.get("runner", RUN)
-                cmd = [sys.executable, "-I", runner, "run", "--iso", iso, *expected, *status, "--programs", *programs,
+                cmd = [sys.executable, "-I", runner, "run", "--iso", iso, *stage_expected, *status, "--programs", *programs,
                        "--accel", accel, "--smp", smp, "--timeout", args.timeout]
                 before = image_dirs()
                 try:

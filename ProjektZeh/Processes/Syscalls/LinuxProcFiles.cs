@@ -10,6 +10,76 @@ namespace ProjektZeh.Processes.Syscalls;
 internal readonly record struct LinuxProcRegion(ulong Start, ulong End, MapAccess Access, bool Shared, string Name);
 
 /// <summary>
+/// N6-H1: Speicher eines Prozesses für /proc/&lt;pid&gt;/smaps_rollup, gezählt über die Frames seines Adressraums (was die Seitentabellen
+/// abbilden oder nach PROT_NONE wieder abbilden würden; Linux zählt solche Seiten ebenso). PSS teilt jeden Frame durch die Zahl seiner
+/// Abbildungen; gerechnet wird wie Linux in Bytes mal 2^12 (PSS_SHIFT) und erst bei der Ausgabe gekürzt.
+/// <para>
+/// Grenzen: Ohne Dirty-Bit der Seitentabelle gilt jede private Seite als geschrieben (Private_Dirty, Anonymous) und eine geteilte, wenn
+/// eine Abbildung sie beschreibbar hielt (<see cref="LinuxSharedFrame.Dirty"/>). Das gilt je Frame, nicht je Abbildung: Auch ein nur lesender
+/// Prozess sieht ihn als Shared_Dirty, und solange eine Prozessseite ihn abbildet, löscht auch msync die Marke nicht (LinuxMemFile.Flush). Private Seiten sind immer Kopien mit einer Abbildung
+/// (fork kopiert, Programm und Datei-mmap MAP_PRIVATE ebenso), Linux nennt Programmseiten dagegen Shared_Clean oder Private_Clean.
+/// </para>
+/// </summary>
+internal struct LinuxProcMemUsage
+{
+    private const int PssShift = 12;
+    private const ulong Page = 4096;
+
+    public long RssPages;
+    public ulong Pss, PssDirty, PssAnon, PssFile, PssShmem; // Bytes << PssShift
+    public long SharedCleanPages, SharedDirtyPages, PrivateCleanPages, PrivateDirtyPages, AnonymousPages;
+
+    /// <summary>Eine private Seite (eine Abbildung, ohne Dirty-Bit als geschrieben gezählt).</summary>
+    public void AddPrivate()
+    {
+        RssPages++;
+        PrivateDirtyPages++;
+        AnonymousPages++;
+        Pss += Page << PssShift;
+        PssDirty += Page << PssShift;
+        PssAnon += Page << PssShift;
+    }
+
+    /// <summary>Eine Seite eines geteilten Frames mit <paramref name="mapped"/> Abbildungen (Datei: Pss_File, memfd und MAP_SHARED|MAP_ANONYMOUS: Pss_Shmem).</summary>
+    public void AddShared(int mapped, bool dirty, bool file)
+    {
+        // Liest /proc den Zähler, während ein anderer Prozess abbildet oder freigibt, kann er kurz daneben liegen; mindestens diese Abbildung zählt.
+        ulong share = (Page << PssShift) / (ulong)Math.Max(1, mapped);
+        RssPages++;
+        Pss += share;
+        if (dirty)
+        {
+            PssDirty += share;
+        }
+
+        if (file)
+        {
+            PssFile += share;
+        }
+        else
+        {
+            PssShmem += share;
+        }
+
+        if (mapped >= 2)
+        {
+            if (dirty) SharedDirtyPages++; else SharedCleanPages++;
+        }
+        else if (dirty)
+        {
+            PrivateDirtyPages++;
+        }
+        else
+        {
+            PrivateCleanPages++;
+        }
+    }
+
+    /// <summary>PSS-Wert in kB wie Linux (<c>pss &gt;&gt; PSS_SHIFT</c>, dann <c>&gt;&gt; 10</c>).</summary>
+    public static ulong Kb(ulong scaled) => (scaled >> PssShift) >> 10;
+}
+
+/// <summary>
 /// V29: Zustand eines Prozesses für /proc/&lt;pid&gt;/status, stat und maps, als Schnappschuss genommen (die Datei formatiert ihn ohne Sperre).
 /// Speicher in Seiten zu 4 KiB.
 /// </summary>
@@ -60,6 +130,9 @@ internal sealed class LinuxProcSnapshot
     public ulong StackSize { get; init; }
 
     public IReadOnlyList<LinuxProcRegion> Regions { get; init; } = Array.Empty<LinuxProcRegion>();
+
+    /// <summary>N6-H1: Speicher für smaps_rollup, im selben Durchgang unter der Speichersperre gezählt wie <see cref="Regions"/>.</summary>
+    public LinuxProcMemUsage Usage { get; init; }
 }
 
 /// <summary>
@@ -71,8 +144,10 @@ internal interface ILinuxProcView
     /// <summary>
     /// Zustand von <paramref name="pid"/> (eigene PID = Aufrufer) oder null, wenn es im Lauf keinen solchen Prozess (mehr) gibt.
     /// Ruft man im Threadkontext, auch unter der Dateisperre; nimmt kurz Kinderliste, Speicher- und Threadsperre des Ziels, nie zwei zugleich.
+    /// <paramref name="usage"/> füllt <see cref="LinuxProcSnapshot.Usage"/>: Das läuft über alle Frames des Adressraums unter der Speichersperre
+    /// (sie hält so lange Seitenfehler des Ziels auf), deshalb nur für smaps_rollup (N6-H1, Review).
     /// </summary>
-    LinuxProcSnapshot? ProcSnapshot(int pid);
+    LinuxProcSnapshot? ProcSnapshot(int pid, bool usage = false);
 
     /// <summary>Anzahl laufender (nicht beendeter) Prozesse des Laufs, für /proc/stat und /proc/loadavg.</summary>
     int ProcessCount { get; }
@@ -86,7 +161,8 @@ internal interface ILinuxProcView
 /// Ein Dateisystem /proc gibt es nicht; der Verteiler leitet nur diese normalisierten Pfade hierher um:
 /// <list type="bullet">
 /// <item><c>/proc/self|&lt;pid&gt;/status</c> (Ladybird: TracerPid für <c>is_being_debugged</c>, RssAnon/RssShmem/VmSwap für den Prozessmanager),</item>
-/// <item><c>/proc/self|&lt;pid&gt;/stat</c> (Felder 14 und 15, utime/stime), <c>/proc/self|&lt;pid&gt;/maps</c>,</item>
+/// <item><c>/proc/self|&lt;pid&gt;/stat</c> (Felder 14 und 15, utime/stime), <c>/proc/self|&lt;pid&gt;/maps</c>,
+/// <c>/proc/self|&lt;pid&gt;/smaps_rollup</c> (N6-H1, PSS für die Messung),</item>
 /// <item><c>/proc/self|&lt;pid&gt;/fd</c> (Verzeichnis, V19), <c>/proc/stat</c> (Zeile <c>cpu</c>), <c>/proc/meminfo</c>, <c>/proc/cpuinfo</c>.</item>
 /// </list>
 /// &lt;pid&gt; ist jeder Prozess desselben Laufs (auch Kinder: Ladybirds Prozessmanager liest die Dateien seiner Helfer). Inhalt entsteht wie
@@ -108,7 +184,7 @@ internal static class LinuxProcFiles
     /// <summary>USER_HZ wie unter Linux x86-64 (sysconf(_SC_CLK_TCK) liefert in musl fest 100).</summary>
     public const long UserHz = 100;
 
-    private enum Entry { None, Fd, Status, Stat, Maps, SysStat, MemInfo, CpuInfo }
+    private enum Entry { None, Fd, Status, Stat, Maps, SmapsRollup, SysStat, MemInfo, CpuInfo }
 
     /// <summary>
     /// Öffnet <paramref name="path"/> (normalisiert), wenn er zu diesem /proc gehört; sonst <see cref="NotProc"/>. Sonst 0 oder -errno
@@ -351,6 +427,7 @@ internal static class LinuxProcFiles
             "status" => Entry.Status,
             "stat" => Entry.Stat,
             "maps" => Entry.Maps,
+            "smaps_rollup" => Entry.SmapsRollup,
             _ => Entry.None,
         };
 
@@ -408,10 +485,10 @@ internal static class LinuxProcFiles
         {
             case Entry.SysStat: return SysStat(p);
             case Entry.MemInfo: return MemInfo(p);
-            case Entry.CpuInfo: return CpuInfo();
+            case Entry.CpuInfo: return CpuInfo(p is ILinuxCpus set ? set.CpuCount : 1);
         }
 
-        LinuxProcSnapshot? s = Snapshot(p, pid);
+        LinuxProcSnapshot? s = Snapshot(p, pid, entry == Entry.SmapsRollup);
         if (s is null)
         {
             return null;
@@ -421,15 +498,16 @@ internal static class LinuxProcFiles
         {
             Entry.Status => Status(s),
             Entry.Stat => Stat(s),
+            Entry.SmapsRollup => SmapsRollup(s),
             _ => Maps(s),
         };
     }
 
-    private static LinuxProcSnapshot? Snapshot(ILinuxProcess p, int pid)
+    private static LinuxProcSnapshot? Snapshot(ILinuxProcess p, int pid, bool usage)
     {
         if (p is ILinuxProcView view)
         {
-            return view.ProcSnapshot(pid);
+            return view.ProcSnapshot(pid, usage);
         }
 
         if (pid != p.Pid)
@@ -629,7 +707,55 @@ internal static class LinuxProcFiles
         return b.ToString();
     }
 
-    /// <summary>/proc/stat: eine CPU (wie sched_getaffinity), alle Zeit seit dem Start als idle in USER_HZ.</summary>
+    /// <summary>
+    /// N6-H1: /proc/&lt;pid&gt;/smaps_rollup wie Linux 6.12 (show_smaps_rollup): Kopfzeile vom Anfang des ersten bis zum Ende des letzten
+    /// Bereichs mit <c>[rollup]</c> ab Spalte 74, dann die Zeilen in Reihenfolge und Breite von Linux. Ohne Swap, Hugepages, KSM und mlock
+    /// stehen diese Zeilen auf 0; Referenced ist Rss (kein Accessed-Bit). null für einen Zombie: Linux liefert dann -ESRCH beim Lesen.
+    /// </summary>
+    internal static string? SmapsRollup(LinuxProcSnapshot s)
+    {
+        if (s.State == 'Z')
+        {
+            return null;
+        }
+
+        LinuxProcMemUsage u = s.Usage;
+        var b = new StringBuilder(1024);
+        ulong first = s.Regions.Count > 0 ? s.Regions[0].Start : 0;
+        ulong last = s.Regions.Count > 0 ? s.Regions[s.Regions.Count - 1].End : 0;
+        b.Append(first.ToString("x8", CultureInfo.InvariantCulture)).Append('-').Append(last.ToString("x8", CultureInfo.InvariantCulture));
+        b.Append(" ---p 00000000 00:00 0");
+        b.Append(' ', Math.Max(1, 73 - b.Length)).Append("[rollup]\n");
+
+        void Line(string name, ulong kb) =>
+            b.Append(name).Append(':').Append(' ', Math.Max(0, 15 - name.Length)).Append(kb.ToString(CultureInfo.InvariantCulture).PadLeft(8)).Append(" kB\n");
+        ulong K(long pages) => (ulong)Kb(pages);
+
+        Line("Rss", K(u.RssPages));
+        Line("Pss", LinuxProcMemUsage.Kb(u.Pss));
+        Line("Pss_Dirty", LinuxProcMemUsage.Kb(u.PssDirty));
+        Line("Pss_Anon", LinuxProcMemUsage.Kb(u.PssAnon));
+        Line("Pss_File", LinuxProcMemUsage.Kb(u.PssFile));
+        Line("Pss_Shmem", LinuxProcMemUsage.Kb(u.PssShmem));
+        Line("Shared_Clean", K(u.SharedCleanPages));
+        Line("Shared_Dirty", K(u.SharedDirtyPages));
+        Line("Private_Clean", K(u.PrivateCleanPages));
+        Line("Private_Dirty", K(u.PrivateDirtyPages));
+        Line("Referenced", K(u.RssPages));
+        Line("Anonymous", K(u.AnonymousPages));
+        foreach (string zero in new[] { "KSM", "LazyFree", "AnonHugePages", "ShmemPmdMapped", "FilePmdMapped", "Shared_Hugetlb" })
+        {
+            Line(zero, 0);
+        }
+
+        b.Append("Private_Hugetlb:       0 kB\n"); // Linux: Breite 7 hinter dem längeren Namen
+        Line("Swap", 0);
+        Line("SwapPss", 0);
+        Line("Locked", 0);
+        return b.ToString();
+    }
+
+    /// <summary>/proc/stat: die CPUs des Laufs (wie sched_getaffinity), alle Zeit seit dem Start als idle in USER_HZ.</summary>
     internal static string SysStat(ILinuxProcess p)
     {
         long mono = p is ILinuxHost host ? host.MonotonicNanos : 0;
@@ -639,8 +765,14 @@ internal static class LinuxProcFiles
         int procs = p is ILinuxProcView view ? view.ProcessCount : 1;
         string i = idle.ToString(CultureInfo.InvariantCulture);
         var b = new StringBuilder(256);
-        b.Append("cpu  0 0 0 ").Append(i).Append(" 0 0 0 0 0 0\n");
-        b.Append("cpu0 0 0 0 ").Append(i).Append(" 0 0 0 0 0 0\n");
+        // N4-S2: eine cpuN-Zeile je CPU des Laufs (wie sched_getaffinity); die Summenzeile zählt die Leerlaufzeit aller.
+        int cpus = p is ILinuxCpus set ? Math.Clamp(set.CpuCount, 1, 64) : 1;
+        b.Append("cpu  0 0 0 ").Append((idle * cpus).ToString(CultureInfo.InvariantCulture)).Append(" 0 0 0 0 0 0\n");
+        for (int n = 0; n < cpus; n++)
+        {
+            b.Append("cpu").Append(n.ToString(CultureInfo.InvariantCulture)).Append(" 0 0 0 ").Append(i).Append(" 0 0 0 0 0 0\n");
+        }
+
         b.Append("intr 0\nctxt 0\n");
         b.Append("btime ").Append(btime.ToString(CultureInfo.InvariantCulture)).Append('\n');
         b.Append("processes ").Append(procs.ToString(CultureInfo.InvariantCulture)).Append('\n');
@@ -674,32 +806,43 @@ internal static class LinuxProcFiles
     }
 
     /// <summary>
-    /// /proc/cpuinfo: ein Prozessor (wie sched_getaffinity). Die Flags nennen nur, was jede x86-64-CPU hat; Programme, die mehr brauchen,
-    /// fragen CPUID selbst (Skia, musl tun das).
+    /// /proc/cpuinfo: ein Block je CPU des Laufs (wie sched_getaffinity, N4-S2), jede als eigener Kern. Die Flags nennen nur, was jede
+    /// x86-64-CPU hat; Programme, die mehr brauchen, fragen CPUID selbst (Skia, musl tun das).
     /// </summary>
-    internal static string CpuInfo() =>
-        "processor\t: 0\n" +
-        "vendor_id\t: ZehOS\n" +
-        "cpu family\t: 6\n" +
-        "model\t\t: 0\n" +
-        "model name\t: ZehOS x86-64 CPU\n" +
-        "stepping\t: 0\n" +
-        "cpu MHz\t\t: 1000.000\n" +
-        "physical id\t: 0\n" +
-        "siblings\t: 1\n" +
-        "core id\t\t: 0\n" +
-        "cpu cores\t: 1\n" +
-        "apicid\t\t: 0\n" +
-        "fpu\t\t: yes\n" +
-        "fpu_exception\t: yes\n" +
-        "cpuid level\t: 1\n" +
-        "wp\t\t: yes\n" +
-        "flags\t\t: fpu tsc cx8 cmov mmx fxsr sse sse2 syscall nx lm\n" +
-        "bogomips\t: 2000.00\n" +
-        "clflush size\t: 64\n" +
-        "cache_alignment\t: 64\n" +
-        "address sizes\t: 48 bits physical, 48 bits virtual\n" +
-        "power management:\n\n";
+    internal static string CpuInfo(int cpus = 1)
+    {
+        cpus = Math.Clamp(cpus, 1, 64);
+        string count = cpus.ToString(CultureInfo.InvariantCulture);
+        var b = new StringBuilder(800 * cpus);
+        for (int n = 0; n < cpus; n++)
+        {
+            string id = n.ToString(CultureInfo.InvariantCulture);
+            b.Append("processor\t: ").Append(id).Append('\n')
+                .Append("vendor_id\t: ZehOS\n" +
+                    "cpu family\t: 6\n" +
+                    "model\t\t: 0\n" +
+                    "model name\t: ZehOS x86-64 CPU\n" +
+                    "stepping\t: 0\n" +
+                    "cpu MHz\t\t: 1000.000\n" +
+                    "physical id\t: 0\n")
+                .Append("siblings\t: ").Append(count).Append('\n')
+                .Append("core id\t\t: ").Append(id).Append('\n')
+                .Append("cpu cores\t: ").Append(count).Append('\n')
+                .Append("apicid\t\t: ").Append(id).Append('\n')
+                .Append("fpu\t\t: yes\n" +
+                    "fpu_exception\t: yes\n" +
+                    "cpuid level\t: 1\n" +
+                    "wp\t\t: yes\n" +
+                    "flags\t\t: fpu tsc cx8 cmov mmx fxsr sse sse2 syscall nx lm\n" +
+                    "bogomips\t: 2000.00\n" +
+                    "clflush size\t: 64\n" +
+                    "cache_alignment\t: 64\n" +
+                    "address sizes\t: 48 bits physical, 48 bits virtual\n" +
+                    "power management:\n\n");
+        }
+
+        return b.ToString();
+    }
 
     /// <summary>-ESRCH für Dateien eines inzwischen abgeholten Prozesses.</summary>
     internal static long Gone => -ESrch;

@@ -16,8 +16,68 @@ internal interface ILinuxInFlight
     /// <summary>Ein Verweis mehr auf <paramref name="d"/> (die Nachricht hält die Datei offen).</summary>
     void HoldInFlight(ILinuxDescriptor d);
 
-    /// <summary>Ein Verweis weniger; war es der letzte im Lauf, wird die Datei geschlossen (wie close der letzten Nummer).</summary>
-    void ReleaseInFlight(ILinuxDescriptor d);
+    /// <summary>
+    /// N5-J F3: Dateien, die Nachrichten dieses Laufs gerade halten (wie Linux' user-&gt;unix_inflight; ein Lauf gehört einem Benutzer).
+    /// Der Aufrufer hält <see cref="FileGate"/>.
+    /// </summary>
+    int InFlightCount { get; }
+
+    /// <summary>
+    /// Ein Verweis weniger; war es der letzte im Lauf, wird die Datei geschlossen (wie close der letzten Nummer). Ein so geschlossenes
+    /// Unix-Socket legt seine eigenen unterwegs gehaltenen Dateien in <paramref name="work"/> ab, statt sie hier freizugeben (N5-J F1).
+    /// </summary>
+    void ReleaseInFlight(ILinuxDescriptor d, LinuxSocketRelease work);
+}
+
+/// <summary>
+/// N5-J F1: Arbeitsliste für das Freigeben über SCM_RIGHTS-Ketten. Ein Socket kann in seiner Warteschlange ein Socket tragen, das wieder
+/// eines trägt; ein Programm baut so mit vier offenen Nummern eine Kette beliebiger Länge (je Runde socketpair, altes Paar hineinschicken,
+/// altes Paar schließen). Rekursiv freigegeben (Close → Release → ReleaseInFlight → Close) brauchte das letzte close je Glied mehrere
+/// Kernel-Stapelrahmen und lief bei langen Ketten über. Close und Release legen deshalb nur ab, was als Nächstes frei wird; Run arbeitet die
+/// Liste in einer Schleife ab, die Stapeltiefe bleibt fest. Die Liste lebt auf dem Heap des Aufrufers (Systemaufruf, kein Interruptkontext).
+/// </summary>
+internal sealed class LinuxSocketRelease
+{
+    private List<LinuxSocketFds>? _fds;
+    private List<LinuxUnixSocket>? _sockets;
+
+    /// <summary>Unterwegs gehaltene Dateien einer verworfenen Nachricht, später freizugeben.</summary>
+    public void Add(LinuxSocketFds fds) => (_fds ??= new List<LinuxSocketFds>()).Add(fds);
+
+    /// <summary>Ein Socket ohne Verweis mehr (etwa eine nicht angenommene Verbindung), später zu schließen.</summary>
+    public void Add(LinuxUnixSocket socket) => (_sockets ??= new List<LinuxUnixSocket>()).Add(socket);
+
+    /// <summary>
+    /// Arbeitet die Liste ab, bis nichts mehr frei wird. Der Aufrufer hält keine Sperre außer höchstens einer Dateisperre (FileGate vor Gate).
+    /// Haltedauer (Review F1 P3): Kommt der Aufruf aus close (ReleaseIfUnused unter dem FileGate des Aufrufers), hält dieser sein FileGate für
+    /// die ganze Kette (Zehntausende Glieder: Sekundenbruchteile bis Sekunden, LinuxOpenFiles sucht linear) und nimmt darin das FileGate der
+    /// Lauf-Eigentümer der Nachrichten (<see cref="LinuxSocketFds.ReleaseInto"/>). Das war vor F1 rekursiv genauso (gleiche Sperren, gleiche
+    /// Reihenfolge, auch die mögliche Kreuzung zweier Läufe), jetzt nur ohne Stapelüberlauf; F3 begrenzt die Länge je Lauf auf 1024 Dateien
+    /// unterwegs.
+    /// </summary>
+    public void Run()
+    {
+        while (true)
+        {
+            if (_sockets is { Count: > 0 } sockets)
+            {
+                LinuxUnixSocket s = sockets[sockets.Count - 1];
+                sockets.RemoveAt(sockets.Count - 1);
+                s.Close(this);
+                continue;
+            }
+
+            if (_fds is { Count: > 0 } fds)
+            {
+                LinuxSocketFds f = fds[fds.Count - 1];
+                fds.RemoveAt(fds.Count - 1);
+                f.ReleaseInto(0, this);
+                continue;
+            }
+
+            return;
+        }
+    }
 }
 
 /// <summary>Dateien einer Nachricht samt dem Lauf, dessen Zähler sie hält; das Freigeben braucht dessen Dateisperre.</summary>
@@ -36,11 +96,19 @@ internal sealed class LinuxSocketFds
     /// <summary>Gibt die unterwegs gehaltenen Verweise ab <paramref name="from"/> frei (verworfen oder nicht zugestellt). Nimmt die Dateisperre.</summary>
     public void Release(int from = 0)
     {
+        var work = new LinuxSocketRelease();
+        ReleaseInto(from, work);
+        work.Run();
+    }
+
+    /// <summary>Wie <see cref="Release"/>, legt aber ab, was dadurch selbst frei wird (N5-J F1: keine Rekursion über Socket-Ketten).</summary>
+    internal void ReleaseInto(int from, LinuxSocketRelease work)
+    {
         lock (Owner.FileGate)
         {
             for (int i = from; i < Files.Length; i++)
             {
-                Owner.ReleaseInFlight(Files[i]);
+                Owner.ReleaseInFlight(Files[i], work);
             }
         }
     }
@@ -71,6 +139,20 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
 
     /// <summary>Linux net.unix.max_dgram_qlen: so viele Datagramme warten höchstens beim Empfänger, auch leere (sonst unbegrenzter Kernelspeicher).</summary>
     public const int MaxDgramQueue = 10;
+
+    /// <summary>
+    /// Leere Nachrichten (0 Byte) zählen seit <see cref="MessageOverhead"/> mit diesem Aufschlag gegen <see cref="Capacity"/> (P2-2); Linux belastet jede mit der Größe ihres sk_buff (rund 768 Byte,
+    /// also etwa 277 je 212992). Ohne Grenze wüchse die Warteschlange unbegrenzt (1 Mio. = 54 MiB Heap). Gilt für SEQPACKET und UDP.
+    /// </summary>
+    public const int MaxEmptyQueue = 256;
+
+    /// <summary>
+    /// Verwaltungsaufschlag je Nachricht gegen <see cref="Capacity"/> (P2-2). Linux belastet den Sendepuffer mit der truesize des sk_buff
+    /// (Nutzbytes plus Kopf und Struktur, mindestens rund 768 Byte, SKB_TRUESIZE); wir rechnen 512 Byte: etwa so viel wie der Kopf eines
+    /// kleinen sk_buff ohne Daten und mehr als unser Record samt Array (rund 100 Byte). Damit nehmen 1-Byte-Nachrichten nur noch
+    /// 415 statt 212992 an (513 Byte je Nachricht; Heap höchstens rund 40 KiB je Richtung statt 19 MiB). Gilt für Stream, Seqpacket und Datagramme.
+    /// </summary>
+    public const int MessageOverhead = 512;
 
     private bool DgramQueueFull(Channel ch) => IsDgram && ch.Records.Count >= MaxDgramQueue;
 
@@ -125,7 +207,7 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
         Link? l = Volatile.Read(ref _link);
         if (l == null)
         {
-            return TakeConnectError(); // V27: verweigertes nichtblockierendes connect (AF_INET)
+            return Remote is { } remote ? remote.TakeError() : TakeConnectError(); // V27: verweigertes nichtblockierendes connect (AF_INET)
         }
 
         lock (l.Gate)
@@ -149,7 +231,7 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
     public bool IsMessage => Type != SockStream;
 
     /// <summary>Beim letzten close vor dem Schließen der Kanäle; ohne Umsetzung entfällt der Aufruf.</summary>
-    partial void OnLastClose();
+    partial void OnLastClose(LinuxSocketRelease work);
 
     /// <summary>poll eines lauschenden Sockets: setzt <paramref name="listening"/> und die Ereignisse; ohne Umsetzung entfällt der Aufruf.</summary>
     partial void ListenEvents(short events, ref short result, ref bool listening);
@@ -192,7 +274,7 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
     /// <summary>
     /// Sendet <paramref name="data"/>; <paramref name="fds"/> reisen mit der ersten Nachricht (<paramref name="fdsTaken"/>: übernommen,
     /// sonst gibt der Aufrufer sie frei). Stream: blockierend alles, O_NONBLOCK so viel wie passt; Seqpacket: ganz oder gar nicht,
-    /// länger als <see cref="Capacity"/> -EMSGSIZE. -EPIPE nach dem Ende der Gegenseite oder shutdown, -ENOTCONN unverbunden, -EINTR beim
+    /// länger als <see cref="Capacity"/> minus <see cref="MessageOverhead"/> -EMSGSIZE. -EPIPE nach dem Ende der Gegenseite oder shutdown, -ENOTCONN unverbunden, -EINTR beim
     /// Abbruch; wurde schon etwas gesendet, zählt das.
     /// </summary>
     public long Send(ReadOnlySpan<byte> data, LinuxSocketFds? fds, bool nonBlocking, ILinuxAbort? abort, out bool fdsTaken)
@@ -201,10 +283,15 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
         Link? l = Volatile.Read(ref _link);
         if (l == null)
         {
+            if (Remote is { } remote)
+            {
+                return remote.Send(data, nonBlocking, abort); // N5-A: TCP nach außen
+            }
+
             return IsInetDgram ? SendDatagramToPeer(data) : -ENOTCONN; // V27: UDP hat keine Verbindung, nur eine Gegenstelle
         }
 
-        if (!IsStream && data.Length > Capacity)
+        if (!IsStream && data.Length + MessageOverhead > Capacity)
         {
             return -EMSGSIZE;
         }
@@ -247,14 +334,16 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
                     return done > 0 ? done : -EINTR;
                 }
 
-                int space = Capacity - ch.Bytes;
+                int space = Capacity - ch.Charged - MessageOverhead; // Platz für Nutzbytes einer weiteren Nachricht
                 int want = data.Length - done;
-                if (IsStream ? space > 0 : space >= want && !DgramQueueFull(ch))
+                bool emptyFull = want == 0 && ch.Records.Count >= MaxEmptyQueue; // nur bei Nachrichten ohne Nutzdaten (siehe MaxEmptyQueue)
+                if (IsStream ? space > 0 : space >= want && !DgramQueueFull(ch) && !emptyFull)
                 {
                     int take = Math.Min(space, want);
                     ch.Records.Enqueue(new Record(data.Slice(done, take).ToArray(), fdsTaken ? null : fds));
                     fdsTaken = true;
                     ch.Bytes += take;
+                    ch.Charged += take + MessageOverhead;
                     ch.Seq++;
                     done += take;
                     Monitor.PulseAll(l.Gate); // Daten für wartende Leser und poll
@@ -289,6 +378,11 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
         Link? l = Volatile.Read(ref _link);
         if (l == null)
         {
+            if (Remote is { } remote)
+            {
+                return remote.Receive(dst, peek, waitAll, nonBlocking, abort); // N5-A: TCP nach außen
+            }
+
             return IsInetDgram ? ReceiveDatagram(dst, peek, nonBlocking, abort, out fullLength, out _, out _) : -ENOTCONN;
         }
 
@@ -365,6 +459,7 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
             {
                 r.Offset += n;
                 ch.Bytes -= n;
+                ch.Charged -= n;
                 r.Fds = null; // übergeben; der Rest der Nachricht trägt sie nicht mehr
             }
 
@@ -381,6 +476,7 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
             while (ch.Records.Count > 0 && ch.Records.Peek().Offset == ch.Records.Peek().Data.Length)
             {
                 _ = ch.Records.Dequeue();
+                ch.Charged -= MessageOverhead;
             }
         }
 
@@ -399,6 +495,7 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
         if (!peek)
         {
             ch.Bytes -= r.Data.Length;
+            ch.Charged -= r.Data.Length + MessageOverhead;
         }
 
         return true;
@@ -410,7 +507,7 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
         Link? l = Volatile.Read(ref _link);
         if (l == null)
         {
-            return -ENOTCONN;
+            return Remote is { } remote ? remote.Shutdown(how) : -ENOTCONN;
         }
 
         lock (l.Gate)
@@ -438,12 +535,24 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
     /// </summary>
     public void Close()
     {
+        var work = new LinuxSocketRelease();
+        Close(work);
+        work.Run();
+    }
+
+    /// <summary>
+    /// Wie <see cref="Close()"/>, gibt aber nichts weiter frei: Mitgeschickte Dateien und nicht angenommene Verbindungen landen in
+    /// <paramref name="work"/> (N5-J F1). So bleibt die Stapeltiefe fest, wie lang die Kette aus Sockets in Sockets auch ist.
+    /// </summary>
+    internal void Close(LinuxSocketRelease work)
+    {
         if (Interlocked.Exchange(ref _closed, 1) != 0)
         {
             return;
         }
 
-        OnLastClose(); // V16 senior2 (LinuxUnixSocket.Listen.cs): Namen freigeben, Wartende eines Listeners wecken
+        OnLastClose(work); // V16 senior2 (LinuxUnixSocket.Listen.cs): Namen freigeben, Wartende eines Listeners wecken
+        DetachRemote(); // N5-A: Verbindung nach außen schließen, Platz im Lauf frei
 
         Link? l = Volatile.Read(ref _link);
         if (l == null)
@@ -472,17 +581,18 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
 
             incoming.Records.Clear();
             incoming.Bytes = 0;
+            incoming.Charged = 0;
             Monitor.PulseAll(l.Gate);
         }
 
-        // Außerhalb von Gate (Reihenfolge FileGate vor Gate): Ein freigegebenes Socket kann selbst Dateien halten, die Kette endet bei
-        // Dateien ohne weitere Verweise. Zyklen (ein Socket trägt sich selbst) bleiben offen: Linux räumt sie per Garbage Collector ab,
-        // hier nicht (LINUX_ABI.md).
+        // Erst der Aufrufer gibt frei (LinuxSocketRelease.Run, außerhalb von Gate, Reihenfolge FileGate vor Gate): Ein freigegebenes Socket
+        // kann selbst Dateien halten, die Kette endet bei Dateien ohne weitere Verweise. Zyklen (ein Socket trägt sich selbst) bleiben offen:
+        // Linux räumt sie per Garbage Collector ab, hier nicht (LINUX_ABI.md).
         if (dropped != null)
         {
             foreach (LinuxSocketFds f in dropped)
             {
-                f.Release();
+                work.Add(f);
             }
         }
     }
@@ -495,7 +605,7 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
             Link? l = Volatile.Read(ref _link);
             if (l == null)
             {
-                return IsInetDgram ? DatagramSeq : 0;
+                return Remote is { } remote ? remote.EdgeSeq : IsInetDgram ? DatagramSeq : 0;
             }
 
             lock (l.Gate)
@@ -520,6 +630,11 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
         Link? l = Volatile.Read(ref _link);
         if (l == null)
         {
+            if (Remote is { } remote)
+            {
+                return remote.PollEvents(events); // N5-A
+            }
+
             return UnconnectedEvents(events); // schreibbereit; V27: UDP-Eingang, verweigertes connect
         }
 
@@ -552,7 +667,7 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
         }
 
         // Linux: schreibbereit, solange höchstens ein Viertel des Sendepuffers belegt ist; nach dem Ende der Gegenseite auch (write: EPIPE).
-        if (sndShut || (outc.Bytes * 4L <= Capacity && !DgramQueueFull(outc)))
+        if (sndShut || (outc.Charged * 4L <= Capacity && !DgramQueueFull(outc)))
         {
             r |= (short)(events & LinuxPipe.PollOut);
         }
@@ -563,6 +678,11 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
     public bool WaitPoll(short events, long timeoutMs, ILinuxAbort? abort)
     {
         Link? l = Volatile.Read(ref _link);
+        if (l == null && Remote is { } remote)
+        {
+            return remote.WaitPoll(events, timeoutMs, abort); // N5-A: der Connector weckt nicht, Scheiben von 10 ms
+        }
+
         if (l == null)
         {
             // Unverbunden ändert sich hier nichts, was weckt (connect gehört dem Verbindenden); eine Scheibe schlafen, poll fragt neu.
@@ -625,7 +745,7 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
         Link? l = Volatile.Read(ref _link);
         if (l == null)
         {
-            return IsInetDgram ? FirstDatagramLength() : 0;
+            return Remote is { } remote ? remote.ReadableBytes() : IsInetDgram ? FirstDatagramLength() : 0;
         }
 
         lock (l.Gate)
@@ -666,6 +786,9 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
         public Queue<Record> Records { get; } = new();
 
         public int Bytes { get; set; }
+
+        /// <summary>Bytes plus <see cref="MessageOverhead"/> je wartender Nachricht: das zählt gegen <see cref="Capacity"/>; <see cref="Bytes"/> bleibt der Lesbestand (FIONREAD).</summary>
+        public int Charged { get; set; }
 
         public bool WriteClosed { get; set; }
 

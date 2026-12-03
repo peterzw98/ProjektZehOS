@@ -29,4 +29,34 @@ public sealed class BootOptionsTests
 
     [TestMethod]
     public void Parse_SmtWholeWordOnly() => Assert.IsFalse(BootOptions.Parse("xzehos.smt=off").SmtOff);
+
+    [TestMethod]
+    public void Parse_LinuxSmp_DefaultOn() => Assert.IsTrue(BootOptions.Parse("zehos.cpus=4").LinuxSmp);
+
+    [TestMethod]
+    public void Parse_LinuxSmp_EmptyLineOn() => Assert.IsTrue(BootOptions.Parse(null).LinuxSmp);
+
+    [TestMethod]
+    public void LinuxSmp_DefaultStructOn() => Assert.IsTrue(default(BootOptions).LinuxSmp);
+
+    [TestMethod]
+    [DataRow("zehos.linuxsmp=1", true)]
+    [DataRow("zehos.linuxsmp=0", false)]
+    [DataRow("zehos.linuxsmp=yes", true)]
+    [DataRow("zehos.linuxsmp=0 zehos.linuxsmp=yes", false)]
+    [DataRow("zehos.linuxsmp=1 zehos.linuxsmp=0", false)]
+    [DataRow("zehos.linuxsmp=0 zehos.linuxsmp=1", true)]
+    [DataRow("xzehos.linuxsmp=0", true)]
+    public void Parse_LinuxSmp(string line, bool expected) => Assert.AreEqual(expected, BootOptions.Parse(line).LinuxSmp);
+
+    [TestMethod]
+    [DataRow("zehos.tlbtimeout=0", 0)]
+    [DataRow("zehos.tlbtimeout=20000", 20000)]
+    public void Parse_TlbTimeout(string line, int expected) => Assert.AreEqual(expected, BootOptions.Parse(line).TlbTimeoutMs);
+
+    [TestMethod]
+    [DataRow("zehos.tlbtimeout=-1")]
+    [DataRow("zehos.tlbtimeout=")]
+    [DataRow("zehos.tlbtimeout=5s")]
+    public void Parse_InvalidTlbTimeout_IsNull(string line) => Assert.IsNull(BootOptions.Parse(line).TlbTimeoutMs);
 }

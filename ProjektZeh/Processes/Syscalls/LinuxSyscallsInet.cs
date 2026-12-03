@@ -12,7 +12,7 @@ internal static partial class LinuxSyscalls
 {
     private const int AfInet = LinuxUnixSocket.AfInet, AfUnspec = 0, IpprotoTcp = 6, IpprotoUdp = 17;
     private const int SockaddrInSize = 16, SoReuseAddr = 2, SoKeepAlive = 9, SoReusePort = 15, TcpNoDelay = 1;
-    private const long InetEADDRNOTAVAIL = 99, InetENETUNREACH = 101, InetEINPROGRESS = 115, InetEISCONN = 106;
+    private const long InetEADDRNOTAVAIL = 99, InetENETUNREACH = 101, InetEINPROGRESS = 115, InetEISCONN = 106, InetETIMEDOUT = 110, InetEALREADY = 114;
 
     private static long DoSocketInet(ILinuxProcess p, ILinuxFiles f, int kind, int flags, int protocol)
     {
@@ -170,7 +170,7 @@ internal static partial class LinuxSyscalls
             return -SockErr.EOPNOTSUPP; // UDP kennt kein listen
         }
 
-        if (s.IsConnected)
+        if (s.IsConnected || s.Remote != null)
         {
             return -SockErr.EINVAL;
         }
@@ -232,10 +232,28 @@ internal static partial class LinuxSyscalls
             return -InetEISCONN; // SS_UNCONNECTED, aber sk_state TCP_LISTEN
         }
 
+        if (s.Remote is { } existing)
+        {
+            // N5-A: Verbindung nach außen im Aufbau (-EALREADY), aufgebaut (0 nach EINPROGRESS, dann -EISCONN) oder gescheitert (Fehler einmal,
+            // danach unverbunden).
+            r = existing.Reconnect(out bool detach);
+            if (detach)
+            {
+                s.DetachRemote();
+            }
+
+            return r;
+        }
+
         r = s.TakePendingConnect();
         if (r <= 0)
         {
             return r; // verweigertes nichtblockierendes connect: Fehler einmal, danach wieder unverbunden
+        }
+
+        if (alen >= SockaddrInSize && family == AfInet && !LinuxUnixSocket.IsLocal(ip) && p is ILinuxUnixNames { UnixNames.Net: { } net })
+        {
+            return ConnectRemote(p, s, net, ip, port); // N5-A: Nicht-Loopback über den Connector, ohne Laufkontext weiter -ENETUNREACH
         }
 
         r = CheckConnectTarget(alen, family, ref ip);
@@ -271,10 +289,51 @@ internal static partial class LinuxSyscalls
         }
 
         r = s.ConnectTo(listener, s.NonBlocking, p as ILinuxAbort, overfill: true);
+        if (r == LinuxUnixSocket.ConnectDropped)
+        {
+            // N5-J F2: weit über den Rückstand: Linux wiederholt das verworfene SYN und gibt nach tcp_syn_retries mit ETIMEDOUT auf, wenn
+            // accept nie Platz schafft. Hier gleich (EINPROGRESS, dann SO_ERROR und POLLERR wie bei der Ablehnung oben).
+            s.SetConnectError(InetETIMEDOUT);
+            return -InetEINPROGRESS;
+        }
+
         if (r == 1)
         {
             s.MarkConnectInProgress();
             return -InetEINPROGRESS; // V27b: Rückstand voll, nichtblockierend (Linux verwirft das SYN und wiederholt)
+        }
+
+        return r;
+    }
+
+    /// <summary>
+    /// N5-A: connect zu einer Nicht-Loopback-Adresse. -EACCES ohne capability=net, -EMFILE über 64 Verbindungen des Laufs; nichtblockierend
+    /// -EINPROGRESS (Ergebnis über poll/epoll und SO_ERROR), sonst warten bis aufgebaut oder gescheitert. Ein unterbrochenes Warten (-EINTR) lässt
+    /// den Aufbau weiterlaufen wie Linux.
+    /// </summary>
+    private static long ConnectRemote(ILinuxProcess p, LinuxUnixSocket s, LinuxInetNet net, uint ip, int port)
+    {
+        long r = LinuxInetRemote.Open(net, ip, port, out LinuxInetRemote? remote);
+        if (r < 0)
+        {
+            return r;
+        }
+
+        if (!s.AttachRemote(remote!))
+        {
+            remote!.Close();
+            return -InetEALREADY; // ein gleichzeitiges connect auf demselben Socket war schneller
+        }
+
+        if (s.NonBlocking)
+        {
+            return -InetEINPROGRESS;
+        }
+
+        r = remote!.WaitConnected(p as ILinuxAbort);
+        if (r < 0 && r != -4) // -EINTR: Aufbau läuft weiter
+        {
+            s.DetachRemote();
         }
 
         return r;

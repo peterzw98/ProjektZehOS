@@ -82,6 +82,9 @@ public sealed class Kernel : Sys.Kernel
     private RootPowerSequence? rootPower;
 #endif
     private PackageStore packages = null!;
+    // Paketbestand v2 (N3-B1) im selben Ordner unter v2/; eine Instanz fuer alle Shells, damit Auftraege sich ausschliessen.
+    private PackageStore2 packageStore2 = null!;
+    private PackageService2 packages2 = null!;
     private static bool SecurityRecovery =>
 #if ZEHOS_SECURITY_RECOVERY
         true;
@@ -143,13 +146,23 @@ public sealed class Kernel : Sys.Kernel
         // Die Ersteinrichtung setzt ein tatsaechlich eingebundenes /data voraus (nicht nur eine fehlende Datei).
         accounts.IsDataMounted = () => StorageLock.Run(() => VfsManager.TryGetMount(systemPaths.AdminRoot, out _));
         // Unter einem .zehos-Verzeichnis, das der normale Dateidienst nicht freigibt; nur PackageStore schreibt dort.
-        packages = new(systemPaths.PackagesDirectory, PackageTrust.FromBuild(), CurrentVersion, PackageWrites);
+        var packageTrust = PackageTrust.FromBuild();
+        packages = new(systemPaths.PackagesDirectory, packageTrust, CurrentVersion, PackageWrites);
+        packageStore2 = new(systemPaths.PackagesDirectory, packageTrust, CurrentVersion, PackageWrites);
+        string packageRoot = systemPaths.PackagesDirectory;
+        packages2 = new(packageRoot, packageStore2, packageTrust, () =>
+        {
+            var space = CosmosSystemInfo.DiskSpace(packageRoot);
+            return space.IsOK() ? ResultObjectFactory.CreateSuccess(space.Value.AvailableBytes) : ResultObjectFactory.CreateFailure<long>(space.Status);
+        }, PackageWrites);
         desktopIdentity = accounts.CreateSession();
 #if ZEHOS_WASM
         // Etappe 13.4: App-Speicher mit demselben Waechter wie die Kontendatei.
-        Runtime.Wasm.WasmRuntime.SavePathGuard = CosmosPathGuard.For(systemPaths.AdminRoot);
-        Runtime.Wasm.WasmRuntime.SaveDiskSpace = CosmosSystemInfo.DiskSpace;
-        Runtime.Wasm.WasmRuntime.SaveComparison = systemPaths.Comparison;
+        Storage.AppSave.AppSaveEnvironment.PathGuard = CosmosPathGuard.For(systemPaths.AdminRoot);
+        Storage.AppSave.AppSaveEnvironment.DiskSpace = CosmosSystemInfo.DiskSpace;
+        Storage.AppSave.AppSaveEnvironment.Comparison = systemPaths.Comparison;
+        // N5-B: native Laeufe mit capability=storage haengen denselben Ordner als /save ein.
+        Storage.AppSave.AppSaveEnvironment.RootFor = id => SaveRootPathFor(id) is { } path ? CreateSaveRoot(id, path) : null;
 #endif
         interactive = new InteractiveSession(CreateShell(desktopIdentity), () => CreateTerminalShell(desktopIdentity),
             () => new FileService(desktopIdentity.HomeDirectory ?? systemPaths.StartDirectory, access: accounts.Access, session: desktopIdentity,
@@ -159,9 +172,45 @@ public sealed class Kernel : Sys.Kernel
 #if ZEHOS_WASM
             ListPackageApplications, () => networkService.Status);
 #else
-            null, () => networkService.Status);
+            ListNativeApplications, () => networkService.Status);
 #endif
     }
+
+    /// <summary>
+    /// N3-F: Startmenüeinträge nativer Apps aus dem aktiven Bestand v2 (Pakete mit <c>entry</c>). Gestartet wird wie <c>run --pkg</c>
+    /// (<see cref="Runtime.CosmosLinuxRun.StartFromMenu"/>); ein Fehler des Index lässt nur diese Einträge weg.
+    /// </summary>
+#if !ZEHOS_LINUX_RUN
+    // Ohne Linux-Lauf (-p:ZehOSLinuxRun=true) gibt es keinen Prozessstart für native Apps.
+    private static Apps.ExternalApplication[] ListNativeApplications() => [];
+#else
+    private string? nativeMenuError;
+
+    private Apps.ExternalApplication[] ListNativeApplications()
+    {
+        var index = packages2.CurrentIndex();
+        if (!index.IsOK())
+        {
+            var reason = index.Status.ToString();
+            // N5-H: Ohne gültigen Index v2 zeigt das Menü die Pakete v1 weiter; die Meldung nennt den Grund.
+            if (nativeMenuError != reason)
+            {
+                nativeMenuError = reason;
+                systemLog.Error("Packages", "Startmenue: Index v2 unbrauchbar, nur Pakete v1 (" + reason + ")");
+            }
+            return [];
+        }
+        nativeMenuError = null;
+        var apps = new System.Collections.Generic.List<Apps.ExternalApplication>();
+        foreach (var package in index.Value!.Packages)
+        {
+            if (package.Manifest.Entry == null) continue;
+            string id = package.Manifest.Id;
+            apps.Add(new(id, package.Manifest.Name ?? id, _ => null, windows => Runtime.CosmosLinuxRun.StartFromMenu(packages2, id, windows)));
+        }
+        return [.. apps];
+    }
+#endif
 
     /// <summary>
     /// Sperrgrund vor jeder Kontenmutation (7a): mit Profilwahl zuerst deren Grund, der fuer die ganze Sitzung gilt
@@ -205,16 +254,20 @@ public sealed class Kernel : Sys.Kernel
     private Apps.ExternalApplication[] ListPackageApplications()
     {
         var installed = packages.ReadInstalled();
-        if (!installed.IsOK()) return [];
-        var apps = new Apps.ExternalApplication[installed.Value!.Length];
-        for (int index = 0; index < apps.Length; index++)
+        if (!installed.IsOK()) return ListNativeApplications();
+        var native = ListNativeApplications();
+        var wasm = new Apps.ExternalApplication[installed.Value!.Length];
+        for (int index = 0; index < wasm.Length; index++)
         {
             string id = installed.Value[index].Manifest.Id;
-            apps[index] = new(id, installed.Value[index].Manifest.Name,
+            wasm[index] = new(id, installed.Value[index].Manifest.Name,
                 painter => Runtime.Wasm.WasmRuntime.IsBusy ? null : new Apps.Wasm.WasmGameApp(packages, id, painter,
                     text => Cosmos.Kernel.System.Diagnostics.Log.WriteString("APP " + id + " " + text + "\n"), SaveRootPathFor, CreateSaveRoot));
         }
-        return apps;
+        // N5-H: gleiche id in v1 und v2: der native Eintrag gewinnt, v1 bleibt nur ohne v2-Eintrag.
+        var nativeIds = new System.Collections.Generic.HashSet<string>();
+        foreach (var app in native) nativeIds.Add(app.Id);
+        return Apps.ExternalApplicationList.Merge(wasm, native, nativeIds);
     }
 
     /// <summary>
@@ -232,7 +285,7 @@ public sealed class Kernel : Sys.Kernel
     private string? CreateSaveRoot(string packageId, string path)
     {
         // #210 (ebenenweise anlegen) mit dem Profilpfad aus 4.3; im Root-Profil liegt der App-Zustand unter /var/lib/zehos/apps.
-        var created = Runtime.Wasm.WasmSaveStore.CreateRoot(new FileService(systemPaths.AdminRoot, pathGuard: CosmosPathGuard.For(systemPaths.AdminRoot), tryBeginWrite: SourceWrites),
+        var created = Storage.AppSave.AppSaveEnvironment.CreateRoot(new FileService(systemPaths.AdminRoot, pathGuard: CosmosPathGuard.For(systemPaths.AdminRoot), tryBeginWrite: SourceWrites),
             systemPaths.AdminRoot, path);
         if (!created.IsOK())
         {
@@ -243,11 +296,43 @@ public sealed class Kernel : Sys.Kernel
     }
 
 #endif
+#if ZEHOS_LINUX_RUN
+    /// <summary>
+    /// N5-H: <c>run --pkg &lt;id&gt; --wasm</c> startet die Wasm-Version (Format 1) einer <c>id</c> im Desktop, auch wenn sie nativ installiert ist
+    /// und das Menü die native Version startet. Alles andere geht unverändert an <c>run</c>, auch <c>run --pkg /usr/bin/x --wasm</c> (Pfad mit <c>/</c>,
+    /// <c>--wasm</c> ist dann ein Argument des nativen Programms).
+    /// </summary>
+    private ResultErr RunWasmOrNative(FileService files, string[] arguments, ITextOutput output, ShellService? shell)
+    {
+        if (!Apps.WasmLaunchRequests.IsWasmRunRequest(arguments))
+            return Runtime.CosmosLinuxRun.RunFile(files, arguments, output, shell, packages2);
+#if ZEHOS_WASM
+        string id = arguments[1];
+        var installed = packages.ReadInstalled();
+        if (!installed.IsOK()) return installed.Status;
+        bool found = false;
+        foreach (var package in installed.Value!) if (package.Manifest.Id == id) found = true;
+        if (!found) return ResultErr.CreateFailure(ResultCode.NotFound, "run --pkg --wasm: kein Wasm-Paket " + id + " installiert");
+        if (!Apps.WasmLaunchRequests.Request(id)) return ResultErr.CreateFailure(ResultCode.Failure, "run --pkg --wasm: kein Desktop aktiv oder zu viele offene Startanforderungen");
+        // Review #792 P3(1): Der Desktop startet erst in seinem naechsten Update; Fehler (Paket-App laeuft schon, kein Fensterplatz)
+        // kann dieses Terminal nicht mehr sehen, sie stehen im Startmenue.
+        output.WriteLine("Startanforderung fuer Wasm-App " + id + " an den Desktop gegeben; Fehler zeigt das Startmenue.");
+        return ResultErr.CreateSuccess();
+#else
+        return ResultErr.CreateFailure(ResultCode.InvalidArgument, "run --pkg --wasm: dieser Bau enthaelt keine Wasm-Laufzeit");
+#endif
+    }
+
+#endif
     // Nach jedem Einbinden, beim Boot wie bei disk mount: halbe Installationen abschliessen oder entfernen.
     private void ReconcilePackages()
     {
         var reconciled = packages.Reconcile();
         if (!reconciled.IsOK()) systemLog.Error("Packages", reconciled.Message);
+        // v2 ueber den Dienst (N3-B3): Reconcile laesst Versionen liegen, die noch laufende Paketprozesse gebunden haben, und baut
+        // danach den Index aus dem gueltigen active2 neu; ohne Daten-/Rootlaufwerk ist der Bestand leer.
+        var reconciled2 = packages2.Reconcile();
+        if (!reconciled2.IsOK()) systemLog.Error("Packages", reconciled2.Message);
     }
 
     private static string VersionText =>
@@ -263,7 +348,7 @@ public sealed class Kernel : Sys.Kernel
         var packageCommands = new PackageShellCommands(packages, url => new CosmosHttpsPackageSource(url), path => files.IsVirtualPath(path)
                 ? ResultObjectFactory.CreateFailure<string>(ResultCode.InvalidArgument, "cause='VirtualSource' message='Pakete nur aus normalen Verzeichnissen installieren.'")
                 : files.ResolvePath(path), tasks,
-            () => accounts.IsAdmin(identity), text => Cosmos.Kernel.System.Diagnostics.Log.WriteString("PKG " + text + "\n"), () => identity.Generation);
+            () => accounts.IsAdmin(identity), text => Cosmos.Kernel.System.Diagnostics.Log.WriteString("PKG " + text + "\n"), () => identity.Generation, packages2);
 #if ZEHOS_ROOT_MIGRATION
         var migration = new MigrationShellCommands(new CosmosMigrationService(storage), tasks, () => accounts.IsAdmin(identity),
             () => systemPaths.Profile == PathProfile.Legacy, () => identity.Generation, text => Cosmos.Kernel.System.Diagnostics.Log.WriteString("MIGRATE " + text + "\n"));
@@ -303,8 +388,13 @@ public sealed class Kernel : Sys.Kernel
 #endif
 #if ZEHOS_LINUX_RUN
             // Nur Testbau (-p:ZehOSLinuxRun=true, Ladybird V3): startet ein statisches Linux-Programm im Ring 3.
-            new ShellCommand("run", "run [NAME=WERT...] <datei> [argumente...]", "Testbau: startet ein statisches Linux-Programm (x86-64, musl), NAME=WERT davor setzt die Umgebung; legt /tmp und /.cache in der Prozesswurzel an (nur bei Standardwerten); Enter-Zeilen sind seine Eingabe, Strg+C/Esc bricht ab.", true,
-                (arguments, output) => CosmosLinuxRun.RunFile(files, arguments, output, shell)),
+            new ShellCommand("run", "run [--pkg] [NAME=WERT...] <datei> [argumente...] | run --pkg <id> --wasm", "Testbau: startet ein statisches Linux-Programm (x86-64, musl), NAME=WERT davor setzt die Umgebung; --pkg startet eine Paketdatei v2 aus dem Paketindex (Wurzel schreibgeschuetzt, Rest im Arbeitsspeicher); run --pkg <id> --wasm oeffnet im Desktop die Wasm-Version (Paket v1) derselben id, auch wenn das Menue die native startet (Programmpfade mit / bekommen --wasm als Argument); legt /tmp und /.cache in der Prozesswurzel an (nur bei Standardwerten); Enter-Zeilen sind seine Eingabe, Strg+C/Esc bricht ab.", true,
+                (arguments, output) => RunWasmOrNative(files, arguments, output, shell)),
+#endif
+#if ZEHOS_LINUX_KILL_PROBE
+            // Nur N6-G-Testbau: Prozesse des Linux-Laufs zeigen und einen Dienst mit SIGKILL beenden.
+            new ShellCommand("lbprobe", "lbprobe ps | lbprobe kill <name>", "Testbau N6-G: listet die Prozesse des laufenden Linux-Laufs oder beendet jeden Prozess mit dieser Programmdatei mit SIGKILL.", true,
+                (arguments, output) => Runtime.CosmosLinuxRun.Probe(arguments, output)),
 #endif
 #if ZEHOS_POWER_FAULT_PROBE
             // Nur P4-Testbuild: schaltet genau einen Fehlerpunkt der naechsten Energieaktion scharf.
@@ -349,7 +439,8 @@ public sealed class Kernel : Sys.Kernel
             if (placement == ThreadPlacement.Workers) ThreadAffinity.Current = CosmosBootOptions.WorkerCpus;
         };
 #endif
-        scheduler = new CosmosClassScheduler(topology);
+        // #727: VMware stellt Timer-Ticks rechnender CPUs verspaetet zu; nur dort stossen CPUs einander an.
+        scheduler = new CosmosClassScheduler(topology, nudgeStalledTicks: CosmosVmwareClock.TryRead(out _, out _));
 #if ZEHOS_SMP_PROBE
         CosmosSmpProbe.Topology = topology;
 #endif
@@ -482,7 +573,7 @@ public sealed class Kernel : Sys.Kernel
 #if ZEHOS_WASM && !ZEHOS_INSTALLER
         // Langlaeufer beim Boot anlegen, solange der Heap noch frei von Netz- und App-Muell ist; spaeter nur wiederverwenden.
         LogWorkerStart("Wasm-Worker", Runtime.Wasm.WasmRuntime.StartWorker());
-        LogWorkerStart("Wasm-Netzworker", Runtime.Wasm.CosmosWasmNetworkConnector.StartWorker());
+        LogWorkerStart("Wasm-Netzworker", Network.CosmosAppNetworkConnector.StartWorker());
 #endif
 #if ZEHOS_ISOLATION_PROBE
         Runtime.CosmosIsolationProbe.Start();
@@ -502,6 +593,13 @@ public sealed class Kernel : Sys.Kernel
 #endif
 #if ZEHOS_SMP_PROBE
         if (!CosmosSmpProbe.Run())
+        {
+            Stop();
+            return;
+        }
+#endif
+#if ZEHOS_LOAD_PROBE
+        if (!Runtime.CosmosLoadProbe.Run())
         {
             Stop();
             return;
@@ -706,7 +804,8 @@ public sealed class Kernel : Sys.Kernel
         Cosmos.Kernel.Core.Scheduler.SchedulerManager.SetScheduler(scheduler);
         // Etappe 5: die Hauptschleife ist ein normaler Thread und hat Vorrang vor Normal und Hintergrund.
         ThreadStarter.ApplyClass(ThreadClass.Interactive);
-        systemLog.Information("Scheduler", $"{scheduler.Name}; Tick={CosmosClassScheduler.TickNs}ns");
+        systemLog.Information("Scheduler", $"{scheduler.Name}; Tick={CosmosClassScheduler.TickNs}ns" +
+            (scheduler.NudgesStalledTicks ? "; Anstoss ohne Tick (VMware)" : ""));
     }
 #pragma warning restore COSMOS0001
 

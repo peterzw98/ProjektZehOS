@@ -110,6 +110,9 @@ internal sealed partial class LinuxUserProcess : ILinuxUnixNames
     /// wie <c>CosmosLinuxRun.MaxFileSize</c>). Der Teil liegt beim Laden zweimal im Speicher (Puffer und Seiten).</summary>
     public const int MaxExecFileSize = 128 << 20;
 
+    /// <summary>N2-Z: Anfang der Programmdatei, den execve mit einem Lesevorgang holt (ELF-Kopf und Programmtabelle).</summary>
+    private const int ExecPrefixBytes = 4096;
+
     private const int ORdOnly = 0;
     private const long E2Big = 7, ENoExec = 8;
 
@@ -151,6 +154,7 @@ internal sealed partial class LinuxUserProcess : ILinuxUnixNames
         StartPath = parent.StartPath;
         HwCap = parent.HwCap;
         CopySignals(parent.Signals, Signals, resetHandlers: false);
+        MainThread.Blocked = parent.CurrentThread.Blocked; // V38: Maske des Threads, der vfork ruft
         InheritFiles(parent);
     }
 
@@ -188,13 +192,37 @@ internal sealed partial class LinuxUserProcess : ILinuxUnixNames
     }
 
     /// <summary>
+    /// Hat <paramref name="p"/> einen noch laufenden Nachfahren? Ein Zombie-Kind zählt nicht selbst, aber seine Nachkommen: kill auf einen
+    /// lebenden Enkel unter einem noch nicht geernteten Kind muss ihn weiter finden (Find/Collect suchen nur unter den Haltern).
+    /// </summary>
+    internal static bool HasLiveDescendant(LinuxUserProcess p)
+    {
+        Stack<LinuxUserProcess> todo = new();
+        todo.Push(p);
+        while (todo.Count > 0)
+        {
+            foreach (LinuxChild c in todo.Pop().Children)
+            {
+                if (c.WaitStatus == null)
+                {
+                    return true;
+                }
+
+                todo.Push(c.Process);
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// Ein Eintrag für <paramref name="dead"/> wurde ausgetragen. Hat er noch laufende Kinder, hebt der erste Prozess ihn auf, damit kill sie
     /// weiter findet. Höchstens unter ChildGate des Elternprozesses von <paramref name="dead"/> rufen (wait4 → Reap): Eltern- vor Kindliste,
     /// nie umgekehrt; die Liste des ersten Prozesses zuunterst.
     /// </summary>
     private void KeepOrphansReachable(LinuxUserProcess dead)
     {
-        if (!Array.Exists(dead.Children, c => c.WaitStatus == null))
+        if (!HasLiveDescendant(dead))
         {
             return;
         }
@@ -205,8 +233,31 @@ internal sealed partial class LinuxUserProcess : ILinuxUnixNames
             root = root.Parent;
         }
 
+        // N5-J F7: Halter, deren Kinder inzwischen alle beendet sind, haben nichts mehr, das kill finden müsste. Sie blieben sonst samt
+        // fd-Tabelle und Adresskarte für immer in der Liste (Schleife fork, Kind forkt Enkel und endet) und Contains wuchs mit O(n).
+        // Die Kinderlisten werden außerhalb der Sperre des ersten Prozesses gelesen (Lockreihenfolge: seine Liste zuunterst).
+        LinuxUserProcess[] snapshot;
         lock (root._orphanHolders)
         {
+            snapshot = root._orphanHolders.ToArray();
+        }
+
+        List<LinuxUserProcess>? finished = null;
+        foreach (LinuxUserProcess holder in snapshot)
+        {
+            if (!HasLiveDescendant(holder))
+            {
+                (finished ??= new List<LinuxUserProcess>()).Add(holder);
+            }
+        }
+
+        lock (root._orphanHolders)
+        {
+            if (finished != null)
+            {
+                root._orphanHolders.RemoveAll(h => finished.Contains(h));
+            }
+
             if (!root._orphanHolders.Contains(dead))
             {
                 root._orphanHolders.Add(dead);
@@ -320,17 +371,19 @@ internal sealed partial class LinuxUserProcess : ILinuxUnixNames
 
         // V30: Vom Programm nur der Kopfteil; die Segmente liest der neue Prozess beim Zugriff über source (eigener Verweis je Segment).
         long read = ReadProgram(path, true, out byte[] elf, out long fileLength, out ILinuxPageSource? source);
+        ILinuxPageSource? interpreterSource = null; // N2-Z: der Interpreter wird nicht mehr ganz gelesen, seine Segmente kommen aus der Datei
         try
         {
-            return ExecRead(path, argv, envp, inVfork, read, elf, fileLength, ref source);
+            return ExecRead(path, argv, envp, inVfork, read, elf, fileLength, ref source, ref interpreterSource);
         }
         finally
         {
             source?.Release();
+            interpreterSource?.Release();
         }
     }
 
-    private long ExecRead(string path, string[] argv, string[] envp, bool inVfork, long read, byte[] elf, long fileLength, ref ILinuxPageSource? source)
+    private long ExecRead(string path, string[] argv, string[] envp, bool inVfork, long read, byte[] elf, long fileLength, ref ILinuxPageSource? source, ref ILinuxPageSource? interpreterSource)
     {
         bool startsSelf = ExePath != null && string.Equals(LinuxPath.Normalize(path), ExePath, StringComparison.OrdinalIgnoreCase);
         if (read == -LinuxErrno.ENOENT && ExePath != null && StartPath != null
@@ -357,6 +410,7 @@ internal sealed partial class LinuxUserProcess : ILinuxUnixNames
         }
 
         UserImage image;
+        ILinuxPageSource? loadedInterpreter = null; // N2-Z: vom Leser gesetzt; der Verweis geht danach an interpreterSource (Exec gibt ihn zurück)
         try
         {
             // V25: Der Interpreter (PT_INTERP) kommt wie das Programm aus dem Dateisystem des Prozesses.
@@ -368,6 +422,15 @@ internal sealed partial class LinuxUserProcess : ILinuxUnixNames
                 Uid = _uid,
                 Gid = _gid,
                 ReadInterpreter = ReadExecutable,
+                ReadInterpreterHead = (string interpreterPath, out byte[] head, out long length, out bool lazy) =>
+                {
+                    long ir = ReadProgram(interpreterPath, true, out head, out long fullLength, out ILinuxPageSource? isource);
+                    loadedInterpreter?.Release(); // ein früherer Verweis (zweiter Leseversuch) darf nicht liegen bleiben
+                    loadedInterpreter = isource;
+                    lazy = isource != null;
+                    length = lazy ? fullLength : head.Length;
+                    return ir;
+                },
                 FileLength = source != null ? fileLength : null,
             });
         }
@@ -380,6 +443,11 @@ internal sealed partial class LinuxUserProcess : ILinuxUnixNames
                 ElfLoadError.InterpreterUnavailable => -exception.Errno,
                 _ => -ENoExec,
             };
+        }
+        finally
+        {
+            // Auch bei einer fremden Ausnahme gehört der Verweis dem Aufrufer (Exec gibt ihn in seinem finally zurück).
+            interpreterSource = loadedInterpreter;
         }
 
         IUserPages? pages = CreatePages?.Invoke(); // Exec hat CreatePages geprüft
@@ -396,7 +464,7 @@ internal sealed partial class LinuxUserProcess : ILinuxUnixNames
             // execve auf argv[0] fälschlich das ursprüngliche Programm statt ENOENT starten).
             StartPath = startsSelf ? StartPath : null,
         };
-        if (!(source != null ? next.Load(image, elf, source) : next.Load(image, elf)).IsOK())
+        if (!(source != null ? next.Load(image, elf, source, interpreterSource) : next.Load(image, elf, null, interpreterSource)).IsOK())
         {
             next.DestroyMemory();
             return -LinuxSyscalls.ENOMEM;
@@ -469,9 +537,26 @@ internal sealed partial class LinuxUserProcess : ILinuxUnixNames
                 }
 
                 // V28: nur Kopf, Programmköpfe und Segmente; die Grenze gilt für diesen Teil, nicht für Debugabschnitte dahinter.
+                // N2-Z: Kopf, Programmtabelle und der Rückgabepuffer des Kopfteils liegen meist in den ersten Bytes. Jeder Lesevorgang der Platte
+                // kostet im Kern Puffer (FAT liest je Aufruf Clustergröße): ein Lesevorgang am Anfang statt drei je Start.
                 ILinuxFile f = file;
+                byte[] prefix = new byte[(int)Math.Min(st.Size, ExecPrefixBytes)];
+                long prefixLength = 0;
+                if (prefix.Length > 0 && f.Seek(0, 0) >= 0)
+                {
+                    long got = f.Read(prefix);
+                    prefixLength = got > 0 ? got : 0;
+                }
+
                 long ReadAt(long offset, Span<byte> dst)
                 {
+                    if (offset >= 0 && offset < prefixLength)
+                    {
+                        int n = (int)Math.Min(dst.Length, prefixLength - offset);
+                        prefix.AsSpan((int)offset, n).CopyTo(dst);
+                        return n;
+                    }
+
                     long at = f.Seek(offset, 0);
                     return at < 0 ? at : f.Read(dst);
                 }
@@ -528,6 +613,7 @@ internal sealed partial class LinuxUserProcess : ILinuxUnixNames
 
         // Linux: Handler fallen auf SIG_DFL, SIG_IGN und die Signalmaske bleiben, der Alternativstack nicht.
         CopySignals(from.Signals, Signals, resetHandlers: true);
+        MainThread.Blocked = from.CurrentThread.Blocked; // V38: Maske des Threads, der execve ruft (im vfork-Kind dessen Hauptthread)
         TakeOverGroup(from); // V35: Gruppe und Sitzung bleiben, setpgid des Elternprozesses ist ab hier -EACCES
         CloseOnExec();
     }
@@ -567,7 +653,7 @@ internal sealed partial class LinuxUserProcess : ILinuxUnixNames
             to.Mask[sig] = keep ? from.Mask[sig] : 0;
         }
 
-        to.Blocked = from.Blocked;
+        to.Blocked = from.Blocked; // nur Buchführung; die Maske eines LinuxUserProcess trägt seit V38 der Thread (LinuxThread.Blocked)
         if (!resetHandlers)
         {
             to.AltSp = from.AltSp;
@@ -708,7 +794,11 @@ internal sealed partial class LinuxUserProcess : ILinuxUnixNames
     {
         lock (_threadGate)
         {
-            TerminatedBySignal ??= signal;
+            // Wie Terminate (P3-9): Endete der Prozess schon mit exit_group, bleibt dessen Code; der Fehler eines Geschwisters danach ändert ihn nicht.
+            if (ExitCode == null)
+            {
+                TerminatedBySignal ??= signal;
+            }
         }
     }
 

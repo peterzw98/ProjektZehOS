@@ -73,6 +73,7 @@ internal sealed partial class LinuxUserProcess
         }
 
         CopySignals(Signals, child.Signals, resetHandlers: false);
+        child.MainThread.Blocked = me.Blocked; // V38: Maske des Threads, der fork ruft
         child.InheritFiles(this);
 
         // Linux schreibt die TID vor dem ersten Lauf: CLONE_CHILD_SETTID in den Speicher des Kinds, CLONE_PARENT_SETTID in den der Eltern
@@ -157,6 +158,7 @@ internal sealed partial class LinuxUserProcess
 
                 _pages.Frame(held.Value).CopyTo(child._pages.Frame(frame));
                 child._frames[held.Key] = frame;
+                child.SyncBudget();
 
                 // Sofort abbilden spart je Seite einen Fehler; lehnt die Tabelle ab oder ist die Seite PROT_NONE, holt HandlePageFault es
                 // mit dem Zugriff aus der Karte nach (Frame vorhanden, Seite nicht abgebildet).
