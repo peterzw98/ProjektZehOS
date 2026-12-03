@@ -10,7 +10,11 @@ legt alle Pakete signiert auf eine frische Datenplatte (qcow2; vorhandene Images
   2. HTTP (lokaler Testserver, Gast sieht ihn als 10.0.2.2): Seite und Weiterleitung.
   3. HTTPS mit Zertifikat der Test-CA: Seite erscheint; HTTPS mit selbstsigniertem Zertifikat: Seite erscheint nicht.
   4. Mixed Content: HTTPS-Seite mit http-Stylesheet zeigt die Stylesheet-Farbe nicht, dieselbe Seite ueber HTTP schon.
-  5. Schliessen ueber X: "LINUXRUN WINDOW CLOSED", "LINUXRUN END exit 0" innerhalb 5 s, kein Signal. Wiederstart und Schliessen.
+  5. Maximieren (Seite fuellt die Arbeitsflaeche bis an die Raender), Adresse und Zurueck im maximierten Fenster, Wiederherstellen.
+  6. Schliessen ueber X: "LINUXRUN WINDOW CLOSED", "LINUXRUN END exit 0" innerhalb 5 s, kein Signal. Wiederstart und Schliessen.
+  7. Mit --wasm-package (Paketordner wie bei scripts/test-netsurf-desktop.py): dieselbe id als Wasm-Paket v1 installiert, das Menue
+     startet trotzdem die native Version; "run --pkg netsurf --wasm" oeffnet die Wasm-Version. Bildvergleich der Startseite: Anteil der
+     Punkte, die nicht Seitenhintergrund sind, im Seitenbereich nativ gegen Wasm (Abweichung hoechstens WASM_TOLERANCE Prozentpunkte).
 Die Seiten unterscheiden sich durch Farbflaechen (Mindestzahl Punkte im Bildschirmfoto). Protokolle und Bilder unter
 .tools/netsurf-native-guest/. CPU-Zahl ueber ZEHOS_QEMU_SMP (etwa 1 und 4). Fenster: erstes Paketfenster 800x560, Inhalt ab 33,120.
 """
@@ -34,6 +38,9 @@ BASE_COLOUR, MIXED_COLOUR, UNTRUSTED = "c0c000", "00a0ff", "ff0040"
 MIN_POINTS = 4000
 ADDRESS = (33 + 284, 120 + 13)  # Adresszeile im Inhalt (wie test-netsurf-desktop.py)
 CLOSE = (812, 100)              # X des ersten Paketfensters
+MAXIMIZE, RESTORE = (776, 100), (1864, 20)  # Knopf im ersten Paketfenster / im maximierten Fenster (wie test-netsurf-desktop.py)
+LARGE = (1, 40)                 # Inhalt des maximierten Fensters (1918x983 bei 1920x1080)
+WASM_TOLERANCE = 0.5
 
 
 def load(name: str, file: str):
@@ -46,6 +53,21 @@ def load(name: str, file: str):
 def page(colour: str, extra: str = "", title: str = "T") -> bytes:
     return (f"<!doctype html><title>{title}</title><style>html,body{{margin:0;background:#{colour}}}</style>{extra}"
             f"<p>{title}</p>").encode()
+
+
+def foreground_share(picture, background: str) -> tuple[float, tuple]:
+    """Anteil (Prozent) der Punkte im Rechteck der Hintergrundfarbe, die nicht Hintergrund sind (Text, Bilder), und das Rechteck."""
+    box = picture.bbox(tuple(bytes.fromhex(background)))
+    if box is None:
+        raise RuntimeError(f"Hintergrund #{background} fehlt")
+    x0, y0, x1, y1 = box
+    needle, total, other = bytes.fromhex(background), 0, 0
+    for y in range(y0, y1 + 1):
+        row = picture.row(y, x0, x1 + 1)
+        for x in range(0, len(row), 3):
+            total += 1
+            other += row[x:x + 3] != needle
+    return 100.0 * other / total, box
 
 
 def openssl(*arguments: str) -> None:
@@ -129,6 +151,7 @@ def main() -> int:
     parser.add_argument("--key", type=Path, required=True, help="privater Testschluessel (PEM), oeffentlicher Teil im ISO")
     parser.add_argument("--build", type=Path, required=True, help="Ordner mit den Bauausgaben (netsurf, musl, libcurl, openssl, ca-certificates)")
     parser.add_argument("--accel", choices=["tcg", "whpx", "kvm"], default="tcg")
+    parser.add_argument("--wasm-package", type=Path, help="Ordner des Wasm-Pakets (netsurf.wasm, pages/ ...) fuer Schritt 7")
     args = parser.parse_args()
     tools = load("package_guest_tools", "test-wasm-doom-desktop.py")
     rechner = load("rechner_guest", "test-rechner-native-guest.py")
@@ -146,6 +169,13 @@ def main() -> int:
         package(key, repo, build, pid, patched if pid == "ca-certificates" else None)
     subprocess.run([sys.executable, str(ROOT / "scripts/package2.py"), "catalog", "--key", str(key), "--repo", str(repo),
                     "--generation", "1"], check=True, stdout=subprocess.DEVNULL)
+    if args.wasm_package:
+        # Wasm-Paket v1 derselben id (N5-H), signiert mit demselben Testschluessel; installiert ueber install-local.
+        source = args.wasm_package.resolve()
+        files = [f"{path}={path.relative_to(source).as_posix()}" for path in sorted(source.rglob("*")) if path.is_file()]
+        subprocess.run([sys.executable, str(ROOT / "scripts/build-package.py"), "package", "--key", str(key),
+                        "--repo", str(work / "seed/pkgs"), "--id", "netsurf", "--version", "1.0.0", "--name", "NetSurf",
+                        "--entry", "netsurf.wasm", "--network", *files], check=True, stdout=subprocess.DEVNULL)
 
     ports: list = []
     plain = serve(ports, None)
@@ -181,8 +211,8 @@ def main() -> int:
                 raise RuntimeError(f"{name}: Farbe #{colour} {'fehlt' if present else 'ist unerwartet da'}")
             time.sleep(1)
 
-    def address(url: str) -> None:
-        guest.qmp.click(*ADDRESS, *guest.size)
+    def address(url: str, origin: tuple = (33, 120)) -> None:
+        guest.qmp.click(ADDRESS[0] - 33 + origin[0], ADDRESS[1] - 120 + origin[1], *guest.size)
         guest.qmp.tap("home")
         for _ in range(64):
             guest.qmp.tap("delete", hold=0.005)
@@ -204,6 +234,34 @@ def main() -> int:
         expect(START, "start", True, 60)
         return mark
 
+    def filled(colour: str, name: str, edges: tuple, present: bool = True, timeout: float = 40) -> None:
+        """Wartet, bis die Farbe an allen Randpunkten des maximierten Inhalts steht (oder, mit present=False, an keinem)."""
+        needle = tuple(bytes.fromhex(colour))
+        deadline = time.monotonic() + timeout
+        while True:
+            picture = rechner.Picture(guest.shot(name))
+            hits = [picture.at(x, y) == needle for x, y in edges]
+            if (all(hits) if present else not any(hits)) and count_colour(picture, colour) >= MIN_POINTS:
+                return
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"{name}: Farbe #{colour} an {edges}: {hits}")
+            time.sleep(1)
+
+    def maximize_and_back() -> None:
+        # Randpunkte des maximierten Inhalts; das Fenster 800x560 reicht nicht bis dorthin. Der Seitenbereich
+        # endet bei x=1900, ab x=1901 liegt die senkrechte Bildlaufleiste (Gastbild KVM, a3e5c2956).
+        edges = ((LARGE[0] + 8, LARGE[1] + 860), (LARGE[0] + 1880, LARGE[1] + 460), (LARGE[0] + 1880, LARGE[1] + 860))
+        address(f"{http_base}/seite.html")
+        expect(HTTP_PAGE, "vor-maximieren", True)
+        guest.qmp.click(*MAXIMIZE, *guest.size)
+        filled(HTTP_PAGE, "maximiert", edges)
+        address(f"{http_base}/umleitung", LARGE)
+        filled(REDIRECTED, "maximiert-adresse", edges)
+        guest.qmp.click(LARGE[0] + 10, LARGE[1] + 13, *guest.size)
+        filled(HTTP_PAGE, "maximiert-zurueck", edges)
+        guest.qmp.click(*RESTORE, *guest.size)
+        filled(HTTP_PAGE, "wiederhergestellt", edges, present=False)
+
     def close_app(shift: int = 0) -> float:
         # Das Fenster des Wiederstarts erscheint um eine Kaskadenstufe (28 Punkte) versetzt.
         closed = guest.mark()
@@ -224,10 +282,14 @@ def main() -> int:
         guest.dhcp()
         guest.pkg("native update --from /data/repo1", f"Katalog v2 geladen (Generation 1, {len(PACKAGES)} Pakete).", 300)
         guest.pkg("native install --from /data/repo1 netsurf", "v2 installiert:", 600)
+        if args.wasm_package:
+            guest.pkg("install-local /data/pkgs/netsurf/1.0.0", "netsurf 1.0.0 installiert.", 600)
         guest.desktop()
 
         open_app()
-        guest.log("Startseite da")
+        time.sleep(2)
+        native_share, native_box = foreground_share(rechner.Picture(guest.shot("start-nativ")), START)
+        guest.log(f"Startseite da (Seitenbereich {native_box}, {native_share:.2f} % nicht Hintergrund)")
         address(f"{http_base}/seite.html")
         expect(HTTP_PAGE, "http-seite", True)
         address(f"{http_base}/umleitung")
@@ -245,13 +307,31 @@ def main() -> int:
         expect(BASE_COLOUR, "gemischt-https", True)
         expect(MIXED_COLOUR, "gemischt-https-css", False)
         guest.log("Mixed Content: http-Stylesheet auf HTTPS-Seite blockiert, Kontrolle ueber HTTP laedt es")
+        maximize_and_back()
+        guest.log("Maximiert: Seite bis an den Rand, Adresse und Zurueck bedienbar, wiederhergestellt")
         seconds = close_app()
         guest.log(f"NetSurf ueber X beendet (exit 0, {seconds:.1f} s, kein Signal)")
 
         open_app()
         seconds = close_app(28)
         guest.log(f"Wiederstart ueber X beendet (exit 0, {seconds:.1f} s)")
-        print(f"NETSURF_NATIVE_GUEST PASS 2 Starts; Protokolle: {work}", flush=True)
+        compared = ""
+        if args.wasm_package:
+            # Das Menue hat oben die native Version gestartet (LINUXRUN BEGIN); die Wasm-Version nur auf Anforderung.
+            mark = guest.mark()
+            guest.shell("run --pkg netsurf --wasm")
+            guest.desktop()
+            guest.wait("APP netsurf erstes Bild", 180, mark)
+            expect(START, "start-wasm", True, 60)
+            time.sleep(2)
+            wasm_share, wasm_box = foreground_share(rechner.Picture(guest.shot("start-wasm-vergleich")), START)
+            guest.log(f"Wasm-Startseite (Seitenbereich {wasm_box}, {wasm_share:.2f} % nicht Hintergrund)")
+            if (wasm_box[2] - wasm_box[0], wasm_box[3] - wasm_box[1]) != (native_box[2] - native_box[0], native_box[3] - native_box[1]):
+                raise RuntimeError(f"Seitenbereich nativ {native_box} und Wasm {wasm_box} verschieden gross")
+            if abs(native_share - wasm_share) > WASM_TOLERANCE:
+                raise RuntimeError(f"Startseite nativ {native_share:.2f} % gegen Wasm {wasm_share:.2f} %")
+            compared = f", Bild wie Wasm ({native_share:.2f} gegen {wasm_share:.2f} %)"
+        print(f"NETSURF_NATIVE_GUEST PASS 2 Starts, maximiert{compared}; Protokolle: {work}", flush=True)
         return 0
     except (RuntimeError, TimeoutError, StopIteration) as error:
         if guest.qmp:
