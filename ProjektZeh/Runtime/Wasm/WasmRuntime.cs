@@ -473,7 +473,7 @@ internal static unsafe partial class WasmRuntime
             bool arena = false;
             try
             {
-                arena = BeginArena();
+                arena = BeginArena(aot: true);
                 return NativeRunAot(bytes, (uint)aot.Length, entry, WasmStackBytes, MemoryLimitBytes, value, text, 256, instantiated);
             }
             finally

@@ -126,7 +126,8 @@ internal sealed class PendingReap
 internal enum NativeEngine
 {
     None,
-    // Wert 1 war wasm3 (entfernt mit N5-K Stufe 1).
+    /// <summary>Nativer C-Code ohne WAMR-Zustand mit Arena; bis N5-K Stufe 1 wasm3, seitdem nur die Isolationsprobe.</summary>
+    Native = 1,
     Aot = 2,
 }
 
@@ -160,7 +161,8 @@ internal enum NativeReleasePlan
 internal static class NativeReleasePolicy
 {
     /// <summary>
-    /// Freigabeweg nach einer Isolation. Die Arena zaehlt jeden Block des Laufs; sie freizugeben ist bei AOT nur sicher, wenn WAMR schon abgebaut ist
+    /// Freigabeweg nach einer Isolation. Die Arena zaehlt jeden Block des Laufs; sie freizugeben ist bei
+    /// <see cref="NativeEngine.Native"/> immer sicher (kein globaler Zustand), bei AOT nur, wenn WAMR schon abgebaut ist
     /// (<see cref="AotReclaim.Released"/>) oder nie lief: sonst zeigten WAMRs globale Listen und der Referenzzaehler auf
     /// freigegebene Bloecke. <paramref name="aot"/> gilt nur fuer <see cref="NativeEngine.Aot"/>.
     /// </summary>
@@ -169,6 +171,7 @@ internal static class NativeReleasePolicy
         if (engine == NativeEngine.Aot && aot == AotReclaim.Kept)
             return arenaHeld ? NativeReleasePlan.KeepArena : NativeReleasePlan.Leaked;
         if (arenaHeld) return NativeReleasePlan.EndArena;
+        if (engine == NativeEngine.Native) return NativeReleasePlan.Leaked;
         if (engine == NativeEngine.Aot && aot == AotReclaim.Released) return NativeReleasePlan.Freed;
         return NativeReleasePlan.Nothing;
     }

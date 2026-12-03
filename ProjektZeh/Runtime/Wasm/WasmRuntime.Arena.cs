@@ -9,8 +9,8 @@ namespace ProjektZeh.Runtime.Wasm;
 // Budget setzt I2-E). Eigene Datei wie WasmRuntime.Abort.cs, damit WasmRuntime.cs neben dem Multicore-Zweig klein bleibt.
 internal static unsafe partial class WasmRuntime
 {
-    // Wert 1 war wasm3 (entfernt mit N5-K Stufe 1).
-    private const int ArenaNone = 0, ArenaAot = 2;
+    // ArenaNative: nativer C-Code ohne WAMR (bis N5-K Stufe 1 wasm3, seitdem nur die Isolationsprobe).
+    private const int ArenaNone = 0, ArenaNative = 1, ArenaAot = 2;
     // Wer die Arena haelt: vom Worker vor dem Start gesetzt und nach dem Ende geloescht, nach einer CPU-Isolation von der
     // Hauptschleife gelesen (der Worker laeuft dann nie wieder).
     private static int arenaHolder;
@@ -22,20 +22,20 @@ internal static unsafe partial class WasmRuntime
     // vor dem Start des Ersatzworkers.
     private static bool arenaLost;
     // Laufzeit des laufenden nativen Laufs (NativeEngine), auch ohne Arena; wie arenaHolder vom Worker gesetzt und nach einer
-    // CPU-Isolation von der Hauptschleife gelesen (#582).
+    // CPU-Isolation von der Hauptschleife gelesen (#582): Ohne Arena bleibt der Speicher eines Native-Laufs belegt.
     private static int nativeEngine;
 
     // Direkt vor NativeRunAot, nach EnterNativeRun und im try davor (LeaveNativeRun laeuft also auch, wenn das
     // hier wirft). false: Der Lauf geht ohne Arena weiter; das meldet ReportArenaStart nach LeaveNativeRun (keine
     // Protokollzeile im nativen Abschnitt).
-    private static bool BeginArena()
+    private static bool BeginArena(bool aot)
     {
-        Volatile.Write(ref nativeEngine, (int)NativeEngine.Aot);
+        Volatile.Write(ref nativeEngine, (int)(aot ? NativeEngine.Aot : NativeEngine.Native));
         // Eine verlorene Arena gehoert nicht diesem Lauf: ohne Halter weiter, sonst gaebe ReleaseIsolatedNative sie frei.
         if (Volatile.Read(ref arenaLost)) return false;
         // Vor dem Start: Faellt der Worker gleich nach zehos_arena_begin, muss ReleaseIsolatedNative den Halter kennen, sonst
         // bliebe die Arena fuer immer aktiv. Faellt er davor, laeuft keine Arena, und end raeumt nichts.
-        Volatile.Write(ref arenaHolder, ArenaAot);
+        Volatile.Write(ref arenaHolder, aot ? ArenaAot : ArenaNative);
         if (ArenaBegin(0) == 0)
         {
             Volatile.Write(ref arenaHolder, ArenaNone);

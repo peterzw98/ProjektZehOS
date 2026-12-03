@@ -191,7 +191,8 @@ internal sealed class WasmGameApp(PackageStore store, string packageId, UiPainte
                 drawnRevision = frameRevision;
                 surface.DrawPixels(scaled, x + (width - targetWidth) / 2, y + (height - targetHeight) / 2, targetWidth, targetHeight);
             }
-            if (status != null && (!running || frameWidth == 0)) painter.Text(surface, status, x + 12, y + 12, width - 24, UiPainter.Foreground);
+            // Umgebrochen: Die Meldung ohne .aot (N5-K) und WAMR-Fehler sind laenger als eine Fensterzeile.
+            if (status != null && (!running || frameWidth == 0)) painter.Paragraph(surface, status, x + 12, y + 12, width - 24, UiPainter.Foreground);
         }
     }
 
