@@ -17,7 +17,7 @@ public sealed class LinuxRunMirrorTests
     }
 
     private static byte[] Decode(IEnumerable<string> lines) =>
-        lines.SelectMany(line => Convert.FromHexString(line.Substring(LinuxRunMirror.Prefix.Length))).ToArray();
+        lines.SelectMany(line => Convert.FromHexString(line.AsSpan(LinuxRunMirror.Prefix.Length))).ToArray();
 
     [TestMethod]
     public void LangeAusgabeKommtInStueckenZuHoechstens256Bytes()
