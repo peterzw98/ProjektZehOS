@@ -78,7 +78,13 @@ if [[ "$web_link" != *-fuse-ld=gold* || "$web_link" != *--icf=safe* ]]; then
     echo 'WebContent-Linkzeile ohne Gold und --icf=safe.' >&2
     exit 1
 fi
-js_commands=$(ninja -C "$build" -t commands LibJS)
+# Im statischen Bau gibt es kein Ziel LibJS (ninja: unknown target), also eine LibJS-Objektdatei nehmen.
+js_object=$(ninja -C "$build" -t targets all | sed -n 's/^\(.*LibJS\.dir\/.*\.cpp\.o\): .*/\1/p' | head -n 1)
+if [[ -z "$js_object" ]]; then
+    echo 'Keine LibJS-Objektdatei im Ninja-Graphen gefunden.' >&2
+    exit 1
+fi
+js_commands=$(ninja -C "$build" -t commands "$js_object")
 if [[ "$js_commands" != *-ffunction-sections* ]]; then
     echo 'LibJS-Compilezeilen ohne -ffunction-sections.' >&2
     exit 1
