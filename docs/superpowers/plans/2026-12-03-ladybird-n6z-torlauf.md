@@ -21,7 +21,9 @@ Der Kopf wird in `#first` genannt, bevor der erste Lauf startet. Ändert sich da
 
 ## 2. Was vorliegt und was fehlt
 
-Soll je Fall: 10 KVM und 3 TCG, je mit 1 und 4 CPUs (Checkliste Abschnitt 3). Ausnahmen laut Checkliste: K8 nur 4 CPUs (10 KVM, 3 TCG), K7 nur KVM (10 + 10).
+Soll je Fall: 10 KVM und 3 TCG, je mit 1 und 4 CPUs (Checkliste Abschnitt 3). Ausnahmen laut Checkliste: K8 nur 4 CPUs (3 KVM, 3 TCG je Dienst, Peter-Entscheid 8), K7 nur KVM (10 + 10).
+
+**Peter-Entscheid 8 (3. Dezember 2026, im Terminal, von lead1 in `#first` 22:22:49 übermittelt):** K8 mit 3 Läufen je Dienst, KVM 4 CPUs 3 und TCG 4 CPUs 3, nicht 10.
 
 | Nr | Vorliegend (Kopf, Zahl) | Für das Tor fehlt |
 | --- | --- | --- |
@@ -32,7 +34,7 @@ Soll je Fall: 10 KVM und 3 TCG, je mit 1 und 4 CPUs (Checkliste Abschnitt 3). Au
 | K5 Bild 4 Seiten | N6-D ISO `c8315b05`: KVM 1 CPU und 4 CPUs je 1 Lauf × 4 Seiten = 8/8, 0 Pixel Abweichung. TCG keiner | KVM 10+10, TCG 3+3. **Lücke L1** (Skript) |
 | K6 `js` aus Paket | N6-C `a64a8f58`: KVM 1 CPU 12/12, 4 CPUs 12/12, TCG 1 CPU 12/12 (je 1 Satz, clerk2, #first 22:06:44) | KVM 10+10 Sätze, TCG 3+3 |
 | K7 PSS < 2 GiB | H2 (laser, nuc-Celeron, Kopf `7a57db6e`/`2eef563a`): PSS-Summe max 168,1 MiB; 30× Dauerlauf 4 CPU, 1 GiB und 768 MiB je 3/3; nur 4 CPUs, auf neuem Kopf nur Kontrolle 3/3 | KVM 1 CPU 10, 4 CPUs 10 auf MSI mit dem Torkopf. Erfüllt ist K7 schon deutlich (168 MiB gegen 2 GiB); die Läufe belegen den Torkopf |
-| K8 Dienstabsturz | N6-G ISO `52ece1a7` (ohne `PackageRootStore`-Korrektur): KVM 4 CPUs je Dienst 3/3 = 12/12. 1 CPU, TCG keiner | KVM 4 CPUs 10 je Dienst (40), TCG 4 CPUs 3 je Dienst (12). Entscheidung 6.8 (10 oder 3) offen; Plan rechnet mit 10 |
+| K8 Dienstabsturz | N6-G ISO `52ece1a7` (ohne `PackageRootStore`-Korrektur): KVM 4 CPUs je Dienst 3/3 = 12/12. 1 CPU, TCG keiner | KVM 4 CPUs 3 je Dienst (12), TCG 4 CPUs 3 je Dienst (12), nach Peter-Entscheid 8. Der alte Lauf zählt nicht (anderer Kopf, Pakete vor gold/strip) |
 | K9 Netz | N6-F: KVM 4 CPUs 3/3 auf `5745d76d7` (https 40/40, http 40/40, wrongca PASS), TCG 1 CPU 1/1 auf `79f11f070`. KVM auf `79f11f070` und 1 CPU nicht gelaufen. Danach änderte N7-B2b die Fehlerseite („Verbindung nicht sicher“); B2b-Lauf KVM 1 und 4 CPUs je 1/1 auf `c0610786` | KVM 10+10, TCG 3+3 auf dem Torkopf |
 | K10 Review | kein Gastlauf. N6-F #802: Delta-Review ohne P1/P2. Übrige Pakete (N6-A bis N6-H2, N7-A3-Integration) wurden teils ohne PR in die Story gemergt | lead1 stellt je Paket Review und offene P1/P2 zusammen (Tabelle im Bericht) |
 
@@ -59,9 +61,9 @@ Dauer je Lauf aus bisherigen Läufen (MSI, wo nicht anders genannt); geschätzte
 | K5 4 Seiten | ca. 5 min / 15 min (Schätzung, 4× Navigation) | 20 / 6 | 100 min | 90 min |
 | K1–K4 `--full-fixture` | ca. 4 min / 12 min (E1: 880 s für 6 Läufe; E3 TCG) | 20 / 6 | 80 min | 72 min |
 | K9 HTTP/HTTPS | 6 min / 9 min (N6-F: 340 s, 523 s) | 20 / 6 | 120 min | 54 min |
-| K8 4 Dienste, nur 4 CPUs | 1,1 min / ca. 4 min (N6-G: 797 s für 12) | 40 / 12 | 45 min | 48 min |
+| K8 4 Dienste, nur 4 CPUs | 1,1 min / ca. 4 min (N6-G: 797 s für 12) | 12 / 12 | 14 min | 48 min |
 | K7 PSS | ca. 3 min (Schätzung aus H2: Start 42–45 s plus Messung) | 20 / – | 60 min | – |
-| **Summe Gastzeit** | | 140 / 42 | **ca. 9 h** | **ca. 5,3 h** |
+| **Summe Gastzeit** | | 112 / 42 | **ca. 8,2 h** | **ca. 5,3 h** |
 
 Dazu: Testrepo-Bau auf dem PC ca. 1:20 h (N6-B-Vollbau 1:16:39; inkrementell kürzer), Übertragung, zwei ISO-Bauten je ca. 5 min, Vorlauf 45 min, Auswertung und Bericht ca. 1 h.
 
@@ -69,13 +71,13 @@ Dazu: Testrepo-Bau auf dem PC ca. 1:20 h (N6-B-Vollbau 1:16:39; inkrementell kü
 
 | Wer | Kette | Dauer |
 | --- | --- | ---: |
-| agent-peter-clerk | ISO A und B bauen, Vorlauf, dann KVM-Kette K6 → K5 → K1–K4 → K9 → K8 (ISO B) | ca. 8,5 h |
+| agent-peter-clerk | ISO A und B bauen, Vorlauf, dann KVM-Kette K6 → K5 → K1–K4 → K9 → K8 (ISO B) | ca. 8 h |
 | agent-peter-senior2 | TCG-Kette K6 → K5 → K1–K4 → K9 → K8 (ISO B), Teile unter 40 min; danach Auswertung K8 (Neustart-PIDs, wie N6-G) | ca. 5,5 h |
 | agent-peter-clerk, allein auf MSI | K7 als Messung **zuletzt**, ohne zweiten Gast und ohne CI auf MSI | ca. 1 h |
 | engineer | L1 (vor dem Start), Referenzen L2, Bericht in `LADYBIRD_FEASIBILITY.md` mit Tabelle K1–K10 | – |
 | lead1 | Kopf festlegen und nennen, K10-Tabelle, GO/NO-GO-Vorschlag an Peter | – |
 
-Gesamt ab festem Kopf: etwa **10 bis 11 Stunden Wanduhrzeit** (Vorlauf 1 h, Parallelphase 8,5 h, K7 1 h), dazu Testrepo-Bau und Übertragung vorher. Ein Nachtlauf mit Ergebnis am Morgen ist realistisch. Hält Peter bei K8 die kleinere Zahl (N6-G: 3 KVM), spart das etwa 30 Minuten.
+Gesamt ab festem Kopf: etwa **9,5 bis 10,5 Stunden Wanduhrzeit** (Vorlauf 1 h, Parallelphase 8 h, K7 1 h), dazu Testrepo-Bau und Übertragung vorher. Ein Nachtlauf mit Ergebnis am Morgen ist realistisch. Gegenüber 10 KVM-Läufen je Dienst spart Peter-Entscheid 8 bei K8 28 KVM-Läufe, etwa 30 Minuten.
 
 Kein zweiter Senior-Gast und kein CI-Job laufen während K7. Während der Parallelphase laufen auf MSI zwei Gäste; die Zeitwerte aus K4 und K7 gelten deshalb nur als Ergebnis, nicht als Messung (Ausnahme K7, das allein läuft).
 

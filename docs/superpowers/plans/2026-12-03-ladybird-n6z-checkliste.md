@@ -39,10 +39,10 @@ Je Fall 10 vollständige Läufe unter KVM und 3 unter TCG, jeweils mit 1 und mit
 | K5 Bildvergleich (4 Seiten) | 10 | 10 | 3 | 3 |
 | K6 `js` aus Paket (11 Läufe laut C) | 10 | 10 | 3 | 3 |
 | K9 HTTP und HTTPS | 10 | 10 | 3 | 3 |
-| K8 Absturz je Dienst | | 10 (N6-G fordert mindestens 3) | | 3 |
+| K8 Absturz je Dienst | | 3 (Peter-Entscheid 8) | | 3 |
 | K7 Messlauf PSS | 10 | 10 | | |
 
-Anmerkungen: Bei K8 verlangt der Gesamtplan 10 KVM / 3 TCG je Fall, N6-G nennt nur 3 KVM mit 4 CPUs; für das Tor gilt die höhere Zahl, sonst weist Peter die kleinere aus. TCG-Läufe sind langsam (je Lauf einzeln unter 40 Minuten halten, mit `run-bg.sh`). Bei TCG ist ein Zeitverhalten kein Kriterium, nur das Ergebnis. VMware und echte Hardware: **offen**, solange niemand dort testet; im Bericht so führen.
+Anmerkungen: **Peter-Entscheid 8 (3. Dezember 2026, im Terminal, von lead1 in `#first` 22:22:49 übermittelt):** K8 mit 3 Läufen je Dienst, KVM 4 CPUs 3 und TCG 4 CPUs 3, nicht 10. Damit gilt für K8 die Zahl aus N6-G statt der 10 KVM-Läufe des Gesamtplans. TCG-Läufe sind langsam (je Lauf einzeln unter 40 Minuten halten, mit `run-bg.sh`). Bei TCG ist ein Zeitverhalten kein Kriterium, nur das Ergebnis. VMware und echte Hardware: **offen**, solange niemand dort testet; im Bericht so führen.
 
 ## 4. Messwerte (Bericht N6-H2)
 
@@ -76,7 +76,7 @@ Bericht nennt Umgebung (Rechner, QEMU-Version, KVM/TCG, Speicher), Köpfe (ZehOS
 5. **Rhythmus für neue Ladybird-Stände** nach dem ersten Bild (Vorschlag: alle sechs Wochen, nur wenn die Patchzahl nicht steigt).
 6. **NetSurf bleibt Standardbrowser**, bis Peter oder Lars anders entscheiden.
 7. **Veröffentlichung** (Lizenzbestand, #821) ist eine eigene Freigabe und nicht Teil dieses Tors.
-8. **Gastlaufumfang:** Reichen 10 KVM / 3 TCG je Fall für K8, oder gilt N6-G (3 KVM)? VMware und Hardware offen lassen?
+8. **Gastlaufumfang:** ~~Reichen 10 KVM / 3 TCG je Fall für K8, oder gilt N6-G (3 KVM)?~~ **Entschieden** (Peter, 3. Dezember 2026, Terminal, übermittelt von lead1): K8 mit 3 Läufen je Dienst, KVM 4 CPUs 3, TCG 4 CPUs 3. Offen bleibt: VMware und Hardware offen lassen?
 
 ## Offene Punkte der Checkliste
 
