@@ -3,7 +3,8 @@
 
 Das ISO muss mit -p:ZehOSWasm=true, -p:ZehOSPackageKeyPath (Testschluessel) und -p:ZehOSPackageTestCaPath (Test-CA)
 gebaut sein. Das Skript baut daraus ein Testrepository: Doom aus --repo und die kleine App scripts/guest-testapp
-(Version 1.0.0, im Upgrade-Repository 1.1.0), signiert mit --key. Die Paketlogik wird mit der kleinen App geprueft,
+(Version 1.0.0, im Upgrade-Repository 1.1.0), signiert mit --key. Die Testapp bekommt neben testapp.wasm ein .aot, das
+--wamrc (das zugelassene wamrc 2.4.5, build-package.py aot) uebersetzt; wasm3 entfaellt (N5-K Stufe 1). Die Paketlogik wird mit der kleinen App geprueft,
 Doom nur im Szenario full. Ergebnisse erscheinen seriell als "PKG ...", "NET ...", "APP <id> ..." (erstes Bild,
 Ende), "WASM Speicher frei=..." (nach dem Aufraeumen eines Laufs) und "Desktop ist bereit." / "Textshell aktiv.";
 das Skript wartet auf diese Zeilen statt auf feste Zeiten.
@@ -911,9 +912,12 @@ def build_fixtures(args: argparse.Namespace, target: Path) -> Path:
         subprocess.run([str(clang), "--target=wasm32-wasip1", f"--sysroot={args.wasi_sdk / 'share' / 'wasi-sysroot'}",
                         "-O2", "-Wall", "-Wextra", "-Werror", f"-DTESTAPP_COLOR={TESTAPP_COLORS[version]}", "-o", str(wasm),
                         str(ROOT / "scripts" / "guest-testapp" / "testapp.c")], check=True)
+        aot = target / f"testapp-{version}.aot"
+        # Je Aufruf neu: Der Beleg nennt die Pruefsumme genau dieses .wasm.
+        subprocess.run([*tool, "aot", str(args.wamrc), str(wasm), "-o", str(aot)], check=True, stdout=subprocess.DEVNULL)
         subprocess.run([*tool, "package", "--key", str(args.key), "--repo", str(destination), "--id", "testapp",
-                        "--version", version, "--name", "Testapp", "--entry", "testapp.wasm", *extra, f"{wasm}=testapp.wasm"],
-                       check=True, stdout=subprocess.DEVNULL)
+                        "--version", version, "--name", "Testapp", "--entry", "testapp.wasm", "--aot-file", str(aot), *extra,
+                        f"{wasm}=testapp.wasm"], check=True, stdout=subprocess.DEVNULL)
 
     add_testapp(repo, "1.0.0")
     subprocess.run([*tool, "catalog", "--key", str(args.key), "--repo", str(repo), "--generation", str(generation)],
@@ -1094,6 +1098,7 @@ def main() -> int:
     parser.add_argument("--tls", type=Path, help="Ordner mit server.pem und server.key der Test-CA")
     parser.add_argument("--wasi-sdk", type=Path, help="wasi-sdk 25 (Standard: WASI_SDK_PATH oder .tools)",
                         default=Path(os.environ.get("WASI_SDK_PATH", ROOT / ".tools" / "wasi-sdk-25.0-x86_64-windows")))
+    parser.add_argument("--wamrc", type=Path, help="zugelassenes wamrc 2.4.5; uebersetzt die Testapp zu .aot")
     parser.add_argument("--source", help="vorhandenes Repository (https://.../) fuer Szenario full, ohne Testserver")
     parser.add_argument("--doom-version", default="1.0.0",
                         help="Doom-Version, die pkg install doom meldet (Testrepository: 1.0.0; veroeffentlichtes --source: 1.1.0)")
@@ -1117,6 +1122,8 @@ def main() -> int:
         parser.error("--source prueft nur das Szenario full")
     if args.source is None and args.fixtures is None and (args.repo is None or args.key is None or args.tls is None):
         parser.error("ohne --source sind --repo, --key und --tls noetig")
+    if args.source is None and args.fixtures is None and args.wamrc is None:
+        parser.error("ohne --source ist --wamrc noetig (die Testapp braucht ein .aot)")
     args.iso = args.iso.resolve()
 
     run_root = args.run_root or ROOT / ".tools" / "wasm-desktop" / uuid.uuid4().hex
