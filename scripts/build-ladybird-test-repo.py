@@ -19,6 +19,11 @@ PROGRAMS = (
     "SystemProbe", "VideoDecoderServer", "WebContent", "WebDriver", "WebRTCClient", "js",
 )
 LADYBIRD_VERSION = "0.0.0"
+# N6-H2 (vorlaeufig, Frage an den Lead): vorsichtige Obergrenze 300 MiB Frame-Verbrauch x 1,5. Die 300 MiB sind ungepaart
+# (Startwert 1920 minus frei nachher 1620 im Dauerlauf, driftanfaellig); der groesste gepaart gemessene Wert ist 276 MiB (gaebe 414).
+# Die PSS-Spitze (168 MiB) enthaelt Seitentabellen, Kernelstacks und Puffer nicht und taugt allein nicht. Der Kernel wertet
+# memory-mib bei nativen Paketen derzeit nicht aus; Messung in docs/superpowers/plans/2026-12-02-ladybird-n6-h2-kennzahlen.md.
+MEMORY_MIB = 450
 LADYBIRD_COMMIT = "6fba5b78a1043fe93b3451204e04dcc0e3bd983a"  # pkgs/ladybird/README.md, Quelle und Patches
 # N7-B2b: deutsche Fehlerseiten; ui-zehos-6-seiten.patch waehlt sie in GeneratedPagesLoader.cpp nach Fehlerart.
 ERROR_PAGES = ("fehler-ungueltig.html", "fehler-zertifikat.html", "fehler-nicht-erreichbar.html")
@@ -135,7 +140,7 @@ def package_set(work: Path, dejavu: Path, temporary: Path, *, with_frontend: boo
     if strip:
         programs = strip_programs(programs, temporary / "stripped", debug)
     app_spec = manifest(temporary, "ladybird", LADYBIRD_VERSION, "BSD-2-Clause", {
-        "entry": entry, "capability": ["net"], "exec": list(programs), "depends": dependencies,
+        "entry": entry, "capability": ["net"], "memory-mib": MEMORY_MIB, "exec": list(programs), "depends": dependencies,
         **({"name": "Ladybird"} if with_frontend else {}),
     }, links)
     yield app_spec, {**programs, "usr/share/licenses/ladybird/LICENSE": source / "LICENSE"}

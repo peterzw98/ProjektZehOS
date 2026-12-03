@@ -61,6 +61,8 @@ class LadybirdTestRepoTests(unittest.TestCase):
         self.assertIn(entry, programs)
         self.assertIn("libzehos>=1.0.0-r1", fields["depends"])
         self.assertEqual(fields["link"]["usr/bin/ladybird"], "../lib/ladybird/bin/ladybird-zehos")
+        self.assertEqual(fields["memory-mib"], self.builder.MEMORY_MIB)
+        self.assertEqual(self.builder.MEMORY_MIB, 450)
 
     def test_input_fixture_installs_form_and_link_target_together(self):
         with tempfile.TemporaryDirectory() as temporary:

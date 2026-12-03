@@ -393,7 +393,7 @@ public sealed class Kernel : Sys.Kernel
 #endif
 #if ZEHOS_LINUX_KILL_PROBE
             // Nur N6-G-Testbau: Prozesse des Linux-Laufs zeigen und einen Dienst mit SIGKILL beenden.
-            new ShellCommand("lbprobe", "lbprobe ps | lbprobe kill <name>", "Testbau N6-G: listet die Prozesse des laufenden Linux-Laufs oder beendet jeden Prozess mit dieser Programmdatei mit SIGKILL.", true,
+            new ShellCommand("lbprobe", "lbprobe ps | lbprobe pss | lbprobe kill <name>", "Testbau N6-G/N6-H2: listet die Prozesse des laufenden Linux-Laufs, zeigt je Prozess Rss und Pss wie smaps_rollup oder beendet jeden Prozess mit dieser Programmdatei mit SIGKILL.", true,
                 (arguments, output) => Runtime.CosmosLinuxRun.Probe(arguments, output)),
 #endif
 #if ZEHOS_POWER_FAULT_PROBE

@@ -938,19 +938,26 @@ internal static unsafe class CosmosLinuxRun
     internal static ResultErr Probe(string[] words, ITextOutput output)
     {
         bool kill = words.Length == 2 && words[0] == "kill";
-        if (!kill && !(words.Length == 1 && words[0] == "ps"))
+        bool pss = words.Length == 1 && words[0] == "pss";
+        if (!kill && !pss && !(words.Length == 1 && words[0] == "ps"))
         {
-            return ResultErr.CreateFailure(ResultCode.InvalidArgument, "Verwendung: lbprobe ps | lbprobe kill <name>");
+            return ResultErr.CreateFailure(ResultCode.InvalidArgument, "Verwendung: lbprobe ps | lbprobe pss | lbprobe kill <name>");
         }
 
         if (Volatile.Read(ref current) is not Running run || Volatile.Read(ref run.Process) is not LinuxUserProcess first)
         {
-            Serial("LBPROBE NORUN");
+            // N6-H2: freie Frames auch ohne Lauf, als Ausgangswert für den Frame-Verbrauch des nächsten Laufs.
+            Serial("LBPROBE NORUN" + FreeFrames());
             return ResultErr.CreateFailure(ResultCode.Failure, "lbprobe: kein Linux-Lauf aktiv");
         }
 
         var live = new System.Collections.Generic.List<(int Pid, string? Exe)>();
         first.ListLiveInRun(live);
+        if (pss)
+        {
+            return ProbePss(first, live, output);
+        }
+
         if (!kill)
         {
             foreach ((int pid, string? exe) in live)
@@ -984,6 +991,57 @@ internal static unsafe class CosmosLinuxRun
         output.WriteLine(done);
         return count > 0 ? ResultErr.CreateSuccess() : ResultErr.CreateFailure(ResultCode.NotFound, "lbprobe: kein Prozess " + words[1]);
     }
+
+    /// <summary>
+    /// N6-H2 Messung: je lebendem Prozess des Laufs Rss und die Pss-Zeilen aus demselben Text wie <c>/proc/&lt;pid&gt;/smaps_rollup</c>
+    /// (N6-H1). Ein Leseprogramm bräuchte einen Platz im Prozessbaum des Laufs, weil /proc nur den eigenen Lauf zeigt. Die Werte sind
+    /// nacheinander genommene Momentwerte, keine gemeinsame Aufnahme; die Summe bildet der Host.
+    /// </summary>
+    private static ResultErr ProbePss(LinuxUserProcess first, System.Collections.Generic.List<(int Pid, string? Exe)> live, ITextOutput output)
+    {
+        int count = 0;
+        foreach ((int pid, string? exe) in live)
+        {
+            LinuxProcSnapshot? snapshot = first.ProcSnapshot(pid, usage: true);
+            string? rollup = snapshot == null ? null : LinuxProcFiles.SmapsRollup(snapshot);
+            if (rollup == null)
+            {
+                // Zwischen Liste und Aufnahme beendet: zählt nicht mit, die Zeile macht das sichtbar.
+                Serial("LBPROBE PSS pid=" + pid.ToString() + " weg");
+                continue;
+            }
+
+            var line = new StringBuilder("LBPROBE PSS pid=").Append(pid).Append(" exe=").Append(exe ?? "?");
+            foreach (string row in rollup.Split('\n'))
+            {
+                int colon = row.IndexOf(':');
+                if (colon <= 0 || !row.EndsWith(" kB", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                string name = row[..colon];
+                if (name == "Rss" || name.StartsWith("Pss", StringComparison.Ordinal))
+                {
+                    line.Append(' ').Append(name).Append('=').Append(row[(colon + 1)..^3].Trim());
+                }
+            }
+
+            Serial(line.ToString());
+            output.WriteLine(line.ToString());
+            count++;
+        }
+
+        string end = "LBPROBE PSS END n=" + count.ToString() + FreeFrames();
+        Serial(end);
+        output.WriteLine(end);
+        return ResultErr.CreateSuccess();
+    }
+
+    // Freie und gesamte Benutzerframes (wie die Zeile "Kernel-Reserve ... frei"); PSS enthält Seitentabellen und Kernelpuffer nicht.
+    private static string FreeFrames() =>
+        " frei_mib=" + (UserPageTable.FreePages * AddressSpaceMap.PageSize >> 20).ToString() + " gesamt_mib="
+        + (UserPageTable.TotalPages * AddressSpaceMap.PageSize >> 20).ToString();
 #endif
 
     /// <summary>Lädt und startet das Programm und wartet auf sein Ende, höchstens <paramref name="timeoutSeconds"/> Sekunden.</summary>
