@@ -252,10 +252,10 @@ static int zehos_defaults(nsfb_t *nsfb)
 
 // Heap-Reserve beim Start (Issue #828): Der Kernel waechst die lineare Memory per realloc (neuer Block neben dem alten) und
 // braucht dafuer einen zusammenhaengenden Seitenlauf. Der Cosmos-Seitenallokator verdichtet nicht und sammelt bei einem
-// Fehlschlag nicht; verstreute lebende Objekte des Netzstapels lassen nach einigen Seiten keinen Lauf ueber rund 25-32 MiB
-// mehr zu, obwohl Hunderte MiB frei sind. Dann scheitert malloc mitten im Seitenaufbau (NetSurf meldet "running out of memory",
-// die Seite bleibt leer, spaeter trappt NetSurf an einem ungeprueften Zeiger). Vier grosse Wikipedia-Seiten brauchen rund
-// 62 MiB. Ein einzelnes grosses malloc/free am Start waechst die Memory einmal auf die volle Groesse, solange der Kernel
+// Fehlschlag nicht; nach einigen Seiten fand er im Gast keinen Lauf ueber rund 25-32 MiB mehr. Vermutlich halten verstreute
+// lebende Objekte (Netzstapel/TLS, ungeklaert) die Luecken: Ein GC-Versuch vor dem zweiten malloc half nicht. Dann scheitert
+// malloc mitten im Seitenaufbau (NetSurf meldet "running out of memory", die Seite bleibt leer, spaeter Trap out of bounds).
+// Vier grosse Wikipedia-Seiten brauchten im Linux-Prueflauf rund 57 MiB lineare Memory (Host, kein Kernelwert). Ein einzelnes grosses malloc/free am Start waechst die Memory einmal auf die volle Groesse, solange der Kernel
 // sie noch bekommt (er sammelt vor jedem App-Start); wasi-libcs sbrk gibt sie nie zurueck, dlmalloc behaelt den Block als frei.
 // Ohne Erfolg versucht der Start kleinere Werte und laeuft sonst wie bisher weiter.
 #define ZEHOS_HEAP_RESERVE_MAX ((size_t)96 << 20)
@@ -282,7 +282,7 @@ static int zehos_initialise(nsfb_t *nsfb)
     size_t capacity = (size_t)ZEHOS_MAX_WIDTH * ZEHOS_MAX_HEIGHT * 4;
     uint8_t *buffer = realloc(nsfb->ptr, capacity);
     if (buffer == NULL) {
-        // Ohne Reserve laeuft NetSurf in der angeforderten Groesse weiter (Maximieren kann dann scheitern, siehe set_geometry).
+        // Ohne Bildpuffer fuer die Hoechstgroesse laeuft NetSurf in der angeforderten Groesse weiter (Maximieren kann dann scheitern, siehe set_geometry).
         capacity = (size_t)nsfb->width * nsfb->height * 4;
         buffer = realloc(nsfb->ptr, capacity);
         if (buffer == NULL) return -1;
