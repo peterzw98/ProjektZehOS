@@ -942,7 +942,7 @@ Gastprobe `scripts/jit-probe.c` mit `scripts/test-jit-probe-guest.py` (Testbau `
   Kinder, in denen T und `mprotect` auf verschiedenen CPUs liefen.
 - `memfd-dual` (100 Runden) und `pkey`.
 
-Geprüft am 3. Dezember 2026 auf MSI mit QEMU 10.0.13, Kernel aus `story/ladybird` `f6f2f531`, Probe aus `task/lb-n7-a1-probe` nach dem Review. Ein Gast je Konfiguration, darin die Läufe nacheinander.
+Geprüft am 3. Dezember 2026 auf MSI mit QEMU 10.0.13, Kernel aus `story/ladybird` `f6f2f531`, Probe aus `task/lb-n7-a1-probe` nach dem Review. Ein Gast je Konfiguration, darin die Läufe nacheinander. Protokolle der Läufe: `docs/belege/n7-a1/`.
 Zeiten als Median über die Läufe (Minimum bis Maximum):
 
 | Konfiguration | Läufe | `mprotect`-Paar mit zweitem Thread (`cross-cpu`) | Paar ein Thread (`repatch`) | `cross-cpu`: anderer CPU / `stale` je Lauf | `nx-flip`: bestanden / fremd | Fehler |

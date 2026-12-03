@@ -1,0 +1,54 @@
+{
+ "smp": "1",
+ "accel": "tcg",
+ "laeufe": [
+  {
+   "lauf": 1,
+   "ok": true,
+   "ende": "exit 0",
+   "dauer_s": 8.5,
+   "faelle": {
+    "rx-flip": "wert=0x1234567",
+    "repatch": "runden=10000 falsch=0 errno=0 ns_je_paar=128286 gesamt_ms=1568",
+    "cross-cpu": "runden=10000 aufrufe=10000 patches=9999 falsch=0 lesen_falsch=0 errno=0 bindung_a=38 bindung_b=38 cpus_a=0x1 cpus_b=0x1 fremd=0 stale=0 ns_je_paar=110858 gesamt_ms=5648",
+    "wx-refused": "mmap_errno=12 mprotect_errno=12",
+    "nx-fault": "si_code=2 si_addr_off=0 kind_signal=11 kind_exit=-1",
+    "nx-flip": "kinder=10 bestanden=10 fremd=0 alle SIGSEGV mit si_code=2",
+    "memfd-dual": "runden=100 falsch=0",
+    "pkey": "rc=-1 errno=38"
+   }
+  },
+  {
+   "lauf": 2,
+   "ok": true,
+   "ende": "exit 0",
+   "dauer_s": 8.0,
+   "faelle": {
+    "rx-flip": "wert=0x1234567",
+    "repatch": "runden=10000 falsch=0 errno=0 ns_je_paar=106379 gesamt_ms=1375",
+    "cross-cpu": "runden=10000 aufrufe=10000 patches=9999 falsch=0 lesen_falsch=0 errno=0 bindung_a=38 bindung_b=38 cpus_a=0x1 cpus_b=0x1 fremd=0 stale=0 ns_je_paar=110521 gesamt_ms=5516",
+    "wx-refused": "mmap_errno=12 mprotect_errno=12",
+    "nx-fault": "si_code=2 si_addr_off=0 kind_signal=11 kind_exit=-1",
+    "nx-flip": "kinder=10 bestanden=10 fremd=0 alle SIGSEGV mit si_code=2",
+    "memfd-dual": "runden=100 falsch=0",
+    "pkey": "rc=-1 errno=38"
+   }
+  },
+  {
+   "lauf": 3,
+   "ok": true,
+   "ende": "exit 0",
+   "dauer_s": 6.5,
+   "faelle": {
+    "rx-flip": "wert=0x1234567",
+    "repatch": "runden=10000 falsch=0 errno=0 ns_je_paar=80211 gesamt_ms=999",
+    "cross-cpu": "runden=10000 aufrufe=10000 patches=9999 falsch=0 lesen_falsch=0 errno=0 bindung_a=38 bindung_b=38 cpus_a=0x1 cpus_b=0x1 fremd=0 stale=0 ns_je_paar=89344 gesamt_ms=4456",
+    "wx-refused": "mmap_errno=12 mprotect_errno=12",
+    "nx-fault": "si_code=2 si_addr_off=0 kind_signal=11 kind_exit=-1",
+    "nx-flip": "kinder=10 bestanden=10 fremd=0 alle SIGSEGV mit si_code=2",
+    "memfd-dual": "runden=100 falsch=0",
+    "pkey": "rc=-1 errno=38"
+   }
+  }
+ ]
+}
