@@ -202,7 +202,9 @@ def wait_until(condition, timeout: float, what: str):
 
 def page_lines(guest, rechner, mark) -> bytes:
     output = rechner.serial_since(guest, mark)
-    return b"".join(bytes.fromhex(value) for value in re.findall(r"LINUXRUN OUT ([0-9A-Fa-f]+)", output))
+    # Serielle Zeilen koennen verschraenkt sein (Befund k9 smp4 wrongca): nur ganze Hex-Zeilen mit gerader Laenge, Rest ueberspringen.
+    return b"".join(bytes.fromhex(value) for value in re.findall(r"^.*?LINUXRUN OUT ([0-9A-Fa-f]+)\s*$", output, re.M)
+                    if len(value) % 2 == 0)
 
 
 def close_window(guest, rechner, window, origin) -> float:
@@ -315,6 +317,7 @@ def phase(guest, helpers, window, state: State, mode: str, run: int, origin):
         drawn = time.monotonic() - drawn + 8
         if origin is None:
             raise RuntimeError(f"Fehlerseite im Fenster nicht gefunden ({drawn:.0f} s nach Handshake-Versuch)")
+        # TLS 1.3: "Handshake ok ohne GET" ist gueltig; die Ablehnung belegen kein GET, der SSL-Text und die Fehlerseite (unten).
         if state.reports or state.images or any(get.startswith("https ") for get in state.gets):
             raise RuntimeError("Seite wurde trotz falscher CA ausgeliefert")
         if "LINUXRUN END" in rechner.serial_since(guest, mark):
