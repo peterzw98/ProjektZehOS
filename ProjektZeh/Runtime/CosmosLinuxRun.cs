@@ -926,6 +926,63 @@ internal static unsafe class CosmosLinuxRun
 
     private static void Serial(string text) => Cosmos.Kernel.System.Diagnostics.Log.WriteString(text + "\n");
 
+#if ZEHOS_LINUX_KILL_PROBE
+    /// <summary>
+    /// N6-G Gastprobe (nur Testbau <c>-p:ZehOSLinuxKillProbe=true</c>): <c>lbprobe ps</c> listet die lebenden Prozesse des laufenden Laufs,
+    /// <c>lbprobe kill &lt;name&gt;</c> schickt SIGKILL an jeden, dessen Programmdatei so heißt (Ladybird-Dienst). Die Zeilen gehen auch an die
+    /// serielle Schnittstelle, die Gastprobe wertet sie dort aus. Läuft im Shellthread; das Signal geht wie kill(2) über den Prozessbaum.
+    /// </summary>
+    internal static ResultErr Probe(string[] words, ITextOutput output)
+    {
+        bool kill = words.Length == 2 && words[0] == "kill";
+        if (!kill && !(words.Length == 1 && words[0] == "ps"))
+        {
+            return ResultErr.CreateFailure(ResultCode.InvalidArgument, "Verwendung: lbprobe ps | lbprobe kill <name>");
+        }
+
+        if (Volatile.Read(ref current) is not Running run || Volatile.Read(ref run.Process) is not LinuxUserProcess first)
+        {
+            Serial("LBPROBE NORUN");
+            return ResultErr.CreateFailure(ResultCode.Failure, "lbprobe: kein Linux-Lauf aktiv");
+        }
+
+        var live = new System.Collections.Generic.List<(int Pid, string? Exe)>();
+        first.ListLiveInRun(live);
+        if (!kill)
+        {
+            foreach ((int pid, string? exe) in live)
+            {
+                string line = "LBPROBE PS pid=" + pid.ToString() + " exe=" + (exe ?? "?");
+                Serial(line);
+                output.WriteLine(line);
+            }
+
+            Serial("LBPROBE PS END n=" + live.Count.ToString());
+            output.WriteLine("LBPROBE PS END n=" + live.Count.ToString());
+            return ResultErr.CreateSuccess();
+        }
+
+        string killed = string.Empty;
+        int count = 0;
+        foreach ((int pid, string? exe) in live)
+        {
+            if (exe == null || !(exe == words[1] || exe.EndsWith("/" + words[1], StringComparison.Ordinal)))
+            {
+                continue;
+            }
+
+            long result = first.KillProcess(pid, 9);
+            killed += " " + pid.ToString() + "=" + result.ToString();
+            count++;
+        }
+
+        string done = "LBPROBE KILL " + words[1] + " n=" + count.ToString() + killed;
+        Serial(done);
+        output.WriteLine(done);
+        return count > 0 ? ResultErr.CreateSuccess() : ResultErr.CreateFailure(ResultCode.NotFound, "lbprobe: kein Prozess " + words[1]);
+    }
+#endif
+
     /// <summary>Lädt und startet das Programm und wartet auf sein Ende, höchstens <paramref name="timeoutSeconds"/> Sekunden.</summary>
     /// <param name="root">Prozesswurzel (Kernelpfad, wird bei Bedarf angelegt) oder null für ein leeres Dateisystem im Arbeitsspeicher.</param>
     /// <param name="cwd">Arbeitsverzeichnis im Prozess (absolut, wird angelegt) oder null für "/".</param>
