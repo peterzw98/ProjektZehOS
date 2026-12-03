@@ -35,9 +35,9 @@ def files_below(source: Path, destination: str) -> dict[str, Path]:
 
 
 def manifest(directory: Path, package: str, version: str, license_id: str, extra: dict,
-             links: dict[str, str] | None = None) -> Path:
+             links: dict[str, str] | None = None, *, release: int = 1) -> Path:
     fields = {
-        "id": package, "version": version, "release": 1,
+        "id": package, "version": version, "release": release,
         "runtime": "linux-x64-v1", "license": license_id, **extra,
     }
     spec = directory / f"{package}.toml"
@@ -64,7 +64,11 @@ def add_package(key: Path, repo: Path, spec: Path, files: dict[str, Path]) -> No
 
 
 def package_set(work: Path, dejavu: Path, temporary: Path, *, with_frontend: bool = False,
-                input_fixture: bool = False, navigation_fixture: bool = False):
+                input_fixture: bool = False, navigation_fixture: bool = False, jit: bool = False):
+    cache = work / "build/CMakeCache.txt"
+    built_with_jit = cache.is_file() and "ENABLE_JS_JIT:BOOL=ON" in cache.read_text(encoding="utf-8").splitlines()
+    if jit != built_with_jit:
+        raise ValueError("Ein Bau mit ENABLE_JS_JIT=ON braucht --jit und umgekehrt.")
     source = work / "source"
     share = work / "build/vcpkg_installed/x64-linux/share"
     programs = ladybird_programs(work)
@@ -81,7 +85,7 @@ def package_set(work: Path, dejavu: Path, temporary: Path, *, with_frontend: boo
     app_spec = manifest(temporary, "ladybird", LADYBIRD_VERSION, "BSD-2-Clause", {
         "entry": entry, "capability": ["net"], "exec": list(programs), "depends": dependencies,
         **({"name": "Ladybird"} if with_frontend else {}),
-    }, links)
+    }, links, release=2 if jit else 1)
     yield app_spec, {**programs, "usr/share/licenses/ladybird/LICENSE": source / "LICENSE"}
 
     lib_spec = manifest(temporary, "ladybird-libs", LADYBIRD_VERSION, "BSD-2-Clause", {})
@@ -134,6 +138,7 @@ def main() -> int:
     parser.add_argument("--key", type=Path, required=True, help="Privater Schlüssel für dieses lokale Testrepo")
     parser.add_argument("--repo", type=Path, required=True, help="Neues Verzeichnis für das signierte Testrepo")
     parser.add_argument("--with-frontend", action="store_true", help="ZehOS-Fenster, Menüeintrag und lokale Teststartseite")
+    parser.add_argument("--jit", action="store_true", help="Bau mit JIT als Ladybird 0.0.0-r2 im isolierten Testrepo")
     fixture = parser.add_mutually_exclusive_group()
     fixture.add_argument("--input-fixture", action="store_true", help="Formular als Startseite für die Eingabeprobe")
     fixture.add_argument("--navigation-fixture", action="store_true", help="Zweite lokale Seite für die Navigationsprobe")
@@ -150,7 +155,8 @@ def main() -> int:
         repo.mkdir()
         for spec, files in package_set(args.work, args.dejavu, temporary, with_frontend=args.with_frontend,
                                        input_fixture=args.input_fixture or args.full_fixture,
-                                       navigation_fixture=args.navigation_fixture or args.full_fixture):
+                                       navigation_fixture=args.navigation_fixture or args.full_fixture,
+                                       jit=args.jit):
             add_package(args.key, repo, spec, files)
         subprocess.run(
             [sys.executable, str(ROOT / "scripts/package2.py"), "catalog", "--key", str(args.key),
