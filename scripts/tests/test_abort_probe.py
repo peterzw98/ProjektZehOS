@@ -7,20 +7,32 @@ spec = importlib.util.spec_from_file_location('abort_probe', SCRIPTS / 'test-abo
 probe = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(probe)
 
+ENGINE = 'WASM Start abortprobe{} Laufzeit=aot wamr245-aot5-x64-bc-nrz'
 PASS_LOG = '\n'.join([
     'ABORT_PROBE start',
+    ENGINE.format(1),
     'ABORT_PROBE case=1 status=Ok ms=12 ',
+    ENGINE.format(2),
     'WASM Abbruch: App reagierte 5 s nicht auf das Schliessen',
     'ABORT_PROBE case=2 status=Aborted ms=5031 App beendet: Sie reagierte nicht auf das Schließen.',
+    ENGINE.format(3),
     'WASM Abbruch: App reagierte 5 s nicht auf das Schliessen',
     'ABORT_PROBE case=3 status=Aborted ms=5044 App beendet: Sie reagierte nicht auf das Schließen.',
     'ABORT_PROBE idle=1',
+    ENGINE.format(4),
     'ABORT_PROBE case=4 status=Ok result=7 ',
     'ABORT_PROBE PASS',
 ])
 
 
 class EvaluateTests(unittest.TestCase):
+    def test_every_case_must_run_under_aot(self):
+        for case in (1, 2, 3, 4):
+            with self.subTest(case=case):
+                log = PASS_LOG.replace(ENGINE.format(case), f'WASM Start abortprobe{case} Laufzeit=wasm3')
+                self.assertIn(f'Fall {case} lief nicht unter AOT', probe.evaluate(log))
+                self.assertIn('Lauf unter wasm3', probe.evaluate(log))
+
     def test_complete_run_passes(self):
         self.assertEqual(probe.evaluate(PASS_LOG), [])
 

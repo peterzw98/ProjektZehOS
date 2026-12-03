@@ -39,7 +39,14 @@ internal static partial class CosmosAbortProbe
         passed &= Case(3, Tight, TightAot, WasmStatus.Aborted, AbortWatchdog.GraceMilliseconds, AbortWatchdog.GraceMilliseconds + 1000, out _);
         bool idle = !WasmRuntime.IsBusy;
         Log("ABORT_PROBE idle=" + (idle ? 1 : 0));
-        var status = WasmRuntime.Run(Seven, "run", 0, new ProbeSession(), out int result, out string message, SevenAot);
+        // Mit Namen meldet der Lauf seriell "WASM Start abortprobe<n> Laufzeit=..."; der Gasttest verlangt dort aot.
+        using var finished = new ManualResetEvent(false);
+        WasmStatus status = WasmStatus.Trap;
+        int result = 0;
+        string message = string.Empty;
+        WasmRuntime.Enqueue(() => (Seven, SevenAot, null), "run", 0, new ProbeSession(),
+            (s, r, m) => { status = s; result = r; message = m; finished.Set(); }, "abortprobe4");
+        finished.WaitOne();
         Log($"ABORT_PROBE case=4 status={status} result={result} {message}");
         passed &= idle && status == WasmStatus.Ok && result == 7;
         Log(passed ? "ABORT_PROBE PASS" : "ABORT_PROBE FAIL");
@@ -54,7 +61,8 @@ internal static partial class CosmosAbortProbe
         var done = new ManualResetEvent(false);
         WasmStatus status = WasmStatus.Trap;
         string text = string.Empty;
-        WasmRuntime.Enqueue(module, "run", 0, session, (s, _, m) => { status = s; text = m; done.Set(); }, aot);
+        WasmRuntime.Enqueue(() => (module, aot, null), "run", 0, session, (s, _, m) => { status = s; text = m; done.Set(); },
+            "abortprobe" + number);
         elapsed = -1;
         if (!session.Started.WaitOne(30_000))
         {
