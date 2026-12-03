@@ -28,7 +28,7 @@ ACCENT = (10, 95, 208)
 # Knopfmitten im Fenster: Zurück, Vor, Neu laden (je 32 x 32 ab x 8, 44, 80, y = Werkzeugleiste + 6).
 BUTTON_X = {"zurueck": 24, "vor": 60, "neu-laden": 96}
 FIELD_X = 400
-# Seiten der K5-Bildprobe; static ist die Startseite, die anderen öffnet die Probe über die Adresszeile.
+# Seiten der K5-Bildprobe; alle öffnet die Probe über die Adresszeile (die Startseite ist seit E3 zehos-start.html).
 PAGES = ("static", "css", "js", "img")
 PAGE_URL = "file:///usr/lib/ladybird/share/Lagom/ladybird/{}.html"
 START_BACKGROUND = b"\xff\xff\xff"
@@ -374,7 +374,7 @@ def check_resize(guest, helpers, background: bytes, chrome: Chrome, run: int) ->
     guest.shell()
     guest.pkg("native resolve /usr/bin/ladybird", "v2 resolve usr/lib/ladybird/bin/ladybird-zehos: ladybird ", 30)
     guest.desktop()
-    guest.qmp.click(x + 150, y - 20, *guest.size)
+    guest.qmp.click(x + 30, y - 20, *guest.size)
     guest.qmp.move(8, 8, *guest.size)
 
 
@@ -393,7 +393,7 @@ def bar_image(frame, origin, chrome: Chrome, path: Path) -> Path:
 
 
 def open_page(guest, picture, chrome: Chrome, run: int, page: str):
-    """Öffnet css/js/img über die Adresszeile und liefert den Seitenursprung der (weißen) Startseite.
+    """Öffnet static/css/js/img über die Adresszeile und liefert den Seitenursprung der (weißen) Startseite.
 
     Die Seiten haben keine einfarbige erste Zeile; der Ursprung kommt deshalb von der Startseite und bleibt fest."""
     guest.qmp.move(8, 8, *guest.size)
@@ -440,13 +440,13 @@ def check_window(guest, helpers, compare, reference: Path, background: bytes, ch
         front = content_origin(frame, background, chrome)
         if front is not None:
             fx, fy = chrome.window(front)
-            guest.qmp.click(fx + 150, fy - 20, *guest.size)
+            guest.qmp.click(fx + 30, fy - 20, *guest.size)
             guest.qmp.move(8, 8, *guest.size)
     if not (input_fixture or navigation_fixture or full_fixture):
         guest.qmp.move(8, 8, *guest.size)
     deadline = time.monotonic() + 45
     result = bar = None
-    fixed_origin = open_page(guest, picture, chrome, run, page) if page != "static" else None
+    fixed_origin = None if (input_fixture or navigation_fixture or full_fixture) else open_page(guest, picture, chrome, run, page)
     if fixed_origin:
         deadline = time.monotonic() + 45
     while time.monotonic() < deadline:
