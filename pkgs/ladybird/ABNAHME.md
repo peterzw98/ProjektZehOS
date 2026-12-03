@@ -132,4 +132,12 @@ Der Qt-freie Fensterhost wurde im netzlosen musl-Builder gebaut. Ein Host-Gerät
 
 Die erste WHPX-Probe installierte zehn Pakete in 364 Sekunden. Ihre Größenprüfung wartete auf serielle Frame-Daten, die in diesem Ablauf erst beim Prozessende vollständig vorlagen. Die korrigierte Probe prüft die Fenstergeometrie sofort per Screenshot und liest beim Exit die präsentierten Größen und den Stride aus dem Protokoll. Die erste Wiederholung zeigte beide Größen und erreichte Exit 0 nach 5,03 Sekunden. Damit verfehlte sie die unveränderte Fünf-Sekunden-Grenze.
 
-Die zweite Wiederholung auf einer Kopie der installierten Testplatte bestand unter WHPX mit einer vCPU. Eingabe, Navigation, Änderung von 798 × 519 auf 958 × 615 und zurück, Terminal und Textshell funktionierten. Nach dem Wiederherstellen der Ausgangsgröße stimmten alle 414.162 Bildpunkte mit der Linux-Referenz überein. Klick auf X bis Exit 0 dauerte 2,79 Sekunden. Für den vergrößerten Inhalt gibt es keinen pixelweisen Referenzvergleich. KVM und TCG stehen aus. Das an den Clerk übergebene Archiv hat SHA-256 `5473f52aa36ffa94bb497e8a4a419e4fa6d1ffabf0aff1401a688b34fa6d8d5f`.
+Die zweite Wiederholung auf einer Kopie der installierten Testplatte bestand unter WHPX mit einer vCPU. Eingabe, Navigation, Änderung von 798 × 519 auf 958 × 615 und zurück, Terminal und Textshell funktionierten. Nach dem Wiederherstellen der Ausgangsgröße stimmten alle 414.162 Bildpunkte mit der Linux-Referenz überein. Klick auf X bis Exit 0 dauerte 2,79 Sekunden. Für den vergrößerten Inhalt gibt es keinen pixelweisen Referenzvergleich. Das an den Clerk übergebene Archiv hat SHA-256 `5473f52aa36ffa94bb497e8a4a419e4fa6d1ffabf0aff1401a688b34fa6d8d5f`.
+
+Die E1–E4-Gesamtprobe bestand in sämtlichen sieben Läufen auf dem PC. Alle vier Prüfmarken (Eingabe, Navigation, Größenwechsel und Fenster) meldeten PASS. Nach der Rückkehr zur Ausgangsgröße waren je Lauf 0 von 414.162 Pixeln abweichend. Alle Läufe endeten mit Exit 0. Die ISO aus `b267908d` hatte SHA-256 `adb053b5aa9fb907ab986d0d2c5af80956c32ff378f0afd6014fcc8076d9f3d2`. Die Einzelprotokolle liegen unter `~/zehos-team-pc/agent-nweh-clerk/dispatch/results/n6e4/`.
+
+| Gastkonfiguration | Ergebnis | Klick auf X bis Exit 0 |
+| --- | ---: | --- |
+| KVM, eine vCPU | 3/3 | 1,11 / 4,12 / 1,21 s |
+| KVM, vier vCPUs | 3/3 | 0,50 / 0,50 / 0,50 s |
+| TCG, Standard-vCPU-Zahl | 1/1 | 4,62 s |
