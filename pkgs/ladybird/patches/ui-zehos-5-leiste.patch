@@ -169,7 +169,7 @@ index 66be815..d6f64b0 100644
  target_link_libraries(ladybird-zehos PRIVATE hubservice LibCore LibGfx LibMain LibURL LibWebView Freetype::Freetype "${ZEHOS_WINDOW_LIBRARY}")
 diff --git a/UI/ZehOS/Chrome.cpp b/UI/ZehOS/Chrome.cpp
 new file mode 100644
-index 0000000..69b5c47
+index 0000000..25519b5
 --- /dev/null
 +++ b/UI/ZehOS/Chrome.cpp
 @@ -0,0 +1,192 @@
@@ -209,12 +209,12 @@ index 0000000..69b5c47
 +}
 +
 +Chrome::Chrome(ChromeLevel level)
-+    : m_font([]() -> OwnPtr<Draw::Font> {
-+        auto font = make<Draw::FreeTypeFont>("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 13);
++    : m_font([]() -> std::unique_ptr<Draw::Font> {
++        auto font = std::make_unique<Draw::FreeTypeFont>("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 13);
 +        if (font->ok())
 +            return font;
 +        warnln("ZehOS: Schrift der Leiste konnte nicht geladen werden.");
-+        return make<NoFont>();
++        return std::make_unique<NoFont>();
 +    }())
 +    , m_bar(level, *m_font, false)
 +{
@@ -367,7 +367,7 @@ index 0000000..69b5c47
 +}
 diff --git a/UI/ZehOS/Chrome.h b/UI/ZehOS/Chrome.h
 new file mode 100644
-index 0000000..4878806
+index 0000000..073523c
 --- /dev/null
 +++ b/UI/ZehOS/Chrome.h
 @@ -0,0 +1,43 @@
@@ -378,7 +378,7 @@ index 0000000..4878806
 +// die Logik steckt Ladybird-frei in ChromeBar.h, hier wird sie an Hub::View und Web::KeyEvent angeschlossen.
 +
 +#include "ChromeBar.h"
-+#include <AK/OwnPtr.h>
++#include <memory>
 +#include <Hub/View.h>
 +#include <LibWebCommon/Page/InputEvent.h>
 +
@@ -404,7 +404,7 @@ index 0000000..4878806
 +private:
 +    void run(Hub::View&, ChromeBar::Command);
 +
-+    OwnPtr<Draw::Font> m_font;
++    std::unique_ptr<Draw::Font> m_font;
 +    mutable ChromeBar m_bar;
 +    // Leistenbild ohne Sprechblase; neu gerechnet nur bei Aenderung oder anderer Breite. Jedes Seitenbild kopiert es nur
 +    // (unter TCG kostet das Zeichnen der Leiste rund 2 ms, B-A5).
