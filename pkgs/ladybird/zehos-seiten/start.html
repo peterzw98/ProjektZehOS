@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Neuer Tab</title>
+<style>
+:root { color-scheme: light dark; --page:#fff; --text:#1c2025; --muted:#59626c; --field:#eef1f5; --accent:#0a5fd0; --on-accent:#fff; --danger:#b3261e; --line:#d3d9e0; }
+@media (prefers-color-scheme: dark) { :root { --page:#1f2227; --text:#e4e7eb; --muted:#a0a8b3; --field:#2b2e35; --accent:#6cb0ff; --on-accent:#0a1626; --danger:#ff9086; --line:#3b404a; } }
+html, body { margin:0; height:100%; background:var(--page); color:var(--text); font:15px/1.55 "DejaVu Sans", sans-serif; }
+a { color:var(--accent); }
+.act { display:inline-block; padding:8px 18px; border-radius:8px; background:var(--field); color:var(--text); text-decoration:none; font:700 13px/1.4 "DejaVu Sans", sans-serif; border:0; cursor:pointer; }
+.act.prim { background:var(--accent); color:var(--on-accent); }
+.act:focus { outline:2px solid var(--accent); outline-offset:2px; }
+.det { font:12px/1.6 "DejaVu Sans Mono", monospace; color:var(--muted); margin-top:28px; padding:12px 14px; background:var(--field); border-radius:8px; word-break:break-all; }
+</style>
+<style>
+.start { display:flex; flex-direction:column; align-items:center; padding-top:72px; }
+.brand { font-size:22px; font-weight:700; margin-bottom:20px; letter-spacing:-.01em; }
+form { margin:0; }
+.field { display:flex; align-items:center; gap:12px; box-sizing:border-box; width:520px; max-width:90vw; height:48px; border-radius:999px; background:var(--field); color:var(--muted); padding:0 20px; }
+.field:focus-within { outline:2px solid var(--accent); }
+.foot { position:fixed; left:0; right:0; bottom:0; padding:16px; font-size:12px; color:var(--muted); }
+input[type=search] { flex:1; min-width:0; height:100%; border:0; background:transparent; color:var(--text); padding:0; outline:0; font:15px "DejaVu Sans", sans-serif; }
+/* Lesezeichen aus P3 (N7-B5) kommen als <li> in diese Liste; ohne Einträge bleibt sie leer. */
+.tiles { display:grid; grid-template-columns:repeat(3,112px); gap:16px; margin:40px 0 0; padding:0; list-style:none; }
+.tiles:empty { display:none; }
+.tiles a { display:block; height:104px; border-radius:12px; text-align:center; color:var(--text); text-decoration:none; font-size:13px; padding-top:20px; box-sizing:border-box; }
+.tiles a:hover { background:var(--field); }
+</style>
+</head>
+<body>
+<div class="start">
+  <div class="brand">Ladybird</div>
+  <form action="https://www.google.com/search" method="get">
+    <div class="field"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg><input type="search" name="q" aria-label="Im Web suchen oder Adresse eingeben" placeholder="Im Web suchen oder Adresse eingeben" autofocus></div>
+  </form>
+  <ul class="tiles" id="lesezeichen"></ul>
+  <div class="foot">Ladybird @LADYBIRD_COMMIT@ auf ZehOS</div>
+</div>
+</body>
+</html>
