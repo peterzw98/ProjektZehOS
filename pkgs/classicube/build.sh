@@ -31,10 +31,15 @@ fi
 cd "$src/src"
 # Upstream-Quellen ohne -Werror (Warnungen des Upstreams sind nicht Teil dieses Pakets); -fvisibility=hidden, weil nichts
 # exportiert werden soll. -ffile-prefix-map haelt Baupfade aus dem Programm.
+quellen=""
+for q in *.c; do
+    [ "$q" = Measure_ZehOS.c ] || quellen="$quellen $q"
+done
+# $quellen und $extra sind absichtlich Wortlisten (Dateinamen ohne Leerzeichen)
 # shellcheck disable=SC2086
 gcc -std=gnu99 -O2 -g0 -pipe -fno-math-errno -fvisibility=hidden -w -D__ZEHOS__ \
     -DCC_GFX_BACKEND=CC_GFX_BACKEND_SOFTGPU -I. -I/tmp/b -ffile-prefix-map=/tmp/b=/classicube \
-    $(ls *.c | grep -v '^Measure_ZehOS\.c$') $extra -lm -Wl,-z,relro,-z,now -o /tmp/b/classicube
+    $quellen $extra -lm -Wl,-z,relro,-z,now -o /tmp/b/classicube
 strip --strip-unneeded /tmp/b/classicube
 
 readelf -l /tmp/b/classicube | grep -q 'Requesting program interpreter: /lib/ld-musl-x86_64.so.1' || {

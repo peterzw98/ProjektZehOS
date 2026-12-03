@@ -1,0 +1,13 @@
+# Tor-Punkt-3-Reihe: 100 Aufwaermstarts, 1000 posix_spawn, KVM, 512 MiB
+lbase smp1 run1 rc=0 Lauf 1 kvm smp=1: PASS  ergebnis mode=0 warm=100 n=1000 free_vor_kib=462592 free_nach_kib=462280 verlust_kib=312 ms=25233
+lfat smp1 run1 rc=0 Lauf 1 kvm smp=1: PASS  ergebnis mode=0 warm=100 n=1000 free_vor_kib=462564 free_nach_kib=462304 verlust_kib=260 ms=21177
+lbase smp4 run1 rc=0 Lauf 1 kvm smp=4: PASS  ergebnis mode=0 warm=100 n=1000 free_vor_kib=459504 free_nach_kib=459264 verlust_kib=240 ms=27933
+lfat smp4 run1 rc=0 Lauf 1 kvm smp=4: PASS  ergebnis mode=0 warm=100 n=1000 free_vor_kib=459348 free_nach_kib=459220 verlust_kib=128 ms=22269
+lbase smp1 run2 rc=0 Lauf 1 kvm smp=1: PASS  ergebnis mode=0 warm=100 n=1000 free_vor_kib=462784 free_nach_kib=462600 verlust_kib=184 ms=24263
+lfat smp1 run2 rc=0 Lauf 1 kvm smp=1: PASS  ergebnis mode=0 warm=100 n=1000 free_vor_kib=462564 free_nach_kib=462432 verlust_kib=132 ms=21274
+lbase smp4 run2 rc=0 Lauf 1 kvm smp=4: PASS  ergebnis mode=0 warm=100 n=1000 free_vor_kib=459568 free_nach_kib=459264 verlust_kib=304 ms=27296
+lfat smp4 run2 rc=0 Lauf 1 kvm smp=4: PASS  ergebnis mode=0 warm=100 n=1000 free_vor_kib=459348 free_nach_kib=459220 verlust_kib=128 ms=22812
+lbase smp1 run3 rc=0 Lauf 1 kvm smp=1: PASS  ergebnis mode=0 warm=100 n=1000 free_vor_kib=462720 free_nach_kib=462152 verlust_kib=568 ms=25263
+lfat smp1 run3 rc=0 Lauf 1 kvm smp=1: PASS  ergebnis mode=0 warm=100 n=1000 free_vor_kib=462564 free_nach_kib=462304 verlust_kib=260 ms=21741
+lbase smp4 run3 rc=0 Lauf 1 kvm smp=4: PASS  ergebnis mode=0 warm=100 n=1000 free_vor_kib=459376 free_nach_kib=459072 verlust_kib=304 ms=27964
+lfat smp4 run3 rc=0 Lauf 1 kvm smp=4: PASS  ergebnis mode=0 warm=100 n=1000 free_vor_kib=459348 free_nach_kib=459220 verlust_kib=128 ms=24980
