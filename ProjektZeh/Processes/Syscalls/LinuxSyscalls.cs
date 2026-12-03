@@ -83,6 +83,10 @@ internal static partial class LinuxSyscalls
                 return p.Pid;
             case SetRobustList:
                 return 0;
+            case Rseq:
+                // Bewusst -ENOSYS (#817): Eine Registrierung ohne Neuabgleich von cpu_id und Abbruch laufender kritischer Abschnitte beim Umzug
+                // einer Thread-CPU waere falsch; glibc (>= 2.35) und musl schalten rseq bei ENOSYS ab. Kein Zeigerargument wird gelesen.
+                return -ENOSYS;
             case Ioctl:
                 return DoIoctl(p, (int)a.A0, a.A1, a.A2); // Terminal (V3 termios), sonst -ENOTTY
             case Getpgrp:
@@ -100,7 +104,7 @@ internal static partial class LinuxSyscalls
             case Prctl:
                 return DispatchLimits(ref a, p); // V9: Stackmessung, Grenzen, CPU-Maske, Threadname (js-Vorbereitung)
             default:
-                return DispatchMore(ref a, p); // Zeit, Zufall, Signale, poll, madvise, futex; sonst -ENOSYS (auch rseq: musl und glibc fallen zurück)
+                return DispatchMore(ref a, p); // Zeit, Zufall, Signale, poll, madvise, futex; sonst -ENOSYS
         }
     }
 
