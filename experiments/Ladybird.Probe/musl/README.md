@@ -48,6 +48,10 @@ Das Skript setzt `VCPKG_FORCE_SYSTEM_BINARIES=1`, damit vcpkg die Alpine-Werkzeu
 - `gcompat` stellt den Loader für die glibc-Version von `gn` bereit, die Skia beim Bau aufruft.
 - `pkgcfg_lib_LIBEDIT_ncurses` zeigt auf `/usr/lib/libncursesw.a`, damit `libedit` statisch gegen ncurses gelinkt wird.
 
+## Patches
+
+[`patches/all/`](patches/all/) enthält vier Anpassungen am Ladybird-Quellstand für den Vollbau (`all`-Ziel, N1-D2): musl-taugliche Nachrichtenheader (0001), `linux/ioctl.h` für Seccomp (0002) und die statischen Linkzyklen von LibGfx und LibUnicode (0003, 0004). Sie gehören auf den festgeschriebenen Ladybird-Commit und werden nicht vom Skript `build.sh` angewendet.
+
 ## Lizenzen
 
 Die [Lizenzbestandsliste](lizenzen-js.md) erfasst die Bestandteile des geprüften `js` einschließlich der statisch eingebundenen `libdwarf` unter LGPL 2.1. Sie beschreibt auch, welche Unterlagen für die Weitergabe des ELF benötigt werden.
