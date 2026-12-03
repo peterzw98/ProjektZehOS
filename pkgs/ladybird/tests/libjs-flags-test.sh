@@ -13,7 +13,7 @@ cat > "$tmp/bin/ninja" <<'N'
 case "$*" in
   *"-t targets all") printf '%s\n' "Libraries/LibJS/CMakeFiles/${FAKE_DIR:-LibJSObjects}.dir/Runtime/Value.cpp.o: CXX_COMPILER" 'Libraries/LibJS/CMakeFiles/LibJSObjects.dir/Console.cpp.o: CXX_COMPILER' 'libjs.a: CXX_STATIC_LIBRARY_LINKER' ;;
   *"-t commands LibJS") echo 'ninja: error: unknown target LibJS' >&2; exit 1 ;;
-  *"-t commands "*LibJS*.dir*) echo "c++ ${FAKE_FLAGS:--ffunction-sections} -c x.cpp" ;;
+  "-C "*" -t commands Libraries/LibJS/CMakeFiles/${FAKE_DIR:-LibJSObjects}.dir/Runtime/Value.cpp.o") echo "c++ ${FAKE_FLAGS:--ffunction-sections} -c x.cpp" ;;
   *"-t targets all"*) ;;
 esac
 N
