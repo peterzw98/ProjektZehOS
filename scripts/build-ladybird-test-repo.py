@@ -135,8 +135,9 @@ def main() -> int:
     fixture = parser.add_mutually_exclusive_group()
     fixture.add_argument("--input-fixture", action="store_true", help="Formular als Startseite für die Eingabeprobe")
     fixture.add_argument("--navigation-fixture", action="store_true", help="Zweite lokale Seite für die Navigationsprobe")
+    fixture.add_argument("--full-fixture", action="store_true", help="Formular und Navigationsseiten für die E1–E4-Gesamtprobe")
     args = parser.parse_args()
-    if (args.input_fixture or args.navigation_fixture) and not args.with_frontend:
+    if (args.input_fixture or args.navigation_fixture or args.full_fixture) and not args.with_frontend:
         parser.error("Die gewählte Gastprobe setzt --with-frontend voraus")
     if args.repo.exists():
         parser.error("--repo muss ein neues Verzeichnis sein")
@@ -146,7 +147,8 @@ def main() -> int:
         repo = temporary / "repo"
         repo.mkdir()
         for spec, files in package_set(args.work, args.dejavu, temporary, with_frontend=args.with_frontend,
-                                       input_fixture=args.input_fixture, navigation_fixture=args.navigation_fixture):
+                                       input_fixture=args.input_fixture or args.full_fixture,
+                                       navigation_fixture=args.navigation_fixture or args.full_fixture):
             add_package(args.key, repo, spec, files)
         subprocess.run(
             [sys.executable, str(ROOT / "scripts/package2.py"), "catalog", "--key", str(args.key),
