@@ -88,21 +88,18 @@ class LadybirdWindowGuestTests(unittest.TestCase):
             width, height, rows, _, _ = png["dekodiere"](page)
             self.assertEqual((width, height, rows[474][0]), (798, 475, 474 % 256))
 
+    def test_pages_cover_the_k5_set(self):
+        self.assertEqual(self.guest.PAGES, ("static", "css", "js", "img"))
+        builder = (SCRIPTS / "build-ladybird-test-repo.py").read_text(encoding="utf-8")
+        pages = SCRIPTS.parent / "experiments/Ladybird.Probe/pages"
+        for page in self.guest.PAGES:
+            name = self.guest.PAGE_URL.format(page).rsplit("/", 1)[1]
+            self.assertTrue((pages / name).is_file(), name)
+            if page != "static":
+                self.assertIn(f'"{name}"', builder)
+        self.assertIn('"probe.png"', builder)
+        self.assertIn('"LICENSE-DejaVu.txt"', builder)
+
 
 if __name__ == "__main__":
     unittest.main()
-
-    def test_reference_is_cropped_to_page_height_below_the_toolbar(self):
-        png = runpy.run_path(str(SCRIPTS / "png-compare.py"))
-        with tempfile.TemporaryDirectory() as temporary:
-            scratch = Path(temporary)
-            full = scratch / "voll.png"
-            self.guest.save_rgb_png(full, (bytes([row % 256, 7, 9]) * 798 for row in range(519)), (798, 519))
-            cropped = self.guest.visible_reference(full, scratch, png["dekodiere"], self.chrome.page_size())
-            width, height, rows, _, _ = png["dekodiere"](cropped)
-        self.assertEqual((width, height), (798, 475))
-        self.assertEqual(rows[474][0], 474 % 256)
-
-    def test_pages_cover_the_k5_set(self):
-        self.assertEqual(self.guest.PAGES, ("static", "css", "js", "img"))
-

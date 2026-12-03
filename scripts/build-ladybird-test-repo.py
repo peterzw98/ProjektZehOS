@@ -162,7 +162,7 @@ def package_set(work: Path, dejavu: Path, temporary: Path, *, with_frontend: boo
         resources[f"{APP}/share/Lagom/ladybird/static.html"] = pages / "static.html"
         for page in IMAGE_PAGES:
             resources[f"{APP}/share/Lagom/ladybird/{page}"] = pages / page
-        for font in ("DejaVuSans.ttf", "DejaVuSerif.ttf"):
+        for font in ("DejaVuSans.ttf", "DejaVuSerif.ttf", "LICENSE-DejaVu.txt"):
             resources[f"{APP}/share/Lagom/ladybird/fonts/{font}"] = pages / "fonts" / font
         if navigation_fixture:
             resources[f"{APP}/share/Lagom/ladybird/nav.html"] = pages / "nav.html"
