@@ -24,6 +24,8 @@ kopiere_paket() {
     while IFS= read -r datei; do
         [ -L "/$datei" ] && continue
         for muster in "$@"; do
+            # Muster sind absichtlich Globs (Aufrufargumente)
+            # shellcheck disable=SC2254
             case "$datei" in
                 $muster)
                     mkdir -p "$OUT/$(dirname "$datei")"
