@@ -12,7 +12,6 @@
 #include <sched.h>
 #include <signal.h>
 #include <stdarg.h>
-#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -113,17 +112,20 @@ static void case_repatch(int rounds)
          (unsigned long long)(rounds ? in_mprotect / (uint64_t)rounds : 0), (unsigned long long)(total / 1000000u));
 }
 
-/* cross-cpu: A ruft auf, B patcht; strikt abwechselnd, A ruft nie, während B schreibt (Mutex wie im JIT). */
+/* cross-cpu: A ruft auf, B patcht; strikt abwechselnd, A ruft nie, während B schreibt (Mutex wie im JIT).
+ * Gewartet wird über eine Bedingungsvariable, nicht mit sched_yield: Das ist im Gast ein No-op (LINUX_ABI, Aufruf 24),
+ * eine Spinwarte hielte auf einer CPU bis zum nächsten Tick an. */
 static struct {
     pthread_mutex_t lock;
+    pthread_cond_t changed;
     unsigned char *page;
-    atomic_int turn; /* 0: A ruft auf, 1: B patcht, 2: Ende */
+    int turn; /* 0: A ruft auf, 1: B patcht, 2: Ende; unter lock */
     uint32_t expected;
     int rounds, wrong, err, calls, patches;
     int aff_a, aff_b;
     unsigned cpus_a, cpus_b, patch_cpu; /* Bitmasken aus getcpu; patch_cpu: CPU des letzten Patches */
     int foreign; /* Aufrufe auf einer anderen CPU als der des letzten Patches */
-} cc = { .lock = PTHREAD_MUTEX_INITIALIZER };
+} cc = { .lock = PTHREAD_MUTEX_INITIALIZER, .changed = PTHREAD_COND_INITIALIZER };
 
 /* CPU des Aufrufers über getcpu (gibt es im Gast, vgl. experiments/LinuxAbi/src/n4smp); 32 heißt unbekannt. */
 static unsigned current_cpu(void)
@@ -145,9 +147,9 @@ static void *thread_a(void *arg)
     (void)arg;
     cc.aff_a = bind_cpu(1);
     for (int i = 0; i < cc.rounds; i++) {
-        while (atomic_load(&cc.turn) != 0)
-            sched_yield();
         pthread_mutex_lock(&cc.lock);
+        while (cc.turn != 0)
+            pthread_cond_wait(&cc.changed, &cc.lock);
         if ((uint32_t)((code_fn)cc.page)() != cc.expected)
             cc.wrong++;
         unsigned cpu = current_cpu();
@@ -157,8 +159,9 @@ static void *thread_a(void *arg)
                 cc.foreign++;
         }
         cc.calls++;
+        cc.turn = i + 1 < cc.rounds ? 1 : 2;
+        pthread_cond_signal(&cc.changed);
         pthread_mutex_unlock(&cc.lock);
-        atomic_store(&cc.turn, i + 1 < cc.rounds ? 1 : 2);
     }
     return NULL;
 }
@@ -168,12 +171,13 @@ static void *thread_b(void *arg)
     (void)arg;
     cc.aff_b = bind_cpu(2);
     for (uint32_t n = 1;; n++) {
-        int t;
-        while ((t = atomic_load(&cc.turn)) == 0)
-            sched_yield();
-        if (t == 2)
-            break;
         pthread_mutex_lock(&cc.lock);
+        while (cc.turn == 0)
+            pthread_cond_wait(&cc.changed, &cc.lock);
+        if (cc.turn == 2) {
+            pthread_mutex_unlock(&cc.lock);
+            break;
+        }
         uint32_t imm = 0x3C000000u + n;
         int e = patch(cc.page, imm);
         if (e && !cc.err)
@@ -183,8 +187,9 @@ static void *thread_b(void *arg)
         cc.patch_cpu = current_cpu();
         if (cc.patch_cpu < 32)
             cc.cpus_b |= 1u << cc.patch_cpu;
+        cc.turn = 0;
+        pthread_cond_signal(&cc.changed);
         pthread_mutex_unlock(&cc.lock);
-        atomic_store(&cc.turn, 0);
     }
     return NULL;
 }
@@ -203,7 +208,7 @@ static void case_cross_cpu(int rounds)
         line("cross-cpu", 0, "mprotect errno=%d", e);
         return;
     }
-    atomic_store(&cc.turn, 0);
+    cc.turn = 0;
     pthread_t a, b;
     uint64_t start = now_ns();
     if (pthread_create(&b, NULL, thread_b, NULL) != 0 || pthread_create(&a, NULL, thread_a, NULL) != 0) {
