@@ -19,7 +19,7 @@ PROGRAMS = (
     "SystemProbe", "VideoDecoderServer", "WebContent", "WebDriver", "WebRTCClient", "js",
 )
 LADYBIRD_VERSION = "0.0.0"
-# N6-H2 (vorlaeufig, Frage an den Lead): vorsichtige Obergrenze 300 MiB Frame-Verbrauch x 1,5. Die 300 MiB sind ungepaart
+# N6-H2 (Entscheidung Lead 3.12., im Gast mit 450 MiB RAM 3/3): vorsichtige Obergrenze 300 MiB Frame-Verbrauch x 1,5. Die 300 MiB sind ungepaart
 # (Startwert 1920 minus frei nachher 1620 im Dauerlauf, driftanfaellig); der groesste gepaart gemessene Wert ist 276 MiB (gaebe 414).
 # Die PSS-Spitze (168 MiB) enthaelt Seitentabellen, Kernelstacks und Puffer nicht und taugt allein nicht. Der Kernel wertet
 # memory-mib bei nativen Paketen derzeit nicht aus; Messung in docs/superpowers/plans/2026-12-02-ladybird-n6-h2-kennzahlen.md.
