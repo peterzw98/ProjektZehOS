@@ -19,3 +19,19 @@ Je Schritt: Bau, `build-ladybird-test-repo.py --strip --debug-dir <dir>`, Größ
 
 ## Offen
 Bauplatz erst nach senior25 A3. Ob Ladybird `-ffunction-sections` schon setzt und ob gold im Builder liegt, ist nicht geprüft (kein Ladybird-Quellbaum auf diesem Rechner).
+
+## Rezeptänderungen Stufe 1 (für den Bauenden; belegt: gold im Builder nachinstallierbar, sonst nur gelesen)
+Geprüft (Alpine 3.24.4, podman, 3.12.): Im Image `zehos-native-builder` gibt es nur `ld.bfd` (binutils 2.45.1-r1), weder gold noch lld.
+`apk add binutils-gold=2.45.1-r1` liefert `ld.gold` (GNU gold 1.16), passend zu binutils. lld ist nur als `lld22` (hängt an libLLVM, groß): nicht nehmen, gold genügt.
+
+1. `pkgs/ladybird/Containerfile`: in der `apk add`-Liste `binutils-gold=2.45.1-r1` ergänzen (alphabetisch vor `bison`). Image neu bauen (nur diese Schicht ändert sich).
+2. `pkgs/ladybird/build-headless.sh`, `cmake --preset Distribution`-Aufruf:
+   - `-DCMAKE_EXE_LINKER_FLAGS_RELEASE="-fuse-ld=gold -Wl,--gc-sections -Wl,--icf=safe"` (ersetzt die heutige Zeile 41). Die Toolchain-Datei braucht keine Änderung: `-B<sysroot>/usr/lib` bleibt aus `CMAKE_EXE_LINKER_FLAGS_INIT`.
+   - `-DCMAKE_C_FLAGS_RELEASE="<Standard> -ffunction-sections -fdata-sections"` und dasselbe für `CMAKE_CXX_FLAGS_RELEASE`. ACHTUNG: Wer `_RELEASE` setzt, ERSETZT den Standardwert (`-O3 -DNDEBUG`
+     bei CMake). Vorher im bestehenden Bau mit `ninja -C <build> -t commands LibJS/...` (eine Compilezeile) die heutigen Optimierungsflags lesen und hier wörtlich vorneanstellen,
+     sonst baut man unbeabsichtigt ohne -O und ohne NDEBUG. Nicht `CMAKE_CXX_FLAGS` setzen (ersetzt `CMAKE_CXX_FLAGS_INIT` der Toolchain: -nostdinc++ ginge verloren).
+   - Prüfung nach dem Configure, analog zu Zeile 55: WebContent-Linkzeile (`ninja -t commands WebContent | tail -n 1`) muss `-fuse-ld=gold` und `--icf=safe` enthalten; eine Compilezeile `-ffunction-sections`.
+3. Nur-Link-Variante zum Vorab-Test (kein Vollbau): ICF/gold allein auf bestehenden Objekten; `--icf=safe` ohne function-sections wirkt aber nur auf ganze Objekt-Sektionen, Gewinn also klein. Der volle Wert braucht den Vollbau (8 min mit Cache laut senior25, wenn Objekte neu übersetzt werden eher länger).
+4. Falls gold den Link verweigert (Fehler bei Linker-Skripten/TLS/`--icf` mit musl): Rückfall `--icf=none` und nur function-sections; Gewinn dann aus gc-sections allein. Meldung an mich/lead1 mit Fehlertext.
+5. vcpkg-Bibliotheken (Skia, ICU, ...) werden mit dem vcpkg-Triplet gebaut, nicht mit diesen Flags: sie haben ggf. keine eigenen function-sections. Wirkt auf den Gewinn, nicht auf Richtigkeit.
+6. Messung: wie oben; zusätzlich `readelf -S WebContent | grep -c '\.text\.'` vorher/nachher (ungestrippt) als Beleg, dass function-sections greift.
