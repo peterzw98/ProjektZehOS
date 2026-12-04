@@ -27,7 +27,11 @@ enum {
     ZEHOS_EV_WHEEL = 7,
     ZEHOS_EV_RESET = 8,
     ZEHOS_EV_POINTER_DELTA = 9,
-    ZEHOS_EV_RESIZE = 10
+    ZEHOS_EV_RESIZE = 10,
+    /* Bild gezeigt (nur /dev/zehos): code = Folgenummer des PRESENT (1, 2, ... je Fenster, nur erfolgreiche), x/y = dessen Groesse.
+     * Kommt beim ersten gezeigten Bild und bei jeder Groessenaenderung des gezeigten Bildes; Zeigerkoordinaten davor gehoeren
+     * zum vorher gezeigten Bild, danach zu diesem. */
+    ZEHOS_EV_FRAME = 11
 };
 
 /* Grenzen des Geraets: Wunschgroesse und Bildgroesse wie present, Zeilenlaenge des Bildes im memfd. */
