@@ -223,7 +223,8 @@ internal sealed class LinuxInotify : ILinuxPollable, ILinuxStatusFlags, ILinuxIn
     /// <summary>
     /// Wie fs.inotify.max_queued_events: Mehr ungelesene Ereignisse hält die Warteschlange nicht. Ohne Grenze füllte der Wechsel aus
     /// inotify_add_watch und inotify_rm_watch ohne read den Kernelheap (Review #862, Befund 10). Danach folgt einmal
-    /// <see cref="InQOverflow"/> mit wd -1, weitere Ereignisse fallen weg, bis read Platz schafft.
+    /// <see cref="InQOverflow"/> mit wd -1, weitere Ereignisse fallen weg, bis read Platz schafft. Wie Linux steht nie ein zweiter
+    /// Überlauf direkt hinter dem ersten.
     /// </summary>
     public const int MaxQueuedEvents = 16384;
 
@@ -238,6 +239,10 @@ internal sealed class LinuxInotify : ILinuxPollable, ILinuxStatusFlags, ILinuxIn
     private readonly Queue<(int Wd, uint Mask)> _events = new();
     private int _nextWd = 1;
     private int _closed;
+
+    // true, solange das letzte Ereignis der Warteschlange der Überlauf ist: Nach einem read bis genau auf die Grenze hängte der nächste
+    // inotify_rm_watch sonst einen zweiten an.
+    private bool _overflowLast;
 
     public LinuxInotify(bool nonBlocking) => NonBlocking = nonBlocking;
 
@@ -321,10 +326,12 @@ internal sealed class LinuxInotify : ILinuxPollable, ILinuxStatusFlags, ILinuxIn
             if (_events.Count < MaxQueuedEvents)
             {
                 _events.Enqueue((wd, InIgnored));
+                _overflowLast = false;
             }
-            else if (_events.Count == MaxQueuedEvents)
+            else if (!_overflowLast)
             {
-                _events.Enqueue((-1, InQOverflow)); // genau eines: der Platz dahinter bleibt bis zum nächsten read belegt
+                _events.Enqueue((-1, InQOverflow));
+                _overflowLast = true;
             }
 
             Monitor.PulseAll(_gate);
@@ -367,6 +374,7 @@ internal sealed class LinuxInotify : ILinuxPollable, ILinuxStatusFlags, ILinuxIn
             while (_events.Count > 0 && dst.Length - n >= EventHeader)
             {
                 (int wd, uint mask) = _events.Dequeue();
+                _overflowLast &= _events.Count > 0; // der Überlauf steht immer am Ende: leer heißt, er ist gelesen
                 Span<byte> e = dst.Slice(n, EventHeader);
                 e.Clear();
                 BitConverter.TryWriteBytes(e.Slice(0, 4), wd);
