@@ -331,5 +331,9 @@ public sealed class LinuxReviewWaitTests
         var inotify = new LinuxInotify(nonBlocking: false);
         Assert.AreEqual(-EINTR, inotify.ReadAs(buffer, caller), "inotify read");
         Assert.IsFalse(inotify.WaitPoll(PollIn, -1, caller), "inotify poll");
+
+        // Review P2: auch poll auf dem Fenstergerät (/dev/zehos) endet beim Signal.
+        Assert.AreEqual(0L, new ZehosDeviceHub(new FakeHost()).Open(3, false, out LinuxZehosDevice? device));
+        Assert.IsFalse(device!.WaitPoll(PollIn, -1, caller), "zehos-Gerät poll");
     }
 }

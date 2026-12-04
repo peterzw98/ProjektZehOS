@@ -572,7 +572,7 @@ internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILin
             while (Ready(events) == 0)
             {
                 long left = timeoutMs < 0 ? LinuxPipe.SliceMs : timeoutMs - LinuxPipe.ElapsedMs(start);
-                if (left <= 0 || abort?.IsAborted == true)
+                if (left <= 0 || LinuxInterrupt.Check(abort)) // Lars-Review #862 P9: auch ein anstehendes Signal beendet poll
                 {
                     return false;
                 }
