@@ -130,6 +130,107 @@ public sealed class LinuxReviewWaitTests
         Assert.AreEqual(2 * PerThread, whole);
     }
 
+    // Nachtrag P3 zu P5: Ein Writer, der in der vollen Sitzung wartet, darf _gate nicht halten. Sonst hingen poll/read anderer Threads
+    // (PublishPrompt) und Flush ohne Abbruchprüfung an der Sperre, bis die Ereignisschleife Platz schafft.
+    [TestMethod]
+    public void FullSessionDoesNotBlockOtherThreadsOnTheGate()
+    {
+        var session = new LinuxTerminalSession(_ => Thread.Sleep(1));
+        for (int i = 0; i < LinuxTerminalSession.MaxQueuedLines; i++)
+        {
+            session.WriteLine("v" + i);
+        }
+
+        var terminal = new TerminalDescriptor(session);
+        bool written = false;
+        Thread writer = Start(() =>
+        {
+            terminal.Write("erste\nzweite\n"u8);
+            written = true;
+        });
+        try
+        {
+            // Der Writer steckt in WriteLine (Warteschlange voll, niemand leert sie).
+            Thread.Sleep(100);
+            Assert.IsFalse(written, "Writer müsste bei voller Warteschlange warten");
+
+            // Anderer Thread: angefangene Zeile ohne Zeilenende, dann poll mit kurzer Frist. Vorher hing beides an _gate.
+            Thread other = Start(() =>
+            {
+                terminal.Write("> "u8);
+                terminal.WaitInputAs(10, null);
+            });
+            Assert.IsTrue(other.Join(TimeSpan.FromSeconds(10)), "anderer Thread hängt an der Sperre des Deskriptors");
+        }
+        finally
+        {
+            // Leeren, bis der Writer fertig ist; danach Reihenfolge prüfen.
+            var shown = new List<string>();
+            var stopwatch = Stopwatch.StartNew();
+            while (!written && stopwatch.Elapsed < TimeSpan.FromSeconds(10))
+            {
+                session.Drain(new ListOutput(shown));
+                Thread.Sleep(1);
+            }
+
+            Assert.IsTrue(writer.Join(TimeSpan.FromSeconds(10)), "Writer kehrt nach dem Leeren nicht zurück");
+            terminal.Flush();
+            session.Drain(new ListOutput(shown));
+            int first = shown.IndexOf("erste");
+            Assert.IsTrue(first >= 0 && shown.IndexOf("zweite") == first + 1, "Reihenfolge: " + string.Join("|", shown.GetRange(Math.Max(0, shown.Count - 4), Math.Min(4, shown.Count))));
+            Assert.AreEqual("v" + (LinuxTerminalSession.MaxQueuedLines - 1), shown[first - 1], "Zeilen nach den alten");
+            session.Detach();
+        }
+    }
+
+    // Nachtrag P3: Ein write mit vielen Zeilenenden geht stückweise (MaxPending), kommt aber ganz, in Reihenfolge und ohne Verlust an.
+    [TestMethod]
+    public void ManyLinesInOneWriteArriveInOrder()
+    {
+        var shown = new List<string>();
+        var terminal = new TerminalDescriptor(new ListOutput(shown));
+        var mirrored = new List<byte>();
+        terminal.Mirror = data => mirrored.AddRange(data.ToArray());
+        var text = new StringBuilder();
+        int count = TerminalDescriptor.MaxPending * 5 + 3;
+        for (int i = 0; i < count; i++)
+        {
+            text.Append('z').Append(i).Append('\n');
+        }
+
+        byte[] bytes = Encoding.ASCII.GetBytes(text.ToString() + "rest");
+        Assert.AreEqual((long)bytes.Length, terminal.Write(bytes));
+        Assert.AreEqual(count, shown.Count);
+        for (int i = 0; i < count; i++)
+        {
+            Assert.AreEqual("z" + i, shown[i]);
+        }
+
+        CollectionAssert.AreEqual(bytes, mirrored.ToArray(), "Spiegel sieht alle Bytes in Reihenfolge");
+        terminal.Flush();
+        Assert.AreEqual("rest", shown[^1]);
+        Assert.AreEqual(count + 1, shown.Count);
+    }
+
+    private sealed class ListOutput : ITextOutput
+    {
+        private readonly List<string> _lines;
+
+        public ListOutput(List<string> lines) => _lines = lines;
+
+        public void WriteLine(string text)
+        {
+            lock (_lines)
+            {
+                _lines.Add(text);
+            }
+        }
+
+        public void Clear()
+        {
+        }
+    }
+
     // P6: Ein Programm schreibt dauernd nach; Drain muss nach höchstens einer vollen Warteschlange zurückkehren.
     [TestMethod]
     public void DrainReturnsWhileProgramKeepsWriting()
