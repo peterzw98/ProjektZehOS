@@ -27,12 +27,15 @@ Wasm und Linux umgestellt hat.
 | --- | --- | --- |
 | `ProjektZeh/Network/CosmosAppNetworkConnector.cs` | Story zählt Verbindungen je Quota, `master` zählt global nur nicht schließende und begrenzt gesamt auf 2 × 4 | Beides: je Quota zählen schließende Verbindungen nicht gegen `MaximumConnections`, Gesamtgrenze 2 × `MaximumConnections` je Quota. Zählung ohne Allokation unter `Gate` wie bisher. |
 | `ProjektZeh/Network/CosmosNetworkProbe.cs` | neue Rapid-Open/Close-Schritte aus `master` gegen den umbenannten Connector | Schritte aus `master` übernommen, Connector `CosmosAppNetworkConnector(WasmNetworkSession.Quota)` |
-| `ProjektZeh.Tests/WasmNetworkHostTests.cs` | kein Textkonflikt, aber alte Namen (`CosmosWasmNetworkConnector`, `WasmNetworkError`) | auf Story-Namen umgestellt |
+| `ProjektZeh.Tests/WasmNetworkHostTests.cs` | **Anpassung, kein Textkonflikt:** alte Namen (`CosmosWasmNetworkConnector`, `WasmNetworkError`) | auf Story-Namen umgestellt |
 
-Folge für Linux: Ein Linux-Prozess (Quota `MaxRemote + ConnectorSlack` aus `LinuxInetRemote.NewQuota`) darf jetzt
-bis zu doppelt so viele Verbindungen im Worker halten, wenn der Worker mit dem Abräumen geschlossener Verbindungen
-im Rückstand ist. Der Reviewer soll prüfen, ob `ConnectorSlack` damit noch nötig ist (nur Bewertung, keine Änderung
-im Probemerge).
+Folge für Linux: `ConnectorSlack` ist entfallen (Review P3, `task/lb-integ-probe` nach `b8f03efd5`). Der Lauf begrenzt
+selbst auf `MaxRemote` = 64, schließende Verbindungen zählen im Connector nicht mehr; `LinuxInetNet.NewQuota` gibt
+deshalb `MaxRemote` als Grenze, der Worker hält je Lauf höchstens 128 Sockets (wie vor dem Merge mit Slack).
+
+Die Gesamtgrenze 2 × `MaximumConnections` gilt **je Quota**, nicht global: Mehrere Linux-Läufe und die Wasm-Quota
+summieren sich im gemeinsamen Worker (zum Beispiel zwei Läufe und Wasm bis 128 + 128 + 8 Sockets). Wie viele
+gleichzeitige TCP-Sockets Cosmos verkraftet, ist nicht geprüft.
 
 Ohne Konflikt übernommen: `docs/PAKETSCHLUESSEL.md` (#847/#849), `docs/PACKAGE_FORMAT.md`, `docs/PAKETE_ERSTELLEN.md`,
 `docs/COSMOS_SUPPORT.md`, `docs/NETSURF.md`, `experiments/NetSurf.Wasi/frontend/zehos.c` (#835 Heap-Reserve).
