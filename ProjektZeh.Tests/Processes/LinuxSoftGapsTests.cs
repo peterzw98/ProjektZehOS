@@ -314,7 +314,14 @@ public sealed class LinuxSoftGapsTests
         }
 
         Assert.AreEqual((LinuxInotify.MaxQueuedEvents + 1) * 16, ino.PendingBytes, "volle Warteschlange und genau ein Überlauf-Ereignis");
-        var all = new byte[(LinuxInotify.MaxQueuedEvents + 1) * 16];
+
+        // Ein read bis genau auf die Grenze: Der Überlauf steht noch am Ende, der nächste rm_watch hängt keinen zweiten an.
+        Assert.AreEqual(16, ino.ReadAs(new byte[16], null));
+        long extra = Call(AddWatch, (ulong)n, root, 2);
+        Assert.AreEqual(0, Call(RmWatch, (ulong)n, (ulong)extra));
+        Assert.AreEqual(LinuxInotify.MaxQueuedEvents * 16, ino.PendingBytes, "kein zweiter Überlauf direkt hinter dem ersten");
+
+        var all = new byte[LinuxInotify.MaxQueuedEvents * 16];
         Assert.AreEqual(all.Length, ino.ReadAs(all, null));
         Assert.AreEqual(-1, BitConverter.ToInt32(all, all.Length - 16), "wd des Überlaufs");
         Assert.AreEqual(LinuxInotify.InQOverflow, BitConverter.ToUInt32(all, all.Length - 12));
