@@ -221,7 +221,7 @@ internal sealed class LinuxPipe
                     return done > 0 ? done : -EINTR;
                 }
 
-                int space = WritableLocked(atomic ? src.Length : src.Length - done);
+                int space = WritableLocked(atomic ? src.Length : src.Length - done, atomic);
                 if (atomic ? space >= src.Length : space > 0)
                 {
                     int take = Math.Min(space, src.Length - done);
@@ -261,11 +261,18 @@ internal sealed class LinuxPipe
 
     /// <summary>
     /// Wie viele der nächsten <paramref name="want"/> Bytes der Ring aufnehmen kann. Braucht das ein Vergrößern, wird es hier bei der
-    /// Puffergrenze gebucht (Review #862 Befund 20); reicht die Grenze nicht, nur der Platz im jetzigen Ring. Nur unter <see cref="_gate"/>.
+    /// Puffergrenze gebucht (Review #862 Befund 20); reicht die Grenze nicht, nur der Platz im jetzigen Ring. <paramref name="whole"/>
+    /// (atomarer Schreiber): passt nicht alles in <see cref="Capacity"/>, wird nichts gebucht, denn er schreibt dann nicht (Review-P3:
+    /// sonst lief <see cref="_charged"/> dem Ring voraus). Nur unter <see cref="_gate"/>.
     /// </summary>
-    private int WritableLocked(int want)
+    private int WritableLocked(int want, bool whole)
     {
         int free = Capacity - _count;
+        if (whole && want > free)
+        {
+            return free;
+        }
+
         int need = _count + Math.Min(want, free);
         if (need <= _buffer.Length || _budget == null)
         {
@@ -283,8 +290,7 @@ internal sealed class LinuxPipe
     }
 
     /// <summary>
-    /// Leerer Ring: zurück auf <see cref="InitialSize"/> und Buchung freigeben (Review #862 Befund 20, P2). Gibt auch eine Buchung frei,
-    /// die ein atomarer Schreiber vorab gemacht hat, ohne zu schreiben. Kostet bei großen Übertragungen ein Neuanlegen je Füllung
+    /// Leerer Ring: zurück auf <see cref="InitialSize"/> und Buchung freigeben (Review #862 Befund 20, P2). Kostet bei großen Übertragungen ein Neuanlegen je Füllung
     /// (GrownSize wächst in einem Schritt). Nur unter <see cref="_gate"/>.
     /// </summary>
     private void ShrinkEmptyLocked()
