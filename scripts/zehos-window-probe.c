@@ -2,6 +2,7 @@
  * Gebaut von scripts/test-zehos-window-guest.py mit musl-gcc -static zusammen mit libzehos.c aus pkgs/libzehos.
  * Ausgaben gehen ohne Terminal als "LINUXRUN OUT" ins serielle Protokoll; das Skript liest daraus die Zeilen "ZPROBE ...".
  *   normal (ohne STUR): zeigt Bilder, meldet Tasten und Mausklicks, endet nach dem Schliessen des Fensters (should_exit).
+ *         Nach dem ersten Klick zeigt es Bilder halber Groesse; Bildbestaetigungen (ZEHOS_EV_FRAME) meldet es als "ZPROBE shown ...".
  *   STUR: wie normal, startet aber einen Kindprozess und ignoriert danach should_exit und SIGTERM (beide Prozesse);
  *         der Kernel muss nach der Frist allen Prozessen des Laufs SIGTERM und dann SIGKILL schicken. */
 #define _GNU_SOURCE
@@ -47,12 +48,12 @@ int main(void)
     for (int i = 0; i < WIDTH * HEIGHT; i++)
         pixels[i] = COLOR;
 
-    int frames = 0;
+    int frames = 0, width = WIDTH, height = HEIGHT;
 #ifdef STUR
     int ignored = 0;
 #endif
     for (;;) {
-        int rc = zehos_present(fd, pixels, WIDTH, HEIGHT, WIDTH);
+        int rc = zehos_present(fd, pixels, width, height, width);
         if (rc == 0 && frames++ == 0)
             say("ZPROBE frame\n");
         zehos_event ev;
@@ -62,6 +63,12 @@ int main(void)
                 say(line);
             } else if (ev.type == ZEHOS_EV_BUTTON_DOWN) {
                 snprintf(line, sizeof line, "ZPROBE button %d %d %d\n", (int)ev.code, (int)ev.x, (int)ev.y);
+                say(line);
+                /* Groessenwechsel wie nach einem Resize: Klicks bis zur Bestaetigung gehoeren noch zum alten Bild. */
+                width = WIDTH / 2;
+                height = HEIGHT / 2;
+            } else if (ev.type == ZEHOS_EV_FRAME) {
+                snprintf(line, sizeof line, "ZPROBE shown %d %d %d\n", (int)ev.code, (int)ev.x, (int)ev.y);
                 say(line);
             }
         }

@@ -164,6 +164,10 @@ public sealed class Kernel : Sys.Kernel
         // N5-B: native Laeufe mit capability=storage haengen denselben Ordner als /save ein.
         Storage.AppSave.AppSaveEnvironment.RootFor = id => SaveRootPathFor(id) is { } path ? CreateSaveRoot(id, path) : null;
 #endif
+#if ZEHOS_LINUX_RUN
+        // N7-home: Paketlaeufe mit capability=files haengen ~/.<id> und ~/Downloads des angemeldeten Kontos ein.
+        Processes.LinuxHome.Prepare = PrepareLinuxHome;
+#endif
         interactive = new InteractiveSession(CreateShell(desktopIdentity), () => CreateTerminalShell(desktopIdentity),
             () => new FileService(desktopIdentity.HomeDirectory ?? systemPaths.StartDirectory, access: accounts.Access, session: desktopIdentity,
                 diskSpace: CosmosSystemInfo.DiskSpace, directoryEntryLimit: CosmosDirectoryEntryLimit.ForDirectory,
@@ -297,6 +301,35 @@ public sealed class Kernel : Sys.Kernel
 
 #endif
 #if ZEHOS_LINUX_RUN
+    /// <summary>
+    /// N7-home: Home eines Paketlaufs fuer das angemeldete Desktopkonto, nur mit eingebundenem /data (wie /save). Legt jeden Ordner aus
+    /// <paramref name="folders"/> unter dem Home ueber den Dateidienst an (Rechteeintrag des Kontos, damit der Dateimanager ihn zeigt und
+    /// AuthorizeProcessRoot ihn als eigen erkennt) und prueft ihn wie eine Prozesswurzel: Das Programm schreibt darin ohne eigene Rechtepruefung.
+    /// Laeuft auf der Hauptschleife vor dem Start (Menue, Shell), liest also UserId und HomeDirectory dort, wo Login und Logout sie schreiben.
+    /// </summary>
+    private ResultObject<Processes.LinuxHomeAccount> PrepareLinuxHome(string[] folders)
+    {
+        if (!accounts.IsDataMounted() || desktopIdentity.UserId == null || desktopIdentity.UserName is not { } name || desktopIdentity.HomeDirectory is not { } home)
+            return ResultObjectFactory.CreateFailure<Processes.LinuxHomeAccount>(ResultCode.Failure, "kein angemeldetes Konto oder /data nicht eingebunden");
+        if (!Processes.LinuxHome.IsValidName(name))
+            return ResultObjectFactory.CreateFailure<Processes.LinuxHomeAccount>(ResultCode.InvalidArgument, "Kontoname taugt nicht als Pfad");
+        home = home.TrimEnd('/');
+        var files = new FileService(home, access: accounts.Access, session: desktopIdentity,
+            diskSpace: CosmosSystemInfo.DiskSpace, directoryEntryLimit: CosmosDirectoryEntryLimit.ForDirectory);
+        foreach (string folder in folders)
+        {
+            string path = home + "/" + folder;
+            var created = files.CreateDirectory(path);
+            if (!created.IsOK())
+                return ResultObjectFactory.CreateFailure<Processes.LinuxHomeAccount>(created.Code, path + ": " + created.Message);
+            var allowed = files.AuthorizeProcessRoot(path);
+            if (!allowed.IsOK())
+                return ResultObjectFactory.CreateFailure<Processes.LinuxHomeAccount>(allowed.Code, allowed.Message);
+        }
+
+        return ResultObjectFactory.CreateSuccess(new Processes.LinuxHomeAccount(name, home, systemPaths.Comparison));
+    }
+
     /// <summary>
     /// N5-H: <c>run --pkg &lt;id&gt; --wasm</c> startet die Wasm-Version (Format 1) einer <c>id</c> im Desktop, auch wenn sie nativ installiert ist
     /// und das Menü die native Version startet. Alles andere geht unverändert an <c>run</c>, auch <c>run --pkg /usr/bin/x --wasm</c> (Pfad mit <c>/</c>,

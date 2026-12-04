@@ -252,7 +252,7 @@ end
 - `runtime`: genau `linux-x64-v1`.
 - `license`: SPDX-Ausdruck, 1–64 Zeichen aus `A–Z a–z 0–9 . + - ( )` und Leerzeichen. Die SPDX-Grammatik prüft der Kernel nicht.
 - `name`: wie Version 1, nur zusammen mit `entry`. `entry`: Pfad einer `exec`-Zeile (nicht `file`, nicht `link`). Bibliotheken haben beides nicht; ein Programm darf `entry` ohne `name` haben.
-- `capability=net|storage|files`: je höchstens einmal, in dieser Reihenfolge.
+- `capability=net|storage|files`: je höchstens einmal, in dieser Reihenfolge. `net` und `storage` wie Version 1 (`storage` als `/save`). `files` (N7-home) gibt dem Programm mit angemeldetem Konto `HOME=/home/<konto>` und die dauerhaften Ordner `~/.<id>` und `~/Downloads` aus dem Home des Kontos, sonst nichts davon; Einzelheiten in [LINUX_ABI.md](LINUX_ABI.md).
 - `memory-mib`: 1–4096, nur zusammen mit `entry`. `min-kernel`: wie Version 1.
 - `depends=<id>>=<version>-r<release>`: 0–64 Zeilen, ordinal nach `id`, keine doppelte `id`, nicht das eigene Paket (`PackageDependency`).
 - `provides=so:<soname>`: 0–64 Zeilen, ordinal, `<soname>` 1–200 Zeichen aus `A–Z a–z 0–9 . _ + -`. `Provides` enthält den Wert samt `so:`.

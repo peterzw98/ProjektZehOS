@@ -149,6 +149,8 @@ Jede Stufe verwendet eine neu erzeugte FAT32-Platte und prüft standardmäßig d
 
 `ui-zehos-2-input.patch` erweitert den ZehOS-Worker um `zehos_poll_event`. Der Hub-Eventloop übernimmt die gepufferten Ereignisse für den aktiven View. Der Fensterhost verwendet die Textzeichen des ZehOS-Layouts, Maustasten und Koordinaten aus dem zuletzt gezeichneten Bild sowie die Schritte des Mausrads. Fokusverlust setzt gehaltene Tasten und Maustasten zurück. Die Größenänderung folgt in N6-E4.
 
+`ui-zehos-7-tabs.patch` bereitet die 40 Pixel hohe Tableiste aus N7-B4 vor. Plus und Strg+T öffnen einen Tab, Kreuz und Strg+W schließen ihn. Strg+Bild↑/↓ wechselt zwischen den Tabs. In der Überlaufliste wählen die Pfeiltasten und Enter. Zum Schließen der Liste den Pfeil erneut anklicken oder daneben klicken. Esc bleibt der ZehOS-Recovery vorbehalten. Die vorläufige Grenze von acht Tabs ist nach der PSS-Messung im Gast zu bestätigen.
+
 Für die Eingabeprobe ergänze `--input-fixture` sowohl beim Paketbau mit `--with-frontend` als auch beim Gastskript. Der Menüstart lädt dann [form.html](../../experiments/Ladybird.Probe/pages/form.html). Die Probe hält Shift beim Fokuswechsel, tippt `Abc`, scrollt abwärts und wieder zurück und öffnet anschließend den Link zu `static.html`. Bildvergleich und Schließprüfung laufen danach mit derselben Linux-Referenz wie in N6-E1.
 
 ## Netzprobe N6-F
@@ -201,3 +203,11 @@ Der ZehOS-Menüstart erhält derzeit `HOME=/` und eine flüchtige Paketwurzel. D
 Ziehe am Fensterrand, um Ladybird zu vergrößern oder zu verkleinern. Bei Ereignistyp 10 zeichnet Ladybird den Inhalt in der gemeldeten Größe neu. Ältere Kernel ohne diese Größenmeldung verwenden weiter die anfängliche Bildgröße.
 
 Für die E1–E4-Gesamtprobe ergänze `--full-fixture` beim Testpaketbau mit `--with-frontend` und beim Gastskript. Die Probe prüft Eingabe und Navigation, vergrößert das Fenster, stellt die anfängliche Größe wieder her und prüft das Terminal sowie die Textshell. Bildvergleich und Schließprüfung folgen wie in N6-E1.
+
+## N7-B5 Lesezeichen
+
+`ui-zehos-8-lesezeichen.patch` setzt den Tabs-Patch `ui-zehos-7-tabs.patch` voraus. Strg+D oder der Stern in der Adresse setzen oder entfernen das Lesezeichen der geöffneten Seite. Die Leiste öffnet gespeicherte Seiten per Klick. Die Schaltfläche „»“ zeigt bei Platzmangel die Liste, die sich mit dem Mausrad durchgehen lässt.
+
+Im normalen Browserprofil mit einem beschreibbaren `HOME` unter `/home/` legt Ladybird `.ladybird/lesezeichen.tsv` an. Der Menüstart bindet das persistente Profil ein, wenn das Konto angemeldet, ein Datenlaufwerk eingebunden und `capability=files` gesetzt ist. Bei `HOME=/` und in benannten, benutzerdefinierten oder temporären Browserprofilen zeigt die Leiste „Projekt ZehOS“ im Nur-Lese-Modus. Bei einer beschädigten Datei bleibt die Leiste leer. Ladybird protokolliert beim Start den Lesefehler und erhält die Datei auch dann, wenn sie erst nach dem Start beschädigt wird.
+
+Während der Aktualisierung verhindert das Verzeichnis `.ladybird/lesezeichen.lock` konkurrierende Schreibvorgänge. Bleibt es nach einem Absturz während des Speicherns bestehen, darf es entfernt werden, sobald alle Browserprozesse dieses Profils beendet sind.
