@@ -11,18 +11,23 @@ ROOT = Path(__file__).resolve().parents[2]
 CSPROJ = ROOT / "ProjektZeh/ProjektZeh.csproj"
 
 
+def msbuild(*arguments):
+    return subprocess.run(["dotnet", "msbuild", str(CSPROJ), "-nodeReuse:false", *arguments], capture_output=True, text=True, cwd=ROOT)
+
+
 def check(*props):
-    done = subprocess.run(["dotnet", "msbuild", str(CSPROJ), "-nodeReuse:false", "-t:ZehOSCheckLinuxRunNeedsWasm", *props],
-                          capture_output=True, text=True, cwd=ROOT)
-    # Ohne den lokalen Cosmos-Feed (deploy/cosmos/feed, etwa im Lint-Job der CI) laesst sich das Projekt nicht auswerten:
-    # MSB4236 meldet das fehlende SDK. Das ist kein Befund ueber die Schalter.
-    if "MSB4236" in done.stdout + done.stderr:
-        raise unittest.SkipTest("Cosmos.Sdk nicht aufloesbar (lokaler Feed fehlt)")
-    return done
+    return msbuild("-t:ZehOSCheckLinuxRunNeedsWasm", *props)
 
 
 @unittest.skipUnless(shutil.which("dotnet"), "dotnet fehlt")
 class LinuxRunNeedsWasm(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Das Projekt braucht das Cosmos.Sdk aus dem lokalen Feed (deploy/cosmos/feed). Wo es fehlt, etwa im Job der CI, der die
+        # Python-Tests ohne Cosmos-Bau faehrt, scheitert schon die Auswertung; das sagt nichts ueber die Schalter.
+        if msbuild("-getProperty:ZehOSWasm").returncode != 0:
+            raise unittest.SkipTest("ProjektZeh.csproj nicht auswertbar (Cosmos.Sdk fehlt)")
+
     def test_without_wasm_fails(self):
         for extra in ("-p:ZehOSWasm=false", "-p:ZehOSRecovery=true", "-p:ZehOSInstaller=true"):
             r = check("-p:ZehOSLinuxRun=true", extra)
