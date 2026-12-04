@@ -794,7 +794,7 @@ Plattformunabhängig in `ProjektZeh/Processes/Syscalls/LinuxFileLocks.cs` (Tabel
   Nettowachstum, `LinuxHome.DownloadsQuotaBytes` und `ProfileQuotaBytes`), vor dem Start über den Dateidienst angelegt und wie eine Prozesswurzel geprüft
   (`FileService.AuthorizeProcessRoot`). Der Rest von `/home/<konto>` liegt im Arbeitsspeicher. `rename` zwischen den Ordnern oder hinaus ist `EXDEV`, die Ordner
   und ihre Eltern lassen sich weder umbenennen noch entfernen (`EBUSY`). Ohne Fähigkeit, ohne Konto oder bei selbst gesetztem `HOME` bleibt `HOME=/`; das
-  serielle Protokoll nennt `LINUXRUN HOME /home/<konto>` oder `LINUXRUN HOME off: <grund>`. Gastprobe: `scripts/test-linux-home.py`.
+  serielle Protokoll nennt `LINUXRUN HOME /home/<konto>` oder `LINUXRUN HOME off: <grund>`. Verweigert die Prüfung das Home eines Pakets mit der Fähigkeit, nennt eine Zeile "Start ohne Benutzerordner: <grund>" den Grund (Terminal bei `run --pkg`, Statuszeile des Startmenüs; das Programm läuft trotzdem). Gastprobe: `scripts/test-linux-home.py`.
 
 ## Dateiseiten erst beim Zugriff (V30)
 

@@ -24,6 +24,18 @@ public sealed class LinuxHomeTests
         public long Write(ReadOnlySpan<byte> data) => data.Length;
     }
 
+    [TestMethod]
+    public void RefusedNoticeNamesReasonOnOneBoundedLine()
+    {
+        string notice = LinuxHome.RefusedNotice("Downloads: zu viele Eintraege (4097)");
+        StringAssert.Contains(notice, "zu viele Eintraege (4097)");
+
+        string longNotice = LinuxHome.RefusedNotice("a\nb\r\n" + new string('x', 500));
+        Assert.IsFalse(longNotice.Contains('\n') || longNotice.Contains('\r'));
+        Assert.AreEqual(LinuxHome.NoticeMaxLength, longNotice.Length);
+        Assert.IsTrue(longNotice.EndsWith("...", StringComparison.Ordinal));
+    }
+
     [TestInitialize]
     public void Create() => disk = Directory.CreateTempSubdirectory("zehos-home-").FullName;
 
