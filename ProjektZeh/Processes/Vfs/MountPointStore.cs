@@ -46,6 +46,17 @@ internal sealed class MountPointStore : ILinuxFileStore
 
     public StringComparison NameComparison => below.NameComparison;
 
+    /// <summary>
+    /// Review #862 Befund 9: Teile am und unter dem Einhängepunkt nach der Regel von <c>mounted</c> (FAT-Home ohne Groß-/Kleinschreibung),
+    /// der Weg dorthin nach der darunter. Vorher bekam dieselbe FAT-Datei je Schreibweise eigene Knoten, Sperren und MAP_SHARED-Seiten.
+    /// </summary>
+    public string NameKey(string path)
+    {
+        if (!IsMount(path, out string inner)) return below.NameKey(path);
+        string mount = below.NameKey(path[..mountPath.Length]);
+        return inner.Length == 0 ? mount : mount + "/" + mounted.NameKey(inner);
+    }
+
     private bool IsMount(string path, out string inner)
     {
         inner = string.Empty;
