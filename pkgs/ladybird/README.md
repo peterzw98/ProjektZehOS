@@ -190,6 +190,14 @@ Das Gastskript sucht die Seite unter der Werkzeugleiste und vergleicht nur den S
 
 Unbekannte Schemata wie `foo:bar` erreichen diese Seiten nicht: `WebView::sanitize_url` nimmt nur Fetch-Schemata an, die Leiste wird rot (N6-E3), und Links darauf gibt Ladybird an externe Programme weiter. Das Frontend schreibt jeden Seitentitel als `ZEHOS_TITLE <titel>` auf stdout. Die Netzprobe prüft damit in `wrongca` die Zertifikatsseite und in der Stufe `unreachable` (`--modes unreachable`) die Seite „Server nicht erreichbar“ und „Erneut versuchen“ (Tab, Enter) nach dem Öffnen des Ports. Derselbe Patch behebt in `ChromeDraw.h` das Face-Leck bei `FT_Set_Pixel_Sizes` und hält Glyphen außerhalb Latin-1 in einer `deque` (Hosttest `tests/chrome-draw/run-host.sh`).
 
+## N7-B6 Download-Panel
+
+`ui-zehos-9-downloads.patch` setzt die Tabs- und Lesezeichen-Patches voraus. Nach dem ersten Download öffnet der Pfeil rechts in der Leiste das Panel. Es zeigt Fortschritt und Fehler, lässt aktive Downloads abbrechen und entfernt abgeschlossene Einträge aus der Liste. Für fehlgeschlagene HTTP-Downloads mit belegtem GET startet „Erneut“ einen neuen Abruf. Bei pausierten Übertragungen setzt „Erneut“ den vorhandenen Download fort.
+
+Ladybird legt `Downloads` unter dem Benutzerordner an, den `HOME` unter `/home/` bezeichnet. Bei `HOME=/` zeigt das Panel den fehlenden Zielordner. Sind Namen bereits vergeben, vergibt der vorhandene Downloader freie Namen mit Nummernzusatz. Der bisherige LibFileSystem-Rückfallpfad legt das Ziel exklusiv an und kopiert die Daten. Dabei kann die Zieldatei vor dem Abschluss kurz sichtbar sein.
+
+Der ZehOS-Menüstart bindet den dauerhaften Downloadordner für angemeldete Konten mit Datenlaufwerk und `capability=files` ein. Im Kopier-Rückfallpfad beanspruchen Teildatei und fertiggestellte Kopie kurz gleichzeitig Platz. Mit frischem 64-MiB-Schreibkontingent und freiem Speicher liegt die praktische Obergrenze einer Datei dort bei etwa 32 MiB. Beim geordneten Fensterschließen beendet Ladybird laufende Downloads und räumt ihre Teildateien auf.
+
 ## N6-E4 Fenstergröße
 
 Ziehe am Fensterrand, um Ladybird zu vergrößern oder zu verkleinern. Bei Ereignistyp 10 zeichnet Ladybird den Inhalt in der gemeldeten Größe neu. Ältere Kernel ohne diese Größenmeldung verwenden weiter die anfängliche Bildgröße.

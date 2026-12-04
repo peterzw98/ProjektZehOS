@@ -1,0 +1,818 @@
+diff --git a/Libraries/LibWebView/Application.cpp b/Libraries/LibWebView/Application.cpp
+index d084961..87e6e06 100644
+--- a/Libraries/LibWebView/Application.cpp
++++ b/Libraries/LibWebView/Application.cpp
+@@ -2703,9 +2703,14 @@ static LexicalPath unique_download_path(ByteString const& downloads_directory, B
+     }
+ }
+ 
++ErrorOr<ByteString> Application::download_directory() const
++{
++    return Core::StandardPaths::downloads_directory();
++}
++
+ ErrorOr<LexicalPath> Application::default_path_for_downloaded_file(ByteString const& file) const
+ {
+-    auto downloads_directory = Core::StandardPaths::downloads_directory();
++    auto downloads_directory = TRY(download_directory());
+ 
+     if (!FileSystem::is_directory(downloads_directory)) {
+         dbgln("Unable to find download folder, please ensure {} is a directory or use the XDG_DOWNLOAD_DIR environment variable to set a new download directory", downloads_directory);
+diff --git a/Libraries/LibWebView/Application.h b/Libraries/LibWebView/Application.h
+index af23532..e3332b1 100644
+--- a/Libraries/LibWebView/Application.h
++++ b/Libraries/LibWebView/Application.h
+@@ -322,6 +322,8 @@ public:
+ 
+     virtual bool should_capture_web_content_output() const { return false; }
+ 
++    virtual bool automatically_select_download_path() const { return false; }
++    virtual ErrorOr<ByteString> download_directory() const;
+     virtual ErrorOr<LexicalPath> default_path_for_downloaded_file(ByteString const& file) const;
+     NonnullRefPtr<Core::Promise<LexicalPath>> path_for_downloaded_file(ByteString const& file) const;
+ 
+diff --git a/Libraries/LibWebView/FileDownloader.cpp b/Libraries/LibWebView/FileDownloader.cpp
+index e8f3b23..a0a3e2c 100644
+--- a/Libraries/LibWebView/FileDownloader.cpp
++++ b/Libraries/LibWebView/FileDownloader.cpp
+@@ -215,7 +215,7 @@ static String status_to_error_string(Optional<Requests::NetworkError> const& net
+ 
+ u64 FileDownloader::download_file(IsPrivate is_private, URL::URL const& url, LexicalPath destination, MayReplaceDestination may_replace_destination)
+ {
+-    auto download_id = start_download(is_private, url, move(destination), {}, may_replace_destination);
++    auto download_id = start_download(is_private, url, move(destination), {}, may_replace_destination, MayRetryAsGet::Yes);
+     auto* active = active_download(download_id);
+     if (!active)
+         return download_id;
+@@ -287,14 +287,14 @@ void FileDownloader::follow_download_redirect(u64 download_id, HTTP::HeaderList
+ }
+ 
+ u64 FileDownloader::adopt_download(IsPrivate is_private, URL::URL const& url, LexicalPath destination, Optional<u64> total_size, HTTP::Cookie::SameSiteContext same_site_context, int request_server_client_id, u64 request_server_request_id, int owner_client_id, ReadonlyBytes initial_data,
+-    ResponseFinished on_response_finished)
++    ResponseFinished on_response_finished, MayRetryAsGet may_retry_as_get)
+ {
+     ScopeGuard report_failure = [&] {
+         if (on_response_finished)
+             on_response_finished(0, nullptr,
+                 "Unable to adopt the download response"sv);
+     };
+-    auto download_id = start_download(is_private, url, move(destination), total_size);
++    auto download_id = start_download(is_private, url, move(destination), total_size, MayReplaceDestination::No, may_retry_as_get);
+     auto* active = active_download(download_id);
+     if (!active)
+         return download_id;
+@@ -948,7 +948,7 @@ void FileDownloader::restart_download_from_zero(u64 download_id, String reason_i
+     start_download_request(download_id, active->effective_url);
+ }
+ 
+-u64 FileDownloader::start_download(IsPrivate is_private, URL::URL const& url, LexicalPath destination, Optional<u64> total_size, MayReplaceDestination may_replace_destination)
++u64 FileDownloader::start_download(IsPrivate is_private, URL::URL const& url, LexicalPath destination, Optional<u64> total_size, MayReplaceDestination may_replace_destination, MayRetryAsGet may_retry_as_get)
+ {
+     auto download_id = m_next_download_id++;
+ 
+@@ -959,6 +959,7 @@ u64 FileDownloader::start_download(IsPrivate is_private, URL::URL const& url, Le
+         .destination = move(destination),
+         .total_size = total_size,
+         .error = {},
++        .can_retry_as_get = may_retry_as_get == MayRetryAsGet::Yes,
+         .bytes_per_second = {},
+         .created_time = UnixDateTime::now(),
+     });
+@@ -1701,6 +1702,21 @@ Vector<FileDownloader::Download> FileDownloader::downloads_of_session(IsPrivate
+     return downloads;
+ }
+ 
++void FileDownloader::remove_inactive_download(u64 id)
++{
++    for (size_t i = 0; i < m_downloads.size(); ++i) {
++        auto const& download = m_downloads[i];
++        if (download.id != id || status_is_active(download.status))
++            continue;
++        auto session = download.is_private;
++        forget_persisted_download(id);
++        m_active_downloads.remove(id);
++        m_downloads.remove(i);
++        notify_download_removed(id, session);
++        return;
++    }
++}
++
+ Vector<u64> FileDownloader::prune_inactive_downloads(IsPrivate is_private)
+ {
+     return remove_inactive_downloads_created_since(UnixDateTime::earliest(), is_private);
+diff --git a/Libraries/LibWebView/FileDownloader.h b/Libraries/LibWebView/FileDownloader.h
+index 26ef0d9..a0c8e36 100644
+--- a/Libraries/LibWebView/FileDownloader.h
++++ b/Libraries/LibWebView/FileDownloader.h
+@@ -72,6 +72,7 @@ public:
+         Optional<String> error;
+ 
+         bool can_resume { false };
++        bool can_retry_as_get { false };
+         u32 connection_count { 0 };
+         Optional<u64> bytes_per_second;
+         bool is_waiting_to_retry { false };
+@@ -90,10 +91,11 @@ public:
+     };
+ 
+     u64 download_file(IsPrivate, URL::URL const&, LexicalPath, MayReplaceDestination = MayReplaceDestination::No);
++    enum class MayRetryAsGet : u8 { No, Yes };
+     using ResponseFinished = Function<void(u64 decoded_body_size, Requests::RequestTimingInfo const*,
+         Optional<StringView> error)>;
+-    u64 adopt_download(IsPrivate, URL::URL const&, LexicalPath, Optional<u64> total_size, HTTP::Cookie::SameSiteContext, int request_server_client_id, u64 request_server_request_id, int owner_client_id, ReadonlyBytes initial_data = {}, ResponseFinished = {});
+-    u64 start_download(IsPrivate, URL::URL const&, LexicalPath, Optional<u64> total_size = {}, MayReplaceDestination = MayReplaceDestination::No);
++    u64 adopt_download(IsPrivate, URL::URL const&, LexicalPath, Optional<u64> total_size, HTTP::Cookie::SameSiteContext, int request_server_client_id, u64 request_server_request_id, int owner_client_id, ReadonlyBytes initial_data = {}, ResponseFinished = {}, MayRetryAsGet = MayRetryAsGet::No);
++    u64 start_download(IsPrivate, URL::URL const&, LexicalPath, Optional<u64> total_size = {}, MayReplaceDestination = MayReplaceDestination::No, MayRetryAsGet = MayRetryAsGet::No);
+     bool has_active_downloads() const;
+     bool has_unresumable_downloads() const;
+     void set_cancel_callback(u64 id, Function<void()>);
+@@ -106,6 +108,7 @@ public:
+     void resume_download(u64 id);
+     void pause_active_downloads();
+     void fail_download(u64 id, String);
++    void remove_inactive_download(u64 id);
+     Vector<u64> prune_inactive_downloads(IsPrivate);
+     Vector<u64> remove_inactive_downloads_created_since(UnixDateTime, Optional<IsPrivate> = {});
+ 
+diff --git a/Libraries/LibWebView/ViewImplementation.cpp b/Libraries/LibWebView/ViewImplementation.cpp
+index 5b03fa4..55bcc60 100644
+--- a/Libraries/LibWebView/ViewImplementation.cpp
++++ b/Libraries/LibWebView/ViewImplementation.cpp
+@@ -5372,7 +5372,7 @@ void ViewImplementation::download_url(URL::URL const& url, PromptForPath prompt_
+     if (image_mime_type.has_value())
+         suggested_filename = image_filename_with_extension(move(suggested_filename), *image_mime_type);
+ 
+-    if (prompt_for_path == PromptForPath::No) {
++    if (prompt_for_path == PromptForPath::No || Application::the().automatically_select_download_path()) {
+         if (auto download_path = Application::the().default_path_for_downloaded_file(suggested_filename); !download_path.is_error())
+             Application::the().file_downloader().download_file(is_private(), url, download_path.release_value(), FileDownloader::MayReplaceDestination::No);
+         return;
+diff --git a/Libraries/LibWebView/WebContentPage.cpp b/Libraries/LibWebView/WebContentPage.cpp
+index 4db9155..fb37f7d 100644
+--- a/Libraries/LibWebView/WebContentPage.cpp
++++ b/Libraries/LibWebView/WebContentPage.cpp
+@@ -2959,6 +2959,7 @@ Messages::WebContentClient::DidStartDownloadResponse WebContentPage::did_start_d
+     // received that response may claim it, and only while its population is in flight.
+     FileDownloader::ResponseFinished on_response_finished;
+     Optional<int> owner_client_id;
++    auto may_retry_as_get = FileDownloader::MayRetryAsGet::No;
+     if (auto navigable = traversable().top_level_traversable().find(navigable_id); navigable.has_value()) {
+         auto ongoing_navigation = navigation_id.has_value() ? navigable->navigation_with_id(*navigation_id) : nullptr;
+         bool names_in_flight_response_body = ongoing_navigation
+@@ -2990,7 +2991,11 @@ Messages::WebContentClient::DidStartDownloadResponse WebContentPage::did_start_d
+             };
+         }
+         if (owns_navigation && names_in_flight_response_body) {
+-            owner_client_id = ongoing_navigation->loader()->response_body_adopter_client_id();
++            auto loader = ongoing_navigation->loader();
++            owner_client_id = loader->response_body_adopter_client_id();
++            // Nur eine Navigation ohne POST-Ressource kann der Browser erneut per GET abrufen.
++            if (loader->request().history_entry.document_state.resource.has<Empty>())
++                may_retry_as_get = FileDownloader::MayRetryAsGet::Yes;
+             navigable->did_cancel_navigation(*navigation_id);
+         }
+     }
+@@ -3012,7 +3017,7 @@ Messages::WebContentClient::DidStartDownloadResponse WebContentPage::did_start_d
+ 
+     auto& file_downloader = Application::the().file_downloader();
+     auto download_id = file_downloader.adopt_download(client().is_private(), url, destination.release_value(), total_size, same_site_context, request_server_client_id, request_server_request_id, *owner_client_id, initial_data.bytes(),
+-        move(on_response_finished));
++        move(on_response_finished), may_retry_as_get);
+     if (!is_download_in_progress(file_downloader, download_id))
+         return { Optional<u64> {} };
+ 
+diff --git a/Services/Hub/Application.cpp b/Services/Hub/Application.cpp
+index bfb4e47..ae7ac8c 100644
+--- a/Services/Hub/Application.cpp
++++ b/Services/Hub/Application.cpp
+@@ -201,6 +201,21 @@ void Application::open_navigation_in_new_window(Web::HTML::PreparedNavigationDes
+         ui->async_app_open_navigation_in_new_window(move(navigation), is_private);
+ }
+ 
++bool Application::automatically_select_download_path() const
++{
++    return m_host && m_host->automatically_select_download_path();
++}
++
++ErrorOr<ByteString> Application::download_directory() const
++{
++    if (m_host) {
++        auto path = m_host->download_directory();
++        if (path.has_value())
++            return path.release_value();
++    }
++    return WebView::Application::download_directory();
++}
++
+ NonnullRefPtr<Core::Promise<ByteString>> Application::ask_user_for_download_path(ByteString const& file) const
+ {
+     auto* ui = ConnectionFromUI::the();
+diff --git a/Services/Hub/Application.h b/Services/Hub/Application.h
+index 4dbbcc7..925f2b9 100644
+--- a/Services/Hub/Application.h
++++ b/Services/Hub/Application.h
+@@ -25,6 +25,8 @@ public:
+     virtual void did_create_event_loop(Core::EventLoop&) = 0;
+ 
+     virtual void create_platform_actions() = 0;
++    virtual bool automatically_select_download_path() const { return false; }
++    virtual Optional<ErrorOr<ByteString>> download_directory() const { return {}; }
+     virtual Optional<String> ui_font_family() const = 0;
+     virtual Web::CSS::PreferredColorScheme interface_color_scheme() const = 0;
+     virtual Optional<String> system_font_family() const = 0;
+@@ -86,6 +88,8 @@ private:
+     virtual void open_url_in_new_window(URL::URL const&, WebView::IsPrivate) override;
+     virtual void open_navigation_in_new_tab(Web::HTML::PreparedNavigationDescriptor, Web::HTML::ActivateTab, WebView::ViewImplementation const* source_view = nullptr) const override;
+     virtual void open_navigation_in_new_window(Web::HTML::PreparedNavigationDescriptor, WebView::IsPrivate) override;
++    virtual bool automatically_select_download_path() const override;
++    virtual ErrorOr<ByteString> download_directory() const override;
+     virtual NonnullRefPtr<Core::Promise<ByteString>> ask_user_for_download_path(ByteString const& file) const override;
+     virtual void display_download_confirmation_dialog(StringView download_name, LexicalPath const& path) const override;
+     virtual void display_error_dialog(StringView error_message) const override;
+diff --git a/UI/ZehOS/Chrome.cpp b/UI/ZehOS/Chrome.cpp
+index 2f58c82..a7809b7 100644
+--- a/UI/ZehOS/Chrome.cpp
++++ b/UI/ZehOS/Chrome.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include "Chrome.h"
+ #include "ChromeSearch.h"
++#include "ChromeDownloads.h"
+ #include <AK/StringBuilder.h>
+ #include <AK/Utf8View.h>
+ #include <Hub/Application.h>
+@@ -73,6 +74,7 @@ Chrome::Chrome(ChromeLevel level)
+ {
+     if (level != ChromeLevel::P3)
+         return;
++    update_download_button();
+     auto status = m_bookmarks.load();
+     if (status == Bookmarks::Result::Invalid || status == Bookmarks::Result::IoError)
+         warnln("ZehOS: Lesezeichen konnten nicht gelesen werden; die Leiste bleibt leer.");
+@@ -156,8 +158,12 @@ bool Chrome::handle_key(Hub::View& view, Web::KeyEvent const& event)
+ 
+ bool Chrome::handle_mouse(Hub::View& view, int x, int y, u8 zehos_event_type, u8 buttons)
+ {
+-    if (m_bar.level() == ChromeLevel::P3 && handle_bookmark_mouse(view, x, y, zehos_event_type, buttons))
+-        return true;
++    if (m_bar.level() == ChromeLevel::P3) {
++        if (handle_download_mouse(x, y, zehos_event_type, buttons))
++            return true;
++        if (handle_bookmark_mouse(view, x, y, zehos_event_type, buttons))
++            return true;
++    }
+     using Pointer = ChromeBar::Pointer;
+     ChromeBar::Result result;
+     switch (zehos_event_type) {
+@@ -239,6 +245,7 @@ void Chrome::paint(u32* pixels, int width, int rows, int stride) const
+         m_bar.paint(pixels, width, rows, stride);
+         paint_bookmarks(pixels, width, rows, stride);
+         paint_tabs(pixels, width, rows, stride);
++        paint_downloads(pixels, width, rows, stride);
+         return;
+     }
+     if (!m_cache_valid || m_bar.redraw_pending() || m_cache_width != width) {
+@@ -251,6 +258,7 @@ void Chrome::paint(u32* pixels, int width, int rows, int stride) const
+         std::memcpy(pixels + static_cast<size_t>(y) * stride, m_cache.data() + static_cast<size_t>(y) * width, width * sizeof(u32));
+     paint_bookmarks(pixels, width, rows, stride);
+     paint_tabs(pixels, width, rows, stride);
++    paint_downloads(pixels, width, rows, stride);
+ }
+ 
+ void Chrome::update_tabs(std::vector<Tab> tabs, size_t active, bool can_add)
+@@ -284,6 +292,7 @@ void Chrome::dismiss()
+     m_bar.close();
+     close_tab_menu();
+     close_bookmark_menu();
++    close_download_panel();
+ }
+ 
+ bool Chrome::handle_tab_key(Web::KeyEvent const& event, TabCommand& command)
+@@ -373,8 +382,10 @@ bool Chrome::handle_tab_mouse(int x, int y, u8 type, int code, TabCommand& comma
+         (void)m_bar.handle_pointer(ChromeBar::Pointer::Up, x, -1, code);
+     if (type != ZEHOS_EV_BUTTON_DOWN || code != 1)
+         return over_tabs || over_menu;
+-    if (over_tabs)
++    if (over_tabs) {
+         m_bar.close();
++        close_download_panel();
++    }
+     if (layout.overflow_rect().contains(x, y)) {
+         m_bar.close();
+         close_bookmark_menu();
+@@ -567,6 +578,7 @@ bool Chrome::handle_bookmark_mouse(Hub::View& view, int x, int y, u8 type, u8 bu
+     if (more.contains(x, y) && rects.size() < m_bookmarks.entries().size()) {
+         m_bar.close();
+         close_tab_menu();
++        close_download_panel();
+         m_bookmark_menu_open = !m_bookmark_menu_open;
+         m_bookmark_first = 0;
+         m_tabs_redraw = true;
+@@ -646,4 +658,293 @@ void Chrome::paint_bookmarks(u32* pixels, int width, int rows, int stride) const
+     }
+ }
+ 
++namespace {
++using Download = WebView::FileDownloader::Download;
++using DownloadStatus = WebView::FileDownloader::DownloadStatus;
++constexpr int download_header_height = 34;
++constexpr int download_row_height = 66;
++
++Vector<Download> visible_downloads()
++{
++    return Hub::Application::the().file_downloader().downloads_of_session(WebView::IsPrivate::No);
++}
++
++Draw::Rect download_action(Draw::Rect row)
++{
++    auto width = std::min(76, std::max(0, row.w - 8));
++    return { row.right() - width - 4, row.y + 5, width, 24 };
++}
++
++Draw::Rect download_cancel(Draw::Rect row)
++{
++    return { row.right() - 28, row.y + 5, 24, 24 };
++}
++
++Draw::Rect download_resume(Draw::Rect row)
++{
++    auto resume = download_action(row);
++    resume.w = std::max(0, download_cancel(row).x - resume.x - 4);
++    return resume;
++}
++
++bool can_retry(Download const& download)
++{
++    auto scheme = download.url.scheme();
++    return download.can_retry_as_get && (scheme == "http"sv || scheme == "https"sv);
++}
++
++size_t download_row_count(Draw::Rect panel)
++{
++    return static_cast<size_t>(std::max(0, panel.h - download_header_height - 6) / download_row_height);
++}
++}
++
++void Chrome::download_added(Download const& download)
++{
++    if (download.is_private == WebView::IsPrivate::No) {
++        m_download_directory_error = 0;
++        update_download_button();
++    }
++}
++
++void Chrome::download_updated(Download const& download)
++{
++    if (download.is_private == WebView::IsPrivate::No)
++        m_tabs_redraw = true;
++}
++
++void Chrome::download_removed(u64, WebView::IsPrivate session)
++{
++    if (session == WebView::IsPrivate::No)
++        update_download_button();
++}
++
++void Chrome::report_download_directory_error(int error)
++{
++    m_download_directory_error = error;
++    close_bookmark_menu();
++    close_tab_menu();
++    m_bar.close();
++    m_download_panel_open = true;
++    update_download_button();
++}
++
++void Chrome::update_download_button()
++{
++    auto downloads = visible_downloads();
++    bool visible = !downloads.is_empty() || m_download_directory_error;
++    m_bar.set_download_button_visible(visible);
++    if (!visible)
++        close_download_panel();
++    m_tabs_redraw = true;
++}
++
++void Chrome::close_download_panel()
++{
++    if (std::exchange(m_download_panel_open, false))
++        m_tabs_redraw = true;
++}
++
++Draw::Rect Chrome::download_button(int width) const
++{
++    return width >= 80 ? Draw::Rect { width - 40, m_bar.bar_top() + 6, 32, 32 } : Draw::Rect {};
++}
++
++Draw::Rect Chrome::download_panel(size_t count, int width, int rows) const
++{
++    auto panel_width = std::max(0, std::min(340, width - 16));
++    auto row_limit = static_cast<size_t>(std::max(0, rows - 88 - download_header_height - 6) / download_row_height);
++    auto visible = static_cast<int>(std::min(count, row_limit));
++    return { width - panel_width - 8, 88, panel_width, download_header_height + visible * download_row_height + 6 };
++}
++
++Draw::Rect Chrome::download_row(Draw::Rect panel, size_t index) const
++{
++    return { panel.x + 6, panel.y + download_header_height + static_cast<int>(index) * download_row_height, panel.w - 12, download_row_height };
++}
++
++bool Chrome::handle_download_mouse(int x, int y, u8 type, u8 button)
++{
++    auto downloads = visible_downloads();
++    auto count = downloads.size();
++    if (!count && !m_download_directory_error)
++        return false;
++    auto panel = download_panel(count, m_tab_width, m_tab_rows);
++    auto over_button = download_button(m_tab_width).contains(x, y);
++    auto over_panel = m_download_panel_open && panel.contains(x, y);
++    auto visible = download_row_count(panel);
++    auto max_first = count - visible;
++    if (type == ZEHOS_EV_POINTER_MOVE && (over_button || over_panel || m_download_y >= 0)) {
++        m_download_x = x;
++        m_download_y = over_button || over_panel ? y : -1;
++        m_tabs_redraw = true;
++    }
++    if (type == ZEHOS_EV_WHEEL && over_panel && visible) {
++        m_download_first = std::min(m_download_first, max_first);
++        if (static_cast<int8_t>(button) < 0 && m_download_first < max_first)
++            ++m_download_first;
++        else if (static_cast<int8_t>(button) > 0 && m_download_first > 0)
++            --m_download_first;
++        m_tabs_redraw = true;
++        return true;
++    }
++    auto consumed = over_button || over_panel;
++    if (type == ZEHOS_EV_BUTTON_UP && consumed)
++        (void)m_bar.handle_pointer(ChromeBar::Pointer::Up, x, -1, button);
++    if (type != ZEHOS_EV_BUTTON_DOWN || button != 1)
++        return consumed;
++    if (over_button) {
++        m_bar.close();
++        close_tab_menu();
++        close_bookmark_menu();
++        m_download_panel_open = !m_download_panel_open;
++        m_tabs_redraw = true;
++        return true;
++    }
++    if (!over_panel) {
++        close_download_panel();
++        return false;
++    }
++    if (m_download_removed_action.contains(x, y) && now_ms() < m_download_removed_action_until)
++        return true;
++    if (m_download_directory_error && download_action({ panel.x + 6, panel.y, panel.w - 12, download_header_height }).contains(x, y)) {
++        m_download_directory_error = 0;
++        update_download_button();
++        return true;
++    }
++    auto& application = Hub::Application::the();
++    auto& downloader = application.file_downloader();
++    auto first = std::min(m_download_first, max_first);
++    for (size_t i = 0; i < visible; ++i) {
++        auto row = download_row(panel, i);
++        if (!row.contains(x, y))
++            continue;
++        auto index = first + i;
++        // Neue Downloads erscheinen am Ende und verschieben sichtbare Zeilen nicht.
++        auto const& entry = downloads[index];
++        auto remove_row = [&] {
++            // Ein Doppelklick darf keine Aktion der gerade nachgerückten Zeile auslösen.
++            m_download_removed_action = download_action(row);
++            m_download_removed_action_until = now_ms() + 500;
++            downloader.remove_inactive_download(entry.id);
++        };
++        if (download_cancel(row).contains(x, y) && WebView::FileDownloader::status_is_active(entry.status)) {
++            downloader.cancel_download(entry.id);
++        } else if ((entry.status == DownloadStatus::Paused ? download_resume(row) : download_action(row)).contains(x, y)) {
++            switch (entry.status) {
++            case DownloadStatus::InProgress:
++                break;
++            case DownloadStatus::Paused:
++                downloader.resume_download(entry.id);
++                break;
++            case DownloadStatus::Failed: {
++                if (!can_retry(entry)) {
++                    remove_row();
++                    break;
++                }
++                auto path = application.default_path_for_downloaded_file(entry.destination.basename());
++                if (!path.is_error()) {
++                    downloader.download_file(entry.is_private, entry.url, path.release_value());
++                    remove_row();
++                }
++                break;
++            }
++            case DownloadStatus::Completed:
++            case DownloadStatus::Canceled:
++                remove_row();
++                break;
++            }
++        }
++        return true;
++    }
++    return true;
++}
++
++void Chrome::paint_downloads(u32* pixels, int width, int rows, int stride) const
++{
++    if (m_bar.level() != ChromeLevel::P3)
++        return;
++    auto downloads = visible_downloads();
++    auto count = downloads.size();
++    if (!count && !m_download_directory_error)
++        return;
++    Draw::Canvas canvas(pixels, width, rows, stride);
++    auto const& theme = chrome_theme(false);
++    auto label = [&](Draw::Rect box, StringView text, u32 color) {
++        if (box.w <= 0)
++            return;
++        auto points = code_points(text);
++        canvas.set_clip(box);
++        auto baseline = box.y + (box.h - m_font->line_height()) / 2 + m_font->ascent();
++        m_font->draw(canvas, box.x, baseline, points.data(), points.size(), color, box.w);
++        canvas.set_clip({ 0, 0, width, rows });
++    };
++    auto action = [&](Draw::Rect rect, StringView title) {
++        canvas.fill_rounded_rect(rect, 6, rect.contains(m_download_x, m_download_y) ? theme.press : theme.hover);
++        label({ rect.x + 5, rect.y, rect.w - 10, rect.h }, title, theme.text);
++    };
++    auto button = download_button(width);
++    if (button.w) {
++        if (m_download_panel_open || button.contains(m_download_x, m_download_y))
++            canvas.fill_rounded_rect(button, 6, theme.hover);
++        Icons::draw(canvas, Icons::Icon::Down, button.x + 8, button.y + 8, theme.text);
++        for (auto const& entry : downloads) {
++            if (entry.status != DownloadStatus::InProgress)
++                continue;
++            auto progress = Downloads::progress_pixels(button.w, entry.downloaded_size, entry.total_size.value_or(0));
++            canvas.fill_rect({ button.x, button.bottom() - 2, std::max(2, progress), 2 }, theme.accent);
++            break;
++        }
++    }
++    if (!m_download_panel_open)
++        return;
++    auto panel = download_panel(count, width, rows);
++    canvas.shadow(panel, 12, 4, 5, theme.shadow, 96);
++    canvas.fill_rounded_rect(panel, 12, theme.bar);
++    if (m_download_directory_error) {
++        auto* system_error = std::strerror(m_download_directory_error);
++        auto reason = m_download_directory_error == ENOENT
++            ? "Benutzerordner unter /home fehlt"sv : StringView { system_error, std::strlen(system_error) };
++        label({ panel.x + 12, panel.y + 4, panel.w - 94, 26 }, reason, theme.danger);
++        action(download_action({ panel.x + 6, panel.y, panel.w - 12, download_header_height }), "Entfernen"sv);
++    } else {
++        label({ panel.x + 12, panel.y + 4, panel.w - 24, 26 }, "Downloads"sv, theme.text);
++    }
++    auto visible = download_row_count(panel);
++    auto first = std::min(m_download_first, count - visible);
++    for (size_t i = 0; i < visible; ++i) {
++        auto row = download_row(panel, i);
++        if (i)
++            canvas.fill_rect({ row.x, row.y, row.w, 1 }, theme.line);
++        auto index = first + i;
++        auto const& entry = downloads[index];
++        label({ row.x + 6, row.y + 3, row.w - 86, 24 }, entry.destination.basename(), theme.text);
++        auto numbers = entry.total_size.has_value()
++            ? ByteString::formatted("{} / {} Byte", entry.downloaded_size, *entry.total_size)
++            : ByteString::formatted("{} Byte", entry.downloaded_size);
++        label({ row.x + 6, row.y + 27, row.w - 12, 18 }, numbers, theme.muted);
++        if (WebView::FileDownloader::status_is_active(entry.status)) {
++            auto cancel = download_cancel(row);
++            if (cancel.contains(m_download_x, m_download_y))
++                canvas.fill_rounded_rect(cancel, 6, theme.hover);
++            Icons::draw(canvas, Icons::Icon::Close, cancel.x + 4, cancel.y + 4, theme.muted);
++            if (entry.status == DownloadStatus::Paused)
++                action(download_resume(row), "Erneut"sv);
++        }
++        if (entry.status == DownloadStatus::InProgress) {
++            auto bar_width = std::max(0, row.w - 12);
++            auto progress = Downloads::progress_pixels(bar_width, entry.downloaded_size, entry.total_size.value_or(0));
++            canvas.fill_rect({ row.x + 6, row.y + 50, bar_width, 4 }, theme.line);
++            canvas.fill_rect({ row.x + 6, row.y + 50, progress, 4 }, theme.accent);
++        } else if (entry.status == DownloadStatus::Failed || entry.status == DownloadStatus::Paused) {
++            label({ row.x + 6, row.y + 46, row.w - 12, 18 }, entry.error.has_value() ? entry.error->bytes_as_string_view() : "Unterbrochen"sv, theme.danger);
++            if (entry.status == DownloadStatus::Failed)
++                action(download_action(row), can_retry(entry) ? "Erneut"sv : "Entfernen"sv);
++        } else {
++            label({ row.x + 6, row.y + 46, row.w - 12, 18 }, entry.status == DownloadStatus::Completed ? "Gespeichert"sv : "Abgebrochen"sv, theme.muted);
++            action(download_action(row), "Entfernen"sv);
++        }
++    }
++}
++
+ }
+diff --git a/UI/ZehOS/Chrome.h b/UI/ZehOS/Chrome.h
+index 6d2a91c..dafa275 100644
+--- a/UI/ZehOS/Chrome.h
++++ b/UI/ZehOS/Chrome.h
+@@ -9,11 +9,12 @@
+ #include "ChromeTabs.h"
+ #include <memory>
+ #include <Hub/View.h>
++#include <LibWebView/FileDownloader.h>
+ #include <LibWebCommon/Page/InputEvent.h>
+ 
+ namespace ZehOS {
+ 
+-class Chrome {
++class Chrome : private WebView::FileDownloaderObserver {
+ public:
+     explicit Chrome(ChromeLevel);
+     ~Chrome();
+@@ -43,6 +44,7 @@ public:
+     };
+     void update_tabs(std::vector<Tab>, size_t active, bool can_add);
+     void set_tab_area(int width, int rows);
++    void report_download_directory_error(int error);
+     bool handle_tab_key(Web::KeyEvent const&, TabCommand&);
+     bool handle_tab_mouse(int x, int y, u8 type, int code, TabCommand&);
+ 
+@@ -55,6 +57,24 @@ private:
+     bool handle_bookmark_mouse(Hub::View&, int x, int y, u8 type, u8 button);
+     void load_bookmark(Hub::View&, size_t index);
+     void close_bookmark_menu();
++    void close_download_panel();
++    void update_download_button();
++    void download_added(WebView::FileDownloader::Download const&) override;
++    void download_updated(WebView::FileDownloader::Download const&) override;
++    void download_removed(u64, WebView::IsPrivate) override;
++    void paint_downloads(u32*, int width, int rows, int stride) const;
++    bool handle_download_mouse(int x, int y, u8 type, u8 button);
++    Draw::Rect download_button(int width) const;
++    Draw::Rect download_panel(size_t count, int width, int rows) const;
++    Draw::Rect download_row(Draw::Rect panel, size_t index) const;
++
++    bool m_download_panel_open { false };
++    int m_download_directory_error { 0 };
++    size_t m_download_first { 0 };
++    int m_download_x { -1 };
++    int m_download_y { -1 };
++    Draw::Rect m_download_removed_action {};
++    long long m_download_removed_action_until { 0 };
+     void paint_bookmarks(u32*, int width, int rows, int stride) const;
+     Draw::Rect bookmark_menu(int width, int rows) const;
+     std::vector<Draw::Rect> bookmark_rects(int width) const;
+diff --git a/UI/ZehOS/ChromeBar.h b/UI/ZehOS/ChromeBar.h
+index 9e9553f..7a8470b 100644
+--- a/UI/ZehOS/ChromeBar.h
++++ b/UI/ZehOS/ChromeBar.h
+@@ -59,9 +59,16 @@ public:
+     ChromeLevel level() const { return m_level; }
+     int height() const { return m_level == ChromeLevel::P1 ? 44 : m_level == ChromeLevel::P2 ? 84 : 116; }
+     int bar_top() const { return m_level == ChromeLevel::P1 ? 0 : 40; }
++    void set_download_button_visible(bool visible)
++    {
++        if (m_download_button_visible != visible) {
++            m_download_button_visible = visible;
++            m_redraw = true;
++        }
++    }
+     Draw::Rect bookmark_star(int width) const
+     {
+-        return m_level == ChromeLevel::P3 && width >= 216 ? Draw::Rect { field_right(width) - 30, bar_top() + 10, 24, 24 } : Draw::Rect {};
++        return m_level == ChromeLevel::P3 && field_right(width) >= 208 ? Draw::Rect { field_right(width) - 30, bar_top() + 10, 24, 24 } : Draw::Rect {};
+     }
+     bool editing() const { return m_editing; }
+     bool invalid() const { return m_invalid; }
+@@ -379,7 +386,7 @@ private:
+         return Part::None;
+     }
+ 
+-    int field_right(int width) const { return width - 8; }
++    int field_right(int width) const { return width - 8 - (m_download_button_visible ? 40 : 0); }
+ 
+     int text_x() const { return part_rect(Part::Field).x + 12 + 16 + 8; }
+     int text_width() const
+@@ -521,6 +528,7 @@ private:
+         m_font.draw(c, tip.x + 36, tip.y + 22, m_reason.data(), m_reason.size(), t.text, tip.w - 36 - 12);
+     }
+ 
++    bool m_download_button_visible { false };
+     ChromeLevel m_level;
+     Draw::Font& m_font;
+     ChromeTheme const& m_theme;
+diff --git a/UI/ZehOS/ChromeDownloads.h b/UI/ZehOS/ChromeDownloads.h
+new file mode 100644
+index 0000000..8c1994a
+--- /dev/null
++++ b/UI/ZehOS/ChromeDownloads.h
+@@ -0,0 +1,41 @@
++/* SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++
++#include <cerrno>
++#include <string>
++#include <string_view>
++#include <sys/stat.h>
++#include <unistd.h>
++#include <utility>
++
++namespace ZehOS::Downloads {
++
++inline int create_directory(std::string_view home, std::string& directory)
++{
++    directory.clear();
++    if (!home.starts_with("/home/") || home.size() <= 6 || home.ends_with("/..") || home.find("/../") != std::string_view::npos)
++        return ENOENT;
++    auto path = std::string(home) + "/Downloads";
++    if (mkdir(path.c_str(), 0700) != 0 && errno != EEXIST)
++        return errno;
++    struct stat status {};
++    if (lstat(path.c_str(), &status) != 0)
++        return errno;
++    if (!S_ISDIR(status.st_mode))
++        return ENOTDIR;
++    if (access(path.c_str(), W_OK | X_OK) != 0)
++        return errno;
++    directory = std::move(path);
++    return 0;
++}
++
++inline int progress_pixels(int width, unsigned long long bytes, unsigned long long total)
++{
++    if (width <= 0 || !total)
++        return 0;
++    if (bytes >= total)
++        return width;
++    return static_cast<int>(width * (static_cast<double>(bytes) / total));
++}
++
++}
+diff --git a/UI/ZehOS/main.cpp b/UI/ZehOS/main.cpp
+index 69ade51..a66b79c 100755
+--- a/UI/ZehOS/main.cpp
++++ b/UI/ZehOS/main.cpp
+@@ -2,6 +2,7 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ #include "Chrome.h"
++#include "ChromeDownloads.h"
+ #include <AK/HashMap.h>
+ #include <AK/HashTable.h>
+ #include <AK/LexicalPath.h>
+@@ -21,6 +22,7 @@
+ #include <atomic>
+ #include <chrono>
+ #include <condition_variable>
++#include <cstdlib>
+ #include <cstring>
+ #include <mutex>
+ #include <pthread.h>
+@@ -548,6 +550,19 @@ public:
+     void will_create_event_loop(Main::Arguments&) override { report("will_create_event_loop"sv); }
+     void did_create_event_loop(Core::EventLoop&) override { report("did_create_event_loop"sv); }
+     void create_platform_actions() override { report("create_platform_actions"sv); }
++    bool automatically_select_download_path() const override { return true; }
++    Optional<ErrorOr<ByteString>> download_directory() const override
++    {
++        auto* home = std::getenv("HOME");
++        std::string directory;
++        if (int error = ZehOS::Downloads::create_directory(home ? home : "", directory)) {
++            if (m_chrome)
++                m_chrome->report_download_directory_error(error);
++            return ErrorOr<ByteString> { Error::from_errno(error) };
++        }
++        return ErrorOr<ByteString> { ByteString(StringView { directory.data(), directory.size() }) };
++    }
++    void set_chrome(Chrome* chrome) { m_chrome = chrome; }
+     Optional<String> ui_font_family() const override { report("ui_font_family"sv); return {}; }
+     Web::CSS::PreferredColorScheme interface_color_scheme() const override { return Web::CSS::PreferredColorScheme::Light; }
+     Optional<String> system_font_family() const override { report("system_font_family"sv); return {}; }
+@@ -577,6 +592,7 @@ private:
+         return false;
+     }
+ 
++    Chrome* m_chrome { nullptr };
+     mutable HashTable<StringView> m_reported;
+ };
+ 
+@@ -617,6 +633,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+ 
+     Presentation presentation(fd);
+     Chrome chrome(ZehOS::ChromeLevel::P3);
++    host.set_chrome(&chrome);
+     chrome.set_tab_area(size.width(), size.height());
+     InputTranslator input(chrome);
+     auto& loop = Core::EventLoop::current();
+@@ -834,6 +851,12 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+     auto result = application->execute();
+     watch_window->stop();
+     closing = true;
++    auto& downloader = application->file_downloader();
++    // Das Download-Profil ist fluechtig. Beim Schliessen bleiben keine Teildateien zurueck.
++    for (auto const& download : downloader.downloads_of_session(WebView::IsPrivate::No)) {
++        if (WebView::FileDownloader::status_is_active(download.status))
++            downloader.cancel_download(download.id);
++    }
+     for (auto* view : views) {
+         view->on_ready_to_paint = nullptr;
+         view->on_load_start = nullptr;
+@@ -848,6 +871,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+         view->on_new_web_view = nullptr;
+     }
+     application->destroy_all_views();
++    host.set_chrome(nullptr);
+     application->detach_from_host();
+     return result;
+ }
