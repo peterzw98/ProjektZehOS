@@ -198,7 +198,13 @@ def main() -> int:
         guest.qmp.click(*CONTENT_CENTRE, *guest.size)
         wait_output(guest, "ZPROBE button ", 20, mark)
         # Bildbestaetigung: die App wechselt nach dem Klick auf 500x350; erst nach "shown ... 500 350" gelten Klicks im halben Bild.
-        wait_output(guest, " 500 350\n", 20, mark)
+        # Anker auf die shown-Zeile: " 500 350" allein traefe schon die Klickzeile "ZPROBE button 1 500 350".
+        wait_frame = time.monotonic()
+        while not any(line.startswith("ZPROBE shown ") and line.endswith(" 500 350")
+                      for line in output_since(guest, mark).splitlines()):
+            if time.monotonic() - wait_frame > 20:
+                raise TimeoutError(f"Bildbestaetigung 500x350 fehlt nach 20 s; bisher {output_since(guest, mark)!r}")
+            time.sleep(0.2)
         guest.qmp.click(*CONTENT_CENTRE, *guest.size)
         wait_frames = time.monotonic()
         while time.monotonic() - wait_frames < 20:

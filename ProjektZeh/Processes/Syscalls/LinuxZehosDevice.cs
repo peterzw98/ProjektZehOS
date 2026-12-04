@@ -134,7 +134,8 @@ internal sealed class ZehosDeviceHub
 /// </summary>
 internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILinuxInput, ILinuxAnonFile, ILinuxEdgeSource, IZehosWindowSink
 {
-    /// <summary>Höchstens so viele ungelesene Ereignisse; darüber fällt das älteste weg (ein Programm, das nicht liest, hält den Desktop nicht auf).</summary>
+    /// <summary>Höchstens so viele ungelesene Ereignisse; darüber fällt das älteste weg (ein Programm, das nicht liest, hält den Desktop nicht auf),
+    /// eine Bildbestätigung aber nur, wenn direkt eine neuere folgt.</summary>
     public const int MaxQueuedEvents = 1024;
 
     private const long EAGAIN = 11, EINVAL = 22, EINTR = 4, EBUSY = 16, ENODEV = 19, EPIPE = 32, EBADF = 9, EFAULT = 14, ENOTTY = 25;
@@ -438,12 +439,33 @@ internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILin
 
             if (_events.Count >= MaxQueuedEvents)
             {
-                _events.Dequeue();
+                DropOldest();
             }
 
             _events.Enqueue((type, code, x, y));
             _seq++;
             Monitor.PulseAll(_gate);
+        }
+    }
+
+    // Volles Fach: das älteste Ereignis fällt weg, aber nie eine Bildbestätigung, auf die noch Zeigerereignisse folgen. Ohne sie ordnete das
+    // Programm die folgenden Klicks dem vorher gezeigten Bild zu. Stattdessen fällt das nächstälteste Ereignis weg und die Bestätigung bleibt
+    // vorn; sie gilt damit für alle übrigen Ereignisse wie vorher. Folgt direkt eine neuere Bestätigung, ersetzt diese sie. Nur unter _gate;
+    // das Umsortieren ist O(n), kommt aber nur bei einem Programm vor, das 1024 Ereignisse nicht liest, und allokiert nicht (Kapazität bleibt).
+    private void DropOldest()
+    {
+        (int Type, int Code, int X, int Y) oldest = _events.Dequeue();
+        if (oldest.Type != ZehosDeviceProtocol.EventFrameShown || _events.Count == 0
+            || _events.Peek().Type == ZehosDeviceProtocol.EventFrameShown)
+        {
+            return;
+        }
+
+        _events.Dequeue();
+        _events.Enqueue(oldest);
+        for (int i = _events.Count - 1; i > 0; i--)
+        {
+            _events.Enqueue(_events.Dequeue());
         }
     }
 

@@ -60,7 +60,7 @@ internal sealed class NativeWindowApp : IApplication, IZehosWindow
     /// nur erfolgreiche zählen), <c>x/y</c> = dessen Breite/Höhe. Kommt beim ersten gezeigten Bild und immer, wenn sich die Größe des gezeigten Bildes
     /// ändert; alle Zeigerereignisse danach haben Koordinaten in diesem Bild, alle davor in dem vorher gezeigten (Fund B4).
     /// </summary>
-    internal const int FrameShownEvent = 11;
+    internal const int FrameShownEvent = ZehosDeviceProtocol.EventFrameShown;
     private readonly NativeWindowHost host;
     private readonly IZehosWindowSink sink;
     private readonly Stopwatch clock = Stopwatch.StartNew();
