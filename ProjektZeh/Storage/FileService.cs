@@ -184,17 +184,18 @@ internal sealed class FileService
     /// V28: liest von einem ELF-Programm nur den Teil, den der Lader braucht (<see cref="Processes.ElfFile.LoadedLength"/>); die Grenze
     /// gilt für diesen Teil. Ladybirds WebContent (175 MB, davon 117 MB ladbar) passt so unter 128 MiB, ohne die Debugabschnitte zu lesen.
     /// </summary>
-    public ResultObject<byte[]> ReadExecutable(string? path, int maximumLength) => StorageLock.Run(() => ReadExecutableStorageLocked(path, maximumLength));
-
-    private ResultObject<byte[]> ReadExecutableStorageLocked(string? path, int maximumLength)
+    public ResultObject<byte[]> ReadExecutable(string? path, int maximumLength)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumLength);
-        var resolved = ResolvePath(path);
-        if (!resolved.IsOK()) return ResultObjectFactory.CreateFailure<byte[]>(resolved.Status);
+
+        // Pruefen und Oeffnen unter der Sperre, das Lesen (bis 128 MiB) blockweise wie PackageStore2.Intact: Auch ein Lesen auf dem
+        // Desktopthread oder im Programmstart haelt die Platte nie laenger als einen Block von 1 MiB (Review 862 Punkt 23).
+        StorageLockReadStream? stream = null;
         try
         {
-            AuthorizeStorageLocked(resolved.Value!, FilePermission.Read);
-            using var stream = new FileStream(resolved.Value!, FileMode.Open, FileAccess.Read, FileShare.Read);
+            ResultObject<StorageLockReadStream?> opened = StorageLock.Run(() => OpenExecutableStorageLocked(path));
+            if (!opened.IsOK()) return ResultObjectFactory.CreateFailure<byte[]>(opened.Status);
+            stream = opened.Value!;
             long ReadAt(long offset, Span<byte> dst)
             {
                 stream.Position = offset;
@@ -211,6 +212,26 @@ internal sealed class FileService
         catch (Exception exception) when (FileErrors.IsFileError(exception))
         {
             return ResultObjectFactory.CreateFromException<byte[]>(exception);
+        }
+        finally
+        {
+            stream?.Dispose();
+        }
+    }
+
+    private ResultObject<StorageLockReadStream?> OpenExecutableStorageLocked(string? path)
+    {
+        var resolved = ResolvePath(path);
+        if (!resolved.IsOK()) return ResultObjectFactory.CreateFailure<StorageLockReadStream?>(resolved.Status);
+        try
+        {
+            AuthorizeStorageLocked(resolved.Value!, FilePermission.Read);
+            return ResultObjectFactory.CreateSuccess<StorageLockReadStream?>(
+                new StorageLockReadStream(new FileStream(resolved.Value!, FileMode.Open, FileAccess.Read, FileShare.Read)));
+        }
+        catch (Exception exception) when (FileErrors.IsFileError(exception))
+        {
+            return ResultObjectFactory.CreateFromException<StorageLockReadStream?>(exception);
         }
     }
 

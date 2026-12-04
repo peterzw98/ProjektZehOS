@@ -371,20 +371,13 @@ internal static unsafe class CosmosLinuxRun
                 return ResultErr.CreateFailure(ResultCode.Failure, "run --pkg: " + resolved.Value.Path + " ist keine ausfuehrbare Paketdatei");
             }
 
-            var packageRoot = new PackageRootStore(lease.Index, new MemoryFileStore());
-            ResultObject<byte[]> elf = ReadPackageFile(packageRoot, resolved.Value.Path);
-            if (!elf.IsOK())
-            {
-                return elf.Status;
-            }
-
             string exe = "/" + resolved.Value.Path;
-            ILinuxFileStore store = MountHome(packageRoot, PrepareHome(lease, exe), ref envp);
-            bool onData = !ReferenceEquals(store, packageRoot); // Home eingehängt: der Lauf muss /data halten
             string[] argv = [path, .. arguments[1..]];
             if (shell != null)
             {
-                ResultErr started = StartForeground(elf.Value!, argv, envp, shell, null, exe, store, lease, onData);
+                // Review 862 Punkt 16: Lesen und Hashen (bis 128 MiB) und Laden macht der Thread des Laufs, nicht die Shell auf der
+                // Ereignisschleife; Fehler dort erscheinen als Statuszeile der Sitzung.
+                ResultErr started = StartPackageForeground(lease, resolved.Value.Path, argv, envp, PrepareHome(lease, exe), shell);
                 if (started.IsOK())
                 {
                     lease = null; // gehoert jetzt dem Lauf
@@ -392,6 +385,16 @@ internal static unsafe class CosmosLinuxRun
 
                 return started;
             }
+
+            var packageRoot = new PackageRootStore(lease.Index, new MemoryFileStore());
+            ResultObject<byte[]> elf = ReadPackageFile(packageRoot, resolved.Value.Path);
+            if (!elf.IsOK())
+            {
+                return elf.Status;
+            }
+
+            ILinuxFileStore store = MountHome(packageRoot, PrepareHome(lease, exe), ref envp);
+            bool onData = !ReferenceEquals(store, packageRoot); // Home eingehängt: der Lauf muss /data halten
 
             Serial("LINUXRUN BEGIN " + path);
             Outcome outcome = Run(elf.Value!, argv, envp, output, 120, MirrorOut,
@@ -568,6 +571,121 @@ internal static unsafe class CosmosLinuxRun
         }
     }
 
+    /// <summary>
+    /// Review 862 Punkt 16: wie <see cref="StartForeground"/> für ein Paketprogramm, aber ohne das Programm zu lesen. Auf dem Aufrufer
+    /// (Shell) laufen nur die Abweisungen und das Anhängen der Sitzung; <see cref="LoadPackageAndRun"/> liest die Paketdatei
+    /// (Manifestprüfung), hängt das Home ein, lädt und führt aus. Gelingt der Start, gehören <paramref name="lease"/> und der Platz in
+    /// <c>busy</c> dem Thread; ein Fehler beim Laden meldet er als Statuszeile der Sitzung (<c>run --pkg: …</c>) und im seriellen Protokoll.
+    /// </summary>
+    private static ResultErr StartPackageForeground(ProjektZeh.Packages.PackageIndexLease lease, string path, string[] argv, string[] envp,
+        HomeGrant? home, ShellService shell)
+    {
+        if (shell.HasForeground)
+        {
+            Serial("LINUXRUN REFUSED session");
+            return ResultErr.CreateFailure(ResultCode.Failure, "run: in dieser Sitzung läuft schon ein Programm");
+        }
+
+        if (Interlocked.CompareExchange(ref busy, 1, 0) != 0)
+        {
+            Serial("LINUXRUN REFUSED busy");
+            return ResultErr.CreateFailure(ResultCode.Failure, "run: es läuft schon ein Programm");
+        }
+
+        bool started = false;
+        try
+        {
+            if (home != null && !TryHoldData())
+            {
+                return ResultErr.CreateFailure(ResultCode.Failure, "run: /data wird gerade ausgehaengt oder gesperrt; spaeter erneut starten.");
+            }
+
+            string exe = "/" + path;
+            var session = new LinuxTerminalSession(Thread.Sleep);
+            var run = new Running(new TerminalDescriptor(session) { Mirror = MirrorOut })
+            {
+                Session = session,
+                Lease = lease,
+                ExePath = exe,
+                StartPath = StartPathOf(argv, null, exe),
+                Owners = 1,
+            };
+            session.OnInterrupt = () => Abort(run, Interrupted);
+            session.SizeSource = () => shell.WindowSize;
+            ResultErr attached = shell.AttachForeground(session);
+            if (!attached.IsOK())
+            {
+                return attached;
+            }
+
+            Serial("LINUXRUN BEGIN " + argv[0]);
+            new Thread(() => LoadPackageAndRun(run, lease, path, argv, envp, home)).Start();
+            started = true;
+            return ResultErr.CreateSuccess();
+        }
+        finally
+        {
+            if (!started)
+            {
+                FreeBusy();
+            }
+        }
+    }
+
+    /// <summary>Thread von <see cref="StartPackageForeground"/>: Lesen, Home, Laden, Lauf. Besitzt Bindung und <c>busy</c> bis zum Start von <see cref="Body"/>.</summary>
+    private static void LoadPackageAndRun(Running run, ProjektZeh.Packages.PackageIndexLease lease, string path, string[] argv, string[] envp, HomeGrant? home)
+    {
+        bool running = false;
+        string failure = "run --pkg: nicht gestartet";
+        try
+        {
+            var packageRoot = new PackageRootStore(lease.Index, new MemoryFileStore());
+            ResultObject<byte[]> elf = ReadPackageFile(packageRoot, path);
+            if (!elf.IsOK())
+            {
+                failure = elf.Status.Message;
+                return;
+            }
+
+            ILinuxFileStore store = MountHome(packageRoot, home, ref envp);
+            if (home != null && ReferenceEquals(store, packageRoot))
+            {
+                ReleaseDataHold(); // Home fiel beim Einhängen weg: nichts liegt offen auf /data
+            }
+
+            run.Store = store;
+            run.Envp = envp;
+            ReserveKernelPages();
+            if (!Prepare(elf.Value!, argv, envp, null, store, out UserImage? image, out string why))
+            {
+                failure = "run: " + why;
+                return;
+            }
+
+            running = true;
+            Body(run, image!, elf.Value!);
+        }
+        catch (Exception exception)
+        {
+            if (running)
+            {
+                throw;
+            }
+
+            failure = "run --pkg: " + exception.GetType().Name + ": " + exception.Message;
+        }
+        finally
+        {
+            if (!running)
+            {
+                Serial("LINUXRUN FAILED " + failure);
+                run.Session!.Finish(failure);
+                lease.Dispose();
+                FreeBusy();
+            }
+        }
+    }
+
     /// <summary>N3-F: Frist nach dem Schließen eines Fensters durch den Benutzer, bis SIGTERM an alle Prozesse des Laufs (Vertrag im N5-Plan).</summary>
     internal const int WindowCloseGraceMs = 5000;
 
@@ -579,8 +697,8 @@ internal static unsafe class CosmosLinuxRun
     /// <summary>
     /// N3-F: startet die native App eines Pakets v2 aus dem Startmenü (<c>entry</c> des aktiven, geprüften Bestands) mit demselben Weg wie
     /// <c>run --pkg</c>, aber ohne Terminal: Ausgaben gehen ins serielle Protokoll, Fenster über <paramref name="windows"/> (<c>/dev/zehos</c>).
-    /// Auf dem Desktopthread laufen nur die kurzen Prüfungen (belegt, Index, Starteintrag); Lesen und Laden des ELF (bei Ladybird viele MiB)
-    /// macht der Thread des Laufs, damit der Desktop nicht steht. Liefert null oder eine Fehlermeldung für die Statuszeile des Menüs; Fehler
+    /// Auf dem Desktopthread laufen nur die kurzen Prüfungen (belegt, Index, Starteintrag); Aufräumen alter Versionen, Lesen und Laden des ELF
+    /// (bei Ladybird viele MiB) macht der Thread des Laufs, damit der Desktop nicht steht. Liefert null oder eine Fehlermeldung für die Statuszeile des Menüs; Fehler
     /// beim Laden meldet der Lauf nur seriell (<c>LINUXRUN FAILED</c>). Es läuft höchstens ein Programm zugleich (wie <c>run</c>).
     /// </summary>
     public static string? StartFromMenu(ProjektZeh.Packages.PackageService2 packages, string packageId, IZehosWindowHost windows)
@@ -595,7 +713,6 @@ internal static unsafe class CosmosLinuxRun
         bool started = false;
         try
         {
-            packages.CollectUnused();
             ResultObject<ProjektZeh.Packages.PackageIndexLease> bound = packages.Bind();
             if (!bound.IsOK())
             {
@@ -626,7 +743,7 @@ internal static unsafe class CosmosLinuxRun
                 home = null;
             }
 
-            new Thread(() => LoadAndRun(owned, path, windows, home)).Start();
+            new Thread(() => LoadAndRun(owned, path, windows, home, packages)).Start();
             started = true;
             return null;
         }
@@ -659,11 +776,15 @@ internal static unsafe class CosmosLinuxRun
     /// N3-F: Thread eines Menüstarts. Besitzt <paramref name="lease"/> und den Platz in <c>busy</c>; beides gibt bei einem Fehler vor dem Start
     /// dieser Thread frei, nach dem Start der Lauf selbst (<see cref="Body"/>).
     /// </summary>
-    private static void LoadAndRun(ProjektZeh.Packages.PackageIndexLease lease, string path, IZehosWindowHost windows, HomeGrant? home)
+    private static void LoadAndRun(ProjektZeh.Packages.PackageIndexLease lease, string path, IZehosWindowHost windows, HomeGrant? home,
+        ProjektZeh.Packages.PackageService2 packages)
     {
         bool running = false;
         try
         {
+            // Review 862 Punkt 23: Alte Versionen nach einem Upgrade (bei Ladybird mehrere hundert MiB) hier entfernen, nicht auf dem
+            // Desktopthread. Die eigene Bindung haelt den aktuellen Stand; ein Fehler laesst sie liegen und haelt den Start nicht auf.
+            packages.CollectUnused();
             var packageRoot = new PackageRootStore(lease.Index, new MemoryFileStore());
             ResultObject<byte[]> elf = ReadPackageFile(packageRoot, path);
             if (!elf.IsOK())
