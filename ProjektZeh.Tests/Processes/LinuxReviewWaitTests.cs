@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Text;
 using System.Threading;
-using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ProjektZeh.Processes;
 using ProjektZeh.Processes.Syscalls;
@@ -111,9 +110,9 @@ public sealed class LinuxReviewWaitTests
             }
         }
 
-        Task t1 = Task.Run(() => Writer(a, longA));
-        Task t2 = Task.Run(() => Writer(b, longA));
-        Assert.IsTrue(Task.WaitAll(new[] { t1, t2 }, TimeSpan.FromSeconds(30)), "Schreiber enden nicht");
+        Thread t1 = Start(() => Writer(a, longA));
+        Thread t2 = Start(() => Writer(b, longA));
+        Assert.IsTrue(t1.Join(TimeSpan.FromSeconds(30)) && t2.Join(TimeSpan.FromSeconds(30)), "Schreiber enden nicht");
         term.Flush();
         Assert.IsNull(failure, failure?.ToString());
         int whole = 0;
@@ -137,7 +136,13 @@ public sealed class LinuxReviewWaitTests
     {
         var session = new LinuxTerminalSession(_ => Thread.Sleep(1));
         using var stop = new CancellationTokenSource();
-        Task writer = Task.Run(() =>
+        // Vorab eine volle Warteschlange, damit Drain sicher etwas findet; danach füllt der Schreiber dauernd nach.
+        for (int i = 0; i < LinuxTerminalSession.MaxQueuedLines; i++)
+        {
+            session.WriteLine("y");
+        }
+
+        Thread writer = Start(() =>
         {
             while (!stop.IsCancellationRequested)
             {
@@ -151,9 +156,10 @@ public sealed class LinuxReviewWaitTests
                 // Zeichnen ist langsamer als Schreiben: Jede gezeigte Zeile lässt das Programm die Warteschlange wieder füllen.
                 Thread.SpinWait(2000);
             });
-            var drained = Task.Run(() => session.Drain(shown));
-            Assert.IsTrue(drained.Wait(TimeSpan.FromSeconds(20)), "Drain kehrt nicht zurück");
-            Assert.IsTrue(drained.Result);
+            bool result = false;
+            Thread drained = Start(() => result = session.Drain(shown));
+            Assert.IsTrue(drained.Join(TimeSpan.FromSeconds(20)), "Drain kehrt nicht zurück");
+            Assert.IsTrue(result);
             Assert.IsTrue(shown.Count <= LinuxTerminalSession.MaxQueuedLines, "mehr als eine Warteschlange in einem Durchgang: " + shown.Count);
             Assert.IsTrue(shown.Count > 0);
         }
@@ -161,7 +167,7 @@ public sealed class LinuxReviewWaitTests
         {
             stop.Cancel();
             session.Detach();
-            writer.Wait(TimeSpan.FromSeconds(5));
+            writer.Join(TimeSpan.FromSeconds(5));
         }
     }
 
@@ -186,6 +192,14 @@ public sealed class LinuxReviewWaitTests
         Assert.AreEqual(1, second.Count);
         Assert.AreEqual("fertig", second.Last);
         Assert.IsTrue(session.IsDone);
+    }
+
+    /// <summary>Eigener Hintergrundthread statt Threadpool: Im vollen Testlauf kann der Pool so ausgelastet sein, dass eine Frist ohne Fehler abläuft.</summary>
+    private static Thread Start(Action body)
+    {
+        var thread = new Thread(() => body()) { IsBackground = true };
+        thread.Start();
+        return thread;
     }
 
     private sealed class CountingOutput(Action? each) : ITextOutput
@@ -279,8 +293,20 @@ public sealed class LinuxReviewWaitTests
     public void PendingSignalInterruptsEventFdTimerFdAndInotify()
     {
         // Ohne Signalprüfung blockierten die Aufrufe für immer: im Hintergrund mit Frist, damit der Test scheitert statt hängt.
-        Task check = Task.Run(CheckSignalInterrupts);
-        Assert.IsTrue(check.Wait(TimeSpan.FromSeconds(10)), "Warten endet nicht beim Signal");
+        Exception? failure = null;
+        Thread check = Start(() =>
+        {
+            try
+            {
+                CheckSignalInterrupts();
+            }
+            catch (Exception exception)
+            {
+                failure = exception;
+            }
+        });
+        Assert.IsTrue(check.Join(TimeSpan.FromSeconds(10)), "Warten endet nicht beim Signal");
+        Assert.IsNull(failure, failure?.ToString());
     }
 
     private static void CheckSignalInterrupts()

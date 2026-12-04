@@ -685,14 +685,31 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
 
         if (l == null)
         {
-            // Unverbunden ändert sich hier nichts, was weckt (connect gehört dem Verbindenden); eine Scheibe schlafen, poll fragt neu.
-            // Monitor.Wait statt Thread.Sleep, wie die übrigen Wartenden im Kernel.
-            lock (_idle)
+            // Unverbunden oder lauschend weckt hier niemand (connect gehört dem Verbindenden): in Scheiben bis zur Frist, zum Abbruch
+            // oder bis ein Ereignis da ist. Nur eine Scheibe meldete poll auf diesen einen Socket nach 50 ms 0 (Lars-Review #862 P8).
+            // Monitor.Wait statt Thread.Sleep, wie die übrigen Wartenden im Kernel. Verbindet ein anderer Thread den Socket, gilt ab der
+            // nächsten Scheibe dessen Warteweg.
+            long since = System.Diagnostics.Stopwatch.GetTimestamp();
+            while (PollEvents(events) == 0)
             {
-                Monitor.Wait(_idle, (int)(timeoutMs < 0 ? LinuxPipe.SliceMs : Math.Min(LinuxPipe.SliceMs, timeoutMs)));
+                long rest = timeoutMs < 0 ? LinuxPipe.SliceMs : timeoutMs - LinuxPipe.ElapsedMs(since);
+                if (Aborted(abort) || rest <= 0)
+                {
+                    return false;
+                }
+
+                if (Volatile.Read(ref _link) != null || Remote != null)
+                {
+                    return WaitPoll(events, timeoutMs < 0 ? -1 : rest, abort);
+                }
+
+                lock (_idle)
+                {
+                    Monitor.Wait(_idle, (int)Math.Min(LinuxPipe.SliceMs, rest));
+                }
             }
 
-            return PollEvents(events) != 0;
+            return true;
         }
 
         long start = System.Diagnostics.Stopwatch.GetTimestamp();

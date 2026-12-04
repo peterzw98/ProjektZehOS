@@ -542,9 +542,7 @@ internal static partial class LinuxSyscalls
                 // V16: Pipes und Sockets warten mit dem Abbruch des Aufrufers (sie gehören oft einem anderen Prozess, der vorher enden darf).
                 _ = waitFor is ILinuxPollable pollable ? pollable.WaitPoll(waitEvents, slice, p as ILinuxAbort) : waitFor is ILinuxAbortableInput abortable ? abortable.WaitInputAs(slice, p as ILinuxAbort) : ((ILinuxInput)waitFor).WaitInput(slice);
                 ready = PollScan(p, b, (int)nfds, out _, out _, out _);
-                // Auch ein einzelner Wartender kehrt vor der Frist zurück (Lars-Review #862 P8): ein unverbundener oder lauschender Socket
-                // schläft nur eine Scheibe, eine Pipe kehrt bei fremden Pulsen früh zurück. poll meldete dann nach 50 ms 0 statt zu warten.
-                if (ready > 0 || LinuxInterrupt.Check(p as ILinuxAbort) || (timeoutMs >= 0 && LinuxPipe.ElapsedMs(start) >= timeoutMs))
+                if (ready > 0 || LinuxInterrupt.Check(p as ILinuxAbort) || waitables == 1 || (timeoutMs >= 0 && LinuxPipe.ElapsedMs(start) >= timeoutMs))
                 {
                     break;
                 }
