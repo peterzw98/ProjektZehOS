@@ -27,7 +27,7 @@ Szenarien (mehrere laufen gleichzeitig in eigenen VMs):
   minkernel  testapp 1.1.0 verlangt ZehOS 99.0.0; pkg upgrade muss ablehnen, danach startet testapp (Fotos: 1.0.0).
   aot      AOT-Plan Etappe E, normales ISO (AOT ist Standard): Pakete mit .aot (Fixture-Bytes aus Native/AotProbe, unter
            Windows gibt es kein wamrc). aotvorher und aotapp laufen nativ (Exitcode 7 der Fixture); seit N5-K Stufe 1
-           (ohne wasm3) wird der Start abgelehnt bei fremder Kennung (Meldung "Wasm-Version ohne AOT", das System laeuft
+           (ohne wasm3) wird der Start abgelehnt bei fremder Kennung (Meldung "Paket ohne voruebersetzte AOT-Datei", das System laeuft
            weiter), bei falscher Formatversion (InvalidModule) und bei .aot ohne _start (EntryMissing). Geprueft ueber
            die Zeilen "APP <id> Ende: ..." und "WASM Start <id> Laufzeit=..."; keine Zeile darf "Laufzeit=wasm3" nennen.
            Ein nach der Installation veraendertes .aot laesst sich aus der Shell nicht erzeugen ("write" in den
