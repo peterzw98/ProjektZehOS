@@ -901,7 +901,9 @@ Hosttests `ZehosDeviceProtocolTests`, `LinuxZehosDeviceTests`, `LinuxZehosOpenTe
   Größenänderung (Typ 10) erkennt, zu welchem Bild ein Klick gehört, meldet das Gerät beim ersten gezeigten Bild und bei jeder
   Größenänderung des gezeigten Bildes `{11, folge, breite, höhe}`. `folge` zählt die erfolgreichen PRESENT des Fensters ab 1 (ein Bild, das vor
   dem Zeichnen schon ersetzt wurde, wird nie bestätigt); Zeigerereignisse (4-7) vor dieser Meldung haben Koordinaten im vorher gezeigten Bild,
-  danach in diesem. Bilder gleicher Größe bestätigt das Gerät nicht. Programme, die Typ 11 nicht kennen, übergehen ihn.
+  danach in diesem. Bilder gleicher Größe bestätigt das Gerät nicht. Programme, die Typ 11 nicht kennen, übergehen ihn. Läuft das Fach
+  über (1024 ungelesene Ereignisse), fällt das älteste weg, eine Bestätigung aber nur, wenn direkt eine neuere folgt; sonst fällt das Ereignis
+  dahinter weg und die Bestätigung bleibt vorn. Verlorene Ereignisse selbst bleiben unerkannt.
 
 - **Start aus dem Startmenü:** Pakete v2 mit `entry` (und optional `name`) erscheinen im Startmenü, wenn der Kernel mit `-p:ZehOSLinuxRun=true` gebaut ist.
   Der Start nimmt denselben Weg wie `run --pkg` (gebundener Paketindex, Umgebung, Prozesse des Laufs), aber ohne Terminal: Ausgaben gehen als `LINUXRUN OUT`
