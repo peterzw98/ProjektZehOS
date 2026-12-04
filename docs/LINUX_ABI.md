@@ -785,6 +785,13 @@ Plattformunabhängig in `ProjektZeh/Processes/Syscalls/LinuxFileLocks.cs` (Tabel
   (0755) in der Prozesswurzel an, aber nur für Variablen mit Standardwert; scheitert ein `mkdir` außer mit `EEXIST`, gibt `run` nur eine Warnung aus und startet trotzdem. `run NAME=WERT ... <datei>` ersetzt oder ergänzt Einträge wie `env` (Name
   `[A-Za-z_][A-Za-z0-9_]*`, sonst ist das Wort das Programm, etwa `./a=b`); kein Entfernen (`env -u`). Grenzen: 32 Zuweisungen, je 4096 Bytes, ganze Umgebung
   32 KiB, kein NUL; sonst `run:` mit Fehler und ohne Start.
+- **Home eines Paketlaufs (N7-home):** Trägt das Paket der Programmdatei `capability=files` und ist ein Konto angemeldet (mit `/data`), setzen Menüstart und
+  `run --pkg` `HOME=/home/<konto>` sowie `XDG_DATA_HOME=/.local/share` und `XDG_CONFIG_HOME=/.config` (Daten nach XDG bleiben im Arbeitsspeicher).
+  Dauerhaft sind nur `~/.<paket-id>` und `~/Downloads`: je ein Ordner im Home des Kontos auf der Platte (`DirectoryFileStore`, Kontingent je Start 64 MiB
+  Nettowachstum, `LinuxHome.DownloadsQuotaBytes` und `ProfileQuotaBytes`), vor dem Start über den Dateidienst angelegt und wie eine Prozesswurzel geprüft
+  (`FileService.AuthorizeProcessRoot`). Der Rest von `/home/<konto>` liegt im Arbeitsspeicher. `rename` zwischen den Ordnern oder hinaus ist `EXDEV`, die Ordner
+  und ihre Eltern lassen sich weder umbenennen noch entfernen (`EBUSY`). Ohne Fähigkeit, ohne Konto oder bei selbst gesetztem `HOME` bleibt `HOME=/`; das
+  serielle Protokoll nennt `LINUXRUN HOME /home/<konto>` oder `LINUXRUN HOME off: <grund>`. Gastprobe: `scripts/test-linux-home.py`.
 
 ## Dateiseiten erst beim Zugriff (V30)
 

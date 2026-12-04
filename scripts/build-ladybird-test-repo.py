@@ -151,7 +151,7 @@ def package_set(work: Path, dejavu: Path, temporary: Path, *, with_frontend: boo
     if strip:
         programs = strip_programs(programs, temporary / "stripped", debug)
     app_spec = manifest(temporary, "ladybird", LADYBIRD_VERSION, "BSD-2-Clause", {
-        "entry": entry, "capability": ["net"], "memory-mib": MEMORY_MIB, "exec": list(programs), "depends": dependencies,
+        "entry": entry, "capability": ["net", "files"], "memory-mib": MEMORY_MIB, "exec": list(programs), "depends": dependencies,
         **({"name": "Ladybird"} if with_frontend else {}),
     }, links, release=2 if jit else 1)
     yield app_spec, {**programs, "usr/share/licenses/ladybird/LICENSE": source / "LICENSE"}
