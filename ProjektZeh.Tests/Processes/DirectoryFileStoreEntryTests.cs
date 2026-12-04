@@ -165,4 +165,43 @@ public sealed class DirectoryFileStoreEntryTests
             Directory.Delete(tmp, true);
         }
     }
+
+    [TestMethod]
+    public void RenameOverAnExistingTargetCreditsItsEntryCostOnce()
+    {
+        // Review zu Befund 3 (P3): Ein beim Umbenennen ersetztes Ziel gibt seine Kosten zurück, gleich ob Datei, Symlink oder leerer
+        // Ordner und gleich, was es ersetzt. Vorher schrieb nur der Symlink-Zweig einen ersetzten Ordner gut, der Ordner-Zweig nicht.
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Inconclusive("Die Wurzel ist ein Pfad mit '/' wie im Kernel.");
+        }
+
+        (string tmp, DirectoryFileStore store) = Disk(1L << 20);
+        try
+        {
+            Assert.AreEqual(0L, store.CreateDirectory("a", 0x1ED));
+            Assert.AreEqual(0L, store.CreateDirectory("b", 0x1ED));
+            Assert.AreEqual(2 * Cost, store.GrownBytes);
+            Assert.AreEqual(0L, store.Rename("a", "b"), "Ordner ersetzt leeren Ordner");
+            Assert.AreEqual(Cost, store.GrownBytes);
+
+            Assert.AreEqual(0L, store.CreateSymlink("l", "b"));
+            Assert.AreEqual(0L, store.CreateDirectory("c", 0x1ED));
+            Assert.AreEqual(3 * Cost, store.GrownBytes);
+            Assert.AreEqual(0L, store.Rename("l", "c"), "Symlink ersetzt leeren Ordner");
+            Assert.AreEqual(2 * Cost, store.GrownBytes);
+
+            Assert.AreEqual(0L, store.CreateFile("f", 0x1A4, out ILinuxStoreFile? f));
+            Assert.AreEqual(0L, f!.Close());
+            Assert.AreEqual(0L, store.CreateFile("g", 0x1A4, out ILinuxStoreFile? g));
+            Assert.AreEqual(0L, g!.Close());
+            Assert.AreEqual(4 * Cost, store.GrownBytes);
+            Assert.AreEqual(0L, store.Rename("f", "g"), "Datei ersetzt Datei");
+            Assert.AreEqual(3 * Cost, store.GrownBytes);
+        }
+        finally
+        {
+            Directory.Delete(tmp, true);
+        }
+    }
 }

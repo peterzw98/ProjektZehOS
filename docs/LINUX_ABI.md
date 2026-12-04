@@ -172,7 +172,7 @@ Grenzen (Review V2, bewusst offen):
   dem Ende wird die Lücke plus ein Byte geprüft, passt das nicht, entsteht nichts. Ein Schreiben am Rand wird gekürzt. Jeder neu angelegte Eintrag (Datei, Ordner,
   Symlink) zählt zusätzlich pauschal 4096 Byte (`DirectoryFileStore.EntryCostBytes`; jeder belegt einen Cluster): passt das nicht mehr hinein, scheitert das Anlegen mit
   `-ENOSPC` und es entsteht nichts; `unlink` und `rmdir` geben es frei (bei einer entfernten, noch offenen Datei beim letzten Schließen, mit ihrer Länge). Ein per
-  `rename` entstandener Name kostet nichts, eine dabei ersetzte Datei oder ein ersetzter Symlink gibt ihre Kosten zurück (ein ersetzter Ordner nicht); `O_CREAT` auf eine vorhandene Datei bucht nichts.
+  `rename` entstandener Name kostet nichts, ein dabei ersetztes Ziel (Datei, Symlink oder leerer Ordner) gibt seine Kosten zurück; `O_CREAT` auf eine vorhandene Datei bucht nichts.
   Entfernte oder durch `rename` ersetzte Dateien, die noch offen sind, belegen unter Cosmos weiter Platz (das Entfernen kommt erst beim letzten Schließen,
   `VfsManager.Paths.cs` `MarkPendingIfOpen`); ihre Länge wird deshalb erst beim letzten Schließen gutgeschrieben, die Gutschrift hängt am Eintrag, nicht am Namen.
   Cosmos lässt dabei auch den Namen bis zum letzten Schließen stehen (sichtbar, ein weiteres `unlink` gelänge). `DirectoryFileStore` führt solche Pfade

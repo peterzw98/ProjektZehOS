@@ -945,6 +945,7 @@ internal sealed class DirectoryFileStore : ILinuxFileStore
             }
 
             Directory.Delete(target, false); // leer, vom Dateisystem geprüft
+            GrownBytes -= EntryCostBytes; // der ersetzte Ordner ist weg: seine Eintragskosten frei, wie bei Datei und Symlink
         }
 
         Directory.Move(source, target);
