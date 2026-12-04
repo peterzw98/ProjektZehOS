@@ -12,8 +12,8 @@ namespace ProjektZeh.Processes.Syscalls;
 /// DNS beantwortet <see cref="LinuxDnsService"/> unter 127.0.0.53:53 auf dem Loopback-UDP.
 /// <para>
 /// Die Grenze von <see cref="MaxRemote"/> gleichzeitigen entfernten Verbindungen gilt je Lauf und ist vom Wasm-Zähler getrennt: Der Lauf zählt
-/// selbst (genau, beim close sofort frei); das Kontingent des Connectors liegt darüber (<see cref="ConnectorSlack"/>), weil er geschlossene
-/// Verbindungen erst im nächsten Worker-Schritt abbaut und sonst ein schnelles close/connect kurz an seiner Grenze scheitern ließe.
+/// selbst (genau, beim close sofort frei). Das Kontingent des Connectors ist gleich groß: Er zählt schließende Verbindungen, die der Worker
+/// erst in einer späteren Runde abbaut, nicht gegen die Grenze (#834) und hält insgesamt höchstens 2 × <see cref="MaxRemote"/> je Lauf.
 /// </para>
 /// </summary>
 internal sealed class LinuxInetNet
@@ -23,9 +23,6 @@ internal sealed class LinuxInetNet
 
     /// <summary>Empfangspuffer je Verbindung im Connector; dazu kommt höchstens ein Block von <see cref="LinuxInetRemote.StageBytes"/>.</summary>
     public const int ReceiveBuffer = 64 * 1024;
-
-    /// <summary>Platz im Kontingent des Connectors für Verbindungen, die der Lauf schon geschlossen hat, der Worker aber noch abbaut.</summary>
-    public const int ConnectorSlack = 64;
 
     private readonly object _gate = new(); // Blattsperre: Zähler und Liste, nie über einen Connector-Aufruf gehalten
     private readonly List<LinuxInetRemote> _remotes = new();
@@ -39,7 +36,7 @@ internal sealed class LinuxInetNet
     }
 
     /// <summary>Kontingent für <see cref="CosmosAppNetworkConnector"/> eines Laufs (je Lauf ein eigenes Objekt, der Connector zählt je Objekt).</summary>
-    public static AppNetworkQuota NewQuota() => new(MaxRemote + ConnectorSlack, ReceiveBuffer);
+    public static AppNetworkQuota NewQuota() => new(MaxRemote, ReceiveBuffer);
 
     public IAppNetworkConnector Connector { get; }
 
