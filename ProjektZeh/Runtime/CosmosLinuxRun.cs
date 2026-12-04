@@ -157,6 +157,9 @@ internal static unsafe class CosmosLinuxRun
         /// <summary>Review #862, Befund 21: eingehängtes Home des Laufs; nach dem Ende ordnet die Hauptschleife dessen neue Einträge dem Konto zu.</summary>
         public HomeGrant? Home;
 
+        /// <summary>Astra-Review #862, Befund 1: /save-Ordner des Kontos, das den Lauf gestartet hat; auf der Hauptschleife berechnet, <see cref="MountSave"/> legt ihn im Thread an.</summary>
+        public SavePlan? SavePlan;
+
         /// <summary>V37: Umgebung des Programms; ihre Standardordner legt <see cref="Execute"/> vor dem Start an.</summary>
         public string[] Envp = [];
 
@@ -310,7 +313,7 @@ internal static unsafe class CosmosLinuxRun
 
         if (words[0] == "--pkg")
         {
-            return RunPackage(packages, words[1..], output, shell);
+            return RunPackage(packages, words[1..], output, shell, files.Session);
         }
 
         // V37: führende NAME=WERT-Wörter setzen die Umgebung wie env; der Rest ist der Programmaufruf.
@@ -363,7 +366,8 @@ internal static unsafe class CosmosLinuxRun
     /// Paketbestand, nicht im Verzeichnis der Shell. Die Datei wird beim Lesen gegen das Manifest geprueft; ein Upgrade waehrend des
     /// Laufs gilt erst fuer den naechsten Start.
     /// </summary>
-    private static ResultErr RunPackage(ProjektZeh.Packages.PackageService2? packages, string[] words, ITextOutput output, ShellService? shell)
+    /// <param name="caller">Sitzung, die den Befehl ausführt (Astra-Review #862, Befund 1): ein Terminal kann als anderes Konto angemeldet sein als der Desktop. Home, /save und Zuordnung gelten für sie.</param>
+    private static ResultErr RunPackage(ProjektZeh.Packages.PackageService2? packages, string[] words, ITextOutput output, ShellService? shell, UserSession? caller)
     {
         if (packages == null)
         {
@@ -417,8 +421,8 @@ internal static unsafe class CosmosLinuxRun
             {
                 // Review 862 Punkt 16: Lesen und Hashen (bis 128 MiB) und Laden macht der Thread des Laufs, nicht die Shell auf der
                 // Ereignisschleife; Fehler dort erscheinen als Statuszeile der Sitzung.
-                HomeGrant? shellHome = PrepareHome(lease, exe, out string? shellNotice);
-                ResultErr started = StartPackageForeground(lease, resolved.Value.Path, argv, envp, shellHome, shell, packages, shellNotice);
+                HomeGrant? shellHome = PrepareHome(lease, exe, caller, out string? shellNotice);
+                ResultErr started = StartPackageForeground(lease, resolved.Value.Path, argv, envp, shellHome, PrepareSave(lease, exe, caller), shell, packages, shellNotice);
                 if (started.IsOK())
                 {
                     lease = null; // gehoert jetzt dem Lauf
@@ -434,7 +438,7 @@ internal static unsafe class CosmosLinuxRun
                 return elf.Status;
             }
 
-            HomeGrant? home = PrepareHome(lease, exe, out string? notice);
+            HomeGrant? home = PrepareHome(lease, exe, caller, out string? notice);
             if (notice != null)
             {
                 output.WriteLine(notice);
@@ -448,7 +452,7 @@ internal static unsafe class CosmosLinuxRun
 
             Serial("LINUXRUN BEGIN " + path);
             Outcome outcome = Run(elf.Value!, argv, envp, output, 120, MirrorOut,
-                exePath: exe, store: store, lease: lease, home: home);
+                exePath: exe, store: store, lease: lease, home: home, save: PrepareSave(lease, exe, caller));
             lease = null;
             Serial("LINUXRUN END " + (outcome.Ran ? outcome.Status : "notrun " + outcome.Detail));
             if (!outcome.Ran)
@@ -629,7 +633,7 @@ internal static unsafe class CosmosLinuxRun
     /// <c>busy</c> dem Thread; ein Fehler beim Laden meldet er als Statuszeile der Sitzung (<c>run --pkg: …</c>) und im seriellen Protokoll.
     /// </summary>
     private static ResultErr StartPackageForeground(ProjektZeh.Packages.PackageIndexLease lease, string path, string[] argv, string[] envp,
-        HomeGrant? home, ShellService shell, ProjektZeh.Packages.PackageService2 packages, string? homeNotice)
+        HomeGrant? home, SavePlan? save, ShellService shell, ProjektZeh.Packages.PackageService2 packages, string? homeNotice)
     {
         if (shell.HasForeground)
         {
@@ -658,6 +662,7 @@ internal static unsafe class CosmosLinuxRun
             {
                 Session = session,
                 Lease = lease,
+                SavePlan = save,
                 ExePath = exe,
                 StartPath = StartPathOf(argv, null, exe),
                 Owners = 1,
@@ -788,7 +793,7 @@ internal static unsafe class CosmosLinuxRun
     /// (bei Ladybird viele MiB) macht der Thread des Laufs, damit der Desktop nicht steht. Liefert null oder eine Fehlermeldung für die Statuszeile des Menüs; Fehler
     /// beim Laden meldet der Lauf nur seriell (<c>LINUXRUN FAILED</c>). Es läuft höchstens ein Programm zugleich (wie <c>run</c>).
     /// </summary>
-    public static string? StartFromMenu(ProjektZeh.Packages.PackageService2 packages, string packageId, IZehosWindowHost windows)
+    public static string? StartFromMenu(ProjektZeh.Packages.PackageService2 packages, string packageId, IZehosWindowHost windows, UserSession caller)
     {
         if (Interlocked.CompareExchange(ref busy, 1, 0) != 0)
         {
@@ -830,9 +835,12 @@ internal static unsafe class CosmosLinuxRun
                 return "/data wird gerade ausgehaengt oder gesperrt; spaeter erneut starten.";
             }
 
-            HomeGrant? home = PrepareHome(lease, "/" + path, out string? notice); // N7-home: hier auf der Hauptschleife, nicht im Startthread
+            HomeGrant? home = PrepareHome(lease, "/" + path, caller, out string? notice); // N7-home: hier auf der Hauptschleife, nicht im Startthread
 
-            new Thread(() => LoadAndRun(owned, path, windows, home, packages)).Start();
+            // Auch der /save-Pfad des Aufrufers hier auf der Hauptschleife: Konto und Einhängezustand ändern sich nur dort. Im Lambda
+            // liefe PrepareSave erst im Thread des Laufs, und eine Ausnahme dort ließe busy und die Bindung belegt.
+            SavePlan? save = PrepareSave(owned, "/" + path, caller);
+            new Thread(() => LoadAndRun(owned, path, windows, home, save, packages)).Start();
             started = true;
             // Das Programm läuft ohne Home trotzdem; ein Text lässt das Menü offen und zeigt ihn in der Statuszeile (Befund 24).
             return notice;
@@ -867,7 +875,7 @@ internal static unsafe class CosmosLinuxRun
     /// dieser Thread frei, nach dem Start der Lauf selbst (<see cref="Body"/>).
     /// </summary>
     private static void LoadAndRun(ProjektZeh.Packages.PackageIndexLease lease, string path, IZehosWindowHost windows, HomeGrant? home,
-        ProjektZeh.Packages.PackageService2 packages)
+        SavePlan? save, ProjektZeh.Packages.PackageService2 packages)
     {
         bool running = false;
         try
@@ -904,6 +912,7 @@ internal static unsafe class CosmosLinuxRun
                 Store = store,
                 Lease = lease,
                 Home = home,
+                SavePlan = save,
                 Envp = envp,
                 ExePath = exe,
                 StartPath = exe,
@@ -1333,7 +1342,7 @@ internal static unsafe class CosmosLinuxRun
     /// <param name="cwd">Arbeitsverzeichnis im Prozess (absolut, wird angelegt) oder null für "/".</param>
     public static Outcome Run(byte[] elf, string[] argv, string[] envp, ITextOutput output, int timeoutSeconds, ByteSink? mirror = null,
         string? root = null, string? cwd = null, string? exePath = null, ILinuxFileStore? store = null, IDisposable? lease = null,
-        HomeGrant? home = null)
+        HomeGrant? home = null, SavePlan? save = null)
     {
         // Run übernimmt die Bindung immer, auch wenn schon ein Programm läuft (Review B2, P2): Der Aufrufer hat sie abgegeben.
         if (!LinuxRunGate.TryEnter(ref busy, lease))
@@ -1355,7 +1364,7 @@ internal static unsafe class CosmosLinuxRun
                 return new Outcome(false, string.Empty, why);
             }
 
-            var started = new Running(new TerminalDescriptor(output) { Mirror = mirror }) { Root = root, Store = store, Lease = lease, Home = home, Envp = envp, StartCwd = cwd, ExePath = exePath, StartPath = StartPathOf(argv, cwd, exePath) };
+            var started = new Running(new TerminalDescriptor(output) { Mirror = mirror }) { Root = root, Store = store, Lease = lease, Home = home, SavePlan = save, Envp = envp, StartCwd = cwd, ExePath = exePath, StartPath = StartPathOf(argv, cwd, exePath) };
             var thread = new Thread(() => Body(started, image!, elf));
             thread.Start();
             run = started;
@@ -1508,12 +1517,12 @@ internal static unsafe class CosmosLinuxRun
 
     /// <summary>
     /// N7-home: Home für den Start von <paramref name="exePath"/>, wenn dessen Paket <c>capability=files</c> trägt und der Kernel ein Konto
-    /// freigibt (<see cref="LinuxHome.Prepare"/>: angemeldet, /data eingebunden, Ordner angelegt und wie eine Prozesswurzel geprüft).
+    /// der Sitzung <paramref name="caller"/> freigibt (<see cref="LinuxHome.Prepare"/>: angemeldet, /data eingebunden, Ordner angelegt und wie eine Prozesswurzel geprüft).
     /// Auf der Hauptschleife vor dem Start aufrufen. Ohne Freigabe null und, nur bei Paketen mit der Fähigkeit, eine Zeile mit dem Grund
     /// (seriell) und <paramref name="notice"/> für den Benutzer (Review #862, Befund 24); sonst ist <paramref name="notice"/> null.
     /// Ein Fehler erst beim Einhängen (<see cref="MountHome"/>, im Thread des Laufs) bleibt bei der seriellen Zeile.
     /// </summary>
-    private static HomeGrant? PrepareHome(ProjektZeh.Packages.PackageIndexLease lease, string exePath, out string? notice)
+    private static HomeGrant? PrepareHome(ProjektZeh.Packages.PackageIndexLease lease, string exePath, UserSession? caller, out string? notice)
     {
         notice = null;
         ProjektZeh.Packages.PackageManifest2? manifest = PackageOf(exePath, lease);
@@ -1536,7 +1545,14 @@ internal static unsafe class CosmosLinuxRun
             names[i] = folders[i].Name;
         }
 
-        ResultObject<LinuxHomeAccount> account = prepare(names);
+        if (caller == null)
+        {
+            Serial("LINUXRUN HOME off: keine Sitzung des Aufrufers");
+            notice = LinuxHome.RefusedNotice("keine Sitzung des Aufrufers");
+            return null;
+        }
+
+        ResultObject<LinuxHomeAccount> account = prepare(caller, names);
         if (!account.IsOK())
         {
             Serial("LINUXRUN HOME off: " + account.Status.Message);
@@ -1605,32 +1621,39 @@ internal static unsafe class CosmosLinuxRun
     private static ILinuxFileStore MountSave(Running run)
     {
         var store = run.Store!;
-        if (run.Lease is not ProjektZeh.Packages.PackageIndexLease lease || SaveRoot(lease, run, out string? root) is not { } id)
+        if (run.SavePlan is not { } plan || ProjektZeh.Storage.AppSave.AppSaveEnvironment.CreateRootAt is not { } create ||
+            create(plan.PackageId, plan.Path) is not { } root)
         {
             return store;
         }
 
-        var backend = new AppSaveStore(root!, () => AppStorageGate.IsBlocked || ProjektZeh.Storage.AppSave.AppSaveEnvironment.WritesBlocked(),
+        var backend = new AppSaveStore(root, () => AppStorageGate.IsBlocked || ProjektZeh.Storage.AppSave.AppSaveEnvironment.WritesBlocked(),
             ProjektZeh.Storage.AppSave.AppSaveEnvironment.PathGuard, ProjektZeh.Storage.AppSave.AppSaveEnvironment.DiskSpace,
             disk: operation => AppStorageGate.Run(operation, AppSaveErrno.Busy),
             comparison: ProjektZeh.Storage.AppSave.AppSaveEnvironment.Comparison);
         var save = new SaveFileStore(backend, ProjektZeh.Storage.AppSave.AppSaveEnvironment.Comparison);
         run.Save = save;
-        Serial("LINUXRUN SAVE " + id);
+        Serial("LINUXRUN SAVE " + plan.PackageId);
         return new SaveMountStore(store, save);
     }
 
-    private static string? SaveRoot(ProjektZeh.Packages.PackageIndexLease lease, Running run, out string? root)
+    /// <summary>Paket-ID und Ordnerpfad von <c>/save</c>, berechnet für das Konto des Aufrufers (<see cref="PrepareSave"/>).</summary>
+    internal sealed record SavePlan(string PackageId, string Path);
+
+    /// <summary>
+    /// Astra-Review #862, Befund 1: Ordner von <c>/save</c> für die Sitzung des Aufrufers, wenn das Paket der Datei <paramref name="exePath"/>
+    /// <c>capability=storage</c> trägt; sonst null. Auf der Hauptschleife vor dem Start rufen: Der Pfad hängt vom angemeldeten Konto ab,
+    /// und das ändert sich nur dort (Login, Logout); der Thread des Laufs legt den Ordner nur noch an.
+    /// </summary>
+    private static SavePlan? PrepareSave(ProjektZeh.Packages.PackageIndexLease lease, string exePath, UserSession? caller)
     {
-        root = null;
-        string? id = SaveMountStore.StoragePackageOf(lease.Index, run.ExePath);
-        if (id == null || ProjektZeh.Storage.AppSave.AppSaveEnvironment.RootFor is not { } rootFor)
+        string? id = SaveMountStore.StoragePackageOf(lease.Index, exePath);
+        if (id == null || caller == null || ProjektZeh.Storage.AppSave.AppSaveEnvironment.RootPathFor is not { } pathFor)
         {
             return null;
         }
 
-        root = rootFor(id);
-        return root == null ? null : id;
+        return pathFor(caller, id) is { } path ? new SavePlan(id, path) : null;
     }
 
     /// <summary>

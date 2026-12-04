@@ -6,6 +6,9 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ProjektZeh.Processes;
 using ProjektZeh.Processes.Syscalls;
 using ProjektZeh.Processes.Vfs;
+using ProjektZeh.Security;
+using ProjektZeh.Shared;
+using ProjektZeh.Storage.AppSave;
 using E = ProjektZeh.Processes.Vfs.LinuxErrno;
 using Fs = ProjektZeh.Processes.Vfs.LinuxFileSystem;
 
@@ -228,5 +231,55 @@ public sealed class LinuxHomeTests
         Assert.ThrowsException<ArgumentException>(() => new MountPointStore(below, "home//a", below));
         Assert.ThrowsException<ArgumentException>(() => new MountPointStore(below, "home/../a", below));
         Assert.ThrowsException<ArgumentException>(() => new MountPointStore(below, "", below));
+    }
+
+    private static UserSession Session(string id, string name) => new(id, name, false, "/data/home/" + name);
+
+    /// <summary>
+    /// Astra-Review #862, Befund 1: Home und /save richten sich nach der Sitzung des Aufrufers (Terminal als zweites Konto), nicht nach
+    /// einem festen Desktopkonto. Die Platzhalter des Kernels bilden das ab; Gegenstück im Kernel ist PrepareLinuxHome/SaveRootPathFor.
+    /// </summary>
+    [TestMethod]
+    public void HomeAndSavePathsFollowTheCallersSession()
+    {
+        var desktop = Session("u1", "anna");
+        var terminal = Session("u2", "ben");
+        var oldPrepare = LinuxHome.Prepare;
+        var oldRoot = AppSaveEnvironment.RootPathFor;
+        try
+        {
+            LinuxHome.Prepare = (session, _) => ResultObjectFactory.CreateSuccess(
+                new LinuxHomeAccount(session.UserName!, session.HomeDirectory!, StringComparison.Ordinal, session, session.UserId!));
+            AppSaveEnvironment.RootPathFor = (session, id) => "/data/.zehos-apps/" + id + "/" + session.UserId;
+
+            var a = LinuxHome.Prepare(desktop, [])!.Value!;
+            var b = LinuxHome.Prepare(terminal, [])!.Value!;
+            Assert.AreEqual("/data/home/anna", a.Directory);
+            Assert.AreEqual("/data/home/ben", b.Directory);
+            Assert.AreSame(terminal, b.Session, "das Konto merkt sich die Sitzung des Aufrufers");
+            Assert.AreNotEqual(AppSaveEnvironment.RootPathFor(desktop, "ladybird"), AppSaveEnvironment.RootPathFor(terminal, "ladybird"));
+        }
+        finally
+        {
+            LinuxHome.Prepare = oldPrepare;
+            AppSaveEnvironment.RootPathFor = oldRoot;
+        }
+    }
+
+    [TestMethod]
+    public void AdoptionOnlyForTheSessionThatStartedTheRun()
+    {
+        var terminal = Session("u2", "ben");
+        var account = new LinuxHomeAccount("ben", "/data/home/ben", StringComparison.Ordinal, terminal, "u2");
+        Assert.IsTrue(LinuxHome.StillLoggedIn(account));
+
+        terminal.Logout();
+        Assert.IsFalse(LinuxHome.StillLoggedIn(account), "abgemeldet");
+
+        terminal.Login("u3", "carla", false, "/data/home/carla");
+        Assert.IsFalse(LinuxHome.StillLoggedIn(account), "anderes Konto in derselben Sitzung");
+
+        terminal.Login("u2", "ben", false, "/data/home/ben/");
+        Assert.IsTrue(LinuxHome.StillLoggedIn(account), "wieder dasselbe Konto: der Lauf darf zugeordnet werden");
     }
 }

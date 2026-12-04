@@ -41,6 +41,9 @@ internal sealed class FileService
 
     public string CurrentDirectory { get; private set; }
 
+    /// <summary>Sitzung des Aufrufers dieses Dienstes (null ohne Rechteverwaltung); Paketläufe binden Home und /save daran.</summary>
+    internal UserSession? Session => session;
+
     public FileService(string initialDirectory, Action<string, string, bool>? moveFile = null,
         FileAccessControl? access = null, UserSession? session = null,
         Func<string, ResultObject<(long TotalBytes, long AvailableBytes)>>? diskSpace = null,

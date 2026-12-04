@@ -1,11 +1,16 @@
 using System;
 using System.Collections.Generic;
+using ProjektZeh.Security;
 using ProjektZeh.Shared;
 
 namespace ProjektZeh.Processes;
 
-/// <summary>Konto für das Home eines Paketlaufs: Name (für <c>/home/&lt;name&gt;</c>) und Home-Ordner auf der Platte.</summary>
-internal readonly record struct LinuxHomeAccount(string Name, string Directory, StringComparison Comparison);
+/// <summary>
+/// Konto für das Home eines Paketlaufs: Name (für <c>/home/&lt;name&gt;</c>) und Home-Ordner auf der Platte. <paramref name="Session"/> und
+/// <paramref name="UserId"/> halten fest, wessen Sitzung den Lauf gestartet hat (Astra-Review #862, Befund 1): Ein Terminal kann als anderes
+/// Konto angemeldet sein als der Desktop, und nur diese Sitzung zählt für Rechte und Zuordnung danach.
+/// </summary>
+internal readonly record struct LinuxHomeAccount(string Name, string Directory, StringComparison Comparison, UserSession Session, string UserId);
 
 /// <summary>Ein Ordner, der aus dem Home auf der Platte in die Prozesswurzel eingehängt wird.</summary>
 internal readonly record struct LinuxHomeFolder(string Name, long QuotaBytes);
@@ -140,17 +145,28 @@ internal static class LinuxHome
     }
 
     /// <summary>
-    /// Vom Kernel gesetzt: Konto für ein Home, nur mit angemeldetem Desktopkonto und eingebundenem /data. Legt die Ordner aus
+    /// Ob <see cref="LinuxHomeAccount.Session"/> noch als dasselbe Konto angemeldet ist wie beim Start (dieselbe Sitzung, Benutzer-ID,
+    /// Name und Home). Sonst ordnet der Kernel nichts zu: Ein anderes Konto darf die Einträge nicht erben; der nächste Start des
+    /// Kontos holt sie über <see cref="Prepare"/> nach. Auf der Hauptschleife rufen (dort schreiben Login und Logout).
+    /// </summary>
+    public static bool StillLoggedIn(LinuxHomeAccount account) =>
+        account.Session.UserId is { } id && string.Equals(id, account.UserId, StringComparison.Ordinal) &&
+        string.Equals(account.Session.UserName, account.Name, StringComparison.Ordinal) &&
+        account.Session.HomeDirectory is { } home && string.Equals(home.TrimEnd('/'), account.Directory, account.Comparison);
+
+    /// <summary>
+    /// Vom Kernel gesetzt: Konto für ein Home, nur mit angemeldetem Konto der übergebenen Sitzung (der des Aufrufers: Shell-Sitzung
+    /// oder Desktop, nicht blind das Desktopkonto) und eingebundenem /data. Legt die Ordner aus
     /// <paramref name="folders"/> unter dem Home des Kontos über den Dateidienst an (mit Rechteeintrag des Kontos) und prüft jeden wie
     /// eine Prozesswurzel (<c>FileService.AuthorizeProcessRoot</c>). Fehler mit Grund, wenn kein Home eingehängt werden darf.
     /// Null ohne Linux-Lauf oder vor dem Start der Dienste.
     /// </summary>
-    public static Func<string[], ResultObject<LinuxHomeAccount>>? Prepare { get; set; }
+    public static Func<UserSession, string[], ResultObject<LinuxHomeAccount>>? Prepare { get; set; }
 
     /// <summary>
     /// Vom Kernel gesetzt (Review #862, Befund 21): ordnet nach einem Lauf die neuen Einträge in den Ordnern aus
     /// <paramref name="folders"/> dem Konto zu, damit der Dateimanager Downloads zeigt. Auf der Hauptschleife rufen (dort schreiben Login
-    /// und Logout das Konto); ist inzwischen ein anderes Konto angemeldet, geschieht nichts, und der nächste Start desselben Kontos
+    /// und Logout das Konto); ist die Sitzung des Starts nicht mehr als dasselbe Konto angemeldet (<see cref="StillLoggedIn"/>), geschieht nichts, und der nächste Start desselben Kontos
     /// holt es über <see cref="Prepare"/> nach.
     /// </summary>
     public static Action<LinuxHomeAccount, string[]>? Adopt { get; set; }
