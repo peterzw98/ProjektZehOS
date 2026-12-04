@@ -144,6 +144,16 @@ Installation und Entfernen sind auf `aa03c0e3d` daher nicht geprüft.
 
 Nicht geprüft: Ladybird-Tabs (Testrepo N6-Z ohne B4), Installer-GPT-Gastablauf, VMware.
 
+**Kernel-Panik TCG smp4 (Review #862, Befund 19):** Einmal gemeldet von agent-nweh-senior25 am 4. Dezember 18:12 im Lauf N7-Z
+auf `0bba09a0` (ISO `6dab072b`, Katalog `9d2b073e`, PC): „TCG smp4 Kernel-Panik vor Desktop (WaitTimeout)“. **Das Protokoll fehlt:**
+Panikzeile, Vektor, Stack und `serial.log` lagen unter `.tools/lb-n7-b6/n7z-evidence` auf dem PC; senior25 ist ausgefallen, die
+Wiederholung auf dem PC entfiel (lead1, 21:25), die Belege sind nicht mehr erreichbar. Ob es die 5-Sekunden-Grenze des TLB-Abschusses
+(`zehos.tlbtimeout`, laut `patches/tlb-shootdown.md` nur unter KVM belegt) oder ein Wettlauf im neuen Code war, ist damit **nicht
+geklärt**. Nicht nachgestellt: auf MSI Story `379c44420` (ISO `36fd586d`) TCG smp4 10 von 10 ohne Panik (`test-desktop-guest.py
+--accel tcg`, QEMU 10.0.13, Desktop 3–4 s), ISO und Last des PC nicht geprüft. Die SMP-Pflichtläufe auf dem Story-Kopf
+(`SMP_PROBE`, `e7e-matrix.json`, Desktop KVM smp1/smp4 und TCG smp4, TCG mit `zehos.tlbtimeout=20000`) laufen beim Clerk auf MSI;
+Ergebnis folgt hier.
+
 ## 5. Was fehlt noch
 
 1. **Native Pakete veröffentlicht:** Ladybird, NetSurf nativ, ClassiCube, Doom nativ, Rechner nativ, musl, libcxx,
