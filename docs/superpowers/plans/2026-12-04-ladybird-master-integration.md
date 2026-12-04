@@ -84,6 +84,31 @@ Deshalb auf dem endgültigen Merge-Kopf (`story` nach erneutem Merge von `master
 Erwartete Dauer auf MSI mit einem Gast zur Zeit: 3 bis 4 Stunden, in Stücken unter 40 Minuten (`run-bg.sh`).
 Volle Matrix an den Clerk, Wasm/Nativ-Blöcke an einen Engineer mit KVM.
 
+### 4a. Ergebnisse Senior2 auf `aa03c0e3d` (4. Dezember, MSI)
+
+Umgebung: MSI, QEMU 10.0.13 (Debian), Cosmos-Werkzeuge `3.0.97-zehos.6-smp.19`, ein eigener Gast zur Zeit (parallel lief
+zeitweise ein Gast des Clerk, daher keine Zeitmessung). Bau normal (S), LinuxRun (L) und Netzprobe (N) je 0 Warnungen, 0 Fehler;
+ISO L `fc6bdb4e…`, S `d38132cf…`, `doom.aot` `d80d1756…`.
+
+| Lauf | KVM smp1 | KVM smp4 | TCG smp1 |
+| --- | --- | --- | --- |
+| Wasm voll (Rechner, Doom AOT, App-Speicher) | PASS 109 s | PASS 110 s | PASS 139 s |
+| Netzwerkprobe `test-network.py` | PASS 38 s | PASS 34 s | – |
+| Paket v2 `test-package2-guest.py` | PASS 106 s | PASS 102 s | PASS 139 s |
+| Rechner nativ | PASS 46 s | PASS 43 s | – |
+| NetSurf nativ | PASS 118 s | PASS 116 s | 1 FAIL, 2 PASS (143 s), siehe unten |
+| ClassiCube nativ (ohne Mehrspieler) | PASS 156 s | PASS 153 s | PASS 94 s |
+| Doom nativ | PASS 62 s | PASS 59 s | PASS 86 s |
+| Upgrade live | – | PASS 323 s | – |
+| Recovery-Upgrade | – | PASS 65 s | – |
+
+NetSurf TCG, Lauf 1: FAIL im Schritt `maximiert-adresse`, das Adressfeld enthielt `http://10.0.2.2//10.0.2.2:33903/umleitung`,
+also wurde der alte Inhalt nicht vollständig gelöscht, bevor die neue Adresse kam (Skript: Pos1, 64 × Entf mit 5 ms, Text).
+Läufe 2 und 3 unverändert: PASS. Während Lauf 1 lief ein zweiter Gast des Clerk; Einordnung: Tastenzeitpunkt im Testskript unter
+TCG und Last, kein Befund am Merge. Nicht weiter untersucht (Kernel-Eingabeverlust nicht ausgeschlossen).
+
+Nicht in diesem Teil: Desktop, Recovery-Boot, Installer, LinuxRun, Ladybird (Clerk), NetSurf-Wasm (#835), VMware.
+
 ## 5. Was fehlt noch
 
 1. **Native Pakete veröffentlicht:** Ladybird, NetSurf nativ, ClassiCube, Doom nativ, Rechner nativ, musl, libcxx,
