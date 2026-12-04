@@ -26,6 +26,8 @@ internal sealed class AccountService
     private readonly Dictionary<string, Account> accounts = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<UserSession> sessions = [];
     private readonly FileService metadata;
+    /// <summary>Tests: Ersetzen der Kontendatei mit scheiternden Dateioperationen (Review #862, Befund 4).</summary>
+    internal FileService MetadataFiles => metadata;
     private readonly PasswordHasher hasher;
     private readonly Func<IDisposable?>? tryBeginWrite;
     public FileAccessControl Access { get; }
@@ -420,6 +422,10 @@ internal sealed class AccountService
     /// nimmt seine Aenderung im Speicher zurueck, so steht dort wieder der zuletzt gespeicherte Stand. Sonst koennte ein Programm, das
     /// die Platte fuellt, ueber die Zuordnung seiner Dateien alle Konten bis zum Neustart sperren. Vorausgesetzt ist, dass ein
     /// gescheitertes WriteText die vorhandene Datei laesst, wie sie war (Ersetzen mit Sicherung im Dateidienst).
+    /// Review #862, Befund 4: Das gilt nur fuer <see cref="ReplaceState.Unchanged"/>. Ist die neue Datei schon aktiv und scheiterte nur
+    /// das Loeschen der Sicherung (<see cref="ReplaceState.Committed"/>), stimmen Speicher und Platte ueberein: Save meldet Erfolg, die
+    /// Aenderung bleibt (zurueck bleibt eine verwaiste .zehos-*.bak mit dem Altstand). Ist der Stand unklar (<see cref="ReplaceState.Unclear"/>,
+    /// die Kontendatei kann fehlen), sperrt Save immer; die Meldung nennt den Pfad der Sicherung.
     /// </param>
     private ResultErr Save(bool lockWhenFull = true, bool lockOnWriteFailure = true)
     {
@@ -434,10 +440,11 @@ internal sealed class AccountService
             if (lockWhenFull) Lock();
             return ResultErr.CreateFailure(ResultCode.Failure, FileAccessControl.FullMessage);
         }
-        var result = metadata.WriteText(MetadataFile, text.ToString(), MaximumMetadataLength);
+        var result = metadata.WriteText(MetadataFile, text.ToString(), MaximumMetadataLength, out ReplaceState state);
+        if (!result.IsOK() && state == ReplaceState.Committed) result = ResultErr.CreateSuccess();
         if (!result.IsOK())
         {
-            if (lockOnWriteFailure) Lock();
+            if (lockOnWriteFailure || state == ReplaceState.Unclear) Lock();
         }
         else
         {

@@ -247,4 +247,74 @@ public sealed class AccountServiceTests
         }
         finally { Directory.Delete(root, true); }
     }
+
+    // Review #862, Befund 4: Konten mit einer Datei, die ein Programmlauf ohne Rechteeintrag hinterliess.
+    private static (AccountService Accounts, FileService Files, string Downloads, string Left) PrepareAdoption(string root)
+    {
+        var accounts = new AccountService(root, new PasswordHasher(bytes => RandomNumberGenerator.Fill(bytes)), StringComparison.Ordinal, null);
+        var admin = accounts.CreateSession();
+        Assert.IsFalse(accounts.Load().IsOK());
+        Assert.IsTrue(accounts.PrepareRecovery(admin, "admin", "admin-password-123")().IsOK());
+        Assert.IsTrue(accounts.PrepareCreateUser(admin, "alice", false, "alice-password-123")().IsOK());
+        var alice = accounts.CreateSession();
+        Assert.IsTrue(accounts.PrepareLogin(alice, "alice", "alice-password-123")().IsOK());
+        var files = new FileService(alice.HomeDirectory!, access: accounts.Access, session: alice);
+        string downloads = Path.Combine(alice.HomeDirectory!, "Downloads");
+        Assert.IsTrue(files.CreateDirectory(downloads).IsOK());
+        string left = Path.Combine(downloads, "vom-programm.bin");
+        File.WriteAllText(left, "x");
+        return (accounts, files, downloads, left);
+    }
+
+    [TestMethod]
+    public void AdoptionKeepsTheAssignmentWhenOnlyTheBackupCannotBeDeleted()
+    {
+        // Review #862, Befund 4: Die neue Rechtedatei ist schon aktiv, nur das Loeschen der Sicherung scheitert. Vorher nahm die
+        // Zuordnung ihre Eintraege im Speicher zurueck, waehrend die Platte sie schon enthielt (nach dem Neustart wieder da).
+        string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var (accounts, files, downloads, left) = PrepareAdoption(root);
+            accounts.MetadataFiles.ReplaceDelete = path =>
+            {
+                if (path.EndsWith(".bak", StringComparison.Ordinal)) throw new IOException("Sicherung nicht loeschbar");
+                File.Delete(path);
+            };
+
+            Assert.IsTrue(files.AuthorizeProcessRoot(downloads, out int adopted).IsOK());
+            Assert.AreEqual(1, adopted, "die gespeicherte Zuordnung gilt");
+            Assert.IsTrue(accounts.IsReady);
+            Assert.IsTrue(accounts.Access.Contains(left), "Speicher wie Platte");
+            var rebooted = new AccountService(root, new PasswordHasher(bytes => RandomNumberGenerator.Fill(bytes)), StringComparison.Ordinal, null);
+            Assert.IsTrue(rebooted.Load().IsOK());
+            Assert.IsTrue(rebooted.Access.Contains(left));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [TestMethod]
+    public void AdoptionLocksAccountsWhenTheRightsFileCannotBeRestored()
+    {
+        // Review #862, Befund 4: Austausch und Wiederherstellung scheitern, die Kontendatei fehlt am Ziel. Die Verwaltung darf dann
+        // nicht offen bleiben, als waere der Altstand gespeichert.
+        string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var (accounts, files, downloads, left) = PrepareAdoption(root);
+            accounts.MetadataFiles.ReplaceMove = (source, destination, overwrite) =>
+            {
+                if (source.EndsWith(".tmp", StringComparison.Ordinal) || source.EndsWith(".bak", StringComparison.Ordinal))
+                    throw new IOException("Umbenennung fehlgeschlagen");
+                File.Move(source, destination, overwrite);
+            };
+
+            Assert.IsTrue(files.AuthorizeProcessRoot(downloads, out int adopted).IsOK());
+            Assert.AreEqual(-1, adopted);
+            Assert.IsFalse(accounts.IsReady, "unklarer Stand sperrt");
+            Assert.IsFalse(accounts.Access.Contains(left));
+        }
+        finally { Directory.Delete(root, true); }
+    }
 }
