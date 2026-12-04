@@ -148,7 +148,7 @@ internal sealed class PackageService2(string root, PackageStore2 store, PackageT
     /// <summary>
     /// Laufzeitbereinigung (N3-B3): Hat seit der letzten Bereinigung eine Version ihren letzten Nutzer verloren, entfernt das volle
     /// <see cref="PackageStore2.Reconcile"/> alle nicht aktiven Versionen ohne Nutzer. Laeuft gerade ein Auftrag, bleibt die
-    /// Bereinigung vorgemerkt (der Auftrag raeumt nach seinem Wechsel selbst auf). Aus dem Shellthread rufen, nie aus dem Ende eines
+    /// Bereinigung vorgemerkt (der Auftrag raeumt nach seinem Wechsel selbst auf). Aus dem Thread des Laufs oder der Shell (bei <c>run --pkg</c> ohne Shell) rufen, nie aus dem Ende eines
     /// Programmthreads: Reconcile greift auf die Platte zu.
     /// </summary>
     public ResultErr CollectUnused()
