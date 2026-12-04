@@ -621,6 +621,96 @@ public sealed class LinuxFileSystemTests
         Assert.IsFalse(DirectoryFileStore.SameName(null, "a", StringComparison.OrdinalIgnoreCase));
     }
 
+    private static readonly string[] CaseRenameDisk = ["F", "D"];
+
+    /// <summary>Wie FAT: Namen ohne Groß-/Kleinschreibung, gefunden wird der Eintrag unter seiner Schreibweise auf dem Laufwerk.</summary>
+    private sealed class CaseInsensitiveLinks : ILinuxDiskLinks
+    {
+        private readonly HostLinuxDiskLinks _host = new();
+
+        public LinuxNodeKind KindStorageLocked(string parent, string name, out string found, out LinuxDiskEntry entry)
+        {
+            string? onDisk = Directory.Exists(parent)
+                ? Directory.GetFileSystemEntries(parent).Select(Path.GetFileName)
+                    .FirstOrDefault(entryName => string.Equals(entryName, name, StringComparison.OrdinalIgnoreCase))
+                : null;
+            LinuxNodeKind kind = _host.KindStorageLocked(parent, onDisk ?? name, out _, out entry);
+            found = onDisk ?? name;
+            return kind;
+        }
+
+        public void BeginResolveStorageLocked()
+        {
+        }
+
+        public void EndResolveStorageLocked()
+        {
+        }
+
+        public string ReadLinkStorageLocked(string full) => _host.ReadLinkStorageLocked(full);
+
+        public bool CreateSymlinkStorageLocked(string full, string target) => _host.CreateSymlinkStorageLocked(full, target);
+    }
+
+    /// <summary>
+    /// Review #862, Befund 2: rename("F", "f") fand auf FAT das Ziel als vorhandene Datei, schrieb ihre Länge gut und machte GrownBytes mit
+    /// jedem Hin und Her kleiner; das Kontingent von /home schützte die Platte nicht mehr. Derselbe Eintrag wird nur umbenannt.
+    /// </summary>
+    [TestMethod]
+    public void CaseOnlyRenameOnCaseInsensitiveDiskCreditsNothing()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Inconclusive("Die Wurzel ist ein Pfad mit '/' wie im Kernel.");
+        }
+
+        const int Mib = 1 << 20;
+        string tmp = TempDir();
+        try
+        {
+            string root = Path.Combine(tmp, "root");
+            var store = DirectoryFileStore.Open(root, new CaseInsensitiveLinks(), StringComparison.OrdinalIgnoreCase, quotaBytes: 2L * Mib).Value!;
+
+            // Eingehängt wie /home: Die Wurzel vergleicht ordinal, deshalb greift die Abkürzung "derselbe Eintrag" in LinuxFileSystem.Rename
+            // nicht, und das Umbenennen erreicht den Ordner auf dem Laufwerk.
+            var below = new MemoryFileStore();
+            Assert.AreEqual(0, below.CreateDirectory("m", 0x1ED));
+            var fs = new Fs(new MountPointStore(below, "m", store), new Sink());
+            ILinuxFile f = OpenOk(fs, "/m/F", Create);
+            Assert.AreEqual((long)Mib, f.Write(new byte[Mib]));
+            f.Close();
+            Assert.AreEqual(0L, fs.Mkdir("/m/D", 0x1ED));
+            WriteFile(fs, "/m/D/x", "X");
+            Assert.AreEqual(Mib + 1L, store.GrownBytes);
+
+            for (int i = 0; i < 4; i++)
+            {
+                Assert.AreEqual(0L, fs.Rename("/m/F", "/m/f"));
+                Assert.AreEqual(0L, fs.Rename("/m/f", "/m/F"));
+                // Ordner direkt am Speicher: LinuxFileSystem.Rename listet ein vorhandenes Zielverzeichnis, und das liest auf dem Host den
+                // Pfad in genau dieser Schreibweise (gibt es nicht). Vorher löschte RenameStorageLocked das "Ziel", also die Quelle.
+                Assert.AreEqual(0L, store.Rename("D", "d"));
+                Assert.AreEqual(0L, store.Rename("d", "D"));
+            }
+
+            Assert.AreEqual(Mib + 1L, store.GrownBytes, "nichts gutgeschrieben");
+            Assert.AreEqual((long)Mib, new FileInfo(Path.Combine(root, "F")).Length);
+            Assert.AreEqual("X", ReadFile(fs, "/m/D/x"));
+            CollectionAssert.AreEquivalent(CaseRenameDisk, Directory.GetFileSystemEntries(root).Select(Path.GetFileName).ToArray());
+
+            // Das Kontingent hält weiter: Der Rest passt, ein Byte mehr nicht.
+            ILinuxFile g = OpenOk(fs, "/m/g", Create);
+            Assert.AreEqual(Mib - 1L, g.Write(new byte[Mib]));
+            Assert.AreEqual(-E.ENOSPC, g.Write("y"u8));
+            g.Close();
+            Assert.AreEqual(0, fs.OpenFiles);
+        }
+        finally
+        {
+            Directory.Delete(tmp, true);
+        }
+    }
+
     [TestMethod]
     public void DiskGrowthRunsInStepsAndCountsAgainstQuota()
     {
