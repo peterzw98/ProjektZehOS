@@ -108,6 +108,7 @@ def assemble(output: Path, builds: list[Path]) -> None:
                 _, copied = package2.copy_hashed(source, destination, MAX_FILE_SIZE)
                 if copied != digest:
                     raise package2.PackageError(f'Datei hat sich waehrend des Zusammensetzens geaendert: {package2.quote(source)}')
+                # Sysroot-Dateien sind Paketinhalt und bewusst fuer alle lesbar (0o644/0o755); keine Geheimnisse.
                 os.chmod(destination, 0o755 if executable else 0o644)
         for _, links in plan:
             for name, target in links.items():
