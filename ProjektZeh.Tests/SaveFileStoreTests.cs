@@ -43,6 +43,20 @@ public sealed class SaveFileStoreTests
     }
 
     [TestMethod]
+    public void SyncWritesBufferedSaveBeforeClose()
+    {
+        // Review #862 P2-7: fsync muss den Schreibpuffer von /save auf die Platte bringen, nicht erst close.
+        var save = Save();
+        Assert.AreEqual(0, save.CreateFile("welt.dat", 0x1A4, out var file));
+        Assert.AreEqual(6, file!.WriteAt(0, Encoding.UTF8.GetBytes("sechss")));
+        Assert.AreEqual(0, file.SetLength(3));
+        Assert.AreEqual(0, file.Sync());
+        Assert.AreEqual("sec", File.ReadAllText(Path.Combine(root, "welt.dat")));
+        Assert.AreEqual(0, file.Close());
+        Assert.AreEqual(-LinuxErrno.EBADF, file.Sync());
+    }
+
+    [TestMethod]
     public void WriteReplaceAndReadRoundtrip()
     {
         var save = Save();

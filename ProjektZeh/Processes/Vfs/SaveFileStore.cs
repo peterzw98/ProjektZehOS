@@ -232,6 +232,11 @@ internal sealed class SaveFileStore : ILinuxFileStore
             lock (owner.gate) return closed ? -LinuxErrno.EBADF : owner.Err(owner.store.SetSize(handle, length));
         }
 
+        public long Sync()
+        {
+            lock (owner.gate) return closed ? -LinuxErrno.EBADF : owner.Err(owner.store.Sync(handle));
+        }
+
         public long Close()
         {
             lock (owner.gate)
