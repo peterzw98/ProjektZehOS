@@ -33,12 +33,27 @@ internal static class WasmEngineSelection
     internal static bool AotBuiltIn => false;
 #endif
 
+// Native Pakete (Format 2) startet nur ein Bau mit -p:ZehOSLinuxRun=true; nur dort fuehrt der Hinweis darauf weiter.
+#if ZEHOS_LINUX_RUN
+    internal static bool NativeRunBuiltIn => true;
+#else
+    internal static bool NativeRunBuiltIn => false;
+#endif
+
     /// <summary>
     /// Meldung im Fenster und im Log, wenn ein v1-Paket kein passendes .aot hat (oder der Kernel kein WAMR enthaelt): Das
-    /// Paket bleibt installiert, nur der Start wird abgelehnt.
+    /// Paket bleibt installiert, nur der Start wird abgelehnt. Den Weg ueber <c>pkg native install</c> nennt sie nur in
+    /// einem Kernel, der native Pakete startet (PR #862, Befund 13); im Standardbau fuehrte er ins Leere.
     /// </summary>
-    public static string WithoutAotMessage(string packageId) =>
-        $"{packageId}: Wasm-Version ohne AOT wird nicht mehr unterstuetzt; native Version mit pkg native install {packageId}";
+    public static string WithoutAotMessage(string packageId) => WithoutAotMessage(packageId, NativeRunBuiltIn);
+
+    internal static string WithoutAotMessage(string packageId, bool nativeRunBuiltIn)
+    {
+        string reason = $"{packageId}: Paket ohne voruebersetzte AOT-Datei (.aot) fuer diesen Kernel; ohne Wasm-Interpreter startet die App nicht.";
+        return nativeRunBuiltIn
+            ? $"{reason} Native Version: pkg native install {packageId}"
+            : $"{reason} Eine Paketversion mit .aot installiert pkg upgrade {packageId}, sobald sie veroeffentlicht ist.";
+    }
 
     /// <summary>Dateiname des .aot zu einem Einstieg; das Manifest garantiert die Endung .wasm.</summary>
     public static string AotPath(string entry) => entry[..^".wasm".Length] + "." + AotAbi + ".aot";

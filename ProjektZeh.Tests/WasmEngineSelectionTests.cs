@@ -15,11 +15,29 @@ public sealed class WasmEngineSelectionTests
     private static readonly byte[] Aot = [0x00, 0x61, 0x6f, 0x74];
 
     [TestMethod]
-    public void WithoutAotMessageNamesPackageAndNativeInstall()
+    public void WithoutAotMessageInStandardBuildPointsToUpgradeNotNativePackages()
     {
-        // N5-K Stufe 1: ein v1-Paket ohne passendes .aot startet nicht mehr; die Meldung nennt den Weg zur nativen Version.
-        Assert.AreEqual("doom: Wasm-Version ohne AOT wird nicht mehr unterstuetzt; native Version mit pkg native install doom",
-            WasmEngineSelection.WithoutAotMessage("doom"));
+        // N5-K Stufe 1: ein v1-Paket ohne passendes .aot startet nicht mehr. Der Standardbau startet keine nativen Pakete
+        // (PR #862, Befund 13); die Meldung darf dort nicht auf pkg native install verweisen.
+        string message = WasmEngineSelection.WithoutAotMessage("doom", nativeRunBuiltIn: false);
+        Assert.AreEqual("doom: Paket ohne voruebersetzte AOT-Datei (.aot) fuer diesen Kernel; ohne Wasm-Interpreter startet die App nicht. "
+            + "Eine Paketversion mit .aot installiert pkg upgrade doom, sobald sie veroeffentlicht ist.", message);
+        Assert.IsFalse(message.Contains("pkg native", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public void WithoutAotMessageInLinuxRunBuildNamesNativeInstall()
+    {
+        Assert.AreEqual("doom: Paket ohne voruebersetzte AOT-Datei (.aot) fuer diesen Kernel; ohne Wasm-Interpreter startet die App nicht. "
+            + "Native Version: pkg native install doom", WasmEngineSelection.WithoutAotMessage("doom", nativeRunBuiltIn: true));
+    }
+
+    [TestMethod]
+    public void WithoutAotMessageFollowsBuild()
+    {
+        // Der Hostbuild der Tests setzt ZEHOS_LINUX_RUN nicht und entspricht damit dem Standardbau.
+        Assert.IsFalse(WasmEngineSelection.NativeRunBuiltIn);
+        Assert.AreEqual(WasmEngineSelection.WithoutAotMessage("doom", nativeRunBuiltIn: false), WasmEngineSelection.WithoutAotMessage("doom"));
     }
 
     private const string OwnAot = "app." + WasmEngineSelection.AotAbi + ".aot";
