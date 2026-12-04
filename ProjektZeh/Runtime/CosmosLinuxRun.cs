@@ -74,8 +74,9 @@ internal static unsafe class CosmosLinuxRun
 
     private static int busy;
 
-    // Review #862, Befund 4: Ein Lauf mit Home oder Datenwurzel hält /data über AppStorageGate, solange er busy belegt; so lehnen
-    // disk unmount und die Energieaktionen ab, statt /data unter offenen Dateien auszuhängen. Genommen wird der Platz nur von dem, der
+    // Review #862, Befunde 3 und 4: Ein Lauf mit Paketbindung (Paketdateien, /save, Home) oder Datenwurzel hält /data über
+    // AppStorageGate (LinuxDataHold.Needed), solange er busy belegt; so lehnen disk unmount und die Energieaktionen ab, statt /data
+    // unter offenen Dateien auszuhängen. Ein Lauf ohne Hold startet nicht. Genommen wird der Platz nur von dem, der
     // busy schon belegt hat: Dann gehört er immer dem laufenden Programm, und FreeBusy gibt nie den Platz eines anderen frei.
     private static readonly LinuxDataHold dataHold = new();
 
@@ -442,7 +443,7 @@ internal static unsafe class CosmosLinuxRun
             ILinuxFileStore store = MountHome(packageRoot, home, ref envp);
             if (ReferenceEquals(store, packageRoot))
             {
-                home = null; // nichts eingehängt; sonst muss der Lauf /data halten und hinterlässt dort Einträge
+                home = null; // nichts eingehängt, also nichts nachzutragen (Run hält /data ohnehin wegen der Paketbindung)
             }
 
             Serial("LINUXRUN BEGIN " + path);
@@ -568,7 +569,7 @@ internal static unsafe class CosmosLinuxRun
         bool started = false;
         try
         {
-            if ((root != null || home != null) && !TryHoldData())
+            if (LinuxDataHold.Needed(root != null, lease != null) && !TryHoldData())
             {
                 return ResultErr.CreateFailure(ResultCode.Failure, "run: /data wird gerade ausgehaengt oder gesperrt; spaeter erneut starten.");
             }
@@ -645,7 +646,8 @@ internal static unsafe class CosmosLinuxRun
         bool started = false;
         try
         {
-            if (home != null && !TryHoldData())
+            // Die Bindung gehört dem Aufrufer, solange der Start scheitert (RunPackage gibt sie dann frei).
+            if (!TryHoldData())
             {
                 return ResultErr.CreateFailure(ResultCode.Failure, "run: /data wird gerade ausgehaengt oder gesperrt; spaeter erneut starten.");
             }
@@ -715,8 +717,7 @@ internal static unsafe class CosmosLinuxRun
             ILinuxFileStore store = MountHome(packageRoot, home, ref envp);
             if (home != null && ReferenceEquals(store, packageRoot))
             {
-                ReleaseDataHold(); // Home fiel beim Einhängen weg: nichts liegt offen auf /data
-                home = null;
+                home = null; // Home fiel beim Einhängen weg; /data bleibt gehalten, die Paketdateien liegen dort
             }
 
             run.Store = store;
@@ -820,15 +821,16 @@ internal static unsafe class CosmosLinuxRun
 
             string path = resolved.Value.Path;
             ProjektZeh.Packages.PackageIndexLease owned = lease;
-            HomeGrant? home = PrepareHome(lease, "/" + path, out string? notice); // N7-home: hier auf der Hauptschleife, nicht im Startthread
-            if (home != null && !TryHoldData())
+
+            // Hier auf der Hauptschleife, damit zwischen Prüfung und Einhängen (im Startthread) kein disk unmount liegt. Ohne /data
+            // fehlen dem Lauf Paketdateien und /save; er startet dann nicht (auch nicht ohne Home).
+            if (!TryHoldData())
             {
-                // Wie jeder andere Grund ohne Home starten. Hier auf der Hauptschleife, damit zwischen Prüfung und Einhängen
-                // (im Startthread) kein disk unmount liegt.
-                Serial("LINUXRUN HOME off: /data wird gerade ausgehaengt oder gesperrt");
-                notice = LinuxHome.RefusedNotice("/data wird gerade ausgehaengt oder gesperrt");
-                home = null;
+                Serial("LINUXRUN REFUSED data");
+                return "/data wird gerade ausgehaengt oder gesperrt; spaeter erneut starten.";
             }
+
+            HomeGrant? home = PrepareHome(lease, "/" + path, out string? notice); // N7-home: hier auf der Hauptschleife, nicht im Startthread
 
             new Thread(() => LoadAndRun(owned, path, windows, home, packages)).Start();
             started = true;
@@ -887,8 +889,7 @@ internal static unsafe class CosmosLinuxRun
             ILinuxFileStore store = MountHome(packageRoot, home, ref envp);
             if (home != null && ReferenceEquals(store, packageRoot))
             {
-                ReleaseDataHold(); // Home fiel beim Einhängen weg: nichts liegt offen auf /data
-                home = null;
+                home = null; // Home fiel beim Einhängen weg; /data bleibt gehalten, die Paketdateien liegen dort
             }
 
             ReserveKernelPages();
@@ -1343,7 +1344,7 @@ internal static unsafe class CosmosLinuxRun
         Running? run = null;
         try
         {
-            if ((root != null || home != null) && !TryHoldData())
+            if (LinuxDataHold.Needed(root != null, lease != null) && !TryHoldData())
             {
                 return new Outcome(false, string.Empty, "/data wird gerade ausgehaengt oder gesperrt");
             }
