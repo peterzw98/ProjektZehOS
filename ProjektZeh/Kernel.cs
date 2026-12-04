@@ -323,8 +323,9 @@ public sealed class Kernel : Sys.Kernel
             var created = files.CreateDirectory(path);
             if (!created.IsOK())
                 return ResultObjectFactory.CreateFailure<Processes.LinuxHomeAccount>(created.Code, path + ": " + created.Message);
-            // Mit Zuordnung (Review #862, Befund 21): holt nach, was ein früherer Lauf hinterlassen hat, etwa nach einem Logout vor dessen Ende.
-            var allowed = files.AuthorizeProcessRoot(path, out _);
+            // Mit Zuordnung (Review #862, Befund 21): holt in ~/Downloads nach, was ein früherer Lauf hinterlassen hat, etwa nach einem
+            // Logout vor dessen Ende. Das Profil bleibt ohne Zuordnung (LinuxHome.AdoptsEntries).
+            var allowed = Processes.LinuxHome.AdoptsEntries(folder) ? files.AuthorizeProcessRoot(path, out _) : files.AuthorizeProcessRoot(path);
             if (!allowed.IsOK())
                 return ResultObjectFactory.CreateFailure<Processes.LinuxHomeAccount>(allowed.Code, allowed.Message);
         }
@@ -347,9 +348,11 @@ public sealed class Kernel : Sys.Kernel
             diskSpace: CosmosSystemInfo.DiskSpace, directoryEntryLimit: CosmosDirectoryEntryLimit.ForDirectory);
         foreach (string folder in folders)
         {
+            if (!Processes.LinuxHome.AdoptsEntries(folder)) continue;
             var allowed = files.AuthorizeProcessRoot(account.Directory + "/" + folder, out int adopted);
             if (adopted > 0) systemLog.Information("Storage", $"{adopted} neue Eintraege in {folder} dem Konto {account.Name} zugeordnet.");
             else if (!allowed.IsOK()) systemLog.Error("Storage", $"Eintraege in {folder} nicht zugeordnet: {allowed.Message}");
+            else if (adopted < 0) systemLog.Error("Storage", $"Eintraege in {folder} noch nicht zugeordnet: Rechte nicht speicherbar oder /data gesperrt; naechster Start holt es nach.");
         }
     }
 

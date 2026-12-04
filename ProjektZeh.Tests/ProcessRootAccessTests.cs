@@ -191,9 +191,47 @@ public sealed class ProcessRootAccessTests
             access.Assign(Path.Combine(downloads, "bob.txt"), "1");
             access.Persist = () => ResultErr.CreateFailure(ResultCode.Failure, FileAccessControl.FullMessage);
             Assert.IsTrue(owner.AuthorizeProcessRoot(downloads, out adopted).IsOK(), "Die Prüfung selbst ist bestanden.");
-            Assert.AreEqual(0, adopted);
+            Assert.AreEqual(-1, adopted, "gefunden, aber nicht gespeichert");
             Assert.IsFalse(access.Contains(Path.Combine(downloads, "neu.txt")), "nicht gespeichert, also nicht zugeordnet");
             Assert.IsTrue(access.IsReady, "volle Rechtedatei sperrt nicht");
+
+            // Jeder andere Speicherfehler (etwa volle Platte, die das Programm selbst gefüllt hat) nimmt ebenfalls nur zurück: Ein
+            // Programm darf die Rechteverwaltung aller Konten nicht sperren können.
+            access.Persist = () => ResultErr.CreateFailure(ResultCode.Failure, "cause='DiskFull' message='Kein Platz.'");
+            Assert.IsTrue(owner.AuthorizeProcessRoot(downloads, out adopted).IsOK());
+            Assert.AreEqual(-1, adopted);
+            Assert.IsFalse(access.Contains(Path.Combine(downloads, "neu.txt")));
+            Assert.IsTrue(access.IsReady, "Schreibfehler beim Zuordnen sperrt nicht");
+            Assert.IsTrue(access.IsOwner(Path.Combine(downloads, "bob.txt"), "1"), "vorhandene Zuordnungen bleiben");
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [TestMethod]
+    public void AdoptionIsCappedPerCallAndSkipsFoldersOfOtherAccounts()
+    {
+        string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        string alice = Path.Combine(root, "alice");
+        string downloads = Path.Combine(alice, "Downloads");
+        string shared = Path.Combine(downloads, "von-admin");
+        Directory.CreateDirectory(shared);
+        File.WriteAllText(Path.Combine(shared, "darin.txt"), "x");
+        for (int i = 0; i < FileService.MaximumAdoptedEntries + 20; i++) File.WriteAllText(Path.Combine(downloads, "d" + i + ".bin"), "x");
+        try
+        {
+            var access = NewAccess(root);
+            access.Assign(alice, "0");
+            access.Assign(downloads, "0");
+            access.Assign(shared, "1"); // gehört einem anderen Konto, der Administrator darf ihn verwalten
+            var admin = new FileService(root, access: access, session: new UserSession("0", "admin", true, root));
+
+            Assert.IsTrue(admin.AuthorizeProcessRoot(downloads, out int adopted).IsOK());
+            Assert.AreEqual(FileService.MaximumAdoptedEntries, adopted, "je Aufruf begrenzt, damit ein Lauf die Rechtedatei nicht füllt");
+            Assert.IsFalse(access.Contains(Path.Combine(shared, "darin.txt")), "nichts unter dem Ordner eines anderen Kontos");
+
+            Assert.IsTrue(admin.AuthorizeProcessRoot(downloads, out adopted).IsOK());
+            Assert.AreEqual(20, adopted, "der Rest folgt beim nächsten Aufruf");
+            Assert.IsFalse(access.Contains(Path.Combine(shared, "darin.txt")));
         }
         finally { Directory.Delete(root, true); }
     }

@@ -156,8 +156,10 @@ internal sealed class FileAccessControl
     /// <summary>
     /// Review #862, Befund 21: ordnet vorhandene Eintraege ohne Zuordnung <paramref name="ownerId"/> zu und speichert einmal (ein Lauf
     /// hinterlaesst bis zu <c>FileService.MaximumProcessRootEntries</c> davon; je Eintrag zu speichern stuende die Hauptschleife).
-    /// Liefert die Zahl der neuen Zuordnungen. Ist die Rechtedatei voll, bleibt alles wie vorher; jeder andere Speicherfehler sperrt
-    /// wie bei <see cref="RegisterCreated"/>.
+    /// Liefert die Zahl der neuen Zuordnungen. Scheitert das Speichern, gleich aus welchem Grund, werden die neuen Zuordnungen
+    /// zurückgenommen: Der Stand im Speicher ist dann wieder der zuletzt gespeicherte. Anders als <see cref="RegisterCreated"/> sperrt
+    /// das nicht. Auslöser ist hier ein Programm, kein Benutzer; es könnte sonst mit einer vollen Platte die Rechteverwaltung aller
+    /// Konten bis zum Neustart sperren.
     /// </summary>
     internal ResultObject<int> RegisterAdopted(string ownerId, IReadOnlyList<string> paths)
     {
@@ -172,15 +174,7 @@ internal sealed class FileAccessControl
         if (added.Count == 0) return ResultObjectFactory.CreateSuccess(0);
         var result = Persist?.Invoke() ?? Denied();
         if (result.IsOK()) return ResultObjectFactory.CreateSuccess(added.Count);
-        if (IsFull(result))
-        {
-            foreach (string path in added) entries.Remove(path);
-        }
-        else
-        {
-            Lock();
-        }
-
+        foreach (string path in added) entries.Remove(path);
         return ResultObjectFactory.CreateFailure<int>(result.Code, result.Message);
     }
 

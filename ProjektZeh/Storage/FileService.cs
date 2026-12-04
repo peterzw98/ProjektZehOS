@@ -936,6 +936,9 @@ internal sealed class FileService
 
     internal void ResetDirectory(string directory) => CurrentDirectory = directory;
 
+    /// <summary>Höchstzahl der Einträge, die <see cref="AuthorizeProcessRoot(string, out int)"/> je Aufruf einem Konto zuordnet.</summary>
+    internal const int MaximumAdoptedEntries = 256;
+
     /// <summary>Höchstzahl der Einträge, die <see cref="AuthorizeProcessRoot"/> unter einer Prozesswurzel prüft.</summary>
     internal const int MaximumProcessRootEntries = 4096;
 
@@ -955,8 +958,10 @@ internal sealed class FileService
     /// unter der Wurzel dem Konto der Sitzung zu. Sie stammen von Läufen des Programms, das dort ohne Rechteprüfung schreibt; ohne
     /// Zuordnung zeigt der Dateidienst sie nicht, und der Benutzer kann seine Downloads weder öffnen noch löschen. Derselbe Durchlauf
     /// und dieselbe Grenze wie die Prüfung; Verknüpfungen und Mountgrenzen (Pfadwächter) und Namen mit <c>.zehos</c> am Anfang bleiben
-    /// ohne Zuordnung. Das Ergebnis ist das der Prüfung: Scheitert nur das Speichern der Zuordnung (Rechtedatei voll, /data gesperrt),
-    /// bleibt die Wurzel erlaubt und <paramref name="adopted"/> ist 0.
+    /// ohne Zuordnung. Je Aufruf höchstens <see cref="MaximumAdoptedEntries"/>: Die Rechtedatei ist für alle Konten zusammen
+    /// begrenzt, und ein Programm soll sie nicht mit einem Lauf füllen; der Rest folgt bei den nächsten Aufrufen. Das Ergebnis ist das
+    /// der Prüfung: Scheitert nur das Speichern der Zuordnung (Rechtedatei voll, Schreibfehler, /data gesperrt), bleibt die Wurzel
+    /// erlaubt und <paramref name="adopted"/> ist -1; ohne Einträge zum Zuordnen 0.
     /// </summary>
     public ResultErr AuthorizeProcessRoot(string directory, out int adopted)
     {
@@ -966,6 +971,7 @@ internal sealed class FileService
             var unassigned = new List<string>();
             ResultErr checkedRoot = AuthorizeProcessRootStorageLocked(directory, unassigned);
             if (!checkedRoot.IsOK() || unassigned.Count == 0) return checkedRoot;
+            count = -1;
             using var writer = access!.TryBeginWrite?.Invoke();
             if (access.TryBeginWrite != null && writer == null) return checkedRoot; // Aushängen oder Migration: beim nächsten Mal
             var registered = access.RegisterAdopted(session!.UserId!, unassigned);
@@ -1010,8 +1016,11 @@ internal sealed class FileService
                     if (!FileAccessControl.RunGuard(pathGuard, entry, false).IsOK()) continue;
                     // Namen mit .zehos am Anfang sind Systemdaten: Weder der Eintrag noch etwas darunter wird zugeordnet. Geprüft
                     // (fremde Einträge, Grenze) wird darunter trotzdem.
-                    bool adoptEntry = adoptHere && !Path.GetFileName(entry).StartsWith(".zehos", StringComparison.OrdinalIgnoreCase);
-                    if (adoptEntry && !access.Contains(entry) && access.IsManagedPath(entry)) unassigned!.Add(entry);
+                    // Unter einem Ordner, der schon einem anderen Konto zugeordnet ist (ein Administrator darf ihn verwalten), auch nicht.
+                    bool adoptEntry = adoptHere && !Path.GetFileName(entry).StartsWith(".zehos", StringComparison.OrdinalIgnoreCase) &&
+                        (!access.Contains(entry) || access.IsOwner(entry, session.UserId));
+                    if (adoptEntry && !access.Contains(entry) && access.IsManagedPath(entry) && unassigned!.Count < MaximumAdoptedEntries)
+                        unassigned.Add(entry);
                     var attributes = File.GetAttributes(entry);
                     if ((attributes & FileAttributes.ReparsePoint) == 0 && (attributes & FileAttributes.Directory) != 0) pending.Push((entry, adoptEntry));
                 }
