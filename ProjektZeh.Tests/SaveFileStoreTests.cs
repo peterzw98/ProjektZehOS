@@ -132,4 +132,66 @@ public sealed class SaveFileStoreTests
         Assert.AreEqual(-LinuxErrno.ENOENT, save.CreateFile("x", 0x1A4, out _));
         Directory.CreateDirectory(root);
     }
+    // Review #862 Befund 8: Ein offener Deskriptor gehoert zur Datei, nicht zum Namen (POSIX). Kuerzen, Umbenennen, Schliessen
+    // darf den alten Namen nicht wiederherstellen; die umbenannte Datei traegt den neuen Inhalt.
+    [TestMethod]
+    public void OpenFileFollowsRename()
+    {
+        var save = Save();
+        Put(save, "a.sav", "sechs!");
+        Assert.AreEqual(0, save.OpenFile("a.sav", true, out var file));
+        Assert.AreEqual(0, file!.SetLength(0));
+        Assert.AreEqual(3, file.WriteAt(0, Encoding.UTF8.GetBytes("neu")));
+        Assert.AreEqual(0, save.Rename("a.sav", "b.sav"));
+        Assert.AreEqual(0, file.Close());
+        Assert.IsFalse(File.Exists(Path.Combine(root, "a.sav")), "alter Name taucht nicht wieder auf");
+        Assert.AreEqual("neu", Get(save, "b.sav"));
+    }
+
+    [TestMethod]
+    public void OpenFileFollowsDirectoryRename()
+    {
+        var save = Save();
+        Assert.AreEqual(0, save.CreateDirectory("d", 0x1ED));
+        Put(save, "d/x", "alt");
+        Assert.AreEqual(0, save.OpenFile("d/x", true, out var file));
+        Assert.AreEqual(3, file!.WriteAt(0, Encoding.UTF8.GetBytes("neu")));
+        Assert.AreEqual(0, save.Rename("d", "e"));
+        Assert.AreEqual(0, file.Close());
+        Assert.IsFalse(Directory.Exists(Path.Combine(root, "d")), "alter Ordner entsteht nicht neu");
+        Assert.AreEqual("neu", Get(save, "e/x"));
+    }
+
+    // Nach unlink lebt der Inhalt fuer den Deskriptor bis close weiter, schreibt aber nie mehr an den Namen; eine neue
+    // Datei unter demselben Namen bleibt unberuehrt.
+    [TestMethod]
+    public void UnlinkedOpenFileNeverOverwritesReusedName()
+    {
+        var save = Save();
+        Put(save, "s.sav", "alt");
+        Assert.AreEqual(0, save.OpenFile("s.sav", true, out var file));
+        Assert.AreEqual(0, save.DeleteFile("s.sav"));
+        Assert.AreEqual(4, file!.WriteAt(0, Encoding.UTF8.GetBytes("weg!")));
+        Put(save, "s.sav", "fremd");
+        var buffer = new byte[4];
+        Assert.AreEqual(4, file.ReadAt(0, buffer), "lesbar bis close");
+        Assert.AreEqual("weg!", Encoding.UTF8.GetString(buffer));
+        Assert.AreEqual(0, file.Close());
+        Assert.AreEqual("fremd", Get(save, "s.sav"));
+    }
+
+    // Ersetzt rename ein Ziel, ist dessen alte Datei fuer offene Deskriptoren geloescht: close ueberschreibt das neue Ziel nicht.
+    [TestMethod]
+    public void RenameOverOpenTargetDetachesIt()
+    {
+        var save = Save();
+        Put(save, "ziel.sav", "alt");
+        Put(save, "neu.tmp", "neu");
+        Assert.AreEqual(0, save.OpenFile("ziel.sav", true, out var file));
+        Assert.AreEqual(4, file!.WriteAt(0, Encoding.UTF8.GetBytes("spae")));
+        Assert.AreEqual(0, save.Rename("neu.tmp", "ziel.sav"));
+        Assert.AreEqual(0, file.Close());
+        Assert.AreEqual("neu", Get(save, "ziel.sav"));
+        Assert.IsFalse(File.Exists(Path.Combine(root, "neu.tmp")));
+    }
 }
