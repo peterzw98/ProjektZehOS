@@ -153,6 +153,37 @@ internal sealed class FileAccessControl
         return result;
     }
 
+    /// <summary>
+    /// Review #862, Befund 21: ordnet vorhandene Eintraege ohne Zuordnung <paramref name="ownerId"/> zu und speichert einmal (ein Lauf
+    /// hinterlaesst bis zu <c>FileService.MaximumProcessRootEntries</c> davon; je Eintrag zu speichern stuende die Hauptschleife).
+    /// Liefert die Zahl der neuen Zuordnungen. Ist die Rechtedatei voll, bleibt alles wie vorher; jeder andere Speicherfehler sperrt
+    /// wie bei <see cref="RegisterCreated"/>.
+    /// </summary>
+    internal ResultObject<int> RegisterAdopted(string ownerId, IReadOnlyList<string> paths)
+    {
+        var added = new List<string>();
+        foreach (string path in paths)
+        {
+            if (Contains(path)) continue;
+            Assign(path, ownerId);
+            added.Add(path);
+        }
+
+        if (added.Count == 0) return ResultObjectFactory.CreateSuccess(0);
+        var result = Persist?.Invoke() ?? Denied();
+        if (result.IsOK()) return ResultObjectFactory.CreateSuccess(added.Count);
+        if (IsFull(result))
+        {
+            foreach (string path in added) entries.Remove(path);
+        }
+        else
+        {
+            Lock();
+        }
+
+        return ResultObjectFactory.CreateFailure<int>(result.Code, result.Message);
+    }
+
     // Nimmt einen Eintrag zurueck, dessen Datei nie entstanden ist; ohne gespeicherte Rechte bleibt alles gesperrt.
     internal void ForgetCreated(string path)
     {

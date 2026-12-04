@@ -87,6 +87,37 @@ internal static unsafe class CosmosLinuxRun
 
     private static void ReleaseDataHold() => dataHold.Release();
 
+    // Review #862, Befund 21: Home des zuletzt beendeten Laufs, bis die Hauptschleife es abholt. Ein Platz genügt: Es läuft ein
+    // Programm zur Zeit, und was hier überschrieben würde, holt der nächste Start desselben Kontos nach (LinuxHome.Prepare).
+    private static HomeGrant? finishedHome;
+
+    /// <summary>
+    /// Auf der Hauptschleife rufen: Nach einem Paketlauf mit Home ordnet der Kernel die Einträge, die das Programm in <c>~/Downloads</c>
+    /// und <c>~/.&lt;id&gt;</c> hinterlassen hat, dem Konto zu (<see cref="LinuxHome.Adopt"/>); sonst zeigt der Dateimanager sie nicht.
+    /// Nicht im Thread des Laufs: Konto und Rechteverwaltung ändern sich nur auf der Hauptschleife (Login, Logout).
+    /// </summary>
+    public static void PollFinishedHome()
+    {
+        if (Volatile.Read(ref finishedHome) == null)
+        {
+            return; // der Normalfall, ohne Tausch
+        }
+
+        HomeGrant? home = Interlocked.Exchange(ref finishedHome, null);
+        if (home == null || LinuxHome.Adopt is not { } adopt)
+        {
+            return;
+        }
+
+        string[] names = new string[home.Folders.Length];
+        for (int i = 0; i < names.Length; i++)
+        {
+            names[i] = home.Folders[i].Name;
+        }
+
+        adopt(home.Account, names);
+    }
+
     // Erst /data freigeben, dann busy: Der naechste Lauf darf beim Start nicht an der noch gehaltenen Sperre scheitern.
     private static void FreeBusy()
     {
@@ -121,6 +152,9 @@ internal static unsafe class CosmosLinuxRun
         /// </summary>
         public ILinuxFileStore? Store;
         public IDisposable? Lease;
+
+        /// <summary>Review #862, Befund 21: eingehängtes Home des Laufs; nach dem Ende ordnet die Hauptschleife dessen neue Einträge dem Konto zu.</summary>
+        public HomeGrant? Home;
 
         /// <summary>V37: Umgebung des Programms; ihre Standardordner legt <see cref="Execute"/> vor dem Start an.</summary>
         public string[] Envp = [];
@@ -398,12 +432,16 @@ internal static unsafe class CosmosLinuxRun
                 return elf.Status;
             }
 
-            ILinuxFileStore store = MountHome(packageRoot, PrepareHome(lease, exe), ref envp);
-            bool onData = !ReferenceEquals(store, packageRoot); // Home eingehängt: der Lauf muss /data halten
+            HomeGrant? home = PrepareHome(lease, exe);
+            ILinuxFileStore store = MountHome(packageRoot, home, ref envp);
+            if (ReferenceEquals(store, packageRoot))
+            {
+                home = null; // nichts eingehängt; sonst muss der Lauf /data halten und hinterlässt dort Einträge
+            }
 
             Serial("LINUXRUN BEGIN " + path);
             Outcome outcome = Run(elf.Value!, argv, envp, output, 120, MirrorOut,
-                exePath: exe, store: store, lease: lease, holdData: onData);
+                exePath: exe, store: store, lease: lease, home: home);
             lease = null;
             Serial("LINUXRUN END " + (outcome.Ran ? outcome.Status : "notrun " + outcome.Detail));
             if (!outcome.Ran)
@@ -504,7 +542,7 @@ internal static unsafe class CosmosLinuxRun
     }
 
     private static ResultErr StartForeground(byte[] elf, string[] arguments, string[] envp, ShellService shell, string? root, string? exePath,
-        ILinuxFileStore? store = null, IDisposable? lease = null, bool holdData = false)
+        ILinuxFileStore? store = null, IDisposable? lease = null, HomeGrant? home = null)
     {
         // Abweisungen auch seriell melden: Die Shellmeldung steht nur am Bildschirm, Gastproben brauchen einen Beleg, dass der Start
         // ankam und abgewiesen wurde (sonst sieht eine verlorene Eingabe genauso aus wie eine Abweisung).
@@ -524,7 +562,7 @@ internal static unsafe class CosmosLinuxRun
         bool started = false;
         try
         {
-            if ((root != null || holdData) && !TryHoldData())
+            if ((root != null || home != null) && !TryHoldData())
             {
                 return ResultErr.CreateFailure(ResultCode.Failure, "run: /data wird gerade ausgehaengt oder gesperrt; spaeter erneut starten.");
             }
@@ -544,6 +582,7 @@ internal static unsafe class CosmosLinuxRun
                 Root = root,
                 Store = store,
                 Lease = lease,
+                Home = home,
                 Envp = envp,
                 ExePath = exePath,
                 StartPath = StartPathOf(arguments, null, exePath),
@@ -666,9 +705,11 @@ internal static unsafe class CosmosLinuxRun
             if (home != null && ReferenceEquals(store, packageRoot))
             {
                 ReleaseDataHold(); // Home fiel beim Einhängen weg: nichts liegt offen auf /data
+                home = null;
             }
 
             run.Store = store;
+            run.Home = home; // Befund 21: nach dem Ende ordnet die Hauptschleife die neuen Einträge dem Konto zu
             run.Envp = envp;
             ReserveKernelPages();
             if (!Prepare(elf.Value!, argv, envp, null, store, out UserImage? image, out string why))
@@ -834,6 +875,7 @@ internal static unsafe class CosmosLinuxRun
             if (home != null && ReferenceEquals(store, packageRoot))
             {
                 ReleaseDataHold(); // Home fiel beim Einhängen weg: nichts liegt offen auf /data
+                home = null;
             }
 
             ReserveKernelPages();
@@ -847,6 +889,7 @@ internal static unsafe class CosmosLinuxRun
             {
                 Store = store,
                 Lease = lease,
+                Home = home,
                 Envp = envp,
                 ExePath = exe,
                 StartPath = exe,
@@ -1261,7 +1304,7 @@ internal static unsafe class CosmosLinuxRun
     /// <param name="cwd">Arbeitsverzeichnis im Prozess (absolut, wird angelegt) oder null für "/".</param>
     public static Outcome Run(byte[] elf, string[] argv, string[] envp, ITextOutput output, int timeoutSeconds, ByteSink? mirror = null,
         string? root = null, string? cwd = null, string? exePath = null, ILinuxFileStore? store = null, IDisposable? lease = null,
-        bool holdData = false)
+        HomeGrant? home = null)
     {
         // Run übernimmt die Bindung immer, auch wenn schon ein Programm läuft (Review B2, P2): Der Aufrufer hat sie abgegeben.
         if (!LinuxRunGate.TryEnter(ref busy, lease))
@@ -1272,7 +1315,7 @@ internal static unsafe class CosmosLinuxRun
         Running? run = null;
         try
         {
-            if ((root != null || holdData) && !TryHoldData())
+            if ((root != null || home != null) && !TryHoldData())
             {
                 return new Outcome(false, string.Empty, "/data wird gerade ausgehaengt oder gesperrt");
             }
@@ -1283,7 +1326,7 @@ internal static unsafe class CosmosLinuxRun
                 return new Outcome(false, string.Empty, why);
             }
 
-            var started = new Running(new TerminalDescriptor(output) { Mirror = mirror }) { Root = root, Store = store, Lease = lease, Envp = envp, StartCwd = cwd, ExePath = exePath, StartPath = StartPathOf(argv, cwd, exePath) };
+            var started = new Running(new TerminalDescriptor(output) { Mirror = mirror }) { Root = root, Store = store, Lease = lease, Home = home, Envp = envp, StartCwd = cwd, ExePath = exePath, StartPath = StartPathOf(argv, cwd, exePath) };
             var thread = new Thread(() => Body(started, image!, elf));
             thread.Start();
             run = started;
@@ -1328,6 +1371,11 @@ internal static unsafe class CosmosLinuxRun
             if (leaked > 0)
             {
                 Serial("LINUXRUN NET CLOSEALL " + leaked);
+            }
+
+            if (run?.Home is { } finished)
+            {
+                Volatile.Write(ref finishedHome, finished); // die Hauptschleife ordnet die neuen Einträge zu (PollFinishedHome)
             }
 
             // Erst nach dem Ende aller Threads und Destroy: kein Prozess des Laufs liest danach noch Paketdateien dieses Stands.
@@ -1422,7 +1470,7 @@ internal static unsafe class CosmosLinuxRun
     }
 
     /// <summary>Freigegebenes Home eines Paketlaufs (<see cref="PrepareHome"/>): Konto und die einzuhängenden Ordner.</summary>
-    private sealed class HomeGrant
+    internal sealed class HomeGrant
     {
         public required LinuxHomeAccount Account { get; init; }
 
