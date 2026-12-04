@@ -211,7 +211,9 @@ Unbekannte Schemata wie `foo:bar` erreichen diese Seiten nicht: `WebView::saniti
 
 Ladybird legt `Downloads` unter dem Benutzerordner an, den `HOME` unter `/home/` bezeichnet. Bei `HOME=/` zeigt das Panel den fehlenden Zielordner. Sind Namen bereits vergeben, vergibt der vorhandene Downloader freie Namen mit Nummernzusatz. Der bisherige LibFileSystem-Rückfallpfad legt das Ziel exklusiv an und kopiert die Daten. Dabei kann die Zieldatei vor dem Abschluss kurz sichtbar sein.
 
-Der ZehOS-Menüstart bindet den dauerhaften Downloadordner für angemeldete Konten mit Datenlaufwerk und `capability=files` ein. Im Kopier-Rückfallpfad beanspruchen Teildatei und fertiggestellte Kopie kurz gleichzeitig Platz. Mit frischem 64-MiB-Schreibkontingent und freiem Speicher liegt die praktische Obergrenze einer Datei dort bei etwa 32 MiB. Beim geordneten Fensterschließen beendet Ladybird laufende Downloads und räumt ihre Teildateien auf.
+Der ZehOS-Menüstart bindet den dauerhaften Downloadordner für angemeldete Konten mit Datenlaufwerk und `capability=files` ein. Im Kopier-Rückfallpfad beanspruchen Teildatei und fertiggestellte Kopie kurz gleichzeitig Platz. Mit frischem 64-MiB-Schreibkontingent und freiem Speicher liegt die praktische Obergrenze einer Datei dort bei etwa 32 MiB. Beim geordneten Fensterschließen beendet Ladybird laufende Downloads und räumt ihre Teildateien auf. Endet der Browser anders (Absturz, Reset, Ausschalten ohne F4/Esc-Ordnung), bleiben Teildateien in `~/Downloads` zurück; sie sind unvollständig und der Benutzer löscht sie von Hand.
+
+„Erneut“ ruft die Adresse mit einem neuen GET ab. Cookies, Referer und weitere Kopfzeilen der ersten Anfrage gehen dabei verloren; Downloads, die davon abhängen (Anmeldung, Einmal-Links), schlagen beim Wiederholen womöglich erneut fehl. Scheitert der neue Start, legt `download_file` einen eigenen Eintrag mit Fehlerstatus an (Lesestand des Patches, nicht im Gast gelaufen); fehlt dagegen schon der Zielpfad, bleibt die alte Zeile unverändert stehen.
 
 ## N6-E4 Fenstergröße
 
