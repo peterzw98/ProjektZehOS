@@ -42,6 +42,10 @@ KLICK_OK = (30, 122, 60)
 RESIZE_ROWS_IN_CONTENT = 4
 
 
+# Titelklick am linken Titelrand: Gestaffelte Terminals verdecken das Fenster bis auf wenige Pixel, x+30 traf das Terminal.
+TITLE_CLICK_X = 8
+
+
 class Chrome:
     """Lage der Leiste für eine Ausbaustufe; Koordinaten relativ zum Fensterinhalt."""
 
@@ -376,7 +380,7 @@ def check_resize(guest, helpers, background: bytes, chrome: Chrome, run: int) ->
     guest.shell()
     guest.pkg("native resolve /usr/bin/ladybird", "v2 resolve usr/lib/ladybird/bin/ladybird-zehos: ladybird ", 30)
     guest.desktop()
-    guest.qmp.click(x + 30, y - 20, *guest.size)
+    guest.qmp.click(x + TITLE_CLICK_X, y - 20, *guest.size)
     guest.qmp.move(8, 8, *guest.size)
 
 
@@ -454,7 +458,7 @@ def check_window(guest, helpers, compare, reference: Path, background: bytes, ch
         front = content_origin(frame, background, chrome)
         if front is not None:
             fx, fy = chrome.window(front)
-            guest.qmp.click(fx + 30, fy - 20, *guest.size)
+            guest.qmp.click(fx + TITLE_CLICK_X, fy - 20, *guest.size)
             guest.qmp.move(8, 8, *guest.size)
     if not (input_fixture or navigation_fixture or full_fixture):
         guest.qmp.move(8, 8, *guest.size)
