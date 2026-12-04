@@ -991,14 +991,15 @@ internal sealed class FileService
         // Zugeordnet wird nur dem Eigentümer der Wurzel: Ein Administrator, der eine fremde Wurzel verwalten darf, bekäme sonst die
         // Dateien des anderen Kontos.
         bool adopt = unassigned != null && access.IsOwner(root, session.UserId);
-        var pending = new Stack<string>();
-        pending.Push(root);
+        var pending = new Stack<(string Directory, bool Adopt)>();
+        pending.Push((root, adopt));
         int visited = 0;
         try
         {
             while (pending.Count > 0)
             {
-                foreach (string entry in Directory.EnumerateFileSystemEntries(pending.Pop()))
+                (string directoryPath, bool adoptHere) = pending.Pop();
+                foreach (string entry in Directory.EnumerateFileSystemEntries(directoryPath))
                 {
                     if (++visited > MaximumProcessRootEntries)
                         return ProcessRootDenied(root, "mehr als " + MaximumProcessRootEntries + " Einträge");
@@ -1007,10 +1008,12 @@ internal sealed class FileService
                     // Vor GetAttributes: Cosmos folgt dort Symlinks. Verknüpfungen und Mountgrenzen löst der Prozess selbst
                     // innerhalb der Wurzel auf (DirectoryFileStore); hier wird nicht hineingegangen.
                     if (!FileAccessControl.RunGuard(pathGuard, entry, false).IsOK()) continue;
-                    if (adopt && !access.Contains(entry) && access.IsManagedPath(entry) &&
-                        !Path.GetFileName(entry).StartsWith(".zehos", StringComparison.OrdinalIgnoreCase)) unassigned!.Add(entry);
+                    // Namen mit .zehos am Anfang sind Systemdaten: Weder der Eintrag noch etwas darunter wird zugeordnet. Geprüft
+                    // (fremde Einträge, Grenze) wird darunter trotzdem.
+                    bool adoptEntry = adoptHere && !Path.GetFileName(entry).StartsWith(".zehos", StringComparison.OrdinalIgnoreCase);
+                    if (adoptEntry && !access.Contains(entry) && access.IsManagedPath(entry)) unassigned!.Add(entry);
                     var attributes = File.GetAttributes(entry);
-                    if ((attributes & FileAttributes.ReparsePoint) == 0 && (attributes & FileAttributes.Directory) != 0) pending.Push(entry);
+                    if ((attributes & FileAttributes.ReparsePoint) == 0 && (attributes & FileAttributes.Directory) != 0) pending.Push((entry, adoptEntry));
                 }
             }
         }

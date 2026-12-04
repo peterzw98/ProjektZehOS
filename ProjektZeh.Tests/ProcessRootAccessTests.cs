@@ -125,6 +125,8 @@ public sealed class ProcessRootAccessTests
         File.WriteAllText(Path.Combine(downloads, "datei.pdf"), "pdf");
         File.WriteAllText(Path.Combine(sub, "foto.png"), "png");
         File.WriteAllText(Path.Combine(downloads, ".zehos-fremd"), "x");
+        Directory.CreateDirectory(Path.Combine(downloads, ".zehos-ordner"));
+        File.WriteAllText(Path.Combine(downloads, ".zehos-ordner", "kind.txt"), "k");
         try
         {
             var access = NewAccess(root);
@@ -145,6 +147,8 @@ public sealed class ProcessRootAccessTests
             Assert.AreEqual(1, files.ListDirectory(sub).Value!.Length);
             Assert.IsTrue(access.IsOwner(Path.Combine(sub, "foto.png"), "1"));
             Assert.IsFalse(access.Contains(Path.Combine(downloads, ".zehos-fremd")), "Systemnamen bleiben ohne Zuordnung.");
+            Assert.IsFalse(access.Contains(Path.Combine(downloads, ".zehos-ordner")));
+            Assert.IsFalse(access.Contains(Path.Combine(downloads, ".zehos-ordner", "kind.txt")), "auch nichts unter einem Systemordner");
             Assert.IsTrue(files.DeleteFile(Path.Combine(downloads, "datei.pdf")).IsOK(), "Der Benutzer kann aufräumen.");
 
             int before = saved; // das Löschen hat die Rechte selbst gespeichert
