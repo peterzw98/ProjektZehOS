@@ -788,7 +788,11 @@ public sealed class Kernel : Sys.Kernel
         return restored;
     }
 
-    private string? RunningAppReason() => packages?.RunningPackage is { } id ? $"Paket-App {id} laeuft;" : null;
+    private string? RunningAppReason() => packages?.RunningPackage is { } id ? $"Paket-App {id} laeuft;"
+#if ZEHOS_LINUX_RUN
+        : Runtime.CosmosLinuxRun.DataHeld ? "Linux-Programm laeuft;"
+#endif
+        : null;
 #endif
 
 #if !ZEHOS_INSTALLER

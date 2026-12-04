@@ -73,6 +73,40 @@ internal static unsafe class CosmosLinuxRun
     public static readonly string[] Environment = LinuxRunEnvironment.Defaults;
 
     private static int busy;
+
+    // Befund 862/4: Ein Lauf mit Home oder Datenwurzel haelt /data ueber AppStorageGate, solange er busy belegt; so lehnen disk unmount und
+    // die Energieaktionen ab, statt /data unter offenen Dateien auszuhaengen. Ein Lauf zur Zeit, daher ein Platz.
+    private static IDisposable? dataHold;
+
+    /// <summary>Ob ein Lauf /data haelt (fuer die Energieaktion im Root-Profil, die nicht ueber <see cref="AppStorageGate.TryBlock"/> geht).</summary>
+    internal static bool DataHeld => Volatile.Read(ref dataHold) != null;
+
+    /// <summary>false, wenn /data gerade gesperrt (Aushaengen, Migration) ist oder schon ein anderer Lauf haelt.</summary>
+    private static bool TryHoldData()
+    {
+        IDisposable? hold = AppStorageGate.TryBeginWrite("Linux-Programm");
+        if (hold == null)
+        {
+            return false;
+        }
+
+        if (Interlocked.CompareExchange(ref dataHold, hold, null) == null)
+        {
+            return true;
+        }
+
+        hold.Dispose();
+        return false;
+    }
+
+    private static void ReleaseDataHold() => Interlocked.Exchange(ref dataHold, null)?.Dispose();
+
+    // Erst /data freigeben, dann busy: Der naechste Lauf darf beim Start nicht an der noch gehaltenen Sperre scheitern.
+    private static void FreeBusy()
+    {
+        ReleaseDataHold();
+        Volatile.Write(ref busy, 0);
+    }
     private static bool initialized;
     private static ulong hhdm;
 
@@ -495,6 +529,11 @@ internal static unsafe class CosmosLinuxRun
         bool started = false;
         try
         {
+            if (root != null && !TryHoldData())
+            {
+                return ResultErr.CreateFailure(ResultCode.Failure, "run: /data wird gerade ausgehaengt oder gesperrt; spaeter erneut starten.");
+            }
+
             // Auch der Shell-Weg (run, Ladybird-Demo) braucht die Reserve, nicht nur Run().
             ReserveKernelPages();
             if (!Prepare(elf, arguments, envp, root, store, out UserImage? image, out string why))
@@ -537,7 +576,7 @@ internal static unsafe class CosmosLinuxRun
             // Ohne Programmthread gibt es niemanden, der busy später freigibt.
             if (!started)
             {
-                Volatile.Write(ref busy, 0);
+                FreeBusy();
             }
         }
     }
@@ -601,7 +640,7 @@ internal static unsafe class CosmosLinuxRun
             if (!started)
             {
                 lease?.Dispose();
-                Volatile.Write(ref busy, 0);
+                FreeBusy();
             }
         }
     }
@@ -679,7 +718,7 @@ internal static unsafe class CosmosLinuxRun
             if (!running)
             {
                 lease.Dispose();
-                Volatile.Write(ref busy, 0);
+                FreeBusy();
             }
         }
     }
@@ -1062,6 +1101,11 @@ internal static unsafe class CosmosLinuxRun
         Running? run = null;
         try
         {
+            if (root != null && !TryHoldData())
+            {
+                return new Outcome(false, string.Empty, "/data wird gerade ausgehaengt oder gesperrt");
+            }
+
             ReserveKernelPages();
             if (!Prepare(elf, argv, envp, root, store, out UserImage? image, out string why))
             {
@@ -1124,7 +1168,7 @@ internal static unsafe class CosmosLinuxRun
             {
                 // Auch wenn das Zurueckschreiben wirft, darf busy nicht stehen bleiben.
                 run?.Lease?.Dispose();
-                Volatile.Write(ref busy, 0);
+                FreeBusy();
             }
         }
     }
@@ -1247,6 +1291,13 @@ internal static unsafe class CosmosLinuxRun
             return null;
         }
 
+        // Nach allen Pruefungen: Ohne Sperre (Aushaengen laeuft, anderer Lauf) gibt es kein Home, wie bei jedem anderen Grund.
+        if (!TryHoldData())
+        {
+            Serial("LINUXRUN HOME off: /data gesperrt oder belegt");
+            return null;
+        }
+
         return new HomeGrant { Account = account.Value!, Folders = folders };
     }
 
@@ -1257,6 +1308,19 @@ internal static unsafe class CosmosLinuxRun
     /// nennt den Grund: Ein halbes Home wäre schlimmer als keins.
     /// </summary>
     private static ILinuxFileStore MountHome(PackageRootStore root, HomeGrant? home, ref string[] envp)
+    {
+        ILinuxFileStore store = MountHomeStores(root, home, ref envp);
+
+        // Ohne eingehaengtes Home liegt nichts offen auf /data; die Sperre aus PrepareHome faellt wieder weg.
+        if (home != null && ReferenceEquals(store, root))
+        {
+            ReleaseDataHold();
+        }
+
+        return store;
+    }
+
+    private static ILinuxFileStore MountHomeStores(PackageRootStore root, HomeGrant? home, ref string[] envp)
     {
         if (home == null)
         {

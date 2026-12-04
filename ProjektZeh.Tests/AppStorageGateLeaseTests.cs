@@ -63,4 +63,20 @@ public sealed class AppStorageGateLeaseTests
         Assert.AreEqual(false, acquired);
         Assert.IsFalse(AppStorageGate.IsBlocked);
     }
+
+    [TestMethod]
+    public void NamedLongHoldBlocksUnmountUntilReleasedFromAnotherThreadAndIsRefusedWhileBlocked()
+    {
+        // Linux-Lauf: Hold beim Start auf einem Thread, Freigabe am Laufende auf einem anderen (Befund 862/4).
+        AppStorageGate.Release();
+        IDisposable? hold = AppStorageGate.TryBeginWrite("Linux-Programm");
+        Assert.IsNotNull(hold);
+        Assert.IsFalse(AppStorageGate.TryBlock());
+        Assert.AreEqual("Linux-Programm", AppStorageGate.BusyDescription);
+        var thread = new Thread(() => { hold.Dispose(); hold.Dispose(); });
+        thread.Start();
+        Assert.IsTrue(thread.Join(2000));
+        Assert.IsTrue(AppStorageGate.TryBlock(), "Nach der Freigabe (auch doppelt) darf das Aushaengen sperren.");
+        Assert.IsNull(AppStorageGate.TryBeginWrite("Linux-Programm"), "Waehrend des Aushaengens darf kein Lauf /data halten.");
+    }
 }
