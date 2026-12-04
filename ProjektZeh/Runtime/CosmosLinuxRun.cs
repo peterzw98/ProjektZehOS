@@ -74,32 +74,18 @@ internal static unsafe class CosmosLinuxRun
 
     private static int busy;
 
-    // Befund 862/4: Ein Lauf mit Home oder Datenwurzel haelt /data ueber AppStorageGate, solange er busy belegt; so lehnen disk unmount und
-    // die Energieaktionen ab, statt /data unter offenen Dateien auszuhaengen. Ein Lauf zur Zeit, daher ein Platz.
-    private static IDisposable? dataHold;
+    // Review #862, Befund 4: Ein Lauf mit Home oder Datenwurzel hält /data über AppStorageGate, solange er busy belegt; so lehnen
+    // disk unmount und die Energieaktionen ab, statt /data unter offenen Dateien auszuhängen. Genommen wird der Platz nur von dem, der
+    // busy schon belegt hat: Dann gehört er immer dem laufenden Programm, und FreeBusy gibt nie den Platz eines anderen frei.
+    private static readonly LinuxDataHold dataHold = new();
 
-    /// <summary>Ob ein Lauf /data haelt (fuer die Energieaktion im Root-Profil, die nicht ueber <see cref="AppStorageGate.TryBlock"/> geht).</summary>
-    internal static bool DataHeld => Volatile.Read(ref dataHold) != null;
+    /// <summary>Ob ein Lauf /data hält (für die Energieaktion im Root-Profil, die nicht über <see cref="AppStorageGate.TryBlock"/> geht).</summary>
+    internal static bool DataHeld => dataHold.Held;
 
-    /// <summary>false, wenn /data gerade gesperrt (Aushaengen, Migration) ist oder schon ein anderer Lauf haelt.</summary>
-    private static bool TryHoldData()
-    {
-        IDisposable? hold = AppStorageGate.TryBeginWrite("Linux-Programm");
-        if (hold == null)
-        {
-            return false;
-        }
+    /// <summary>false, wenn /data gerade gesperrt ist (Aushängen, Migration). Nur mit belegtem busy rufen.</summary>
+    private static bool TryHoldData() => dataHold.TryTake(() => AppStorageGate.TryBeginWrite("Linux-Programm"));
 
-        if (Interlocked.CompareExchange(ref dataHold, hold, null) == null)
-        {
-            return true;
-        }
-
-        hold.Dispose();
-        return false;
-    }
-
-    private static void ReleaseDataHold() => Interlocked.Exchange(ref dataHold, null)?.Dispose();
+    private static void ReleaseDataHold() => dataHold.Release();
 
     // Erst /data freigeben, dann busy: Der naechste Lauf darf beim Start nicht an der noch gehaltenen Sperre scheitern.
     private static void FreeBusy()
@@ -394,10 +380,11 @@ internal static unsafe class CosmosLinuxRun
 
             string exe = "/" + resolved.Value.Path;
             ILinuxFileStore store = MountHome(packageRoot, PrepareHome(lease, exe), ref envp);
+            bool onData = !ReferenceEquals(store, packageRoot); // Home eingehängt: der Lauf muss /data halten
             string[] argv = [path, .. arguments[1..]];
             if (shell != null)
             {
-                ResultErr started = StartForeground(elf.Value!, argv, envp, shell, null, exe, store, lease);
+                ResultErr started = StartForeground(elf.Value!, argv, envp, shell, null, exe, store, lease, onData);
                 if (started.IsOK())
                 {
                     lease = null; // gehoert jetzt dem Lauf
@@ -408,7 +395,7 @@ internal static unsafe class CosmosLinuxRun
 
             Serial("LINUXRUN BEGIN " + path);
             Outcome outcome = Run(elf.Value!, argv, envp, output, 120, MirrorOut,
-                exePath: exe, store: store, lease: lease);
+                exePath: exe, store: store, lease: lease, holdData: onData);
             lease = null;
             Serial("LINUXRUN END " + (outcome.Ran ? outcome.Status : "notrun " + outcome.Detail));
             if (!outcome.Ran)
@@ -509,7 +496,7 @@ internal static unsafe class CosmosLinuxRun
     }
 
     private static ResultErr StartForeground(byte[] elf, string[] arguments, string[] envp, ShellService shell, string? root, string? exePath,
-        ILinuxFileStore? store = null, IDisposable? lease = null)
+        ILinuxFileStore? store = null, IDisposable? lease = null, bool holdData = false)
     {
         // Abweisungen auch seriell melden: Die Shellmeldung steht nur am Bildschirm, Gastproben brauchen einen Beleg, dass der Start
         // ankam und abgewiesen wurde (sonst sieht eine verlorene Eingabe genauso aus wie eine Abweisung).
@@ -529,7 +516,7 @@ internal static unsafe class CosmosLinuxRun
         bool started = false;
         try
         {
-            if (root != null && !TryHoldData())
+            if ((root != null || holdData) && !TryHoldData())
             {
                 return ResultErr.CreateFailure(ResultCode.Failure, "run: /data wird gerade ausgehaengt oder gesperrt; spaeter erneut starten.");
             }
@@ -631,6 +618,14 @@ internal static unsafe class CosmosLinuxRun
             string path = resolved.Value.Path;
             ProjektZeh.Packages.PackageIndexLease owned = lease;
             HomeGrant? home = PrepareHome(lease, "/" + path); // N7-home: hier auf der Hauptschleife, nicht im Startthread
+            if (home != null && !TryHoldData())
+            {
+                // Wie jeder andere Grund ohne Home starten. Hier auf der Hauptschleife, damit zwischen Prüfung und Einhängen
+                // (im Startthread) kein disk unmount liegt.
+                Serial("LINUXRUN HOME off: /data wird gerade ausgehaengt oder gesperrt");
+                home = null;
+            }
+
             new Thread(() => LoadAndRun(owned, path, windows, home)).Start();
             started = true;
             return null;
@@ -681,6 +676,11 @@ internal static unsafe class CosmosLinuxRun
             string[] argv = [exe];
             string[] envp = [.. Environment];
             ILinuxFileStore store = MountHome(packageRoot, home, ref envp);
+            if (home != null && ReferenceEquals(store, packageRoot))
+            {
+                ReleaseDataHold(); // Home fiel beim Einhängen weg: nichts liegt offen auf /data
+            }
+
             ReserveKernelPages();
             if (!Prepare(elf.Value!, argv, envp, null, store, out UserImage? image, out string why))
             {
@@ -1090,7 +1090,8 @@ internal static unsafe class CosmosLinuxRun
     /// <param name="root">Prozesswurzel (Kernelpfad, wird bei Bedarf angelegt) oder null für ein leeres Dateisystem im Arbeitsspeicher.</param>
     /// <param name="cwd">Arbeitsverzeichnis im Prozess (absolut, wird angelegt) oder null für "/".</param>
     public static Outcome Run(byte[] elf, string[] argv, string[] envp, ITextOutput output, int timeoutSeconds, ByteSink? mirror = null,
-        string? root = null, string? cwd = null, string? exePath = null, ILinuxFileStore? store = null, IDisposable? lease = null)
+        string? root = null, string? cwd = null, string? exePath = null, ILinuxFileStore? store = null, IDisposable? lease = null,
+        bool holdData = false)
     {
         // Run übernimmt die Bindung immer, auch wenn schon ein Programm läuft (Review B2, P2): Der Aufrufer hat sie abgegeben.
         if (!LinuxRunGate.TryEnter(ref busy, lease))
@@ -1101,7 +1102,7 @@ internal static unsafe class CosmosLinuxRun
         Running? run = null;
         try
         {
-            if (root != null && !TryHoldData())
+            if ((root != null || holdData) && !TryHoldData())
             {
                 return new Outcome(false, string.Empty, "/data wird gerade ausgehaengt oder gesperrt");
             }
@@ -1291,13 +1292,6 @@ internal static unsafe class CosmosLinuxRun
             return null;
         }
 
-        // Nach allen Pruefungen: Ohne Sperre (Aushaengen laeuft, anderer Lauf) gibt es kein Home, wie bei jedem anderen Grund.
-        if (!TryHoldData())
-        {
-            Serial("LINUXRUN HOME off: /data gesperrt oder belegt");
-            return null;
-        }
-
         return new HomeGrant { Account = account.Value!, Folders = folders };
     }
 
@@ -1308,19 +1302,6 @@ internal static unsafe class CosmosLinuxRun
     /// nennt den Grund: Ein halbes Home wäre schlimmer als keins.
     /// </summary>
     private static ILinuxFileStore MountHome(PackageRootStore root, HomeGrant? home, ref string[] envp)
-    {
-        ILinuxFileStore store = MountHomeStores(root, home, ref envp);
-
-        // Ohne eingehaengtes Home liegt nichts offen auf /data; die Sperre aus PrepareHome faellt wieder weg.
-        if (home != null && ReferenceEquals(store, root))
-        {
-            ReleaseDataHold();
-        }
-
-        return store;
-    }
-
-    private static ILinuxFileStore MountHomeStores(PackageRootStore root, HomeGrant? home, ref string[] envp)
     {
         if (home == null)
         {
