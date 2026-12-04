@@ -222,7 +222,7 @@ index f643c68..517745a 100644
 +        } else {
 +            canvas.fill_rounded_rect(tile, 4, tab.color);
 +            auto x = tile.x + (tile.w - font.glyph(tab.initial).advance) / 2;
-+            font.draw_glyph(canvas, x, tile.y + (tile.h - font.line_height()) / 2 + font.ascent(), tab.initial, 0xffffff);
++            font.draw(canvas, x, tile.y + (tile.h - font.line_height()) / 2 + font.ascent(), &tab.initial, 1, 0xffffff);
 +        }
 +        auto close = layout.close_rect(slot);
 +        text({ tile.right() + 6, rect.y, close.x - tile.right() - 8, rect.h }, tab.title, theme.text);
