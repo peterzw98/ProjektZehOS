@@ -351,14 +351,15 @@ internal static unsafe class CosmosLinuxRun
                 return ResultErr.CreateFailure(ResultCode.Failure, "run --pkg: " + resolved.Value.Path + " ist keine ausfuehrbare Paketdatei");
             }
 
-            var store = new PackageRootStore(lease.Index, new MemoryFileStore());
-            ResultObject<byte[]> elf = ReadPackageFile(store, resolved.Value.Path);
+            var packageRoot = new PackageRootStore(lease.Index, new MemoryFileStore());
+            ResultObject<byte[]> elf = ReadPackageFile(packageRoot, resolved.Value.Path);
             if (!elf.IsOK())
             {
                 return elf.Status;
             }
 
             string exe = "/" + resolved.Value.Path;
+            ILinuxFileStore store = MountHome(packageRoot, PrepareHome(lease, exe), ref envp);
             string[] argv = [path, .. arguments[1..]];
             if (shell != null)
             {
@@ -590,7 +591,8 @@ internal static unsafe class CosmosLinuxRun
 
             string path = resolved.Value.Path;
             ProjektZeh.Packages.PackageIndexLease owned = lease;
-            new Thread(() => LoadAndRun(owned, path, windows)).Start();
+            HomeGrant? home = PrepareHome(lease, "/" + path); // N7-home: hier auf der Hauptschleife, nicht im Startthread
+            new Thread(() => LoadAndRun(owned, path, windows, home)).Start();
             started = true;
             return null;
         }
@@ -623,13 +625,13 @@ internal static unsafe class CosmosLinuxRun
     /// N3-F: Thread eines Menüstarts. Besitzt <paramref name="lease"/> und den Platz in <c>busy</c>; beides gibt bei einem Fehler vor dem Start
     /// dieser Thread frei, nach dem Start der Lauf selbst (<see cref="Body"/>).
     /// </summary>
-    private static void LoadAndRun(ProjektZeh.Packages.PackageIndexLease lease, string path, IZehosWindowHost windows)
+    private static void LoadAndRun(ProjektZeh.Packages.PackageIndexLease lease, string path, IZehosWindowHost windows, HomeGrant? home)
     {
         bool running = false;
         try
         {
-            var store = new PackageRootStore(lease.Index, new MemoryFileStore());
-            ResultObject<byte[]> elf = ReadPackageFile(store, path);
+            var packageRoot = new PackageRootStore(lease.Index, new MemoryFileStore());
+            ResultObject<byte[]> elf = ReadPackageFile(packageRoot, path);
             if (!elf.IsOK())
             {
                 Serial("LINUXRUN FAILED " + elf.Status.Message);
@@ -639,6 +641,7 @@ internal static unsafe class CosmosLinuxRun
             string exe = "/" + path;
             string[] argv = [exe];
             string[] envp = [.. Environment];
+            ILinuxFileStore store = MountHome(packageRoot, home, ref envp);
             ReserveKernelPages();
             if (!Prepare(elf.Value!, argv, envp, null, store, out UserImage? image, out string why))
             {
@@ -1201,6 +1204,101 @@ internal static unsafe class CosmosLinuxRun
             // Zuletzt: danach darf ein neues run beginnen.
             Release(run);
         }
+    }
+
+    /// <summary>Freigegebenes Home eines Paketlaufs (<see cref="PrepareHome"/>): Konto und die einzuhängenden Ordner.</summary>
+    private sealed class HomeGrant
+    {
+        public required LinuxHomeAccount Account { get; init; }
+
+        public required LinuxHomeFolder[] Folders { get; init; }
+    }
+
+    /// <summary>
+    /// N7-home: Home für den Start von <paramref name="exePath"/>, wenn dessen Paket <c>capability=files</c> trägt und der Kernel ein Konto
+    /// freigibt (<see cref="LinuxHome.Prepare"/>: angemeldet, /data eingebunden, Ordner angelegt und wie eine Prozesswurzel geprüft).
+    /// Auf der Hauptschleife vor dem Start aufrufen. Ohne Freigabe null und, nur bei Paketen mit der Fähigkeit, eine Zeile mit dem Grund.
+    /// </summary>
+    private static HomeGrant? PrepareHome(ProjektZeh.Packages.PackageIndexLease lease, string exePath)
+    {
+        ProjektZeh.Packages.PackageManifest2? manifest = PackageOf(exePath, lease);
+        if (manifest == null || !manifest.AllowsFiles)
+        {
+            return null;
+        }
+
+        LinuxHomeFolder[] folders = LinuxHome.Folders(manifest.Id);
+        if (LinuxHome.Prepare is not { } prepare)
+        {
+            Serial("LINUXRUN HOME off: kein Kontodienst");
+            return null;
+        }
+
+        string[] names = new string[folders.Length];
+        for (int i = 0; i < folders.Length; i++)
+        {
+            names[i] = folders[i].Name;
+        }
+
+        ResultObject<LinuxHomeAccount> account = prepare(names);
+        if (!account.IsOK())
+        {
+            Serial("LINUXRUN HOME off: " + account.Status.Message);
+            return null;
+        }
+
+        return new HomeGrant { Account = account.Value!, Folders = folders };
+    }
+
+    /// <summary>
+    /// N7-home: hängt die Ordner von <paramref name="home"/> unter <c>/home/&lt;name&gt;</c> in <paramref name="root"/> ein (je ein
+    /// <see cref="DirectoryFileStore"/> mit eigenem Kontingent) und setzt <c>HOME</c> in <paramref name="envp"/>. <c>/home/&lt;name&gt;</c>
+    /// selbst liegt im Arbeitsspeicher. Scheitert ein Schritt, bleibt alles wie ohne Home (<c>HOME=/</c>, keine Einhängung) und eine Zeile
+    /// nennt den Grund: Ein halbes Home wäre schlimmer als keins.
+    /// </summary>
+    private static ILinuxFileStore MountHome(PackageRootStore root, HomeGrant? home, ref string[] envp)
+    {
+        if (home == null)
+        {
+            return root;
+        }
+
+        LinuxHomeAccount account = home.Account;
+        if (!LinuxHome.WithHome(envp, account.Name, out string[] withHome))
+        {
+            Serial("LINUXRUN HOME off: HOME selbst gesetzt");
+            return root;
+        }
+
+        string relative = LinuxHome.RelativeHome(account.Name);
+        foreach (string directory in new[] { "home", relative })
+        {
+            long made = root.CreateDirectory(directory, 0x1ED);
+            if (made < 0 && made != -LinuxErrno.EEXIST)
+            {
+                Serial("LINUXRUN HOME off: /" + directory + " errno " + (-made));
+                return root;
+            }
+        }
+
+        ILinuxFileStore store = root;
+        foreach (LinuxHomeFolder folder in home.Folders)
+        {
+            string disk = account.Directory + "/" + folder.Name;
+            ResultObject<DirectoryFileStore> opened = DirectoryFileStore.Open(disk, new CosmosLinuxDiskLinks(disk), account.Comparison,
+                DirectoryFileStore.DefaultMaxFileBytes, folder.QuotaBytes);
+            if (!opened.IsOK())
+            {
+                Serial("LINUXRUN HOME off: " + disk + ": " + opened.Status.Message);
+                return root;
+            }
+
+            store = new MountPointStore(store, relative + "/" + folder.Name, opened.Value!);
+        }
+
+        envp = withHome;
+        Serial("LINUXRUN HOME /" + relative);
+        return store;
     }
 
     /// <summary>

@@ -1,0 +1,107 @@
+using System;
+using System.Collections.Generic;
+using ProjektZeh.Shared;
+
+namespace ProjektZeh.Processes;
+
+/// <summary>Konto für das Home eines Paketlaufs: Name (für <c>/home/&lt;name&gt;</c>) und Home-Ordner auf der Platte.</summary>
+internal readonly record struct LinuxHomeAccount(string Name, string Directory, StringComparison Comparison);
+
+/// <summary>Ein Ordner, der aus dem Home auf der Platte in die Prozesswurzel eingehängt wird.</summary>
+internal readonly record struct LinuxHomeFolder(string Name, long QuotaBytes);
+
+/// <summary>
+/// N7-home: dauerhaftes <c>/home/&lt;name&gt;</c> eines Paketlaufs mit <c>capability=files</c> (Entscheid lead1, 4.12.). Eingehängt
+/// werden nur zwei Ordner aus dem Home des angemeldeten Kontos, je als eigener Plattenspeicher: <c>~/.&lt;paket-id&gt;</c> (Profil,
+/// für Ladybird <c>~/.ladybird</c>) und <c>~/Downloads</c>. Der Rest von <c>/home/&lt;name&gt;</c> liegt wie <c>/tmp</c> im
+/// Arbeitsspeicher und endet mit dem Lauf; so landet nichts ungewollt auf der Platte und das Paket sieht keine anderen Dateien des Kontos.
+/// Plattformunabhängig, damit die Hosttests Namen, Umgebung und Grenzen prüfen; Einhängen und Rechteprüfung macht der Kernel.
+/// </summary>
+internal static class LinuxHome
+{
+    public const string DownloadsFolder = "Downloads";
+
+    /// <summary>
+    /// Kontingent für <c>~/Downloads</c>: so viele Bytes darf ein Lauf den Ordner netto wachsen lassen (je Start, Löschen gibt frei;
+    /// vorhandene Dateien zählen nicht). 64 MiB nach Entscheid lead1; eine größere Zahl ist nur diese Konstante.
+    /// </summary>
+    public const long DownloadsQuotaBytes = 64L << 20;
+
+    /// <summary>Kontingent für das Profil <c>~/.&lt;paket-id&gt;</c> je Start (wie jede Plattenwurzel, Lesezeichen und Einstellungen).</summary>
+    public const long ProfileQuotaBytes = 64L << 20;
+
+    /// <summary>Profilordner des Pakets: <c>.</c> und die Paket-ID (gültige IDs sind klein, ASCII, ohne '/').</summary>
+    public static string ProfileFolder(string packageId) => "." + packageId;
+
+    /// <summary>Die eingehängten Ordner, Profil zuerst.</summary>
+    public static LinuxHomeFolder[] Folders(string packageId) =>
+        [new(ProfileFolder(packageId), ProfileQuotaBytes), new(DownloadsFolder, DownloadsQuotaBytes)];
+
+    /// <summary>Kontoname, der als Pfadteil taugt: wie <c>AccountService</c> 1–32 Zeichen aus <c>A–Z a–z 0–9 _ -</c>.</summary>
+    public static bool IsValidName(string? name)
+    {
+        if (string.IsNullOrEmpty(name) || name.Length > 32)
+        {
+            return false;
+        }
+
+        foreach (char c in name)
+        {
+            bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+            if (!ok)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Pfad des Homes in der Prozesswurzel, relativ (wie die Speicher ihn sehen): <c>home/&lt;name&gt;</c>.</summary>
+    public static string RelativeHome(string name) => "home/" + name;
+
+    /// <summary>
+    /// Umgebung mit Home: <c>HOME=/home/&lt;name&gt;</c> statt des Standards <c>HOME=/</c>, dazu <c>XDG_DATA_HOME=/.local/share</c> und
+    /// <c>XDG_CONFIG_HOME=/.config</c>, damit Daten und Einstellungen nach XDG (Ladybirds sqlite-Profil, Konfiguration) wie bisher
+    /// im Arbeitsspeicher bleiben und nicht über <c>$HOME/.local</c> im Home landen. Ein selbst gesetzter Wert (<c>run --pkg HOME=…</c>)
+    /// bleibt; dann gilt kein Home und das Ergebnis ist false.
+    /// </summary>
+    public static bool WithHome(string[] environment, string name, out string[] result)
+    {
+        int home = Array.IndexOf(environment, "HOME=/");
+        if (home < 0 || !IsValidName(name))
+        {
+            result = environment;
+            return false;
+        }
+
+        var env = new List<string>(environment);
+        env[home] = "HOME=/" + RelativeHome(name);
+        AddIfMissing(env, "XDG_DATA_HOME", "/.local/share");
+        AddIfMissing(env, "XDG_CONFIG_HOME", "/.config");
+        result = env.ToArray();
+        return true;
+    }
+
+    private static void AddIfMissing(List<string> env, string name, string value)
+    {
+        string prefix = name + "=";
+        foreach (string entry in env)
+        {
+            if (entry.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                return;
+            }
+        }
+
+        env.Add(prefix + value);
+    }
+
+    /// <summary>
+    /// Vom Kernel gesetzt: Konto für ein Home, nur mit angemeldetem Desktopkonto und eingebundenem /data. Legt die Ordner aus
+    /// <paramref name="folders"/> unter dem Home des Kontos über den Dateidienst an (mit Rechteeintrag des Kontos) und prüft jeden wie
+    /// eine Prozesswurzel (<c>FileService.AuthorizeProcessRoot</c>). Fehler mit Grund, wenn kein Home eingehängt werden darf.
+    /// Null ohne Linux-Lauf oder vor dem Start der Dienste.
+    /// </summary>
+    public static Func<string[], ResultObject<LinuxHomeAccount>>? Prepare { get; set; }
+}
