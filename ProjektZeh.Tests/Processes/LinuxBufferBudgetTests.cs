@@ -106,15 +106,43 @@ public sealed class LinuxBufferBudgetTests
         Assert.AreEqual(200, w2.Write(new byte[200]), "was in den Anfangsring passt, geht");
 
         Assert.AreEqual(3000, r1.ReadInput(new byte[4096]));
-        Assert.AreEqual(4096 - 256, budget.Used, "der Ring schrumpft beim Leeren nicht");
+        Assert.AreEqual(0, budget.Used, "der geleerte Ring fällt auf die Anfangsgröße zurück und gibt die Buchung frei");
         r1.Close();
-        Assert.AreEqual(0, budget.Used, "das Leseende gibt den Ring frei");
+        Assert.AreEqual(0, budget.Used);
         Assert.AreEqual(0, w2.PollEvents(LinuxPipe.PollOut), "poll verlangt Platz für PIPE_BUF: 200 + 4096 brauchte einen 8192er Ring");
         Assert.AreEqual(3000, w2.Write(new byte[3000]));
         Assert.AreEqual(3200, r2.ReadInput(new byte[8192]));
         w1.Close();
         w2.Close();
         r2.Close();
+        Assert.AreEqual(0, budget.Used);
+    }
+
+    [TestMethod]
+    public void GeleerteGewachsenePipesHaltenDieGrenzeNichtBesetzt()
+    {
+        // Review-P2: Viele einmal gewachsene, dann geleerte Pipes (z. B. über fork offen) dürfen die Grenze nicht füllen, sonst
+        // bliebe jedes weitere Senden des Laufs stehen, obwohl nichts gepuffert ist.
+        var budget = new LinuxBufferBudget(4096);
+        var pipes = new (LinuxPipeReader R, LinuxPipeWriter W)[8];
+        for (int i = 0; i < pipes.Length; i++)
+        {
+            pipes[i] = LinuxPipe.Create(null, true, budget);
+            Assert.AreEqual(3000, pipes[i].W.Write(new byte[3000]), $"Pipe {i}");
+            Assert.AreEqual(3000, pipes[i].R.ReadInput(new byte[4096]));
+            Assert.AreEqual(0, budget.Used, $"Pipe {i} geleert");
+        }
+
+        var (a, b) = LinuxUnixSocket.CreatePair(Stream, false, 1, budget);
+        Assert.AreEqual(1000, Send(a, 1000), "Senden geht weiter");
+        Assert.AreEqual(1000, Receive(b, 4096));
+        foreach (var (r, w) in pipes)
+        {
+            Assert.AreNotEqual(0, w.PollEvents(LinuxPipe.PollOut));
+            w.Close();
+            r.Close();
+        }
+
         Assert.AreEqual(0, budget.Used);
     }
 }

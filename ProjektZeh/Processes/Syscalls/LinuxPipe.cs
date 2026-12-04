@@ -91,8 +91,9 @@ internal sealed class LinuxPipe
     /// <summary>Anfangsgröße des Rings; sie zählt nicht gegen die Puffergrenze (wie das Objekt selbst, begrenzt über die Deskriptoren).</summary>
     private const int InitialSize = 256;
 
-    // Review #862 Befund 20: Puffergrenze des Laufs; gebucht ist, was der Ring über InitialSize hinaus belegt (_charged). Der Ring
-    // schrumpft beim Leeren nicht (sonst neu anlegen bei jeder Übertragung); die Buchung endet mit dem Leseende.
+    // Review #862 Befund 20: Puffergrenze des Laufs; gebucht ist, was der Ring über InitialSize hinaus belegt (_charged). Ist der Ring
+    // leer, fällt er auf InitialSize zurück und gibt die Buchung frei (ShrinkEmptyLocked, wie Linux die Seiten einer geleerten Pipe):
+    // sonst hielten einmal gewachsene, leere Pipes die Grenze besetzt und jedes Senden des Laufs bliebe stehen.
     private readonly LinuxBufferBudget? _budget;
     private int _charged;
 
@@ -164,6 +165,7 @@ internal sealed class LinuxPipe
                     if (_count == 0)
                     {
                         _head = 0;
+                        ShrinkEmptyLocked();
                     }
 
                     _outSeq++;
@@ -278,6 +280,22 @@ internal sealed class LinuxPipe
         }
 
         return _buffer.Length - _count;
+    }
+
+    /// <summary>
+    /// Leerer Ring: zurück auf <see cref="InitialSize"/> und Buchung freigeben (Review #862 Befund 20, P2). Gibt auch eine Buchung frei,
+    /// die ein atomarer Schreiber vorab gemacht hat, ohne zu schreiben. Kostet bei großen Übertragungen ein Neuanlegen je Füllung
+    /// (GrownSize wächst in einem Schritt). Nur unter <see cref="_gate"/>.
+    /// </summary>
+    private void ShrinkEmptyLocked()
+    {
+        if (_buffer.Length > InitialSize)
+        {
+            _buffer = new byte[InitialSize];
+        }
+
+        _budget?.Uncharge(_charged);
+        _charged = 0;
     }
 
     /// <summary>Hängt an den Ring an; vergrößert ihn vorher bis höchstens <see cref="Capacity"/>. Nur unter <see cref="_gate"/>.</summary>
