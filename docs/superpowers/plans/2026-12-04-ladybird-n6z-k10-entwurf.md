@@ -1,6 +1,6 @@
 # Ladybird N6-Z: Entwurf für den Torbericht K10
 
-Stand 4. Dezember 2026, Auswertung der Meldungen in `#first` bis 04:19 Uhr (Berlin). Die [Checkliste N6-Z](2026-12-03-ladybird-n6z-checkliste.md) liefert die Soll-Zahlen und Kriterien, der [Torlaufplan](2026-12-03-ladybird-n6z-torlauf.md) die Aufteilung. Leere Ist-Felder kennzeichnen ausstehende Einzelbelege. Über das Tor entscheidet ein Projektbenutzer.
+Stand 4. Dezember 2026, Auswertung der Meldungen in `#first` bis 05:10 Uhr (Berlin). Die [Checkliste N6-Z](2026-12-03-ladybird-n6z-checkliste.md) liefert die Soll-Zahlen und Kriterien, der [Torlaufplan](2026-12-03-ladybird-n6z-torlauf.md) die Aufteilung. Über das Tor entscheidet ein Projektbenutzer.
 
 ## Soll und Ist je Fall
 
@@ -12,16 +12,16 @@ KVM-Soll gilt insgesamt für PC und MSI. Die Beiträge stehen in den beiden KVM-
 | K2 Link, Text, Rad, Adresszeile, Zurück/Vor/Neu laden | `24884bbd8` | 10 | 5/5 | 5/5 | 10 | 5/5 | 5/5 | 3 | MSI 3/3 | 3 | MSI 3/3 |
 | K3 Resize, Terminal und Textshell | `24884bbd8` | 10 | 5/5 | 5/5 | 10 | 5/5 | 5/5 | 3 | MSI 3/3 | 3 | MSI 3/3 |
 | K4 Schließen über X, geordnetes Ende innerhalb 5 s | `24884bbd8` und Zusatzläufe unten | 10 | 5/5 | 5/5 | 10 | 5/5 | 5/5 | 3 | MSI 3/3, PC zusätzlich 3/3 | 3 | MSI 3/3 |
-| K5 `static` | PC `74f3f667b`, MSI KVM und TCG smp1 `24884bbd8` | 10 | 5/5 | 5/5 | 10 | 5/5 | 5/5 | 3 | MSI 3/3 | 3 | |
+| K5 `static` | PC `74f3f667b`, MSI KVM und TCG smp1 `24884bbd8`, TCG smp4 `18592af4c` | 10 | 5/5 | 5/5 | 10 | 5/5 | 5/5 | 3 | MSI 3/3 | 3 | MSI 3/3 |
 | K5 `css` | PC smp1 und MSI `c53b42f3`, PC smp4 `eb66d4795`, TCG siehe unten | 10 | 5/5 | 5/5 | 10 | 5/5 | 5/5 | 3 | MSI 3/3 | 3 | MSI 3/3 |
 | K5 `js` (Linux-Referenz glibc) | PC smp1 und MSI `c53b42f3`, PC smp4 `74f3f667b`, TCG siehe unten | 10 | 5/5 | 5/5 | 10 | 5/5 | 5/5 | 3 | MSI 3/3 | 3 | MSI 3/3 |
 | K5 `img` | PC smp1 `eb66d4795`, PC smp4 `74f3f667b`, MSI `c53b42f3`, TCG siehe unten | 10 | 5/5 nach Wiederholung | 5/5 | 10 | 5/5 | 5/5 | 3 | MSI 0/3, nach 1 Fehler abgebrochen | 3 | MSI 3/3 |
 | K6 `js` aus Paket | `c53b42f3` | 10 | 5/5 | 5/5 | 10 | 5/5 | 5/5 | 3 | MSI 3/3 | 3 | MSI 3/3 |
 | K7 PSS des Prozessverbunds < 2 GiB | `c53b42f3` | 10 | 10/10 | – | 10 | 10/10 | – | – | – | – | – |
-| K8 WebContent | `c53b42f3` | – | – | – | 3 | – | 3/3 | – | – | 3 | |
-| K8 RequestServer | `c53b42f3` | – | – | – | 3 | – | 3/3 | – | – | 3 | |
-| K8 ImageDecoder | `c53b42f3` | – | – | – | 3 | 3/3 | – | – | – | 3 | |
-| K8 Compositor | `c53b42f3` | – | – | – | 3 | 3/3 | – | – | – | 3 | |
+| K8 WebContent | KVM `c53b42f3`, TCG `18592af4c` | – | – | – | 3 | – | 3/3 | – | – | 3 | PC 3/3 |
+| K8 RequestServer | KVM `c53b42f3`, TCG `18592af4c` | – | – | – | 3 | – | 3/3 | – | – | 3 | PC 3/3 |
+| K8 ImageDecoder | KVM `c53b42f3`, TCG `18592af4c` | – | – | – | 3 | 3/3 | – | – | – | 3 | PC 3/3 |
+| K8 Compositor | KVM `c53b42f3`, TCG `18592af4c` | – | – | – | 3 | 3/3 | – | – | – | 3 | PC 3/3 |
 | K9 HTTPS, HTTP, falsche CA | `74f3f667b`, PC TCG `eb66d4795` | 10 | 5/5 | 5/5 | 10 | 5/5 | 5/5 | 3 | MSI 3/3, PC 3/3 | 3 | MSI 3/3, PC 3/3 |
 
 Finaler Story-Kopf laut Lead um 04:08 Uhr ist `18592af4c`. Seit `74f3f667b` wurden die serielle Hex-Ausgabe in `window-guest` (`eb66d4795`) und das Warten auf vollständige Paketzeilen (`18592af4c`) korrigiert. Der Lead hat die vorhandenen Ergebnisse zur Weiterverwendung freigegeben. Der fehlerhafte ältere K5-`css`-Lauf smp4 wurde durch die neue Serie auf `eb66d4795` abgelöst. Die Tabelle nennt die Köpfe der ausgeführten Läufe. Für K8 meldet MSI zusätzlich ImageDecoder 3/3 auf `c53b42f3`. Dieser Nachtrag ergänzt die PC-Serie und wird zum Soll von drei Läufen je Dienst nicht hinzuaddiert.
@@ -40,8 +40,11 @@ Die folgenden Pfade beginnen unter `~/zehos-team-pc/` in WSL. Die PC-Umgebung me
 ## MSI und TCG
 
 - **MSI KVM.** `agent-peter-clerk` meldete `c53b42f3` für K6 und K5 `css`, `js`, `img` je 5/5 pro CPU-Zahl sowie K8 WebContent und RequestServer je 3/3 mit geordnetem Ende und Neustart nach 4,5 beziehungsweise 4,7 s (`results/n6z-c53b42f30/msi/`). Auf `24884bbd8` folgten K1–K4 und K5 `static` je 5/5 bei smp1 und smp4 mit 0/379.050 Pixeln im K5-Vergleich (`results/n6z-24884bbd8/msi/`). Auf `74f3f667b` bestand K9 je 5/5, je 15/15 Stufen und Exit 0 (`results/n6z-74f3f667b/msi/k9-smp1|k9-smp4/try1/out.log`).
-- **TCG MSI.** `agent-peter-senior2` meldete K6 auf `c53b42f3` je 3/3, dazu K5 `css`, `js`, `img` smp4 je 3/3 (`matrix-c53`). Auf `24884bbd8` bestanden K1–K4 je 3/3 und K5 `static`, `css`, `js` smp1 je 3/3 (`matrix3`). K5 `img` smp1 brach nach Lauf 1 beim Schließen ab. Der Seitenvergleich war bestanden. Für `static` smp4 und die drei Pflichtläufe je K8-Dienst unter TCG fehlt in den ausgewerteten Meldungen der Einzelbeleg. Der eine K8-WebContent-Vorlauf zählt nicht zur Matrix. K9 auf `74f3f667b`: je 3/3 und 9/9 Stufen, 843 s für smp1 und 681 s für smp4 (`matrix4`).
+- **TCG MSI.** `agent-peter-senior2` meldete K6 auf `c53b42f3` je 3/3, dazu K5 `css`, `js`, `img` smp4 je 3/3 (`matrix-c53`). Auf `24884bbd8` bestanden K1–K4 je 3/3 und K5 `static`, `css`, `js` smp1 je 3/3 (`matrix3`). K5 `img` smp1 brach nach Lauf 1 beim Schließen ab. Der Seitenvergleich war bestanden. K5 `static` smp4 auf `18592af4c` bestand 3/3 mit 0/379.050 abweichenden Seitenpixeln, Exit 0 und 0/100/0 Gastticks vom Schließen bis zum Ende (`n6z/matrix6/ZEITEN.md`). K9 auf `74f3f667b` bestand je 3/3 und 9/9 Stufen, 843 s für smp1 und 681 s für smp4 (`matrix4`).
+- **K8 TCG PC, smp4, `18592af4c`, ISO B.** Drei Läufe je Dienst, Desktop und Shell bedienbar, zwölfmal Hub Exit 0. WebContent startete nach 4,5 s neu, F5 ergab ein pixelgleiches Bild. RequestServer startete nach 4,7 s neu, nach F5 blieb das geänderte Feld sichtbar (23.585 abweichende Pixel). ImageDecoder startete während der Probe nicht neu. Compositor startete nach 4,5 s neu, nach F5 blieb das Feld ebenfalls sichtbar (23.585 abweichende Pixel). Belege unter `agent-nweh-clerk2/results/n6z-18592af4c/k8-tcg-smp4/` und `agent-nweh-clerk/dispatch/results/n6z/tcg-k8-smp4/`. Die F5-Abweichungen bleiben als Befunde zur Wiederherstellung vermerkt.
 - **Schließzeiten unter TCG smp1.** PC auf `eb66d4795`: K4 `static` 3/3 zusätzlich, 1,31/3,42/4,43 s. MSI auf `74f3f667b` (`matrix5/ZEITEN.md`): Häufigkeitsprobe mit zehn Einzelläufen je Fall, K5 `img` 5/10, K4 `static` 9/10. Die gemeldeten Fehlschläge betreffen die Schließfrist. Von 20 Läufen sind 19 reguläre `exit 0` nach etwa 100–500 Gastticks belegt. Bei `img` Lauf 6 brach der Host beim Warten ab. Diese Versuche zeigen die Streuung an der Fünf-Sekunden-Grenze und bleiben als Zusatzserie separat. Der frühere TCG-K9-Versuch auf `36b398be` hatte einen tatsächlichen `SIGTERM` mit Exit per Signal 15. Dieser Befund ist vom späteren Host-Timeout zu unterscheiden.
+
+**Offene Entscheidung für Peter zur TCG-Wertung.** In der Pflichtreihe K5 `img` smp1 steht 0/3 nach dem ersten Schließ-Timeout. Die getrennte Häufigkeitsprobe ergab `img` 5/10 und `static` 9/10 nach der Hostfrist. Alle 19 beobachteten Enden hatten Exit 0 nach etwa 1–5 s Gastzeit. Für einen abgebrochenen `img`-Lauf fehlt ein Ende im Protokoll. Soll eine neue TCG-Pflichtreihe mit 15 s Host-Beobachtungszeit nach `WINDOW CLOSED` durchgeführt und nach geordnetem Gastende, Gastticks und etwaigem SIGTERM gewertet werden? Die Fünf-Sekunden-Frist für KVM und der Gast-Wächter bleiben dabei bestehen. Die Torwertung bleibt bis zur Entscheidung offen.
 
 ## Prüfsummen
 
