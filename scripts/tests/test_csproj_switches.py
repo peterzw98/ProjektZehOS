@@ -12,8 +12,13 @@ CSPROJ = ROOT / "ProjektZeh/ProjektZeh.csproj"
 
 
 def check(*props):
-    return subprocess.run(["dotnet", "msbuild", str(CSPROJ), "-nodeReuse:false", "-t:ZehOSCheckLinuxRunNeedsWasm", *props],
+    done = subprocess.run(["dotnet", "msbuild", str(CSPROJ), "-nodeReuse:false", "-t:ZehOSCheckLinuxRunNeedsWasm", *props],
                           capture_output=True, text=True, cwd=ROOT)
+    # Ohne den lokalen Cosmos-Feed (deploy/cosmos/feed, etwa im Lint-Job der CI) laesst sich das Projekt nicht auswerten:
+    # MSB4236 meldet das fehlende SDK. Das ist kein Befund ueber die Schalter.
+    if "MSB4236" in done.stdout + done.stderr:
+        raise unittest.SkipTest("Cosmos.Sdk nicht aufloesbar (lokaler Feed fehlt)")
+    return done
 
 
 @unittest.skipUnless(shutil.which("dotnet"), "dotnet fehlt")
