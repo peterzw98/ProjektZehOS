@@ -26,6 +26,12 @@ internal sealed class TerminalDescriptor : ILinuxAbortableInput, ILinuxTerminal
     private readonly ITextOutput _output;
     private readonly byte[] _line = new byte[MaxLine];
     private int _length;
+
+    // Schützt _line und _length (Lars-Review #862 P5): fd 1 und 2 aller Threads und Kinder eines Laufs sind dieses eine Objekt, und
+    // Systemaufrufe laufen auf mehreren CPUs. Sperrreihenfolge: _gate vor der Sperre der LinuxTerminalSession (SetPrompt, TakePrompt,
+    // Respond, WriteLine); die Sitzung ruft nie zurück. Lesen (ReadInput, WaitInput) läuft außerhalb, damit ein wartendes read keine
+    // Ausgabe anderer Threads aufhält.
+    private readonly object _gate = new();
     private volatile bool _closed;
 
     public TerminalDescriptor(ITextOutput output)
@@ -79,25 +85,29 @@ internal sealed class TerminalDescriptor : ILinuxAbortableInput, ILinuxTerminal
             return data.Length;
         }
 
-        Mirror?.Invoke(data);
-        Reclaim();
-        foreach (byte b in data)
+        lock (_gate)
         {
-            if (b == (byte)'\n')
+            // Unter der Sperre: Der Spiegel sieht die Aufrufe in derselben Reihenfolge wie die Zeilen.
+            Mirror?.Invoke(data);
+            Reclaim();
+            foreach (byte b in data)
             {
-                Emit();
-                continue;
-            }
+                if (b == (byte)'\n')
+                {
+                    Emit();
+                    continue;
+                }
 
-            if (_length == MaxLine && (_canonical || !Compact()))
-            {
-                EmitFull();
-            }
+                if (_length == MaxLine && (_canonical || !Compact()))
+                {
+                    EmitFull();
+                }
 
-            _line[_length++] = b;
-            if (b == (byte)'n' && IsStatusRequest())
-            {
-                AnswerStatusRequest();
+                _line[_length++] = b;
+                if (b == (byte)'n' && IsStatusRequest())
+                {
+                    AnswerStatusRequest();
+                }
             }
         }
 
@@ -113,10 +123,13 @@ internal sealed class TerminalDescriptor : ILinuxAbortableInput, ILinuxTerminal
     /// <summary>Gibt eine angefangene Zeile aus (Prozessende).</summary>
     public void Flush()
     {
-        Reclaim();
-        if (_length > 0)
+        lock (_gate)
         {
-            Emit();
+            Reclaim();
+            if (_length > 0)
+            {
+                Emit();
+            }
         }
     }
 
@@ -158,14 +171,17 @@ internal sealed class TerminalDescriptor : ILinuxAbortableInput, ILinuxTerminal
     /// </summary>
     private void PublishPrompt()
     {
-        if (_length > 0 && !_session!.InputReady)
+        lock (_gate)
         {
-            _session.SetPrompt(_line.AsSpan(0, _length).ToArray());
-            _length = 0;
+            if (_length > 0 && !_session!.InputReady)
+            {
+                _session.SetPrompt(_line.AsSpan(0, _length).ToArray());
+                _length = 0;
+            }
         }
     }
 
-    /// <summary>Holt eine nicht beantwortete Eingabeaufforderung zurück in die Zeile: Weitere Ausgaben setzen sie fort.</summary>
+    /// <summary>Holt eine nicht beantwortete Eingabeaufforderung zurück in die Zeile: Weitere Ausgaben setzen sie fort. Nur unter <see cref="_gate"/>.</summary>
     private void Reclaim()
     {
         byte[]? prompt = _session?.TakePrompt();
@@ -320,6 +336,7 @@ internal sealed class TerminalDescriptor : ILinuxAbortableInput, ILinuxTerminal
         return -1;
     }
 
+    /// <summary>Gibt die Zeile aus. Nur unter <see cref="_gate"/> (auch über Write, Flush, EmitFull).</summary>
     private void Emit()
     {
         string text = Encoding.UTF8.GetString(_line, 0, _length);

@@ -86,6 +86,7 @@
     <Compile Include="..\ProjektZeh\Processes\Syscalls\LinuxProcFiles.cs" Link="Processes\Syscalls\LinuxProcFiles.cs" />
     <Compile Include="..\ProjektZeh\Processes\LinuxProcView.cs" Link="Processes\LinuxProcView.cs" />
     <Compile Include="..\ProjektZeh\Processes\TerminalDescriptor.cs" Link="Processes\TerminalDescriptor.cs" />
+    <Compile Include="..\ProjektZeh\Processes\LinuxStartDeadline.cs" Link="Processes\LinuxStartDeadline.cs" />
     <Compile Include="..\ProjektZeh\Processes\LinuxTerminalSession.cs" Link="Processes\LinuxTerminalSession.cs" />
     <Compile Include="..\ProjektZeh\Processes\TerminalLine.cs" Link="Processes\TerminalLine.cs" />
     <Compile Include="..\ProjektZeh\Processes\Syscalls\IUserMemory.cs" Link="Processes\Syscalls\IUserMemory.cs" />

@@ -100,7 +100,7 @@ internal sealed class LinuxEventFd : ILinuxPollable, ILinuxStatusFlags, ILinuxIn
                     return -EAGAIN;
                 }
 
-                if (abort?.IsAborted == true)
+                if (LinuxInterrupt.Check(abort)) // Lars-Review #862 P9: auch ein anstehendes Signal beendet das Warten
                 {
                     return -EINTR;
                 }
@@ -136,7 +136,7 @@ internal sealed class LinuxEventFd : ILinuxPollable, ILinuxStatusFlags, ILinuxIn
                     return -EAGAIN;
                 }
 
-                if (abort?.IsAborted == true)
+                if (LinuxInterrupt.Check(abort)) // Lars-Review #862 P9: auch ein anstehendes Signal beendet das Warten
                 {
                     return -EINTR;
                 }
@@ -176,7 +176,7 @@ internal sealed class LinuxEventFd : ILinuxPollable, ILinuxStatusFlags, ILinuxIn
             while (Ready(events) == 0)
             {
                 long left = timeoutMs < 0 ? LinuxPipe.SliceMs : timeoutMs - LinuxPipe.ElapsedMs(start);
-                if (left <= 0 || abort?.IsAborted == true)
+                if (left <= 0 || LinuxInterrupt.Check(abort))
                 {
                     return false;
                 }
@@ -350,7 +350,7 @@ internal sealed class LinuxInotify : ILinuxPollable, ILinuxStatusFlags, ILinuxIn
                     return -EAGAIN;
                 }
 
-                if (abort?.IsAborted == true)
+                if (LinuxInterrupt.Check(abort)) // Lars-Review #862 P9: auch ein anstehendes Signal beendet das Warten
                 {
                     return -EINTR;
                 }
@@ -401,7 +401,7 @@ internal sealed class LinuxInotify : ILinuxPollable, ILinuxStatusFlags, ILinuxIn
             while ((_events.Count > 0 ? events & LinuxPipe.PollIn : 0) == 0)
             {
                 long left = timeoutMs < 0 ? LinuxPipe.SliceMs : timeoutMs - LinuxPipe.ElapsedMs(start);
-                if (left <= 0 || abort?.IsAborted == true)
+                if (left <= 0 || LinuxInterrupt.Check(abort))
                 {
                     return false;
                 }
