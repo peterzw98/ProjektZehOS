@@ -170,6 +170,14 @@ public:
   - Gespeichert wird in `/home/<benutzer>/Downloads/` (Entscheidung Peter, Frage 3), ohne Rückfrage-Dialog in P3. Der Ordner wird bei Bedarf angelegt.
 - **Abnahme:** Download einer 1-MiB-Datei vom Testserver mit stimmender SHA-256. Ein Abbruch durch einen Serverfehler zeigt den Fehlerzustand. KVM 3/3.
 
+Der B6-Bau `8a3c4744` verwendet den B5-Profilstand aus Story `d938ef0b`, das Diagnose-ISO SHA-256 `6dab072bec9e023bf6d80ac8f14f9d18d36c53280badd68fcd643127fbdcbf2c` und das lokal signierte Testrepo mit Katalog SHA-256 `9d2b073e3a387d4d78e56a02d6b96a6577e0465b5bb59abf043dfc2f5a960c26`. Nativbau ohne JIT, C++-Hostsuite und unabhängiger Nachreview bestanden.
+
+Die Gastprobe lädt synthetische Testdaten über den lokalen HTTP-Testserver. Nach Namenskollision müssen zwei unterschiedliche Dateien mit je 1 MiB erhalten bleiben. Ein Doppelklick auf „Entfernen“ der ersten Zeile lässt den zweiten Download zu Ende laufen. Ein absichtlich unterbrochener GET zeigt „Erneut“ und liefert beim zweiten Abruf eine vollständige Datei. Ein fehlerhafter POST wird nicht als GET wiederholt. Ein aktiver Download lässt sich abbrechen. Beim geordneten Fensterschließen werden aktive Downloads beendet. Nach regulärem Ausschalten prüft `mtype` auf der FAT32-Rohkopie die drei Dateien unter `::/home/tester/Downloads/`. Für `probe.bin` und `retry.bin` muss SHA-256 `0f238055e2bddf52de2159e96b6b757c87428418e609a3dd9691495fc65b5b37` gelten, für `probe (1).bin` `d7c25356a79aeb4b457dba38bb7f9ce7f828eeaf454d7ac82ceb758ed2f471e0`.
+
+Mit dem finalen Testkatalog bestanden drei von drei KVM-Läufen (vCPUs in Reihenfolge 4, 1, 4), jeweils mit den drei erwarteten Dateien und ohne Schreibreste auf der FAT32-Kopie. Nach dem Schließen des Browsers ließ sich die Shell für das geordnete Ausschalten benutzen. TCG, VMware, F4/Esc-Recovery und der Bedienablauf mit einem zweiten Fenster waren in dieser Serie nicht enthalten.
+
+Dateien werden mit `O_CREAT|O_EXCL` gegen Namenskollisionen reserviert. Während des Kopierens kann eine teilweise geschriebene Zieldatei sichtbar sein. Da Teil- und Zieldatei gleichzeitig unter demselben 64-MiB-Kontingent liegen, sind bei leerem Download-Ordner praktisch ungefähr 32 MiB pro Download möglich. Eine spätere Kernel-Unterstützung für `RENAME_NOREPLACE` könnte die doppelte Belegung vermeiden.
+
 ### N7-B7 Gasttests
 
 - `scripts/test-ladybird-window-guest.py` bekommt `--chrome P1|P2|P3` und klickt an den Rasterpunkten.
@@ -189,4 +197,4 @@ public:
 
 1. **Schrift:** DejaVu Sans proportional 13 px (Entwurf 2, von Peter abgenommen).
 2. **Suchmaschine:** Google.
-3. **Schreibbarer Ort:** Profilordner `/home/<benutzer>/.ladybird/`, Downloads in `/home/<benutzer>/Downloads/`. Dass `/home/<benutzer>/` im Gast schreibbar ist, ist nicht geprüft und gehört in die erste Abnahme von B5.
+3. **Schreibbarer Ort:** Profilordner `/home/<benutzer>/.ladybird/`, Downloads in `/home/<benutzer>/Downloads/`. Der normale Menüstart mit `capability=files` wurde für Lesezeichen in der [B5-Gastprobe](2026-12-04-ladybird-n7b5-persistenz.md) und für Downloads in B6 geprüft.
