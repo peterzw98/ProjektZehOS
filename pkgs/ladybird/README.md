@@ -149,6 +149,8 @@ Jede Stufe verwendet eine neu erzeugte FAT32-Platte und prüft standardmäßig d
 
 `ui-zehos-2-input.patch` erweitert den ZehOS-Worker um `zehos_poll_event`. Der Hub-Eventloop übernimmt die gepufferten Ereignisse für den aktiven View. Der Fensterhost verwendet die Textzeichen des ZehOS-Layouts, Maustasten und Koordinaten aus dem zuletzt gezeichneten Bild sowie die Schritte des Mausrads. Fokusverlust setzt gehaltene Tasten und Maustasten zurück. Die Größenänderung folgt in N6-E4.
 
+`ui-zehos-7-tabs.patch` bereitet die 40 Pixel hohe Tableiste aus N7-B4 vor. Plus und Strg+T öffnen einen Tab, Kreuz und Strg+W schließen ihn. Strg+Bild↑/↓ wechselt zwischen den Tabs. In der Überlaufliste wählen die Pfeiltasten und Enter. Zum Schließen der Liste den Pfeil erneut anklicken oder daneben klicken. Esc bleibt der ZehOS-Recovery vorbehalten. Die vorläufige Grenze von acht Tabs ist nach der PSS-Messung im Gast zu bestätigen.
+
 Für die Eingabeprobe ergänze `--input-fixture` sowohl beim Paketbau mit `--with-frontend` als auch beim Gastskript. Der Menüstart lädt dann [form.html](../../experiments/Ladybird.Probe/pages/form.html). Die Probe hält Shift beim Fokuswechsel, tippt `Abc`, scrollt abwärts und wieder zurück und öffnet anschließend den Link zu `static.html`. Bildvergleich und Schließprüfung laufen danach mit derselben Linux-Referenz wie in N6-E1.
 
 ## Netzprobe N6-F

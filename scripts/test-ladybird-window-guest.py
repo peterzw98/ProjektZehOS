@@ -32,12 +32,18 @@ FIELD_X = 400
 PAGES = ("static", "css", "js", "img")
 PAGE_URL = "file:///usr/lib/ladybird/share/Lagom/ladybird/{}.html"
 START_BACKGROUND = b"\xff\xff\xff"
+OPEN_PAGE_ATTEMPTS = 3
+OPEN_PAGE_WAIT = 20
 KLICK_PAGE = "file:///usr/lib/ladybird/share/Lagom/ladybird/klick.html"
 KLICK_OK = (30, 122, 60)
 # WindowManager.cs (PointerDown): Die unteren 5 Fensterzeilen sind Rand für die Größenänderung; davon
 # gehören 4 zum Inhalt (ContentHeight endet eine Zeile über dem Fensterrand). Diese Zeilen erreichen
 # die App nur im maximierten Fenster. Die tiefste klickbare Seitenzeile liegt deshalb 4 Zeilen höher.
 RESIZE_ROWS_IN_CONTENT = 4
+
+
+# Titelklick am linken Titelrand: Gestaffelte Terminals verdecken das Fenster bis auf wenige Pixel, x+30 traf das Terminal.
+TITLE_CLICK_X = 8
 
 
 class Chrome:
@@ -374,12 +380,20 @@ def check_resize(guest, helpers, background: bytes, chrome: Chrome, run: int) ->
     guest.shell()
     guest.pkg("native resolve /usr/bin/ladybird", "v2 resolve usr/lib/ladybird/bin/ladybird-zehos: ladybird ", 30)
     guest.desktop()
-    guest.qmp.click(x + 30, y - 20, *guest.size)
+    guest.qmp.click(x + TITLE_CLICK_X, y - 20, *guest.size)
     guest.qmp.move(8, 8, *guest.size)
 
 
+def serial_payload(output: str) -> bytes:
+    """Setzt die LINUXRUN-OUT-Hexzeilen zusammen; nur ganze Hexzeilen gerader Laenge zaehlen.
+
+    Eine verschraenkte serielle Zeile (z. B. SMP-Meldung mitten im Hex, K5 css smp4) wird verworfen statt ValueError."""
+    return b"".join(bytes.fromhex(value) for value in re.findall(r"^.*?LINUXRUN OUT ([0-9A-Fa-f]+)\s*$", output, re.M)
+                    if len(value) % 2 == 0)
+
+
 def frame_dimensions(output: str):
-    payload = b"".join(bytes.fromhex(value) for value in re.findall(r"LINUXRUN OUT ([0-9A-Fa-f]+)", output))
+    payload = serial_payload(output)
     return [tuple(map(int, frame.groups())) for frame in FRAME_DIMENSIONS.finditer(payload)]
 
 
@@ -405,12 +419,24 @@ def open_page(guest, picture, chrome: Chrome, run: int, page: str):
             time.sleep(1)
     if origin is None:
         raise RuntimeError("Startseite vor dem Seitenwechsel nicht sichtbar")
-    guest.qmp.key("ctrl", True)
-    try:
-        guest.qmp.tap("l")
-    finally:
-        guest.qmp.key("ctrl", False)
-    guest.qmp.line(PAGE_URL.format(page))
+    # Strg+L greift unter TCG nicht immer: nach der Eingabe warten und pruefen, ob die weisse Startseite
+    # verschwunden ist; sonst Fokus auf die Adresszeile erneut setzen (bis zu 3 Versuche).
+    for attempt in range(1, OPEN_PAGE_ATTEMPTS + 1):
+        guest.qmp.move(8, 8, *guest.size)
+        guest.qmp.key("ctrl", True)
+        try:
+            guest.qmp.tap("l")
+        finally:
+            guest.qmp.key("ctrl", False)
+        time.sleep(1)
+        guest.qmp.line(PAGE_URL.format(page))
+        until = time.monotonic() + OPEN_PAGE_WAIT
+        while time.monotonic() < until:
+            time.sleep(1)
+            frame = picture(guest.shot(f"ladybird-seite-{run}-{attempt}"))
+            if content_origin(frame, START_BACKGROUND, chrome) is None:
+                return origin
+        print(f"open_page: Seitenwechsel nach Versuch {attempt} nicht sichtbar", flush=True)
     return origin
 
 
@@ -424,7 +450,7 @@ def check_window(guest, helpers, compare, reference: Path, background: bytes, ch
     guest.wait("LINUXRUN BEGIN /usr/lib/ladybird/bin/ladybird-zehos", 180, mark)
     guest.wait("LINUXRUN OUT " + FRAME_MARK.hex().upper(), 180, mark)
     output = helpers["rechner"].serial_since(guest, mark)
-    payload = b"".join(bytes.fromhex(value) for value in re.findall(r"LINUXRUN OUT ([0-9A-Fa-f]+)", output))
+    payload = serial_payload(output)
     stride = re.search(FRAME_MARK + rb"(\d+)", payload)
     if not stride or not FRAME_SIZE[0] <= int(stride[1]) <= 4096:
         raise RuntimeError("Kein gueltiger Stride im ersten Frame")
@@ -440,7 +466,7 @@ def check_window(guest, helpers, compare, reference: Path, background: bytes, ch
         front = content_origin(frame, background, chrome)
         if front is not None:
             fx, fy = chrome.window(front)
-            guest.qmp.click(fx + 30, fy - 20, *guest.size)
+            guest.qmp.click(fx + TITLE_CLICK_X, fy - 20, *guest.size)
             guest.qmp.move(8, 8, *guest.size)
     if not (input_fixture or navigation_fixture or full_fixture):
         guest.qmp.move(8, 8, *guest.size)

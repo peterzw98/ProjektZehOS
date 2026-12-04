@@ -9,7 +9,8 @@ eine frische Datenplatte (qcow2 aus vvfat; vorhandene Images werden nicht gelese
   zprobe 1.0.0-r1  usr/bin/zprobe  endet nach dem Schliessen des Fensters selbst (should_exit)
   zstur  1.0.0-r1  usr/bin/zstur   ignoriert should_exit und SIGTERM und startet dann einen Kindprozess
 Ablauf: pkg native update/install, Desktop, Startmenue "zprobe": erstes Bild (Farbe in der Fenstermitte), Taste und Mausklick
-kommen als Ereignis an, Schliessen ueber X -> Programm endet mit exit 0 ohne Signal. Startmenue "zstur": Schliessen ueber X
+kommen als Ereignis an; Bildbestaetigung (ZEHOS_EV_FRAME) 1000x700 vor dem ersten Klick, nach dem Klick zeigt die App Bilder 500x350,
+die Bestaetigung dafuer kommt und ein zweiter Klick in die Mitte hat Koordinaten im halben Bild, Schliessen ueber X -> Programm endet mit exit 0 ohne Signal. Startmenue "zstur": Schliessen ueber X
 -> nach 5 s SIGTERM an beide Prozesse des Laufs, nach weiteren 2 s SIGKILL, Lauf endet mit signal 9. Zuletzt startet
 "zprobe" erneut (der Lauf ist wieder frei) und endet ueber X. Marken im seriellen Protokoll: "LINUXRUN BEGIN/OUT/END",
 "LINUXRUN WINDOW CLOSED/SIGTERM/SIGKILL"; die Ausgaben der App ("ZPROBE ...") stehen hexkodiert in "LINUXRUN OUT".
@@ -113,6 +114,20 @@ def pixel(png: Path, x: int, y: int) -> tuple:
     return tuple(raw[offset:offset + 3])
 
 
+def check_frames(lines: list) -> None:
+    """Erwartet: shown 1000x700, Klick im 1000x700-Bild, shown 500x350, Klick im 500x350-Bild (Mitte, +-2 Pixel)."""
+    def parts(line):
+        return [int(v) for v in line.split()[2:]]
+    if len(lines) < 4 or not (lines[0].startswith("ZPROBE shown") and lines[1].startswith("ZPROBE button")
+                              and lines[2].startswith("ZPROBE shown") and lines[3].startswith("ZPROBE button")):
+        raise RuntimeError(f"Reihenfolge Bildbestaetigung/Klick falsch: {lines}")
+    first, click1, second, click2 = (parts(line) for line in lines[:4])
+    if first[1:] != [1000, 700] or second[1:] != [500, 350] or second[0] <= first[0]:
+        raise RuntimeError(f"Bildbestaetigungen falsch: {lines}")
+    if abs(click1[1] - 500) > 2 or abs(click1[2] - 350) > 2 or abs(click2[1] - 250) > 2 or abs(click2[2] - 175) > 2:
+        raise RuntimeError(f"Klickkoordinaten passen nicht zum bestaetigten Bild: {lines}")
+
+
 def start(guest, name: str) -> int:
     """Startmenue: Name suchen, Enter; wartet auf Start und erstes Bild. Liefert die Marke vor dem Start."""
     mark = guest.mark()
@@ -182,6 +197,23 @@ def main() -> int:
         wait_output(guest, "ZPROBE key ", 20, mark)
         guest.qmp.click(*CONTENT_CENTRE, *guest.size)
         wait_output(guest, "ZPROBE button ", 20, mark)
+        # Bildbestaetigung: die App wechselt nach dem Klick auf 500x350; erst nach "shown ... 500 350" gelten Klicks im halben Bild.
+        # Anker auf die shown-Zeile: " 500 350" allein traefe schon die Klickzeile "ZPROBE button 1 500 350".
+        wait_frame = time.monotonic()
+        while not any(line.startswith("ZPROBE shown ") and line.endswith(" 500 350")
+                      for line in output_since(guest, mark).splitlines()):
+            if time.monotonic() - wait_frame > 20:
+                raise TimeoutError(f"Bildbestaetigung 500x350 fehlt nach 20 s; bisher {output_since(guest, mark)!r}")
+            time.sleep(0.2)
+        guest.qmp.click(*CONTENT_CENTRE, *guest.size)
+        wait_frames = time.monotonic()
+        while time.monotonic() - wait_frames < 20:
+            lines = [line for line in output_since(guest, mark).splitlines() if line.startswith(("ZPROBE button", "ZPROBE shown"))]
+            if len(lines) >= 4:
+                break
+            time.sleep(0.2)
+        check_frames(lines)
+        guest.log("Bildbestaetigung: " + " | ".join(lines))
         guest.log("Taste und Mausklick angekommen: " + " | ".join(
             line for line in output_since(guest, mark).splitlines() if line.startswith(("ZPROBE key", "ZPROBE button"))))
         close_normal(guest, "zprobe", mark)

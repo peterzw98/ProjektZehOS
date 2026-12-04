@@ -46,7 +46,7 @@ function width(f){var s=document.createElement('span');s.style.cssText='position
   s.textContent='mmmmmmmmmmlli';document.body.appendChild(s);var w=s.getBoundingClientRect().width;s.remove();return w}
 function report(){
   var q='scheme=%(scheme)s&imgok='+imgok+'&loaded='+loaded+'&failed='+failed+'&dv='+width("'DejaVu Sans',monospace")+'&mono='+width('monospace')
-       +'&dvs='+width("'DejaVu Sans',serif")+'&serif='+width('serif');
+       +'&dvs='+width("'DejaVu Sans',serif")+'&serif='+width('serif')+'&href='+encodeURIComponent(location.href);
   new Image().src='/report?'+q;
 }
 var imgok=0, imgbad=0;
@@ -341,7 +341,10 @@ def phase(guest, helpers, window, state: State, mode: str, run: int, origin):
         raise RuntimeError(f"{state.failed_handshakes} fehlgeschlagene TLS-Handshakes in Stufe {mode}")
     if state.peak < 2:
         raise RuntimeError(f"Abrufe nicht gleichzeitig (peak={state.peak})")
-    expected = f"ZEHOS_PAGE {mode}://10.0.2.2:{HTTPS_PORT if mode == 'https' else HTTP_PORT}/index.html"
+    expected = f"{mode}://10.0.2.2:{HTTPS_PORT if mode == 'https' else HTTP_PORT}/index.html"
+    # Der Seitenbericht belegt die URL auch dann, wenn SMP-Ausgaben einen seriellen Hex-Block teilen.
+    if report.get("href") != expected:
+        raise RuntimeError(f"URL im Seitenbericht: {report.get('href')!r}, erwartet {expected!r}")
     found = None
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline and found is None:
@@ -351,8 +354,6 @@ def phase(guest, helpers, window, state: State, mode: str, run: int, origin):
     if found is None:
         raise RuntimeError("Fensterinhalt nicht gefunden")
     seconds = close_window(guest, rechner, window, found)
-    # stdout des Programms ist eine Pipe und wird erst beim Beenden geleert.
-    wait_until(lambda: expected.encode() in page_lines(guest, rechner, mark), 15, f"Marke {expected}")
     extra = f" Verbindungen-gleichzeitig={state.peak} TLS-Handshakes={state.tls_ok}" if mode == "https" else \
         f" Verbindungen-gleichzeitig={state.peak}"
     print(f"LADYBIRD_NET PASS Lauf={run} Stufe={mode} Abrufe={report['loaded']}/{IMAGES} Bilddecoder-Probe={report['imgok']} "

@@ -101,5 +101,11 @@ class LadybirdWindowGuestTests(unittest.TestCase):
         self.assertIn('"LICENSE-DejaVu.txt"', builder)
 
 
+    def test_serial_payload_skips_interleaved_lines(self):
+        log = "LINUXRUN OUT 4142\nSMP: cpu 2 online\nLINUXRUN OUT 43SMP: x\nLINUXRUN OUT 414\r\nLINUXRUN OUT 4445\r\n"
+        self.assertEqual(self.guest.serial_payload(log), b"ABDE")
+        self.assertEqual(self.guest.frame_dimensions(""), [])
+
+
 if __name__ == "__main__":
     unittest.main()
