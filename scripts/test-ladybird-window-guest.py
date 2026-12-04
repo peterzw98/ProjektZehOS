@@ -126,15 +126,36 @@ def close_terminal(guest) -> None:
     guest.qmp.move(8, 8, *guest.size)
 
 
-def close_window(guest, rechner, origin: tuple[int, int], chrome: Chrome) -> float:
+def close_limit_for(accel: str, override: float | None) -> float:
+    """Frist von WINDOW CLOSED bis LINUXRUN END (Hostzeit): KVM/WHPX 5 s (N6-E1), TCG 15 s (Emulation), --close-limit hat Vorrang."""
+    if override is not None:
+        return override
+    return 15.0 if accel == "tcg" else 5.0
+
+
+def close_window(guest, rechner, origin: tuple[int, int], chrome: Chrome, limit: float = 5.0) -> float:
     x, y = chrome.window(origin)
     mark = guest.mark()
     started = time.monotonic()
     guest.qmp.click(x + FRAME_SIZE[0] - 18, y - 20, *guest.size)
-    ended = rechner.wait_at(guest, "LINUXRUN END exit 0", 5, mark)
+    try:
+        closed = rechner.wait_at(guest, "LINUXRUN WINDOW CLOSED", limit, mark)
+    except TimeoutError:
+        raise RuntimeError(f"LINUXRUN WINDOW CLOSED fehlt nach {limit:.0f} s")
+    try:
+        ended = rechner.wait_at(guest, "LINUXRUN END exit 0", limit, mark)
+    except TimeoutError:
+        ended = None
     output = rechner.serial_since(guest, mark)
-    if "LINUXRUN WINDOW CLOSED" not in output or "LINUXRUN WINDOW SIG" in output or ended - started > 5:
-        raise RuntimeError(f"Fenster nicht geordnet innerhalb 5 s beendet ({ended - started:.2f} s)")
+    sigterm = "LINUXRUN WINDOW SIGTERM" in output
+    if ended is None:
+        raise RuntimeError(f"Kein LINUXRUN END exit 0 {limit:.0f} s nach WINDOW CLOSED (SIGTERM {'ja' if sigterm else 'nein'})")
+    gap = ended - closed
+    ticks = round(gap * 10)  # Abfragetakt 100 ms
+    print(f"LADYBIRD_CLOSE Frist={limit:.0f}s CLOSED->END={gap:.2f}s Ticks={ticks} SIGTERM={'ja' if sigterm else 'nein'}", flush=True)
+    if "LINUXRUN WINDOW SIG" in output or gap > limit or (limit <= 5.0 and ended - started > 5):
+        raise RuntimeError(f"Fenster nicht geordnet innerhalb {limit:.0f} s beendet "
+                           f"(CLOSED->END {gap:.2f} s, {ticks} Ticks, SIGTERM {'ja' if sigterm else 'nein'})")
     return ended - started
 
 
@@ -434,7 +455,8 @@ def open_page(guest, picture, chrome: Chrome, run: int, page: str):
 
 def check_window(guest, helpers, compare, reference: Path, background: bytes, chrome: Chrome, run: int,
                  *, bar_reference: Path | None = None, input_fixture: bool = False,
-                 navigation_fixture: bool = False, full_fixture: bool = False, page: str = "static") -> None:
+                 navigation_fixture: bool = False, full_fixture: bool = False, page: str = "static",
+                 close_limit: float = 5.0) -> None:
     picture = helpers["Picture"]
     close_terminal(guest)
     mark = guest.mark()
@@ -482,7 +504,7 @@ def check_window(guest, helpers, compare, reference: Path, background: bytes, ch
             bar = compare(bar_reference, leiste) if bar_reference else None
             if result is not None and result[3] == 0 and (bar_reference is None or (bar is not None and bar[3] == 0)):
                 digest = hashlib.sha256(leiste.read_bytes()).hexdigest()
-                seconds = close_window(guest, helpers["rechner"], origin, chrome)
+                seconds = close_window(guest, helpers["rechner"], origin, chrome, close_limit)
                 if full_fixture:
                     frames = frame_dimensions(helpers["rechner"].serial_since(guest, mark))
                     grown = next((i for i, (w, h, stride) in enumerate(frames)
@@ -520,6 +542,8 @@ def main() -> int:
     parser.add_argument("--work", type=Path, required=True, help="Neues Arbeitsverzeichnis")
     parser.add_argument("--accel", choices=("kvm", "tcg", "whpx"), default="kvm")
     parser.add_argument("--runs", type=int, default=3)
+    parser.add_argument("--close-limit", type=float, default=None,
+                        help="Frist WINDOW CLOSED -> LINUXRUN END in s (Hostzeit); ohne Angabe 5 (kvm/whpx) bzw. 15 (tcg)")
     fixture = parser.add_mutually_exclusive_group()
     fixture.add_argument("--input-fixture", action="store_true", help="Formular, Fokus, Rad und Link vor dem Bildvergleich")
     fixture.add_argument("--navigation-fixture", action="store_true", help="Adresszeile und Verlauf vor dem Bildvergleich")
@@ -562,7 +586,8 @@ def main() -> int:
         for index in range(1, args.runs + 1):
             check_window(guest, helpers, png["vergleiche"], reference, background, chrome, index,
                          bar_reference=bar_reference, input_fixture=args.input_fixture,
-                         navigation_fixture=args.navigation_fixture, full_fixture=args.full_fixture, page=args.page)
+                         navigation_fixture=args.navigation_fixture, full_fixture=args.full_fixture, page=args.page,
+                         close_limit=close_limit_for(args.accel, args.close_limit))
         return 0
     finally:
         if vm.poll() is None:
