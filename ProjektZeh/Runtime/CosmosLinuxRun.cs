@@ -353,7 +353,7 @@ internal static unsafe class CosmosLinuxRun
         // (Review 862 Punkt 23, wie beim Menuestart), ohne Shell (Gastprobe) hier.
         if (shell == null)
         {
-            packages.CollectUnused();
+            TryCollectUnused(packages);
         }
 
         ResultObject<ProjektZeh.Packages.PackageIndexLease> bound = packages.Bind();
@@ -419,7 +419,7 @@ internal static unsafe class CosmosLinuxRun
             lease?.Dispose();
 
             // Nach einem Lauf ohne Shell (Gastprobe) ist die Bindung hier schon frei; was sie zuletzt hielt, gleich entfernen.
-            packages.CollectUnused();
+            TryCollectUnused(packages);
         }
     }
 
@@ -646,7 +646,7 @@ internal static unsafe class CosmosLinuxRun
         try
         {
             // Review 862 Punkt 23: alte Versionen hier entfernen, nicht auf der Shell. Die eigene Bindung haelt den aktuellen Stand.
-            packages.CollectUnused();
+            TryCollectUnused(packages);
             var packageRoot = new PackageRootStore(lease.Index, new MemoryFileStore());
             ResultObject<byte[]> elf = ReadPackageFile(packageRoot, path);
             if (!elf.IsOK())
@@ -818,7 +818,7 @@ internal static unsafe class CosmosLinuxRun
         {
             // Review 862 Punkt 23: Alte Versionen nach einem Upgrade (bei Ladybird mehrere hundert MiB) hier entfernen, nicht auf dem
             // Desktopthread. Die eigene Bindung haelt den aktuellen Stand; ein Fehler laesst sie liegen und haelt den Start nicht auf.
-            packages.CollectUnused();
+            TryCollectUnused(packages);
             var packageRoot = new PackageRootStore(lease.Index, new MemoryFileStore());
             ResultObject<byte[]> elf = ReadPackageFile(packageRoot, path);
             if (!elf.IsOK())
@@ -1134,6 +1134,20 @@ internal static unsafe class CosmosLinuxRun
         Serial("[linux-run] Kernel-Reserve " + (pages * AddressSpaceMap.PageSize >> 20).ToString() + " MiB, frei "
             + (UserPageTable.FreePages * AddressSpaceMap.PageSize >> 20).ToString() + " von "
             + (UserPageTable.TotalPages * AddressSpaceMap.PageSize >> 20).ToString() + " MiB");
+    }
+
+    /// <summary>Entfernt freigewordene Paketversionen. Ein Fehler oder eine Ausnahme laesst sie liegen und wird nur protokolliert: Der Start (auch im finally) darf daran nicht scheitern. Bekannte Grenze: Die Bereinigung ist nicht unterbrechbar; ein Strg+C waehrend sie laeuft, wird erst danach sichtbar (Pruefung von <c>Cancelled</c> nach dem Lesen).</summary>
+    private static void TryCollectUnused(ProjektZeh.Packages.PackageService2 packages)
+    {
+        try
+        {
+            ResultErr collected = packages.CollectUnused();
+            if (!collected.IsOK()) Serial("LINUXRUN COLLECT " + collected.Message);
+        }
+        catch (Exception exception)
+        {
+            Serial("LINUXRUN COLLECT EXCEPTION " + exception.Message);
+        }
     }
 
     private static void Serial(string text) => Cosmos.Kernel.System.Diagnostics.Log.WriteString(text + "\n");
