@@ -49,6 +49,19 @@ internal sealed partial class LinuxUserProcess : ILinuxFileMapping
         }
     }
 
+    /// <summary>
+    /// Obergrenze der Datei-Ausschnitte je Adressraum (Review #862, Befund 10): Jedes mmap einer Datei hängt einen an, und jeder
+    /// Seitenfehler durchsucht die Liste. Darüber scheitert mmap mit -ENOMEM, ebenso ein munmap, das einen Ausschnitt in der Mitte teilt
+    /// (wie bei geteilten Bereichen, <see cref="SharedRegionLimit"/>). Tests setzen sie herab.
+    /// </summary>
+    internal int FileExtentLimit { get; set; } = AddressSpaceMap.MaxRegions;
+
+    private bool FileSplitExceedsLimit(ulong start, ulong end)
+    {
+        int growth = _fileExtents.CutGrowth(start, end);
+        return growth > 0 && _fileExtents.Count + growth > FileExtentLimit;
+    }
+
     /// <summary>Anzahl der Datei-Ausschnitte (für Tests).</summary>
     public int FileExtentCount => _vforkOf?.FileExtentCount ?? _fileExtents.Count;
 
@@ -61,6 +74,14 @@ internal sealed partial class LinuxUserProcess : ILinuxFileMapping
 
         lock (_memGate)
         {
+            // Vor jeder Änderung (auch vor dem Ersetzen bei MAP_FIXED): Die Bereichsgrenze der Karte greift hier nicht, weil
+            // benachbarte Abbildungen dort verschmelzen, jede aber ihren eigenen Ausschnitt behält.
+            if (_fileExtents.Count >= FileExtentLimit)
+            {
+                source.Release();
+                return 0;
+            }
+
             ulong at = fixedAt ? (MapFixedLocked(addr, len, prot) ? addr : 0) : MapAnonymousLocked(len, prot);
             if (at == 0)
             {

@@ -1763,7 +1763,7 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
     {
         // #735 Re-Review P3-1: Teilt die Freigabe einen geteilten Bereich in der Mitte, wächst dessen Liste; über der Grenze scheitert
         // sie vor jeder Änderung (Linux: ENOMEM, auch für munmap).
-        if (SharedSplitExceedsLimit(start, end))
+        if (SharedSplitExceedsLimit(start, end) || FileSplitExceedsLimit(start, end))
         {
             return false;
         }
