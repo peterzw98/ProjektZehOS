@@ -681,7 +681,9 @@ public sealed class LinuxFileSystemTests
             f.Close();
             Assert.AreEqual(0L, fs.Mkdir("/m/D", 0x1ED));
             WriteFile(fs, "/m/D/x", "X");
-            Assert.AreEqual(Mib + 1L, store.GrownBytes);
+            // Drei angelegte Einträge (F, D, D/x) kosten je EntryCostBytes (Review #862, Befund 3).
+            const long Entries = 3 * DirectoryFileStore.EntryCostBytes;
+            Assert.AreEqual(Mib + 1L + Entries, store.GrownBytes);
 
             for (int i = 0; i < 4; i++)
             {
@@ -693,14 +695,14 @@ public sealed class LinuxFileSystemTests
                 Assert.AreEqual(0L, store.Rename("d", "D"));
             }
 
-            Assert.AreEqual(Mib + 1L, store.GrownBytes, "nichts gutgeschrieben");
+            Assert.AreEqual(Mib + 1L + Entries, store.GrownBytes, "nichts gutgeschrieben");
             Assert.AreEqual((long)Mib, new FileInfo(Path.Combine(root, "F")).Length);
             Assert.AreEqual("X", ReadFile(fs, "/m/D/x"));
             CollectionAssert.AreEquivalent(CaseRenameDisk, Directory.GetFileSystemEntries(root).Select(Path.GetFileName).ToArray());
 
             // Das Kontingent hält weiter: Der Rest passt, ein Byte mehr nicht.
             ILinuxFile g = OpenOk(fs, "/m/g", Create);
-            Assert.AreEqual(Mib - 1L, g.Write(new byte[Mib]));
+            Assert.AreEqual(Mib - 1L - Entries - DirectoryFileStore.EntryCostBytes, g.Write(new byte[Mib]), "g selbst kostet auch einen Eintrag");
             Assert.AreEqual(-E.ENOSPC, g.Write("y"u8));
             g.Close();
             Assert.AreEqual(0, fs.OpenFiles);
