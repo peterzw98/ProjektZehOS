@@ -132,7 +132,9 @@ internal sealed class DirectoryFileStore : ILinuxFileStore
     // FAT kennt keine Modi: Vorhandene Dateien gelten als ausführbar (0755, schreibgeschützt 0555), damit execve sie startet. Dateien,
     // die der Prozess selbst anlegt, behalten den Modus aus open (V26: execve einer 0644-Datei ist -EACCES wie unter Linux).
     private const uint DirectoryMode = 0x1ED, FileMode = 0x1ED, ReadOnlyFileMode = 0x16D;
-    private readonly Dictionary<string, uint> _createdModes = new(StringComparer.OrdinalIgnoreCase);
+    // Review #862 Befund 10: Schlüssel nach der Namensregel des Laufwerks wie _openEntries; fest ohne Groß-/Kleinschreibung teilten sich
+    // auf ext2 "a" und "A" einen Modus (auch die Ausführbarkeit).
+    private readonly Dictionary<string, uint> _createdModes;
     private readonly string _root;
     private readonly ILinuxDiskLinks _links;
 
@@ -168,6 +170,7 @@ internal sealed class DirectoryFileStore : ILinuxFileStore
         QuotaBytes = quotaBytes;
         StringComparer comparer = nameComparison == StringComparison.Ordinal ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
         _openEntries = new Dictionary<string, OpenEntry>(comparer);
+        _createdModes = new Dictionary<string, uint>(comparer);
         _pendingPaths = new Dictionary<string, OpenEntry>(comparer);
     }
 
@@ -830,7 +833,7 @@ internal sealed class DirectoryFileStore : ILinuxFileStore
         List<KeyValuePair<string, uint>>? moved = null;
         foreach (KeyValuePair<string, uint> entry in _createdModes)
         {
-            if (entry.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            if (entry.Key.StartsWith(prefix, NameComparison)) // Befund 10: wie MoveKeys, sonst wanderte auf ext2 "D/x" mit "d"
             {
                 (moved ??= new()).Add(entry);
             }

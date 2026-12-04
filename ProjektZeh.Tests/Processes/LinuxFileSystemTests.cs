@@ -859,6 +859,40 @@ public sealed class LinuxFileSystemTests
     }
 
     [TestMethod]
+    public void Ext2GibtSchreibweisenEigeneModiAuchBeimVerzeichnisUmbenennen()
+    {
+        // Review #862 Befund 10: Die Modustabelle verglich immer ohne Groß-/Kleinschreibung; auf ext2 (Ordinal) veränderte "A" den
+        // Modus von "a", und das Umbenennen von "d" nahm die Modi unter "D" mit.
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Inconclusive("Die Wurzel ist ein Pfad mit '/' wie im Kernel.");
+        }
+
+        string tmp = TempDir();
+        try
+        {
+            var (fs, _) = QuotaDisk(tmp, 4L << 20);
+            Assert.AreEqual(0L, OpenOk(fs, "/a", Create, 0x1A4).Close());
+            Assert.AreEqual(0L, OpenOk(fs, "/A", Create, 0x1ED).Close());
+            Assert.AreEqual(0L, fs.Stat("/a", true, out LinuxStat st));
+            Assert.AreEqual(0x1A4u, st.Mode & 0xFFFu, "a bleibt 0644 und damit nicht ausführbar");
+            Assert.AreEqual(0L, fs.Stat("/A", true, out st));
+            Assert.AreEqual(0x1EDu, st.Mode & 0xFFFu);
+
+            Assert.AreEqual(0L, fs.Mkdir("/d", 0x1ED));
+            Assert.AreEqual(0L, fs.Mkdir("/D", 0x1ED));
+            Assert.AreEqual(0L, OpenOk(fs, "/D/f", Create, 0x180).Close());
+            Assert.AreEqual(0L, fs.Rename("/d", "/e"));
+            Assert.AreEqual(0L, fs.Stat("/D/f", true, out st));
+            Assert.AreEqual(0x180u, st.Mode & 0xFFFu, "der Modus unter D bleibt bei D");
+        }
+        finally
+        {
+            Directory.Delete(tmp, true);
+        }
+    }
+
+    [TestMethod]
     public void DeferredCreditHandlesSharedDescriptorsRenameAndReuse()
     {
         if (OperatingSystem.IsWindows())
