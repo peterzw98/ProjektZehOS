@@ -420,14 +420,12 @@ jobs:
           path: .tools/desktop-guest
           job-status: ${{ job.status }}
 
-  # Beobachtungsphase: weitere Abläufe von test-desktop-guest.py mit dem normalen ISO (kein Sonderbuild, keine Schluessel, keine
-  # lokalen Images). Die Laufzeit unter TCG auf dem Runner ist noch nicht gemessen; daher continue-on-error, und "CI ok"
-  # blockiert nicht daran. Nach einigen stabilen Laeufen continue-on-error entfernen und den Job in needs von "CI ok" aufnehmen.
+  # Weitere Abläufe von test-desktop-guest.py mit dem normalen ISO (kein Sonderbuild, keine Schluessel, keine lokalen Images).
+  # Die Beobachtungsphase ist vorbei (Issue #857: je Glied 19 Laeufe ohne Fehlschlag, hoechstens 1,8 min unter TCG); "CI ok" haengt daran.
   guest-extra:
     name: Guest extra (${{ matrix.name }})
     runs-on: ubuntu-24.04
     needs: kernel
-    continue-on-error: true
     timeout-minutes: 12
     strategy:
       fail-fast: false
@@ -489,14 +487,6 @@ jobs:
           name: guest-extra-${{ matrix.name }}
           path: .tools/desktop-guest
           job-status: ${{ job.status }}
-
-      # Mit continue-on-error meldet "needs.guest-extra.result" immer success; das Ergebnis je Glied steht daher hier.
-      - name: Report result in job summary
-        if: always()
-        env:
-          RESULT: ${{ job.status }}
-          NAME: ${{ matrix.name }}
-        run: echo "guest-extra [$NAME] $RESULT, nicht blockierend" >> "$GITHUB_STEP_SUMMARY"
 
   guest-recovery:
     name: Guest recovery boot (QEMU)
@@ -587,7 +577,6 @@ jobs:
   ci-ok:
     name: CI ok
     if: always()
-    # guest-extra steht absichtlich dabei (Reihenfolge im Graphen), wird unten aber nicht als Fehlerquelle gewertet.
     needs: [changes, tests, lint, tests-windows, kernel, release-images, netsurf, rechner, guest, guest-recovery, guest-extra]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -597,8 +586,7 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"' | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "guest-extra ist nicht blockierend; sein Ergebnis je Matrixglied steht in dessen Job-Summary." >> "$GITHUB_STEP_SUMMARY"
-          bad=$(echo "$NEEDS" | jq -r 'to_entries[] | select(.key != "guest-extra" and (.value.result == "failure" or .value.result == "cancelled")) | .key')
+          bad=$(echo "$NEEDS" | jq -r 'to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | .key')
           if [ -n "$bad" ]; then
             echo "::error::Fehlgeschlagen oder abgebrochen: $(echo "$bad" | tr '\n' ' ')"
             exit 1
