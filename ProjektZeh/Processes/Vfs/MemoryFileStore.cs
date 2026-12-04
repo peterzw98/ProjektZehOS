@@ -63,6 +63,21 @@ internal sealed class MemoryFileStore : ILinuxFileStore
 
     public int NodeCount => _nodes.Count;
 
+    /// <summary>Tatsächlich gehaltene Puffer verknüpfter Dateien (Kapazität, nicht Länge); für Hosttests der Grenze.</summary>
+    internal long HeldBytes
+    {
+        get
+        {
+            long held = 0;
+            foreach (Node node in _nodes.Values)
+            {
+                held += node.Data.Length;
+            }
+
+            return held;
+        }
+    }
+
     public StringComparison NameComparison => StringComparison.Ordinal;
 
     /// <summary>Setzt die Rechtebits eines Eintrags (Tests für -EACCES); false, wenn er fehlt.</summary>
@@ -424,7 +439,24 @@ internal sealed class MemoryFileStore : ILinuxFileStore
                 return Grow(length);
             }
 
-            Array.Clear(_node.Data, (int)length, (int)(_node.Length - length));
+            // Beim Kuerzen den Puffer verkleinern: Der Zaehler rechnet nur mit der Laenge;
+            // behielte der Knoten das alte Array, liesse sich der Kernelheap mit
+            // Schreiben und ftruncate(fd, 0) an der Grenze vorbei fuellen.
+            if (length == 0)
+            {
+                _node.Data = Array.Empty<byte>();
+            }
+            else if (length < _node.Data.Length / 2)
+            {
+                byte[] data = new byte[length];
+                _node.Data.AsSpan(0, (int)length).CopyTo(data);
+                _node.Data = data;
+            }
+            else
+            {
+                Array.Clear(_node.Data, (int)length, (int)(_node.Length - length));
+            }
+
             _store._totalBytes -= _node.Length - length;
             _node.Length = length;
             _node.Mtime = _store.Stamp();

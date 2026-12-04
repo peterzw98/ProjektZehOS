@@ -779,6 +779,14 @@ internal sealed class DirectoryFileStore : ILinuxFileStore
             return -LinuxErrno.EEXIST;
         }
 
+        // Derselbe Eintrag unter anderer Schreibweise (FAT: rename("F", "f")): nur umbenennen. Das Ziel ist die Quelle selbst; es
+        // gutzuschreiben machte GrownBytes mit jedem Hin und Her kleiner und hebelte das Kontingent aus. Löschen oder Überschreiben
+        // des "Ziels" träfe die Quelle.
+        if (existing != LinuxNodeKind.Missing && SameName(from, to, NameComparison))
+        {
+            return string.Equals(from, to, StringComparison.Ordinal) ? 0 : RenameCaseStorageLocked(from, to, kind, source, target);
+        }
+
         if (_pendingPaths.ContainsKey(to))
         {
             // Ziel ist der stehende Name einer entfernten, offenen Datei: Cosmos schöbe sie als "<name>.~replace" beiseite und die
@@ -854,6 +862,40 @@ internal sealed class DirectoryFileStore : ILinuxFileStore
         }
 
         Directory.Move(source, target);
+        return 0;
+    }
+
+    /// <summary>Ändert nur die Schreibweise eines Eintrags; nichts wird ersetzt oder gutgeschrieben.</summary>
+    private long RenameCaseStorageLocked(string from, string to, LinuxNodeKind kind, string source, string target)
+    {
+        if (kind == LinuxNodeKind.Symlink)
+        {
+            // Den Link erst entfernen: Unter dem neuen Namen fände das Laufwerk sonst den alten Eintrag.
+            string linkTarget = _links.ReadLinkStorageLocked(source);
+            File.Delete(source);
+            if (!_links.CreateSymlinkStorageLocked(target, linkTarget) && !_links.CreateSymlinkStorageLocked(source, linkTarget))
+            {
+                return -LinuxErrno.EIO;
+            }
+
+            return 0;
+        }
+
+        if (kind == LinuxNodeKind.Directory)
+        {
+            if (HoldsOpenBelowStorageLocked(from) || HoldsPendingStorageLocked(from))
+            {
+                return -LinuxErrno.EBUSY; // wie beim Umbenennen eines Ordners unten
+            }
+
+            Directory.Move(source, target);
+            return 0;
+        }
+
+        // Mit Überschreiben geht .NET direkt an rename; VfsManager.TryRename erkennt denselben Eintrag und benennt nur um (Pin 156842c8,
+        // VfsManager.Paths.cs:312-319). Ohne Überschreiben hinge es von .NETs Inode-Vergleich ab, ob "Ziel vorhanden" geworfen wird.
+        File.Move(source, target, true);
+        MoveEntriesStorageLocked(from, to);
         return 0;
     }
 
