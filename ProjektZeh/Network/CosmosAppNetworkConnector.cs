@@ -67,7 +67,14 @@ internal sealed class CosmosAppNetworkConnector(AppNetworkQuota quota, Func<stri
         Exception? failure = null;
         lock (Gate)
         {
-            if (CountLocked(quota) >= quota.MaximumConnections) failure = new AppNetworkCapacityException();
+            // net_close gibt das Handle der App sofort frei, der Worker beendet die Verbindung aber erst in einer spaeteren Runde
+            // (und nur, wenn er die Netzsperre bekommt). Schliessende Verbindungen zaehlen deshalb nicht gegen die Grenze der Quota,
+            // sonst scheitert ein net_open direkt nach net_close mit EMFILE (#834). Das gilt auch fuer Verbindungen, die wegen Fehler
+            // oder Zeitueberschreitung schon als schliessend markiert sind. Die Grenze gilt je Quota ueber alle Sitzungen.
+            // Die Gesamtgrenze 2 x MaximumConnections je Quota haelt einen Worker im Rueckstand in Schranken; dass Cosmos so viele
+            // gleichzeitige TCP-Sockets verkraftet, ist ungeprueft. Bei Rueckstand ist EMFILE weiter moeglich.
+            CountLocked(quota, out int total, out int open);
+            if (total >= 2 * quota.MaximumConnections || open >= quota.MaximumConnections) failure = new AppNetworkCapacityException();
             else
             {
                 Connections.Add(connection);
@@ -85,11 +92,16 @@ internal sealed class CosmosAppNetworkConnector(AppNetworkQuota quota, Func<stri
     }
 
     // Ohne Allokation: laeuft unter Gate bei jedem Open.
-    private static int CountLocked(AppNetworkQuota quota)
+    private static void CountLocked(AppNetworkQuota quota, out int total, out int open)
     {
-        int count = 0;
-        foreach (Connection connection in Connections) if (connection.Quota == quota) count++;
-        return count;
+        total = 0;
+        open = 0;
+        foreach (Connection connection in Connections)
+        {
+            if (connection.Quota != quota) continue;
+            total++;
+            if (!connection.Closing) open++;
+        }
     }
 
     /// <summary>
@@ -160,6 +172,7 @@ internal sealed class CosmosAppNetworkConnector(AppNetworkQuota quota, Func<stri
         private bool eof;
         public AppNetworkQuota Quota => quota;
         public bool Finished { get { lock (gate) return finished; } }
+        public bool Closing { get { lock (gate) return closing; } }
 
         public int Status()
         {
