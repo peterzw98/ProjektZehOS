@@ -21,6 +21,12 @@ internal sealed class FileAccessControl
     public bool IsReady { get; private set; }
     internal Func<ResultErr>? Persist { get; set; }
 
+    /// <summary>
+    /// Speichern fuer <see cref="RegisterAdopted"/>: wie <see cref="Persist"/>, sperrt aber auch bei einem Schreibfehler nicht
+    /// (Review #862, Befund 21). Ohne eigenen Weg gilt <see cref="Persist"/>.
+    /// </summary>
+    internal Func<ResultErr>? PersistAdopted { get; set; }
+
     /// <summary>FAT-Verhalten wie bisher: OrdinalIgnoreCase, ohne Pfadwaechter.</summary>
     public FileAccessControl(string rootDirectory) : this(rootDirectory, StringComparison.OrdinalIgnoreCase) { }
 
@@ -172,7 +178,7 @@ internal sealed class FileAccessControl
         }
 
         if (added.Count == 0) return ResultObjectFactory.CreateSuccess(0);
-        var result = Persist?.Invoke() ?? Denied();
+        var result = (PersistAdopted ?? Persist)?.Invoke() ?? Denied();
         if (result.IsOK()) return ResultObjectFactory.CreateSuccess(added.Count);
         foreach (string path in added) entries.Remove(path);
         return ResultObjectFactory.CreateFailure<int>(result.Code, result.Message);
