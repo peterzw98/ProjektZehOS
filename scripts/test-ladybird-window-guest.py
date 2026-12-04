@@ -384,8 +384,16 @@ def check_resize(guest, helpers, background: bytes, chrome: Chrome, run: int) ->
     guest.qmp.move(8, 8, *guest.size)
 
 
+def serial_payload(output: str) -> bytes:
+    """Setzt die LINUXRUN-OUT-Hexzeilen zusammen; nur ganze Hexzeilen gerader Laenge zaehlen.
+
+    Eine verschraenkte serielle Zeile (z. B. SMP-Meldung mitten im Hex, K5 css smp4) wird verworfen statt ValueError."""
+    return b"".join(bytes.fromhex(value) for value in re.findall(r"^.*?LINUXRUN OUT ([0-9A-Fa-f]+)\s*$", output, re.M)
+                    if len(value) % 2 == 0)
+
+
 def frame_dimensions(output: str):
-    payload = b"".join(bytes.fromhex(value) for value in re.findall(r"LINUXRUN OUT ([0-9A-Fa-f]+)", output))
+    payload = serial_payload(output)
     return [tuple(map(int, frame.groups())) for frame in FRAME_DIMENSIONS.finditer(payload)]
 
 
@@ -442,7 +450,7 @@ def check_window(guest, helpers, compare, reference: Path, background: bytes, ch
     guest.wait("LINUXRUN BEGIN /usr/lib/ladybird/bin/ladybird-zehos", 180, mark)
     guest.wait("LINUXRUN OUT " + FRAME_MARK.hex().upper(), 180, mark)
     output = helpers["rechner"].serial_since(guest, mark)
-    payload = b"".join(bytes.fromhex(value) for value in re.findall(r"LINUXRUN OUT ([0-9A-Fa-f]+)", output))
+    payload = serial_payload(output)
     stride = re.search(FRAME_MARK + rb"(\d+)", payload)
     if not stride or not FRAME_SIZE[0] <= int(stride[1]) <= 4096:
         raise RuntimeError("Kein gueltiger Stride im ersten Frame")
