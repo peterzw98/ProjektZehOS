@@ -663,6 +663,7 @@ internal static unsafe class CosmosLinuxRun
             run.Hub.WindowClosed = device => StartCloseDeadline(target, device);
             Serial("LINUXRUN BEGIN " + argv[0]);
             running = true;
+            new Thread(() => StartDeadline(target)).Start();
             Body(target, image!, elf.Value!);
         }
         catch (Exception exception)
@@ -723,6 +724,20 @@ internal static unsafe class CosmosLinuxRun
         }
 
         Serial("LINUXRUN WINDOW SIGKILL " + still.SignalWholeRun(SigKill));
+    }
+
+    /// <summary>
+    /// Lars-Review #862 P7: Ein Menülauf, der nach <see cref="LinuxStartDeadline.WindowMs"/> noch kein Fenster angelegt hat und nicht zu
+    /// Ende ist, wird wie beim Zeitlimit abgebrochen; sonst hielte ein Hänger vor dem ersten Fenster <c>busy</c> bis zum Neustart.
+    /// </summary>
+    private static void StartDeadline(Running run)
+    {
+        ZehosDeviceHub hub = run.Hub!;
+        if (LinuxStartDeadline.Expired(() => run.Finished, () => hub.WindowCreated, LinuxStartDeadline.WindowMs, SleepSlice, Thread.Sleep))
+        {
+            Serial("LINUXRUN START DEADLINE no window");
+            Abort(run, Killed);
+        }
     }
 
     /// <summary>Wartet in Scheiben bis zum Ende des Laufs; true, wenn er innerhalb von <paramref name="ms"/> endete.</summary>

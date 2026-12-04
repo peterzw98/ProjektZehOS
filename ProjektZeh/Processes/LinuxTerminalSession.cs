@@ -423,7 +423,10 @@ internal sealed class LinuxTerminalSession : ITextOutput, IShellForeground
     public bool Drain(ITextOutput output)
     {
         bool written = false;
-        while (true)
+        // Höchstens eine volle Warteschlange je Aufruf (Lars-Review #862 P6): Das Programm füllt auf einer anderen CPU schneller nach,
+        // als das Fenster zeichnet; ohne Grenze kehrte Drain bei "yes" nie zurück, und Strg+C auf derselben Ereignisschleife käme nie an.
+        // Der Rest folgt im nächsten Durchgang.
+        for (int taken = 0; taken < MaxQueuedLines; taken++)
         {
             string? line;
             lock (_gate)
@@ -451,6 +454,8 @@ internal sealed class LinuxTerminalSession : ITextOutput, IShellForeground
                 written = true;
             }
         }
+
+        return written;
     }
 
     public bool IsDone

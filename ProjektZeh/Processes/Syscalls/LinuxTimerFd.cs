@@ -126,7 +126,7 @@ internal sealed class LinuxTimerFd : ILinuxPollable, ILinuxStatusFlags, ILinuxIn
                     return -EAGAIN;
                 }
 
-                if (abort?.IsAborted == true)
+                if (LinuxInterrupt.Check(abort)) // Lars-Review #862 P9: auch ein anstehendes Signal beendet das Warten
                 {
                     return -EINTR;
                 }
@@ -174,7 +174,7 @@ internal sealed class LinuxTimerFd : ILinuxPollable, ILinuxStatusFlags, ILinuxIn
                 }
 
                 long left = timeoutMs < 0 ? LinuxPipe.SliceMs : timeoutMs - LinuxPipe.ElapsedMs(start);
-                if (left <= 0 || abort?.IsAborted == true)
+                if (left <= 0 || LinuxInterrupt.Check(abort))
                 {
                     return false;
                 }

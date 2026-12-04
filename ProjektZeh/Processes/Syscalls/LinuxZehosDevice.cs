@@ -61,6 +61,16 @@ internal sealed class ZehosDeviceHub
 
     public IZehosWindowHost? Host { get; }
 
+    private volatile bool _windowCreated;
+
+    /// <summary>
+    /// true, sobald ein Prozess des Laufs ein Fenster angelegt hat (CREATE erfolgreich); bleibt danach true. Die Startfrist eines
+    /// Menülaufs (<see cref="ProjektZeh.Processes.LinuxStartDeadline"/>) endet daran.
+    /// </summary>
+    public bool WindowCreated => _windowCreated;
+
+    internal void OnWindowCreated() => _windowCreated = true;
+
     /// <summary>Wird mit dem Gerät gerufen, wenn der Benutzer dessen Fenster schließt (einmal je Fenster); die Frist prüft daran die Halter.</summary>
     public Action<LinuxZehosDevice>? WindowClosed { get; set; }
 
@@ -269,6 +279,7 @@ internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILin
             _window = window;
         }
 
+        _hub.OnWindowCreated();
         return 0;
     }
 
