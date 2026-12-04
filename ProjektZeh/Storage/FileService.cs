@@ -948,9 +948,35 @@ internal sealed class FileService
     /// Läufen (der Prozess legt keine Rechteeinträge an) und bleiben erlaubt. Restrisiko: zwischen Prüfung und Lauf kann sich der
     /// Baum ändern (etwa ein fremder Eintrag mit Schreibfreigabe des Eigentümers).
     /// </summary>
-    public ResultErr AuthorizeProcessRoot(string directory) => StorageLock.Run(() => AuthorizeProcessRootStorageLocked(directory));
+    public ResultErr AuthorizeProcessRoot(string directory) => StorageLock.Run(() => AuthorizeProcessRootStorageLocked(directory, null));
 
-    private ResultErr AuthorizeProcessRootStorageLocked(string directory)
+    /// <summary>
+    /// Review #862, Befund 21: wie <see cref="AuthorizeProcessRoot(string)"/>, ordnet dabei aber die Einträge ohne Rechtezuordnung
+    /// unter der Wurzel dem Konto der Sitzung zu. Sie stammen von Läufen des Programms, das dort ohne Rechteprüfung schreibt; ohne
+    /// Zuordnung zeigt der Dateidienst sie nicht, und der Benutzer kann seine Downloads weder öffnen noch löschen. Derselbe Durchlauf
+    /// und dieselbe Grenze wie die Prüfung; Verknüpfungen und Mountgrenzen (Pfadwächter) und Namen mit <c>.zehos</c> am Anfang bleiben
+    /// ohne Zuordnung. Das Ergebnis ist das der Prüfung: Scheitert nur das Speichern der Zuordnung (Rechtedatei voll, /data gesperrt),
+    /// bleibt die Wurzel erlaubt und <paramref name="adopted"/> ist 0.
+    /// </summary>
+    public ResultErr AuthorizeProcessRoot(string directory, out int adopted)
+    {
+        int count = 0;
+        ResultErr allowed = StorageLock.Run(() =>
+        {
+            var unassigned = new List<string>();
+            ResultErr checkedRoot = AuthorizeProcessRootStorageLocked(directory, unassigned);
+            if (!checkedRoot.IsOK() || unassigned.Count == 0) return checkedRoot;
+            using var writer = access!.TryBeginWrite?.Invoke();
+            if (access.TryBeginWrite != null && writer == null) return checkedRoot; // Aushängen oder Migration: beim nächsten Mal
+            var registered = access.RegisterAdopted(session!.UserId!, unassigned);
+            if (registered.IsOK()) count = registered.Value;
+            return checkedRoot;
+        });
+        adopted = count;
+        return allowed;
+    }
+
+    private ResultErr AuthorizeProcessRootStorageLocked(string directory, List<string>? unassigned)
     {
         if (access == null || session?.UserId == null) return FileAccessControl.Denied();
         var resolved = ResolvePath(directory);
@@ -962,6 +988,9 @@ internal sealed class FileService
         if (!access.Check(session, root, FilePermission.Write).IsOK() || !Manages(root))
             return ProcessRootDenied(root, "Schreib- und Verwaltungsrecht fehlen");
 
+        // Zugeordnet wird nur dem Eigentümer der Wurzel: Ein Administrator, der eine fremde Wurzel verwalten darf, bekäme sonst die
+        // Dateien des anderen Kontos.
+        bool adopt = unassigned != null && access.IsOwner(root, session.UserId);
         var pending = new Stack<string>();
         pending.Push(root);
         int visited = 0;
@@ -978,6 +1007,8 @@ internal sealed class FileService
                     // Vor GetAttributes: Cosmos folgt dort Symlinks. Verknüpfungen und Mountgrenzen löst der Prozess selbst
                     // innerhalb der Wurzel auf (DirectoryFileStore); hier wird nicht hineingegangen.
                     if (!FileAccessControl.RunGuard(pathGuard, entry, false).IsOK()) continue;
+                    if (adopt && !access.Contains(entry) && access.IsManagedPath(entry) &&
+                        !Path.GetFileName(entry).StartsWith(".zehos", StringComparison.OrdinalIgnoreCase)) unassigned!.Add(entry);
                     var attributes = File.GetAttributes(entry);
                     if ((attributes & FileAttributes.ReparsePoint) == 0 && (attributes & FileAttributes.Directory) != 0) pending.Push(entry);
                 }

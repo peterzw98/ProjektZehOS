@@ -50,6 +50,11 @@ internal sealed class InteractiveSession(ShellService shell, Func<ShellService> 
             // Nach einer isolierten CPU-Ausnahme im Wasm-Worker den Lauf hier beenden (Roadmap 12.4-I1).
             Wasm.WasmRuntime.PollFaultIsolation();
 #endif
+#if ZEHOS_LINUX_RUN
+            // Review #862, Befund 21: Nach einem Paketlauf mit Home dessen neue Dateien dem Konto zuordnen (sonst zeigt der Dateimanager
+            // Downloads nicht). Hier, weil Konto und Rechteverwaltung nur auf dieser Schleife geändert werden.
+            CosmosLinuxRun.PollFinishedHome();
+#endif
 #if ZEHOS_ISOLATION_PROBE_NMI
             CosmosIsolationProbe.ParkMainInNmiWindow();
 #endif

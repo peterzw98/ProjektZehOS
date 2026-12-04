@@ -104,4 +104,12 @@ internal static class LinuxHome
     /// Null ohne Linux-Lauf oder vor dem Start der Dienste.
     /// </summary>
     public static Func<string[], ResultObject<LinuxHomeAccount>>? Prepare { get; set; }
+
+    /// <summary>
+    /// Vom Kernel gesetzt (Review #862, Befund 21): ordnet nach einem Lauf die neuen Einträge in den Ordnern aus
+    /// <paramref name="folders"/> dem Konto zu, damit der Dateimanager Downloads zeigt. Auf der Hauptschleife rufen (dort schreiben Login
+    /// und Logout das Konto); ist inzwischen ein anderes Konto angemeldet, geschieht nichts, und der nächste Start desselben Kontos
+    /// holt es über <see cref="Prepare"/> nach.
+    /// </summary>
+    public static Action<LinuxHomeAccount, string[]>? Adopt { get; set; }
 }

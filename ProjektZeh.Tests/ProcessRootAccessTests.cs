@@ -112,6 +112,88 @@ public sealed class ProcessRootAccessTests
         }
     }
 
+    [TestMethod]
+    public void EntriesLeftByARunBecomeVisibleToTheOwnerAfterAdoption()
+    {
+        // Review #862, Befund 21: Ein Paketlauf schreibt in ~/Downloads an der Rechteverwaltung vorbei. Ohne Zuordnung zeigte der
+        // Dateidienst die Dateien nicht, und der Benutzer konnte sie weder öffnen noch löschen.
+        string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        string alice = Path.Combine(root, "alice");
+        string downloads = Path.Combine(alice, "Downloads");
+        string sub = Path.Combine(downloads, "bilder");
+        Directory.CreateDirectory(sub);
+        File.WriteAllText(Path.Combine(downloads, "datei.pdf"), "pdf");
+        File.WriteAllText(Path.Combine(sub, "foto.png"), "png");
+        File.WriteAllText(Path.Combine(downloads, ".zehos-fremd"), "x");
+        try
+        {
+            var access = NewAccess(root);
+            int saved = 0;
+            access.Persist = () => { saved++; return ResultErr.CreateSuccess(); };
+            access.Assign(alice, "1");
+            access.Assign(downloads, "1");
+            var files = new FileService(alice, access: access, session: new UserSession("1", "alice", false, alice));
+            Assert.AreEqual(0, files.ListDirectory(downloads).Value!.Length, "Vorbedingung: ohne Zuordnung unsichtbar.");
+
+            Assert.IsTrue(files.AuthorizeProcessRoot(downloads).IsOK());
+            Assert.AreEqual(0, files.ListDirectory(downloads).Value!.Length, "Die bloße Prüfung ordnet nichts zu.");
+
+            Assert.IsTrue(files.AuthorizeProcessRoot(downloads, out int adopted).IsOK());
+            Assert.AreEqual(3, adopted, "Ordner, Datei darin und Datei daneben");
+            Assert.AreEqual(1, saved, "einmal gespeichert, nicht je Eintrag");
+            Assert.AreEqual(2, files.ListDirectory(downloads).Value!.Length);
+            Assert.AreEqual(1, files.ListDirectory(sub).Value!.Length);
+            Assert.IsTrue(access.IsOwner(Path.Combine(sub, "foto.png"), "1"));
+            Assert.IsFalse(access.Contains(Path.Combine(downloads, ".zehos-fremd")), "Systemnamen bleiben ohne Zuordnung.");
+            Assert.IsTrue(files.DeleteFile(Path.Combine(downloads, "datei.pdf")).IsOK(), "Der Benutzer kann aufräumen.");
+
+            int before = saved; // das Löschen hat die Rechte selbst gespeichert
+            Assert.IsTrue(files.AuthorizeProcessRoot(downloads, out adopted).IsOK());
+            Assert.AreEqual(0, adopted, "nichts Neues");
+            Assert.AreEqual(before, saved, "ohne neue Zuordnung wird nicht gespeichert");
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [TestMethod]
+    public void AdoptionAssignsOnlyToTheOwnerOfTheRootAndNeverWhenTheCheckFails()
+    {
+        string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        string alice = Path.Combine(root, "alice");
+        string downloads = Path.Combine(alice, "Downloads");
+        Directory.CreateDirectory(downloads);
+        File.WriteAllText(Path.Combine(downloads, "neu.txt"), "n");
+        File.WriteAllText(Path.Combine(downloads, "bob.txt"), "b");
+        try
+        {
+            var access = NewAccess(root);
+            access.Assign(alice, "1");
+            access.Assign(downloads, "1");
+
+            // Ein Administrator darf die Wurzel verwalten, bekommt aber nicht die Dateien des anderen Kontos.
+            var admin = new FileService(root, access: access, session: new UserSession("0", "admin", true, root));
+            Assert.IsTrue(admin.AuthorizeProcessRoot(downloads, out int adopted).IsOK());
+            Assert.AreEqual(0, adopted);
+            Assert.IsFalse(access.Contains(Path.Combine(downloads, "neu.txt")));
+
+            // Ein fremder Eintrag sperrt die Wurzel; dann wird auch daneben nichts zugeordnet.
+            access.Assign(Path.Combine(downloads, "bob.txt"), "2");
+            var owner = new FileService(alice, access: access, session: new UserSession("1", "alice", false, alice));
+            Assert.IsFalse(owner.AuthorizeProcessRoot(downloads, out adopted).IsOK());
+            Assert.AreEqual(0, adopted);
+            Assert.IsFalse(access.Contains(Path.Combine(downloads, "neu.txt")));
+
+            // Volle Rechtedatei: Die Wurzel bleibt erlaubt, die Zuordnung wird zurückgenommen.
+            access.Assign(Path.Combine(downloads, "bob.txt"), "1");
+            access.Persist = () => ResultErr.CreateFailure(ResultCode.Failure, FileAccessControl.FullMessage);
+            Assert.IsTrue(owner.AuthorizeProcessRoot(downloads, out adopted).IsOK(), "Die Prüfung selbst ist bestanden.");
+            Assert.AreEqual(0, adopted);
+            Assert.IsFalse(access.Contains(Path.Combine(downloads, "neu.txt")), "nicht gespeichert, also nicht zugeordnet");
+            Assert.IsTrue(access.IsReady, "volle Rechtedatei sperrt nicht");
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     private static FileAccessControl NewAccess(string root)
     {
         var access = new FileAccessControl(root);

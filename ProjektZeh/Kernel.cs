@@ -167,6 +167,7 @@ public sealed class Kernel : Sys.Kernel
 #if ZEHOS_LINUX_RUN
         // N7-home: Paketlaeufe mit capability=files haengen ~/.<id> und ~/Downloads des angemeldeten Kontos ein.
         Processes.LinuxHome.Prepare = PrepareLinuxHome;
+        Processes.LinuxHome.Adopt = AdoptLinuxHome;
 #endif
         interactive = new InteractiveSession(CreateShell(desktopIdentity), () => CreateTerminalShell(desktopIdentity),
             () => new FileService(desktopIdentity.HomeDirectory ?? systemPaths.StartDirectory, access: accounts.Access, session: desktopIdentity,
@@ -322,12 +323,34 @@ public sealed class Kernel : Sys.Kernel
             var created = files.CreateDirectory(path);
             if (!created.IsOK())
                 return ResultObjectFactory.CreateFailure<Processes.LinuxHomeAccount>(created.Code, path + ": " + created.Message);
-            var allowed = files.AuthorizeProcessRoot(path);
+            // Mit Zuordnung (Review #862, Befund 21): holt nach, was ein früherer Lauf hinterlassen hat, etwa nach einem Logout vor dessen Ende.
+            var allowed = files.AuthorizeProcessRoot(path, out _);
             if (!allowed.IsOK())
                 return ResultObjectFactory.CreateFailure<Processes.LinuxHomeAccount>(allowed.Code, allowed.Message);
         }
 
         return ResultObjectFactory.CreateSuccess(new Processes.LinuxHomeAccount(name, home, systemPaths.Comparison));
+    }
+
+    /// <summary>
+    /// Review #862, Befund 21: Nach einem Paketlauf mit Home die Eintraege, die das Programm in den Ordnern hinterlassen hat, dem Konto
+    /// zuordnen. Das Programm schreibt an der Rechteverwaltung vorbei; ohne Zuordnung zeigt der Dateimanager Downloads nicht, und der
+    /// Benutzer kann sie weder oeffnen noch loeschen. Nur, wenn noch dasselbe Konto angemeldet ist (sonst beim naechsten Start in
+    /// PrepareLinuxHome); laeuft auf der Hauptschleife wie Login und Logout.
+    /// </summary>
+    private void AdoptLinuxHome(Processes.LinuxHomeAccount account, string[] folders)
+    {
+        if (!accounts.IsDataMounted() || desktopIdentity.UserId == null || desktopIdentity.HomeDirectory is not { } home ||
+            !string.Equals(desktopIdentity.UserName, account.Name, StringComparison.Ordinal) ||
+            !string.Equals(home.TrimEnd('/'), account.Directory, account.Comparison)) return;
+        var files = new FileService(account.Directory, access: accounts.Access, session: desktopIdentity,
+            diskSpace: CosmosSystemInfo.DiskSpace, directoryEntryLimit: CosmosDirectoryEntryLimit.ForDirectory);
+        foreach (string folder in folders)
+        {
+            var allowed = files.AuthorizeProcessRoot(account.Directory + "/" + folder, out int adopted);
+            if (adopted > 0) systemLog.Information("Storage", $"{adopted} neue Eintraege in {folder} dem Konto {account.Name} zugeordnet.");
+            else if (!allowed.IsOK()) systemLog.Error("Storage", $"Eintraege in {folder} nicht zugeordnet: {allowed.Message}");
+        }
     }
 
     /// <summary>
