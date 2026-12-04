@@ -139,9 +139,6 @@ internal static class LinuxHome
         return Prefix + (text.Length <= room ? text.ToString() : "..." + text.ToString(text.Length - (room - 3), room - 3));
     }
 
-        return text.Length <= NoticeMaxLength ? text.ToString() : text.ToString(0, NoticeMaxLength - 3) + "...";
-    }
-
     /// <summary>
     /// Vom Kernel gesetzt: Konto für ein Home, nur mit angemeldetem Desktopkonto und eingebundenem /data. Legt die Ordner aus
     /// <paramref name="folders"/> unter dem Home des Kontos über den Dateidienst an (mit Rechteeintrag des Kontos) und prüft jeden wie
