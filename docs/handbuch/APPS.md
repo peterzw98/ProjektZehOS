@@ -23,7 +23,7 @@ pkg install doom
 
 Ändernde `pkg`-Befehle sind Administratoren vorbehalten und laufen im Hintergrund; das Ergebnis erscheint automatisch im aufrufenden Terminal. `pkg list` und `pkg remove doom` zeigen beziehungsweise entfernen Pakete. Ein laufendes Paket lässt sich weder entfernen noch aktualisieren. Beim ersten Start nach jedem Neustart werden alle Paketdateien erneut gegen das signierte Manifest geprüft.
 
-Native Pakete (Format 2) verwaltet `pkg native` (`list`, `resolve`, `update`, `install`, `upgrade`, `remove`, `remove --unused`); starten lassen sie sich noch nicht. Befehle und Regeln: [Paketformat](../PACKAGE_FORMAT.md#dienst-und-index).
+Native Pakete (Format 2) verwaltet `pkg native` (`list`, `resolve`, `update`, `install`, `upgrade`, `remove`, `remove --unused`). Starten lassen sie sich nur in einem Kernel, der mit `-p:ZehOSLinuxRun=true` gebaut ist (Beispiel: [Ladybird](#ladybird-native-pakete-testbau)); der Standardbau startet sie nicht. Befehle und Regeln: [Paketformat](../PACKAGE_FORMAT.md#dienst-und-index).
 
 Standardquelle ist `https://packages.pjoter.de/`; eine mit `pkg source <https-URL>` gespeicherte eigene Quelle bleibt erhalten. `pkg install` und `pkg upgrade` laden die signierte Paketliste automatisch vor dem Auftrag. `pkg update` bleibt als freiwilliger Katalogabruf verfügbar. Installierte Apps werden nur mit `pkg upgrade` aktualisiert.
 
@@ -56,3 +56,74 @@ Eigene Apps baut man als wasm32-WASIp1-Modul, etwa mit wasi-sdk für C/C++. Was 
 **Native Ausführung (AOT):** Der normale Kernel enthält WAMR 2.4.5 als reinen AOT-Lader ([AOT-Plan](../../docs/superpowers/plans/2026-11-17-aot-kernel.md)). Seit N5-K Stufe 1 ist das die einzige Wasm-Laufzeit (wasm3 ist entfernt): Enthält ein Paket ein `.aot` mit der Kennung des Kernels, startet die App nativ; sonst lehnt der Start ab mit „<id>: Wasm-Version ohne AOT wird nicht mehr unterstuetzt; native Version mit pkg native install <id>“, das Paket bleibt installiert. Scheitert das `.aot`, beendet das nur diesen Start. Noch enthält kein veröffentlichtes Paket ein `.aot`, die veröffentlichten v1-Pakete starten auf diesem Kernel also nicht: Das braucht eine eigene Freigabe und den Schutz des Herausgeberschlüssels ([Sicherheitsbewertung](../../docs/superpowers/specs/2026-11-17-aot-sicherheit.md), Abschnitt 5). VMware ist nicht geprüft (#610). Recovery, Sicherheits-Recovery und Installer bauen ohne Wasm. Namensregel und Hashprüfung: [docs/PACKAGE_FORMAT.md](../../docs/PACKAGE_FORMAT.md#aot-datei-optional-aot-plan-etappe-e). Probe und Fixtures: [ProjektZeh/Native/AotProbe/fixture/README.md](../../ProjektZeh/Native/AotProbe/fixture/README.md).
 
 `help` zeigt `pkg` mit seinen Unterbefehlen. Mit `-p:ZehOSWasm=false` gebaute Kernel, also auch Recovery, Sicherheits-Recovery und Installer, bieten keinen `pkg`-Befehl.
+
+## Ladybird (native Pakete, Testbau)
+
+Stand des Branches `story/ladybird`. Ladybird (Upstream-Commit `6fba5b78`, ohne Qt) läuft als natives Linux-Programm im Kernel und zeichnet in ein ZehOS-Fenster. Es ist **nicht im öffentlichen Paketkatalog** und nicht Teil des Standardbaus: Alle Aussagen unten sind nur mit einem lokalen, mit Testschlüssel signierten Testrepo belegt ([Abnahme](../../pkgs/ladybird/ABNAHME.md), [Bau und Proben](../../pkgs/ladybird/README.md)). Was geplant oder offen ist, steht am Ende.
+
+### Voraussetzungen und Installation
+
+- Kernel mit `-p:ZehOSWasm=true -p:ZehOSLinuxRun=true` und `-p:ZehOSPackageKeyPath=<Ordner>/public.b64` (öffentlicher Schlüssel des Testrepos); Anmeldung als Administrator. Nur in diesem Bau erscheinen native Pakete mit `entry` im Startmenü ([Linux-ABI, Startmenü](../LINUX_ABI.md)).
+- Ein signiertes Testrepo, gebaut mit `scripts/build-ladybird-test-repo.py --with-frontend` (zehn Pakete, davon `ladybird` und `libzehos`; Rezept in der [Ladybird-README](../../pkgs/ladybird/README.md)), im Gast unter `/data/testrepo`.
+- Im Gast: `pkg native update --from /data/testrepo`, dann `pkg native install --from /data/testrepo ladybird`. Die Kette (musl, libcxx, openssl, libcurl, ca-certificates, Ressourcen, ICU-Daten, Schriften, Bibliotheken, `libzehos`) wird mitinstalliert; `pkg native remove ladybird` und `pkg native remove --unused` entfernen sie wieder. Gemessen: Installation des Neun-Pakete-Satzes unter KVM in 85 bis 94 Sekunden, unter WHPX mit einer vCPU in 263 bis 269 Sekunden; der Zehn-Pakete-Satz mit Frontend brauchte unter WHPX 192 bis 556 Sekunden.
+- Danach erscheint der Eintrag **Ladybird** im Startmenü; er startet `/usr/lib/ladybird/bin/ladybird-zehos` (`/usr/bin/ladybird` verweist darauf).
+- Der erste Start braucht rund 42 Sekunden bis zum ersten Bild (KVM, vier vCPUs, Median 41,9 s; eine vCPU Median 44,7 s). Der Start ist kein Hänger.
+
+### Das Ladybird-Fenster
+
+Das Fenster ist anfangs 798 × 519 Pixel groß. Von oben nach unten: Tableiste (40 Pixel), Werkzeugleiste (44 Pixel), Lesezeichenleiste, darunter die Seite (im Standardfenster 798 × 403 Pixel). Die Startseite ist `about:newtab` („Neuer Tab“).
+
+**Adressleiste und Navigation**
+
+| Bedienung | Wirkung |
+| --- | --- |
+| Strg+L oder Klick ins Adressfeld | Adresszeile öffnen, aktuelle URL ist ausgewählt; Eingabe ersetzt die Auswahl |
+| Pfeiltasten, Pos1, Ende, Rücktaste, Entf, Strg+A | Adresse bearbeiten |
+| Enter | Adresse laden |
+| Esc, Klick in die Seite, Fokusverlust | Eingabe abbrechen beziehungsweise Zeile schließen |
+| Zurück, Vor, Neu laden (beim Laden Stopp) per Klick; Alt+Links, Alt+Rechts, F5 | Verlauf und Neuladen |
+| Tab, Umschalt+Tab, Enter oder Leertaste | Fokus über die Knöpfe führen und den fokussierten Knopf auslösen |
+
+Kann Ladybird die Eingabe nicht als Adresse aufbereiten, wird das Feld rot, und eine Sprechblase nennt den Grund. Eingaben mit Leerzeichen oder ohne Punkt und ohne Schema gehen als Suche an die Suchmaschine (Vorlage Google, `https://www.google.com/search?q={}`); belegt ist das nur gegen einen lokalen Testserver, nicht gegen eine echte Suchmaschine. Beim Laden läuft ein Fortschrittsbalken in der Werkzeugleiste. Fehlerseiten sind deutsch: „Server nicht erreichbar“ (mit „Erneut versuchen“), „Verbindung nicht sicher“ (nicht vertrauenswürdiges Zertifikat; der HTTPS-Request unterbleibt) und „Adresse ungültig“.
+
+**Tabs**
+
+| Bedienung | Wirkung |
+| --- | --- |
+| Plus in der Tableiste oder Strg+T | neuer Tab |
+| Kreuz am Tab oder Strg+W | Tab schließen; der letzte schließt das Fenster |
+| Klick auf einen Tab, Strg+Bild↑ / Strg+Bild↓ | Tab wechseln |
+| Überlaufliste | Pfeiltasten und Enter wählen; zum Schließen Pfeil erneut anklicken oder daneben klicken |
+
+Höchstens **acht Tabs**; ein neunter wird abgewiesen (belegt unter KVM mit 2 GiB und mit 6 GiB Gast-RAM). Links mit `target=_blank` öffnen einen Tab; `window.close()` schließt ihn und kehrt zum Opener zurück. Jeder Tab zählt mit: Der Prozessverbund brauchte im Gast rund 167 bis 170 MiB (PSS) mit einem Tab und rund 272 bis 278 MiB mit drei Tabs (lokale Testseiten, hängt vom Inhalt ab).
+
+**Lesezeichen**
+
+- Strg+D oder der Stern in der Adresse setzen beziehungsweise entfernen das Lesezeichen der geöffneten Seite. Ein Klick auf einen Eintrag der Lesezeichenleiste öffnet ihn; bei Platzmangel zeigt „»“ die Liste (mit dem Mausrad scrollbar).
+- Dauerhaft sind Lesezeichen nur, wenn das Paket `capability=files` trägt (das Ladybird-Testpaket tut das), ein Konto angemeldet und ein Datenlaufwerk eingebunden ist. Sie liegen dann in `/data/home/<Konto>/.ladybird/lesezeichen.tsv` (Legacy-Profil mit FAT32-Datenplatte) und überstehen Browser- und ZehOS-Neustart. Sonst bleibt die Leiste nur lesbar; Strg+D meldet „Lesezeichen sind in diesem Profil nur lesbar“. Eine beschädigte Datei bleibt unverändert, die Leiste leer; der Lesefehler steht im seriellen Protokoll.
+
+**Eingabe, Größe, Schließen**
+
+- Tastatur (ZehOS-Layout, Textzeichen), Maus (Tasten, Koordinaten) und Mausrad wirken in der Seite; getestet sind einfache Klicks und Text, nicht AltGr und Doppelklick.
+- Am Fensterrand ziehen ändert die Größe; der Inhalt wird neu gezeichnet. Das Zurückstellen auf die Anfangsgröße ist pixelgenau belegt, der vergrößerte Inhalt ohne pixelweisen Vergleich.
+- Schließen über das X beendet Ladybird geordnet (Exit 0, im Gast 0,4 bis 4,6 Sekunden). **Esc und F4 bleiben der ZehOS-Recovery vorbehalten:** Ein Esc bei offener Adresszeile bricht nur die Eingabe ab, ein weiteres führt wie gewohnt zur Textshell.
+- Stürzt ein Dienst ab (WebContent, RequestServer, Compositor), startet der Hub ihn neu; F5 stellt die Seite wieder her. Text, der vor dem Absturz in Formularen stand, geht verloren. Desktop und Shell bleiben bedienbar (unter KVM, vier vCPUs).
+
+### Grenzen
+
+| Grenze | Stand und Beleg |
+| --- | --- |
+| Kein JIT | Das Standardpaket ist ohne den JIT von LibJS gebaut (`ZEHOS_JS_JIT=0`); JavaScript läuft im Interpreter. Ein JIT-Bau (`0.0.0-r2`, eigenes Testrepo) ist nur für `js` und den Headless-Hub im Gast belegt, nicht für das Fenster, und nicht Teil des Standardpakets. Der Messvergleich liegt in [N7-A4](../superpowers/specs/2026-12-04-ladybird-n7a4-messung.md): eine Schleifenprobe lief mit JIT in 0,56 bis 0,67 der Laufzeit, das kurze Sortieren (15 bis 20 ms) dagegen in 1,1 bis 1,5facher Zeit (KVM). |
+| Arbeitsspeicher | Alle Abnahmeläufe der Fenster-, Tab- und Lesezeichenproben liefen mit **2 GiB Gast-RAM**; das ist der geprüfte Wert. Die Startseite erschien mit 512 MiB (3/3), 768 MiB und 1 GiB bestanden ebenfalls; mit 450 MiB 3/3, mit 384 MiB nicht (0/3). Das Paket nennt `memory-mib=450`; der Kernel wertet den Wert bei nativen Paketen noch nicht aus. Mehrere Tabs brauchen mehr. |
+| Dateien | Schreiben geht nur in zwei Plattenordner des Kontos: das Profil `~/.ladybird` und `~/Downloads`, je **höchstens 64 MiB Nettowachstum je Start** (`LinuxHome.DownloadsQuotaBytes`, `ProfileQuotaBytes`; [Linux-ABI](../LINUX_ABI.md)). Der Rest von `/home/<Konto>` liegt im Arbeitsspeicher und ist nach dem Lauf weg. Ladybirds HTTP-Cache und Profil können die 64 MiB erreichen; ein Wachstum darüber hinaus scheitert mit `ENOSPC`. |
+| Netz | Das Paket trägt `capability=net`. Belegt sind HTTPS mit Test-CA, HTTP, der Zertifikatsfehler bei nicht vertrauter CA und 40 gleichzeitige Abrufe, jeweils gegen einen Server auf dem Host. Bilder (`<img>`) laden in der Netzprobe nicht, `fetch` läuft. Kein Test gegen das offene Internet. |
+| Ein Programm zur Zeit | Der Kernel führt nur einen Linux-Lauf gleichzeitig aus (Entwurf [N7-home](../superpowers/specs/2026-12-04-ladybird-n7-home.md), Befund zur Sperre `busy`); Mehrfenster ist nicht geprüft. |
+| Größe | `WebContent` ist ungestrippt 158,8 MiB groß; die gestrippten Messbauten lagen knapp unter 100 MiB (103.702.704 B und 104.665.648 B in den Abnahmen). Das Paket `ladybird` hat rund 450 MiB Nutzdaten, der Satz etwa 600 MB (Integrationsplan). Installation braucht entsprechend freien Platz. |
+
+### Geplant und offen (nicht belegt)
+
+- **Downloads (N7-B6):** Ein Download-Panel mit Zielordner `~/Downloads` gibt es nur im Branch `task/lb-n7-b6-downloads`, nicht auf `story/ladybird`. Der Kernel stellt den Ordner samt 64-MiB-Kontingent bereit; ein Browserdownload ist hier nicht belegt.
+- **Veröffentlichung:** Die nativen Pakete sind nicht veröffentlicht (Freigabe offen). Ohne Testrepo installiert ein Nutzer sie nicht.
+- **Plattformen:** Geprüft ist QEMU mit KVM (eine und vier vCPUs); TCG nur einzelne Läufe (Tabs: 1/1 mit einer vCPU, Fenster: zwei Läufe). WHPX ist nur für die älteren Stufen (Paket, Fenster, Eingabe, Navigation, Größe) belegt, nicht für Tabs und Lesezeichen. **VMware, echte Hardware und die Plattformmatrix (`scripts/guest-suites/e7e-matrix.json`) sind offen.**
+- **Stand auf dem aktuellen Kopf:** Die Gast-Pflichtmatrix vor dem Merge nach `master` ist nicht vollständig gelaufen: Fenster, Netz und Absturz bestanden, die Paketprobe brach wegen eines falschen Testrepos ab (nicht wiederholt), Tabs liefen auf einem anderen Stand ([Integrationsplan](../superpowers/plans/2026-12-03-ladybird-master-integration.md)).
+- Einzelrenderer-Absturz bei mehreren Tabs (nur ein Prozess beenden), Wurzelprofil (ext2) und der reguläre Menüstart mit Neustart auf VMware sind ungeprüft. Die TCG-Zeiten und das Zeitlimit von fünf Sekunden beim Schließen streuen.

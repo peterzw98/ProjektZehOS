@@ -2,6 +2,21 @@
 
 Der Qt-freie Vollbau und die ELF-Prüfung aller zwölf Ziele liefen in WSL ohne Container-Netz. Die Programme und Ressourcen liegen in einem signierten lokalen Testrepo.
 
+## Bedienung, Installation und Grenzen (Stand `story/ladybird`)
+
+Die Bedienung des Fensters (Adressleiste, Tabs, Lesezeichen), die Installation aus einem lokalen Testrepo und die Grenzen stehen im [Handbuch](../../docs/handbuch/APPS.md#ladybird-native-pakete-testbau). Kurz, mit dem Beleg je Punkt in dieser Datei und in der [Abnahme](ABNAHME.md):
+
+| Aussage | Stand |
+| --- | --- |
+| Installation `pkg native update/install --from <Testrepo> ladybird`, Menüeintrag **Ladybird** | belegt mit lokalem Testrepo und Testschlüssel (N6-B, N6-E1); Kernel nur mit `-p:ZehOSLinuxRun=true`; Pakete nicht veröffentlicht |
+| Adressleiste, Verlauf, Neuladen, Fehler- und Startseiten, Suche | belegt (N6-E3, N7-B2b/B3); Suche nur gegen einen lokalen Testserver |
+| Tabs (höchstens acht), Strg+T/W/Bild↑↓, Überlaufliste | belegt (N7-B4, `ui-zehos-7-tabs.patch`); Abnahme siehe [N7-B4-Bericht](../../docs/superpowers/plans/2026-12-04-ladybird-n7b4-abnahme.md) |
+| Lesezeichen (Strg+D, Stern, Leiste), dauerhaft nur mit `capability=files`, Konto und Datenplatte | belegt (N7-B5, `ui-zehos-8-lesezeichen.patch`); Abnahme siehe [N7-B5-Bericht](../../docs/superpowers/plans/2026-12-04-ladybird-n7b5-persistenz.md) |
+| Kein JIT im Standardpaket (`ZEHOS_JS_JIT=0`) | Rezeptstandard; JIT-Bau nur für `js` und Headless-Hub belegt (N7-A3/A4) |
+| Gast-RAM: geprüft mit 2 GiB; Startseite ab 450 MiB, 384 MiB nicht | belegt ([N6-H2-Kennzahlen](../../docs/superpowers/plans/2026-12-02-ladybird-n6-h2-kennzahlen.md)); `memory-mib=450` wertet der Kernel noch nicht aus |
+| Schreiben nur in `~/.ladybird` und `~/Downloads`, je 64 MiB Nettowachstum je Start | Kernel belegt ([Linux-ABI](../../docs/LINUX_ABI.md), `LinuxHome`); Downloads im Browser (N7-B6) **nicht** auf Story |
+| VMware, echte Hardware, Plattformmatrix, TCG-Zeiten für Tabs und Lesezeichen, WHPX für Tabs und Lesezeichen | **offen** |
+
 ## Quelle und Patches
 
 Ladybird `6fba5b78a1043fe93b3451204e04dcc0e3bd983a` stammt aus dem [Quellarchiv des Upstreams](https://codeload.github.com/LadybirdBrowser/ladybird/tar.gz/6fba5b78a1043fe93b3451204e04dcc0e3bd983a).
@@ -149,7 +164,7 @@ Jede Stufe verwendet eine neu erzeugte FAT32-Platte und prüft standardmäßig d
 
 `ui-zehos-2-input.patch` erweitert den ZehOS-Worker um `zehos_poll_event`. Der Hub-Eventloop übernimmt die gepufferten Ereignisse für den aktiven View. Der Fensterhost verwendet die Textzeichen des ZehOS-Layouts, Maustasten und Koordinaten aus dem zuletzt gezeichneten Bild sowie die Schritte des Mausrads. Fokusverlust setzt gehaltene Tasten und Maustasten zurück. Die Größenänderung folgt in N6-E4.
 
-`ui-zehos-7-tabs.patch` bereitet die 40 Pixel hohe Tableiste aus N7-B4 vor. Plus und Strg+T öffnen einen Tab, Kreuz und Strg+W schließen ihn. Strg+Bild↑/↓ wechselt zwischen den Tabs. In der Überlaufliste wählen die Pfeiltasten und Enter. Zum Schließen der Liste den Pfeil erneut anklicken oder daneben klicken. Esc bleibt der ZehOS-Recovery vorbehalten. Die vorläufige Grenze von acht Tabs ist nach der PSS-Messung im Gast zu bestätigen.
+`ui-zehos-7-tabs.patch` bereitet die 40 Pixel hohe Tableiste aus N7-B4 vor. Plus und Strg+T öffnen einen Tab, Kreuz und Strg+W schließen ihn. Strg+Bild↑/↓ wechselt zwischen den Tabs. In der Überlaufliste wählen die Pfeiltasten und Enter. Zum Schließen der Liste den Pfeil erneut anklicken oder daneben klicken. Esc bleibt der ZehOS-Recovery vorbehalten. Die Grenze von acht Tabs bestand im Gast (KVM, vier vCPUs, 2 und 6 GiB RAM; der neunte Tab wird abgewiesen, [N7-B4-Bericht](../../docs/superpowers/plans/2026-12-04-ladybird-n7b4-abnahme.md)).
 
 Für die Eingabeprobe ergänze `--input-fixture` sowohl beim Paketbau mit `--with-frontend` als auch beim Gastskript. Der Menüstart lädt dann [form.html](../../experiments/Ladybird.Probe/pages/form.html). Die Probe hält Shift beim Fokuswechsel, tippt `Abc`, scrollt abwärts und wieder zurück und öffnet anschließend den Link zu `static.html`. Bildvergleich und Schließprüfung laufen danach mit derselben Linux-Referenz wie in N6-E1.
 
