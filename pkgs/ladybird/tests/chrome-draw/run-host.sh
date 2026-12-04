@@ -22,3 +22,6 @@ cxx=${CXX:-g++}
 "$tmp/test-tabs"
 "$cxx" -std=c++20 -O2 -Wall -Wextra -Werror -I"$tmp/UI/ZehOS" "$here/bench.cpp" -o "$tmp/bench"
 "$tmp/bench" - "${1:-200}"
+git -C "$tmp" apply --include='UI/ZehOS/ChromeBookmarks.h' "$here/../../patches/ui-zehos-8-lesezeichen.patch"
+"$cxx" -std=c++20 -O2 -Wall -Wextra -Werror -I"$tmp/UI/ZehOS" "$here/test-bookmarks.cpp" -o "$tmp/test-bookmarks"
+"$tmp/test-bookmarks"

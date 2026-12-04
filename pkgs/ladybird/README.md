@@ -195,3 +195,11 @@ Unbekannte Schemata wie `foo:bar` erreichen diese Seiten nicht: `WebView::saniti
 Ziehe am Fensterrand, um Ladybird zu vergrößern oder zu verkleinern. Bei Ereignistyp 10 zeichnet Ladybird den Inhalt in der gemeldeten Größe neu. Ältere Kernel ohne diese Größenmeldung verwenden weiter die anfängliche Bildgröße.
 
 Für die E1–E4-Gesamtprobe ergänze `--full-fixture` beim Testpaketbau mit `--with-frontend` und beim Gastskript. Die Probe prüft Eingabe und Navigation, vergrößert das Fenster, stellt die anfängliche Größe wieder her und prüft das Terminal sowie die Textshell. Bildvergleich und Schließprüfung folgen wie in N6-E1.
+
+## N7-B5 Lesezeichen
+
+`ui-zehos-8-lesezeichen.patch` setzt den Tabs-Patch `ui-zehos-7-tabs.patch` voraus. Strg+D oder der Stern in der Adresse setzen oder entfernen das Lesezeichen der geöffneten Seite. Die Leiste öffnet gespeicherte Seiten per Klick. Die Schaltfläche „»“ zeigt bei Platzmangel die Liste, die sich mit dem Mausrad durchgehen lässt.
+
+Im normalen Browserprofil mit einem beschreibbaren `HOME` unter `/home/` legt Ladybird `.ladybird/lesezeichen.tsv` an. Der Menüstart bindet das persistente Profil ein, wenn das Konto angemeldet, ein Datenlaufwerk eingebunden und `capability=files` gesetzt ist. Bei `HOME=/` und in benannten, benutzerdefinierten oder temporären Browserprofilen zeigt die Leiste „Projekt ZehOS“ im Nur-Lese-Modus. Bei einer beschädigten Datei bleibt die Leiste leer. Ladybird protokolliert beim Start den Lesefehler und erhält die Datei auch dann, wenn sie erst nach dem Start beschädigt wird.
+
+Während der Aktualisierung verhindern `.ladybird/lesezeichen.guard` und das Verzeichnis `.ladybird/lesezeichen.lock` konkurrierende Schreibvorgänge. Nach einem Absturz löst der nächste ZehOS-Browserstart eine verwaiste Sperre und räumt unvollständige temporäre Lesezeichendateien auf. Auf Systemen mit Verzeichnis-Zeitstempeln gilt die Sperre nach 60 Sekunden als verwaist.
