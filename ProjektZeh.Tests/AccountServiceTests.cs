@@ -3,6 +3,7 @@ using System.IO;
 using System.Security.Cryptography;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ProjektZeh.Security;
+using ProjektZeh.Shared;
 using ProjektZeh.Storage;
 
 namespace ProjektZeh.Tests;
@@ -198,6 +199,51 @@ public sealed class AccountServiceTests
             Assert.IsNull(alice.UserId);
             Assert.IsFalse(files.ReadText("hello.txt").IsOK());
             Assert.IsFalse(accounts.PrepareLogin(bob, "bob", "bob-password-123")().IsOK());
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [TestMethod]
+    public void AdoptionAfterARunDoesNotLockAccountsWhenTheRightsFileCannotBeWritten()
+    {
+        // Review #862, Befund 21 (Gegenreview): Die Zuordnung der Dateien eines Programmlaufs speichert die Rechtedatei. Scheitert das
+        // Schreiben (etwa weil das Programm die Platte gefuellt hat), sperrte Save alle Konten bis zum Neustart. Der Test geht durch
+        // das echte Save, nicht durch einen Ersatz fuer Persist.
+        string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        bool fail = false;
+        Func<string, bool, ResultErr> guard = (path, _) => fail && path.Contains(".zehos-security", StringComparison.Ordinal)
+            ? ResultErr.CreateFailure(ResultCode.Failure, "cause='DiskFull' message='Kein Platz.'")
+            : ResultErr.CreateSuccess();
+        try
+        {
+            var accounts = new AccountService(root, new PasswordHasher(bytes => RandomNumberGenerator.Fill(bytes)), StringComparison.Ordinal, guard);
+            var admin = accounts.CreateSession();
+            Assert.IsFalse(accounts.Load().IsOK());
+            Assert.IsTrue(accounts.PrepareRecovery(admin, "admin", "admin-password-123")().IsOK());
+            Assert.IsTrue(accounts.PrepareCreateUser(admin, "alice", false, "alice-password-123")().IsOK());
+            var alice = accounts.CreateSession();
+            Assert.IsTrue(accounts.PrepareLogin(alice, "alice", "alice-password-123")().IsOK());
+            var files = new FileService(alice.HomeDirectory!, access: accounts.Access, session: alice);
+            string downloads = Path.Combine(alice.HomeDirectory!, "Downloads");
+            Assert.IsTrue(files.CreateDirectory(downloads).IsOK());
+            string left = Path.Combine(downloads, "vom-programm.bin");
+            File.WriteAllText(left, "x"); // wie ein Paketlauf: an der Rechteverwaltung vorbei
+
+            fail = true;
+            Assert.IsTrue(files.AuthorizeProcessRoot(downloads, out int adopted).IsOK());
+            Assert.AreEqual(-1, adopted, "gefunden, aber nicht speicherbar");
+            Assert.IsTrue(accounts.IsReady, "ein Schreibfehler bei der Zuordnung sperrt die Konten nicht");
+            Assert.IsNotNull(alice.UserId, "die Sitzung bleibt angemeldet");
+            Assert.IsFalse(accounts.Access.Contains(left), "die neue Zuordnung ist zurueckgenommen");
+            Assert.IsTrue(files.ListDirectory(alice.HomeDirectory!).IsOK(), "der Dateidienst arbeitet weiter");
+
+            fail = false;
+            Assert.IsTrue(files.AuthorizeProcessRoot(downloads, out adopted).IsOK());
+            Assert.AreEqual(1, adopted);
+            var rebooted = new AccountService(root, new PasswordHasher(bytes => RandomNumberGenerator.Fill(bytes)), StringComparison.Ordinal, null);
+            Assert.IsTrue(rebooted.Load().IsOK());
+            Assert.IsTrue(rebooted.Access.Contains(left), "nach dem zweiten Versuch gespeichert");
         }
         finally { Directory.Delete(root, true); }
     }

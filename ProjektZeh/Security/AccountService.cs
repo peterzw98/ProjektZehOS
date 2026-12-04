@@ -105,6 +105,9 @@ internal sealed class AccountService
         this.hasher = hasher;
         // Neue Dateieintraege duerfen an einer vollen Rechtedatei scheitern, ohne alles zu sperren (siehe Save).
         Access.Persist = () => Save(lockWhenFull: false);
+        // Review #862, Befund 21: Die Zuordnung nach einem Programmlauf loest ein Programm aus, kein Benutzer. Auch ein Schreibfehler
+        // (volle Platte) sperrt dabei nicht; FileAccessControl nimmt die neuen Eintraege zurueck (siehe Save).
+        Access.PersistAdopted = () => Save(lockWhenFull: false, lockOnWriteFailure: false);
     }
 
     public UserSession CreateSession()
@@ -412,7 +415,13 @@ internal sealed class AccountService
 
     private static ResultErr WriteBlocked() => ResultErr.CreateFailure(ResultCode.Failure, MigrationWriteGate.BusyMessage);
 
-    private ResultErr Save(bool lockWhenFull = true)
+    /// <param name="lockOnWriteFailure">
+    /// false nur fuer <see cref="FileAccessControl.PersistAdopted"/>: Scheitert das Schreiben, bleibt die Verwaltung offen. Der Aufrufer
+    /// nimmt seine Aenderung im Speicher zurueck, so steht dort wieder der zuletzt gespeicherte Stand. Sonst koennte ein Programm, das
+    /// die Platte fuellt, ueber die Zuordnung seiner Dateien alle Konten bis zum Neustart sperren. Vorausgesetzt ist, dass ein
+    /// gescheitertes WriteText die vorhandene Datei laesst, wie sie war (Ersetzen mit Sicherung im Dateidienst).
+    /// </param>
+    private ResultErr Save(bool lockWhenFull = true, bool lockOnWriteFailure = true)
     {
         var text = new StringBuilder(Header);
         foreach (var account in accounts.Values)
@@ -426,7 +435,10 @@ internal sealed class AccountService
             return ResultErr.CreateFailure(ResultCode.Failure, FileAccessControl.FullMessage);
         }
         var result = metadata.WriteText(MetadataFile, text.ToString(), MaximumMetadataLength);
-        if (!result.IsOK()) Lock();
+        if (!result.IsOK())
+        {
+            if (lockOnWriteFailure) Lock();
+        }
         else
         {
             NeedsSetup = false;
