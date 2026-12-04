@@ -348,6 +348,7 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
                     fdsTaken = true;
                     ch.Bytes += take;
                     ch.Charged += take + MessageOverhead;
+                    ch.Held += take + MessageOverhead;
                     ch.Seq++;
                     done += take;
                     Monitor.PulseAll(l.Gate); // Daten für wartende Leser und poll
@@ -499,8 +500,7 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
             {
                 r.Offset += n;
                 ch.Bytes -= n;
-                ch.Charged -= n;
-                budget?.Uncharge(n);
+                ch.Charged -= n; // Flusskontrolle: Platz im Kanal; die Grenze des Laufs bleibt gebucht, bis das Array frei ist (Befund 26)
                 r.Fds = null; // übergeben; der Rest der Nachricht trägt sie nicht mehr
             }
 
@@ -516,9 +516,10 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
         {
             while (ch.Records.Count > 0 && ch.Records.Peek().Offset == ch.Records.Peek().Data.Length)
             {
-                _ = ch.Records.Dequeue();
+                Record done = ch.Records.Dequeue();
                 ch.Charged -= MessageOverhead;
-                budget?.Uncharge(MessageOverhead);
+                ch.Held -= done.Data.Length + MessageOverhead;
+                budget?.Uncharge(done.Data.Length + MessageOverhead);
             }
         }
 
@@ -538,6 +539,7 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
         {
             ch.Bytes -= r.Data.Length;
             ch.Charged -= r.Data.Length + MessageOverhead;
+            ch.Held -= r.Data.Length + MessageOverhead;
             budget?.Uncharge(r.Data.Length + MessageOverhead);
         }
 
@@ -624,8 +626,9 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
 
             incoming.Records.Clear();
             incoming.Bytes = 0;
-            l.Budget?.Uncharge(incoming.Charged);
+            l.Budget?.Uncharge(incoming.Held);
             incoming.Charged = 0;
+            incoming.Held = 0;
             Monitor.PulseAll(l.Gate);
         }
 
@@ -852,6 +855,13 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
         /// <summary>Bytes plus <see cref="MessageOverhead"/> je wartender Nachricht: das zählt gegen <see cref="Capacity"/>; <see cref="Bytes"/> bleibt der Lesbestand (FIONREAD).</summary>
         public int Charged { get; set; }
 
+        /// <summary>
+        /// Review #862 Befund 26: was die Richtung bei <see cref="Link.Budget"/> gebucht hat, also der gehaltene Heap: volle Arraylänge plus
+        /// <see cref="MessageOverhead"/> je Nachricht, bis die Nachricht ausgereiht ist. <see cref="Charged"/> sinkt beim Teillesen sofort
+        /// (Flusskontrolle wie Linux), das Array bleibt aber bis zum letzten Byte erreichbar; früher zählte die Grenze deshalb nur Ungelesenes.
+        /// </summary>
+        public int Held { get; set; }
+
         public bool WriteClosed { get; set; }
 
         public bool ReadClosed { get; set; }
@@ -867,7 +877,7 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
 
         public object Gate { get; } = new();
 
-        /// <summary>Review #862 Befund 20: bucht jede Änderung von <see cref="Channel.Charged"/> beider Richtungen mit; null ohne Grenze.</summary>
+        /// <summary>Review #862 Befund 20/26: bucht <see cref="Channel.Held"/> beider Richtungen; null ohne Grenze.</summary>
         public LinuxBufferBudget? Budget { get; }
 
         public Channel AtoB { get; } = new();

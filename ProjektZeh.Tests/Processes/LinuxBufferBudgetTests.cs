@@ -92,6 +92,45 @@ public sealed class LinuxBufferBudgetTests
     }
 
     [TestMethod]
+    public void TeilweiseGeleseneStreamNachrichtenBleibenGebuchtBisIhrArrayFreiIst()
+    {
+        // Review #862 Befund 26: Teillesen gab Nutzbytes sofort zurück, das Array der Nachricht blieb aber bis zum letzten Byte erreichbar.
+        // Drei Paare mit je 60000 gesendeten und 59999 gelesenen Bytes hielten 180000 Byte bei einer Grenze von 65536 (gebucht: 1539).
+        const int Max = 65536, Size = 60000;
+        var budget = new LinuxBufferBudget(Max);
+        long retained = 0;
+        int messages = 0;
+        var pairs = new (LinuxUnixSocket A, LinuxUnixSocket B)[3];
+        for (int i = 0; i < pairs.Length; i++)
+        {
+            pairs[i] = LinuxUnixSocket.CreatePair(Stream, false, 1, budget);
+            long sent = Send(pairs[i].A, Size);
+            if (sent > 0)
+            {
+                retained += sent; // ein Send ohne Wartepause legt genau eine Nachricht dieser Größe an
+                messages++;
+                Assert.AreEqual(sent - 1, Receive(pairs[i].B, (int)sent - 1));
+            }
+
+            Assert.IsTrue(retained + messages * (long)Overhead <= Max, $"Paar {i}: {retained} Byte gehalten bei einer Grenze von {Max}");
+            Assert.IsTrue(budget.Used >= retained, $"Paar {i}: gehalten {retained}, gebucht nur {budget.Used}");
+        }
+
+        Assert.AreEqual(Size + Overhead + (Max - Size - 2 * Overhead) + Overhead, budget.Used, "erstes Paar ganz, zweites bis zur Grenze, drittes nichts");
+        Assert.AreEqual(1, Receive(pairs[0].B, 4096), "das letzte Byte gibt das ganze Array frei");
+        Assert.AreEqual(Max - Size - Overhead, budget.Used);
+        pairs[1].B.Close();
+        Assert.AreEqual(0, budget.Used, "Schließen gibt die teilgelesene Nachricht ganz zurück");
+        foreach (var (a, b) in pairs)
+        {
+            a.Close();
+            b.Close();
+        }
+
+        Assert.AreEqual(0, budget.Used);
+    }
+
+    [TestMethod]
     public void PipeWaechstNurInnerhalbDerGrenze()
     {
         // 3000 Byte lassen den Ring von 256 auf 4096 wachsen: 3840 gebucht.
