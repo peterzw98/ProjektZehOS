@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ProjektZeh.Packages;
@@ -175,5 +176,71 @@ public sealed partial class PackageIndex2Tests
         Assert.AreEqual(0, store.Users("musl", MuslR1Version));
         Assert.IsTrue(service.CollectUnused().IsOK());
         CollectionAssert.AreEqual(new[] { "1.2.5-r2" }, MuslVersions());
+    }
+
+    // #862 Befund 5: Entfernt und neu installiert, waehrend ein Lauf die Version noch gebunden hat.
+    private (PackageStore2 Store, PackageService2 Service, PackageIndexLease Lease) RemovedWhileRunning()
+    {
+        var (store, service) = Installed();
+        var lease = service.Bind().Value!;
+        Assert.IsTrue(service.Remove("app", CancellationToken.None).IsOK());
+        Assert.AreEqual(1, store.Users("app", Version("1.0.0-r1")), "Der Lauf haelt app weiter.");
+        Assert.IsTrue(Directory.Exists(Path.Combine(Root, "v2", "app", "1.0.0-r1")));
+        return (store, service, lease);
+    }
+
+    [TestMethod]
+    public void ReinstallOfBoundVersionReusesItsFilesUnchanged()
+    {
+        var (store, service, lease) = RemovedWhileRunning();
+        // Die Quelle hat die Paketdateien nicht mehr: Gelingt die Installation, wurde der gebundene Ordner nur geprueft, nicht neu geschrieben.
+        Directory.Delete(Path.Combine(Repo, "app", "1.0.0-r1", "files"), true);
+        var installed = service.Install(new DirectoryPackageSource(Repo), ["app"], CancellationToken.None);
+        Assert.IsTrue(installed.IsOK(), installed.Status.Message);
+        Assert.AreEqual("app r1", ReadAll(RootOf(lease.Index, out _), "/usr/bin/app"));
+        using var next = service.Bind().Value!;
+        Assert.AreEqual("app r1", ReadAll(RootOf(next.Index, out _), "/usr/bin/app"));
+        lease.Dispose();
+        Assert.IsTrue(service.CollectUnused().IsOK());
+        Assert.IsTrue(Directory.Exists(Path.Combine(Root, "v2", "app", "1.0.0-r1")), "Wieder aktiv: bleibt.");
+        Assert.AreEqual(1, store.Users("app", Version("1.0.0-r1")));
+    }
+
+    [TestMethod]
+    public void ReinstallOfBoundVersionWithOtherManifestIsRejectedAndKeepsFiles()
+    {
+        var (_, service, lease) = RemovedWhileRunning();
+        // Dieselbe Version neu herausgegeben (anderer Inhalt, anderes Manifest): Sie darf den Ordner des Laufs nicht ersetzen.
+        var changed = AppR1 with { Files = [("usr/bin/app", "app r1 anders", true), ("usr/share/app/readme", "lies", false)] };
+        Directory.Delete(Path.Combine(Repo, "app", "1.0.0-r1"), true);
+        Publish(changed);
+        PublishCatalog(2, MuslR1, FooR1, changed);
+        Assert.IsTrue(service.Update(new DirectoryPackageSource(Repo), CancellationToken.None).IsOK());
+        var installed = service.Install(new DirectoryPackageSource(Repo), ["app"], CancellationToken.None);
+        Assert.IsFalse(installed.IsOK());
+        StringAssert.Contains(installed.Status.Message, "laufenden Programm");
+        Assert.AreEqual("app r1", ReadAll(RootOf(lease.Index, out _), "/usr/bin/app"));
+        Assert.IsTrue(PackageIndex2.Verify(lease.Index.Resolve("/usr/bin/app").Value!, CancellationToken.None).IsOK());
+        lease.Dispose();
+        // Nach dem Ende des Laufs ist der Weg frei: Die Bereinigung entfernt r1, die neue Herausgabe laesst sich installieren.
+        Assert.IsTrue(service.CollectUnused().IsOK());
+        installed = service.Install(new DirectoryPackageSource(Repo), ["app"], CancellationToken.None);
+        Assert.IsTrue(installed.IsOK(), installed.Status.Message);
+        using var next = service.Bind().Value!;
+        Assert.AreEqual("app r1 anders", ReadAll(RootOf(next.Index, out _), "/usr/bin/app"));
+    }
+
+    [TestMethod]
+    public void ReinstallOfDamagedBoundVersionIsRejectedWithoutDeleting()
+    {
+        var (_, service, lease) = RemovedWhileRunning();
+        string readme = Path.Combine(Root, "v2", "app", "1.0.0-r1", "files", "usr", "share", "app", "readme");
+        File.WriteAllText(readme, "veraendert", Encoding.ASCII);
+        var installed = service.Install(new DirectoryPackageSource(Repo), ["app"], CancellationToken.None);
+        Assert.IsFalse(installed.IsOK());
+        StringAssert.Contains(installed.Status.Message, "laufenden Programm");
+        Assert.AreEqual("veraendert", File.ReadAllText(readme), "Nichts geloescht oder neu geschrieben.");
+        Assert.AreEqual("app r1", ReadAll(RootOf(lease.Index, out _), "/usr/bin/app"));
+        lease.Dispose();
     }
 }
