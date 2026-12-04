@@ -461,6 +461,28 @@ public sealed class LinuxForkTests
     }
 
     [TestMethod]
+    public void ForkScheitertEagainAnDerGrenzeBelegterNummern()
+    {
+        // Review #862, Befund 10: Ein beendetes, nicht abgeholtes Kind hält seine PID und seinen Prozesszustand. Ohne Grenze füllte eine
+        // fork-Schleife ohne wait4 den Kernelheap; jetzt -EAGAIN wie bei RLIMIT_NPROC, und wait4 macht wieder Platz.
+        var term = new TerminalDescriptor(new Lines());
+        var ids = new LinuxIds(1) { Limit = 3 };
+        var parent = new LinuxUserProcess(new Pages(_store), term, 1, 64 << 20, null, new LinuxFileSystem(new MemoryFileStore(), term), null, ids);
+        Wire(parent);
+        Assert.IsTrue(Call(parent, LinuxSyscalls.Fork) > 0);
+        Assert.IsTrue(Call(parent, LinuxSyscalls.Fork) > 0);
+        Assert.AreEqual(-EAGAIN, Call(parent, LinuxSyscalls.Fork), "drei Nummern belegt");
+        Assert.AreEqual(2, parent.Children.Length);
+
+        LinuxUserProcess child = _children[0];
+        child.Exit(0);
+        child.ReportEnd(child.WaitStatusOf(9));
+        Assert.AreEqual(-EAGAIN, Call(parent, LinuxSyscalls.Fork), "der Zombie hält seine Nummer");
+        Assert.AreEqual(child.Pid, Call(parent, Wait4, unchecked((ulong)-1), 0, 0, 0));
+        Assert.IsTrue(Call(parent, LinuxSyscalls.Fork) > 0, "nach wait4 ist wieder Platz");
+    }
+
+    [TestMethod]
     public void KindKannSelbstForken()
     {
         LinuxUserProcess parent = NewParent();

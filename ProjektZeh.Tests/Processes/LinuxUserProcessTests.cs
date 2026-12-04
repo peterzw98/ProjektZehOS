@@ -1054,6 +1054,36 @@ public sealed class LinuxUserProcessTests
     }
 
     [TestMethod]
+    public void DateiAusschnitteHaltenDieGrenze()
+    {
+        // Review #862, Befund 10: Jedes mmap einer Datei hängte einen Ausschnitt an, den jeder Seitenfehler durchsucht; die Bereichsgrenze
+        // der Karte griff nicht, weil Nachbarn dort verschmelzen. Jetzt scheitern mmap und ein teilendes munmap vor jeder Änderung.
+        var (process, content) = StartWithFile(8 * (int)Page);
+        process.FileExtentLimit = 3;
+        long fd = OpenIcu(process, LinuxFileSystem.ORdOnly);
+        long a = Sys(process, LinuxSyscalls.Mmap, 0, 8 * Page, ProtR, MapPrivateFlag, (ulong)fd, 0);
+        long b = Sys(process, LinuxSyscalls.Mmap, 0, 2 * Page, ProtR, MapPrivateFlag, (ulong)fd, 0);
+        Assert.IsTrue(a > 0 && b > 0, "mmap " + a + " " + b);
+        Assert.AreEqual(0L, Sys(process, LinuxSyscalls.Munmap, (ulong)a + Page, Page), "teilt bis zur Grenze");
+        Assert.AreEqual(3, process.FileExtentCount);
+
+        Assert.AreEqual(-LinuxSyscalls.ENOMEM, Sys(process, LinuxSyscalls.Mmap, 0, Page, ProtR, MapPrivateFlag, (ulong)fd, 0), "vierter Ausschnitt");
+        Assert.AreEqual(-LinuxSyscalls.ENOMEM, Sys(process, LinuxSyscalls.Mmap, (ulong)a + (4 * Page), Page, ProtR, MapPrivateFlag | MapFixedFlag, (ulong)fd, 0),
+            "MAP_FIXED ersetzt nichts, wenn der Ausschnitt nicht mehr passt");
+        Assert.IsTrue(Sys(process, LinuxSyscalls.Munmap, (ulong)a + (4 * Page), Page) < 0, "munmap teilte noch einmal");
+        Assert.AreEqual(3, process.FileExtentCount);
+        byte[] got = new byte[8];
+        Assert.IsTrue(process.TryRead((ulong)a + (4 * Page), got));
+        CollectionAssert.AreEqual(content.AsSpan(4 * (int)Page, 8).ToArray(), got, "nichts geändert");
+
+        Assert.AreEqual(0L, Sys(process, LinuxSyscalls.Munmap, (ulong)a + (7 * Page), Page), "am Rand kürzt ohne Teilen");
+        Assert.AreEqual(0L, Sys(process, LinuxSyscalls.Munmap, (ulong)b, 2 * Page));
+        Assert.AreEqual(2, process.FileExtentCount);
+        Assert.IsTrue(Sys(process, LinuxSyscalls.Mmap, 0, Page, ProtR, MapPrivateFlag, (ulong)fd, 0) > 0, "nach dem Freigeben wieder möglich");
+        process.Destroy();
+    }
+
+    [TestMethod]
     public void DateiQuelleSchliesstMitDemLetztenVerweis()
     {
         var store = new MemoryFileStore();

@@ -44,6 +44,11 @@ internal sealed partial class LinuxUserProcess
             return -LinuxSyscalls.ENOSYS;
         }
 
+        if (_ids.Full)
+        {
+            return -LinuxSyscalls.EAGAIN; // zu viele Prozesse und nicht abgeholte Kinder im Lauf (LinuxIds.MaxIds)
+        }
+
         IUserPages? pages = CreatePages();
         if (pages == null)
         {

@@ -610,7 +610,7 @@ fontconfig fragt statfs, Ladybird beobachtet die Zeitzone mit inotify.
 | 137, 138 | `statfs`, `fstatfs` | `struct statfs` 120 Bytes; Prozesswurzel auf der Platte: `f_type` vfat (`0x4d44`), Größe = Kontingent (V7), frei = Kontingent minus Nettowachstum; im Arbeitsspeicher tmpfs mit dessen Grenzen und Knotenzahl; `f_bsize`/`f_frsize` 4096, `f_namelen` 255, `f_flags` `ST_VALID`, `f_fsid` 0. `fstatfs` auf Pipe, Socket, eventfd/inotify und Terminal meldet pipefs, sockfs, anon_inodefs und devpts wie Linux. Pfadfehler wie `stat`, ungültiger fd `-EBADF` |
 | 253, 294 | `inotify_init`, `inotify_init1` | Flags `IN_CLOEXEC`, `IN_NONBLOCK`, andere `-EINVAL`; `F_GETFL` `O_RDONLY` |
 | 254 | `inotify_add_watch` | Reihenfolge wie Linux: Maske ohne bekannte Bits oder `IN_MASK_ADD` mit `IN_MASK_CREATE` `-EINVAL`; fd ungültig `-EBADF`, kein inotify `-EINVAL`; Pfadfehler wie `stat` (`IN_DONT_FOLLOW` folgt keinem Link), `IN_ONLYDIR` ohne Verzeichnis `-ENOTDIR`, ohne Leserecht `-EACCES`. Dieselbe Datei (Gerät und Inode) ergibt denselben Watch: `IN_MASK_CREATE` `-EEXIST`, `IN_MASK_ADD` verknüpft die Masken, sonst ersetzt die neue; Watch-Nummern ab 1, nicht wiederverwendet; höchstens 8192 je Instanz (`-ENOSPC`) |
-| 255 | `inotify_rm_watch` | unbekannter Watch `-EINVAL`; sonst entfernt, ein Ereignis `IN_IGNORED` (16 Bytes, ohne Namen) wartet |
+| 255 | `inotify_rm_watch` | unbekannter Watch `-EINVAL`; sonst entfernt, ein Ereignis `IN_IGNORED` (16 Bytes, ohne Namen) wartet; je Instanz höchstens 16384 ungelesene Ereignisse (wie `max_queued_events`), danach einmal `IN_Q_OVERFLOW` (wd -1), weitere fallen weg, bis `read` Platz schafft |
 | 0, 1, 7 | `read`, `write`, `poll` auf inotify | `read` liefert ganze Ereignisse; passt das erste nicht, `-EINVAL`; ohne Ereignis wartet es oder `-EAGAIN`; `write` `-EBADF` (nur lesend offen); `poll` nur `POLLIN` |
 | 5 | `fstat` | eventfd und inotify: Modus 0600 ohne Dateityp (anon_inode), Größe 0 |
 
@@ -670,7 +670,7 @@ Gastprogramme `experiments/LinuxAbi/src/s3/fork_cow.c` und `futex.c` (Erwartung 
 
 | Nr. | Aufruf | Verhalten |
 | --- | --- | --- |
-| 57 | `fork` | wie `clone(SIGCHLD)` |
+| 57 | `fork` | wie `clone(SIGCHLD)`; sind im Lauf 4096 Nummern belegt (Prozesse, Threads und beendete, nicht abgeholte Kinder; `LinuxIds.MaxIds`), `-EAGAIN` wie bei `RLIMIT_NPROC`, ebenso für `vfork` und `clone` eines neuen Prozesses; `wait4` gibt die Nummer frei |
 | 56 | `clone` ohne `CLONE_VM` | neuer Prozess (PID aus dem gemeinsamen Namensraum) mit **Kopie** des Adressraums: Karte, brk und Stackgröße gleich, jede private Seite mit Frame als neuer Frame mit demselben Inhalt; geteilte Bereiche (memfd, `MAP_SHARED|MAP_ANONYMOUS`) bleiben geteilt. Deskriptoren mit `FD_CLOEXEC` und Arbeitsverzeichnis wie vfork (Zählung, gemeinsamer Dateizeiger), Handler, Maske und Alternativstack bleiben, anhängige Signale und `PR_SET_PDEATHSIG` nicht. Nur der aufrufende Thread läuft im Kind weiter, als Hauptthread (TID = PID), mit dessen Registern und FPU-Zustand, rax 0, Stack aus `clone` (0: derselbe). Erlaubt: `CLONE_SETTLS`, `CLONE_PARENT_SETTID` (Speicher der Eltern), `CLONE_CHILD_SETTID` (Speicher des Kinds), `CLONE_CHILD_CLEARTID`; Austrittssignal nur `SIGCHLD`. `CLONE_FILES`, `CLONE_FS`, `CLONE_PARENT`, `CLONE_VFORK` ohne `CLONE_VM`, andere Signale und Bits `-ENOSYS`; kein Speicher für die Kopie `-ENOMEM`; kein Kernelthread frei `-EAGAIN` |
 | 435 | `clone3` | `clone_args` ab 64 Bytes (darunter `-EINVAL`, über 4096 `-E2BIG`, gesetzte Bytes hinter VER0 `-E2BIG`); `exit_signal` über 64 oder Signal in den Flagbits `-EINVAL`, `stack` und `stack_size` nur zusammen (Stackzeiger `stack + stack_size` wie Linux); sonst wie `clone` |
 | 9 | `mmap` `MAP_SHARED|MAP_ANONYMOUS` | jetzt eine namenlose memfd ohne Deskriptor (vorher privat): über fork geteilt. Mit `MAP_FIXED` weiter privat. Seit V24 (Review V21 P3) ist die Länge nicht an den Speicher des Prozesses gebunden: Frames zählen erst beim Zugriff gegen die Grenze, wie privat (1 GiB `MAP_NORESERVE` geht) |
@@ -807,7 +807,9 @@ Plattformunabhängig in `ProjektZeh/Processes/LinuxFilePages.cs` und `LinuxUserP
   und füllt in der Seite, in der die Datei endet, hinter dem Ende mit Nullen. Schreiben trifft nur den privaten Frame. Die Abbildung hält die Datei offen: `close` und `unlink` danach sind
   erlaubt. Eine noch nicht berührte Seite sieht spätere Änderungen an der Datei, eine schon gelesene nicht (wie Linux, wo die private Seite bis zum
   Schreiben die Seite des Caches ist). `munmap`, `MAP_FIXED` und `madvise(MADV_DONTNEED)` schneiden den Dateiausschnitt mit (nach `DONTNEED` kommt die
-  Seite wieder aus der Datei), `fork` gibt dem Kind dieselben Ausschnitte. Andere Dateien (`/proc`, Geräte) werden weiter kopiert.
+  Seite wieder aus der Datei), `fork` gibt dem Kind dieselben Ausschnitte. Je Adressraum höchstens 65530 Ausschnitte (`AddressSpaceMap.MaxRegions`; die
+  Karte verschmilzt benachbarte Abbildungen, die Ausschnitte nicht): darüber scheitert `mmap` einer Datei mit `-ENOMEM` und, wie bei geteilten
+  Bereichen, ein `munmap` oder `MAP_FIXED`, das einen Ausschnitt in der Mitte teilt, vor jeder Änderung. Andere Dateien (`/proc`, Geräte) werden weiter kopiert.
 - **`execve`:** liest vom Programm nur Kopf und Programmköpfe (`ElfFile.HeadLength`); `ElfLoadOptions.FileLength` prüft, dass jedes Segment in der
   Datei liegt. Die Dateiteile der `PT_LOAD`-Segmente sind Ausschnitte wie oben, `.bss` bleibt anonym. Der Interpreter (`ld-musl`) und das erste
   Programm von `run` (`FileService.ReadExecutable`) werden weiter ganz gelesen.

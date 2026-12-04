@@ -220,6 +220,15 @@ internal sealed class LinuxInotify : ILinuxPollable, ILinuxStatusFlags, ILinuxIn
 
     public const uint InIgnored = 0x8000;
 
+    /// <summary>
+    /// Wie fs.inotify.max_queued_events: Mehr ungelesene Ereignisse hält die Warteschlange nicht. Ohne Grenze füllte der Wechsel aus
+    /// inotify_add_watch und inotify_rm_watch ohne read den Kernelheap (Review #862, Befund 10). Danach folgt einmal
+    /// <see cref="InQOverflow"/> mit wd -1, weitere Ereignisse fallen weg, bis read Platz schafft.
+    /// </summary>
+    public const int MaxQueuedEvents = 16384;
+
+    public const uint InQOverflow = 0x4000;
+
     private const int EventHeader = 16; // struct inotify_event ohne Namen: wd, mask, cookie, len
     private const long EAGAIN = 11, EINVAL = 22, EINTR = 4, EEXIST = 17, ENOSPC = 28, EBADF = 9;
 
@@ -309,7 +318,15 @@ internal sealed class LinuxInotify : ILinuxPollable, ILinuxStatusFlags, ILinuxIn
             }
 
             _byKey.Remove(w.Key);
-            _events.Enqueue((wd, InIgnored));
+            if (_events.Count < MaxQueuedEvents)
+            {
+                _events.Enqueue((wd, InIgnored));
+            }
+            else if (_events.Count == MaxQueuedEvents)
+            {
+                _events.Enqueue((-1, InQOverflow)); // genau eines: der Platz dahinter bleibt bis zum nächsten read belegt
+            }
+
             Monitor.PulseAll(_gate);
         }
 

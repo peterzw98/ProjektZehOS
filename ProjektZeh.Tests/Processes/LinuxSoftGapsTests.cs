@@ -297,4 +297,31 @@ public sealed class LinuxSoftGapsTests
         Assert.AreEqual(16, reader.Result);
         Assert.AreEqual(0, ino.WatchCount);
     }
+
+    [TestMethod]
+    public void InotifyWarteschlangeIstBegrenzt()
+    {
+        // Review #862, Befund 10: add_watch und rm_watch im Wechsel ohne read hängten je Runde ein Ereignis an, ohne Grenze. Jetzt wie
+        // Linux (max_queued_events): voll, dann genau ein IN_Q_OVERFLOW mit wd -1, der Rest fällt weg, bis read Platz schafft.
+        int n = (int)Call(InotifyInit1, Nonblock);
+        var ino = (LinuxInotify)_p.GetDescriptor(n)!;
+        ulong root = Str("/");
+        for (int i = 0; i < LinuxInotify.MaxQueuedEvents + 50; i++)
+        {
+            long wd = Call(AddWatch, (ulong)n, root, 2);
+            Assert.IsTrue(wd > 0, "add_watch " + wd);
+            Assert.AreEqual(0, Call(RmWatch, (ulong)n, (ulong)wd));
+        }
+
+        Assert.AreEqual((LinuxInotify.MaxQueuedEvents + 1) * 16, ino.PendingBytes, "volle Warteschlange und genau ein Überlauf-Ereignis");
+        var all = new byte[(LinuxInotify.MaxQueuedEvents + 1) * 16];
+        Assert.AreEqual(all.Length, ino.ReadAs(all, null));
+        Assert.AreEqual(-1, BitConverter.ToInt32(all, all.Length - 16), "wd des Überlaufs");
+        Assert.AreEqual(LinuxInotify.InQOverflow, BitConverter.ToUInt32(all, all.Length - 12));
+        Assert.AreEqual(LinuxInotify.InIgnored, BitConverter.ToUInt32(all, all.Length - 28), "davor normale Ereignisse");
+
+        long again = Call(AddWatch, (ulong)n, root, 2);
+        Assert.AreEqual(0, Call(RmWatch, (ulong)n, (ulong)again));
+        Assert.AreEqual(16, ino.PendingBytes, "nach dem Lesen kommen wieder Ereignisse an");
+    }
 }

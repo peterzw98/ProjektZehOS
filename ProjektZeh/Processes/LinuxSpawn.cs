@@ -52,6 +52,28 @@ internal sealed class LinuxIds
         }
     }
 
+    /// <summary>
+    /// Ab so vielen belegten Nummern legt der Lauf keinen neuen Prozess mehr an (fork, vfork: -EAGAIN wie bei RLIMIT_NPROC). Ein beendetes,
+    /// nicht abgeholtes Kind hält seine PID und seinen ganzen Prozesszustand; ohne Grenze füllte eine fork-Schleife ohne wait4 den
+    /// Kernelheap (Review #862, Befund 10). Threads zählen mit, sind aber schon durch die Plätze des Laufs begrenzt.
+    /// </summary>
+    public const int MaxIds = 4096;
+
+    /// <summary>Grenze für <see cref="Full"/>; nur Tests setzen sie herab.</summary>
+    internal int Limit { get; set; } = MaxIds;
+
+    /// <summary>true, wenn <see cref="Limit"/> Nummern belegt sind. Schnappschuss: Zwei gleichzeitige fork können die Grenze um eins überschreiten.</summary>
+    public bool Full
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _used.Count >= Limit;
+            }
+        }
+    }
+
     /// <summary>Nächste freie Nummer (mit Umlauf nach <see cref="LinuxUserProcess.TidMax"/>), gleich als belegt eingetragen.</summary>
     public int Allocate()
     {
@@ -321,6 +343,11 @@ internal sealed partial class LinuxUserProcess : ILinuxUnixNames
         if (InVfork || StartVfork == null)
         {
             return -LinuxSyscalls.ENOSYS;
+        }
+
+        if (_ids.Full)
+        {
+            return -LinuxSyscalls.EAGAIN; // zu viele Prozesse und nicht abgeholte Kinder im Lauf (LinuxIds.MaxIds)
         }
 
         var child = new LinuxUserProcess(this);

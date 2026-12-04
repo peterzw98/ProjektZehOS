@@ -227,6 +227,24 @@ internal sealed class LinuxFileExtents
         return true;
     }
 
+    /// <summary>
+    /// Um wie viele Ausschnitte <see cref="Cut"/> von [start, end) die Liste verlängert: Ein Ausschnitt, der den Bereich an beiden Seiten
+    /// überragt, zerfällt in zwei.
+    /// </summary>
+    public int CutGrowth(ulong start, ulong end)
+    {
+        int growth = 0;
+        foreach (Extent e in _extents)
+        {
+            if (e.Start < start && e.End > end)
+            {
+                growth++;
+            }
+        }
+
+        return growth;
+    }
+
     /// <summary>Entfernt [start, end) aus allen Ausschnitten; Randstücke bleiben mit eigenem Verweis.</summary>
     public void Cut(ulong start, ulong end)
     {
