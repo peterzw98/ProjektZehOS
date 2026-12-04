@@ -37,6 +37,15 @@ internal static class LinuxHome
     public static LinuxHomeFolder[] Folders(string packageId) =>
         [new(ProfileFolder(packageId), ProfileQuotaBytes), new(DownloadsFolder, DownloadsQuotaBytes)];
 
+    /// <summary>
+    /// Review #862, Befund 21: In welchem Home-Ordner ordnet der Kernel die Einträge eines Laufs dem Konto zu? Nur in
+    /// <c>~/Downloads</c>: Dort sucht der Benutzer seine Dateien im Dateimanager. Das Profil <c>~/.&lt;paket-id&gt;</c> hält Caches mit
+    /// vielen Dateien; sie alle einzutragen füllte die für alle Konten gemeinsame, auf 1 MiB begrenzte Rechtedatei, und der Benutzer
+    /// könnte dann selbst keine Dateien mehr anlegen. Das Profil bleibt deshalb wie bisher ohne Zuordnung (ein Administrator kann
+    /// einzelne Einträge mit <c>security adopt</c> zuordnen).
+    /// </summary>
+    public static bool AdoptsEntries(string folder) => string.Equals(folder, DownloadsFolder, StringComparison.Ordinal);
+
     /// <summary>Kontoname, der als Pfadteil taugt: wie <c>AccountService</c> 1–32 Zeichen aus <c>A–Z a–z 0–9 _ -</c>.</summary>
     public static bool IsValidName(string? name)
     {
