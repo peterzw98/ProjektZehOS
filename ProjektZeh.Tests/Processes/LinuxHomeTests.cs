@@ -30,10 +30,19 @@ public sealed class LinuxHomeTests
         string notice = LinuxHome.RefusedNotice("Downloads: zu viele Eintraege (4097)");
         StringAssert.Contains(notice, "zu viele Eintraege (4097)");
 
-        string longNotice = LinuxHome.RefusedNotice("a\nb\r\n" + new string('x', 500));
+        string longNotice = LinuxHome.RefusedNotice("a\nb\r\n" + new string('x', 500) + " Ende");
         Assert.IsFalse(longNotice.Contains('\n') || longNotice.Contains('\r'));
         Assert.AreEqual(LinuxHome.NoticeMaxLength, longNotice.Length);
-        Assert.IsTrue(longNotice.EndsWith("...", StringComparison.Ordinal));
+        Assert.IsTrue(longNotice.StartsWith("Start ohne Benutzerordner: ...", StringComparison.Ordinal));
+        Assert.IsTrue(longNotice.EndsWith(" Ende", StringComparison.Ordinal), "der Grund am Ende bleibt, der Anfang fällt weg");
+
+        // Meldung des Dateidienstes: nur der Text, und bei langem Pfad bleibt der eigentliche Grund lesbar.
+        string denied = LinuxHome.RefusedNotice("cause='ProcessRootDenied' message='/data/home/" + new string('n', 120)
+            + "/Downloads ist als Prozesswurzel gesperrt: mehr als 4096 Einträge.'");
+        Assert.IsFalse(denied.Contains("cause="), denied);
+        Assert.IsTrue(denied.EndsWith("gesperrt: mehr als 4096 Einträge.", StringComparison.Ordinal), denied);
+        Assert.AreEqual(LinuxHome.NoticeMaxLength, denied.Length);
+        Assert.AreEqual("Start ohne Benutzerordner: kurz", LinuxHome.RefusedNotice("cause='X' message='kurz'"));
     }
 
     [TestInitialize]
