@@ -96,7 +96,7 @@ ISO L `fc6bdb4e…`, S `d38132cf…`, `doom.aot` `d80d1756…`.
 | Netzwerkprobe `test-network.py` | PASS 38 s | PASS 34 s | – |
 | Paket v2 `test-package2-guest.py` | PASS 106 s | PASS 102 s | PASS 139 s |
 | Rechner nativ | PASS 46 s | PASS 43 s | – |
-| NetSurf nativ | PASS 118 s | PASS 116 s | 1 FAIL, 2 PASS (143 s), siehe unten |
+| NetSurf nativ | PASS 118 s | PASS 116 s | 1 FAIL, 5 PASS (142–143 s), siehe unten |
 | ClassiCube nativ (ohne Mehrspieler) | PASS 156 s | PASS 153 s | PASS 94 s |
 | Doom nativ | PASS 62 s | PASS 59 s | PASS 86 s |
 | Upgrade live | – | PASS 323 s | – |
@@ -105,9 +105,42 @@ ISO L `fc6bdb4e…`, S `d38132cf…`, `doom.aot` `d80d1756…`.
 NetSurf TCG, Lauf 1: FAIL im Schritt `maximiert-adresse`, das Adressfeld enthielt `http://10.0.2.2//10.0.2.2:33903/umleitung`,
 also wurde der alte Inhalt nicht vollständig gelöscht, bevor die neue Adresse kam (Skript: Pos1, 64 × Entf mit 5 ms, Text).
 Läufe 2 und 3 unverändert: PASS. Während Lauf 1 lief ein zweiter Gast des Clerk; Einordnung: Tastenzeitpunkt im Testskript unter
-TCG und Last, kein Befund am Merge. Nicht weiter untersucht (Kernel-Eingabeverlust nicht ausgeschlossen).
+TCG und Last, kein Befund am Merge.
 
-Nicht in diesem Teil: Desktop, Recovery-Boot, Installer, LinuxRun, Ladybird (Clerk), NetSurf-Wasm (#835), VMware.
+Nachtrag (lead1, 16:30): Läufe 4 bis 6 auf demselben Kopf, LinuxRun-ISO neu gebaut (0 Warnungen, 0 Fehler), vor jedem Lauf
+gewartet, bis kein anderer QEMU-Prozess lief, und während des Laufs alle 5 s gezählt: höchstens ein QEMU (der eigene).
+Alle drei PASS (je 142 s, `maximiert-adresse` bestanden). Damit 1 FAIL in 6 Läufen, der einzige mit parallelem Gast.
+Das stützt Tastenzeitpunkt unter Last; ein seltener Eingabeverlust im Kernel ist damit nicht ausgeschlossen, nur ohne
+Last nicht reproduziert. Offen bleibt ein Lauf mit gezielter Last, falls das Adressfeld erneut auffällt.
+
+Nicht in diesem Teil: Desktop, Recovery-Boot, Installer, LinuxRun, Ladybird (Clerk, Abschnitt 4b), NetSurf-Wasm (#835), VMware.
+
+### 4b. Ergebnisse Clerk auf `aa03c0e3d` (4. Dezember, MSI)
+
+Protokolle beim Clerk unter `results/n807-aa03c0e3d` (`SUMMARY.txt`), ein Gast zur Zeit, Kopf `aa03c0e3d5dba6dd…`.
+Bau normal, Recovery, Installer und LinuxRun je 0 Warnungen, 0 Fehler.
+
+| Lauf | Ergebnis |
+| --- | --- |
+| Desktop KVM smp1 / smp4 / TCG smp1 | exit 0 / exit 0 / exit 0 |
+| Recovery KVM, Recovery mit Power | exit 0, exit 0 |
+| Installer KVM (nur `--recovery`) | exit 0 |
+| `test-linux-all` | 57/57 (774 s) |
+| Fehler smp1 / smp4, OOM smp4 | 23/23, 23/23, 7/7 |
+| JIT KVM smp1 / smp4 / TCG smp1 | je 2/2 |
+| Ladybird Fenster (3 Läufe) | 21 PASS, 0 FAIL |
+| Ladybird Netz (3 × 3) | 9 PASS, 0 FAIL |
+| Ladybird Absturz | exit 0 (Skript ohne Gesamturteil; ImageDecoder lief in Lauf 3 nicht) |
+| Ladybird Paket | FAIL, falsche Eingabe (unten); Wiederholung offen |
+
+Ladybird-Paket, Ursache: `scripts/test-ladybird-package-guest.py` erwartet ein Testrepo **ohne** `--with-frontend`
+(`PACKAGES`, neun Pakete). Der Clerk gab das Repo `lb-n6z/testrepo` mit Frontend; dort hängt `ladybird` zusätzlich an
+`libzehos` (`build-ladybird-test-repo.py`, Zeilen 149 und 202), der Katalog meldet zehn Pakete, und das Skript bricht vor
+Installation und Entfernen ab. Die Frontend-Skripte (Fenster, Netz, Absturz) erwarten `libzehos`, das Paketskript nicht;
+es ist seit der Story unverändert (`356395896`), also kein Mergefehler und kein Produktfehler. Abhilfe (lead1, 16:30):
+der Clerk wiederholt den Lauf mit einem Repo aus `build-ladybird-test-repo.py` ohne `--with-frontend`; das Skript bleibt.
+
+Nicht geprüft: Ladybird-Tabs (Testrepo N6-Z ohne B4), Installer-GPT-Gastablauf, VMware.
 
 ## 5. Was fehlt noch
 
