@@ -196,7 +196,7 @@ Unbekannte Schemata wie `foo:bar` erreichen diese Seiten nicht: `WebView::saniti
 
 Ladybird legt `Downloads` unter dem Benutzerordner an, den `HOME` unter `/home/` bezeichnet. Bei `HOME=/` zeigt das Panel den fehlenden Zielordner. Sind Namen bereits vergeben, vergibt der vorhandene Downloader freie Namen mit Nummernzusatz. Der bisherige LibFileSystem-Rückfallpfad legt das Ziel exklusiv an und kopiert die Daten. Dabei kann die Zieldatei vor dem Abschluss kurz sichtbar sein.
 
-Der ZehOS-Menüstart erhält derzeit `HOME=/` und eine flüchtige Paketwurzel. Der Gastnachweis mit beschreibbarem Benutzerordner und die Anbindung für den regulären Menüstart stehen aus.
+Der ZehOS-Menüstart bindet den dauerhaften Downloadordner für angemeldete Konten mit Datenlaufwerk und `capability=files` ein. Im Kopier-Rückfallpfad beanspruchen Teildatei und fertiggestellte Kopie kurz gleichzeitig Platz. Mit frischem 64-MiB-Schreibkontingent und freiem Speicher liegt die praktische Obergrenze einer Datei dort bei etwa 32 MiB. Beim geordneten Fensterschließen beendet Ladybird laufende Downloads und räumt ihre Teildateien auf.
 
 ## N6-E4 Fenstergröße
 
