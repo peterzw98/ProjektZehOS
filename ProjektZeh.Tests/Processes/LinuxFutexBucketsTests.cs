@@ -65,6 +65,18 @@ public sealed class LinuxFutexBucketsTests
         }
     }
 
+    /// <summary>
+    /// Wartet, bis <paramref name="count"/> Wartende eingereiht sind und jeder Thread blockiert. Eingereiht heißt noch nicht schlafend: Zwischen
+    /// dem Einreihen und Monitor.Wait findet ein Wecken Woken schon gesetzt und der Wartende kehrt zurück, ohne WaitReturns zu zählen (unter
+    /// Last oder bei einem GC-Halt im Fenster, Hosttest 1 von etwa 12 Läufen). Nach dem Einreihen blockiert der Thread nur noch in
+    /// Monitor.Wait; deshalb erst die Zahl, dann den Threadzustand prüfen.
+    /// </summary>
+    private static void SpinUntilAsleep(LinuxFutexTable table, int count, params Thread[] threads)
+    {
+        SpinUntil(() => table.WaitingCount == count
+            && Array.TrueForAll(threads, t => (t.ThreadState & System.Threading.ThreadState.WaitSleepJoin) != 0));
+    }
+
     [TestMethod]
     public void EimerNachAdresse()
     {
@@ -84,7 +96,7 @@ public sealed class LinuxFutexBucketsTests
         long ra = 1, rb = 1;
         var ta = Start(() => ra = table.Wait(mem, a, 0, uint.MaxValue, -1));
         var tb = Start(() => rb = table.Wait(mem, b, 0, uint.MaxValue, -1));
-        SpinUntil(() => table.WaitingCount == 2);
+        SpinUntilAsleep(table, 2, ta, tb);
 
         Assert.AreEqual(1, table.Wake(a, int.MaxValue));
         Assert.IsTrue(ta.Join(5000));
@@ -111,7 +123,7 @@ public sealed class LinuxFutexBucketsTests
         {
             int k = i;
             threads[i] = Start(() => results[k] = table.Wait(mem, Base, 0, uint.MaxValue, -1));
-            SpinUntil(() => table.WaitingCount == k + 1);
+            SpinUntilAsleep(table, k + 1, threads[k]);
         }
 
         Assert.AreEqual(1, table.Wake(Base, 1));
