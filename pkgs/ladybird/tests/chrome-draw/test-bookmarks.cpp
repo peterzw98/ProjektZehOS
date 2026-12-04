@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 #include "ChromeBookmarks.h"
 #include <cassert>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 
@@ -60,11 +61,30 @@ int main()
         auto lock = profile / "lesezeichen.lock";
         assert(std::filesystem::create_directory(lock));
         assert(first.toggle("Erster", url) == Result::Busy);
-        assert(std::filesystem::remove(lock));
+        std::filesystem::last_write_time(lock, std::filesystem::file_time_type::clock::now() - std::chrono::seconds(120));
         assert(first.toggle("Erster", url) == Result::Ok);
+        assert(!std::filesystem::exists(lock));
         assert(second.toggle("Zweiter", "https://example.test/zwei") == Result::Ok);
         assert(second.entries().size() == 2);
         assert(second.contains(url));
+        auto orphan = profile / "lesezeichen.tsv.aB1234";
+        auto unrelated = profile / "lesezeichen.tsv.unrelated";
+        std::ofstream(orphan) << "unvollstaendig";
+        std::ofstream(unrelated) << "behalten";
+        int guard = open((profile / "lesezeichen.guard").c_str(), O_RDONLY);
+        assert(guard >= 0);
+        assert(flock(guard, LOCK_EX | LOCK_NB) == 0);
+        assert(second.load() == Result::Ok);
+        assert(std::filesystem::exists(orphan));
+        assert(second.toggle("Titel", url) == Result::Busy);
+        assert(close(guard) == 0);
+        assert(std::filesystem::create_directory(lock));
+        timespec zero[2] {};
+        assert(utimensat(AT_FDCWD, lock.c_str(), zero, 0) == 0);
+        assert(second.load() == Result::Ok);
+        assert(!std::filesystem::exists(orphan));
+        assert(!std::filesystem::exists(lock));
+        assert(std::filesystem::exists(unrelated));
     }
     {
         std::filesystem::remove(file);
