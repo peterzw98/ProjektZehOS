@@ -795,6 +795,14 @@ Plattformunabhängig in `ProjektZeh/Processes/Syscalls/LinuxFileLocks.cs` (Tabel
   (`FileService.AuthorizeProcessRoot`). Der Rest von `/home/<konto>` liegt im Arbeitsspeicher. `rename` zwischen den Ordnern oder hinaus ist `EXDEV`, die Ordner
   und ihre Eltern lassen sich weder umbenennen noch entfernen (`EBUSY`). Ohne Fähigkeit, ohne Konto oder bei selbst gesetztem `HOME` bleibt `HOME=/`; das
   serielle Protokoll nennt `LINUXRUN HOME /home/<konto>` oder `LINUXRUN HOME off: <grund>`. Verweigert die Prüfung das Home eines Pakets mit der Fähigkeit, nennt eine Zeile "Start ohne Benutzerordner: <grund>" den Grund (Terminal bei `run --pkg`, Statuszeile des Startmenüs; das Programm läuft trotzdem). Gastprobe: `scripts/test-linux-home.py`.
+  Freigaben in `~/Downloads` (Astra-Review #862, Befund 6): Legt ein Programm einen Namen an, entfernt oder benennt ihn um (auch als Ziel eines Umbenennens), meldet
+  `DirectoryFileStore.NameChanged` ihn unter `StorageLock` im Abschnitt der Plattenoperation an `FileAccessControl.Revoke`. Bis der Kernel verarbeitet
+  (`ProcessPendingRevocations`, Hauptschleife, höchstens zweimal je Sekunde, auch während des Laufs und unabhängig von der Anmeldung), zählt für Nicht-Administratoren
+  auf dem Pfad und darunter nur der Eigentümer; die Freigaben des alten Inhalts gelten nicht für den Ersatz. Die Verarbeitung ersetzt den Eintrag durch einen nur für den
+  Eigentümer (oder entfernt ihn, wenn der Pfad fehlt) und speichert einmal; scheitert das, bleibt es gesperrt und wird wiederholt. Die Menge ist je Ordner auf 4096 Pfade
+  begrenzt (darüber gilt der ganze Ordner) und überlebt Abmelden, Aushängen und Neuladen der Rechte; nur ein Neustart verliert sie, bis zum nächsten erfolgreichen
+  Speichern (etwa eine Sekunde bei gesunder Platte). Grenze: Überschreibt ein Programm eine vorhandene, freigegebene Datei an Ort und Stelle (öffnen, kürzen, schreiben),
+  bleibt die Freigabe; der Benutzer hat diesen Namen freigegeben, und das Programm handelt mit seinen Rechten.
 
 ## Dateiseiten erst beim Zugriff (V30)
 

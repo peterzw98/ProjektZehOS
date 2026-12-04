@@ -89,7 +89,8 @@ internal static unsafe class CosmosLinuxRun
     private static void ReleaseDataHold() => dataHold.Release();
 
     // Review #862, Befund 21: Home des zuletzt beendeten Laufs, bis die Hauptschleife es abholt. Ein Platz genügt: Es läuft ein
-    // Programm zur Zeit, und was hier überschrieben würde, holt der nächste Start desselben Kontos nach (LinuxHome.Prepare).
+    // Programm zur Zeit, und die Zuordnung, die hier ausfiele, holt der nächste Start desselben Kontos nach (LinuxHome.Prepare); die
+    // Rücknahme von Freigaben hängt nicht daran (FileAccessControl.Revoke).
     private static HomeGrant? finishedHome;
 
     /// <summary>
@@ -99,6 +100,7 @@ internal static unsafe class CosmosLinuxRun
     /// </summary>
     public static void PollFinishedHome()
     {
+        LinuxHome.PollRevocations?.Invoke(); // Rücknahmen laufen schon während des Programms und ohne Rücksicht auf die Sitzung
         if (Volatile.Read(ref finishedHome) == null)
         {
             return; // der Normalfall, ohne Tausch
@@ -111,14 +113,12 @@ internal static unsafe class CosmosLinuxRun
         }
 
         string[] names = new string[home.Folders.Length];
-        NameJournal?[] journals = new NameJournal?[names.Length];
         for (int i = 0; i < names.Length; i++)
         {
             names[i] = home.Folders[i].Name;
-            home.Journals.TryGetValue(names[i], out journals[i]);
         }
 
-        adopt(home.Account, names, journals);
+        adopt(home.Account, names);
     }
 
     // Erst /data freigeben, dann busy: Der naechste Lauf darf beim Start nicht an der noch gehaltenen Sperre scheitern.
@@ -1515,9 +1515,6 @@ internal static unsafe class CosmosLinuxRun
         public required LinuxHomeAccount Account { get; init; }
 
         public required LinuxHomeFolder[] Folders { get; init; }
-
-        /// <summary>Befund 6: Namensjournal je Ordner, dessen Einträge der Kernel zuordnet (<see cref="LinuxHome.AdoptsEntries"/>); <see cref="MountHome"/> hängt es an den Speicher.</summary>
-        public Dictionary<string, NameJournal> Journals { get; } = new(StringComparer.Ordinal);
     }
 
     /// <summary>
@@ -1613,7 +1610,8 @@ internal static unsafe class CosmosLinuxRun
 
             if (LinuxHome.AdoptsEntries(folder.Name))
             {
-                opened.Value!.Journal = home.Journals[folder.Name] = new NameJournal(account.Comparison);
+                // Befund 6 (Nachreview): jeder Namenswechsel nimmt die Freigabe sofort zurück (vorgemerkt, bis der Kernel sie verarbeitet).
+                opened.Value!.NameChanged = name => LinuxHome.Revoke?.Invoke(disk, name);
             }
 
             store = new MountPointStore(store, relative + "/" + folder.Name, opened.Value!);

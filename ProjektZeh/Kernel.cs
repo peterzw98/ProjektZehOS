@@ -169,6 +169,9 @@ public sealed class Kernel : Sys.Kernel
         // N7-home: Paketlaeufe mit capability=files haengen ~/.<id> und ~/Downloads des angemeldeten Kontos ein.
         Processes.LinuxHome.Prepare = PrepareLinuxHome;
         Processes.LinuxHome.Adopt = AdoptLinuxHome;
+        Processes.LinuxHome.Revoke = (folder, name) =>
+            accounts.Access.Revoke(folder, folder + System.IO.Path.DirectorySeparatorChar + name.Replace('/', System.IO.Path.DirectorySeparatorChar));
+        Processes.LinuxHome.PollRevocations = ProcessLinuxRevocations;
 #endif
         interactive = new InteractiveSession(CreateShell(desktopIdentity), () => CreateTerminalShell(desktopIdentity),
             () => new FileService(desktopIdentity.HomeDirectory ?? systemPaths.StartDirectory, access: accounts.Access, session: desktopIdentity,
@@ -343,7 +346,7 @@ public sealed class Kernel : Sys.Kernel
     /// Benutzer kann sie weder oeffnen noch loeschen. Nur, wenn die Sitzung des Starts noch als dasselbe Konto angemeldet ist (sonst beim naechsten Start in
     /// PrepareLinuxHome); laeuft auf der Hauptschleife wie Login und Logout.
     /// </summary>
-    private void AdoptLinuxHome(Processes.LinuxHomeAccount account, string[] folders, Processes.Vfs.NameJournal?[] journals)
+    private void AdoptLinuxHome(Processes.LinuxHomeAccount account, string[] folders)
     {
         if (!accounts.IsDataMounted() || !Processes.LinuxHome.StillLoggedIn(account)) return;
         var files = new FileService(account.Directory, access: accounts.Access, session: account.Session,
@@ -352,19 +355,43 @@ public sealed class Kernel : Sys.Kernel
         {
             string folder = folders[i];
             if (!Processes.LinuxHome.AdoptsEntries(folder)) continue;
-            // Befund 6: Namen, die das Programm entfernt, ersetzt oder umbenannt hat, behalten ihren alten Eintrag nicht (sonst erbte
-            // eine neue Datei die Freigaben einer entfernten). Ohne Journal (Lauf ohne Einhängung) gibt es nichts zurückzusetzen.
-            if (journals[i] is { } journal)
-            {
-                var reset = files.ResetProcessRootNames(account.Directory + "/" + folder, journal.Names(), journal.Overflowed, out int resetCount);
-                if (!reset.IsOK()) systemLog.Error("Storage", $"Rechte in {folder} nach dem Lauf nicht gespeichert (im Speicher zurueckgesetzt, nach Neustart gelten die alten bis zum naechsten Speichern): {reset.Message}");
-                else if (resetCount > 0) systemLog.Information("Storage", $"{resetCount} Rechteeintraege in {folder} zurueckgesetzt (vom Programm entfernt oder ersetzt).");
-            }
             var allowed = files.AuthorizeProcessRoot(account.Directory + "/" + folder, out int adopted);
             if (adopted > 0) systemLog.Information("Storage", $"{adopted} neue Eintraege in {folder} dem Konto {account.Name} zugeordnet.");
             else if (!allowed.IsOK()) systemLog.Error("Storage", $"Eintraege in {folder} nicht zugeordnet: {allowed.Message}");
             else if (adopted < 0) systemLog.Error("Storage", $"Eintraege in {folder} noch nicht zugeordnet: Rechte nicht speicherbar oder /data gesperrt; naechster Start holt es nach.");
         }
+    }
+
+    // Befund 6 (Nachreview): frühestens alle 500 ms, nach einem Fehler erst nach 5 s wieder; die Hauptschleife soll nicht von
+    // Plattenarbeit leben. revocationFailureLogged hält die Fehlerzeile auf eine je Störung.
+    private long revocationNextMs;
+    private bool revocationFailureLogged;
+
+    /// <summary>
+    /// Befund 6 (Nachreview): Verarbeitet die Rücknahmen, die Programmthreads vorgemerkt haben (<c>FileAccessControl.Revoke</c>): auch
+    /// während das Programm läuft und unabhängig von der angemeldeten Sitzung (der Kernel nimmt zurück, kein Benutzer). Bis zum erfolgreichen
+    /// Speichern sperrt <c>Check</c> die betroffenen Pfade für alle außer dem Eigentümer; ohne /data oder bei nicht bereiter Verwaltung
+    /// bleibt die Menge unberührt. Ein Neustart verliert sie; bis dahin gilt die Sperre.
+    /// </summary>
+    private void ProcessLinuxRevocations()
+    {
+        var access = accounts.Access;
+        if (!access.HasPendingRevocations) return;
+        long now = GetElapsedMilliseconds();
+        if (now < revocationNextMs) return;
+        revocationNextMs = now + 500;
+        if (!access.IsReady || !accounts.IsDataMounted()) return;
+        var result = access.ProcessPendingRevocations(out int changed);
+        if (!result.IsOK())
+        {
+            revocationNextMs = now + 5000;
+            if (!revocationFailureLogged) systemLog.Error("Storage", $"Freigaben ersetzter Downloads nicht gespeichert (bis dahin gesperrt, neuer Versuch in 5 s): {result.Message}");
+            revocationFailureLogged = true;
+            return;
+        }
+
+        revocationFailureLogged = false;
+        if (changed > 0) systemLog.Information("Storage", $"{changed} Rechteeintraege in Downloads zurueckgenommen (vom Programm entfernt oder ersetzt).");
     }
 
     /// <summary>

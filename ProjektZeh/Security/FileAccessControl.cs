@@ -1,8 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Threading;
 using System.Text;
 using ProjektZeh.Shared;
+using ProjektZeh.Storage;
 using ProjektZeh.Storage.Migration;
 
 namespace ProjektZeh.Security;
@@ -75,7 +78,7 @@ internal sealed class FileAccessControl
         if (!Guard(path, creating).IsOK()) return Denied();
         if (entries.TryGetValue(path, out var rights))
         {
-            if (!session.IsAdministrator && !rights.Allows(session.UserId, permission) && !rights.Allows("*", permission)) return Denied();
+            if (!session.IsAdministrator && !Passes(rights, session.UserId, path, permission)) return Denied();
         }
         else if (!creating) return Denied();
         string? parent = Path.GetDirectoryName(path);
@@ -83,13 +86,17 @@ internal sealed class FileAccessControl
         {
             FilePermission parentPermission = creating ? FilePermission.Write : FilePermission.Read;
             if (!entries.TryGetValue(parent, out var parentRights) ||
-                (!session.IsAdministrator && !parentRights.Allows(session.UserId, parentPermission) && !parentRights.Allows("*", parentPermission))) return Denied();
+                (!session.IsAdministrator && !Passes(parentRights, session.UserId, parent, parentPermission))) return Denied();
             creating = false;
             if (string.Equals(parent, RootDirectory, comparison)) break;
             parent = Path.GetDirectoryName(parent);
         }
         return ResultErr.CreateSuccess();
     }
+
+    // Unter einer offenen Rücknahme (siehe Revoke) zählt nur der Eigentümer: Freigaben und "*" gehören zum alten Inhalt des Namens.
+    private bool Passes(FilePermissions rights, string userId, string path, FilePermission permission) =>
+        IsRevocationPending(path) ? rights.OwnerId == userId : rights.Allows(userId, permission) || rights.Allows("*", permission);
 
     public bool IsManagedPath(string path)
     {
@@ -184,31 +191,125 @@ internal sealed class FileAccessControl
         return ResultObjectFactory.CreateFailure<int>(result.Code, result.Message);
     }
 
-    /// <summary>
-    /// Review #862, Befund 6: Ein Programm hat unter <paramref name="folder"/> Namen angelegt, entfernt oder umbenannt, ohne die Rechte
-    /// zu fragen. Jeder Eintrag unter dem Ordner, dessen Pfad oder ein Oberordner (unter <paramref name="folder"/>) in
-    /// <paramref name="changedNames"/> steht, gilt für neuen Inhalt: Existiert der Pfad nicht mehr, entfällt der Eintrag; sonst ersetzt
-    /// ihn ein Eintrag nur für <paramref name="ownerId"/> (Freigaben weg). Mit <paramref name="all"/> (Journal übergelaufen) trifft es
-    /// jeden Eintrag darunter: lieber Freigaben verlieren als eine fremde erhalten. Speichert einmal. Scheitert das, bleibt der
-    /// strengere Stand im Speicher (ein Zurückrollen öffnete die alte Freigabe im laufenden System wieder); nach einem Neustart gelten
-    /// bis zum nächsten erfolgreichen Speichern die alten Freigaben von der Platte. <paramref name="exists"/> fragt die Platte (Aufrufer unter <c>StorageLock</c>). <paramref name="changed"/> zählt die Änderungen.
-    /// </summary>
-    internal ResultErr ResetChangedNames(string folder, string ownerId, IReadOnlyCollection<string> changedNames, bool all, Func<string, bool> exists, out int changed)
-    {
-        changed = 0;
-        if (!IsReady) return Denied();
-        var names = new HashSet<string>(changedNames, StringComparer.FromComparison(comparison));
-        string prefix = folder + Path.DirectorySeparatorChar;
-        foreach (string path in new List<string>(entries.Keys))
-        {
-            if (!path.StartsWith(prefix, comparison) || !(all || IsOrIsBelowAny(path, folder, names))) continue;
-            if (exists(path)) entries[path] = new FilePermissions(ownerId);
-            else entries.Remove(path);
-            changed++;
-        }
+    // Review #862, Befund 6 (Nachreview): Rücknahmen für Namen, die ein Programm unter einem Ordner (Wurzel) ohne Rechtefrage angelegt,
+    // entfernt oder umbenannt hat. Eine eigene Menge mit eigener Sperre, unabhängig von entries: Programmthreads tragen ein (Revoke,
+    // unter StorageLock im selben Abschnitt wie die Plattenoperation, also bevor ein Leser den Ersatz sehen kann), die Hauptschleife
+    // verarbeitet (ProcessPendingRevocations). Die Menge überlebt Lock, Initialize und Restore: Ein neu geladener, älterer Stand mit den
+    // alten Freigaben öffnet sie nicht wieder. Nur ein Neustart verliert sie; das Fenster reicht bis zum nächsten erfolgreichen Speichern
+    // (bei gesunder Platte etwa eine Sekunde, der Kernel verarbeitet gedrosselt).
+    internal const int MaximumPendingPathsPerRoot = 4096;
+    private readonly object pendingGate = new();
+    private readonly Dictionary<string, PendingRoot> pending = new();
+    private long pendingStamp;
+    private int pendingRoots; // lockfreier Schnellweg für Check und die Hauptschleife
+    private bool revocationUnsaved; // strengerer Stand im Speicher, dessen Speichern scheiterte
 
-        if (changed == 0) return ResultErr.CreateSuccess();
-        return (PersistAdopted ?? Persist)?.Invoke() ?? Denied();
+    private sealed class PendingRoot(IEqualityComparer<string> comparer)
+    {
+        public readonly Dictionary<string, long> Paths = new(comparer);
+        public long AllStamp; // != 0: alles unterhalb der Wurzel (Menge übergelaufen)
+    }
+
+    internal bool HasPendingRevocations => Volatile.Read(ref pendingRoots) > 0;
+
+    /// <summary>
+    /// Merkt <paramref name="path"/> (absolut, unter <paramref name="root"/>) zur Rücknahme vor: Bis zur Verarbeitung gilt für Nicht-Administratoren
+    /// auf dem Pfad und darunter nur der Eigentümer des jeweiligen Eintrags. Von jedem Thread aufrufbar, berührt nur diese Menge. Je Wurzel
+    /// begrenzt; darüber hinaus gilt die ganze Wurzel (alles darunter) als vorgemerkt, statt zu wachsen.
+    /// </summary>
+    internal void Revoke(string root, string path)
+    {
+        lock (pendingGate)
+        {
+            if (!pending.TryGetValue(root, out var entry)) pending[root] = entry = new PendingRoot(StringComparer.FromComparison(comparison));
+            long stamp = ++pendingStamp;
+            if (entry.AllStamp != 0) entry.AllStamp = stamp;
+            else if (!entry.Paths.ContainsKey(path) && entry.Paths.Count >= MaximumPendingPathsPerRoot) { entry.AllStamp = stamp; entry.Paths.Clear(); }
+            else entry.Paths[path] = stamp;
+            Volatile.Write(ref pendingRoots, pending.Count);
+        }
+    }
+
+    private bool IsRevocationPending(string path)
+    {
+        if (!HasPendingRevocations) return false;
+        lock (pendingGate)
+        {
+            foreach (var (root, entry) in pending)
+            {
+                string prefix = Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar;
+                if (!path.StartsWith(prefix, comparison)) continue;
+                if (entry.AllStamp != 0) return true;
+                for (string? current = path; current != null && !string.Equals(current, root, comparison); current = Path.GetDirectoryName(current))
+                    if (entry.Paths.ContainsKey(current)) return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Verarbeitet die vorgemerkten Rücknahmen, aufzurufen von der Hauptschleife unabhängig von jeder Sitzung (eine Rücknahme durch den
+    /// Kernel, keine Handlung eines Benutzers). Unter <c>StorageLock</c> und dem Schreibrecht auf /data: Jeder Eintrag auf oder unter
+    /// einem vorgemerkten Pfad entfällt, wenn sein Pfad nicht mehr existiert oder er einem anderen Konto als dem Eigentümer der Wurzel
+    /// gehört (die spätere Zuordnung gibt ihn dem Ordnerbesitzer); sonst ersetzt ihn ein Eintrag nur für den Eigentümer. Gespeichert wird
+    /// einmal. Nur nach erfolgreichem Speichern (oder ohne Änderung) fallen die verarbeiteten Pfade aus der Menge. Scheitert das
+    /// Speichern, bleibt der strengere Stand im Speicher, die Pfade bleiben vorgemerkt (und damit gesperrt), und der Aufrufer versucht es
+    /// später wieder; ein Zurückrollen öffnete die alte Freigabe wieder. Ohne bereite Verwaltung geschieht nichts.
+    /// </summary>
+    internal ResultErr ProcessPendingRevocations(out int changed)
+    {
+        int count = 0;
+        var result = StorageLock.Run(() =>
+        {
+            if (!HasPendingRevocations) return ResultErr.CreateSuccess();
+            if (!IsReady) return Denied();
+            using var writer = TryBeginWrite?.Invoke();
+            if (TryBeginWrite != null && writer == null) return ResultErr.CreateFailure(ResultCode.Failure, MigrationWriteGate.BusyMessage);
+            List<(string Root, long AllStamp, KeyValuePair<string, long>[] Paths)> snapshot = new();
+            lock (pendingGate)
+                foreach (var (root, entry) in pending) snapshot.Add((root, entry.AllStamp, [.. entry.Paths]));
+
+            foreach (var (root, allStamp, paths) in snapshot)
+            {
+                var names = new HashSet<string>(StringComparer.FromComparison(comparison));
+                foreach (var path in paths) names.Add(path.Key);
+                string prefix = Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar;
+                string? rootOwner = entries.TryGetValue(root, out var rootRights) ? rootRights.OwnerId : null;
+                foreach (string path in new List<string>(entries.Keys))
+                {
+                    if (!path.StartsWith(prefix, comparison) || !(allStamp != 0 || IsOrIsBelowAny(path, root, names))) continue;
+                    var rights = entries[path];
+                    if (!File.Exists(path) && !Directory.Exists(path) || rootOwner == null || rights.OwnerId != rootOwner) entries.Remove(path);
+                    else if (rights.Grants.Any()) entries[path] = new FilePermissions(rootOwner);
+                    else continue;
+                    count++;
+                }
+            }
+
+            if (count > 0 || revocationUnsaved)
+            {
+                var saved = (PersistAdopted ?? Persist)?.Invoke() ?? Denied();
+                if (!saved.IsOK()) { revocationUnsaved = true; return saved; }
+                revocationUnsaved = false;
+            }
+
+            lock (pendingGate)
+            {
+                foreach (var (root, allStamp, paths) in snapshot)
+                {
+                    if (!pending.TryGetValue(root, out var entry)) continue;
+                    if (allStamp != 0) { if (entry.AllStamp == allStamp) pending.Remove(root); continue; }
+                    if (entry.AllStamp != 0) continue; // seit dem Abzug übergelaufen: bleibt vorgemerkt
+                    foreach (var path in paths)
+                        if (entry.Paths.TryGetValue(path.Key, out long stamp) && stamp == path.Value) entry.Paths.Remove(path.Key);
+                    if (entry.Paths.Count == 0) pending.Remove(root);
+                }
+                Volatile.Write(ref pendingRoots, pending.Count);
+            }
+            return ResultErr.CreateSuccess();
+        });
+        changed = count;
+        return result;
     }
 
     private bool IsOrIsBelowAny(string path, string folder, HashSet<string> names)
