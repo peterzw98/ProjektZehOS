@@ -67,6 +67,21 @@ int main()
         assert(second.contains(url));
     }
     {
+        std::filesystem::remove(file);
+        Store store(directory, [](std::string_view, std::string_view candidate) {
+            return candidate != "https://[kaputt/";
+        });
+        assert(store.load() == Result::Ok);
+        std::string const damaged = "Extern\thttps://[kaputt/";
+        std::ofstream(file) << damaged << '\n';
+        assert(store.toggle("Titel", url) == Result::Invalid);
+        assert(store.entries().empty());
+        std::ifstream original(file);
+        std::string first_line;
+        std::getline(original, first_line);
+        assert(first_line == damaged);
+    }
+    {
         Store store("");
         assert(store.load() == Result::ReadOnly);
         assert(!store.entries().empty());
