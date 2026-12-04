@@ -73,6 +73,26 @@ internal static unsafe class CosmosLinuxRun
     public static readonly string[] Environment = LinuxRunEnvironment.Defaults;
 
     private static int busy;
+
+    // Review #862, Befund 4: Ein Lauf mit Home oder Datenwurzel hält /data über AppStorageGate, solange er busy belegt; so lehnen
+    // disk unmount und die Energieaktionen ab, statt /data unter offenen Dateien auszuhängen. Genommen wird der Platz nur von dem, der
+    // busy schon belegt hat: Dann gehört er immer dem laufenden Programm, und FreeBusy gibt nie den Platz eines anderen frei.
+    private static readonly LinuxDataHold dataHold = new();
+
+    /// <summary>Ob ein Lauf /data hält (für die Energieaktion im Root-Profil, die nicht über <see cref="AppStorageGate.TryBlock"/> geht).</summary>
+    internal static bool DataHeld => dataHold.Held;
+
+    /// <summary>false, wenn /data gerade gesperrt ist (Aushängen, Migration). Nur mit belegtem busy rufen.</summary>
+    private static bool TryHoldData() => dataHold.TryTake(() => AppStorageGate.TryBeginWrite("Linux-Programm"));
+
+    private static void ReleaseDataHold() => dataHold.Release();
+
+    // Erst /data freigeben, dann busy: Der naechste Lauf darf beim Start nicht an der noch gehaltenen Sperre scheitern.
+    private static void FreeBusy()
+    {
+        ReleaseDataHold();
+        Volatile.Write(ref busy, 0);
+    }
     private static bool initialized;
     private static ulong hhdm;
 
@@ -360,10 +380,11 @@ internal static unsafe class CosmosLinuxRun
 
             string exe = "/" + resolved.Value.Path;
             ILinuxFileStore store = MountHome(packageRoot, PrepareHome(lease, exe), ref envp);
+            bool onData = !ReferenceEquals(store, packageRoot); // Home eingehängt: der Lauf muss /data halten
             string[] argv = [path, .. arguments[1..]];
             if (shell != null)
             {
-                ResultErr started = StartForeground(elf.Value!, argv, envp, shell, null, exe, store, lease);
+                ResultErr started = StartForeground(elf.Value!, argv, envp, shell, null, exe, store, lease, onData);
                 if (started.IsOK())
                 {
                     lease = null; // gehoert jetzt dem Lauf
@@ -374,7 +395,7 @@ internal static unsafe class CosmosLinuxRun
 
             Serial("LINUXRUN BEGIN " + path);
             Outcome outcome = Run(elf.Value!, argv, envp, output, 120, MirrorOut,
-                exePath: exe, store: store, lease: lease);
+                exePath: exe, store: store, lease: lease, holdData: onData);
             lease = null;
             Serial("LINUXRUN END " + (outcome.Ran ? outcome.Status : "notrun " + outcome.Detail));
             if (!outcome.Ran)
@@ -475,7 +496,7 @@ internal static unsafe class CosmosLinuxRun
     }
 
     private static ResultErr StartForeground(byte[] elf, string[] arguments, string[] envp, ShellService shell, string? root, string? exePath,
-        ILinuxFileStore? store = null, IDisposable? lease = null)
+        ILinuxFileStore? store = null, IDisposable? lease = null, bool holdData = false)
     {
         // Abweisungen auch seriell melden: Die Shellmeldung steht nur am Bildschirm, Gastproben brauchen einen Beleg, dass der Start
         // ankam und abgewiesen wurde (sonst sieht eine verlorene Eingabe genauso aus wie eine Abweisung).
@@ -495,6 +516,11 @@ internal static unsafe class CosmosLinuxRun
         bool started = false;
         try
         {
+            if ((root != null || holdData) && !TryHoldData())
+            {
+                return ResultErr.CreateFailure(ResultCode.Failure, "run: /data wird gerade ausgehaengt oder gesperrt; spaeter erneut starten.");
+            }
+
             // Auch der Shell-Weg (run, Ladybird-Demo) braucht die Reserve, nicht nur Run().
             ReserveKernelPages();
             if (!Prepare(elf, arguments, envp, root, store, out UserImage? image, out string why))
@@ -537,7 +563,7 @@ internal static unsafe class CosmosLinuxRun
             // Ohne Programmthread gibt es niemanden, der busy später freigibt.
             if (!started)
             {
-                Volatile.Write(ref busy, 0);
+                FreeBusy();
             }
         }
     }
@@ -592,6 +618,14 @@ internal static unsafe class CosmosLinuxRun
             string path = resolved.Value.Path;
             ProjektZeh.Packages.PackageIndexLease owned = lease;
             HomeGrant? home = PrepareHome(lease, "/" + path); // N7-home: hier auf der Hauptschleife, nicht im Startthread
+            if (home != null && !TryHoldData())
+            {
+                // Wie jeder andere Grund ohne Home starten. Hier auf der Hauptschleife, damit zwischen Prüfung und Einhängen
+                // (im Startthread) kein disk unmount liegt.
+                Serial("LINUXRUN HOME off: /data wird gerade ausgehaengt oder gesperrt");
+                home = null;
+            }
+
             new Thread(() => LoadAndRun(owned, path, windows, home)).Start();
             started = true;
             return null;
@@ -601,7 +635,7 @@ internal static unsafe class CosmosLinuxRun
             if (!started)
             {
                 lease?.Dispose();
-                Volatile.Write(ref busy, 0);
+                FreeBusy();
             }
         }
     }
@@ -642,6 +676,11 @@ internal static unsafe class CosmosLinuxRun
             string[] argv = [exe];
             string[] envp = [.. Environment];
             ILinuxFileStore store = MountHome(packageRoot, home, ref envp);
+            if (home != null && ReferenceEquals(store, packageRoot))
+            {
+                ReleaseDataHold(); // Home fiel beim Einhängen weg: nichts liegt offen auf /data
+            }
+
             ReserveKernelPages();
             if (!Prepare(elf.Value!, argv, envp, null, store, out UserImage? image, out string why))
             {
@@ -679,7 +718,7 @@ internal static unsafe class CosmosLinuxRun
             if (!running)
             {
                 lease.Dispose();
-                Volatile.Write(ref busy, 0);
+                FreeBusy();
             }
         }
     }
@@ -1051,7 +1090,8 @@ internal static unsafe class CosmosLinuxRun
     /// <param name="root">Prozesswurzel (Kernelpfad, wird bei Bedarf angelegt) oder null für ein leeres Dateisystem im Arbeitsspeicher.</param>
     /// <param name="cwd">Arbeitsverzeichnis im Prozess (absolut, wird angelegt) oder null für "/".</param>
     public static Outcome Run(byte[] elf, string[] argv, string[] envp, ITextOutput output, int timeoutSeconds, ByteSink? mirror = null,
-        string? root = null, string? cwd = null, string? exePath = null, ILinuxFileStore? store = null, IDisposable? lease = null)
+        string? root = null, string? cwd = null, string? exePath = null, ILinuxFileStore? store = null, IDisposable? lease = null,
+        bool holdData = false)
     {
         // Run übernimmt die Bindung immer, auch wenn schon ein Programm läuft (Review B2, P2): Der Aufrufer hat sie abgegeben.
         if (!LinuxRunGate.TryEnter(ref busy, lease))
@@ -1062,6 +1102,11 @@ internal static unsafe class CosmosLinuxRun
         Running? run = null;
         try
         {
+            if ((root != null || holdData) && !TryHoldData())
+            {
+                return new Outcome(false, string.Empty, "/data wird gerade ausgehaengt oder gesperrt");
+            }
+
             ReserveKernelPages();
             if (!Prepare(elf, argv, envp, root, store, out UserImage? image, out string why))
             {
@@ -1124,7 +1169,7 @@ internal static unsafe class CosmosLinuxRun
             {
                 // Auch wenn das Zurueckschreiben wirft, darf busy nicht stehen bleiben.
                 run?.Lease?.Dispose();
-                Volatile.Write(ref busy, 0);
+                FreeBusy();
             }
         }
     }

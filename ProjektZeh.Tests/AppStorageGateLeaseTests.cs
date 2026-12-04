@@ -63,4 +63,29 @@ public sealed class AppStorageGateLeaseTests
         Assert.AreEqual(false, acquired);
         Assert.IsFalse(AppStorageGate.IsBlocked);
     }
+
+    [TestMethod]
+    public void LinuxRunHoldBlocksUnmountUntilReleasedAndLeavesNoLeaseBehind()
+    {
+        // Review #862, Befund 4: Ein Linux-Lauf mit Home oder Datenwurzel hält /data; disk unmount und die Energieaktionen lehnen so lange
+        // ab. Genommen beim Start auf einem Thread, frei am Laufende auf einem anderen.
+        AppStorageGate.Release();
+        var hold = new ProjektZeh.Processes.LinuxDataHold();
+        Func<IDisposable?> begin = () => AppStorageGate.TryBeginWrite("Linux-Programm");
+        Assert.IsTrue(hold.TryTake(begin));
+        Assert.IsTrue(hold.Held);
+        Assert.IsFalse(AppStorageGate.TryBlock(), "Aushängen lehnt ab, solange der Lauf hält");
+        Assert.AreEqual("Linux-Programm", AppStorageGate.BusyDescription);
+
+        // Ein zweiter Versuch bekommt den Platz nicht und darf seine Lease nicht liegen lassen: Nach der einen Freigabe ist /data frei.
+        Assert.IsFalse(hold.TryTake(begin));
+        var thread = new Thread(() => { hold.Release(); hold.Release(); });
+        thread.Start();
+        Assert.IsTrue(thread.Join(2000));
+        Assert.IsFalse(hold.Held);
+        Assert.IsTrue(AppStorageGate.TryBlock(), "nach der Freigabe (auch doppelt) darf das Aushängen sperren");
+
+        Assert.IsFalse(hold.TryTake(begin), "während des Aushängens bekommt kein Lauf /data");
+        Assert.IsFalse(hold.Held);
+    }
 }

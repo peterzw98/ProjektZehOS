@@ -24,7 +24,7 @@ Nach der Anmeldung lässt sich über das Startmenü oder die angeheftete Termina
 | `disk init <Name> [--yes-large] [--yes-overwrite]` | Leere Platte (64 MiB bis 128 GiB; über 4 GiB nur Stichprobenprüfung und nur mit `--yes-large`) mit MBR und FAT32 (Label `ZEHOSDATA`) einrichten; ist schon `/data` eingebunden oder trägt `sata0` eine Partition, verlangt der Befehl zusätzlich `--yes-overwrite` |
 | `disk use <Name> --yes` | Auf die `ZEHOSDATA`-Partition des Laufwerks umschalten; ein eingebundenes `/data` wird vorher ausgehängt. Der Boot bindet eine einzelne `ZEHOSDATA`-Platte ohne Bestand auf `sata0` nur dann selbst ein, wenn sie schon eine Kontendatei trägt |
 | `disk mount <Name> [--yes]` | Einzige FAT-Partition des Laufwerks unter `/data` einbinden; `sata0` (Bestand) ohne, jede andere Platte nur mit `--yes` |
-| `disk unmount` | `/data` mit Schreiben der Dateisystempuffer aushängen |
+| `disk unmount` | `/data` mit Schreiben der Dateisystempuffer aushängen; solange ein Linux-Programm mit Home oder Datenwurzel auf `/data` läuft, abgelehnt (ebenso `shutdown` und `reboot`), bis es beendet ist |
 | `version` | Versionen der geladenen ZehOS- und Cosmos-Assemblies anzeigen |
 | `uptime` | Millisekunden seit ZehOS-Start anzeigen; ohne initialisierten Timer als nicht verfügbar melden |
 | `log` | Die letzten maximal 128 Systemdiagnosen in zeitlicher Reihenfolge anzeigen |

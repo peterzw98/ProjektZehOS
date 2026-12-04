@@ -22,3 +22,41 @@ internal static class LinuxRunGate
         return false;
     }
 }
+
+/// <summary>
+/// Review #862, Befund 4: der eine Platz, in dem der laufende Linux-Lauf <c>/data</c> gegen Aushängen und Energieaktionen hält. Die
+/// Lease kommt vom Aufrufer (<c>AppStorageGate.TryBeginWrite</c>); hier steht nur, dass höchstens eine gehalten wird und keine liegen
+/// bleibt. Eine vergessene Lease lehnte <c>disk unmount</c>, <c>shutdown</c> und <c>reboot</c> bis zum Neustart ab. Plattformunabhängig,
+/// damit die Hosttests das prüfen.
+/// </summary>
+internal sealed class LinuxDataHold
+{
+    private IDisposable? _hold;
+
+    public bool Held => Volatile.Read(ref _hold) != null;
+
+    /// <summary>
+    /// Holt über <paramref name="begin"/> eine Lease und behält sie. false, wenn <paramref name="begin"/> keine liefert (gesperrt) oder der
+    /// Platz schon belegt ist; die überzählige Lease wird dann sofort zurückgegeben.
+    /// </summary>
+    public bool TryTake(Func<IDisposable?> begin)
+    {
+        ArgumentNullException.ThrowIfNull(begin);
+        IDisposable? hold = begin();
+        if (hold == null)
+        {
+            return false;
+        }
+
+        if (Interlocked.CompareExchange(ref _hold, hold, null) == null)
+        {
+            return true;
+        }
+
+        hold.Dispose();
+        return false;
+    }
+
+    /// <summary>Gibt die gehaltene Lease zurück; ohne Lease wirkungslos (auch doppelt und von einem anderen Thread).</summary>
+    public void Release() => Interlocked.Exchange(ref _hold, null)?.Dispose();
+}
