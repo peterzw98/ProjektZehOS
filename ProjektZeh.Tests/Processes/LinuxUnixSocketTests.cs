@@ -778,4 +778,24 @@ public sealed class LinuxUnixSocketTests
         Assert.AreEqual(0, Fixture.Call(f.Parent, Close, (ulong)fds[1]));
         Assert.AreEqual(0, f.ReadBytes(fds[0], 16, out _));
     }
+
+    [TestMethod]
+    public void SocketpairUndPipeBuchenBeiDerGrenzeDesLaufs()
+    {
+        // Review #862 Befund 20: die Aufrufe geben die Grenze des Laufs (LinuxOpenFiles.Buffers) an Socket und Pipe.
+        var f = new Fixture();
+        Assert.AreEqual(LinuxBufferBudget.DefaultMaxBytes, f.Parent.BufferBudget.MaxBytes);
+        var (a, b) = f.SocketPair(Stream);
+        Assert.AreEqual(100, f.WriteBytes(a, new byte[100]));
+        Assert.AreEqual(100L + LinuxUnixSocket.MessageOverhead, f.Parent.BufferBudget.Used);
+        var (r, w) = f.MakePipe();
+        Assert.AreEqual(1000, f.WriteBytes(w, new byte[1000]));
+        Assert.AreEqual(100L + LinuxUnixSocket.MessageOverhead + 1024 - 256, f.Parent.BufferBudget.Used);
+        foreach (int fd in new[] { a, b, r, w })
+        {
+            Assert.AreEqual(0, Fixture.Call(f.Parent, Close, (ulong)fd));
+        }
+
+        Assert.AreEqual(0, f.Parent.BufferBudget.Used);
+    }
 }

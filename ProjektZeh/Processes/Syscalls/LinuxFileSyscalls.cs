@@ -633,7 +633,7 @@ internal static partial class LinuxSyscalls
             return -EINVAL;
         }
 
-        var (reader, writer) = LinuxPipe.Create(p as ILinuxAbort, (flags & LinuxPipeEnd.ONonblock) != 0);
+        var (reader, writer) = LinuxPipe.Create(p as ILinuxAbort, (flags & LinuxPipeEnd.ONonblock) != 0, (f as ILinuxBufferBudget)?.BufferBudget);
         int rfd = f.AddDescriptor(reader, 0);
         if (rfd < 0)
         {

@@ -81,7 +81,7 @@ internal interface IUserPagesReserve
 /// </para>
 /// </summary>
 internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, IUserMemory, ILinuxHost, ILinuxFiles, ILinuxAddressSpace, ILinuxThreads, ILinuxAbort, ILinuxExe,
-    ILinuxSystemInfo, ILinuxCpus, ILinuxSpawn, ILinuxFdFlags, ILinuxOpenFileCount, ILinuxWait, ILinuxInFlight, ILinuxFileLocking
+    ILinuxSystemInfo, ILinuxCpus, ILinuxSpawn, ILinuxFdFlags, ILinuxOpenFileCount, ILinuxWait, ILinuxInFlight, ILinuxFileLocking, ILinuxBufferBudget
 {
     /// <summary>
     /// Größe der Deskriptortabelle; gleich der Grenze, bis zu der der Verteiler bei close nach weiteren Nummern derselben Datei sucht
@@ -822,6 +822,9 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
 
     /// <summary>N5-J F3: Dateien unterwegs im ganzen Lauf. Der Aufrufer hält FileGate.</summary>
     public int InFlightCount => _openFiles.InFlight;
+
+    /// <summary>Review #862 Befund 20: Puffergrenze des Laufs (alle Prozesse teilen <see cref="LinuxOpenFiles"/>).</summary>
+    public LinuxBufferBudget BufferBudget => _openFiles.Buffers;
 
     /// <summary>V16: die Nachricht gibt <paramref name="d"/> ab; war es der letzte Verweis im Lauf, schließt die Datei. Der Aufrufer hält FileGate.</summary>
     public void ReleaseInFlight(ILinuxDescriptor d, LinuxSocketRelease work)
