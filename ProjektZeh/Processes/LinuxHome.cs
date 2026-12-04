@@ -111,16 +111,33 @@ internal static class LinuxHome
 
     /// <summary>
     /// Review #862, Befund 24: Hinweis für den Benutzer, wenn ein Paket mit <c>capability=files</c> ohne Home startet (sonst nur
-    /// seriell, und der Browser meldet nur "Benutzerordner fehlt"). Eine Zeile, Steuerzeichen werden zu Leerzeichen, auf
-    /// <see cref="NoticeMaxLength"/> gekürzt.
+    /// seriell, und der Browser meldet nur "Benutzerordner fehlt"). Eine Zeile, Steuerzeichen werden zu Leerzeichen. Von einer
+    /// Meldung des Dateidienstes (<c>cause='…' message='…'</c>) bleibt nur der Text. Ist sie länger als <see cref="NoticeMaxLength"/>,
+    /// fällt ihr Anfang weg: Vorn steht der Pfad, der eigentliche Grund am Ende ("… gesperrt: mehr als 4096 Einträge.").
     /// </summary>
     public static string RefusedNotice(string reason)
     {
-        var text = new System.Text.StringBuilder("Start ohne Benutzerordner: ");
+        const string Prefix = "Start ohne Benutzerordner: ";
+        const string MessageStart = "message='";
+        int at = reason.IndexOf(MessageStart, StringComparison.Ordinal);
+        if (at >= 0)
+        {
+            reason = reason[(at + MessageStart.Length)..];
+            if (reason.EndsWith('\''))
+            {
+                reason = reason[..^1];
+            }
+        }
+
+        var text = new System.Text.StringBuilder();
         foreach (char c in reason.Trim())
         {
             text.Append(char.IsControl(c) ? ' ' : c);
         }
+
+        int room = NoticeMaxLength - Prefix.Length;
+        return Prefix + (text.Length <= room ? text.ToString() : "..." + text.ToString(text.Length - (room - 3), room - 3));
+    }
 
         return text.Length <= NoticeMaxLength ? text.ToString() : text.ToString(0, NoticeMaxLength - 3) + "...";
     }
