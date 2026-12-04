@@ -46,6 +46,41 @@ public sealed class LinuxSharedFileTests
         public void Clear() { }
     }
 
+    // Review #862 P17: Speicher, dessen Dateien auf Wunsch beim Schreiben und/oder Schließen scheitern.
+    private sealed class FailingStore(MemoryFileStore inner) : ILinuxFileStore
+    {
+        public long WriteError, CloseError;
+
+        private sealed class File(FailingStore owner, ILinuxStoreFile f) : ILinuxStoreFile
+        {
+            public long Length() => f.Length();
+            public long ReadAt(long offset, Span<byte> dst) => f.ReadAt(offset, dst);
+            public long WriteAt(long offset, ReadOnlySpan<byte> src) => owner.WriteError != 0 ? owner.WriteError : f.WriteAt(offset, src);
+            public long SetLength(long length) => f.SetLength(length);
+            public long Close() { long r = f.Close(); return owner.CloseError != 0 ? owner.CloseError : r; }
+        }
+
+        private long Wrap(long r, ILinuxStoreFile? f, out ILinuxStoreFile? file)
+        {
+            file = r == 0 && f != null ? new File(this, f) : null;
+            return r;
+        }
+
+        public StringComparison NameComparison => inner.NameComparison;
+        public long Lookup(string path, out LinuxStoreNode node) => inner.Lookup(path, out node);
+        public void BeginResolve() => inner.BeginResolve();
+        public void EndResolve() => inner.EndResolve();
+        public long ReadLink(string path, out string target) => inner.ReadLink(path, out target);
+        public long List(string path, out string[] names) => inner.List(path, out names);
+        public long OpenFile(string path, bool write, out ILinuxStoreFile? file) { long r = inner.OpenFile(path, write, out ILinuxStoreFile? f); return Wrap(r, f, out file); }
+        public long CreateFile(string path, uint mode, out ILinuxStoreFile? file) { long r = inner.CreateFile(path, mode, out ILinuxStoreFile? f); return Wrap(r, f, out file); }
+        public long CreateDirectory(string path, uint mode) => inner.CreateDirectory(path, mode);
+        public long CreateSymlink(string path, string target) => inner.CreateSymlink(path, target);
+        public long DeleteFile(string path) => inner.DeleteFile(path);
+        public long DeleteDirectory(string path) => inner.DeleteDirectory(path);
+        public long Rename(string from, string to) => inner.Rename(from, to);
+    }
+
     private readonly Frames _frames = new();
     private readonly LinuxOpenFiles _open = new();
     private readonly LinuxIds _ids = new(1);
@@ -181,6 +216,28 @@ public sealed class LinuxSharedFileTests
         CollectionAssert.AreEqual(Encoding.ASCII.GetBytes("PW"), Get(p, at + Page + 4, 2));
         p.Destroy();
         Assert.AreEqual(0, _frames.Live.Count);
+    }
+
+    // Review #862 P17: close meldet den Flush-Fehler der Seitenablage; ein Fehler beim Schließen der Datei geht vor.
+    [TestMethod]
+    public void CloseMeldetFlushFehlerUndSchliessFehlerGehtVor()
+    {
+        var store = new FailingStore(_disk);
+        _fs = new LinuxFileSystem(store, _term);
+        var (p, _, mem) = NewProcess(1);
+        int fd = ShmFile(p, mem, "f-shm", 1);
+        ulong at = Map(p, fd, Page);
+        Put(p, at + 10, "eins");
+        store.WriteError = -5;
+        Assert.AreEqual(-5L, Call(p, Close, (ulong)fd), "Flush-Fehler -> -EIO");
+        store.WriteError = 0;
+        Assert.AreEqual(0, Call(p, Munmap, at, Page));
+
+        int fd2 = Open(p, mem, "f-shm", ORdWr);
+        store.CloseError = -28;
+        Assert.AreEqual(-28L, Call(p, Close, (ulong)fd2), "Fehler beim Schließen der Datei");
+        store.CloseError = 0;
+        p.Destroy();
     }
 
     [TestMethod]

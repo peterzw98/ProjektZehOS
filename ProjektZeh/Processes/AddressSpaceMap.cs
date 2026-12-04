@@ -102,6 +102,25 @@ internal sealed class AddressSpaceMap
         return ApplyWithinLimit(Change.Cut, address, address + length, MapAccess.None) ? ResultErr.CreateSuccess() : ResultErr.CreateFailure(ResultCode.Failure, TooMany);
     }
 
+    /// <summary>
+    /// Review #862 P15: Prüft ohne Änderung, ob <see cref="Release"/> an der Bereichsgrenze gelingen würde (der Aufrufer gibt vorher Seiten frei und
+    /// darf danach nicht mehr scheitern).
+    /// </summary>
+    public bool CanRelease(ulong address, ulong length)
+    {
+        if (!ValidateRange(address, length, true).IsOK() || _regions.Count + 2 <= MaxRegions)
+        {
+            return true; // Ungültiges lehnt Release selbst ab; darunter wächst die Liste nie über die Grenze
+        }
+
+        Region[] backup = _regions.ToArray();
+        Apply(Change.Cut, address, address + length, MapAccess.None);
+        bool fits = _regions.Count <= Math.Max(MaxRegions, backup.Length);
+        _regions.Clear();
+        _regions.AddRange(backup);
+        return fits;
+    }
+
     /// <summary>Ändert den Zugriff; eine Lücke im Bereich ist ein Fehler, dann bleibt alles unverändert.</summary>
     public ResultErr Protect(ulong address, ulong length, MapAccess access) => Protect(address, length, access, enforceLimit: true);
 
