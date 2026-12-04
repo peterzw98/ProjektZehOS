@@ -106,6 +106,39 @@ internal static class LinuxHome
         env.Add(prefix + value);
     }
 
+    /// <summary>Längste Hinweiszeile: passt in die zwei Zeilen der Statuszeile des Startmenüs.</summary>
+    public const int NoticeMaxLength = 110;
+
+    /// <summary>
+    /// Review #862, Befund 24: Hinweis für den Benutzer, wenn ein Paket mit <c>capability=files</c> ohne Home startet (sonst nur
+    /// seriell, und der Browser meldet nur "Benutzerordner fehlt"). Eine Zeile, Steuerzeichen werden zu Leerzeichen. Von einer
+    /// Meldung des Dateidienstes (<c>cause='…' message='…'</c>) bleibt nur der Text. Ist sie länger als <see cref="NoticeMaxLength"/>,
+    /// fällt ihr Anfang weg: Vorn steht der Pfad, der eigentliche Grund am Ende ("… gesperrt: mehr als 4096 Einträge.").
+    /// </summary>
+    public static string RefusedNotice(string reason)
+    {
+        const string Prefix = "Start ohne Benutzerordner: ";
+        const string MessageStart = "message='";
+        int at = reason.IndexOf(MessageStart, StringComparison.Ordinal);
+        if (at >= 0)
+        {
+            reason = reason[(at + MessageStart.Length)..];
+            if (reason.EndsWith('\''))
+            {
+                reason = reason[..^1];
+            }
+        }
+
+        var text = new System.Text.StringBuilder();
+        foreach (char c in reason.Trim())
+        {
+            text.Append(char.IsControl(c) ? ' ' : c);
+        }
+
+        int room = NoticeMaxLength - Prefix.Length;
+        return Prefix + (text.Length <= room ? text.ToString() : "..." + text.ToString(text.Length - (room - 3), room - 3));
+    }
+
     /// <summary>
     /// Vom Kernel gesetzt: Konto für ein Home, nur mit angemeldetem Desktopkonto und eingebundenem /data. Legt die Ordner aus
     /// <paramref name="folders"/> unter dem Home des Kontos über den Dateidienst an (mit Rechteeintrag des Kontos) und prüft jeden wie
