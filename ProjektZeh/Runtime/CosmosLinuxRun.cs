@@ -912,8 +912,9 @@ internal static unsafe class CosmosLinuxRun
             Running target = run;
             run.Hub.WindowClosed = device => StartCloseDeadline(target, device);
             Serial("LINUXRUN BEGIN " + argv[0]);
-            running = true;
+            // Review #862 P2-11: erst nach erfolgreichem Start des Watchdogs gehört die Freigabe Body; scheitert Start, räumt finally auf.
             new Thread(() => StartDeadline(target)).Start();
+            running = true;
             Body(target, image!, elf.Value!);
         }
         catch (Exception exception)

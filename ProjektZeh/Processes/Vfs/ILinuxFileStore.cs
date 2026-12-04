@@ -81,4 +81,7 @@ internal interface ILinuxStoreFile
 
     /// <summary>Schließt die Datei; 0 oder -errno (etwa -EIO beim Zurückschreiben). Danach ist sie in jedem Fall zu, ein zweiter Aufruf liefert 0.</summary>
     long Close();
+
+    /// <summary>fsync: schreibt gepufferte Änderungen auf den Träger; 0 oder -errno (Review #862 P2-7). Stores ohne Puffer haben nichts zu tun.</summary>
+    long Sync() => 0;
 }
