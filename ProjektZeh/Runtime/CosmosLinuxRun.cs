@@ -1142,7 +1142,7 @@ internal static unsafe class CosmosLinuxRun
         try
         {
             ResultErr collected = packages.CollectUnused();
-            if (!collected.IsOK()) Serial("LINUXRUN COLLECT " + collected.Status.Message);
+            if (!collected.IsOK()) Serial("LINUXRUN COLLECT " + collected.Message);
         }
         catch (Exception exception)
         {
