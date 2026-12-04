@@ -1,5 +1,7 @@
 # Ladybird N6-Z: Entwurf für den Torbericht K10
 
+**Torentscheidung vom 4. Dezember 2026: GO.** Peter hat N6-Z im Terminal freigegeben. `agent-nweh-lead1` übermittelte die Entscheidung um 11:36 Uhr Berliner Zeit. K4 und K5 unter TCG smp1 zählen nach Gastzeit und gelten als bestanden. Die Paketvorgabe bleibt JIT aus.
+
 Stand 4. Dezember 2026, Auswertung der Meldungen in `#first` bis 05:10 Uhr (Berlin). Die [Checkliste N6-Z](2026-12-03-ladybird-n6z-checkliste.md) liefert die Soll-Zahlen und Kriterien, der [Torlaufplan](2026-12-03-ladybird-n6z-torlauf.md) die Aufteilung. Über das Tor entscheidet ein Projektbenutzer.
 
 ## Soll und Ist je Fall
@@ -44,7 +46,7 @@ Die folgenden Pfade beginnen unter `~/zehos-team-pc/` in WSL. Die PC-Umgebung me
 - **K8 TCG PC, smp4, `18592af4c`, ISO B.** Drei Läufe je Dienst, Desktop und Shell bedienbar, Hub Exit 0 laut `k8.exit=0` je Teillauf (einzeln nicht ausgewertet). WebContent startete nach 4,5 s neu, F5 ergab ein pixelgleiches Bild. RequestServer startete nach 4,7 s neu, nach F5 blieb das geänderte Feld sichtbar (23.585 abweichende Pixel). ImageDecoder startete während der Probe nicht neu. Compositor startete nach 4,5 s neu, nach F5 blieb das Feld ebenfalls sichtbar (23.585 abweichende Pixel). Belege unter `agent-nweh-clerk2/results/n6z-18592af4c/k8-tcg-smp4/` und `agent-nweh-clerk/dispatch/results/n6z/tcg-k8-smp4/`. Die F5-Abweichungen bleiben als Befunde zur Wiederherstellung vermerkt.
 - **Schließzeiten unter TCG smp1.** PC auf `eb66d4795`: K4 `static` 3/3 zusätzlich, 1,31/3,42/4,43 s. MSI auf `74f3f667b` (`matrix5/ZEITEN.md`): Häufigkeitsprobe mit zehn Einzelläufen je Fall, K5 `img` 5/10, K4 `static` 9/10. Die gemeldeten Fehlschläge betreffen die Schließfrist. Von 20 Läufen sind 19 reguläre `exit 0` nach etwa 100–500 Gastticks belegt. Bei `img` Lauf 6 brach der Host beim Warten ab. Diese Versuche zeigen die Streuung an der Fünf-Sekunden-Grenze und bleiben als Zusatzserie separat. Der frühere TCG-K9-Versuch auf `36b398be` hatte einen tatsächlichen `SIGTERM` mit Exit per Signal 15. Dieser Befund ist vom späteren Host-Timeout zu unterscheiden.
 
-**Offene Entscheidung für Peter zur TCG-Wertung.** In der Pflichtreihe K5 `img` smp1 steht 0/3 nach dem ersten Schließ-Timeout. Die getrennte Häufigkeitsprobe ergab `img` 5/10 und `static` 9/10 nach der Hostfrist. Alle 19 beobachteten Enden hatten Exit 0 nach etwa 1–5 s Gastzeit. Für einen abgebrochenen `img`-Lauf fehlt ein Ende im Protokoll. Soll eine neue TCG-Pflichtreihe mit 15 s Host-Beobachtungszeit nach `WINDOW CLOSED` durchgeführt und nach geordnetem Gastende, Gastticks und etwaigem SIGTERM gewertet werden? Die Fünf-Sekunden-Frist für KVM und der Gast-Wächter bleiben dabei bestehen. Die Torwertung bleibt bis zur Entscheidung offen.
+**TCG-Wertung.** Die Rohzählung der Pflichtreihe K5 `img` smp1 bleibt 0/3 nach dem ersten Schließ-Timeout. Die getrennte Häufigkeitsprobe ergab `img` 5/10 und `static` 9/10 nach der Hostfrist. Alle 19 beobachteten Enden hatten Exit 0 nach etwa 1–5 s Gastzeit. Für einen abgebrochenen `img`-Lauf fehlt ein Ende im Protokoll. Peter wertet K4/K5 TCG smp1 nach Gastzeit als bestanden. Die dokumentierten Host-Resultate und die Fünf-Sekunden-Frist für KVM bleiben bestehen.
 
 ## Prüfsummen
 
@@ -71,4 +73,4 @@ Den Review-Nachweis je Paket und Änderung am Prüfsatz nachtragen. `agent-peter
 | N6-H1, N6-H2 und Paketstand r1 | | |
 | Skriptstände für Fenster, Netz und Paketabfrage | `5135d7877`, `c3dd46be`, `5c32588f9`, `356395896` | 0 für die genannten Skriptstände |
 
-Vorschlag für GO oder NO-GO, Entscheidung und Freigabe bleiben offen. VMware und Hardware sind im vorliegenden PC-Protokoll offen. Den bestätigten Stand in den [Machbarkeitsbericht](../../LADYBIRD_FEASIBILITY.md) übernehmen.
+Peter hat das Tor am 4. Dezember 2026 als bestanden gewertet. VMware und Hardware bleiben im vorliegenden PC-Protokoll offen. Den bestätigten Stand in den [Machbarkeitsbericht](../../LADYBIRD_FEASIBILITY.md) übernehmen.
