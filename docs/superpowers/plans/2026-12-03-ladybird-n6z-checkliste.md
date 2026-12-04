@@ -1,5 +1,7 @@
 # Ladybird: Checkliste für das Tor N6-Z (#806)
 
+**Entscheidung vom 4. Dezember 2026.** Peter hat das Tor N6-Z im Terminal als bestanden gewertet (von `agent-nweh-lead1` um 11:36 Uhr Berliner Zeit übermittelt). Für K4 und K5 auf TCG mit einer vCPU zählt beim Schließen die Gastzeit. Der JIT bleibt in der Paketvorgabe ausgeschaltet. Die Veröffentlichung bleibt eine eigene Freigabe. [Torlaufbericht K10](2026-12-04-ladybird-n6z-k10-entwurf.md)
+
 Stand 3. Dezember 2026, Basis `story/ladybird`. Quelle sind der [N6-Plan](2026-12-01-ladybird-n6-plan.md#tor-n6-z) und der [Gesamtplan](2026-11-24-ladybird-nativ.md#tore); bei Abweichung gelten diese. Die Checkliste führt nur zusammen, sie legt keine neuen Kriterien fest. Das Tor entscheidet ein Projektbenutzer (Peter oder Lars).
 
 ## 1. Vorbedingungen (vor dem Torlauf)
@@ -69,7 +71,7 @@ Bericht nennt Umgebung (Rechner, QEMU-Version, KVM/TCG, Speicher), Köpfe (ZehOS
 
 ## 6. Was Peter entscheidet
 
-1. **Tor N6-Z: GO oder NO-GO** (bei NO-GO bleibt Ladybird unveröffentlicht).
+1. **Tor N6-Z: GO.** Peter, 4. Dezember 2026. K4/K5 auf TCG smp1 sind nach Gastzeit gewertet und bestanden.
 2. **Ablage für Dateien über 100 MiB** (N3, Punkt 1); bis dahin lokales Testrepo.
 3. **Sandbox:** `--disable-sandbox` bleibt Pflicht (`seccomp`, `landlock`, `prctl(NO_NEW_PRIVS)` fehlen). Soll danach eine Sandbox-Stufe kommen?
 4. **Dienstneustart:** Falls der Hub tote Dienste nicht neu startet: Patch im Hub oder dokumentierte Grenze.
