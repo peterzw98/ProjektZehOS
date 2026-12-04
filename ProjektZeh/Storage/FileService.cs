@@ -18,7 +18,7 @@ internal sealed class FileService
     // Produktgrenze 65.536 je ext2-Verzeichnis (Lead-Entscheid E2-P7, 19.11.2026), ein Platz Reserve fuer Rename wie zuvor.
     // Cosmos selbst begrenzt seit TryParseDirectory (cosmos #345) nur noch auf 4096 Bloecke/16 MiB; geprueft im Gast bis 20.000 (Lauf 16 mit 20.000 Eintraegen, Pin zehos.6 mit P8).
     internal const int MaximumExt2DirectoryEntries = 65535;
-    private readonly Action<string, string, bool> moveFile;
+    private Action<string, string, bool> moveFile;
     private readonly Func<string, ResultObject<(long TotalBytes, long AvailableBytes)>>? diskSpace;
     private readonly Func<string, int?>? directoryEntryLimit;
     private readonly Func<IDisposable?>? tryBeginWrite;
@@ -33,6 +33,9 @@ internal sealed class FileService
     internal Func<int, byte[]?> AllocateBuffer { get; init; } = BufferAllocation.TryAllocate;
     /// <summary>Oeffnet die ungepufferte Temp-Datei; Tests liefern einen Stream, der Schreibzugriffe still kuerzt.</summary>
     internal Func<string, FileStream>? OpenTemporary { get; init; }
+    /// <summary>Tests: Umbenennen und Loeschen beim Ersetzen nachbilden (scheiternde Wiederherstellung, nicht loeschbare Sicherung).</summary>
+    internal Action<string, string, bool> ReplaceMove { set => moveFile = value; }
+    internal Action<string> ReplaceDelete { private get; set; } = File.Delete;
     // Typquelle fuer Kopier-/Verschiebequellen (Spec §0.8); im Kernel VfsManager.TryStat + VfsStat.IsRegularFile.
     private readonly Func<string, bool> isRegularFile;
 
@@ -406,8 +409,16 @@ internal sealed class FileService
     /// <summary>
     /// Ersetzt den Inhalt einer Textdatei.
     /// </summary>
-    public ResultErr WriteText(string? path, string? text, int maximumLength = MaximumTextLength)
+    public ResultErr WriteText(string? path, string? text, int maximumLength = MaximumTextLength) =>
+        WriteText(path, text, maximumLength, out _);
+
+    /// <summary>
+    /// Wie oben; <paramref name="state"/> sagt bei einem Fehler, was am Ziel steht (Review #862, Befund 4). Wer Speicher und Platte
+    /// gleich halten muss (Rechtedatei), entscheidet danach: Altstand zurueckrollen, Neustand behalten oder bei unklarem Stand sperren.
+    /// </summary>
+    internal ResultErr WriteText(string? path, string? text, int maximumLength, out ReplaceState state)
     {
+        state = ReplaceState.Unchanged;
         if (text is null)
         {
             return ResultErr.CreateFailure(ResultCode.MissingArgument,
@@ -419,7 +430,11 @@ internal sealed class FileService
             return TextTooLarge(maximumLength);
         }
 
-        return StorageLock.Run(() => WriteDataStorageLocked(path, () => new UTF8Encoding(false, true).GetBytes(text), false));
+        var reported = ReplaceState.Unchanged;
+        var result = StorageLock.Run(() => WriteDataStorageLocked(path, () => new UTF8Encoding(false, true).GetBytes(text), false,
+            outcome => reported = outcome));
+        state = reported;
+        return result;
     }
 
     /// <summary>Schreibt gepruefte Binaerdaten; auf Wunsch bleibt das Original als feste .bak-Datei erhalten.</summary>
@@ -431,7 +446,8 @@ internal sealed class FileService
         return StorageLock.Run(() => WriteDataStorageLocked(path, () => data, keepBackup));
     }
 
-    private ResultErr WriteDataStorageLocked(string? path, Func<ReadOnlyMemory<byte>> getData, bool keepBackup)
+    private ResultErr WriteDataStorageLocked(string? path, Func<ReadOnlyMemory<byte>> getData, bool keepBackup,
+        Action<ReplaceState>? report = null)
     {
         var resolved = ResolvePath(path, creating: true);
         if (!resolved.IsOK())
@@ -469,6 +485,11 @@ internal sealed class FileService
         }
         catch (Exception exception) when (FileErrors.IsFileError(exception))
         {
+            var state = (exception as ReplaceException)?.State ?? ReplaceState.Unchanged;
+            report?.Invoke(state);
+            // Die neue Fassung liegt schon am Ziel, nur das Aufraeumen der Sicherung scheiterte: Die Datei existiert, ihre Rechte
+            // bleiben; die Temp-Datei ist bereits umbenannt.
+            if (state == ReplaceState.Committed) return ResultErr.CreateFromException(exception);
             if (registered) access!.ForgetCreated(resolved.Value!);
             if (backupRegistered) access!.ForgetCreated(resolved.Value! + ".bak");
             if (temporaryCreated)
@@ -554,7 +575,8 @@ internal sealed class FileService
                 try { moveFile(backupPath, targetPath, false); }
                 catch (Exception restoreException) when (FileErrors.IsFileError(restoreException))
                 {
-                    throw new IOException($"Wiederherstellung fehlgeschlagen. Die Originaldatei liegt unter '{backupPath}'.",
+                    throw new ReplaceException(ReplaceState.Unclear,
+                        $"Wiederherstellung fehlgeschlagen. Die Originaldatei liegt unter '{backupPath}'.",
                         new AggregateException(exception, restoreException));
                 }
                 throw;
@@ -568,14 +590,28 @@ internal sealed class FileService
                 try { moveFile(previousBackup, backupPath, false); }
                 catch (Exception restoreException) when (FileErrors.IsFileError(restoreException))
                 {
-                    throw new IOException($"Vorherige Sicherung liegt unter '{previousBackup}'.", new AggregateException(exception, restoreException));
+                    // Der Zustand des Ziels bleibt der des ersten Fehlers; beide Pfade stehen in der Meldung.
+                    string message = $"{exception.Message} Vorherige Sicherung liegt unter '{previousBackup}'.";
+                    var both = new AggregateException(exception, restoreException);
+                    if (exception is ReplaceException { State: ReplaceState.Unclear }) throw new ReplaceException(ReplaceState.Unclear, message, both);
+                    throw new IOException(message, both);
                 }
             }
             throw;
         }
 
-        if (!keepBackup) File.Delete(backupPath);
-        if (previousBackup != null) File.Delete(previousBackup);
+        // Ab hier ist die neue Fassung aktiv. Scheitert nur noch das Loeschen einer Sicherung, darf der Aufrufer das nicht als
+        // "Altstand" lesen (Review #862, Befund 4): Die Rechteverwaltung naehme sonst Eintraege zurueck, die schon auf der Platte stehen.
+        try
+        {
+            if (!keepBackup) ReplaceDelete(backupPath);
+            if (previousBackup != null) ReplaceDelete(previousBackup);
+        }
+        catch (Exception exception) when (FileErrors.IsFileError(exception))
+        {
+            throw new ReplaceException(ReplaceState.Committed,
+                $"Neue Fassung gespeichert, Sicherung nicht entfernt: '{(keepBackup ? previousBackup : backupPath)}'.", exception);
+        }
     }
 
     /// <summary>
@@ -1068,4 +1104,20 @@ internal sealed class FileService
         return ResultErr.CreateFailure(ResultCode.InvalidArgument,
             $"cause='TextTooLarge' message='Textdateien sind auf {maximumLength} Zeichen begrenzt.'");
     }
+}
+
+/// <summary>Was nach einem gescheiterten Ersetzen am Ziel steht (Review #862, Befund 4).</summary>
+internal enum ReplaceState
+{
+    /// <summary>Das Ziel hat seinen alten Inhalt (oder fehlte schon vorher).</summary>
+    Unchanged,
+    /// <summary>Das Ziel hat den neuen Inhalt; nur das Entfernen der Sicherung scheiterte.</summary>
+    Committed,
+    /// <summary>Das Ziel kann fehlen; die Originaldatei liegt unter dem in der Meldung genannten Sicherungspfad.</summary>
+    Unclear,
+}
+
+internal sealed class ReplaceException(ReplaceState state, string message, Exception inner) : IOException(message, inner)
+{
+    internal ReplaceState State { get; } = state;
 }
