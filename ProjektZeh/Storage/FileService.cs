@@ -41,6 +41,9 @@ internal sealed class FileService
 
     public string CurrentDirectory { get; private set; }
 
+    /// <summary>Sitzung des Aufrufers dieses Dienstes (null ohne Rechteverwaltung); Paketläufe binden Home und /save daran.</summary>
+    internal UserSession? Session => session;
+
     public FileService(string initialDirectory, Action<string, string, bool>? moveFile = null,
         FileAccessControl? access = null, UserSession? session = null,
         Func<string, ResultObject<(long TotalBytes, long AvailableBytes)>>? diskSpace = null,
@@ -1016,6 +1019,40 @@ internal sealed class FileService
         });
         adopted = count;
         return allowed;
+    }
+
+    /// <summary>
+    /// Review #862, Befund 6: Vor <see cref="AuthorizeProcessRoot(string, out int)"/> nach einem Lauf rufen. <paramref name="names"/> sind die
+    /// Namen (relativ zu <paramref name="directory"/>, mit '/'), die das Programm angelegt, entfernt oder umbenannt hat; ihre Rechteeinträge
+    /// (und die darunter) entfallen oder werden auf den Eigentümer allein zurückgesetzt (<see cref="FileAccessControl.ResetChangedNames"/>),
+    /// damit eine neue Datei keine Freigabe einer entfernten erbt. Nur für den Eigentümer des Ordners, sonst geschieht nichts (wie bei
+    /// der Zuordnung). Ein Fehler beim Speichern ist im Ergebnis; der strengere Stand bleibt im Speicher.
+    /// Grenze: Überschreibt das Programm eine vorhandene, freigegebene Datei an Ort und Stelle (öffnen, kürzen, schreiben), bleibt die
+    /// Freigabe; der Benutzer hat diesen Namen freigegeben, und das Programm handelt mit seinen Rechten. Gehört ein ersetzter Eintrag
+    /// unter dem Ordner einem anderen Konto (nur ein Administrator bekommt so einen Ordner als Wurzel), geht er an den Eigentümer des
+    /// Ordners, weil dessen Programm den Inhalt neu geschrieben hat.
+    /// </summary>
+    public ResultErr ResetProcessRootNames(string directory, IReadOnlyCollection<string> names, bool overflowed, out int reset)
+    {
+        int count = 0;
+        ResultErr result = StorageLock.Run(() =>
+        {
+            if (access == null || session?.UserId == null) return FileAccessControl.Denied();
+            var resolved = ResolvePath(directory);
+            if (!resolved.IsOK()) return resolved.Status;
+            string root = resolved.Value!;
+            if (!access.IsOwner(root, session.UserId)) return ResultErr.CreateSuccess();
+            // Wie die Zuordnung nur mit dem Schreibrecht auf /data: Während Aushängen oder Migration ändert niemand die Rechtedatei.
+            // Der Stand im Speicher wird beim nächsten Einbinden neu geladen; das Journal dieses Laufs entfällt dann.
+            using var writer = access.TryBeginWrite?.Invoke();
+            if (access.TryBeginWrite != null && writer == null) return ResultErr.CreateFailure(ResultCode.Failure, MigrationWriteGate.BusyMessage);
+            var absolute = new List<string>(names.Count);
+            foreach (string name in names)
+                absolute.Add(root + Path.DirectorySeparatorChar + name.Replace('/', Path.DirectorySeparatorChar));
+            return access.ResetChangedNames(root, session.UserId, absolute, overflowed, p => File.Exists(p) || Directory.Exists(p), out count);
+        });
+        reset = count;
+        return result;
     }
 
     private ResultErr AuthorizeProcessRootStorageLocked(string directory, List<string>? unassigned)
