@@ -348,9 +348,14 @@ internal static unsafe class CosmosLinuxRun
         // Pfade gelten im Paketbestand; ".." kuerzt Normalize innerhalb der Wurzel, der Index nimmt danach nur kanonische Pfade.
         string path = LinuxPath.Normalize(arguments[0][0] == '/' ? arguments[0] : "/" + arguments[0]);
 
-        // N3-B3: Versionen, die ein frueherer Lauf nach einem Upgrade zuletzt freigegeben hat, hier im Shellthread entfernen (das
-        // Laufende selbst greift nicht auf die Platte zu). Ein Fehler laesst sie liegen und haelt den Start nicht auf.
-        packages.CollectUnused();
+        // N3-B3: Versionen, die ein frueherer Lauf nach einem Upgrade zuletzt freigegeben hat, entfernen (das Laufende selbst greift
+        // nicht auf die Platte zu). Ein Fehler laesst sie liegen und haelt den Start nicht auf. Mit Shell macht das der Thread des Laufs
+        // (Review 862 Punkt 23, wie beim Menuestart), ohne Shell (Gastprobe) hier.
+        if (shell == null)
+        {
+            packages.CollectUnused();
+        }
+
         ResultObject<ProjektZeh.Packages.PackageIndexLease> bound = packages.Bind();
         if (!bound.IsOK())
         {
@@ -377,7 +382,7 @@ internal static unsafe class CosmosLinuxRun
             {
                 // Review 862 Punkt 16: Lesen und Hashen (bis 128 MiB) und Laden macht der Thread des Laufs, nicht die Shell auf der
                 // Ereignisschleife; Fehler dort erscheinen als Statuszeile der Sitzung.
-                ResultErr started = StartPackageForeground(lease, resolved.Value.Path, argv, envp, PrepareHome(lease, exe), shell);
+                ResultErr started = StartPackageForeground(lease, resolved.Value.Path, argv, envp, PrepareHome(lease, exe), shell, packages);
                 if (started.IsOK())
                 {
                     lease = null; // gehoert jetzt dem Lauf
@@ -578,7 +583,7 @@ internal static unsafe class CosmosLinuxRun
     /// <c>busy</c> dem Thread; ein Fehler beim Laden meldet er als Statuszeile der Sitzung (<c>run --pkg: …</c>) und im seriellen Protokoll.
     /// </summary>
     private static ResultErr StartPackageForeground(ProjektZeh.Packages.PackageIndexLease lease, string path, string[] argv, string[] envp,
-        HomeGrant? home, ShellService shell)
+        HomeGrant? home, ShellService shell, ProjektZeh.Packages.PackageService2 packages)
     {
         if (shell.HasForeground)
         {
@@ -619,7 +624,7 @@ internal static unsafe class CosmosLinuxRun
             }
 
             Serial("LINUXRUN BEGIN " + argv[0]);
-            new Thread(() => LoadPackageAndRun(run, lease, path, argv, envp, home)).Start();
+            new Thread(() => LoadPackageAndRun(run, lease, path, argv, envp, home, packages)).Start();
             started = true;
             return ResultErr.CreateSuccess();
         }
@@ -633,17 +638,27 @@ internal static unsafe class CosmosLinuxRun
     }
 
     /// <summary>Thread von <see cref="StartPackageForeground"/>: Lesen, Home, Laden, Lauf. Besitzt Bindung und <c>busy</c> bis zum Start von <see cref="Body"/>.</summary>
-    private static void LoadPackageAndRun(Running run, ProjektZeh.Packages.PackageIndexLease lease, string path, string[] argv, string[] envp, HomeGrant? home)
+    private static void LoadPackageAndRun(Running run, ProjektZeh.Packages.PackageIndexLease lease, string path, string[] argv, string[] envp, HomeGrant? home,
+        ProjektZeh.Packages.PackageService2 packages)
     {
         bool running = false;
         string failure = "run --pkg: nicht gestartet";
         try
         {
+            // Review 862 Punkt 23: alte Versionen hier entfernen, nicht auf der Shell. Die eigene Bindung haelt den aktuellen Stand.
+            packages.CollectUnused();
             var packageRoot = new PackageRootStore(lease.Index, new MemoryFileStore());
             ResultObject<byte[]> elf = ReadPackageFile(packageRoot, path);
             if (!elf.IsOK())
             {
                 failure = elf.Status.Message;
+                return;
+            }
+
+            // Strg+C waehrend Lesen und Laden setzt nur Cancelled; ohne Pruefung liefe das Programm trotzdem an.
+            if (run.Cancelled)
+            {
+                failure = "run: abgebrochen";
                 return;
             }
 
@@ -659,6 +674,12 @@ internal static unsafe class CosmosLinuxRun
             if (!Prepare(elf.Value!, argv, envp, null, store, out UserImage? image, out string why))
             {
                 failure = "run: " + why;
+                return;
+            }
+
+            if (run.Cancelled)
+            {
+                failure = "run: abgebrochen";
                 return;
             }
 
@@ -678,10 +699,23 @@ internal static unsafe class CosmosLinuxRun
         {
             if (!running)
             {
+                // Reihenfolge wie Body: Release (busy) zuletzt, und auch wenn Dispose wirft.
                 Serial("LINUXRUN FAILED " + failure);
-                run.Session!.Finish(failure);
-                lease.Dispose();
-                FreeBusy();
+                try
+                {
+                    run.Session!.Finish(failure);
+                }
+                finally
+                {
+                    try
+                    {
+                        lease.Dispose();
+                    }
+                    finally
+                    {
+                        FreeBusy();
+                    }
+                }
             }
         }
     }
