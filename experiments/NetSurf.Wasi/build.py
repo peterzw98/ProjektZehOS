@@ -234,8 +234,7 @@ def main() -> int:
     package = HERE / "bin" / "package"
     shutil.rmtree(package, ignore_errors=True)
     (package / "res").mkdir(parents=True)
-    run([str(binaryen / "bin" / "wasm-opt"), "--enable-exception-handling", "--translate-to-exnref",
-         str(source / "netsurf" / "nsfb"), "-o", str(package / "netsurf.wasm")], HERE, env, logs / "wasm-opt.log")
+    shutil.copyfile(source / "netsurf" / "nsfb", package / "netsurf.wasm")
     resources = source / "netsurf" / "frontends" / "framebuffer" / "res"
     for name in RESOURCES:
         shutil.copyfile(resources / name, package / "res" / name)  # löst die Symlinks des Quellbaums auf
