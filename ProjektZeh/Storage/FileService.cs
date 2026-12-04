@@ -184,17 +184,18 @@ internal sealed class FileService
     /// V28: liest von einem ELF-Programm nur den Teil, den der Lader braucht (<see cref="Processes.ElfFile.LoadedLength"/>); die Grenze
     /// gilt für diesen Teil. Ladybirds WebContent (175 MB, davon 117 MB ladbar) passt so unter 128 MiB, ohne die Debugabschnitte zu lesen.
     /// </summary>
-    public ResultObject<byte[]> ReadExecutable(string? path, int maximumLength) => StorageLock.Run(() => ReadExecutableStorageLocked(path, maximumLength));
-
-    private ResultObject<byte[]> ReadExecutableStorageLocked(string? path, int maximumLength)
+    public ResultObject<byte[]> ReadExecutable(string? path, int maximumLength)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumLength);
-        var resolved = ResolvePath(path);
-        if (!resolved.IsOK()) return ResultObjectFactory.CreateFailure<byte[]>(resolved.Status);
+
+        // Pruefen und Oeffnen unter der Sperre, das Lesen (bis 128 MiB) blockweise wie PackageStore2.Intact: Auch ein Lesen auf dem
+        // Desktopthread oder im Programmstart haelt die Platte nie laenger als einen Block von 1 MiB (Review 862 Punkt 23).
+        StorageLockReadStream? stream = null;
         try
         {
-            AuthorizeStorageLocked(resolved.Value!, FilePermission.Read);
-            using var stream = new FileStream(resolved.Value!, FileMode.Open, FileAccess.Read, FileShare.Read);
+            ResultObject<StorageLockReadStream?> opened = StorageLock.Run(() => OpenExecutableStorageLocked(path));
+            if (!opened.IsOK()) return ResultObjectFactory.CreateFailure<byte[]>(opened.Status);
+            stream = opened.Value!;
             long ReadAt(long offset, Span<byte> dst)
             {
                 stream.Position = offset;
@@ -211,6 +212,26 @@ internal sealed class FileService
         catch (Exception exception) when (FileErrors.IsFileError(exception))
         {
             return ResultObjectFactory.CreateFromException<byte[]>(exception);
+        }
+        finally
+        {
+            stream?.Dispose();
+        }
+    }
+
+    private ResultObject<StorageLockReadStream?> OpenExecutableStorageLocked(string? path)
+    {
+        var resolved = ResolvePath(path);
+        if (!resolved.IsOK()) return ResultObjectFactory.CreateFailure<StorageLockReadStream?>(resolved.Status);
+        try
+        {
+            AuthorizeStorageLocked(resolved.Value!, FilePermission.Read);
+            return ResultObjectFactory.CreateSuccess<StorageLockReadStream?>(
+                new StorageLockReadStream(new FileStream(resolved.Value!, FileMode.Open, FileAccess.Read, FileShare.Read)));
+        }
+        catch (Exception exception) when (FileErrors.IsFileError(exception))
+        {
+            return ResultObjectFactory.CreateFromException<StorageLockReadStream?>(exception);
         }
     }
 
@@ -915,6 +936,9 @@ internal sealed class FileService
 
     internal void ResetDirectory(string directory) => CurrentDirectory = directory;
 
+    /// <summary>Höchstzahl der Einträge, die <see cref="AuthorizeProcessRoot(string, out int)"/> je Aufruf einem Konto zuordnet.</summary>
+    internal const int MaximumAdoptedEntries = 256;
+
     /// <summary>Höchstzahl der Einträge, die <see cref="AuthorizeProcessRoot"/> unter einer Prozesswurzel prüft.</summary>
     internal const int MaximumProcessRootEntries = 4096;
 
@@ -927,9 +951,38 @@ internal sealed class FileService
     /// Läufen (der Prozess legt keine Rechteeinträge an) und bleiben erlaubt. Restrisiko: zwischen Prüfung und Lauf kann sich der
     /// Baum ändern (etwa ein fremder Eintrag mit Schreibfreigabe des Eigentümers).
     /// </summary>
-    public ResultErr AuthorizeProcessRoot(string directory) => StorageLock.Run(() => AuthorizeProcessRootStorageLocked(directory));
+    public ResultErr AuthorizeProcessRoot(string directory) => StorageLock.Run(() => AuthorizeProcessRootStorageLocked(directory, null));
 
-    private ResultErr AuthorizeProcessRootStorageLocked(string directory)
+    /// <summary>
+    /// Review #862, Befund 21: wie <see cref="AuthorizeProcessRoot(string)"/>, ordnet dabei aber die Einträge ohne Rechtezuordnung
+    /// unter der Wurzel dem Konto der Sitzung zu. Sie stammen von Läufen des Programms, das dort ohne Rechteprüfung schreibt; ohne
+    /// Zuordnung zeigt der Dateidienst sie nicht, und der Benutzer kann seine Downloads weder öffnen noch löschen. Derselbe Durchlauf
+    /// und dieselbe Grenze wie die Prüfung; Verknüpfungen und Mountgrenzen (Pfadwächter) und Namen mit <c>.zehos</c> am Anfang bleiben
+    /// ohne Zuordnung. Je Aufruf höchstens <see cref="MaximumAdoptedEntries"/>: Die Rechtedatei ist für alle Konten zusammen
+    /// begrenzt, und ein Programm soll sie nicht mit einem Lauf füllen; der Rest folgt bei den nächsten Aufrufen. Das Ergebnis ist das
+    /// der Prüfung: Scheitert nur das Speichern der Zuordnung (Rechtedatei voll, Schreibfehler, /data gesperrt), bleibt die Wurzel
+    /// erlaubt und <paramref name="adopted"/> ist -1; ohne Einträge zum Zuordnen 0.
+    /// </summary>
+    public ResultErr AuthorizeProcessRoot(string directory, out int adopted)
+    {
+        int count = 0;
+        ResultErr allowed = StorageLock.Run(() =>
+        {
+            var unassigned = new List<string>();
+            ResultErr checkedRoot = AuthorizeProcessRootStorageLocked(directory, unassigned);
+            if (!checkedRoot.IsOK() || unassigned.Count == 0) return checkedRoot;
+            count = -1;
+            using var writer = access!.TryBeginWrite?.Invoke();
+            if (access.TryBeginWrite != null && writer == null) return checkedRoot; // Aushängen oder Migration: beim nächsten Mal
+            var registered = access.RegisterAdopted(session!.UserId!, unassigned);
+            if (registered.IsOK()) count = registered.Value;
+            return checkedRoot;
+        });
+        adopted = count;
+        return allowed;
+    }
+
+    private ResultErr AuthorizeProcessRootStorageLocked(string directory, List<string>? unassigned)
     {
         if (access == null || session?.UserId == null) return FileAccessControl.Denied();
         var resolved = ResolvePath(directory);
@@ -941,14 +994,18 @@ internal sealed class FileService
         if (!access.Check(session, root, FilePermission.Write).IsOK() || !Manages(root))
             return ProcessRootDenied(root, "Schreib- und Verwaltungsrecht fehlen");
 
-        var pending = new Stack<string>();
-        pending.Push(root);
+        // Zugeordnet wird nur dem Eigentümer der Wurzel: Ein Administrator, der eine fremde Wurzel verwalten darf, bekäme sonst die
+        // Dateien des anderen Kontos.
+        bool adopt = unassigned != null && access.IsOwner(root, session.UserId);
+        var pending = new Stack<(string Directory, bool Adopt)>();
+        pending.Push((root, adopt));
         int visited = 0;
         try
         {
             while (pending.Count > 0)
             {
-                foreach (string entry in Directory.EnumerateFileSystemEntries(pending.Pop()))
+                (string directoryPath, bool adoptHere) = pending.Pop();
+                foreach (string entry in Directory.EnumerateFileSystemEntries(directoryPath))
                 {
                     if (++visited > MaximumProcessRootEntries)
                         return ProcessRootDenied(root, "mehr als " + MaximumProcessRootEntries + " Einträge");
@@ -957,8 +1014,15 @@ internal sealed class FileService
                     // Vor GetAttributes: Cosmos folgt dort Symlinks. Verknüpfungen und Mountgrenzen löst der Prozess selbst
                     // innerhalb der Wurzel auf (DirectoryFileStore); hier wird nicht hineingegangen.
                     if (!FileAccessControl.RunGuard(pathGuard, entry, false).IsOK()) continue;
+                    // Namen mit .zehos am Anfang sind Systemdaten: Weder der Eintrag noch etwas darunter wird zugeordnet. Geprüft
+                    // (fremde Einträge, Grenze) wird darunter trotzdem.
+                    // Unter einem Ordner, der schon einem anderen Konto zugeordnet ist (ein Administrator darf ihn verwalten), auch nicht.
+                    bool adoptEntry = adoptHere && !Path.GetFileName(entry).StartsWith(".zehos", StringComparison.OrdinalIgnoreCase) &&
+                        (!access.Contains(entry) || access.IsOwner(entry, session.UserId));
+                    if (adoptEntry && !access.Contains(entry) && access.IsManagedPath(entry) && unassigned!.Count < MaximumAdoptedEntries)
+                        unassigned.Add(entry);
                     var attributes = File.GetAttributes(entry);
-                    if ((attributes & FileAttributes.ReparsePoint) == 0 && (attributes & FileAttributes.Directory) != 0) pending.Push(entry);
+                    if ((attributes & FileAttributes.ReparsePoint) == 0 && (attributes & FileAttributes.Directory) != 0) pending.Push((entry, adoptEntry));
                 }
             }
         }

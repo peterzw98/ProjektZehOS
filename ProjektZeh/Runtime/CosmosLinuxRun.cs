@@ -87,6 +87,37 @@ internal static unsafe class CosmosLinuxRun
 
     private static void ReleaseDataHold() => dataHold.Release();
 
+    // Review #862, Befund 21: Home des zuletzt beendeten Laufs, bis die Hauptschleife es abholt. Ein Platz genügt: Es läuft ein
+    // Programm zur Zeit, und was hier überschrieben würde, holt der nächste Start desselben Kontos nach (LinuxHome.Prepare).
+    private static HomeGrant? finishedHome;
+
+    /// <summary>
+    /// Auf der Hauptschleife rufen: Nach einem Paketlauf mit Home ordnet der Kernel die Einträge, die das Programm in <c>~/Downloads</c>
+    /// und <c>~/.&lt;id&gt;</c> hinterlassen hat, dem Konto zu (<see cref="LinuxHome.Adopt"/>); sonst zeigt der Dateimanager sie nicht.
+    /// Nicht im Thread des Laufs: Konto und Rechteverwaltung ändern sich nur auf der Hauptschleife (Login, Logout).
+    /// </summary>
+    public static void PollFinishedHome()
+    {
+        if (Volatile.Read(ref finishedHome) == null)
+        {
+            return; // der Normalfall, ohne Tausch
+        }
+
+        HomeGrant? home = Interlocked.Exchange(ref finishedHome, null);
+        if (home == null || LinuxHome.Adopt is not { } adopt)
+        {
+            return;
+        }
+
+        string[] names = new string[home.Folders.Length];
+        for (int i = 0; i < names.Length; i++)
+        {
+            names[i] = home.Folders[i].Name;
+        }
+
+        adopt(home.Account, names);
+    }
+
     // Erst /data freigeben, dann busy: Der naechste Lauf darf beim Start nicht an der noch gehaltenen Sperre scheitern.
     private static void FreeBusy()
     {
@@ -121,6 +152,9 @@ internal static unsafe class CosmosLinuxRun
         /// </summary>
         public ILinuxFileStore? Store;
         public IDisposable? Lease;
+
+        /// <summary>Review #862, Befund 21: eingehängtes Home des Laufs; nach dem Ende ordnet die Hauptschleife dessen neue Einträge dem Konto zu.</summary>
+        public HomeGrant? Home;
 
         /// <summary>V37: Umgebung des Programms; ihre Standardordner legt <see cref="Execute"/> vor dem Start an.</summary>
         public string[] Envp = [];
@@ -348,9 +382,14 @@ internal static unsafe class CosmosLinuxRun
         // Pfade gelten im Paketbestand; ".." kuerzt Normalize innerhalb der Wurzel, der Index nimmt danach nur kanonische Pfade.
         string path = LinuxPath.Normalize(arguments[0][0] == '/' ? arguments[0] : "/" + arguments[0]);
 
-        // N3-B3: Versionen, die ein frueherer Lauf nach einem Upgrade zuletzt freigegeben hat, hier im Shellthread entfernen (das
-        // Laufende selbst greift nicht auf die Platte zu). Ein Fehler laesst sie liegen und haelt den Start nicht auf.
-        packages.CollectUnused();
+        // N3-B3: Versionen, die ein frueherer Lauf nach einem Upgrade zuletzt freigegeben hat, entfernen (das Laufende selbst greift
+        // nicht auf die Platte zu). Ein Fehler laesst sie liegen und haelt den Start nicht auf. Mit Shell macht das der Thread des Laufs
+        // (Review 862 Punkt 23, wie beim Menuestart), ohne Shell (Gastprobe) hier.
+        if (shell == null)
+        {
+            TryCollectUnused(packages);
+        }
+
         ResultObject<ProjektZeh.Packages.PackageIndexLease> bound = packages.Bind();
         if (!bound.IsOK())
         {
@@ -371,20 +410,14 @@ internal static unsafe class CosmosLinuxRun
                 return ResultErr.CreateFailure(ResultCode.Failure, "run --pkg: " + resolved.Value.Path + " ist keine ausfuehrbare Paketdatei");
             }
 
-            var packageRoot = new PackageRootStore(lease.Index, new MemoryFileStore());
-            ResultObject<byte[]> elf = ReadPackageFile(packageRoot, resolved.Value.Path);
-            if (!elf.IsOK())
-            {
-                return elf.Status;
-            }
-
             string exe = "/" + resolved.Value.Path;
-            ILinuxFileStore store = MountHome(packageRoot, PrepareHome(lease, exe), ref envp);
-            bool onData = !ReferenceEquals(store, packageRoot); // Home eingehängt: der Lauf muss /data halten
             string[] argv = [path, .. arguments[1..]];
             if (shell != null)
             {
-                ResultErr started = StartForeground(elf.Value!, argv, envp, shell, null, exe, store, lease, onData);
+                // Review 862 Punkt 16: Lesen und Hashen (bis 128 MiB) und Laden macht der Thread des Laufs, nicht die Shell auf der
+                // Ereignisschleife; Fehler dort erscheinen als Statuszeile der Sitzung.
+                HomeGrant? shellHome = PrepareHome(lease, exe, out string? shellNotice);
+                ResultErr started = StartPackageForeground(lease, resolved.Value.Path, argv, envp, shellHome, shell, packages, shellNotice);
                 if (started.IsOK())
                 {
                     lease = null; // gehoert jetzt dem Lauf
@@ -393,9 +426,28 @@ internal static unsafe class CosmosLinuxRun
                 return started;
             }
 
+            var packageRoot = new PackageRootStore(lease.Index, new MemoryFileStore());
+            ResultObject<byte[]> elf = ReadPackageFile(packageRoot, resolved.Value.Path);
+            if (!elf.IsOK())
+            {
+                return elf.Status;
+            }
+
+            HomeGrant? home = PrepareHome(lease, exe, out string? notice);
+            if (notice != null)
+            {
+                output.WriteLine(notice);
+            }
+
+            ILinuxFileStore store = MountHome(packageRoot, home, ref envp);
+            if (ReferenceEquals(store, packageRoot))
+            {
+                home = null; // nichts eingehängt; sonst muss der Lauf /data halten und hinterlässt dort Einträge
+            }
+
             Serial("LINUXRUN BEGIN " + path);
             Outcome outcome = Run(elf.Value!, argv, envp, output, 120, MirrorOut,
-                exePath: exe, store: store, lease: lease, holdData: onData);
+                exePath: exe, store: store, lease: lease, home: home);
             lease = null;
             Serial("LINUXRUN END " + (outcome.Ran ? outcome.Status : "notrun " + outcome.Detail));
             if (!outcome.Ran)
@@ -411,7 +463,7 @@ internal static unsafe class CosmosLinuxRun
             lease?.Dispose();
 
             // Nach einem Lauf ohne Shell (Gastprobe) ist die Bindung hier schon frei; was sie zuletzt hielt, gleich entfernen.
-            packages.CollectUnused();
+            TryCollectUnused(packages);
         }
     }
 
@@ -496,7 +548,7 @@ internal static unsafe class CosmosLinuxRun
     }
 
     private static ResultErr StartForeground(byte[] elf, string[] arguments, string[] envp, ShellService shell, string? root, string? exePath,
-        ILinuxFileStore? store = null, IDisposable? lease = null, bool holdData = false)
+        ILinuxFileStore? store = null, IDisposable? lease = null, HomeGrant? home = null)
     {
         // Abweisungen auch seriell melden: Die Shellmeldung steht nur am Bildschirm, Gastproben brauchen einen Beleg, dass der Start
         // ankam und abgewiesen wurde (sonst sieht eine verlorene Eingabe genauso aus wie eine Abweisung).
@@ -516,7 +568,7 @@ internal static unsafe class CosmosLinuxRun
         bool started = false;
         try
         {
-            if ((root != null || holdData) && !TryHoldData())
+            if ((root != null || home != null) && !TryHoldData())
             {
                 return ResultErr.CreateFailure(ResultCode.Failure, "run: /data wird gerade ausgehaengt oder gesperrt; spaeter erneut starten.");
             }
@@ -536,6 +588,7 @@ internal static unsafe class CosmosLinuxRun
                 Root = root,
                 Store = store,
                 Lease = lease,
+                Home = home,
                 Envp = envp,
                 ExePath = exePath,
                 StartPath = StartPathOf(arguments, null, exePath),
@@ -568,6 +621,157 @@ internal static unsafe class CosmosLinuxRun
         }
     }
 
+    /// <summary>
+    /// Review 862 Punkt 16: wie <see cref="StartForeground"/> für ein Paketprogramm, aber ohne das Programm zu lesen. Auf dem Aufrufer
+    /// (Shell) laufen nur die Abweisungen und das Anhängen der Sitzung; <see cref="LoadPackageAndRun"/> liest die Paketdatei
+    /// (Manifestprüfung), hängt das Home ein, lädt und führt aus. Gelingt der Start, gehören <paramref name="lease"/> und der Platz in
+    /// <c>busy</c> dem Thread; ein Fehler beim Laden meldet er als Statuszeile der Sitzung (<c>run --pkg: …</c>) und im seriellen Protokoll.
+    /// </summary>
+    private static ResultErr StartPackageForeground(ProjektZeh.Packages.PackageIndexLease lease, string path, string[] argv, string[] envp,
+        HomeGrant? home, ShellService shell, ProjektZeh.Packages.PackageService2 packages, string? homeNotice)
+    {
+        if (shell.HasForeground)
+        {
+            Serial("LINUXRUN REFUSED session");
+            return ResultErr.CreateFailure(ResultCode.Failure, "run: in dieser Sitzung läuft schon ein Programm");
+        }
+
+        if (Interlocked.CompareExchange(ref busy, 1, 0) != 0)
+        {
+            Serial("LINUXRUN REFUSED busy");
+            return ResultErr.CreateFailure(ResultCode.Failure, "run: es läuft schon ein Programm");
+        }
+
+        bool started = false;
+        try
+        {
+            if (home != null && !TryHoldData())
+            {
+                return ResultErr.CreateFailure(ResultCode.Failure, "run: /data wird gerade ausgehaengt oder gesperrt; spaeter erneut starten.");
+            }
+
+            string exe = "/" + path;
+            var session = new LinuxTerminalSession(Thread.Sleep);
+            var run = new Running(new TerminalDescriptor(session) { Mirror = MirrorOut })
+            {
+                Session = session,
+                Lease = lease,
+                ExePath = exe,
+                StartPath = StartPathOf(argv, null, exe),
+                Owners = 1,
+            };
+            session.OnInterrupt = () => Abort(run, Interrupted);
+            session.SizeSource = () => shell.WindowSize;
+            ResultErr attached = shell.AttachForeground(session);
+            if (!attached.IsOK())
+            {
+                return attached;
+            }
+
+            if (homeNotice != null)
+            {
+                session.WriteLine(homeNotice); // vor der Ausgabe des Programms; die Shell holt sie mit der Sitzung ab
+            }
+
+            Serial("LINUXRUN BEGIN " + argv[0]);
+            new Thread(() => LoadPackageAndRun(run, lease, path, argv, envp, home, packages)).Start();
+            started = true;
+            return ResultErr.CreateSuccess();
+        }
+        finally
+        {
+            if (!started)
+            {
+                FreeBusy();
+            }
+        }
+    }
+
+    /// <summary>Thread von <see cref="StartPackageForeground"/>: Lesen, Home, Laden, Lauf. Besitzt Bindung und <c>busy</c> bis zum Start von <see cref="Body"/>.</summary>
+    private static void LoadPackageAndRun(Running run, ProjektZeh.Packages.PackageIndexLease lease, string path, string[] argv, string[] envp, HomeGrant? home,
+        ProjektZeh.Packages.PackageService2 packages)
+    {
+        bool running = false;
+        string failure = "run --pkg: nicht gestartet";
+        try
+        {
+            // Review 862 Punkt 23: alte Versionen hier entfernen, nicht auf der Shell. Die eigene Bindung haelt den aktuellen Stand.
+            TryCollectUnused(packages);
+            var packageRoot = new PackageRootStore(lease.Index, new MemoryFileStore());
+            ResultObject<byte[]> elf = ReadPackageFile(packageRoot, path);
+            if (!elf.IsOK())
+            {
+                failure = elf.Status.Message;
+                return;
+            }
+
+            // Strg+C waehrend Lesen und Laden setzt nur Cancelled; ohne Pruefung liefe das Programm trotzdem an.
+            if (run.Cancelled)
+            {
+                failure = "run: abgebrochen";
+                return;
+            }
+
+            ILinuxFileStore store = MountHome(packageRoot, home, ref envp);
+            if (home != null && ReferenceEquals(store, packageRoot))
+            {
+                ReleaseDataHold(); // Home fiel beim Einhängen weg: nichts liegt offen auf /data
+                home = null;
+            }
+
+            run.Store = store;
+            run.Home = home; // Befund 21: nach dem Ende ordnet die Hauptschleife die neuen Einträge dem Konto zu
+            run.Envp = envp;
+            ReserveKernelPages();
+            if (!Prepare(elf.Value!, argv, envp, null, store, out UserImage? image, out string why))
+            {
+                failure = "run: " + why;
+                return;
+            }
+
+            if (run.Cancelled)
+            {
+                failure = "run: abgebrochen";
+                return;
+            }
+
+            running = true;
+            Body(run, image!, elf.Value!);
+        }
+        catch (Exception exception)
+        {
+            if (running)
+            {
+                throw;
+            }
+
+            failure = "run --pkg: " + exception.GetType().Name + ": " + exception.Message;
+        }
+        finally
+        {
+            if (!running)
+            {
+                // Reihenfolge wie Body: Release (busy) zuletzt, und auch wenn Dispose wirft.
+                Serial("LINUXRUN FAILED " + failure);
+                try
+                {
+                    run.Session!.Finish(failure);
+                }
+                finally
+                {
+                    try
+                    {
+                        lease.Dispose();
+                    }
+                    finally
+                    {
+                        FreeBusy();
+                    }
+                }
+            }
+        }
+    }
+
     /// <summary>N3-F: Frist nach dem Schließen eines Fensters durch den Benutzer, bis SIGTERM an alle Prozesse des Laufs (Vertrag im N5-Plan).</summary>
     internal const int WindowCloseGraceMs = 5000;
 
@@ -579,8 +783,8 @@ internal static unsafe class CosmosLinuxRun
     /// <summary>
     /// N3-F: startet die native App eines Pakets v2 aus dem Startmenü (<c>entry</c> des aktiven, geprüften Bestands) mit demselben Weg wie
     /// <c>run --pkg</c>, aber ohne Terminal: Ausgaben gehen ins serielle Protokoll, Fenster über <paramref name="windows"/> (<c>/dev/zehos</c>).
-    /// Auf dem Desktopthread laufen nur die kurzen Prüfungen (belegt, Index, Starteintrag); Lesen und Laden des ELF (bei Ladybird viele MiB)
-    /// macht der Thread des Laufs, damit der Desktop nicht steht. Liefert null oder eine Fehlermeldung für die Statuszeile des Menüs; Fehler
+    /// Auf dem Desktopthread laufen nur die kurzen Prüfungen (belegt, Index, Starteintrag); Aufräumen alter Versionen, Lesen und Laden des ELF
+    /// (bei Ladybird viele MiB) macht der Thread des Laufs, damit der Desktop nicht steht. Liefert null oder eine Fehlermeldung für die Statuszeile des Menüs; Fehler
     /// beim Laden meldet der Lauf nur seriell (<c>LINUXRUN FAILED</c>). Es läuft höchstens ein Programm zugleich (wie <c>run</c>).
     /// </summary>
     public static string? StartFromMenu(ProjektZeh.Packages.PackageService2 packages, string packageId, IZehosWindowHost windows)
@@ -595,7 +799,6 @@ internal static unsafe class CosmosLinuxRun
         bool started = false;
         try
         {
-            packages.CollectUnused();
             ResultObject<ProjektZeh.Packages.PackageIndexLease> bound = packages.Bind();
             if (!bound.IsOK())
             {
@@ -617,18 +820,20 @@ internal static unsafe class CosmosLinuxRun
 
             string path = resolved.Value.Path;
             ProjektZeh.Packages.PackageIndexLease owned = lease;
-            HomeGrant? home = PrepareHome(lease, "/" + path); // N7-home: hier auf der Hauptschleife, nicht im Startthread
+            HomeGrant? home = PrepareHome(lease, "/" + path, out string? notice); // N7-home: hier auf der Hauptschleife, nicht im Startthread
             if (home != null && !TryHoldData())
             {
                 // Wie jeder andere Grund ohne Home starten. Hier auf der Hauptschleife, damit zwischen Prüfung und Einhängen
                 // (im Startthread) kein disk unmount liegt.
                 Serial("LINUXRUN HOME off: /data wird gerade ausgehaengt oder gesperrt");
+                notice = LinuxHome.RefusedNotice("/data wird gerade ausgehaengt oder gesperrt");
                 home = null;
             }
 
-            new Thread(() => LoadAndRun(owned, path, windows, home)).Start();
+            new Thread(() => LoadAndRun(owned, path, windows, home, packages)).Start();
             started = true;
-            return null;
+            // Das Programm läuft ohne Home trotzdem; ein Text lässt das Menü offen und zeigt ihn in der Statuszeile (Befund 24).
+            return notice;
         }
         finally
         {
@@ -659,11 +864,15 @@ internal static unsafe class CosmosLinuxRun
     /// N3-F: Thread eines Menüstarts. Besitzt <paramref name="lease"/> und den Platz in <c>busy</c>; beides gibt bei einem Fehler vor dem Start
     /// dieser Thread frei, nach dem Start der Lauf selbst (<see cref="Body"/>).
     /// </summary>
-    private static void LoadAndRun(ProjektZeh.Packages.PackageIndexLease lease, string path, IZehosWindowHost windows, HomeGrant? home)
+    private static void LoadAndRun(ProjektZeh.Packages.PackageIndexLease lease, string path, IZehosWindowHost windows, HomeGrant? home,
+        ProjektZeh.Packages.PackageService2 packages)
     {
         bool running = false;
         try
         {
+            // Review 862 Punkt 23: Alte Versionen nach einem Upgrade (bei Ladybird mehrere hundert MiB) hier entfernen, nicht auf dem
+            // Desktopthread. Die eigene Bindung haelt den aktuellen Stand; ein Fehler laesst sie liegen und haelt den Start nicht auf.
+            TryCollectUnused(packages);
             var packageRoot = new PackageRootStore(lease.Index, new MemoryFileStore());
             ResultObject<byte[]> elf = ReadPackageFile(packageRoot, path);
             if (!elf.IsOK())
@@ -679,6 +888,7 @@ internal static unsafe class CosmosLinuxRun
             if (home != null && ReferenceEquals(store, packageRoot))
             {
                 ReleaseDataHold(); // Home fiel beim Einhängen weg: nichts liegt offen auf /data
+                home = null;
             }
 
             ReserveKernelPages();
@@ -692,6 +902,7 @@ internal static unsafe class CosmosLinuxRun
             {
                 Store = store,
                 Lease = lease,
+                Home = home,
                 Envp = envp,
                 ExePath = exe,
                 StartPath = exe,
@@ -981,6 +1192,20 @@ internal static unsafe class CosmosLinuxRun
             + (UserPageTable.TotalPages * AddressSpaceMap.PageSize >> 20).ToString() + " MiB");
     }
 
+    /// <summary>Entfernt freigewordene Paketversionen. Ein Fehler oder eine Ausnahme laesst sie liegen und wird nur protokolliert: Der Start (auch im finally) darf daran nicht scheitern. Bekannte Grenze: Die Bereinigung ist nicht unterbrechbar; ein Strg+C waehrend sie laeuft, wird erst danach sichtbar (Pruefung von <c>Cancelled</c> nach dem Lesen).</summary>
+    private static void TryCollectUnused(ProjektZeh.Packages.PackageService2 packages)
+    {
+        try
+        {
+            ResultErr collected = packages.CollectUnused();
+            if (!collected.IsOK()) Serial("LINUXRUN COLLECT " + collected.Message);
+        }
+        catch (Exception exception)
+        {
+            Serial("LINUXRUN COLLECT EXCEPTION " + exception.Message);
+        }
+    }
+
     private static void Serial(string text) => Cosmos.Kernel.System.Diagnostics.Log.WriteString(text + "\n");
 
     // In Stücken, damit eine lange Ausgabe den Port nicht länger hält, als andere CPUs warten (LinuxRunMirror).
@@ -1106,7 +1331,7 @@ internal static unsafe class CosmosLinuxRun
     /// <param name="cwd">Arbeitsverzeichnis im Prozess (absolut, wird angelegt) oder null für "/".</param>
     public static Outcome Run(byte[] elf, string[] argv, string[] envp, ITextOutput output, int timeoutSeconds, ByteSink? mirror = null,
         string? root = null, string? cwd = null, string? exePath = null, ILinuxFileStore? store = null, IDisposable? lease = null,
-        bool holdData = false)
+        HomeGrant? home = null)
     {
         // Run übernimmt die Bindung immer, auch wenn schon ein Programm läuft (Review B2, P2): Der Aufrufer hat sie abgegeben.
         if (!LinuxRunGate.TryEnter(ref busy, lease))
@@ -1117,7 +1342,7 @@ internal static unsafe class CosmosLinuxRun
         Running? run = null;
         try
         {
-            if ((root != null || holdData) && !TryHoldData())
+            if ((root != null || home != null) && !TryHoldData())
             {
                 return new Outcome(false, string.Empty, "/data wird gerade ausgehaengt oder gesperrt");
             }
@@ -1128,7 +1353,7 @@ internal static unsafe class CosmosLinuxRun
                 return new Outcome(false, string.Empty, why);
             }
 
-            var started = new Running(new TerminalDescriptor(output) { Mirror = mirror }) { Root = root, Store = store, Lease = lease, Envp = envp, StartCwd = cwd, ExePath = exePath, StartPath = StartPathOf(argv, cwd, exePath) };
+            var started = new Running(new TerminalDescriptor(output) { Mirror = mirror }) { Root = root, Store = store, Lease = lease, Home = home, Envp = envp, StartCwd = cwd, ExePath = exePath, StartPath = StartPathOf(argv, cwd, exePath) };
             var thread = new Thread(() => Body(started, image!, elf));
             thread.Start();
             run = started;
@@ -1173,6 +1398,11 @@ internal static unsafe class CosmosLinuxRun
             if (leaked > 0)
             {
                 Serial("LINUXRUN NET CLOSEALL " + leaked);
+            }
+
+            if (run?.Home is { } finished)
+            {
+                Volatile.Write(ref finishedHome, finished); // die Hauptschleife ordnet die neuen Einträge zu (PollFinishedHome)
             }
 
             // Erst nach dem Ende aller Threads und Destroy: kein Prozess des Laufs liest danach noch Paketdateien dieses Stands.
@@ -1267,7 +1497,7 @@ internal static unsafe class CosmosLinuxRun
     }
 
     /// <summary>Freigegebenes Home eines Paketlaufs (<see cref="PrepareHome"/>): Konto und die einzuhängenden Ordner.</summary>
-    private sealed class HomeGrant
+    internal sealed class HomeGrant
     {
         public required LinuxHomeAccount Account { get; init; }
 
@@ -1277,10 +1507,13 @@ internal static unsafe class CosmosLinuxRun
     /// <summary>
     /// N7-home: Home für den Start von <paramref name="exePath"/>, wenn dessen Paket <c>capability=files</c> trägt und der Kernel ein Konto
     /// freigibt (<see cref="LinuxHome.Prepare"/>: angemeldet, /data eingebunden, Ordner angelegt und wie eine Prozesswurzel geprüft).
-    /// Auf der Hauptschleife vor dem Start aufrufen. Ohne Freigabe null und, nur bei Paketen mit der Fähigkeit, eine Zeile mit dem Grund.
+    /// Auf der Hauptschleife vor dem Start aufrufen. Ohne Freigabe null und, nur bei Paketen mit der Fähigkeit, eine Zeile mit dem Grund
+    /// (seriell) und <paramref name="notice"/> für den Benutzer (Review #862, Befund 24); sonst ist <paramref name="notice"/> null.
+    /// Ein Fehler erst beim Einhängen (<see cref="MountHome"/>, im Thread des Laufs) bleibt bei der seriellen Zeile.
     /// </summary>
-    private static HomeGrant? PrepareHome(ProjektZeh.Packages.PackageIndexLease lease, string exePath)
+    private static HomeGrant? PrepareHome(ProjektZeh.Packages.PackageIndexLease lease, string exePath, out string? notice)
     {
+        notice = null;
         ProjektZeh.Packages.PackageManifest2? manifest = PackageOf(exePath, lease);
         if (manifest == null || !manifest.AllowsFiles)
         {
@@ -1291,6 +1524,7 @@ internal static unsafe class CosmosLinuxRun
         if (LinuxHome.Prepare is not { } prepare)
         {
             Serial("LINUXRUN HOME off: kein Kontodienst");
+            notice = LinuxHome.RefusedNotice("kein Kontodienst");
             return null;
         }
 
@@ -1304,6 +1538,7 @@ internal static unsafe class CosmosLinuxRun
         if (!account.IsOK())
         {
             Serial("LINUXRUN HOME off: " + account.Status.Message);
+            notice = LinuxHome.RefusedNotice(account.Status.Message);
             return null;
         }
 

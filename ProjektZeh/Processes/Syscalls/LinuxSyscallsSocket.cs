@@ -98,7 +98,7 @@ internal static partial class LinuxSyscalls
             return -SockErr.EFAULT;
         }
 
-        var (s0, s1) = LinuxUnixSocket.CreatePair(kind, (type & SockNonblock) != 0, p.Pid);
+        var (s0, s1) = LinuxUnixSocket.CreatePair(kind, (type & SockNonblock) != 0, p.Pid, (f as ILinuxBufferBudget)?.BufferBudget);
         bool cloexec = (type & SockCloexec) != 0;
         lock (f.FileGate)
         {

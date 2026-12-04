@@ -88,8 +88,17 @@ internal sealed class LinuxPipe
     private readonly object _gate = new();
     private readonly ILinuxAbort? _abort;
 
+    /// <summary>Anfangsgröße des Rings; sie zählt nicht gegen die Puffergrenze (wie das Objekt selbst, begrenzt über die Deskriptoren).</summary>
+    private const int InitialSize = 256;
+
+    // Review #862 Befund 20: Puffergrenze des Laufs; gebucht ist, was der Ring über InitialSize hinaus belegt (_charged). Ist der Ring
+    // leer, fällt er auf InitialSize zurück und gibt die Buchung frei (ShrinkEmptyLocked, wie Linux die Seiten einer geleerten Pipe):
+    // sonst hielten einmal gewachsene, leere Pipes die Grenze besetzt und jedes Senden des Laufs bliebe stehen.
+    private readonly LinuxBufferBudget? _budget;
+    private int _charged;
+
     // Klein anfangen: Weckpipes tragen nur wenige Bytes, gewachsen wird bis Capacity.
-    private byte[] _buffer = new byte[256];
+    private byte[] _buffer = new byte[InitialSize];
     private int _head;
     private int _count;
     private int _readers = 1;
@@ -100,12 +109,19 @@ internal sealed class LinuxPipe
     private long _inSeq;
     private long _outSeq;
 
-    private LinuxPipe(ILinuxAbort? abort) => _abort = abort;
-
-    /// <summary>Legt eine Pipe an. <paramref name="abort"/> (der Prozess) beendet Wartende beim Abbruch des Programms.</summary>
-    public static (LinuxPipeReader Reader, LinuxPipeWriter Writer) Create(ILinuxAbort? abort, bool nonBlocking)
+    private LinuxPipe(ILinuxAbort? abort, LinuxBufferBudget? budget)
     {
-        var pipe = new LinuxPipe(abort);
+        _abort = abort;
+        _budget = budget;
+    }
+
+    /// <summary>
+    /// Legt eine Pipe an. <paramref name="abort"/> (der Prozess) beendet Wartende beim Abbruch des Programms; <paramref name="budget"/> ist
+    /// die Puffergrenze des Laufs (null: keine).
+    /// </summary>
+    public static (LinuxPipeReader Reader, LinuxPipeWriter Writer) Create(ILinuxAbort? abort, bool nonBlocking, LinuxBufferBudget? budget = null)
+    {
+        var pipe = new LinuxPipe(abort, budget);
         return (new LinuxPipeReader(pipe) { NonBlocking = nonBlocking }, new LinuxPipeWriter(pipe) { NonBlocking = nonBlocking });
     }
 
@@ -149,6 +165,7 @@ internal sealed class LinuxPipe
                     if (_count == 0)
                     {
                         _head = 0;
+                        ShrinkEmptyLocked();
                     }
 
                     _outSeq++;
@@ -204,7 +221,7 @@ internal sealed class LinuxPipe
                     return done > 0 ? done : -EINTR;
                 }
 
-                int space = Capacity - _count;
+                int space = WritableLocked(atomic ? src.Length : src.Length - done, atomic);
                 if (atomic ? space >= src.Length : space > 0)
                 {
                     int take = Math.Min(space, src.Length - done);
@@ -230,19 +247,70 @@ internal sealed class LinuxPipe
         }
     }
 
+    /// <summary>Größe des Rings, die <paramref name="need"/> Bytes fasst (Verdopplung, höchstens <see cref="Capacity"/>).</summary>
+    private int GrownSize(int need)
+    {
+        int size = _buffer.Length;
+        while (size < need)
+        {
+            size *= 2;
+        }
+
+        return Math.Min(size, Capacity);
+    }
+
+    /// <summary>
+    /// Wie viele der nächsten <paramref name="want"/> Bytes der Ring aufnehmen kann. Braucht das ein Vergrößern, wird es hier bei der
+    /// Puffergrenze gebucht (Review #862 Befund 20); reicht die Grenze nicht, nur der Platz im jetzigen Ring. <paramref name="whole"/>
+    /// (atomarer Schreiber): passt nicht alles in <see cref="Capacity"/>, wird nichts gebucht, denn er schreibt dann nicht (Review-P3:
+    /// sonst lief <see cref="_charged"/> dem Ring voraus). Nur unter <see cref="_gate"/>.
+    /// </summary>
+    private int WritableLocked(int want, bool whole)
+    {
+        int free = Capacity - _count;
+        if (whole && want > free)
+        {
+            return free;
+        }
+
+        int need = _count + Math.Min(want, free);
+        if (need <= _buffer.Length || _budget == null)
+        {
+            return free;
+        }
+
+        int grow = GrownSize(need) - Math.Max(_buffer.Length, InitialSize + _charged);
+        if (grow <= 0 || _budget.TryCharge(grow))
+        {
+            _charged += Math.Max(grow, 0);
+            return free;
+        }
+
+        return _buffer.Length - _count;
+    }
+
+    /// <summary>
+    /// Leerer Ring: zurück auf <see cref="InitialSize"/> und Buchung freigeben (Review #862 Befund 20, P2). Kostet bei großen Übertragungen ein Neuanlegen je Füllung
+    /// (GrownSize wächst in einem Schritt). Nur unter <see cref="_gate"/>.
+    /// </summary>
+    private void ShrinkEmptyLocked()
+    {
+        if (_buffer.Length > InitialSize)
+        {
+            _buffer = new byte[InitialSize];
+        }
+
+        _budget?.Uncharge(_charged);
+        _charged = 0;
+    }
+
     /// <summary>Hängt an den Ring an; vergrößert ihn vorher bis höchstens <see cref="Capacity"/>. Nur unter <see cref="_gate"/>.</summary>
     private void Append(ReadOnlySpan<byte> src)
     {
         int need = _count + src.Length;
         if (need > _buffer.Length)
         {
-            int size = _buffer.Length;
-            while (size < need)
-            {
-                size *= 2;
-            }
-
-            var grown = new byte[Math.Min(size, Capacity)];
+            var grown = new byte[GrownSize(need)];
             int first = Math.Min(_count, _buffer.Length - _head);
             _buffer.AsSpan(_head, first).CopyTo(grown);
             _buffer.AsSpan(0, _count - first).CopyTo(grown.AsSpan(first));
@@ -282,7 +350,9 @@ internal sealed class LinuxPipe
 
             // Wie Linux' pipe_poll: bereit, solange eine Seite frei ist, auch ohne Leser (dann POLLOUT|POLLERR; V22, gegen Linux 6.12
             // geprüft). Ohne Leser ist der Puffer geleert, also immer frei.
-            if (Capacity - _count >= AtomicMax)
+            // Befund 20: und solange der Ring ohne Vergrößern Platz hat oder die Puffergrenze das Vergrößern zulässt.
+            if (Capacity - _count >= AtomicMax && (_budget == null || _readers == 0 || _buffer.Length - _count >= AtomicMax
+                || _budget.Available >= GrownSize(_count + AtomicMax) - Math.Max(_buffer.Length, InitialSize + _charged)))
             {
                 r |= (short)(events & PollOut);
             }
@@ -348,6 +418,8 @@ internal sealed class LinuxPipe
                     _buffer = new byte[1];
                     _head = 0;
                     _count = 0;
+                    _budget?.Uncharge(_charged);
+                    _charged = 0;
                 }
             }
             else

@@ -41,7 +41,7 @@ internal static partial class LinuxSyscalls
             return -UnixESOCKTNOSUPPORT; // SOCK_DGRAM fehlt (LINUX_ABI.md)
         }
 
-        var s = new LinuxUnixSocket(kind, (type & SockNonblock) != 0, p.Pid);
+        var s = new LinuxUnixSocket(kind, (type & SockNonblock) != 0, p.Pid, (f as ILinuxBufferBudget)?.BufferBudget);
         lock (f.FileGate)
         {
             int fd = f.AddDescriptor(s, 0);

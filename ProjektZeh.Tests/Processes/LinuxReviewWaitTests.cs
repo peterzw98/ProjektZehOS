@@ -130,6 +130,258 @@ public sealed class LinuxReviewWaitTests
         Assert.AreEqual(2 * PerThread, whole);
     }
 
+    // Nachtrag P3 zu P5: Ein Writer, der in der vollen Sitzung wartet, darf _gate nicht halten. Sonst hingen poll/read anderer Threads
+    // (PublishPrompt) und Flush ohne Abbruchprüfung an der Sperre, bis die Ereignisschleife Platz schafft.
+    [TestMethod]
+    public void FullSessionDoesNotBlockOtherThreadsOnTheGate()
+    {
+        var session = new LinuxTerminalSession(_ => Thread.Sleep(1));
+        for (int i = 0; i < LinuxTerminalSession.MaxQueuedLines; i++)
+        {
+            session.WriteLine("v" + i);
+        }
+
+        var terminal = new TerminalDescriptor(session);
+        bool written = false;
+        Thread writer = Start(() =>
+        {
+            terminal.Write("erste\nzweite\n"u8);
+            written = true;
+        });
+        try
+        {
+            // Der Writer steckt in WriteLine (Warteschlange voll, niemand leert sie).
+            Thread.Sleep(100);
+            Assert.IsFalse(written, "Writer müsste bei voller Warteschlange warten");
+
+            // Anderer Thread: angefangene Zeile ohne Zeilenende, dann poll mit kurzer Frist. Vorher hing beides an _gate.
+            Thread other = Start(() =>
+            {
+                terminal.Write("> "u8);
+                terminal.WaitInputAs(10, null);
+            });
+            Assert.IsTrue(other.Join(TimeSpan.FromSeconds(10)), "anderer Thread hängt an der Sperre des Deskriptors");
+        }
+        finally
+        {
+            // Leeren, bis der Writer fertig ist; danach Reihenfolge prüfen.
+            var shown = new List<string>();
+            var stopwatch = Stopwatch.StartNew();
+            while (!written && stopwatch.Elapsed < TimeSpan.FromSeconds(10))
+            {
+                session.Drain(new ListOutput(shown));
+                Thread.Sleep(1);
+            }
+
+            Assert.IsTrue(writer.Join(TimeSpan.FromSeconds(10)), "Writer kehrt nach dem Leeren nicht zurück");
+            terminal.Flush();
+            session.Drain(new ListOutput(shown));
+            int first = shown.IndexOf("erste");
+            Assert.IsTrue(first >= 0 && shown.IndexOf("zweite") == first + 1, "Reihenfolge: " + string.Join("|", shown.GetRange(Math.Max(0, shown.Count - 4), Math.Min(4, shown.Count))));
+            Assert.AreEqual("v" + (LinuxTerminalSession.MaxQueuedLines - 1), shown[first - 1], "Zeilen nach den alten");
+            session.Detach();
+        }
+    }
+
+    // Nachtrag P3: Ein write mit vielen Zeilenenden geht stückweise (MaxPending), kommt aber ganz, in Reihenfolge und ohne Verlust an.
+    [TestMethod]
+    public void ManyLinesInOneWriteArriveInOrder()
+    {
+        var shown = new List<string>();
+        var terminal = new TerminalDescriptor(new ListOutput(shown));
+        var mirrored = new List<byte>();
+        terminal.Mirror = data => mirrored.AddRange(data.ToArray());
+        var text = new StringBuilder();
+        int count = TerminalDescriptor.MaxPending * 5 + 3;
+        for (int i = 0; i < count; i++)
+        {
+            text.Append('z').Append(i).Append('\n');
+        }
+
+        byte[] bytes = Encoding.ASCII.GetBytes(text.ToString() + "rest");
+        Assert.AreEqual((long)bytes.Length, terminal.Write(bytes));
+        Assert.AreEqual(count, shown.Count);
+        for (int i = 0; i < count; i++)
+        {
+            Assert.AreEqual("z" + i, shown[i]);
+        }
+
+        CollectionAssert.AreEqual(bytes, mirrored.ToArray(), "Spiegel sieht alle Bytes in Reihenfolge");
+        terminal.Flush();
+        Assert.AreEqual("rest", shown[^1]);
+        Assert.AreEqual(count + 1, shown.Count);
+    }
+
+    // Review p3-gate P3 b: Ein write, das wegen MaxPending stückweise geht, bleibt atomar; ein anderer Writer kommt erst danach.
+    [TestMethod]
+    public void SplitWriteStaysAtomic()
+    {
+        using var output = new GatedOutput();
+        var terminal = new TerminalDescriptor(output);
+        var text = new StringBuilder();
+        for (int i = 0; i < TerminalDescriptor.MaxPending; i++)
+        {
+            text.Append('o').Append(i).Append('\n');
+        }
+
+        text.Append("A1 A2\n");
+        Thread first = Start(() => terminal.Write(Encoding.ASCII.GetBytes(text.ToString())));
+        // Das erste write hat MaxPending Zeilen gesammelt und steckt in der Ausgabe der ersten.
+        Assert.IsTrue(output.Entered.Wait(TimeSpan.FromSeconds(10)), "erste Zeile kommt nicht an");
+        Thread second = Start(() => terminal.Write("B\n"u8));
+        Thread.Sleep(50);
+        output.Open.Set();
+        Assert.IsTrue(first.Join(TimeSpan.FromSeconds(10)) && second.Join(TimeSpan.FromSeconds(10)), "Writer hängen");
+        Assert.AreEqual(TerminalDescriptor.MaxPending + 2, output.Lines.Count);
+        Assert.AreEqual("A1 A2", output.Lines[TerminalDescriptor.MaxPending], "write geteilt: " + string.Join("|", output.Lines.GetRange(TerminalDescriptor.MaxPending - 2, 4)));
+        Assert.AreEqual("B", output.Lines[^1]);
+    }
+
+    // Review p3-gate P3 c: Wer bei vollem _pending kein Byte unterbringt, meldet dem Spiegel keinen leeren Ausschnitt.
+    [TestMethod]
+    public void MirrorNeverGetsEmptySlice()
+    {
+        using var output = new GatedOutput();
+        var terminal = new TerminalDescriptor(output);
+        var slices = new List<int>();
+        terminal.Mirror = data =>
+        {
+            lock (slices)
+            {
+                slices.Add(data.Length);
+            }
+        };
+
+        // Eine Zeile wird ausgegeben (hängt), MaxPending weitere füllen _pending.
+        var writers = new List<Thread>();
+        for (int i = 0; i <= TerminalDescriptor.MaxPending; i++)
+        {
+            writers.Add(Start(() => terminal.Write("k\n"u8)));
+        }
+
+        var stopwatch = Stopwatch.StartNew();
+        while (stopwatch.Elapsed < TimeSpan.FromSeconds(10))
+        {
+            lock (slices)
+            {
+                if (slices.Count == writers.Count)
+                {
+                    break;
+                }
+            }
+
+            Thread.Sleep(1);
+        }
+
+        Thread last = Start(() => terminal.Write("x\n"u8));
+        Thread.Sleep(50);
+        output.Open.Set();
+        writers.Add(last);
+        foreach (Thread writer in writers)
+        {
+            Assert.IsTrue(writer.Join(TimeSpan.FromSeconds(10)), "Writer hängt");
+        }
+
+        CollectionAssert.DoesNotContain(slices, 0, "leerer Ausschnitt an den Spiegel");
+        Assert.AreEqual(writers.Count, slices.Count);
+        Assert.AreEqual("x", output.Lines[^1]);
+    }
+
+    // Review p3-gate P3 a: Wartet ein poll, während ein anderer Thread noch Zeilen ausgibt, zeigt der Ausgebende die angefangene
+    // Zeile danach als Aufforderung; sonst wartete read ohne "> " bis zur nächsten Ausgabe.
+    [TestMethod]
+    public void PromptAppearsAfterOtherThreadsLinesAreDelivered()
+    {
+        var session = new LinuxTerminalSession(_ => Thread.Sleep(1));
+        for (int i = 0; i < LinuxTerminalSession.MaxQueuedLines; i++)
+        {
+            session.WriteLine("v" + i);
+        }
+
+        var terminal = new TerminalDescriptor(session);
+        bool written = false;
+        Thread writer = Start(() =>
+        {
+            terminal.Write("erste\n"u8);
+            written = true;
+        });
+        var shown = new List<string>();
+        try
+        {
+            Thread.Sleep(100);
+            Assert.IsFalse(written, "Writer müsste bei voller Warteschlange warten");
+            Thread other = Start(() =>
+            {
+                terminal.Write("> "u8);
+                terminal.WaitInputAs(10, null);
+            });
+            Assert.IsTrue(other.Join(TimeSpan.FromSeconds(10)), "poll hängt");
+            Assert.AreEqual(string.Empty, session.Prompt, "Aufforderung vor der Zeile eines anderen Threads");
+        }
+        finally
+        {
+            var stopwatch = Stopwatch.StartNew();
+            while (!written && stopwatch.Elapsed < TimeSpan.FromSeconds(10))
+            {
+                session.Drain(new ListOutput(shown));
+                Thread.Sleep(1);
+            }
+
+            Assert.IsTrue(writer.Join(TimeSpan.FromSeconds(10)), "Writer kehrt nach dem Leeren nicht zurück");
+        }
+
+        session.Drain(new ListOutput(shown));
+        Assert.AreEqual("erste", shown[^1]);
+        StringAssert.StartsWith(session.Prompt, ">", "Aufforderung nach der Ausgabe nicht gezeigt");
+        session.Detach();
+    }
+
+    private sealed class GatedOutput : ITextOutput, IDisposable
+    {
+        public readonly List<string> Lines = new();
+        public readonly ManualResetEventSlim Entered = new();
+        public readonly ManualResetEventSlim Open = new();
+
+        public void WriteLine(string text)
+        {
+            Entered.Set();
+            Assert.IsTrue(Open.Wait(TimeSpan.FromSeconds(20)), "Ausgabe nie freigegeben");
+            lock (Lines)
+            {
+                Lines.Add(text);
+            }
+        }
+
+        public void Clear()
+        {
+        }
+
+        public void Dispose()
+        {
+            Entered.Dispose();
+            Open.Dispose();
+        }
+    }
+
+    private sealed class ListOutput : ITextOutput
+    {
+        private readonly List<string> _lines;
+
+        public ListOutput(List<string> lines) => _lines = lines;
+
+        public void WriteLine(string text)
+        {
+            lock (_lines)
+            {
+                _lines.Add(text);
+            }
+        }
+
+        public void Clear()
+        {
+        }
+    }
+
     // P6: Ein Programm schreibt dauernd nach; Drain muss nach höchstens einer vollen Warteschlange zurückkehren.
     [TestMethod]
     public void DrainReturnsWhileProgramKeepsWriting()

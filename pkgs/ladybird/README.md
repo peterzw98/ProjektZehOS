@@ -14,7 +14,7 @@ Die Bedienung des Fensters (Adressleiste, Tabs, Lesezeichen), die Installation a
 | Lesezeichen (Strg+D, Stern, Leiste), dauerhaft nur mit `capability=files`, Konto und Datenplatte | belegt (N7-B5, `ui-zehos-8-lesezeichen.patch`); Abnahme siehe [N7-B5-Bericht](../../docs/superpowers/plans/2026-12-04-ladybird-n7b5-persistenz.md) |
 | Kein JIT im Standardpaket (`ZEHOS_JS_JIT=0`) | Rezeptstandard; JIT-Bau nur für `js` und Headless-Hub belegt (N7-A3/A4) |
 | Gast-RAM: geprüft mit 2 GiB; Startseite ab 450 MiB, 384 MiB nicht | belegt ([N6-H2-Kennzahlen](../../docs/superpowers/plans/2026-12-02-ladybird-n6-h2-kennzahlen.md)); `memory-mib=450` wertet der Kernel noch nicht aus |
-| Schreiben nur in `~/.ladybird` und `~/Downloads`, je 64 MiB Nettowachstum je Start | Kernel belegt ([Linux-ABI](../../docs/LINUX_ABI.md), `LinuxHome`); Downloads im Browser (N7-B6) **nicht** auf Story |
+| Schreiben nur in `~/.ladybird` und `~/Downloads`, je 64 MiB Nettowachstum je Start | Kernel belegt ([Linux-ABI](../../docs/LINUX_ABI.md), `LinuxHome`); Downloads im Browser (N7-B6, `ui-zehos-9-downloads.patch`): drei KVM-Läufe, Dateien bis etwa 32 MiB je Download (Teil- und Zieldatei teilen das Kontingent); TCG und VMware offen |
 | VMware, echte Hardware, Plattformmatrix, TCG-Zeiten für Tabs und Lesezeichen, WHPX für Tabs und Lesezeichen | **offen** |
 
 ## Quelle und Patches
