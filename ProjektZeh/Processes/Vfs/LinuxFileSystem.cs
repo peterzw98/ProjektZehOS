@@ -541,7 +541,7 @@ internal sealed class LinuxFileSystem : ILinuxFileSystem, ILinuxFsStats
         }
 
         bool fromDir = from.Node.Kind == LinuxNodeKind.Directory;
-        if (fromDir && to.Path.StartsWith(from.Path + "/", cmp))
+        if (fromDir && _store.NameKey(to.Path).StartsWith(_store.NameKey(from.Path) + "/", StringComparison.Ordinal))
         {
             return -LinuxErrno.EINVAL; // Verzeichnis in sich selbst
         }
@@ -763,6 +763,11 @@ internal sealed class LinuxFileSystem : ILinuxFileSystem, ILinuxFsStats
     private void MoveNodes(string from, string to)
     {
         string fromKey = NodeKey(from), toKey = NodeKey(to);
+        if (fromKey == toKey)
+        {
+            return; // nur die Schreibweise ändert sich (FAT): derselbe Eintrag behält seinen Knoten, sonst fiele er wie ein ersetztes Ziel weg
+        }
+
         lock (_sharedGate)
         {
             DropKeyLocked(toKey);
@@ -817,22 +822,8 @@ internal sealed class LinuxFileSystem : ILinuxFileSystem, ILinuxFsStats
         _nodeSweepAt = Math.Max(64, _nodes.Count * 2);
     }
 
-    /// <summary>Schlüssel des Registers: bei einem Speicher ohne Groß-/Kleinschreibung in Großbuchstaben wie <see cref="InodeOf"/>.</summary>
-    private string NodeKey(string storePath)
-    {
-        if (_store.NameComparison is not (StringComparison.OrdinalIgnoreCase or StringComparison.InvariantCultureIgnoreCase))
-        {
-            return storePath;
-        }
-
-        char[] folded = new char[storePath.Length];
-        for (int i = 0; i < folded.Length; i++)
-        {
-            folded[i] = char.ToUpperInvariant(storePath[i]);
-        }
-
-        return new string(folded);
-    }
+    /// <summary>Schlüssel des Registers wie <see cref="InodeOf"/>: nach der Regel des Speichers, dem der Pfad gehört (Befund 9).</summary>
+    private string NodeKey(string storePath) => _store.NameKey(storePath);
 
     internal LinuxStat StatOf(in Loc loc) => loc.Area switch
     {
@@ -884,15 +875,15 @@ internal sealed class LinuxFileSystem : ILinuxFileSystem, ILinuxFsStats
 
     /// <summary>
     /// Inodenummer aus dem Speicherpfad (FNV-1a, 64 Bit). Stabil, solange der Eintrag nicht umbenannt wird; bei einem Speicher ohne
-    /// Groß-/Kleinschreibung über die Großbuchstabenform, damit zwei Schreibweisen derselben Datei dieselbe Nummer haben.
+    /// Groß-/Kleinschreibung über die Großbuchstabenform, damit zwei Schreibweisen derselben Datei dieselbe Nummer haben. Die Form bildet
+    /// der Speicher je Teil (<see cref="ILinuxFileStore.NameKey"/>, Befund 9: ein FAT-Home unter einer Wurzel mit Groß-/Kleinschreibung).
     /// </summary>
     internal ulong InodeOf(string storePath)
     {
-        bool fold = _store.NameComparison is StringComparison.OrdinalIgnoreCase or StringComparison.InvariantCultureIgnoreCase;
         ulong h = 14695981039346656037UL;
-        foreach (char c in storePath)
+        foreach (char c in _store.NameKey(storePath))
         {
-            h = (h ^ (fold ? char.ToUpperInvariant(c) : c)) * 1099511628211UL;
+            h = (h ^ c) * 1099511628211UL;
         }
 
         // 1 bis 5 gehören /dev, 0 ist kein gültiger Eintrag.

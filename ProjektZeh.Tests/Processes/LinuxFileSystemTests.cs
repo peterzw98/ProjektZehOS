@@ -242,6 +242,8 @@ public sealed class LinuxFileSystemTests
 
         public StringComparison NameComparison => inner.NameComparison;
 
+        public string NameKey(string path) => inner.NameKey(path);
+
         public void BeginResolve() => inner.BeginResolve();
 
         public void EndResolve() => inner.EndResolve();
@@ -1225,6 +1227,8 @@ public sealed class LinuxFileSystemTests
     private sealed class FoldingStore(MemoryFileStore inner) : ILinuxFileStore
     {
         public StringComparison NameComparison => StringComparison.OrdinalIgnoreCase;
+
+        public string NameKey(string path) => LinuxNameKey.Of(path, NameComparison);
 
         public void BeginResolve() => inner.BeginResolve();
 

@@ -301,6 +301,8 @@ internal sealed class DirectoryFileStore : ILinuxFileStore
 
     public StringComparison NameComparison { get; }
 
+    public string NameKey(string path) => LinuxNameKey.Of(path, NameComparison);
+
     /// <summary>Größte Datei; ein Schreiben dahinter ist -EFBIG (sonst legte ein lseek weit nach vorn die Platte voll).</summary>
     public long MaxFileBytes { get; }
 

@@ -229,4 +229,35 @@ public sealed class LinuxHomeTests
         Assert.ThrowsException<ArgumentException>(() => new MountPointStore(below, "home/../a", below));
         Assert.ThrowsException<ArgumentException>(() => new MountPointStore(below, "", below));
     }
+
+    [TestMethod]
+    public void FatHomeUnterWurzelMitGrossKleinschreibungGibtJederSchreibweiseDieselbeIdentitaet()
+    {
+        // Review #862 Befund 9: Der Mount übernahm die Namensregel der Wurzel (Ordinal); dieselbe Datei im FAT-Home bekam je Schreibweise
+        // eigene Inodenummern und Knoten (Sperren, MAP_SHARED-Seiten).
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Inconclusive("Die Wurzel ist ein Pfad mit '/' wie im Kernel.");
+        }
+
+        var below = new MemoryFileStore();
+        Assert.AreEqual(0, below.CreateDirectory("home", 0x1ED));
+        Assert.AreEqual(0, below.CreateDirectory("home/peter", 0x1ED));
+        Directory.CreateDirectory(Path.Combine(disk, "fat"));
+        var fat = DirectoryFileStore.Open(Path.Combine(disk, "fat"), new HostLinuxDiskLinks(), StringComparison.OrdinalIgnoreCase);
+        Assert.IsTrue(fat.IsOK(), fat.Status.Message);
+        var store = new MountPointStore(below, "home/peter/.ladybird", fat.Value!);
+        var fs = new Fs(store, new Sink());
+
+        Assert.AreEqual(fs.InodeOf("home/peter/.ladybird/prefs/a.json"), fs.InodeOf("home/peter/.ladybird/PREFS/A.Json"));
+        Assert.AreEqual(store.NameKey("home/peter/.ladybird"), store.NameKey("home/peter/.ladybird/x")[..^2], "teilbar am '/'");
+        LinuxFileNode lower = fs.AttachNode("home/peter/.ladybird/a.json");
+        LinuxFileNode upper = fs.AttachNode("home/peter/.ladybird/A.JSON");
+        Assert.AreSame(lower, upper, "ein Knoten je Datei, gleich welche Schreibweise");
+
+        // Gegenproben: Der Weg zum Mount und die Wurzel unterscheiden weiter Groß-/Kleinschreibung.
+        Assert.AreNotEqual(fs.InodeOf("home/peter/x"), fs.InodeOf("home/peter/X"));
+        Assert.AreNotEqual(fs.InodeOf("home/peter/.ladybird/a"), fs.InodeOf("home/peter/.LADYBIRD/a"), "außerhalb des Mounts");
+        Assert.AreNotSame(fs.AttachNode("home/x"), fs.AttachNode("home/X"));
+    }
 }

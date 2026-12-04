@@ -30,6 +30,8 @@ internal sealed class SaveFileStore : ILinuxFileStore
 
     public StringComparison NameComparison { get; }
 
+    public string NameKey(string path) => LinuxNameKey.Of(path, NameComparison);
+
     /// <summary>Schreibt noch offene Dateien zurück und gibt die Puffer frei (Ende des Laufs).</summary>
     public void CloseAll()
     {
@@ -268,6 +270,14 @@ internal sealed class SaveMountStore : ILinuxFileStore
     }
 
     public StringComparison NameComparison => below.NameComparison;
+
+    /// <summary>Befund 9: Teile unter <c>/save</c> nach der Regel des Spielstandspeichers, der Rest nach der darunter.</summary>
+    public string NameKey(string path)
+    {
+        if (!IsMount(path, out string inner)) return below.NameKey(path);
+        string mount = below.NameKey(path[..MountName.Length]);
+        return inner.Length == 0 ? mount : mount + "/" + save.NameKey(inner);
+    }
 
     private bool IsMount(string path, out string inner)
     {
