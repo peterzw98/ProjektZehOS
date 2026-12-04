@@ -263,6 +263,45 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  # Reiner Compilerlauf ohne Image und Gastlauf: die Pflichtbau-Varianten Wasm und Linux-Lauf (ZehOSLinuxRun) sollen warnungsfrei
+  # kompilieren, auch wenn der Standardbau sie nicht einschaltet. Der Bau ruft ILC und cosmos.patcher auf (lokal: ohne Patcher
+  # Exit 127), braucht also Feed, Tools und Toolchain wie "kernel"; laeuft parallel dazu und teilt dessen Feed-Cache.
+  build-variants:
+    name: Build variants (Wasm and Linux run)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Die ZehOS-Version zaehlt first-parent-Commits (ProjektZeh.csproj, ZehOSVersionFromGit); ein flacher Klon bricht ab.
+          fetch-depth: 0
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.404' # = deploy/cosmos/SDK (Test in scripts/tests)
+
+      - name: Restore built Cosmos packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: deploy/cosmos/feed
+          key: cosmos-feed-${{ runner.os }}-${{ hashFiles('deploy/cosmos/COMMIT', 'deploy/cosmos/VERSION', 'deploy/cosmos/SDK', 'scripts/build-cosmos.sh') }}
+
+      - name: Build Cosmos from source and install tools
+        run: scripts/build-cosmos.sh --global
+
+      - name: Install Cosmos native toolchain
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: cosmos install --auto --tools
+
+      - name: Compile with Wasm and Linux run, warnings as errors
+        run: dotnet build ProjektZeh --configuration Release -warnaserror -p:ZehOSWasm=true -p:ZehOSLinuxRun=true
+
   # Eigener Job statt Schritte im Kernel-Job: der Gastlauf haengt nur am ISO und soll nicht auf den vollstaendigen Neubau der
   # Release-Images (Live- und Installer-ISO, rund eine Minute) warten. Der Job baut die Toolchain selbst und laeuft parallel.
   release-images:
@@ -519,7 +558,7 @@ jobs:
   ci-ok:
     name: CI ok
     if: always()
-    needs: [changes, tests, lint, tests-windows, kernel, release-images, guest, guest-recovery, guest-extra]
+    needs: [changes, tests, lint, tests-windows, kernel, build-variants, release-images, guest, guest-recovery, guest-extra]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
