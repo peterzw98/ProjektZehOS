@@ -416,7 +416,8 @@ internal static unsafe class CosmosLinuxRun
             {
                 // Review 862 Punkt 16: Lesen und Hashen (bis 128 MiB) und Laden macht der Thread des Laufs, nicht die Shell auf der
                 // Ereignisschleife; Fehler dort erscheinen als Statuszeile der Sitzung.
-                ResultErr started = StartPackageForeground(lease, resolved.Value.Path, argv, envp, PrepareHome(lease, exe), shell, packages);
+                HomeGrant? shellHome = PrepareHome(lease, exe, out string? shellNotice);
+                ResultErr started = StartPackageForeground(lease, resolved.Value.Path, argv, envp, shellHome, shell, packages, shellNotice);
                 if (started.IsOK())
                 {
                     lease = null; // gehoert jetzt dem Lauf
@@ -432,7 +433,12 @@ internal static unsafe class CosmosLinuxRun
                 return elf.Status;
             }
 
-            HomeGrant? home = PrepareHome(lease, exe);
+            HomeGrant? home = PrepareHome(lease, exe, out string? notice);
+            if (notice != null)
+            {
+                output.WriteLine(notice);
+            }
+
             ILinuxFileStore store = MountHome(packageRoot, home, ref envp);
             if (ReferenceEquals(store, packageRoot))
             {
@@ -622,7 +628,7 @@ internal static unsafe class CosmosLinuxRun
     /// <c>busy</c> dem Thread; ein Fehler beim Laden meldet er als Statuszeile der Sitzung (<c>run --pkg: …</c>) und im seriellen Protokoll.
     /// </summary>
     private static ResultErr StartPackageForeground(ProjektZeh.Packages.PackageIndexLease lease, string path, string[] argv, string[] envp,
-        HomeGrant? home, ShellService shell, ProjektZeh.Packages.PackageService2 packages)
+        HomeGrant? home, ShellService shell, ProjektZeh.Packages.PackageService2 packages, string? homeNotice)
     {
         if (shell.HasForeground)
         {
@@ -660,6 +666,11 @@ internal static unsafe class CosmosLinuxRun
             if (!attached.IsOK())
             {
                 return attached;
+            }
+
+            if (homeNotice != null)
+            {
+                session.WriteLine(homeNotice); // vor der Ausgabe des Programms; die Shell holt sie mit der Sitzung ab
             }
 
             Serial("LINUXRUN BEGIN " + argv[0]);
@@ -809,18 +820,20 @@ internal static unsafe class CosmosLinuxRun
 
             string path = resolved.Value.Path;
             ProjektZeh.Packages.PackageIndexLease owned = lease;
-            HomeGrant? home = PrepareHome(lease, "/" + path); // N7-home: hier auf der Hauptschleife, nicht im Startthread
+            HomeGrant? home = PrepareHome(lease, "/" + path, out string? notice); // N7-home: hier auf der Hauptschleife, nicht im Startthread
             if (home != null && !TryHoldData())
             {
                 // Wie jeder andere Grund ohne Home starten. Hier auf der Hauptschleife, damit zwischen Prüfung und Einhängen
                 // (im Startthread) kein disk unmount liegt.
                 Serial("LINUXRUN HOME off: /data wird gerade ausgehaengt oder gesperrt");
+                notice = LinuxHome.RefusedNotice("/data wird gerade ausgehaengt oder gesperrt");
                 home = null;
             }
 
             new Thread(() => LoadAndRun(owned, path, windows, home, packages)).Start();
             started = true;
-            return null;
+            // Das Programm läuft ohne Home trotzdem; ein Text lässt das Menü offen und zeigt ihn in der Statuszeile (Befund 24).
+            return notice;
         }
         finally
         {
@@ -1494,10 +1507,13 @@ internal static unsafe class CosmosLinuxRun
     /// <summary>
     /// N7-home: Home für den Start von <paramref name="exePath"/>, wenn dessen Paket <c>capability=files</c> trägt und der Kernel ein Konto
     /// freigibt (<see cref="LinuxHome.Prepare"/>: angemeldet, /data eingebunden, Ordner angelegt und wie eine Prozesswurzel geprüft).
-    /// Auf der Hauptschleife vor dem Start aufrufen. Ohne Freigabe null und, nur bei Paketen mit der Fähigkeit, eine Zeile mit dem Grund.
+    /// Auf der Hauptschleife vor dem Start aufrufen. Ohne Freigabe null und, nur bei Paketen mit der Fähigkeit, eine Zeile mit dem Grund
+    /// (seriell) und <paramref name="notice"/> für den Benutzer (Review #862, Befund 24); sonst ist <paramref name="notice"/> null.
+    /// Ein Fehler erst beim Einhängen (<see cref="MountHome"/>, im Thread des Laufs) bleibt bei der seriellen Zeile.
     /// </summary>
-    private static HomeGrant? PrepareHome(ProjektZeh.Packages.PackageIndexLease lease, string exePath)
+    private static HomeGrant? PrepareHome(ProjektZeh.Packages.PackageIndexLease lease, string exePath, out string? notice)
     {
+        notice = null;
         ProjektZeh.Packages.PackageManifest2? manifest = PackageOf(exePath, lease);
         if (manifest == null || !manifest.AllowsFiles)
         {
@@ -1508,6 +1524,7 @@ internal static unsafe class CosmosLinuxRun
         if (LinuxHome.Prepare is not { } prepare)
         {
             Serial("LINUXRUN HOME off: kein Kontodienst");
+            notice = LinuxHome.RefusedNotice("kein Kontodienst");
             return null;
         }
 
@@ -1521,6 +1538,7 @@ internal static unsafe class CosmosLinuxRun
         if (!account.IsOK())
         {
             Serial("LINUXRUN HOME off: " + account.Status.Message);
+            notice = LinuxHome.RefusedNotice(account.Status.Message);
             return null;
         }
 

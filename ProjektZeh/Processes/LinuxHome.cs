@@ -106,6 +106,25 @@ internal static class LinuxHome
         env.Add(prefix + value);
     }
 
+    /// <summary>Längste Hinweiszeile: passt in die zwei Zeilen der Statuszeile des Startmenüs.</summary>
+    public const int NoticeMaxLength = 110;
+
+    /// <summary>
+    /// Review #862, Befund 24: Hinweis für den Benutzer, wenn ein Paket mit <c>capability=files</c> ohne Home startet (sonst nur
+    /// seriell, und der Browser meldet nur "Benutzerordner fehlt"). Eine Zeile, Steuerzeichen werden zu Leerzeichen, auf
+    /// <see cref="NoticeMaxLength"/> gekürzt.
+    /// </summary>
+    public static string RefusedNotice(string reason)
+    {
+        var text = new System.Text.StringBuilder("Start ohne Benutzerordner: ");
+        foreach (char c in reason.Trim())
+        {
+            text.Append(char.IsControl(c) ? ' ' : c);
+        }
+
+        return text.Length <= NoticeMaxLength ? text.ToString() : text.ToString(0, NoticeMaxLength - 3) + "...";
+    }
+
     /// <summary>
     /// Vom Kernel gesetzt: Konto für ein Home, nur mit angemeldetem Desktopkonto und eingebundenem /data. Legt die Ordner aus
     /// <paramref name="folders"/> unter dem Home des Kontos über den Dateidienst an (mit Rechteeintrag des Kontos) und prüft jeden wie
