@@ -109,8 +109,8 @@ def assemble(output: Path, builds: list[Path]) -> None:
                 if copied != digest:
                     raise package2.PackageError(f'Datei hat sich waehrend des Zusammensetzens geaendert: {package2.quote(source)}')
                 # Das Sysroot liest nur der Benutzer, der es zusammensetzt und mit --user "$(id -u):$(id -g)" einbindet; daher
-                # kein Lesezugriff fuer "andere" (CodeQL py/overly-permissive-file), Gruppe darf lesen/ausfuehren.
-                os.chmod(destination, 0o750 if executable else 0o640)
+                # kein Lesezugriff fuer Gruppe und andere (CodeQL py/overly-permissive-file), Gruppe ebenfalls nicht.
+                os.chmod(destination, 0o700 if executable else 0o600)
         for _, links in plan:
             for name, target in links.items():
                 # Linkziele sind relativ wie im Manifest; so bleibt das Sysroot verschiebbar.

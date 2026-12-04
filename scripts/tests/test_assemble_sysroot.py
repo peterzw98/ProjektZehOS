@@ -50,8 +50,8 @@ class AssembleSysrootTests(unittest.TestCase):
         assemble.assemble(self.output, [musl, tool])
         self.assertEqual((self.output / 'usr/bin/libc').read_bytes(), b'ld')
         self.assertEqual(os.readlink(self.output / 'lib/libc.musl-x86_64.so.1'), 'ld-musl-x86_64.so.1')
-        self.assertEqual((self.output / 'lib/ld-musl-x86_64.so.1').stat().st_mode & 0o777, 0o750)
-        self.assertEqual((self.output / 'usr/bin/tool').stat().st_mode & 0o777, 0o640)
+        self.assertEqual((self.output / 'lib/ld-musl-x86_64.so.1').stat().st_mode & 0o777, 0o700)
+        self.assertEqual((self.output / 'usr/bin/tool').stat().st_mode & 0o777, 0o600)
 
     def test_link_paths_and_targets_outside_are_rejected(self):
         cases = {
