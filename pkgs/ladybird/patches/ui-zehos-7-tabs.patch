@@ -1,5 +1,5 @@
 diff --git a/UI/ZehOS/Chrome.cpp b/UI/ZehOS/Chrome.cpp
-index f643c68..5276f6c 100644
+index f643c68..596c335 100644
 --- a/UI/ZehOS/Chrome.cpp
 +++ b/UI/ZehOS/Chrome.cpp
 @@ -8,6 +8,7 @@
@@ -44,7 +44,7 @@ index f643c68..5276f6c 100644
          return;
      }
      if (!m_cache_valid || m_bar.redraw_pending() || m_cache_width != width) {
-@@ -202,6 +209,221 @@ void Chrome::paint(u32* pixels, int width, int rows, int stride) const
+@@ -202,6 +209,224 @@ void Chrome::paint(u32* pixels, int width, int rows, int stride) const
      }
      for (int y = 0; y < chrome_rows; ++y)
          std::memcpy(pixels + static_cast<size_t>(y) * stride, m_cache.data() + static_cast<size_t>(y) * width, width * sizeof(u32));
@@ -227,17 +227,20 @@ index f643c68..5276f6c 100644
 +        auto const& tab = m_tabs[index];
 +        if (index == m_active_tab || rect.contains(m_tab_x, m_tab_y))
 +            canvas.fill_rounded_rect(rect, 8, index == m_active_tab ? theme.bar : theme.tab_hover);
-+        auto tile = Draw::Rect { rect.x + 8, rect.y + 7, 18, 18 };
-+        if (tab.loading) {
-+            auto angle = static_cast<float>(m_spinner_step % 12) * 30;
-+            Icons::Detail::arc(canvas, tile.x, tile.y, 9, 9, 6, angle, angle + 260, theme.accent);
-+        } else {
-+            canvas.fill_rounded_rect(tile, 4, tab.color);
-+            auto x = tile.x + (tile.w - font.glyph(tab.initial).advance) / 2;
-+            font.draw(canvas, x, tile.y + (tile.h - font.line_height()) / 2 + font.ascent(), &tab.initial, 1, 0xffffff);
++        auto tile = layout.initial_rect(slot);
++        if (tile.w) {
++            if (tab.loading) {
++                auto angle = static_cast<float>(m_spinner_step % 12) * 30;
++                Icons::Detail::arc(canvas, tile.x, tile.y, 9, 9, 6, angle, angle + 260, theme.accent);
++            } else {
++                canvas.fill_rounded_rect(tile, 4, tab.color);
++                auto x = tile.x + (tile.w - font.glyph(tab.initial).advance) / 2;
++                font.draw(canvas, x, tile.y + (tile.h - font.line_height()) / 2 + font.ascent(), &tab.initial, 1, 0xffffff);
++            }
 +        }
 +        auto close = layout.close_rect(slot);
-+        text({ tile.right() + 6, rect.y, close.x - tile.right() - 8, rect.h }, tab.title, theme.text);
++        auto title_x = tile.w ? tile.right() + 6 : rect.x + 8;
++        text({ title_x, rect.y, close.x - title_x - 2, rect.h }, tab.title, theme.text);
 +        button(close, Icons::Icon::Close, true);
 +    }
 +    auto add = layout.add_rect();
@@ -323,10 +326,10 @@ index 073523c..a7117e9 100644
      mutable ChromeBar m_bar;
 diff --git a/UI/ZehOS/ChromeTabs.h b/UI/ZehOS/ChromeTabs.h
 new file mode 100644
-index 0000000..1b0409b
+index 0000000..9315ac5
 --- /dev/null
 +++ b/UI/ZehOS/ChromeTabs.h
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,65 @@
 +/* SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +
@@ -368,6 +371,13 @@ index 0000000..1b0409b
 +        auto tab = tab_rect(slot);
 +        return tab.w ? Draw::Rect { tab.right() - 26, 10, 20, 20 } : Draw::Rect {};
 +    }
++    Draw::Rect initial_rect(size_t slot) const
++    {
++        auto tab = tab_rect(slot);
++        if (!tab.w || close_rect(slot).x < tab.x + 30)
++            return {};
++        return { tab.x + 8, tab.y + 7, 18, 18 };
++    }
 +    Draw::Rect add_rect() const
 +    {
 +        if (m_width < (m_overflow ? 84 : 48))
@@ -386,18 +396,21 @@ index 0000000..1b0409b
 +
 +}
 diff --git a/UI/ZehOS/main.cpp b/UI/ZehOS/main.cpp
-index dd91afd..24e4000 100755
+index dd91afd..b1f5e1d 100755
 --- a/UI/ZehOS/main.cpp
 +++ b/UI/ZehOS/main.cpp
-@@ -4,6 +4,7 @@
+@@ -2,8 +2,10 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
  #include "Chrome.h"
++#include <AK/HashMap.h>
  #include <AK/HashTable.h>
  #include <AK/LexicalPath.h>
 +#include <AK/Utf8View.h>
  #include <AK/Vector.h>
  #include <Hub/Application.h>
  #include <LibCore/EventLoop.h>
-@@ -13,6 +14,7 @@
+@@ -13,6 +15,7 @@
  #include <LibMain/Main.h>
  #include <LibURL/URL.h>
  #include <LibWebCommon/Page/InputEvent.h>
@@ -405,11 +418,35 @@ index dd91afd..24e4000 100755
  #include <array>
  #include <LibWebCommon/WebView/Utilities.h>
  #include <atomic>
-@@ -119,10 +121,17 @@ public:
+@@ -95,6 +98,7 @@ struct InputBatch {
+     std::array<zehos_event, 128> events {};
+     size_t size { 0 };
+     Optional<Gfx::IntSize> viewport;
++    Optional<zehos_event> confirmed_frame;
+ 
+     void append(zehos_event event)
+     {
+@@ -105,8 +109,13 @@ struct InputBatch {
+         }
+         if (event.type == ZEHOS_EV_RESET || size == events.size()) {
+             size = 0;
++            // Tastenzustaende fallen weg; die zuletzt gezeichnete Geometrie bleibt gueltig.
++            if (confirmed_frame.has_value())
++                events[size++] = *confirmed_frame;
+             events[size++] = { ZEHOS_EV_RESET, 0, 0, 0 };
+         }
++        if (event.type == ZEHOS_EV_FRAME)
++            confirmed_frame = event;
+         if (event.type != ZEHOS_EV_RESET)
+             events[size++] = event;
+     }
+@@ -119,10 +128,19 @@ public:
      {
      }
  
 -    void dispatch(Hub::View& view, InputBatch const& batch)
++    bool has_frame_confirmation() const { return m_has_frame_confirmation; }
++
 +    void dispatch(InputBatch const& batch, auto const& active_view, auto const& apply_command)
      {
 -        if (batch.size == 0)
@@ -426,7 +463,7 @@ index dd91afd..24e4000 100755
  
          for (size_t i = 0; i < batch.size; ++i) {
              auto const& event = batch.events[i];
-@@ -134,17 +143,20 @@ public:
+@@ -134,23 +152,32 @@ public:
                      m_pending_key->code_point = static_cast<u32>(event.code);
                      m_pending_key->should_insert_text = true;
                  }
@@ -450,12 +487,28 @@ index dd91afd..24e4000 100755
              switch (event.type) {
              case ZEHOS_EV_KEY_DOWN:
              case ZEHOS_EV_KEY_UP:
-@@ -160,11 +172,23 @@ public:
+                 if (event.code >= 0 && static_cast<size_t>(event.code) < keys.size() && keys[event.code] != KeyCode::Key_Invalid)
+                     key_event(view, static_cast<size_t>(event.code), event.type == ZEHOS_EV_KEY_DOWN);
+                 break;
++            case ZEHOS_EV_FRAME:
++                if (event.x > 0 && event.x <= ZEHOS_MAX_WIDTH && event.y > 0 && event.y <= ZEHOS_MAX_HEIGHT) {
++                    m_has_frame_confirmation = true;
++                    m_chrome.set_tab_area(event.x, event.y);
++                }
++                break;
+             case ZEHOS_EV_POINTER_MOVE:
+             case ZEHOS_EV_BUTTON_DOWN:
+             case ZEHOS_EV_BUTTON_UP:
+@@ -160,11 +187,23 @@ public:
              default:
                  break;
              }
 +            apply_pending();
-+        }
+         }
+-        if (batch.viewport.has_value() && *batch.viewport != m_viewport) {
+-            m_viewport = *batch.viewport;
+-            view.set_window_size(m_viewport);
+-            view.set_viewport(page_size(m_viewport, m_chrome).to_type<Web::DevicePixels>(), 1.0);
 +    }
 +
 +    void release_delivered(Hub::View& view)
@@ -464,11 +517,7 @@ index dd91afd..24e4000 100755
 +        for (size_t key = 0; key < m_delivered_keys.size(); ++key) {
 +            if (exchange(m_delivered_keys[key], false))
 +                view.enqueue_input_event(Web::KeyEvent { Web::KeyEvent::Type::KeyUp, static_cast<KeyCode>(key) });
-         }
--        if (batch.viewport.has_value() && *batch.viewport != m_viewport) {
--            m_viewport = *batch.viewport;
--            view.set_window_size(m_viewport);
--            view.set_viewport(page_size(m_viewport, m_chrome).to_type<Web::DevicePixels>(), 1.0);
++        }
 +        if (exchange(m_buttons, MouseButton::None) != MouseButton::None) {
 +            view.enqueue_input_event(Web::MouseEvent {
 +                .type = Web::MouseEvent::Type::MouseCancel,
@@ -478,7 +527,7 @@ index dd91afd..24e4000 100755
          }
      }
  
-@@ -186,6 +210,12 @@ private:
+@@ -186,6 +225,12 @@ private:
      {
          auto index = static_cast<u8>(event.key);
          if (event.type == Web::KeyEvent::Type::KeyDown) {
@@ -491,7 +540,7 @@ index dd91afd..24e4000 100755
              if (m_chrome.handle_key(view, event))
                  return;
              if (event.key != KeyCode::Key_Invalid)
-@@ -212,6 +242,12 @@ private:
+@@ -212,6 +257,12 @@ private:
          // Die Leiste bekommt den Zeiger zuerst. Haelt die Seite einen Knopf (Ziehen aus der Seite), gehen Knopf und Bewegung
          // weiter an die Seite, damit sie ihr Loslassen bekommt; die Leiste sieht dann nur die Bewegung (Hover).
          if (m_buttons == MouseButton::None) {
@@ -504,7 +553,7 @@ index dd91afd..24e4000 100755
              if (m_chrome.handle_mouse(view, event.x, event.y, static_cast<u8>(event.type), static_cast<u8>(event.code)))
                  return;
          } else if (event.type == ZEHOS_EV_POINTER_MOVE) {
-@@ -253,21 +289,11 @@ private:
+@@ -253,21 +304,12 @@ private:
      void reset(Hub::View& view)
      {
          m_held.fill(false);
@@ -525,10 +574,15 @@ index dd91afd..24e4000 100755
      Chrome& m_chrome;
 -    Gfx::IntSize m_viewport { initial_window_size };
 +    Chrome::TabCommand m_tab_command;
++    bool m_has_frame_confirmation { false };
      std::array<bool, keys.size()> m_held {};
      std::array<bool, 256> m_delivered_keys {};
      Optional<Web::KeyEvent> m_pending_key;
-@@ -316,6 +342,25 @@ public:
+@@ -313,9 +355,29 @@ public:
+         auto batch = m_input;
+         m_input.size = 0;
+         m_input.viewport.clear();
++        m_input.confirmed_frame.clear();
          return batch;
      }
  
@@ -554,7 +608,7 @@ index dd91afd..24e4000 100755
      void did_present_frame(WebView::PageBackingStores::Frame const& displayed, Chrome const& chrome)
      {
          if (!displayed.shared_image_buffer)
-@@ -367,7 +412,7 @@ private:
+@@ -367,7 +429,7 @@ private:
          int stride { 0 };
      };
  
@@ -563,14 +617,16 @@ index dd91afd..24e4000 100755
      {
          InputBatch input;
          for (size_t i = 0; i < input.events.size(); ++i) {
-@@ -380,10 +425,16 @@ private:
+@@ -380,10 +442,18 @@ private:
              input.append(event);
          }
  
 +        if (input.viewport.has_value())
 +            m_pointer_viewport = *input.viewport;
-+        // Bis zur Bilduebergabe koennen Klickkoordinaten noch vom alten Frame stammen.
-+        discard_pointer_down |= m_pointer_viewport.has_value() && *m_pointer_viewport != displayed_size;
++        m_has_frame_confirmation |= input.confirmed_frame.has_value();
++        // Fuer alte Kernel bleibt die vorsichtige Sperre erhalten. Typ 11 liefert die Reihenfolge direkt.
++        discard_pointer_down = !m_has_frame_confirmation
++            && (discard_pointer_down || (m_pointer_viewport.has_value() && *m_pointer_viewport != displayed_size));
          if (input.size || input.viewport.has_value()) {
              std::lock_guard lock(m_lock);
 -            for (size_t i = 0; i < input.size; ++i)
@@ -582,7 +638,7 @@ index dd91afd..24e4000 100755
              // Ein Reset verwirft Eingabe. Die zuletzt gemeldete Inhaltsgröße bleibt gültig.
              if (input.viewport.has_value())
                  m_input.viewport = *input.viewport;
-@@ -395,6 +446,7 @@ private:
+@@ -395,6 +465,7 @@ private:
      {
          Frame frame;
          Gfx::IntSize last_frame_size;
@@ -590,7 +646,7 @@ index dd91afd..24e4000 100755
          Optional<bool> capture;
          for (;;) {
              {
-@@ -417,7 +469,7 @@ private:
+@@ -417,7 +488,7 @@ private:
                      capture.clear();
                  }
              }
@@ -599,7 +655,7 @@ index dd91afd..24e4000 100755
                  warnln("ZehOS: zehos_poll_event fehlgeschlagen: {}", result);
                  m_result = 1;
                  break;
-@@ -441,6 +493,8 @@ private:
+@@ -441,6 +512,8 @@ private:
              }
              Gfx::IntSize frame_size { frame.width, frame.height };
              if (result == 0 && frame_size != last_frame_size) {
@@ -608,15 +664,16 @@ index dd91afd..24e4000 100755
                  last_frame_size = frame_size;
                  outln("ZEHOS_FRAME {}x{} xrgb8888 stride_px={}", frame.width, frame.height, frame.stride);
              }
-@@ -458,6 +512,7 @@ private:
+@@ -458,6 +531,8 @@ private:
      std::condition_variable m_finished_wake;
      Frame m_pending;
      InputBatch m_input;
 +    Optional<Gfx::IntSize> m_pointer_viewport;
++    bool m_has_frame_confirmation { false };
      Optional<bool> m_capture;
      bool m_has_frame { false };
      bool m_stop { false };
-@@ -541,67 +596,222 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+@@ -541,67 +616,237 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
      }
  
      Presentation presentation(fd);
@@ -640,6 +697,7 @@ index dd91afd..24e4000 100755
 +    constexpr size_t max_tabs = 8;
 +    Vector<Hub::View*> views;
 +    Vector<u64> pending_closes;
++    HashMap<u64, u64> opener_ids;
 +    size_t active = 0;
 +    bool repaint = true;
 +    bool closing = false;
@@ -701,7 +759,10 @@ index dd91afd..24e4000 100755
          refresh();
 -        outln("ZEHOS_TITLE {}", title);
 +        repaint = true;
-+    };
+     };
+-    view.on_loading_state_change = [&](bool) { refresh(); };
+-    view.on_top_level_navigation_commit = [&] { refresh(); };
+-    view.on_browser_history_traversal_complete = [&] { refresh(); };
 +    auto start = LexicalPath::join(WebView::s_ladybird_resource_root, "ladybird"sv, "zehos-start.html"sv);
 +    auto start_url = URL::create_with_file_scheme(start.string()).value_or(URL::about_blank());
 +    Function<void(Hub::View&)> attach;
@@ -739,6 +800,7 @@ index dd91afd..24e4000 100755
 +            initial.local_backing_stores = true;
 +            auto& related = application->create_view(move(initial), traversable);
 +            views.append(&related);
++            opener_ids.set(related.view_id(), origin->view_id());
 +            attach(related);
 +            if (foreground == Web::HTML::ActivateTab::Yes)
 +                activate(views.size() - 1);
@@ -750,10 +812,7 @@ index dd91afd..24e4000 100755
 +            }
 +            return related.handle();
 +        };
-     };
--    view.on_loading_state_change = [&](bool) { refresh(); };
--    view.on_top_level_navigation_commit = [&] { refresh(); };
--    view.on_browser_history_traversal_complete = [&] { refresh(); };
++    };
 +    Hub::View::InitialState state;
 +    state.system_theme = move(theme);
 +    state.local_backing_stores = true;
@@ -800,9 +859,21 @@ index dd91afd..24e4000 100755
 +                loop.quit(0);
 +                return;
 +            }
-+            if (command.index == active)
-+                activate(active + 1 < views.size() ? active + 1 : active - 1);
-+            auto* closed = views.take(command.index);
++            auto* closed = views[command.index];
++            if (command.index == active) {
++                auto next = active + 1 < views.size() ? active + 1 : active - 1;
++                if (auto opener = opener_ids.get(closed->view_id()); opener.has_value()) {
++                    for (size_t i = 0; i < views.size(); ++i) {
++                        if (views[i]->view_id() == *opener) {
++                            next = i;
++                            break;
++                        }
++                    }
++                }
++                activate(next);
++            }
++            views.remove(command.index);
++            opener_ids.remove(closed->view_id());
 +            if (command.index < active)
 +                --active;
 +            application->destroy_view(closed->view_id());
@@ -845,7 +916,8 @@ index dd91afd..24e4000 100755
 +            return;
 +        if (batch.viewport.has_value() && *batch.viewport != size) {
 +            size = *batch.viewport;
-+            chrome.set_tab_area(size.width(), size.height());
++            if (!input.has_frame_confirmation())
++                chrome.set_tab_area(size.width(), size.height());
 +            sync_size(active_view());
 +            repaint = true;
 +        }

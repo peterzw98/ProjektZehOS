@@ -32,4 +32,11 @@ int main()
     Layout very_narrow(140, 8, 7);
     assert(very_narrow.visible_count() == 1 && very_narrow.tab_index(0) == 7);
     assert(very_narrow.tab_rect(0).right() < very_narrow.add_rect().x);
+
+    Layout tight(132, 8, 7);
+    assert(tight.initial_rect(0).w == 0);
+
+    Layout initial_fits(151, 8, 7);
+    auto initial = initial_fits.initial_rect(0);
+    assert(initial.w == 18 && initial.right() + 4 <= initial_fits.close_rect(0).x);
 }
