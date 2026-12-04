@@ -24,8 +24,10 @@ class LinuxRunNeedsWasm(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         # Das Projekt braucht das Cosmos.Sdk aus dem lokalen Feed (deploy/cosmos/feed). Wo es fehlt, etwa im Job der CI, der die
-        # Python-Tests ohne Cosmos-Bau faehrt, scheitert schon die Auswertung; das sagt nichts ueber die Schalter.
-        if msbuild("-getProperty:ZehOSWasm").returncode != 0:
+        # Python-Tests ohne Cosmos-Bau faehrt, scheitert schon die Auswertung mit MSB4236; das sagt nichts ueber die Schalter.
+        # Nur dieser Fehler ueberspringt: Jede andere gescheiterte Auswertung soll die Tests rot machen, nicht still verschwinden.
+        probe = msbuild("-getProperty:ZehOSWasm")
+        if probe.returncode != 0 and "MSB4236" in probe.stdout + probe.stderr:
             raise unittest.SkipTest("ProjektZeh.csproj nicht auswertbar (Cosmos.Sdk fehlt)")
 
     def test_without_wasm_fails(self):
