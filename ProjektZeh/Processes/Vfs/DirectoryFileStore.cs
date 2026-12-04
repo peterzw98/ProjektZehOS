@@ -122,6 +122,13 @@ internal sealed class DirectoryFileStore : ILinuxFileStore
     /// </summary>
     public const long DefaultQuotaBytes = 64L << 20;
 
+    /// <summary>
+    /// Pauschalkosten je neu angelegtem Eintrag (Datei, Ordner, Symlink) gegen das Kontingent: Jeder belegt mindestens einen Cluster,
+    /// auch ohne Inhalt, sonst füllten Millionen leerer Einträge die Platte bei unverändertem Zähler. Entfernen gibt sie frei, auch ein beim
+    /// Umbenennen ersetztes Ziel (<see cref="DetachStorageLocked"/>); ein durch Umbenennen entstandener Name kostet nichts.
+    /// </summary>
+    public const long EntryCostBytes = 4096;
+
     // FAT kennt keine Modi: Vorhandene Dateien gelten als ausführbar (0755, schreibgeschützt 0555), damit execve sie startet. Dateien,
     // die der Prozess selbst anlegt, behalten den Modus aus open (V26: execve einer 0644-Datei ist -EACCES wie unter Linux).
     private const uint DirectoryMode = 0x1ED, FileMode = 0x1ED, ReadOnlyFileMode = 0x16D;
@@ -184,7 +191,7 @@ internal sealed class DirectoryFileStore : ILinuxFileStore
 
     /// <summary>
     /// Ein Eintrag verschwindet unter seinem Namen (unlink, ersetzt durch rename). Ist er offen, wird er abgelöst und die Gutschrift
-    /// auf das letzte Schließen verschoben; sonst gleich gutschreiben.
+    /// (Länge plus <see cref="EntryCostBytes"/>) auf das letzte Schließen verschoben; sonst gleich gutschreiben.
     /// </summary>
     private void DetachStorageLocked(string path, long length)
     {
@@ -195,7 +202,19 @@ internal sealed class DirectoryFileStore : ILinuxFileStore
             return;
         }
 
-        GrownBytes -= length;
+        GrownBytes -= length + EntryCostBytes;
+    }
+
+    /// <summary>Bucht die Kosten eines neuen Eintrags; ohne Platz im Kontingent false und nichts gebucht (wie ein Schreiben: -ENOSPC).</summary>
+    private bool TryChargeEntryLocked()
+    {
+        if (QuotaBytes - GrownBytes < EntryCostBytes)
+        {
+            return false;
+        }
+
+        GrownBytes += EntryCostBytes;
+        return true;
     }
 
     /// <summary>
@@ -251,7 +270,7 @@ internal sealed class DirectoryFileStore : ILinuxFileStore
 
         if (entry.Detached)
         {
-            GrownBytes -= lengthAtClose; // genau einmal: der Eintrag ist in keiner Tabelle mehr benannt
+            GrownBytes -= lengthAtClose + EntryCostBytes; // genau einmal: der Eintrag ist in keiner Tabelle mehr benannt
             RemoveByReference(_pendingPaths, entry);
             return;
         }
@@ -569,10 +588,27 @@ internal sealed class DirectoryFileStore : ILinuxFileStore
                     return -LinuxErrno.EEXIST;
                 }
 
-                var stream = new FileStream(Full(path), System.IO.FileMode.CreateNew, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete, 1);
-                file = new DiskFile(this, stream, AttachStorageLocked(path));
-                _createdModes[path] = mode & LinuxMode.PermissionMask;
-                return 0;
+                if (!TryChargeEntryLocked())
+                {
+                    return -LinuxErrno.ENOSPC;
+                }
+
+                bool created = false;
+                try
+                {
+                    var stream = new FileStream(Full(path), System.IO.FileMode.CreateNew, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete, 1);
+                    file = new DiskFile(this, stream, AttachStorageLocked(path));
+                    _createdModes[path] = mode & LinuxMode.PermissionMask;
+                    created = true;
+                    return 0;
+                }
+                finally
+                {
+                    if (!created)
+                    {
+                        GrownBytes -= EntryCostBytes; // nichts angelegt: Buchung zurück
+                    }
+                }
             }
         }
         catch (Exception exception) when (FileErrors.IsFileError(exception))
@@ -597,8 +633,25 @@ internal sealed class DirectoryFileStore : ILinuxFileStore
                     return -LinuxErrno.EEXIST; // auch ein Zweitname (8.3) oder der stehende Name einer entfernten, offenen Datei
                 }
 
-                Directory.CreateDirectory(Full(path));
-                return 0;
+                if (!TryChargeEntryLocked())
+                {
+                    return -LinuxErrno.ENOSPC;
+                }
+
+                bool created = false;
+                try
+                {
+                    Directory.CreateDirectory(Full(path));
+                    created = true;
+                    return 0;
+                }
+                finally
+                {
+                    if (!created)
+                    {
+                        GrownBytes -= EntryCostBytes;
+                    }
+                }
             }
         }
         catch (Exception exception) when (FileErrors.IsFileError(exception))
@@ -623,7 +676,24 @@ internal sealed class DirectoryFileStore : ILinuxFileStore
                     return -LinuxErrno.EEXIST; // auch ein Zweitname (8.3) oder der stehende Name einer entfernten, offenen Datei
                 }
 
-                return _links.CreateSymlinkStorageLocked(Full(path), target) ? 0 : -LinuxErrno.EPERM;
+                if (!TryChargeEntryLocked())
+                {
+                    return -LinuxErrno.ENOSPC;
+                }
+
+                bool created = false;
+                try
+                {
+                    created = _links.CreateSymlinkStorageLocked(Full(path), target);
+                    return created ? 0 : -LinuxErrno.EPERM;
+                }
+                finally
+                {
+                    if (!created)
+                    {
+                        GrownBytes -= EntryCostBytes;
+                    }
+                }
             }
         }
         catch (Exception exception) when (FileErrors.IsFileError(exception))
@@ -690,6 +760,7 @@ internal sealed class DirectoryFileStore : ILinuxFileStore
                 }
 
                 Directory.Delete(Full(path), false);
+                GrownBytes -= EntryCostBytes;
                 return 0;
             }
         }
