@@ -131,14 +131,16 @@ Bau normal, Recovery, Installer und LinuxRun je 0 Warnungen, 0 Fehler.
 | Ladybird Fenster (3 Läufe) | 21 PASS, 0 FAIL |
 | Ladybird Netz (3 × 3) | 9 PASS, 0 FAIL |
 | Ladybird Absturz | exit 0 (Skript ohne Gesamturteil; ImageDecoder lief in Lauf 3 nicht) |
-| Ladybird Paket | FAIL, falsche Eingabe (unten); Wiederholung offen |
+| Ladybird Paket | FAIL, falsche Eingabe (unten); nicht wiederholt |
 
 Ladybird-Paket, Ursache: `scripts/test-ladybird-package-guest.py` erwartet ein Testrepo **ohne** `--with-frontend`
 (`PACKAGES`, neun Pakete). Der Clerk gab das Repo `lb-n6z/testrepo` mit Frontend; dort hängt `ladybird` zusätzlich an
 `libzehos` (`build-ladybird-test-repo.py`, Zeilen 149 und 202), der Katalog meldet zehn Pakete, und das Skript bricht vor
 Installation und Entfernen ab. Die Frontend-Skripte (Fenster, Netz, Absturz) erwarten `libzehos`, das Paketskript nicht;
 es ist seit der Story unverändert (`356395896`), also kein Mergefehler und kein Produktfehler. Abhilfe (lead1, 16:30):
-der Clerk wiederholt den Lauf mit einem Repo aus `build-ladybird-test-repo.py` ohne `--with-frontend`; das Skript bleibt.
+der Clerk sollte den Lauf mit einem Repo aus `build-ladybird-test-repo.py` ohne `--with-frontend` wiederholen; das Skript bleibt.
+Die Wiederholung entfällt (lead1, 16:32): Auf MSI fehlen die Eingaben dafür (N6-Bau `--work`, DejaVu-Archiv, Testschlüssel).
+Installation und Entfernen sind auf `aa03c0e3d` daher nicht geprüft.
 
 Nicht geprüft: Ladybird-Tabs (Testrepo N6-Z ohne B4), Installer-GPT-Gastablauf, VMware.
 
