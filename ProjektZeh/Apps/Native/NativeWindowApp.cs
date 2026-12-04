@@ -54,6 +54,13 @@ internal sealed class NativeWindowApp : IApplication, IZehosWindow
     private const long VisibleTimeoutMilliseconds = 250;
     private const long KeepAliveMilliseconds = 100;
     private const int WaitSliceMilliseconds = 50;
+
+    /// <summary>
+    /// Ereignistyp „Bild gezeigt“ (<c>ZEHOS_EV_FRAME</c>, nur native Fenster): <c>code</c> = Folgenummer des gezeigten PRESENT (1, 2, … je Fenster,
+    /// nur erfolgreiche zählen), <c>x/y</c> = dessen Breite/Höhe. Kommt beim ersten gezeigten Bild und immer, wenn sich die Größe des gezeigten Bildes
+    /// ändert; alle Zeigerereignisse danach haben Koordinaten in diesem Bild, alle davor in dem vorher gezeigten (Fund B4).
+    /// </summary>
+    internal const int FrameShownEvent = 11;
     private readonly NativeWindowHost host;
     private readonly IZehosWindowSink sink;
     private readonly Stopwatch clock = Stopwatch.StartNew();
@@ -66,6 +73,8 @@ internal sealed class NativeWindowApp : IApplication, IZehosWindow
     private int[] sourceColumns = [], sourceRows = [];
     private int scaledFrameWidth, scaledFrameHeight;
     private long lastDrawMilliseconds = long.MinValue / 2;
+    // Größe des Bildes, auf das die Eingabe zuletzt abgebildet wurde (gemeldet mit FrameShownEvent); nur unter gate.
+    private int shownFrameWidth, shownFrameHeight;
     private bool active, shown, presentWaiting, released;
     private int userClosed;
 
@@ -195,6 +204,16 @@ internal sealed class NativeWindowApp : IApplication, IZehosWindow
         surface.FillRectangle(x, y, width, height, unchecked((int)0xff000000));
         lock (gate)
         {
+            // Eingabe wechselt hier auf das neue Bild: Bestätigung in derselben Reihenfolge wie die Ereignisse, also hinter allem, was noch
+            // nach dem alten Bild abgebildet wurde (das Programm hat das neue Bild schon bei PRESENT abgegeben und kann sonst nicht trennen).
+            if (frameWidth > 0 && (frameWidth != shownFrameWidth || frameHeight != shownFrameHeight))
+            {
+                while (input.TryRead(out WasmInputEvent value)) drained.Add(value);
+                drained.Add(new((WasmInputEventType)FrameShownEvent, frameRevision & int.MaxValue, frameWidth, frameHeight));
+                shownFrameWidth = frameWidth;
+                shownFrameHeight = frameHeight;
+            }
+
             input.SetViewport(width, height, frameWidth, frameHeight);
             var (targetWidth, targetHeight) = WasmImageFit.Fit(width, height, frameWidth, frameHeight);
             if (targetWidth > 0)
@@ -242,13 +261,19 @@ internal sealed class NativeWindowApp : IApplication, IZehosWindow
     // Eingaben unter der Sperre abholen, außerhalb an das Gerät geben (Sperrreihenfolge in der Klassenbeschreibung).
     private void Forward()
     {
-        if (Volatile.Read(ref userClosed) != 0) return;
+        if (Volatile.Read(ref userClosed) != 0)
+        {
+            drained.Clear();
+            return;
+        }
+
         lock (gate)
         {
             while (input.TryRead(out WasmInputEvent value)) drained.Add(value);
             if (drained.Count == 0) return;
         }
 
+        // drained kann schon vor dem Sperrbereich eine Bildbestätigung aus Draw enthalten (dieselbe Reihenfolge wie die Abbildung).
         // Nur der Desktopthread ruft Forward; drained gehört ihm zwischen den beiden Sperrbereichen.
         foreach (WasmInputEvent value in drained) sink.Event((int)value.Type, value.Code, value.X, value.Y);
         drained.Clear();

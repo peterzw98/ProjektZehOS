@@ -891,10 +891,17 @@ Hosttests `ZehosDeviceProtocolTests`, `LinuxZehosDeviceTests`, `LinuxZehosOpenTe
 | 16 | `ioctl` `ZEHOS_IOC_CREATE` `_IOW('Z', 1, 72)` | `{u32 width, height; char title[64]}`; Größe 1..1920 × 1..1200, Titel UTF-8 mit NUL, sonst `-EINVAL`; zweites CREATE oder CREATE nach dem ersten Bild `-EBUSY` |
 | 16 | `ioctl` `ZEHOS_IOC_PRESENT` `_IOW('Z', 2, 32)` | `{i32 memfd; u32 format; u64 offset; u32 width, height, stride_px, palette_offset}`; Format 1 = `0x00RRGGBB`, 2 = 8 Bit mit 256 × u32 Palette im selben memfd. `width` ≤ `stride_px` ≤ 4096, Bereich muss im memfd liegen (`-EFAULT`/`-EINVAL`), fd kein memfd `-EBADF`, PRESENT ohne CREATE `-EINVAL`. Der Kernel kopiert das Bild; das erste Bild macht das Fenster sichtbar. Bei verdecktem oder inaktivem Fenster wartet der Aufruf wie `present` der Wasm-Apps; ein Signal bricht mit `-EINTR` ab, nach dem Schließen `-EPIPE` |
 | 16 | `ioctl` `ZEHOS_IOC_POINTER_CAPTURE` `_IOW('Z', 3, 4)` | `u32` an/aus; `-EAGAIN` ohne Fokus. Unbekannte Nummern `-ENOTTY` |
-| 0 | `read` | ganze Ereignisse `{i32 type, code, x, y}` (Typen 1-10 wie `poll_event`, `docs/PAKETE_ERSTELLEN.md`), so viele in den Puffer passen; Puffer unter 16 Bytes `-EINVAL`; ohne Ereignis `-EAGAIN` bei `O_NONBLOCK`, sonst blockierend (`-EINTR` bei Signal); nach dem Schließen erst die restlichen Ereignisse, dann 0 |
+| 0 | `read` | ganze Ereignisse `{i32 type, code, x, y}` (Typen 1-10 wie `poll_event`, `docs/PAKETE_ERSTELLEN.md`; dazu Typ 11 `ZEHOS_EV_FRAME`, siehe unten), so viele in den Puffer passen; Puffer unter 16 Bytes `-EINVAL`; ohne Ereignis `-EAGAIN` bei `O_NONBLOCK`, sonst blockierend (`-EINTR` bei Signal); nach dem Schließen erst die restlichen Ereignisse, dann 0 |
 | 1 | `write` | `-EINVAL` (Bilder nur per ioctl) |
 | 7, 271, 232 | `poll`, `ppoll`, `epoll_wait` | `POLLIN` bei wartendem Ereignis, `POLLHUP` nach dem Schließen des Fensters (auch ungefragt) |
 | 3 | `close` | das letzte `close` des Geräts schließt das Fenster |
+
+- **Bildbestätigung (`ZEHOS_EV_FRAME`, Typ 11):** PRESENT gibt 0 zurück, sobald der Kernel das Bild kopiert hat; gezeichnet wird es erst beim
+  nächsten Zeichnen des Desktops, und erst dann werden Zeigerkoordinaten auf dieses Bild abgebildet. Damit ein Programm nach einer
+  Größenänderung (Typ 10) erkennt, zu welchem Bild ein Klick gehört, meldet das Gerät beim ersten gezeigten Bild und bei jeder
+  Größenänderung des gezeigten Bildes `{11, folge, breite, höhe}`. `folge` zählt die erfolgreichen PRESENT des Fensters ab 1 (ein Bild, das vor
+  dem Zeichnen schon ersetzt wurde, wird nie bestätigt); Zeigerereignisse (4-7) vor dieser Meldung haben Koordinaten im vorher gezeigten Bild,
+  danach in diesem. Bilder gleicher Größe bestätigt das Gerät nicht. Programme, die Typ 11 nicht kennen, übergehen ihn.
 
 - **Start aus dem Startmenü:** Pakete v2 mit `entry` (und optional `name`) erscheinen im Startmenü, wenn der Kernel mit `-p:ZehOSLinuxRun=true` gebaut ist.
   Der Start nimmt denselben Weg wie `run --pkg` (gebundener Paketindex, Umgebung, Prozesse des Laufs), aber ohne Terminal: Ausgaben gehen als `LINUXRUN OUT`
