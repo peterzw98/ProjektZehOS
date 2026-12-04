@@ -1,0 +1,109 @@
+# Integration von `story/ladybird` in `master` (Stand 4. Dezember 2026)
+
+Vorbereitung für #807. Löst den [Stand vom 3. Dezember](2026-12-03-ladybird-master-integration.md) ab; Umfang,
+Pflichtläufe und offene Entscheidungen dort gelten weiter, soweit hier nichts anderes steht.
+Untersucht am 4. Dezember 2026 auf MSI: `master` `41bb32fa2` (#853) und `story/ladybird` `111e25225` (Merge N7-A4).
+Probemerge auf `task/lb-integ-probe` `2952e4932`. Kein PR, kein Merge nach `story` oder `master`.
+Der Merge nach `master` braucht die Freigabe von Peter oder Lars.
+
+## 1. Ergebnis in Kürze
+
+| Punkt | Stand 3.12. | Stand 4.12. |
+| --- | --- | --- |
+| Abstand | `master` Vorfahr von `story` | `master` 4 Commits voraus (#835, #847, #849, #853), `story` 926 voraus |
+| Probemerge | „Bereits aktuell“ | **2 Textkonflikte**, 1 Anpassung ohne Textkonflikt (Abschnitt 2), Aufwand gering, erledigt auf `task/lb-integ-probe` |
+| Cosmos-Pin (Blocker 1) | Versuchsversion `3.0.97-zehos.0.g46aed0c` | **Erledigt:** Peter wählte E1 (b). `cosmos` `156842c8a` (#845, Merge-Commit) ist zugleich Story-Pin `3.0.97-zehos.6-smp.19` (`deploy/cosmos/COMMIT`, `VERSION`, `global.json`). Master-Pin bleibt bis zum Merge `smp.18`. |
+| Lint (Blocker 2) | shellcheck rot | **Erledigt** (`d83a653a4`): Lint im letzten Story-PR #855 grün |
+| CI auf `story` | Lint rot | PR #855 (Run 47335208060): 4 Python-Tests rot (`zehos.h`-Kopien in `pkgs/{classicube,doom,netsurf,rechner}`), behoben in `a473a9562`; danach kein CI-Lauf auf dem Story-Kopf. Lokal auf dem Probemerge 744/744 Python-Tests ok (3 übersprungen). |
+| Umfang | 642 Dateien, +95.493/−795 | 796 Dateien, +106.346/−32.289 (davon −30.500 `ProjektZeh/ThirdParty/wasm3`, entfernt in der Story) |
+
+## 2. Konflikte des Probemerge
+
+Beide Konflikte entstehen, weil #853 (#834, Netzworker) auf `master` die alte Datei `Runtime/Wasm/CosmosWasmNetwork.cs`
+ändert, die die Story in `Network/CosmosAppNetworkConnector.cs` umbenannt und auf Kontingente (`AppNetworkQuota`) für
+Wasm und Linux umgestellt hat.
+
+| Datei | Konflikt | Auflösung |
+| --- | --- | --- |
+| `ProjektZeh/Network/CosmosAppNetworkConnector.cs` | Story zählt Verbindungen je Quota, `master` zählt global nur nicht schließende und begrenzt gesamt auf 2 × 4 | Beides: je Quota zählen schließende Verbindungen nicht gegen `MaximumConnections`, Gesamtgrenze 2 × `MaximumConnections` je Quota. Zählung ohne Allokation unter `Gate` wie bisher. |
+| `ProjektZeh/Network/CosmosNetworkProbe.cs` | neue Rapid-Open/Close-Schritte aus `master` gegen den umbenannten Connector | Schritte aus `master` übernommen, Connector `CosmosAppNetworkConnector(WasmNetworkSession.Quota)` |
+| `ProjektZeh.Tests/WasmNetworkHostTests.cs` | kein Textkonflikt, aber alte Namen (`CosmosWasmNetworkConnector`, `WasmNetworkError`) | auf Story-Namen umgestellt |
+
+Folge für Linux: Ein Linux-Prozess (Quota `MaxRemote + ConnectorSlack` aus `LinuxInetRemote.NewQuota`) darf jetzt
+bis zu doppelt so viele Verbindungen im Worker halten, wenn der Worker mit dem Abräumen geschlossener Verbindungen
+im Rückstand ist. Der Reviewer soll prüfen, ob `ConnectorSlack` damit noch nötig ist (nur Bewertung, keine Änderung
+im Probemerge).
+
+Ohne Konflikt übernommen: `docs/PAKETSCHLUESSEL.md` (#847/#849), `docs/PACKAGE_FORMAT.md`, `docs/PAKETE_ERSTELLEN.md`,
+`docs/COSMOS_SUPPORT.md`, `docs/NETSURF.md`, `experiments/NetSurf.Wasi/frontend/zehos.c` (#835 Heap-Reserve).
+**Hinweis #835:** Die Heap-Reserve betrifft nur die Wasm-Fassung von NetSurf. Die Story hat den CI-Job `netsurf`
+(Wasm-Offlinepaket) entfernt; der Wasm-Bau von `zehos.c` läuft danach nicht mehr in `ci.yml`. Ob die native Fassung
+(`pkgs/netsurf/zehos_native.c`) dasselbe Problem hat (leere Folgeseite nach Abbruch), ist nicht geprüft.
+
+**Aufwand:** Die Auflösung steht auf `task/lb-integ-probe`. Für den echten Merge reicht es, `master` erneut in
+`story` zu mergen und dieselbe Auflösung zu nehmen (etwa 1 h mit Prüfung), solange auf `master` nichts Neues im
+Netzcode landet. Review: Senior, nur `CosmosAppNetworkConnector.Open`.
+
+## 3. Lokal geprüft auf `2952e4932` (Senior2, MSI)
+
+- Hosttests `dotnet test … --configuration Release -warnaserror`: 2.554/2.554 bestanden (51 s); Filter
+  `WasmNetworkHostTests` 24/24 (inklusive der zwei #834-Tests aus `master`).
+- Python-Tests `python3 -m unittest discover -s scripts/tests`: 744, OK (3 übersprungen).
+- Nativer Bau mit `-warnaserror`, Cosmos-Werkzeuge `3.0.97-zehos.6-smp.19`: Standard, LinuxRun
+  (`-p:ZehOSLinuxRun=true -p:ZehOSWasm=true`) und Recovery (`-p:ZehOSRecovery=true`) je 0 Warnungen, 0 Fehler.
+- Netzwerkprobe (`-p:ZehOSNetworkProbe=true`, `scripts/test-network.py`, QEMU mit `-accel kvm`, 512 MiB):
+  smp1 und smp4 je `NETWORK_PROBE PASS`, rc 0.
+- Nicht geprüft: shellcheck/actionlint (nicht installiert), Gast-Pflichtmatrix auf diesem Kopf, VMware, Windows.
+
+## 4. Prüfmatrix vor dem Merge
+
+Die Matrix aus Abschnitt 5 des Plans vom 3. Dezember lief vollständig auf `story` `2ff9d78d1` (Clerk und Senior2,
+3. Dezember: Bau, Desktop, Recovery, Installer, Wasm/Doom/AOT, Paket v2, Upgrade live, NetSurf, ClassiCube und Doom
+nativ, Linux-ABI, Fehler, OOM, JIT, KVM smp1/4 und TCG smp1; einzige Abweichung `--wasm-package` beim Rechner,
+seit K1-b gewollt). Seitdem hat die Story 88 Commits und 7 Kerneldateien geändert (+478/−13:
+`Kernel.cs`, `NativeWindowApp.cs`, `LinuxZehosDevice.cs`, `ZehosDeviceProtocol.cs`, `LinuxHome.cs`,
+`MountPointStore.cs`, `CosmosLinuxRun.cs`), dazu kommt der Netzcode aus diesem Probemerge.
+
+Deshalb auf dem endgültigen Merge-Kopf (`story` nach erneutem Merge von `master`) erneut:
+
+| Block | Lauf | Plattform | Grund |
+| --- | --- | --- | --- |
+| Desktop | `test-desktop-guest.py`, SMP-Matrix `e7e-matrix.json` | KVM smp1/4, TCG smp1 | `Kernel.cs`, `NativeWindowApp.cs` |
+| Recovery | Boot, Shell, F4 | KVM, CI `guest-recovery` | `Kernel.cs` |
+| Installer | Installer-ISO mit Gastablauf | KVM | am 3.12. nur gebaut, nicht gelaufen |
+| Wasm | Rechner, Doom (AOT), App-Speicher, NetSurf-Wasm mit #835 | KVM smp1/4 | Netzcode aus dem Merge |
+| Netz | Netzwerkprobe, `test-package2-guest.py`, Upgrade live | KVM smp1/4 | Netzcode aus dem Merge |
+| LinuxRun | `test-linux-all.py`, Fehler, OOM, JIT | KVM smp1/4, TCG smp1 | `CosmosLinuxRun.cs`, `LinuxHome.cs`, `MountPointStore.cs` |
+| Ladybird | Fenster, Netz, Absturz, Paket, Tabs (N7-B4), Frame-Typ 11 | KVM smp4, 2 GiB | `LinuxZehosDevice.cs`, Frame-Ereignis |
+| Nativ | NetSurf, ClassiCube, Doom | KVM smp1/4 | `zehos.h`-Kopien geändert |
+| VMware | Boot, Bild, Eingabe, Netz | VMware (Windows) | **offen**, nur Peter oder Lars |
+
+Erwartete Dauer auf MSI mit einem Gast zur Zeit: 3 bis 4 Stunden, in Stücken unter 40 Minuten (`run-bg.sh`).
+Volle Matrix an den Clerk, Wasm/Nativ-Blöcke an einen Engineer mit KVM.
+
+## 5. Was fehlt noch
+
+1. **Native Pakete veröffentlicht:** Ladybird, NetSurf nativ, ClassiCube, Doom nativ, Rechner nativ, musl, libcxx,
+   libzehos, openssl, libcurl, ca-certificates und toybox sind nur im Testrepo (`pkg native install … --from <Testrepo>`)
+   belegt. `native-packages.yml` baut nur `rechner` und `netsurf` und veröffentlicht nichts. Die Veröffentlichung ist
+   eine eigene Freigabe (Torentscheid N6-Z, 4.12.). Vorher: signieren nach `docs/PAKETSCHLUESSEL.md` (#849,
+   Signier-PC), v2-Katalog auf dem Paketserver (`deploy/package-repo/updater.sh`), Paketgröße (etwa 600 MB, neun
+   Pakete) gegen Ablage prüfen, alte v1-Clients weiter bedienen. Ohne veröffentlichte Pakete installiert ein Nutzer
+   nach dem Merge nichts davon; der Merge selbst hängt davon nicht ab (E2).
+2. **CI-Lauf auf dem Merge-Kopf:** Seit `a473a9562` lief keine CI auf der Story. Ein PR `story` → `master` startet sie;
+   erwartet grün (lokal Hosttests, Python-Tests, alle drei Bauarten).
+3. **CI-Lücke LinuxRun-Bau** (Plan 3.12., Abschnitt 4): weiterhin kein `ZehOSLinuxRun`-Bau in `ci.yml`. Entscheidung
+   Peter (Workflow-Änderung).
+4. **Doku:** README und Handbuch für den Standardbau (Plan 3.12., Abschnitt 6, Punkt 6) noch nicht nachgezogen.
+5. **Entscheidungen offen:** E2 Zeitpunkt (N6-Z ist seit 4.12. bestanden; N5-Z #795 prüfen), E3 Merge-Art
+   (Empfehlung weiter Merge-Commit), Lizenzen der Pakete (vor Veröffentlichung), VMware.
+
+## 6. Reihenfolge ab heute
+
+1. Review der Konfliktauflösung auf `task/lb-integ-probe` (Senior, nur `CosmosAppNetworkConnector.Open`).
+2. Lead mergt `master` in `story` mit dieser Auflösung (oder übernimmt `2952e4932`). Kopf festhalten.
+3. Gast-Pflichtmatrix (Abschnitt 4) auf diesem Kopf; Ergebnisse in diese Datei.
+4. Doku nachziehen (README, `docs/handbuch/`, ROADMAP-Etappe).
+5. PR `story/ladybird` → `master` mit Matrix und offenen Punkten, unabhängiges Review, CI grün.
+   Merge nur mit Freigabe von Peter oder Lars.
+6. Getrennt davon: Veröffentlichung der nativen Pakete mit eigener Freigabe.
