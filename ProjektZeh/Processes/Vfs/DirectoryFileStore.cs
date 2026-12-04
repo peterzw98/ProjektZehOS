@@ -518,6 +518,21 @@ internal sealed class DirectoryFileStore : ILinuxFileStore
         {
             using (StorageLock.Enter())
             {
+                // Ein Verzeichnisdeskriptor merkt sich nur den Pfad: Wurde der Ordner (oder ein Elternteil) danach durch einen Symlink
+                // ersetzt, folgte GetFileSystemEntries ihm aus der Wurzel heraus. Jeden Teil ohne Folgen auf "Ordner" prüfen.
+                for (int i = path.IndexOf('/'); path.Length > 0; i = path.IndexOf('/', i + 1))
+                {
+                    if (KindStorageLocked(i < 0 ? path : path.Substring(0, i)) != LinuxNodeKind.Directory)
+                    {
+                        return -LinuxErrno.ENOENT;
+                    }
+
+                    if (i < 0)
+                    {
+                        break;
+                    }
+                }
+
                 foreach (string entry in Directory.GetFileSystemEntries(Full(path)))
                 {
                     string name = Path.GetFileName(entry);
