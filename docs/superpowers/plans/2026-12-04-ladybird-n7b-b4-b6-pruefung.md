@@ -1,0 +1,45 @@
+# Ladybird N7-B4 bis B6 nach dem Torlauf prüfen
+
+Stand 4. Dezember 2026. Bau und Gastläufe beginnen nach der Freigabe des Bauplatzes durch den Lead. Der [N7-B-Plan](2026-12-02-ladybird-n7b-oberflaeche.md) und der [freigegebene Oberflächenentwurf](../../design/ladybird-browser-ui.html) liefern Raster und Abnahmekriterien.
+
+## Zwischenstände und Reihenfolge
+
+| Stufe | Branch und geprüfter Kopf | Patch |
+| --- | --- | --- |
+| B4 Tabs | `task/lb-n7-b4-tabs` `9ffea00d` | `ui-zehos-7-tabs.patch` |
+| B5 Lesezeichen | `task/lb-n7-b5-lesezeichen` `de5023bb` | `ui-zehos-8-lesezeichen.patch` setzt B4 voraus |
+| B6 Downloads | `task/lb-n7-b6-downloads` `f1f42209` | `ui-zehos-9-downloads.patch` setzt B4 und B5 voraus |
+
+Die drei veröffentlichten Patches ließen sich in der Reihenfolge 7 → 8 → 9 auf einer frischen Kopie der mit den vorherigen Rezeptpatches vorbereiteten Quellen aus Ladybird `6fba5b78` anwenden. Die resultierenden Dateien waren bytegleich zur Arbeitskopie. Auf Story `36b398be` bestanden 47 vorhandene Python-Hosttests, einer wurde übersprungen. Die neu vorbereiteten C++-Tests und die Frontend-Bauten stehen aus.
+
+1. Einen gemeinsamen Prüfbranch vom freigegebenen Story-Kopf erstellen. Die Zwischenstände in der Reihenfolge B4, B5, B6 übernehmen und die Einträge im gemeinsamen C++-Testskript erhalten. Jede Stufe mit Git-Kopf, Ladybird-Pin, ISO-Hash, Paket-Hash und den Ergebnissen der folgenden Schritte markieren. Die Story bekommt einen geprüften Stand nach Review und Projektfreigabe.
+2. Die C++-Hosttests beim ersten verfügbaren Bauplatz starten. `bash pkgs/ladybird/tests/chrome-draw/run-host.sh` muss die vorhandenen Zeichen-, Adress- und Suchtests sowie die neuen Layout-, TSV- und Fortschrittstests ausführen. `python3 -m unittest discover -s scripts/tests -p 'test_ladybird*.py'` prüft die Python-Helfer.
+3. B4 als P2 bauen und prüfen. Anschließend B5 als P3 hinzufügen. B6 zuletzt hinzufügen, da sein Pfad und seine Statusänderungen zusätzlich Hub und LibWebView betreffen. Das [Paketrezept](../../../pkgs/ladybird/README.md) mit `N6_WITH_ZEHOS_FRONTEND=1` und `ZEHOS_JS_JIT=0` verwenden. Je Stufe ein separates lokales Testrepo mit `build-ladybird-test-repo.py --with-frontend --strip` und eine frische Kopie der Testplatte verwenden. Die vom Torlauf verwendeten Images und Repos bleiben verfügbar.
+
+## Gastprüfungen
+
+Für jede Stufe sind drei nacheinander ausgeführte KVM-Läufe mit vier vCPUs vorgesehen. Das [Fensterskript](../../../scripts/test-ladybird-window-guest.py) kennt `--chrome P2` und `--chrome P3`. Seine vorhandenen Fenster- und Eingabeprüfungen ergänzen die nachstehenden Abläufe. Der Bericht hält QEMU-Version, Kernelkopf, vCPU-Zahl, Gast-RAM, Referenz-Hashes je Stufe und die Ergebnisse jedes Laufs fest.
+
+| Stufe | Ablauf und Abnahme | Zeitbedarf bei warmem Cache |
+| --- | --- | --- |
+| B4 | Drei Tabs mit Plus, Strg+T und `target=_blank` öffnen. Titel, Fokus, Wechsel per Maus und Strg+Bild↑/↓ sowie Schließen per Kreuz und Strg+W prüfen. Einen separaten Überlauffall mit acht Tabs und ausreichend Gast-RAM starten. Aktiver Tab bleibt sichtbar, Pfeile und Enter bedienen die Liste. `about:blank`, Größenänderung mit anschließendem Klick und `window.close()` einbeziehen. WebContent-PIDs vor und nach dem gezielten Absturz vergleichen. Tabs in anderen Prozessen bleiben bedienbar, geteilte Prozesse bei `_blank` festhalten. PSS des Prozessverbunds mit einem und drei Tabs über `smaps_rollup` messen und die vorläufige Grenze von acht Tabs anhand dieser Werte bewerten. | Bau 10–20 min, Gast 15–25 min |
+| B5 | Mit dem nachstehend beschriebenen Test-Home über Stern und Strg+D Lesezeichen setzen und entfernen. Browser schließen, im selben Test-Home starten und TSV sowie Leiste prüfen. Überlauf und beschädigte Datei testen. Die kaputte Datei bleibt bytegleich, die leere Leiste bleibt bedienbar und der Lesefehler steht im Protokoll. Zweiten Start mit `HOME=/` durchführen und das Nur-Lese-Verhalten prüfen. | Bau 10–20 min, Gast 15–25 min |
+| B6 | Eine 1-MiB-Datei vom lokalen Testserver herunterladen und SHA-256 im Test-Home gegen das Original prüfen. Den ursprünglichen Namen mit einer bekannten Datei vorbelegen und beide Dateien nach einem zweiten Download vergleichen. Einen laufenden Download abbrechen und die Protokolle sowie temporären Dateien prüfen. Einen nachweislichen GET mit abgebrochenem Antwortkörper auslösen, Fehlergrund im Panel lesen und nach Wiederherstellung des Servers erneut laden. Für eine POST-Antwort mit Abbruch prüfen, dass kein neuer GET angeboten wird. „Entfernen“ nimmt den Eintrag aus der Liste und erhält die gespeicherte Datei. Die Seite behält ihre Größe. | Bau 15–35 min, Gast 15–30 min |
+
+Zusätzlich je Stufe Fensterschließen, ein zweites Fenster, Shell und F4/Esc-Recovery prüfen. Esc bleibt für Recovery reserviert. Das Tab-Menü schließt in dieser Stufe per Klick neben die Liste oder auf den Pfeil. Nach gültigen KVM-Ergebnissen je einen TCG-Vorlauf mit einer vCPU sowie VMware prüfen, sobald die Zielumgebung verfügbar ist. Offene Plattformläufe im Bericht nennen. Bei kaltem Cache für den ersten Vollbau rund 80 Minuten einplanen. Der Eintrag ist eine Schätzung auf Basis des [N6-Paketbaus](../../../pkgs/ladybird/ABNAHME.md), keine Laufzeitmessung für B4 bis B6.
+
+## Separater B5/B6-Gastprüfpfad
+
+Den Fensterstart für eine Test-ISO mit einem Test-Benutzerordner `/home/lb-test` versehen. Die Testvorrichtung verwendet eine gesonderte Kopie einer beschreibbaren FAT32-Datenplatte. Dieselbe Kopie bleibt für beide Browserstarts des Persistenzfalls eingebunden. Der Teststart muss den normalen nativen Fenster-Hub und die Pakete des Prüfbranches verwenden. Er erhält `HOME=/home/lb-test` und eine ausschließlich auf diesen Testordner beschränkte Einbindung aus dem Datenimage. Vor der ersten vollständigen Browserprobe eine Datei vom Testprozess schreiben, den Prozess beenden und beim nächsten Start den unveränderten Inhalt lesen. Die Testvorrichtung ist noch zu implementieren.
+
+`run --pkg HOME=/home/lb-test …` setzt die Variable für einen Shell-Start. Dieser Pfad hat eine flüchtige Paketwurzel und richtet keinen nativen Fenster-Hub ein. Er belegt daher weder den Fensterstart noch die Persistenz zwischen Starts. Die Prüfung mit dem Test-Home belegt die Browserfunktionen. Die gesonderte Abnahme des regulären Menüstarts bleibt bis zum Kernel-Block offen.
+
+## Vorgeschlagener Kernel-Block für Peter: persistentes Benutzer-Home beim Paketstart
+
+**Befund.** In [`CosmosLinuxRun.LoadAndRun`](../../../ProjektZeh/Runtime/CosmosLinuxRun.cs) erhält ein natives Fensterprogramm `PackageRootStore` mit einem `MemoryFileStore` für Schreibzugriffe. [`LinuxRunEnvironment`](../../../ProjektZeh/Processes/LinuxRunEnvironment.cs) liefert `HOME=/`. Im Menüstart fehlen dadurch sowohl `/home/<benutzer>` als auch dessen Persistenz. Der Paketbuilder erteilt Ladybird derzeit `net`. Der vorhandene `/save`-Pfad ist auf die separate Storage-Capability, ein angemeldetes Konto und eine eingebundene Datenplatte beschränkt. [Paketbuilder](../../../scripts/build-ladybird-test-repo.py) · [Paketwurzel](../../../ProjektZeh/Processes/Vfs/PackageRootStore.cs) · [SaveMountStore und SaveFileStore](../../../ProjektZeh/Processes/Vfs/SaveFileStore.cs)
+
+**Schnittstelle.** Für den autorisierten nativen Desktopstart erhält der Browser den aufgelösten Benutzerordner als absolutes `HOME=/home/<benutzer>`. Der VFS-Pfad `/home/<benutzer>` verweist über eine begrenzte Einbindung auf den persistenten Ordner dieses Kontos. Paketdateien behalten ihre bestehenden Rechte. Der Kernel-Block prüft vor der Umsetzung, welche Teile von `MountSave`, `SaveMountStore`, `AppSaveEnvironment` und `DirectoryFileStore` wiederverwendbar sind. Peter entscheidet über Berechtigung und Reichweite der Einbindung. Der Block umfasst Änderungen am nativen Start und seiner Umgebung sowie die zugehörigen VFS- und Hosttests. [Technische Vorgaben für die vorhandenen Dateisysteme](../../LINUX_ABI.md)
+
+**Abnahme.** Derselbe Menüeintrag startet dreimal in frischen Prozessen mit identischem Benutzerordner. Ein Lesezeichen und eine heruntergeladene Datei überstehen Browserneustart und Neustart von ZehOS. Der Download-Hash bleibt gleich. Ein zweites Konto erhält seinen eigenen Ordner. Ohne angemeldetes Konto oder bei ausgehängter Datenplatte bleibt B5 im Nur-Lese-Modus und B6 zeigt den Zielordnerfehler. Verweise aus dem Benutzerordner dürfen den zugewiesenen Speicherbereich nicht verlassen. Die Prüfung umfasst Hosttests, KVM und VMware. Der Aufwand für diesen Kernel-Block und die Testvorrichtung ist in den obigen Zeiten nicht enthalten.
+
+**Spätere Kernel-Option.** `renameat2` unterstützt in ZehOS derzeit Flags `0`. In B6 verwendet das bestehende LibFileSystem daher seinen exklusiven Kopierpfad, der das Ziel während des Kopierens kurz sichtbar machen kann. Atomarer Schutz vor Überschreiben beim Umbenennen kann als eigener Kernel-Block bewertet werden. Der B6-Nachweis prüft bereits, dass ein namensgleiches Original erhalten bleibt. [Linux-ABI](../../LINUX_ABI.md)
