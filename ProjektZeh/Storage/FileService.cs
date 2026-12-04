@@ -1021,6 +1021,32 @@ internal sealed class FileService
         return allowed;
     }
 
+    /// <summary>
+    /// Review #862, Befund 6: Vor <see cref="AuthorizeProcessRoot(string, out int)"/> nach einem Lauf rufen. <paramref name="names"/> sind die
+    /// Namen (relativ zu <paramref name="directory"/>, mit '/'), die das Programm angelegt, entfernt oder umbenannt hat; ihre Rechteeinträge
+    /// (und die darunter) entfallen oder werden auf den Eigentümer allein zurückgesetzt (<see cref="FileAccessControl.ResetChangedNames"/>),
+    /// damit eine neue Datei keine Freigabe einer entfernten erbt. Nur für den Eigentümer des Ordners, sonst geschieht nichts (wie bei
+    /// der Zuordnung). Ein Fehler beim Speichern ist im Ergebnis; der strengere Stand bleibt im Speicher.
+    /// </summary>
+    public ResultErr ResetProcessRootNames(string directory, IReadOnlyCollection<string> names, bool overflowed, out int reset)
+    {
+        int count = 0;
+        ResultErr result = StorageLock.Run(() =>
+        {
+            if (access == null || session?.UserId == null) return FileAccessControl.Denied();
+            var resolved = ResolvePath(directory);
+            if (!resolved.IsOK()) return resolved.Status;
+            string root = resolved.Value!;
+            if (!access.IsOwner(root, session.UserId)) return ResultErr.CreateSuccess();
+            var absolute = new List<string>(names.Count);
+            foreach (string name in names)
+                absolute.Add(root + Path.DirectorySeparatorChar + name.Replace('/', Path.DirectorySeparatorChar));
+            return access.ResetChangedNames(root, session.UserId, absolute, overflowed, p => File.Exists(p) || Directory.Exists(p), out count);
+        });
+        reset = count;
+        return result;
+    }
+
     private ResultErr AuthorizeProcessRootStorageLocked(string directory, List<string>? unassigned)
     {
         if (access == null || session?.UserId == null) return FileAccessControl.Denied();

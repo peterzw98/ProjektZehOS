@@ -204,4 +204,60 @@ public sealed class DirectoryFileStoreEntryTests
             Directory.Delete(tmp, true);
         }
     }
+
+    private static readonly string[] AB = ["a", "b"], BDL = ["b", "d", "l"];
+
+    [TestMethod]
+    public void JournalNamesCreatedRemovedAndRenamedEntriesButNotReads()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Inconclusive("Die Wurzel ist ein Pfad mit '/' wie im Kernel.");
+        }
+
+        (string tmp, DirectoryFileStore store) = Disk(1L << 20);
+        try
+        {
+            var journal = store.Journal = new NameJournal(StringComparison.Ordinal);
+            Assert.AreEqual(0L, store.CreateFile("a", 0x1A4, out ILinuxStoreFile? a));
+            a!.Close();
+            Assert.AreEqual(0L, store.CreateFile("b", 0x1A4, out ILinuxStoreFile? b));
+            b!.Close();
+            CollectionAssert.AreEquivalent(AB, journal.Names());
+
+            journal = store.Journal = new NameJournal(StringComparison.Ordinal);
+            Assert.AreEqual(0L, store.OpenFile("a", false, out ILinuxStoreFile? read));
+            read!.Close();
+            Assert.AreEqual(0L, store.Lookup("a", out _));
+            Assert.AreEqual(0L, store.List("", out _));
+            Assert.AreEqual(0, journal.Names().Length, "Lesen merkt nichts");
+
+            Assert.AreEqual(0L, store.Rename("a", "b")); // ersetzt b durch Umbenennen: alter, neuer und ersetzter Name
+            CollectionAssert.AreEquivalent(AB, journal.Names());
+
+            journal = store.Journal = new NameJournal(StringComparison.Ordinal);
+            Assert.AreEqual(0L, store.DeleteFile("b"));
+            Assert.AreEqual(0L, store.CreateDirectory("d", 0x1ED));
+            Assert.AreEqual(0L, store.CreateSymlink("l", "d"));
+            Assert.AreEqual(0L, store.DeleteDirectory("d"));
+            Assert.AreEqual(-E.ENOENT, store.DeleteFile("fehlt"), "ein Fehlschlag merkt nichts");
+            CollectionAssert.AreEquivalent(BDL, journal.Names());
+        }
+        finally
+        {
+            Directory.Delete(tmp, true);
+        }
+    }
+
+    [TestMethod]
+    public void JournalOverflowsInsteadOfGrowing()
+    {
+        var journal = new NameJournal(StringComparison.OrdinalIgnoreCase);
+        for (int i = 0; i < NameJournal.MaximumNames; i++) journal.Add("n" + i);
+        journal.Add("N0"); // schon bekannt (ohne Beachtung der Schreibweise): kein Überlauf
+        Assert.IsFalse(journal.Overflowed);
+        journal.Add("zu-viel");
+        Assert.IsTrue(journal.Overflowed);
+        Assert.IsTrue(journal.Names().Length <= NameJournal.MaximumNames);
+    }
 }

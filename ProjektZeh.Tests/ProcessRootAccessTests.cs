@@ -236,6 +236,132 @@ public sealed class ProcessRootAccessTests
         finally { Directory.Delete(root, true); }
     }
 
+    // Review #862, Befund 6: Alice teilt eine Datei in Downloads mit Bob; ein Programm entfernt oder ersetzt sie.
+    private static (string Root, string Downloads, FileAccessControl Access, FileService Alice) SharedDownloads(params string[] files)
+    {
+        string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        string alice = Path.Combine(root, "home", "alice");
+        string downloads = Path.Combine(alice, "Downloads");
+        Directory.CreateDirectory(downloads);
+        var access = NewAccess(root);
+        foreach (string parent in new[] { Path.Combine(root, "home"), alice, downloads })
+        {
+            access.Assign(parent, "1");
+            access.Grant(parent, "*", FilePermission.Read); // damit Bob bis zur Datei durchkommt; Prüfung hängt an der Datei selbst
+        }
+
+        foreach (string name in files)
+        {
+            string path = Path.Combine(downloads, name);
+            File.WriteAllText(path, "x");
+            access.Assign(path, "1");
+            access.Grant(path, "2", FilePermission.Read);
+        }
+
+        return (root, downloads, access, new FileService(root, access: access, session: new UserSession("1", "alice", false, alice)));
+    }
+
+    [TestMethod]
+    public void RemovedNameLosesItsEntryAndReplacedNameLosesItsGrants()
+    {
+        (string root, string downloads, FileAccessControl access, FileService alice) = SharedDownloads("weg.txt", "neu.txt", "bleibt.txt");
+        try
+        {
+            File.Delete(Path.Combine(downloads, "weg.txt"));
+            File.WriteAllText(Path.Combine(downloads, "neu.txt"), "anderer Inhalt");
+            Assert.IsTrue(alice.ResetProcessRootNames(downloads, new[] { "weg.txt", "neu.txt", "ohne-eintrag" }, false, out int reset).IsOK());
+            Assert.AreEqual(2, reset);
+            Assert.IsFalse(access.Contains(Path.Combine(downloads, "weg.txt")));
+            Assert.IsTrue(access.IsOwner(Path.Combine(downloads, "neu.txt"), "1"));
+            Assert.IsFalse(access.Check(new UserSession("2", "bob", false, root), Path.Combine(downloads, "neu.txt"), FilePermission.Read).IsOK(), "die alte Freigabe gilt nicht für den neuen Inhalt");
+            Assert.IsTrue(access.Check(new UserSession("2", "bob", false, root), Path.Combine(downloads, "bleibt.txt"), FilePermission.Read).IsOK(), "andere Einträge bleiben");
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [TestMethod]
+    public void UntouchedEntryKeepsItsGrant()
+    {
+        (string root, string downloads, FileAccessControl access, FileService alice) = SharedDownloads("a.txt", "b.txt");
+        try
+        {
+            Assert.IsTrue(alice.ResetProcessRootNames(downloads, new[] { "a.txt" }, false, out int reset).IsOK());
+            Assert.AreEqual(1, reset);
+            Assert.IsTrue(access.Check(new UserSession("2", "bob", false, root), Path.Combine(downloads, "b.txt"), FilePermission.Read).IsOK(), "b.txt ist unberührt");
+            Assert.IsFalse(access.Check(new UserSession("2", "bob", false, root), Path.Combine(downloads, "a.txt"), FilePermission.Read).IsOK());
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [TestMethod]
+    public void RemovedFolderTakesEntriesBelowItAndCaseDoesNotMatterOnFat()
+    {
+        (string root, string downloads, FileAccessControl access, FileService alice) = SharedDownloads("Ordner.txt");
+        try
+        {
+            string folder = Path.Combine(downloads, "Ordner");
+            Directory.CreateDirectory(folder);
+            access.Assign(folder, "1");
+            access.Assign(Path.Combine(folder, "darin.txt"), "1"); // Datei fehlt längst: Ordner wurde ersetzt
+            Assert.IsTrue(alice.ResetProcessRootNames(downloads, new[] { "ordner" }, false, out int reset).IsOK());
+            Assert.AreEqual(2, reset, "Ordner (anderer Schreibweise) und der Eintrag darunter");
+            Assert.IsFalse(access.Contains(Path.Combine(folder, "darin.txt")));
+            Assert.IsTrue(access.Contains(Path.Combine(downloads, "Ordner.txt")), "Namensanfang ist kein Oberordner");
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [TestMethod]
+    public void OverflowResetsEverythingBelowTheFolderButNothingOutside()
+    {
+        (string root, string downloads, FileAccessControl access, FileService alice) = SharedDownloads("a.txt", "b.txt");
+        try
+        {
+            string outside = Path.Combine(root, "home", "alice", "anders.txt");
+            File.WriteAllText(outside, "x");
+            access.Assign(outside, "1");
+            access.Grant(outside, "2", FilePermission.Read);
+            Assert.IsTrue(alice.ResetProcessRootNames(downloads, Array.Empty<string>(), true, out int reset).IsOK());
+            Assert.AreEqual(2, reset);
+            var bob = new UserSession("2", "bob", false, root);
+            Assert.IsFalse(access.Check(bob, Path.Combine(downloads, "a.txt"), FilePermission.Read).IsOK());
+            Assert.IsFalse(access.Check(bob, Path.Combine(downloads, "b.txt"), FilePermission.Read).IsOK());
+            Assert.IsTrue(access.Contains(downloads), "der Ordner selbst bleibt");
+            Assert.IsTrue(access.Check(bob, outside, FilePermission.Read).IsOK(), "außerhalb unverändert");
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [TestMethod]
+    public void NonOwnerSessionResetsNothing()
+    {
+        (string root, string downloads, FileAccessControl access, FileService alice) = SharedDownloads("a.txt");
+        try
+        {
+            var admin = new FileService(root, access: access, session: new UserSession("0", "admin", true, root));
+            Assert.IsTrue(admin.ResetProcessRootNames(downloads, new[] { "a.txt" }, true, out int reset).IsOK());
+            Assert.AreEqual(0, reset);
+            Assert.IsTrue(access.Check(new UserSession("2", "bob", false, root), Path.Combine(downloads, "a.txt"), FilePermission.Read).IsOK());
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [TestMethod]
+    public void FailedSaveKeepsTheStricterMemoryStateAndReportsIt()
+    {
+        (string root, string downloads, FileAccessControl access, FileService alice) = SharedDownloads("a.txt");
+        try
+        {
+            access.PersistAdopted = () => ResultErr.CreateFailure(ResultCode.Failure, "Platte voll");
+            ResultErr result = alice.ResetProcessRootNames(downloads, new[] { "a.txt" }, false, out int reset);
+            Assert.IsFalse(result.IsOK());
+            Assert.AreEqual(1, reset);
+            Assert.IsFalse(access.Check(new UserSession("2", "bob", false, root), Path.Combine(downloads, "a.txt"), FilePermission.Read).IsOK(), "keine Rücknahme: die alte Freigabe bleibt weg");
+            Assert.IsTrue(access.IsReady, "Verwaltung bleibt offen");
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     private static FileAccessControl NewAccess(string root)
     {
         var access = new FileAccessControl(root);

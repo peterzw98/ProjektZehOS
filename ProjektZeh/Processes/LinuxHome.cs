@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using ProjektZeh.Processes.Vfs;
 using ProjektZeh.Security;
 using ProjektZeh.Shared;
 
@@ -167,7 +168,8 @@ internal static class LinuxHome
     /// Vom Kernel gesetzt (Review #862, Befund 21): ordnet nach einem Lauf die neuen Einträge in den Ordnern aus
     /// <paramref name="folders"/> dem Konto zu, damit der Dateimanager Downloads zeigt. Auf der Hauptschleife rufen (dort schreiben Login
     /// und Logout das Konto); ist die Sitzung des Starts nicht mehr als dasselbe Konto angemeldet (<see cref="StillLoggedIn"/>), geschieht nichts, und der nächste Start desselben Kontos
-    /// holt es über <see cref="Prepare"/> nach.
+    /// holt es über <see cref="Prepare"/> nach. <paramref name="journals"/> hat je Ordner das Namensjournal des Laufs oder null (Befund 6:
+    /// Der Kernel setzt vor der Zuordnung die Rechte der Namen zurück, die das Programm angelegt, entfernt oder umbenannt hat).
     /// </summary>
-    public static Action<LinuxHomeAccount, string[]>? Adopt { get; set; }
+    public static Action<LinuxHomeAccount, string[], NameJournal?[]>? Adopt { get; set; }
 }

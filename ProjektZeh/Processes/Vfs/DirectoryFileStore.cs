@@ -132,6 +132,9 @@ internal sealed class DirectoryFileStore : ILinuxFileStore
     // FAT kennt keine Modi: Vorhandene Dateien gelten als ausführbar (0755, schreibgeschützt 0555), damit execve sie startet. Dateien,
     // die der Prozess selbst anlegt, behalten den Modus aus open (V26: execve einer 0644-Datei ist -EACCES wie unter Linux).
     private const uint DirectoryMode = 0x1ED, FileMode = 0x1ED, ReadOnlyFileMode = 0x16D;
+    /// <summary>Review #862, Befund 6: Wenn gesetzt, merkt sich der Speicher angelegte, entfernte und umbenannte Namen (nur Erfolge). Vor der Nutzung setzen.</summary>
+    public NameJournal? Journal { get; set; }
+
     private readonly Dictionary<string, uint> _createdModes = new(StringComparer.OrdinalIgnoreCase);
     private readonly string _root;
     private readonly ILinuxDiskLinks _links;
@@ -615,6 +618,7 @@ internal sealed class DirectoryFileStore : ILinuxFileStore
                     file = new DiskFile(this, stream, AttachStorageLocked(path));
                     _createdModes[path] = mode & LinuxMode.PermissionMask;
                     created = true;
+                    Journal?.Add(path);
                     return 0;
                 }
                 finally
@@ -658,6 +662,7 @@ internal sealed class DirectoryFileStore : ILinuxFileStore
                 {
                     Directory.CreateDirectory(Full(path));
                     created = true;
+                    Journal?.Add(path);
                     return 0;
                 }
                 finally
@@ -700,6 +705,7 @@ internal sealed class DirectoryFileStore : ILinuxFileStore
                 try
                 {
                     created = _links.CreateSymlinkStorageLocked(Full(path), target);
+                    if (created) Journal?.Add(path);
                     return created ? 0 : -LinuxErrno.EPERM;
                 }
                 finally
@@ -743,6 +749,7 @@ internal sealed class DirectoryFileStore : ILinuxFileStore
                 long freed = kind == LinuxNodeKind.File ? new FileInfo(Full(path)).Length : 0;
                 File.Delete(Full(path));
                 DetachStorageLocked(path, freed);
+                Journal?.Add(path);
                 return 0;
             }
         }
@@ -776,6 +783,7 @@ internal sealed class DirectoryFileStore : ILinuxFileStore
 
                 Directory.Delete(Full(path), false);
                 GrownBytes -= EntryCostBytes;
+                Journal?.Add(path);
                 return 0;
             }
         }
@@ -811,6 +819,8 @@ internal sealed class DirectoryFileStore : ILinuxFileStore
 
                 if (renamed == 0)
                 {
+                    Journal?.Add(from);
+                    Journal?.Add(to);
                     MoveCreatedModesUnder(from, to);
                 }
 

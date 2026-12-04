@@ -343,14 +343,23 @@ public sealed class Kernel : Sys.Kernel
     /// Benutzer kann sie weder oeffnen noch loeschen. Nur, wenn die Sitzung des Starts noch als dasselbe Konto angemeldet ist (sonst beim naechsten Start in
     /// PrepareLinuxHome); laeuft auf der Hauptschleife wie Login und Logout.
     /// </summary>
-    private void AdoptLinuxHome(Processes.LinuxHomeAccount account, string[] folders)
+    private void AdoptLinuxHome(Processes.LinuxHomeAccount account, string[] folders, Processes.Vfs.NameJournal?[] journals)
     {
         if (!accounts.IsDataMounted() || !Processes.LinuxHome.StillLoggedIn(account)) return;
         var files = new FileService(account.Directory, access: accounts.Access, session: account.Session,
             diskSpace: CosmosSystemInfo.DiskSpace, directoryEntryLimit: CosmosDirectoryEntryLimit.ForDirectory);
-        foreach (string folder in folders)
+        for (int i = 0; i < folders.Length; i++)
         {
+            string folder = folders[i];
             if (!Processes.LinuxHome.AdoptsEntries(folder)) continue;
+            // Befund 6: Namen, die das Programm entfernt, ersetzt oder umbenannt hat, behalten ihren alten Eintrag nicht (sonst erbte
+            // eine neue Datei die Freigaben einer entfernten). Ohne Journal (Lauf ohne Einhängung) gibt es nichts zurückzusetzen.
+            if (journals[i] is { } journal)
+            {
+                var reset = files.ResetProcessRootNames(account.Directory + "/" + folder, journal.Names(), journal.Overflowed, out int resetCount);
+                if (!reset.IsOK()) systemLog.Error("Storage", $"Rechte in {folder} nach dem Lauf nicht gespeichert (im Speicher zurueckgesetzt, nach Neustart gelten die alten bis zum naechsten Speichern): {reset.Message}");
+                else if (resetCount > 0) systemLog.Information("Storage", $"{resetCount} Rechteeintraege in {folder} zurueckgesetzt (vom Programm entfernt oder ersetzt).");
+            }
             var allowed = files.AuthorizeProcessRoot(account.Directory + "/" + folder, out int adopted);
             if (adopted > 0) systemLog.Information("Storage", $"{adopted} neue Eintraege in {folder} dem Konto {account.Name} zugeordnet.");
             else if (!allowed.IsOK()) systemLog.Error("Storage", $"Eintraege in {folder} nicht zugeordnet: {allowed.Message}");
