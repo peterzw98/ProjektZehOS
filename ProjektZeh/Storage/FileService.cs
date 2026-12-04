@@ -1027,6 +1027,10 @@ internal sealed class FileService
     /// (und die darunter) entfallen oder werden auf den Eigentümer allein zurückgesetzt (<see cref="FileAccessControl.ResetChangedNames"/>),
     /// damit eine neue Datei keine Freigabe einer entfernten erbt. Nur für den Eigentümer des Ordners, sonst geschieht nichts (wie bei
     /// der Zuordnung). Ein Fehler beim Speichern ist im Ergebnis; der strengere Stand bleibt im Speicher.
+    /// Grenze: Überschreibt das Programm eine vorhandene, freigegebene Datei an Ort und Stelle (öffnen, kürzen, schreiben), bleibt die
+    /// Freigabe; der Benutzer hat diesen Namen freigegeben, und das Programm handelt mit seinen Rechten. Gehört ein ersetzter Eintrag
+    /// unter dem Ordner einem anderen Konto (nur ein Administrator bekommt so einen Ordner als Wurzel), geht er an den Eigentümer des
+    /// Ordners, weil dessen Programm den Inhalt neu geschrieben hat.
     /// </summary>
     public ResultErr ResetProcessRootNames(string directory, IReadOnlyCollection<string> names, bool overflowed, out int reset)
     {
@@ -1038,6 +1042,10 @@ internal sealed class FileService
             if (!resolved.IsOK()) return resolved.Status;
             string root = resolved.Value!;
             if (!access.IsOwner(root, session.UserId)) return ResultErr.CreateSuccess();
+            // Wie die Zuordnung nur mit dem Schreibrecht auf /data: Während Aushängen oder Migration ändert niemand die Rechtedatei.
+            // Der Stand im Speicher wird beim nächsten Einbinden neu geladen; das Journal dieses Laufs entfällt dann.
+            using var writer = access.TryBeginWrite?.Invoke();
+            if (access.TryBeginWrite != null && writer == null) return ResultErr.CreateFailure(ResultCode.Failure, MigrationWriteGate.BusyMessage);
             var absolute = new List<string>(names.Count);
             foreach (string name in names)
                 absolute.Add(root + Path.DirectorySeparatorChar + name.Replace('/', Path.DirectorySeparatorChar));

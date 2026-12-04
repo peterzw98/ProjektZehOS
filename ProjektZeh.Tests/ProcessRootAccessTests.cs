@@ -279,6 +279,55 @@ public sealed class ProcessRootAccessTests
         finally { Directory.Delete(root, true); }
     }
 
+    private sealed class WriteLease : IDisposable
+    {
+        public void Dispose() { }
+    }
+
+    [TestMethod]
+    public void ResetChangesNothingWhileTheDataDriveIsBlockedForWriting()
+    {
+        // Gegenreview zu Befund 6 (P2): Wie die Zuordnung ändert das Zurücksetzen die Rechtedatei nur mit dem Schreibrecht auf /data.
+        // Während Aushängen oder Migration bleibt alles, wie es ist, und der Aufrufer bekommt den Fehler.
+        string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        string home = Path.Combine(root, "alice");
+        string downloads = Path.Combine(home, "Downloads");
+        string shared = Path.Combine(downloads, "a.txt");
+        Directory.CreateDirectory(downloads);
+        File.WriteAllText(shared, "neu");
+        bool blocked = false;
+        int saved = 0;
+        try
+        {
+            var access = new FileAccessControl(root, StringComparison.Ordinal, null, () => blocked ? null : new WriteLease());
+            access.Initialize();
+            access.Persist = () => { saved++; return ResultErr.CreateSuccess(); };
+            access.Assign(root, "0");
+            access.Grant(root, "*", FilePermission.Read);
+            access.Assign(home, "1");
+            access.Grant(home, "*", FilePermission.Read);
+            access.Assign(downloads, "1");
+            access.Grant(downloads, "*", FilePermission.Read);
+            access.Assign(shared, "1");
+            access.Grant(shared, "2", FilePermission.Read);
+            var alice = new FileService(root, access: access, session: new UserSession("1", "alice", false, home));
+            var bob = new UserSession("2", "bob", false, root);
+
+            blocked = true;
+            Assert.IsFalse(alice.ResetProcessRootNames(downloads, new[] { "a.txt" }, false, out int reset).IsOK());
+            Assert.AreEqual(0, reset);
+            Assert.AreEqual(0, saved, "nichts gespeichert");
+            Assert.IsTrue(access.Check(bob, shared, FilePermission.Read).IsOK(), "nichts geändert, solange /data gesperrt ist");
+
+            blocked = false;
+            Assert.IsTrue(alice.ResetProcessRootNames(downloads, new[] { "a.txt" }, false, out reset).IsOK());
+            Assert.AreEqual(1, reset);
+            Assert.AreEqual(1, saved);
+            Assert.IsFalse(access.Check(bob, shared, FilePermission.Read).IsOK());
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     [TestMethod]
     public void UntouchedEntryKeepsItsGrant()
     {
