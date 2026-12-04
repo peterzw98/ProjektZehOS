@@ -135,7 +135,9 @@ internal sealed class DirectoryFileStore : ILinuxFileStore
     /// <summary>Review #862, Befund 6: Wenn gesetzt, merkt sich der Speicher angelegte, entfernte und umbenannte Namen (nur Erfolge). Vor der Nutzung setzen.</summary>
     public NameJournal? Journal { get; set; }
 
-    private readonly Dictionary<string, uint> _createdModes = new(StringComparer.OrdinalIgnoreCase);
+    // Review #862 Befund 10: Schlüssel nach der Namensregel des Laufwerks wie _openEntries; fest ohne Groß-/Kleinschreibung teilten sich
+    // auf ext2 "a" und "A" einen Modus (auch die Ausführbarkeit).
+    private readonly Dictionary<string, uint> _createdModes;
     private readonly string _root;
     private readonly ILinuxDiskLinks _links;
 
@@ -171,6 +173,7 @@ internal sealed class DirectoryFileStore : ILinuxFileStore
         QuotaBytes = quotaBytes;
         StringComparer comparer = nameComparison == StringComparison.Ordinal ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
         _openEntries = new Dictionary<string, OpenEntry>(comparer);
+        _createdModes = new Dictionary<string, uint>(comparer);
         _pendingPaths = new Dictionary<string, OpenEntry>(comparer);
     }
 
@@ -303,6 +306,8 @@ internal sealed class DirectoryFileStore : ILinuxFileStore
     public int GrowSteps { get; private set; }
 
     public StringComparison NameComparison { get; }
+
+    public string NameKey(string path) => LinuxNameKey.Of(path, NameComparison);
 
     /// <summary>Größte Datei; ein Schreiben dahinter ist -EFBIG (sonst legte ein lseek weit nach vorn die Platte voll).</summary>
     public long MaxFileBytes { get; }
@@ -840,7 +845,7 @@ internal sealed class DirectoryFileStore : ILinuxFileStore
         List<KeyValuePair<string, uint>>? moved = null;
         foreach (KeyValuePair<string, uint> entry in _createdModes)
         {
-            if (entry.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            if (entry.Key.StartsWith(prefix, NameComparison)) // Befund 10: wie MoveKeys, sonst wanderte auf ext2 "D/x" mit "d"
             {
                 (moved ??= new()).Add(entry);
             }

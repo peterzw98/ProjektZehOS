@@ -5,9 +5,9 @@ namespace ProjektZeh.Processes.Syscalls;
 /// <summary>
 /// Review #862 Befund 20: Grenze für Kernelpuffer, die Programme eines Laufs mit Daten füllen (Unix-Sockets und Pipes). Ohne sie band
 /// ein Prozess mit 1024 socketpair-Richtungen zu je 208 KiB rund 208 MiB Kernel-Heap, und nach fork jeder weitere Prozess noch einmal so
-/// viel; <see cref="LinuxFrameBudget"/> zählt nur Seiten des Programms. Gezählt wird, was der Puffer auf dem Heap hält: bei Sockets die
-/// Belastung des Kanals (Nutzbytes plus <see cref="LinuxUnixSocket.MessageOverhead"/> je Nachricht), bei Pipes der Ringpuffer über die
-/// Anfangsgröße hinaus. Ist die Grenze erreicht, wartet ein blockierender Schreiber wie bei vollem Puffer, ein nicht blockierender
+/// viel; <see cref="LinuxFrameBudget"/> zählt nur Seiten des Programms. Gezählt wird, was der Puffer auf dem Heap hält: bei Sockets jedes
+/// Nachrichtenarray in voller Länge plus <see cref="LinuxUnixSocket.MessageOverhead"/>, bis die Nachricht ganz gelesen ist (Befund 26: auch
+/// teilgelesen), bei Pipes der Ringpuffer über die Anfangsgröße hinaus. Ist die Grenze erreicht, wartet ein blockierender Schreiber wie bei vollem Puffer, ein nicht blockierender
 /// bekommt -EAGAIN (Linux kennt dafür die Grenze sk_sndbuf je Socket und pipe-user-pages-soft je Benutzer).
 /// <para>
 /// Ein Objekt je Lauf (<see cref="LinuxOpenFiles.Buffers"/>), alle Prozesse teilen es. Keine Sperre: Buchen und Freigeben sind atomar

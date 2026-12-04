@@ -80,6 +80,8 @@ internal sealed class MemoryFileStore : ILinuxFileStore
 
     public StringComparison NameComparison => StringComparison.Ordinal;
 
+    public string NameKey(string path) => path;
+
     /// <summary>Setzt die Rechtebits eines Eintrags (Tests für -EACCES); false, wenn er fehlt.</summary>
     public bool SetMode(string path, uint mode)
     {
