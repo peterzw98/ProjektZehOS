@@ -45,6 +45,16 @@ internal sealed class TerminalDescriptor : ILinuxAbortableInput, ILinuxTerminal
     private long _delivered;
     private bool _delivering;
 
+    // Writer, der gerade stückweise schreibt (Review p3-gate P3 b): Solange er nicht alle Bytes in Zeilen zerlegt hat, setzt kein
+    // anderer Writer Bytes in _line, damit ein write atomar bleibt wie vorher unter _gate. 0 = keiner. Nur unter _gate.
+    private long _owner;
+    private long _tickets;
+
+    // Ein read/poll wartet auf Eingabe, konnte die angefangene Zeile aber noch nicht als Aufforderung zeigen, weil frühere Zeilen
+    // noch ausgegeben wurden oder ein Writer sie noch füllt (Review p3-gate P3 a). Wer danach die letzte Zeile übergibt oder sein
+    // write beendet, zeigt sie (TryPublishPrompt). Nur unter _gate.
+    private bool _promptWanted;
+
     /// <summary>Höchstens so viele gesammelte Zeilen; dann gibt der Writer erst aus, bevor er weiter zerlegt (Grenze für den Kernelheap).</summary>
     public const int MaxPending = 64;
 
@@ -100,34 +110,92 @@ internal sealed class TerminalDescriptor : ILinuxAbortableInput, ILinuxTerminal
         }
 
         int done = 0;
-        do
+        long ticket = 0;
+        try
         {
-            long upTo;
-            lock (_gate)
+            do
             {
-                // Stückweise, bis MaxPending Zeilen gesammelt sind: Ein write mit vielen Zeilenenden füllt sonst unter der Sperre
-                // beliebig viel Speicher. Jedes Byte erzeugt höchstens eine Zeile.
-                int start = done;
-                long before = _queued;
-                Reclaim();
-                while (done < data.Length && _pending.Count < MaxPending)
+                long upTo;
+                lock (_gate)
                 {
-                    Put(data[done++]);
+                    if (_owner != 0 && _owner != ticket)
+                    {
+                        // Ein anderes write ist noch nicht ganz zerlegt: warten, ohne Sperre (wie auf eine volle Pipe).
+                        upTo = -1;
+                    }
+                    else
+                    {
+                        upTo = Take(data, ref done, ref ticket);
+                    }
                 }
 
-                // Unter der Sperre: Der Spiegel sieht die Bytes in derselben Reihenfolge wie die Zeilen.
-                Mirror?.Invoke(data.Slice(start, done - start));
-                // Ohne eigene Zeile (etwa "> " vor einem read) nicht auf Zeilen anderer warten; die Warteschlange hält die Reihenfolge.
-                // Ist _pending schon von anderen voll, ging kein Byte: dann auf (oder mit) die nächste Zeile warten, sonst liefe die Schleife leer.
-                upTo = _queued > before ? _queued : done == start && done < data.Length ? _delivered + 1 : 0;
-            }
+                if (upTo < 0)
+                {
+                    if (_closed)
+                    {
+                        return data.Length;
+                    }
 
-            // Erst zurück, wenn die eigenen Zeilen übergeben sind (wie vorher: write wartet bei voller Warteschlange der Sitzung).
-            Deliver(upTo);
+                    Thread.Sleep(1);
+                    continue;
+                }
+
+                // Erst zurück, wenn die eigenen Zeilen übergeben sind (wie vorher: write wartet bei voller Warteschlange der Sitzung).
+                Deliver(upTo);
+            }
+            while (done < data.Length);
         }
-        while (done < data.Length);
+        finally
+        {
+            if (ticket != 0)
+            {
+                lock (_gate)
+                {
+                    if (_owner == ticket)
+                    {
+                        _owner = 0;
+                    }
+
+                    TryPublishPrompt();
+                }
+            }
+        }
 
         return data.Length;
+    }
+
+    /// <summary>
+    /// Zerlegt die nächsten Bytes von <paramref name="data"/> in Zeilen und gibt zurück, bis zu welcher Zeile der Writer warten muss
+    /// (0 = keine). Bleiben Bytes übrig, gehört die Zeile weiter diesem Writer (<see cref="_owner"/>). Nur unter <see cref="_gate"/>.
+    /// </summary>
+    private long Take(ReadOnlySpan<byte> data, ref int done, ref long ticket)
+    {
+        // Stückweise, bis MaxPending Zeilen gesammelt sind: Ein write mit vielen Zeilenenden füllt sonst unter der Sperre
+        // beliebig viel Speicher. Jedes Byte erzeugt höchstens eine Zeile.
+        int start = done;
+        long before = _queued;
+        Reclaim();
+        while (done < data.Length && _pending.Count < MaxPending)
+        {
+            Put(data[done++]);
+        }
+
+        // Unter der Sperre: Der Spiegel sieht die Bytes in derselben Reihenfolge wie die Zeilen.
+        // Bei vollem _pending ging kein Byte: dann keinen leeren Ausschnitt melden (Review p3-gate P3 c).
+        if (done > start)
+        {
+            Mirror?.Invoke(data.Slice(start, done - start));
+        }
+
+        if (done < data.Length && ticket == 0)
+        {
+            ticket = ++_tickets;
+            _owner = ticket;
+        }
+
+        // Ohne eigene Zeile (etwa "> " vor einem read) nicht auf Zeilen anderer warten; die Warteschlange hält die Reihenfolge.
+        // Ist _pending schon von anderen voll, ging kein Byte: dann auf (oder mit) die nächste Zeile warten, sonst liefe die Schleife leer.
+        return _queued > before ? _queued : done == start && done < data.Length ? _delivered + 1 : 0;
     }
 
     /// <summary>Ein Byte in die Zeile. Nur unter <see cref="_gate"/>.</summary>
@@ -193,6 +261,7 @@ internal sealed class TerminalDescriptor : ILinuxAbortableInput, ILinuxTerminal
                 {
                     _delivered++;
                     _delivering = false;
+                    TryPublishPrompt();
                 }
             }
         }
@@ -207,19 +276,36 @@ internal sealed class TerminalDescriptor : ILinuxAbortableInput, ILinuxTerminal
     /// <summary>Gibt eine angefangene Zeile aus (Prozessende).</summary>
     public void Flush()
     {
-        long upTo;
-        lock (_gate)
+        while (true)
         {
-            Reclaim();
-            if (_length > 0)
+            long upTo;
+            lock (_gate)
             {
-                Emit();
+                // Ein write, das noch zerlegt wird, nicht mitten in seiner Zeile teilen (Review p3-gate P3 b).
+                if (_owner == 0 || _closed)
+                {
+                    Reclaim();
+                    if (_length > 0)
+                    {
+                        Emit();
+                    }
+
+                    upTo = _queued;
+                }
+                else
+                {
+                    upTo = -1;
+                }
             }
 
-            upTo = _queued;
-        }
+            if (upTo >= 0)
+            {
+                Deliver(upTo);
+                return;
+            }
 
-        Deliver(upTo);
+            Thread.Sleep(1);
+        }
     }
 
     public long ReadInput(Span<byte> dst) => ReadInputAs(dst, null);
@@ -262,13 +348,29 @@ internal sealed class TerminalDescriptor : ILinuxAbortableInput, ILinuxTerminal
     {
         lock (_gate)
         {
-            // Nur, wenn alle früheren Zeilen übergeben sind: Sonst stünde die Aufforderung vor Zeilen, die ein anderer Thread noch
-            // ausgibt. Dann bleibt die Zeile angefangen und erscheint mit der nächsten Ausgabe oder dem Prozessende.
-            if (_length > 0 && _delivered == _queued && !_session!.InputReady)
-            {
-                _session.SetPrompt(_line.AsSpan(0, _length).ToArray());
-                _length = 0;
-            }
+            _promptWanted = true;
+            TryPublishPrompt();
+        }
+    }
+
+    /// <summary>
+    /// Zeigt die angefangene Zeile als Aufforderung, wenn ein read/poll sie will. Nur, wenn alle früheren Zeilen übergeben sind und
+    /// kein write sie noch füllt: Sonst stünde die Aufforderung vor Zeilen, die ein anderer Thread noch ausgibt. Dann zeigt sie, wer
+    /// die letzte Zeile übergibt oder sein write beendet; gewartet wird hier nicht (poll/read anderer Threads hängen sonst an einer
+    /// vollen Sitzung). Nur unter <see cref="_gate"/>.
+    /// </summary>
+    private void TryPublishPrompt()
+    {
+        if (!_promptWanted || _session == null || _owner != 0 || _delivered != _queued)
+        {
+            return;
+        }
+
+        _promptWanted = false;
+        if (_length > 0 && !_session.InputReady)
+        {
+            _session.SetPrompt(_line.AsSpan(0, _length).ToArray());
+            _length = 0;
         }
     }
 
