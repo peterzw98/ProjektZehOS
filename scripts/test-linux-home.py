@@ -140,7 +140,10 @@ def main() -> int:
         guest.shell()
         start(guest, "run --pkg /usr/bin/home_roundtrip .homer", "home ok lauf 3\n", "exit 0")
         mark = guest.mark()
-        guest.qmp.line("shutdown")
+        try:
+            guest.qmp.line("shutdown")
+        except ConnectionError:
+            pass  # QEMU kann schon zwischen Enter-Druck und -Loslassen enden; ob der Gast ausschaltet, prueft vm.wait
         try:
             vm.wait(120)
         except subprocess.TimeoutExpired as error:
