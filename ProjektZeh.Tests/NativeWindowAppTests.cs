@@ -17,11 +17,16 @@ public sealed class NativeWindowAppTests
     private sealed class Sink : IZehosWindowSink
     {
         public readonly List<(int Type, int Code)> Events = new();
+        public readonly List<(int Type, int Code, int X, int Y)> Full = new();
         public int Closed;
 
         public void Event(int type, int code, int x, int y)
         {
-            lock (Events) Events.Add((type, code));
+            lock (Events)
+            {
+                Events.Add((type, code));
+                Full.Add((type, code, x, y));
+            }
         }
 
         void IZehosWindowSink.Closed() => Interlocked.Increment(ref Closed);
@@ -126,5 +131,31 @@ public sealed class NativeWindowAppTests
         Assert.IsTrue(app.CapturesPointer);
         app.Draw(Surface, 0, 0, 64, 64, false);
         Assert.IsFalse(app.CapturesPointer, "Fokusverlust setzt zurück");
+    }
+    // Fund B4: nach einer Größenänderung muss das Programm erkennen, ab welchem Ereignis die Koordinaten zum neuen Bild gehören.
+    [TestMethod]
+    public void FrameShownEventSeparatesCoordinatesOfOldAndNewFrameSize()
+    {
+        var sink = new Sink();
+        var app = Open(new NativeWindowHost(), sink);
+        app.Draw(Surface, 0, 0, 64, 64, true);
+        Assert.AreEqual(0L, app.Present(new uint[8], 4, 2, null));
+        app.Draw(Surface, 0, 0, 64, 64, true);
+        lock (sink.Events) Assert.IsTrue(sink.Full.Contains((11, 1, 4, 2)), "erstes gezeigtes Bild: Folge 1, 4x2");
+
+        // Neues Bild angenommen, aber noch nicht gezeichnet: der Klick gilt noch für das gezeigte 4x2-Bild.
+        Assert.AreEqual(0L, app.Present(new uint[32], 8, 4, null));
+        app.Handle(new InputEvent(InputEventType.PointerDown, X: 63, Y: 40, Button: PointerButtons.Left));
+        app.Draw(Surface, 0, 0, 64, 64, true);
+        app.Handle(new InputEvent(InputEventType.PointerDown, X: 63, Y: 40, Button: PointerButtons.Left));
+        List<(int Type, int Code, int X, int Y)> got;
+        lock (sink.Events) got = sink.Full.FindAll(e => e.Type is 5 or 11);
+        CollectionAssert.AreEqual(new[] { (11, 1, 4, 2), (5, 1, 3, 1), (11, 2, 8, 4), (5, 1, 7, 3) }, got.ToArray(),
+            "Klick vor dem Zeichnen in 4x2-Koordinaten, danach Bestätigung 8x4 und Klick in 8x4-Koordinaten");
+
+        // Gleiche Größe: keine weitere Bestätigung (Koordinatensystem unverändert).
+        Assert.AreEqual(0L, app.Present(new uint[32], 8, 4, null));
+        app.Draw(Surface, 0, 0, 64, 64, true);
+        lock (sink.Events) Assert.AreEqual(2, sink.Full.FindAll(e => e.Type == 11).Count);
     }
 }

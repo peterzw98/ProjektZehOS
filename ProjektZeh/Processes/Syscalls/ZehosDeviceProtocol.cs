@@ -21,6 +21,9 @@ internal static class ZehosDeviceProtocol
     public const int MaxWidth = 1920, MaxHeight = 1200, MaxStridePx = 4096;
     public const int FormatRgb32 = 1, FormatIndexed8 = 2, PaletteBytes = 256 * 4;
 
+    /// <summary>Ereignistyp „Bild gezeigt“ (<c>ZEHOS_EV_FRAME</c>); das Gerät verwirft ihn bei vollem Fach nie (<see cref="LinuxZehosDevice.Event"/>).</summary>
+    public const int EventFrameShown = 11;
+
     /// <summary>Höchstens so viele Fenster je Prozess; darüber -EMFILE (Vertrag).</summary>
     public const int MaxWindowsPerProcess = 4;
 

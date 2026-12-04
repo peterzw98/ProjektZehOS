@@ -13,8 +13,8 @@ PSS zählt nur die Seiten der Prozesse; Seitentabellen, Kernelstacks und Kernelp
 Benutzerframes vorher minus nachher, beide mit offenem Terminal) enthält sie, dazu alles, was der Desktop in der Zeit belegt.
 
 Braucht eine ISO mit -p:ZehOSWasm=true -p:ZehOSLinuxRun=true -p:ZehOSLinuxKillProbe=true (Shellbefehl lbprobe mit "pss") und dem
-Herausgeberschlüssel des Testrepos. Die Fenstergeometrie (kein Leistenbereich, 798x519, Link bei 120,55) gilt für den E2-Satz
-(Startseite zehos-start.html); spätere Sätze mit Leiste brauchen eine Anpassung. Ergebnisse als JSON-Zeilen in <work>/ergebnisse.jsonl.
+Herausgeberschlüssel des Testrepos. Die Fenstergeometrie folgt Chrome P1 (Fenster 798x519, darunter Leiste 44 Zeilen, Seite 798x475; Seitenursprung aus
+test-ladybird-window-guest.py, Link bei 120,55 auf der Seite); Referenz static.html 798x475 oder 798x519 (dann wird auf die Seite geschnitten). Ergebnisse als JSON-Zeilen in <work>/ergebnisse.jsonl.
 Die Startzeit läuft vom Enter im Startmenü bis zur ersten ZEHOS_FRAME-Ausgabe in den dekodierten LINUXRUN-OUT-Zeilen (Abfrage alle
 50 ms); die serielle
 Ausgabe kann die Marke etwas verzögern, der Wert ist daher eine obere Schranke.
@@ -32,6 +32,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FRAME_SIZE = (798, 519)
+CHROME = "P1"  # Leistenstufe; FRAME_SIZE ist das Fenster, die Seite ist page_size() hoch
 FRAME_MARK = b"ZEHOS_FRAME 798x519 xrgb8888 stride_px="
 FORM_MARK = ((42, 40), (34, 68, 136))
 LINK = (120, 55)
@@ -40,25 +41,6 @@ PSS_END = re.compile(r"LBPROBE PSS END n=(\d+) frei_mib=(\d+) gesamt_mib=(\d+)")
 NORUN = re.compile(r"LBPROBE NORUN frei_mib=(\d+) gesamt_mib=(\d+)")
 OUT_LINE = re.compile(r"LINUXRUN OUT ([0-9A-Fa-f]+)")
 CLOSE_LIMIT = 5.0
-
-
-def content_origin(picture, background: bytes):
-    """Ursprung des 798x519-Inhalts ohne Leiste (wie test-ladybird-window-guest.py im E2-Stand) oder None."""
-    width, height = FRAME_SIZE
-    stripe = background * width
-    for y in range(40, picture.height - height + 1):
-        row = picture.row(y, 0, picture.width)
-        offset = row.find(stripe)
-        if offset < 0:
-            continue
-        x = (offset + 2) // 3
-        if x < 1 or x + width >= picture.width or row[3 * x:3 * (x + width)] != stripe:
-            continue
-        if picture.at(x - 1, y) == tuple(background) or picture.at(x + width, y) == tuple(background):
-            continue
-        if picture.row(y - 1, x, x + width) != stripe:
-            return x, y
-    return None
 
 
 def parse_pss(text: str) -> dict:
@@ -178,7 +160,9 @@ def free_before(guest) -> int:
         time.sleep(1)
 
 
-def cycle(guest, picture, compare, reference: Path, background: bytes, run: int) -> dict:
+def cycle(guest, picture, window, compare, reference: Path, background: bytes, run: int) -> dict:
+    chrome = window["Chrome"](CHROME)
+    width, height = chrome.page_size()
     row: dict = {"lauf": run}
     row["frei_vorher_mib"] = free_before(guest)
     mark = guest.mark()
@@ -192,14 +176,15 @@ def cycle(guest, picture, compare, reference: Path, background: bytes, run: int)
     until = time.monotonic() + 90
     while time.monotonic() < until:
         screen = picture(guest.shot(f"start-{run}"))
-        origin = content_origin(screen, b"\xff\xff\xff")
+        origin = window["content_origin"](screen, b"\xff\xff\xff", chrome)
         if origin is not None and screen.at(origin[0] + FORM_MARK[0][0], origin[1] + FORM_MARK[0][1]) == FORM_MARK[1]:
             row["startseite_sichtbar_s"] = round(time.monotonic() - started, 2)
             break
         time.sleep(0.3)
     else:
         raise RuntimeError("Startseite nicht sichtbar")
-    x, y = origin
+    x, y = origin  # Seitenursprung (unter der Leiste)
+    wx, wy = chrome.window(origin)  # Fensterursprung für Titelleiste und X
 
     guest.qmp.click(x + LINK[0], y + LINK[1], *guest.size)
     guest.qmp.move(8, 8, *guest.size)
@@ -209,8 +194,7 @@ def cycle(guest, picture, compare, reference: Path, background: bytes, run: int)
     while time.monotonic() < until:
         frame = picture(guest.shot(f"static-{run}"))
         content = guest.work / f"static-{run}.png"
-        rows = (frame.row(r, x, x + FRAME_SIZE[0]) for r in range(y, y + FRAME_SIZE[1]))
-        save_png(content, rows)
+        window["save_rgb_png"](content, (frame.row(r, x, x + width) for r in range(y, y + height)), (width, height))
         result = compare(reference, content)
         if result is not None and result[3] == 0:
             row["static_s"] = round(time.monotonic() - clicked, 2)
@@ -234,11 +218,11 @@ def cycle(guest, picture, compare, reference: Path, background: bytes, run: int)
 
     if "LINUXRUN END" in serial(guest)[mark:]:
         raise RuntimeError("Ladybird endete vor dem Schließen")
-    guest.qmp.click(x + 150, y - 20, *guest.size)  # Titelleiste: nach vorn
+    guest.qmp.click(wx + 150, wy - 20, *guest.size)  # Titelleiste: nach vorn
     time.sleep(1)
     close_mark = guest.mark()
     begun = time.monotonic()
-    guest.qmp.click(x + FRAME_SIZE[0] - 18, y - 20, *guest.size)
+    guest.qmp.click(wx + FRAME_SIZE[0] - 18, wy - 20, *guest.size)
     try:
         row["schliessen_s"] = round(wait_fast(guest, "LINUXRUN END", 30, close_mark) - begun, 2)
     except TimeoutError:
@@ -253,18 +237,6 @@ def cycle(guest, picture, compare, reference: Path, background: bytes, run: int)
     if end is None:
         raise RuntimeError("Ladybird endet nicht nach X")
     return row
-
-
-def save_png(path: Path, rows) -> None:
-    import struct
-    import zlib
-
-    def chunk(tag, data):
-        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
-
-    header = struct.pack(">IIBBBBB", *FRAME_SIZE, 8, 2, 0, 0, 0)
-    raw = b"".join(b"\0" + r for r in rows)
-    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
 
 
 def boot(tools, iso: Path, disk: Path, work: Path, accel: str, memory: str, smp: int):
@@ -305,9 +277,13 @@ def measure(args, tools) -> int:
     helpers = runpy.run_path(str(ROOT / "scripts/test-doom-native-guest.py"))
     png = runpy.run_path(str(ROOT / "scripts/png-compare.py"))
     reference = args.reference.resolve()
-    width, height, rows, _, used = png["dekodiere"](reference)
-    if (width, height, used) != (*FRAME_SIZE, 3):
-        raise SystemExit("Referenz muss 798x519 RGB sein")
+    window = runpy.run_path(str(ROOT / "scripts/test-ladybird-window-guest.py"))
+    page = window["Chrome"](CHROME).page_size()
+    try:
+        reference = window["visible_reference"](reference, args.work, png["dekodiere"], page)
+    except ValueError as error:
+        raise SystemExit(f"Referenz muss {page[0]}x{page[1]} (oder {page[0]}x{FRAME_SIZE[1]}) RGB sein: {error}")
+    rows = png["dekodiere"](reference)[2]
     background = bytes(rows[0][:3])
     disk = args.work / "overlay.qcow2"
     qemu_img, env = tools.qemu_img()
@@ -325,7 +301,7 @@ def measure(args, tools) -> int:
         print(f"KENNZAHL boot_bis_login_s={time.monotonic() - booted:.0f}", flush=True)
         for run in range(1, args.runs + 1):
             try:
-                row = cycle(guest, helpers["Picture"], png["vergleiche"], reference, background, run)
+                row = cycle(guest, helpers["Picture"], window, png["vergleiche"], reference, background, run)
             except (RuntimeError, TimeoutError, ValueError) as error:
                 row = {"lauf": run, "ok": False, "fehler": str(error)}
                 guest.shot(f"fehler-{run}")
@@ -356,7 +332,7 @@ def main() -> int:
     parser.add_argument("--disk", type=Path, required=True, help="vorbereitete Datenplatte (qcow2); messen ändert sie nicht")
     parser.add_argument("--work", type=Path, required=True, help="neues Arbeitsverzeichnis")
     parser.add_argument("--repo", type=Path, help="Testrepo (nur vorbereiten)")
-    parser.add_argument("--reference", type=Path, help="Linux-Referenz static.html, 798x519 (nur messen)")
+    parser.add_argument("--reference", type=Path, help="Linux-Referenz static.html, 798x475 oder 798x519 (nur messen)")
     parser.add_argument("--accel", choices=("kvm", "tcg"), default="kvm")
     parser.add_argument("--smp", type=int, default=4)
     parser.add_argument("--memory", default="2048M")

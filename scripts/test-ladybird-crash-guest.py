@@ -38,12 +38,13 @@ def named(table: dict[int, str], service: str) -> set[int]:
     return {pid for pid, exe in table.items() if exe.rsplit("/", 1)[-1] == service}
 
 
-def find_window(guest, helpers, window, background: bytes, name: str, seconds: float):
+def find_window(guest, helpers, window, chrome, background: bytes, name: str, seconds: float):
+    """Seitenursprung (unter der Leiste, wie content_origin der Fensterprobe)."""
     picture = helpers["Picture"]
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         frame = picture(guest.shot(name))
-        origin = window["content_origin"](frame, background)
+        origin = window["content_origin"](frame, background, chrome)
         if origin is not None:
             return frame, origin
         time.sleep(1)
@@ -51,10 +52,11 @@ def find_window(guest, helpers, window, background: bytes, name: str, seconds: f
 
 
 def save_content(guest, window, frame, origin, name: str) -> Path:
+    """Seitenbereich ohne Leiste; Größe aus der Ausbaustufe (P1: 798x475)."""
     x, y = origin
-    width, height = window["FRAME_SIZE"]
+    width, height = window["chrome"].page_size()
     content = guest.work / f"{name}.png"
-    window["save_rgb_png"](content, (frame.row(row, x, x + width) for row in range(y, y + height)))
+    window["save_rgb_png"](content, (frame.row(row, x, x + width) for row in range(y, y + height)), (width, height))
     return content
 
 
@@ -118,10 +120,13 @@ def cycle(guest, helpers, window, compare, background: bytes, service: str, run:
     guest.wait("LINUXRUN BEGIN /usr/lib/ladybird/bin/ladybird-zehos", 180, mark)
     guest.wait("LINUXRUN OUT " + window["FRAME_MARK"].hex().upper(), 180, mark)
     guest.qmp.move(8, 8, *guest.size)
-    _, origin = find_window(guest, helpers, window, background, f"{service}-{run}-fenster", 90)
+    chrome = window["chrome"]
+    _, origin = find_window(guest, helpers, window, chrome, background, f"{service}-{run}-fenster", 90)
     if origin is None:
         raise RuntimeError("Ladybird-Fenster nicht gefunden")
+    # origin ist der Seitenursprung (Textfeld relativ dazu), Titelleiste und X hängen am Fensterursprung.
     x, y = origin
+    wx, wy = chrome.window(origin)
     # Vergleichsbild ist der eigene Fensterinhalt nach dem Start, nicht die Linux-Referenz: die Startseite des Testsatzes kann
     # eine andere sein (E2: Formular). F5 muss genau diesen Inhalt wiederherstellen.
     baseline = stable_content(guest, helpers, window, compare, origin, f"{service}-{run}-start", 90)
@@ -185,7 +190,7 @@ def cycle(guest, helpers, window, compare, background: bytes, service: str, run:
     row["shell"] = True  # processes() hat in der Textshell geantwortet
 
     if row["lauf_lebt"]:
-        guest.qmp.click(x + 150, y - 20, *guest.size)  # Titelleiste: Ladybird nach vorn und fokussiert
+        guest.qmp.click(wx + 150, wy - 20, *guest.size)  # Titelleiste: Ladybird nach vorn und fokussiert
         guest.qmp.move(8, 8, *guest.size)
         time.sleep(1)
         guest.qmp.tap("f5")
@@ -199,12 +204,12 @@ def cycle(guest, helpers, window, compare, background: bytes, service: str, run:
         row["nach_f5"] = sorted(named(processes(guest, rechner), service))
         guest.desktop()
         close_terminal(guest)
-        guest.qmp.click(x + 150, y - 20, *guest.size)
+        guest.qmp.click(wx + 150, wy - 20, *guest.size)
         time.sleep(1)
     close_mark = guest.mark()
     if "LINUXRUN END" not in rechner.serial_since(guest, mark):
         started = time.monotonic()
-        guest.qmp.click(x + window["FRAME_SIZE"][0] - 18, y - 20, *guest.size)
+        guest.qmp.click(wx + window["FRAME_SIZE"][0] - 18, wy - 20, *guest.size)
         try:
             ended = rechner.wait_at(guest, "LINUXRUN END", 20, close_mark)
             row["schliessen_s"] = round(ended - started, 2)
@@ -241,9 +246,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--iso", type=Path, required=True)
     parser.add_argument("--repo", type=Path, required=True)
-    parser.add_argument("--reference", type=Path, required=True, help="Linux-Referenz aus dem 798x519-Viewport")
+    parser.add_argument("--reference", type=Path, required=True, help="Linux-Referenz derselben Seite, mindestens so hoch wie die Seite (P1: 798x475)")
     parser.add_argument("--work", type=Path, required=True, help="Neues Arbeitsverzeichnis")
     parser.add_argument("--accel", choices=("kvm", "tcg", "whpx"), default="kvm")
+    parser.add_argument("--chrome", default="P1", help="Ausbaustufe der Leiste wie in test-ladybird-window-guest.py")
     parser.add_argument("--runs", type=int, default=3, help="Läufe je Dienst")
     parser.add_argument("--services", default=",".join(SERVICES))
     parser.add_argument("--restart-seconds", type=float, default=30)
@@ -261,10 +267,14 @@ def main() -> int:
     work.mkdir(parents=True)
 
     window = runpy.run_path(str(ROOT / "scripts/test-ladybird-window-guest.py"))
+    if args.chrome not in window["CHROME_LEVELS"]:
+        parser.error("--chrome aus " + ",".join(sorted(window["CHROME_LEVELS"])))
+    window["chrome"] = window["Chrome"](args.chrome)
     package_guest = runpy.run_path(str(ROOT / "scripts/test-ladybird-package-guest.py"))
     helpers = runpy.run_path(str(ROOT / "scripts/test-doom-native-guest.py"))
     png = runpy.run_path(str(ROOT / "scripts/png-compare.py"))
-    reference = window["visible_reference"](args.reference.resolve(), work, png["dekodiere"])
+    reference = window["visible_reference"](args.reference.resolve(), work, png["dekodiere"],
+                                         window["chrome"].page_size())
     _, _, rows, bpp, _ = png["dekodiere"](reference)
     background = bytes(rows[0][:3])
     tools = package_guest["load_tools"]()

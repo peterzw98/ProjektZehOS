@@ -33,6 +33,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HTTP_PORT, HTTPS_PORT = 18080, 18443
 DOWN_PORT = 18081  # N7-B2b: zunaechst geschlossen, fuer "Erneut versuchen" geoeffnet
 IMAGES = 40
+CHROME = "P1"  # Leistenstufe: content_origin liefert den Seitenursprung, Klicks brauchen den Fensterursprung
 BACKGROUND = bytes((34, 102, 68))
 START_PAGE = ('<!doctype html><meta charset="utf-8"><body style="background:#226644">'
               '<script>location.replace("http://10.0.2.2:%d/go")</script>' % HTTP_PORT)
@@ -45,7 +46,7 @@ function width(f){var s=document.createElement('span');s.style.cssText='position
   s.textContent='mmmmmmmmmmlli';document.body.appendChild(s);var w=s.getBoundingClientRect().width;s.remove();return w}
 function report(){
   var q='scheme=%(scheme)s&imgok='+imgok+'&loaded='+loaded+'&failed='+failed+'&dv='+width("'DejaVu Sans',monospace")+'&mono='+width('monospace')
-       +'&dvs='+width("'DejaVu Sans',serif")+'&serif='+width('serif');
+       +'&dvs='+width("'DejaVu Sans',serif")+'&serif='+width('serif')+'&href='+encodeURIComponent(location.href);
   new Image().src='/report?'+q;
 }
 var imgok=0, imgbad=0;
@@ -201,12 +202,14 @@ def wait_until(condition, timeout: float, what: str):
 
 def page_lines(guest, rechner, mark) -> bytes:
     output = rechner.serial_since(guest, mark)
-    return b"".join(bytes.fromhex(value) for value in re.findall(r"LINUXRUN OUT ([0-9A-Fa-f]+)", output))
+    # Serielle Zeilen koennen verschraenkt sein (Befund k9 smp4 wrongca): nur ganze Hex-Zeilen mit gerader Laenge, Rest ueberspringen.
+    return b"".join(bytes.fromhex(value) for value in re.findall(r"^.*?LINUXRUN OUT ([0-9A-Fa-f]+)\s*$", output, re.M)
+                    if len(value) % 2 == 0)
 
 
 def close_window(guest, rechner, window, origin) -> float:
     """Wie close_window der Fensterprobe, aber mit 15 s statt 5 s: Mit offenen Netzverbindungen dauert das Ende laenger."""
-    x, y = origin
+    x, y = window["Chrome"](CHROME).window(origin)
     mark = guest.mark()
     started = time.monotonic()
     guest.qmp.click(x + window["FRAME_SIZE"][0] - 18, y - 20, *guest.size)
@@ -233,7 +236,7 @@ def wait_error_page(guest, window, picture, name: str) -> tuple:
     time.sleep(8)
     drawn = time.monotonic()
     while True:
-        origin = window["content_origin"](picture(guest.shot(f"ladybird-net-{name}")), b"\xff\xff\xff")
+        origin = window["content_origin"](picture(guest.shot(f"ladybird-net-{name}")), b"\xff\xff\xff", window["Chrome"](CHROME))
         if origin is not None or time.monotonic() - drawn > 90:
             return origin, time.monotonic() - drawn + 8
         time.sleep(3)
@@ -261,7 +264,7 @@ def unreachable_phase(guest, helpers, window, state: State, run: int, mark):
         found = None
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline and found is None:
-            found = window["content_origin"](picture(guest.shot(f"ladybird-net-{name}-retry")), BACKGROUND)
+            found = window["content_origin"](picture(guest.shot(f"ladybird-net-{name}-retry")), BACKGROUND, window["Chrome"](CHROME))
             time.sleep(1)
         if found is None:
             raise RuntimeError("Fensterinhalt nach Erneut versuchen nicht gefunden")
@@ -307,13 +310,14 @@ def phase(guest, helpers, window, state: State, mode: str, run: int, origin):
         drawn = time.monotonic()
         origin = None
         while True:
-            origin = window["content_origin"](picture(guest.shot(f"ladybird-net-{name}")), b"\xff\xff\xff")
+            origin = window["content_origin"](picture(guest.shot(f"ladybird-net-{name}")), b"\xff\xff\xff", window["Chrome"](CHROME))
             if origin is not None or time.monotonic() - drawn > 90:
                 break
             time.sleep(3)
         drawn = time.monotonic() - drawn + 8
         if origin is None:
             raise RuntimeError(f"Fehlerseite im Fenster nicht gefunden ({drawn:.0f} s nach Handshake-Versuch)")
+        # TLS 1.3: "Handshake ok ohne GET" ist gueltig; die Ablehnung belegen kein GET, der SSL-Text und die Fehlerseite (unten).
         if state.reports or state.images or any(get.startswith("https ") for get in state.gets):
             raise RuntimeError("Seite wurde trotz falscher CA ausgeliefert")
         if "LINUXRUN END" in rechner.serial_since(guest, mark):
@@ -337,18 +341,19 @@ def phase(guest, helpers, window, state: State, mode: str, run: int, origin):
         raise RuntimeError(f"{state.failed_handshakes} fehlgeschlagene TLS-Handshakes in Stufe {mode}")
     if state.peak < 2:
         raise RuntimeError(f"Abrufe nicht gleichzeitig (peak={state.peak})")
-    expected = f"ZEHOS_PAGE {mode}://10.0.2.2:{HTTPS_PORT if mode == 'https' else HTTP_PORT}/index.html"
+    expected = f"{mode}://10.0.2.2:{HTTPS_PORT if mode == 'https' else HTTP_PORT}/index.html"
+    # Der Seitenbericht belegt die URL auch dann, wenn SMP-Ausgaben einen seriellen Hex-Block teilen.
+    if report.get("href") != expected:
+        raise RuntimeError(f"URL im Seitenbericht: {report.get('href')!r}, erwartet {expected!r}")
     found = None
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline and found is None:
         frame = picture(guest.shot(f"ladybird-net-{name}"))
-        found = window["content_origin"](frame, BACKGROUND)
+        found = window["content_origin"](frame, BACKGROUND, window["Chrome"](CHROME))
         time.sleep(1)
     if found is None:
         raise RuntimeError("Fensterinhalt nicht gefunden")
     seconds = close_window(guest, rechner, window, found)
-    # stdout des Programms ist eine Pipe und wird erst beim Beenden geleert.
-    wait_until(lambda: expected.encode() in page_lines(guest, rechner, mark), 15, f"Marke {expected}")
     extra = f" Verbindungen-gleichzeitig={state.peak} TLS-Handshakes={state.tls_ok}" if mode == "https" else \
         f" Verbindungen-gleichzeitig={state.peak}"
     print(f"LADYBIRD_NET PASS Lauf={run} Stufe={mode} Abrufe={report['loaded']}/{IMAGES} Bilddecoder-Probe={report['imgok']} "

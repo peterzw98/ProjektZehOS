@@ -198,6 +198,45 @@ public sealed class LinuxZehosDeviceTests
     }
 
     [TestMethod]
+    public void OverflowNeverDropsFrameConfirmationAheadOfPointerEvents()
+    {
+        var host = new FakeHost();
+        LinuxZehosDevice d = Open(new ZehosDeviceHub(host));
+        Ioctl(d, ZehosDeviceProtocol.IocCreate, Create(4, 4, "t"));
+        IZehosWindowSink sink = host.Windows[0].Sink;
+        int frame = ZehosDeviceProtocol.EventFrameShown;
+        sink.Event(frame, 1, 100, 50);
+        for (int i = 0; i < LinuxZehosDevice.MaxQueuedEvents - 1; i++)
+        {
+            sink.Event(4, 1, i, 0);
+        }
+
+        // Fach voll: die Bestätigung bleibt vorn, statt ihrer fällt der älteste Klick weg.
+        sink.Event(4, 1, 9999, 0);
+        var buf = new byte[ZehosDeviceProtocol.EventSize * (LinuxZehosDevice.MaxQueuedEvents + 1)];
+        Assert.AreEqual((long)ZehosDeviceProtocol.EventSize * LinuxZehosDevice.MaxQueuedEvents, d.ReadAs(buf, null));
+        Assert.AreEqual(frame, BinaryPrimitives.ReadInt32LittleEndian(buf));
+        Assert.AreEqual(100, BinaryPrimitives.ReadInt32LittleEndian(buf.AsSpan(8)));
+        Assert.AreEqual(1, BinaryPrimitives.ReadInt32LittleEndian(buf.AsSpan(16 + 8)), "Klick 0 fällt weg, Reihenfolge der übrigen bleibt");
+        Assert.AreEqual(9999, BinaryPrimitives.ReadInt32LittleEndian(buf.AsSpan(16 * (LinuxZehosDevice.MaxQueuedEvents - 1) + 8)));
+
+        // Zwei Bestätigungen direkt hintereinander: die ältere darf weg, die neuere gilt.
+        sink.Event(frame, 2, 10, 10);
+        sink.Event(frame, 3, 20, 20);
+        for (int i = 0; i < LinuxZehosDevice.MaxQueuedEvents - 2; i++)
+        {
+            sink.Event(4, 1, i, 0);
+        }
+
+        sink.Event(4, 1, 9999, 0);
+        Assert.AreEqual((long)ZehosDeviceProtocol.EventSize * LinuxZehosDevice.MaxQueuedEvents, d.ReadAs(buf, null));
+        Assert.AreEqual(frame, BinaryPrimitives.ReadInt32LittleEndian(buf));
+        Assert.AreEqual(3, BinaryPrimitives.ReadInt32LittleEndian(buf.AsSpan(4)));
+        Assert.AreEqual(4, BinaryPrimitives.ReadInt32LittleEndian(buf.AsSpan(16)));
+        Assert.AreEqual(0, BinaryPrimitives.ReadInt32LittleEndian(buf.AsSpan(16 + 8)));
+    }
+
+    [TestMethod]
     public void BlockingReadWakesOnEvent()
     {
         var host = new FakeHost();

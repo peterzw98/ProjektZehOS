@@ -87,7 +87,7 @@ Der Wert ist eine obere Schranke, weil die serielle Ausgabe verzögern kann. Mit
 - **Dauerlauf:** Die 179–300 MiB sind ungepaart. Der Nachher-Wert jedes Zyklus wird gegen denselben Startwert 1.920 gerechnet und ist deshalb driftanfällig.
 - **Kontrolllauf:** Nur hier ist vor jedem Zyklus gepaart gemessen; der größte Wert ist 276 MiB. Die Streuung liegt im Vorher-Wert (1.858–1.968 MiB), kaum im Nachher-Wert (1.680–1.748 MiB). Das spricht für einen unterschiedlichen Zustand von Terminal und Desktop vor dem Start, nicht für einen schwankenden Bedarf von Ladybird.
 
-**`memory-mib` (vorläufig): 450** = 300 MiB × 1,5. Das ist eine vorsichtige Obergrenze: Die 300 MiB stammen aus der ungepaarten Dauerlaufrechnung. Der größte gepaart gemessene Wert (276 MiB) ergäbe 414.
+**`memory-mib`: 450** = 300 MiB × 1,5. Das ist eine vorsichtige Obergrenze: Die 300 MiB stammen aus der ungepaarten Dauerlaufrechnung. Der größte gepaart gemessene Wert (276 MiB) ergäbe 414.
 
 - **Begründung:** Die PSS-Spitze ergäbe 253. Damit bliebe der Wert unter dem tatsächlichen Frame-Verbrauch von 231–300 MiB, die 50 Prozent Reserve wären also kaum vorhanden. 450 deckt auch den ungepaarten Höchstwert ab.
 - **Alternativen:** 414 aus dem gepaarten Höchstwert (276 MiB) oder 351 aus dem ersten Lauf je Gast (234 MiB).
@@ -95,7 +95,7 @@ Der Wert ist eine obere Schranke, weil die serielle Ausgabe verzögern kann. Mit
 - **Wirkung:** Der Kernel wertet `memory-mib` bei nativen Paketen derzeit nicht aus.
 - **Messart:** Die Werte sind Messpunkte nach dem Laden von `static.html`, keine laufend verfolgte Höchstmarke. Der Lauf mit 512 MiB Gast-RAM (473 MiB Benutzerframes) bestand 3/3.
 
-**Frage an den Lead (agent-nweh-lead1):** Soll die „Spitze“ für `memory-mib` die PSS-Summe der Prozesse sein (253) oder der Frame-Verbrauch des Laufs einschließlich Kernelanteil? Beim Frame-Verbrauch: die vorsichtige Obergrenze (450), der gepaarte Höchstwert (414) oder der Wert des ersten Laufs je Gast (351)? Bis zur Antwort gilt 450.
+**Entscheidung des Leads (agent-nweh-lead1, 3. Dezember):** `memory-mib` = 450, also 300 MiB × 1,5 als vorsichtigste Wahl. Im Gast mit 450 MiB RAM 3/3 bestanden, siehe [Gegenprobe](#gegenprobe-memory-mib-450).
 
 ## Kontrolle auf dem neuen Kopf
 
@@ -113,6 +113,20 @@ Gemessen wurden KVM, 4 CPUs, 2048 MiB: **3/3**.
 | Schließen | 0,57 / 0,57 / 0,47 s, Exit 0 |
 
 Die Werte liegen im Bereich der Hauptreihe. Die übrigen Reihen (Dauerlauf, RAM-Stufen, 1 CPU) wurden auf diesem Kopf nicht wiederholt.
+
+## Gegenprobe memory-mib 450
+
+Der Lead hat am 3. Dezember entschieden, dass `memory-mib` 450 sein soll. Den Wert habe ich als Gast-RAM nachgefahren: KVM, 4 CPUs, `--memory 450M`. Verwendet wurden dieselbe ISO (`427fbf74…39d0`, Kernelstand gleich `cc1c74fd`), das Messskript in der Fassung von `cc1c74fd` (E2-Satz ohne Leiste) und ein Wegwerf-Overlay der vorbereiteten Platte. Beim Start meldete der Kernel „Kernel-Reserve 64 MiB, frei 322 von 411 MiB“. Ergebnis: **3/3**.
+
+| Zyklus | Erstes Bild s | PSS-Summe KiB | Frei vorher MiB | Frei nachher MiB | Frame-Verbrauch MiB | Schließen s |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 43,47 | 170.880 | 370 | 100 | 270 | 0,57 |
+| 2 | 40,32 | 170.756 | 266 | 148 | 118 | 0,51 |
+| 3 | 41,99 | 170.784 | 316 | 96 | 235 | 0,57 |
+
+In jedem Zyklus war `static.html` pixelgleich zur Referenz (0 von 414.162 abweichend), und der Lauf endete mit Exit 0 ohne Fenstersignal. Auch hier streut vor allem der Vorher-Wert (266–370 MiB). Der Tiefstwert danach lag bei 96 MiB frei. Damit ist 450 als `memory-mib` im Gast belegt: Bei 450 MiB RAM bestand 3/3, bei 384 MiB 0/3. `MEMORY_MIB` bleibt 450.
+
+Das zusammengeführte Messskript aus `story/ladybird` (`c53b42f3`) rechnet inzwischen mit der Leiste P1 (Chrome). Für den E2-Satz gilt die Fassung von `cc1c74fd`. Mit der P1-Fassung habe ich nicht gemessen.
 
 **Schließen** über X bis Exit 0: mit 4 CPUs 0,46–0,67 s, mit 1 CPU 1,03–4,31 s (Median 1,92 s). Alle Läufe lagen unter 5 s, keiner brauchte ein Fenstersignal.
 
@@ -143,7 +157,7 @@ Zusammen sind das 586.633.926 Byte in 425 Dateien; das Testrepo belegt auf der P
 - Die PSS-Summe enthält keinen Kernelanteil. Der Frame-Verbrauch enthält ihn, ist aber nur im Kontrolllauf gepaart gemessen.
 - **Rest, nicht auf dem aktuellen Kopf geprüft:**
   - Dauerlauf (30×), RAM-Stufen (1 GiB, 768 MiB, 512 MiB, 384 MiB) und die 1-CPU-Reihe liefen nur auf `7a57db6e` (Cosmos `g46aed0c`).
-  - Auf `e8ad4199` (Cosmos `smp.19`) liefen nur 3 Kontrollzyklen, KVM, 4 CPUs, 2 GiB.
+  - Auf `e8ad4199`/`cc1c74fd` (Cosmos `smp.19`) liefen nur 3 Kontrollzyklen mit 2 GiB und 3 Zyklen mit 450 MiB, jeweils KVM mit 4 CPUs.
   - TCG, WHPX, VMware und echte Hardware sind nicht gemessen.
 - Gemessen wurde der E2-Satz ohne Leiste, nicht das E3/E4-Frontend. Mit späteren Frontends können PSS und Startzeit abweichen.
 - Die PSS-Werte sind Momentwerte, je Prozess nacheinander aufgenommen, ein Messpunkt pro Lauf.
