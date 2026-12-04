@@ -87,7 +87,8 @@ int main(int argc, char **argv)
     NEED(rename(counter, path) != 0 && errno == EXDEV);
     NEED(rename(note, path) != 0 && errno == EXDEV);
     NEED(rename(downloads, "/tmp/d") != 0 && errno == EBUSY);
-    NEED(rmdir(profile) != 0 && errno == EBUSY);
+    /* Nicht leer: LinuxFileSystem prüft das vor dem Speicher (ENOTEMPTY); leer wäre es EBUSY. Entfernt wird nie. */
+    NEED(rmdir(profile) != 0 && (errno == ENOTEMPTY || errno == EBUSY));
     NEED(rename(home, "/tmp/h") != 0 && errno == EBUSY);
 
     char out[64];
