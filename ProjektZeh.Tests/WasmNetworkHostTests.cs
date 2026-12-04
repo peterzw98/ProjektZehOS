@@ -69,6 +69,79 @@ namespace ProjektZeh.Tests
             Assert.IsFalse(listener.Pending(), "Eine geschlossene ausstehende Verbindung darf nicht starten.");
         }
 
+        // #834: net_close gibt den Platz der App sofort frei, der Worker beendet die Verbindung aber erst spaeter. Zaehlte der
+        // Kernel solche Verbindungen noch mit, scheiterte das net_open direkt nach net_close mit EMFILE (NetSurf: leere
+        // Folgeseite, wenn eine neue Seite die Abrufe der alten abbricht). Unter CosmosNetworkService.Gate kann der Worker
+        // einen verbundenen Socket nicht schliessen; die Verbindungen bleiben also sicher "schliessend, aber nicht beendet".
+        [TestMethod]
+        public void ClosedConnectionsDoNotBlockNewOpenWhileWorkerFinishesThem()
+        {
+            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            WaitFor(() => CosmosWasmNetworkConnector.OpenConnections == 0);
+            var session = new WasmNetworkSession(new CosmosWasmNetworkConnector(), true);
+            var handles = new int[WasmNetworkSession.MaximumConnections];
+            var peers = new System.Collections.Generic.List<Socket>();
+            try
+            {
+                for (int i = 0; i < handles.Length; i++)
+                {
+                    Assert.AreEqual(WasmNetworkError.Success, session.Open("127.0.0.1", port, 0, out handles[i]));
+                    peers.Add(listener.AcceptSocket());
+                }
+                foreach (int handle in handles) WaitFor(() => session.Status(handle) == WasmNetworkError.Success);
+                int again;
+                lock (ProjektZeh.Network.CosmosNetworkService.Gate)
+                {
+                    foreach (int handle in handles) Assert.AreEqual(WasmNetworkError.Success, session.Close(handle));
+                    Assert.AreEqual(handles.Length, CosmosWasmNetworkConnector.OpenConnections, "Worker kann unter der Sperre nicht schliessen");
+                    Assert.AreEqual(WasmNetworkError.Success, session.Open("127.0.0.1", port, 0, out again),
+                        "geschlossene Verbindungen duerfen kein neues net_open sperren");
+                }
+                peers.Add(listener.AcceptSocket());
+                Assert.AreEqual(WasmNetworkError.Success, session.Close(again));
+            }
+            finally { foreach (Socket peer in peers) peer.Dispose(); }
+            WaitFor(() => CosmosWasmNetworkConnector.OpenConnections == 0);
+        }
+
+        // #834: Die Gesamtgrenze (2 x MaximumConnections) bleibt: Unter der Netzsperre bleiben vier geschlossene und vier neu
+        // geschlossene Verbindungen im Worker, das neunte net_open liefert EMFILE.
+        [TestMethod]
+        public void TotalWorkerLimitStillRefusesNinthOpenWhileWorkerLags()
+        {
+            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            WaitFor(() => CosmosWasmNetworkConnector.OpenConnections == 0);
+            var session = new WasmNetworkSession(new CosmosWasmNetworkConnector(), true);
+            var handles = new int[WasmNetworkSession.MaximumConnections];
+            var peers = new System.Collections.Generic.List<Socket>();
+            try
+            {
+                for (int i = 0; i < handles.Length; i++)
+                {
+                    Assert.AreEqual(WasmNetworkError.Success, session.Open("127.0.0.1", port, 0, out handles[i]));
+                    peers.Add(listener.AcceptSocket());
+                }
+                foreach (int handle in handles) WaitFor(() => session.Status(handle) == WasmNetworkError.Success);
+                lock (ProjektZeh.Network.CosmosNetworkService.Gate)
+                {
+                    foreach (int handle in handles) Assert.AreEqual(WasmNetworkError.Success, session.Close(handle));
+                    for (int i = 0; i < handles.Length; i++)
+                    {
+                        Assert.AreEqual(WasmNetworkError.Success, session.Open("127.0.0.1", port, 0, out int next));
+                        Assert.AreEqual(WasmNetworkError.Success, session.Close(next));
+                    }
+                    Assert.AreEqual(2 * handles.Length, CosmosWasmNetworkConnector.OpenConnections);
+                    Assert.AreEqual(WasmNetworkError.TooManyFiles, session.Open("127.0.0.1", port, 0, out _), "neuntes net_open muss EMFILE liefern");
+                }
+            }
+            finally { foreach (Socket peer in peers) peer.Dispose(); }
+            WaitFor(() => CosmosWasmNetworkConnector.OpenConnections == 0);
+        }
+
         [TestMethod]
         public void CloseReturnsWhileResolutionIsBlockedAndPreventsConnect()
         {
