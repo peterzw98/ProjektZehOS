@@ -172,7 +172,10 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
     // SO_ERROR), danach EPIPE beziehungsweise EOF. Nur unter Link.Gate.
     private long _pendingError;
 
-    public LinuxUnixSocket(int type, bool nonBlocking, int creatorPid = 0)
+    // Review #862 Befund 20: Puffergrenze des Laufs, der das Socket anlegte; Connect gibt sie an den Link (beide Richtungen buchen dort).
+    private readonly LinuxBufferBudget? _budget;
+
+    public LinuxUnixSocket(int type, bool nonBlocking, int creatorPid = 0, LinuxBufferBudget? budget = null)
     {
         if (type != SockStream && type != SockSeqpacket && type != SockDgram)
         {
@@ -182,6 +185,7 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
         Type = type;
         NonBlocking = nonBlocking;
         CreatorPid = creatorPid;
+        _budget = budget;
     }
 
     /// <summary>SOCK_STREAM, SOCK_SEQPACKET oder SOCK_DGRAM.</summary>
@@ -237,10 +241,10 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
     partial void ListenEvents(short events, ref short result, ref bool listening);
 
     /// <summary>socketpair: zwei verbundene Enden desselben Typs.</summary>
-    public static (LinuxUnixSocket A, LinuxUnixSocket B) CreatePair(int type, bool nonBlocking, int creatorPid = 0)
+    public static (LinuxUnixSocket A, LinuxUnixSocket B) CreatePair(int type, bool nonBlocking, int creatorPid = 0, LinuxBufferBudget? budget = null)
     {
-        var a = new LinuxUnixSocket(type, nonBlocking, creatorPid);
-        var b = new LinuxUnixSocket(type, nonBlocking, creatorPid);
+        var a = new LinuxUnixSocket(type, nonBlocking, creatorPid, budget);
+        var b = new LinuxUnixSocket(type, nonBlocking, creatorPid, budget);
         Connect(a, b);
         return (a, b);
     }
@@ -256,7 +260,7 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
             throw new InvalidOperationException("Unix-Sockets nur einmal und paarweise gleichen Typs verbinden");
         }
 
-        var link = new Link();
+        var link = new Link(a._budget ?? b._budget);
         a._sideA = true;
         b._sideA = false;
         a.Peer = b;
@@ -337,9 +341,9 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
                 int space = Capacity - ch.Charged - MessageOverhead; // Platz für Nutzbytes einer weiteren Nachricht
                 int want = data.Length - done;
                 bool emptyFull = want == 0 && ch.Records.Count >= MaxEmptyQueue; // nur bei Nachrichten ohne Nutzdaten (siehe MaxEmptyQueue)
-                if (IsStream ? space > 0 : space >= want && !DgramQueueFull(ch) && !emptyFull)
+                int take = Math.Min(space, want);
+                if ((IsStream ? space > 0 : space >= want && !DgramQueueFull(ch) && !emptyFull) && ChargeBudget(l.Budget, ref take, IsStream))
                 {
-                    int take = Math.Min(space, want);
                     ch.Records.Enqueue(new Record(data.Slice(done, take).ToArray(), fdsTaken ? null : fds));
                     fdsTaken = true;
                     ch.Bytes += take;
@@ -399,7 +403,7 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
             {
                 if (ch.Records.Count > 0)
                 {
-                    bool stop = IsStream ? TakeStream(ch, dst, ref got, peek, ref fds) : TakeRecord(ch, dst, ref got, peek, out fds, out fullLength);
+                    bool stop = IsStream ? TakeStream(ch, l.Budget, dst, ref got, peek, ref fds) : TakeRecord(ch, l.Budget, dst, ref got, peek, out fds, out fullLength);
                     if (!peek)
                     {
                         Monitor.PulseAll(l.Gate); // Platz für wartende Sender
@@ -440,8 +444,38 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
         }
     }
 
+    /// <summary>
+    /// Review #862 Befund 20: bucht eine Nachricht von <paramref name="take"/> Nutzbytes samt <see cref="MessageOverhead"/> bei der Grenze des
+    /// Laufs. <paramref name="partial"/> (Stream): reicht die Grenze nicht für alles, wird <paramref name="take"/> auf den Rest gekürzt;
+    /// Nachrichten (Seqpacket, Dgram) gehen nur ganz. false: nichts gebucht, der Sender wartet oder bekommt -EAGAIN wie bei vollem Kanal.
+    /// </summary>
+    private static bool ChargeBudget(LinuxBufferBudget? budget, ref int take, bool partial)
+    {
+        if (budget == null || budget.TryCharge((long)take + MessageOverhead))
+        {
+            return true;
+        }
+
+        long rest = budget.Available - MessageOverhead;
+        if (!partial || rest <= 0)
+        {
+            return false;
+        }
+
+        int smaller = (int)Math.Min(take, rest);
+        if (!budget.TryCharge((long)smaller + MessageOverhead))
+        {
+            return false; // ein anderer Schreiber war schneller; nächste Runde
+        }
+
+        take = smaller;
+        return true;
+    }
+
+    private static bool BudgetRoom(LinuxBufferBudget? budget) => budget == null || budget.Available > MessageOverhead;
+
     /// <summary>Stream: Bytes aus den vorderen Nachrichten; true, wenn nach einer Nachricht mit Dateien angehalten wurde. Nur unter Gate.</summary>
-    private static bool TakeStream(Channel ch, Span<byte> dst, ref int got, bool peek, ref LinuxSocketFds? fds)
+    private static bool TakeStream(Channel ch, LinuxBufferBudget? budget, Span<byte> dst, ref int got, bool peek, ref LinuxSocketFds? fds)
     {
         bool stopped = false;
         foreach (Record r in ch.Records)
@@ -460,6 +494,7 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
                 r.Offset += n;
                 ch.Bytes -= n;
                 ch.Charged -= n;
+                budget?.Uncharge(n);
                 r.Fds = null; // übergeben; der Rest der Nachricht trägt sie nicht mehr
             }
 
@@ -477,6 +512,7 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
             {
                 _ = ch.Records.Dequeue();
                 ch.Charged -= MessageOverhead;
+                budget?.Uncharge(MessageOverhead);
             }
         }
 
@@ -484,7 +520,7 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
     }
 
     /// <summary>Seqpacket: genau die vorderste Nachricht. Nur unter Gate.</summary>
-    private static bool TakeRecord(Channel ch, Span<byte> dst, ref int got, bool peek, out LinuxSocketFds? fds, out int fullLength)
+    private static bool TakeRecord(Channel ch, LinuxBufferBudget? budget, Span<byte> dst, ref int got, bool peek, out LinuxSocketFds? fds, out int fullLength)
     {
         Record r = peek ? ch.Records.Peek() : ch.Records.Dequeue();
         fullLength = r.Data.Length;
@@ -496,6 +532,7 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
         {
             ch.Bytes -= r.Data.Length;
             ch.Charged -= r.Data.Length + MessageOverhead;
+            budget?.Uncharge(r.Data.Length + MessageOverhead);
         }
 
         return true;
@@ -581,6 +618,7 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
 
             incoming.Records.Clear();
             incoming.Bytes = 0;
+            l.Budget?.Uncharge(incoming.Charged);
             incoming.Charged = 0;
             Monitor.PulseAll(l.Gate);
         }
@@ -667,7 +705,8 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
         }
 
         // Linux: schreibbereit, solange höchstens ein Viertel des Sendepuffers belegt ist; nach dem Ende der Gegenseite auch (write: EPIPE).
-        if (sndShut || (outc.Charged * 4L <= Capacity && !DgramQueueFull(outc)))
+        // Befund 20: und solange die Puffergrenze des Laufs eine weitere Nachricht zulässt, sonst kreiste ein epoll-Schreiber um -EAGAIN.
+        if (sndShut || (outc.Charged * 4L <= Capacity && !DgramQueueFull(outc) && BudgetRoom(l.Budget)))
         {
             r |= (short)(events & LinuxPipe.PollOut);
         }
@@ -815,10 +854,15 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
         public long Seq { get; set; }
     }
 
-    /// <summary>Gemeinsamer Zustand eines verbundenen Paars: Sperre und beide Richtungen.</summary>
+    /// <summary>Gemeinsamer Zustand eines verbundenen Paars: Sperre, beide Richtungen und die Puffergrenze des Laufs.</summary>
     private sealed class Link
     {
+        public Link(LinuxBufferBudget? budget) => Budget = budget;
+
         public object Gate { get; } = new();
+
+        /// <summary>Review #862 Befund 20: bucht jede Änderung von <see cref="Channel.Charged"/> beider Richtungen mit; null ohne Grenze.</summary>
+        public LinuxBufferBudget? Budget { get; }
 
         public Channel AtoB { get; } = new();
 

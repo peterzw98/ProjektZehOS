@@ -106,6 +106,7 @@
     <Compile Include="..\ProjektZeh\Processes\Syscalls\LinuxFileModeSyscalls.cs" Link="Processes\Syscalls\LinuxFileModeSyscalls.cs" />
     <Compile Include="..\ProjektZeh\Processes\Syscalls\LinuxPath.cs" Link="Processes\Syscalls\LinuxPath.cs" />
     <Compile Include="..\ProjektZeh\Processes\Syscalls\LinuxPipe.cs" Link="Processes\Syscalls\LinuxPipe.cs" />
+    <Compile Include="..\ProjektZeh\Processes\Syscalls\LinuxBufferBudget.cs" Link="Processes\Syscalls\LinuxBufferBudget.cs" />
     <Compile Include="..\ProjektZeh\Processes\Syscalls\LinuxUnixSocket.cs" Link="Processes\Syscalls\LinuxUnixSocket.cs" />
     <Compile Include="..\ProjektZeh\Processes\Syscalls\LinuxMemFile.cs" Link="Processes\Syscalls\LinuxMemFile.cs" />
     <Compile Include="..\ProjektZeh\Processes\Syscalls\LinuxSyscallsSocket.cs" Link="Processes\Syscalls\LinuxSyscallsSocket.cs" />

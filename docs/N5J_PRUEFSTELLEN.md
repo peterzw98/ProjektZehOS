@@ -163,7 +163,7 @@ Projekt ohne `CheckForOverflowUnderflow` (kein csproj/props setzt es): Arithmeti
 | 79 | getcwd | S/LinuxFileSyscalls.cs:683-693 (size < Laenge+NUL -> ERANGE, schreibt nie mehr als size) | ja | P3: kein -ENAMETOOLONG bei cwd > PATH_MAX (cwd kann durch tiefe Verzeichnisse laenger werden). |
 | 80 | chdir | S/LinuxFileSyscalls.cs:695-722 | ja | |
 | 81 | fchdir | S/LinuxFileSyscalls.cs:724-741 | ja | |
-| 22 | pipe | S/LinuxFileSyscalls.cs:66,584-619 (8 Byte Rueckschrieb, bei EFAULT beide Nummern frei) | ja | P3: Pipepuffer (bis 64 KiB je Pipe, S/LinuxPipe.cs:234-258) liegen auf dem Kernel-Heap und zaehlen nicht gegen LinuxFrameBudget; je Prozess bis ~512 Pipes x 64 KiB = 32 MiB. Linux zaehlt pipe-user-pages. |
+| 22 | pipe | S/LinuxFileSyscalls.cs:66,584-619 (8 Byte Rueckschrieb, bei EFAULT beide Nummern frei) | ja | P3: Pipepuffer (bis 64 KiB je Pipe, S/LinuxPipe.cs:234-258) liegen auf dem Kernel-Heap und zaehlen nicht gegen LinuxFrameBudget; je Prozess bis ~512 Pipes x 64 KiB = 32 MiB. Linux zaehlt pipe-user-pages. Erledigt mit Review #862 Befund 20: LinuxBufferBudget (64 MiB je Lauf fuer Socket- und Pipe-Puffer). |
 | 293 | pipe2 | S/LinuxFileSyscalls.cs:67,586 (Flags nur O_CLOEXEC/O_NONBLOCK) | ja | wie pipe |
 | 319 | memfd_create | S/LinuxFileSyscalls.cs:627-661 (Name max 249 Byte, Flags geprueft); Groesse S/LinuxMemFile.cs:306-351 (Ueberlauf 322, EFBIG 327, Frames ueber Budget) | ja | |
 | 4 | stat | S/LinuxFileMetaSyscalls.cs:34,134-166; WriteStat 60-78 (144 Byte) | ja | |
