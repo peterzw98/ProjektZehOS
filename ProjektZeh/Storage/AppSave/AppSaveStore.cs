@@ -28,7 +28,10 @@ internal sealed class AppSaveStore
 {
     private sealed class Entry(string path, bool directory, bool writable)
     {
-        public string Path { get; } = path;
+        // Review #862 Befund 8: Ein offenes Handle gehoert zur Datei, nicht zum Namen. Rename fuehrt den Pfad nach, Unlink
+        // (oder ein Ersetzen per Rename) trennt das Handle vom Namen; Sync/Close schreiben dann nichts mehr.
+        public string Path { get; set; } = path;
+        public bool Unlinked { get; set; }
         public bool Directory { get; } = directory;
         public bool Writable { get; } = writable;
         public byte[] Data { get; set; } = [];
@@ -275,11 +278,13 @@ internal sealed class AppSaveStore
         if (status != AppSaveErrno.Success) return status;
         if (DirectoryExists(path)) return AppSaveErrno.IsDirectory;
         if (!FileExists(path)) return AppSaveErrno.NotFound;
-        return disk(() =>
+        status = disk(() =>
         {
             var removed = files.DeleteFile(path);
             return removed.IsOK() ? AppSaveErrno.Success : Failed(removed);
         });
+        if (status == AppSaveErrno.Success) Detach(path);
+        return status;
     }
 
     /// <summary>
@@ -299,24 +304,61 @@ internal sealed class AppSaveStore
         if (string.Equals(from, target, comparison))
             return FileExists(from) || DirectoryExists(from) ? AppSaveErrno.Success : AppSaveErrno.NotFound;
         if (target.StartsWith(from + Path.DirectorySeparatorChar, comparison)) return AppSaveErrno.Invalid;
-        if (DirectoryExists(from)) return DirectoryExists(target) || FileExists(target) ? AppSaveErrno.Exists : MovedDirectory(from, target);
+        if (DirectoryExists(from))
+        {
+            if (DirectoryExists(target) || FileExists(target)) return AppSaveErrno.Exists;
+            status = MovedDirectory(from, target);
+            if (status == AppSaveErrno.Success) Follow(from, target, directory: true);
+            return status;
+        }
         if (!FileExists(from)) return AppSaveErrno.NotFound;
         if (DirectoryExists(target)) return AppSaveErrno.IsDirectory;
         if (!DirectoryExists(Path.GetDirectoryName(target)!)) return AppSaveErrno.NotFound;
-        if (!FileExists(target)) return Moved(from, target);
+        if (!FileExists(target))
+        {
+            status = Moved(from, target);
+            if (status == AppSaveErrno.Success) Follow(from, target, directory: false);
+            return status;
+        }
         long size = FileLength(from);
         if (size > limits.FileBytes) return AppSaveErrno.FileTooLarge;
         if (buffered + size > limits.BufferBytes) return NoRoom();
         var data = files.ReadBytes(from, limits.FileBytes);
         if (!data.IsOK()) return Failed(data.Status);
         if (!HasDiskSpace(data.Value!.Length)) return NoRoom();
-        return disk(() =>
+        bool replacedTarget = false;
+        status = disk(() =>
         {
             var replaced = files.WriteBytes(target, data.Value!);
             if (!replaced.IsOK()) return Failed(replaced);
+            replacedTarget = true;
             var removed = files.DeleteFile(from);
             return removed.IsOK() ? AppSaveErrno.Success : Failed(removed);
         });
+        // Erst die alte Zieldatei abtrennen, dann die Handles der Quelle auf das Ziel umhaengen. Scheitert nur das Loeschen der
+        // Quelle, gibt es beide Namen; die Handles der Quelle bleiben dann bei ihr.
+        if (replacedTarget) Detach(target);
+        if (status == AppSaveErrno.Success) Follow(from, target, directory: false);
+        return status;
+    }
+
+    /// <summary>Trennt offene Dateihandles vom geloeschten oder ersetzten Namen; ihr Puffer bleibt bis Close lesbar.</summary>
+    private void Detach(string path)
+    {
+        foreach (var entry in open.Values)
+            if (!entry.Directory && !entry.Unlinked && string.Equals(entry.Path, path, comparison)) entry.Unlinked = true;
+    }
+
+    /// <summary>Fuehrt die Pfade offener Handles nach einem Umbenennen nach (bei Ordnern auch alles darunter).</summary>
+    private void Follow(string from, string to, bool directory)
+    {
+        string prefix = from + Path.DirectorySeparatorChar;
+        foreach (var entry in open.Values)
+        {
+            if (entry.Unlinked) continue;
+            if (string.Equals(entry.Path, from, comparison)) entry.Path = to;
+            else if (directory && entry.Path.StartsWith(prefix, comparison)) entry.Path = to + entry.Path[from.Length..];
+        }
     }
 
     private int Moved(string from, string to) => disk(() =>
@@ -381,6 +423,8 @@ internal sealed class AppSaveStore
 
     private int Persist(Entry entry)
     {
+        // Geloeschte Datei: Inhalt lebt nur im Puffer, wie unter POSIX nach unlink eines offenen Deskriptors.
+        if (entry.Unlinked) { entry.Dirty = false; return AppSaveErrno.Success; }
         if (writesBlocked()) return AppSaveErrno.Busy;
         if (!DirectoryExists(root)) return AppSaveErrno.NotFound;
         long existing = FileExists(entry.Path) ? FileLength(entry.Path) : 0;
