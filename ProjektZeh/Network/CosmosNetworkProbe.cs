@@ -177,7 +177,7 @@ internal static class CosmosNetworkProbe
         string response = System.Text.Encoding.ASCII.GetString(data, 0, total);
         Check(eof && response.Contains("ZehOS network probe", StringComparison.Ordinal), "Wasm net response");
         Check(network.Close(handle) == 0 && network.CloseAll() == 0, "Wasm net close");
-        // #834: net_open direkt nach net_close darf nicht an noch nicht aufgeraeumten Verbindungen des Workers scheitern (7 < 8, der Worker-Grenze).
+        // #834: net_open direkt nach net_close darf nicht an noch nicht aufgeraeumten Verbindungen des Workers scheitern (Grenze acht im Worker; die Verbindung "handle" aus dem Schritt davor ist bereits aufgeraeumt oder zaehlt mit: 1 + 7 = 8 reicht gerade, weil vor dem Einfuegen gezaehlt wird).
         var rapid = new ProjektZeh.Runtime.Wasm.WasmNetworkSession(new ProjektZeh.Runtime.Wasm.CosmosWasmNetworkConnector(), true);
         for (int i = 0; i < 7; i++)
         {
@@ -190,8 +190,10 @@ internal static class CosmosNetworkProbe
         var refillSession = new ProjektZeh.Runtime.Wasm.WasmNetworkSession(new ProjektZeh.Runtime.Wasm.CosmosWasmNetworkConnector(), true);
         int refill, again;
         while ((refill = refillSession.Open("10.0.2.2", 18080, 0, out again)) != 0 && clock.ElapsedMilliseconds < 60000) Thread.Sleep(20);
-        Check(refill == 0, "Wasm rapid connections finished " + refill);
+        Check(refill == 0, "Wasm open possible again after backlog " + refill);
         Check(refillSession.Close(again) == 0 && refillSession.CloseAll() == 0, "Wasm rapid refill close");
+        // Wartet auf die Rueckstandsverbindungen des Workers, damit der naechste Schritt (blockiertes Open, braucht einen freien
+        // Platz) nicht an der Gesamtgrenze scheitert; 5 s sind ein grosszuegiger Erfahrungswert, keine gemessene Schranke.
         Thread.Sleep(5000);
         var pending = new ProjektZeh.Runtime.Wasm.WasmNetworkSession(new ProjektZeh.Runtime.Wasm.CosmosWasmNetworkConnector(), true);
         Check(pending.Open("10.0.2.200", 18080, 0, out int blocked) == 0, "Wasm blocked open");
