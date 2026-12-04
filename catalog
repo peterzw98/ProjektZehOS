@@ -1,7 +1,7 @@
 zehos-catalog 1
-generation=8
-package=classicube 1.1.0 f460b48b26445b7a3de0947ab182d20611f9cc0ac3f6364da51ddc333aeaeeca
+generation=9
+package=classicube 1.1.1 3f377fb64c2a2eb4ccf785c6886def8de88fb7509dbd54c3b2eb3a1e41dae2fc
 package=doom 1.1.1 c82f94c3d4d629ed64640298e9cd98555538611bcabf2a6f35043193f73d8c57
 package=netsurf 1.2.0 1943bb8fb26e9798554fe5dbc7345877c7f5840007e5daabc3884e59997a57ab
-package=rechner 1.0.0 5e2dc27084b7ea9807b8909f2013edc1f23dfa4a695787b086248a222e71e3b6
+package=rechner 1.0.1 30e0e2beb06e0ce588a15f5ea71f6732631c5a1f9f559a942aca425c6d84002c
 end
