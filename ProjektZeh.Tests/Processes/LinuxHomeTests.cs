@@ -36,6 +36,12 @@ public sealed class LinuxHomeTests
     /// <summary>Wurzel wie im Kernel: Speicher darunter mit /home/peter und /tmp, darauf beide Ordner aus dem Home auf der "Platte".</summary>
     private (ILinuxFileStore Store, Fs Fs) Root(long downloadsQuota = LinuxHome.DownloadsQuotaBytes)
     {
+        if (OperatingSystem.IsWindows())
+        {
+            // DirectoryFileStore.Open verlangt einen Pfad mit '/' wie im Kernel; der Windows-Temp-Ordner ist keiner.
+            Assert.Inconclusive("Die Wurzel ist ein Pfad mit '/' wie im Kernel.");
+        }
+
         var below = new MemoryFileStore();
         Assert.AreEqual(0, below.CreateDirectory("home", 0x1ED));
         Assert.AreEqual(0, below.CreateDirectory("home/peter", 0x1ED));
@@ -185,11 +191,6 @@ public sealed class LinuxHomeTests
     [TestMethod]
     public void DownloadsQuotaLimitsGrowthPerStart()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            Assert.Inconclusive("Die Wurzel ist ein Pfad mit '/' wie im Kernel.");
-        }
-
         (_, Fs fs) = Root(downloadsQuota: 1 << 20);
         Assert.AreEqual(0L, fs.Open("/home/peter/Downloads/gross", Fs.OCreat | Fs.OWrOnly, 0x1A4, out ILinuxFile? file));
         Assert.AreEqual(1L << 20, file!.Write(new byte[(1 << 20) + 1]), "bis zum Kontingent gekürzt");
