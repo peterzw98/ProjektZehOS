@@ -297,16 +297,16 @@ internal sealed class LinuxRegularFile : LinuxOpenFile, ILinuxPageSourceFile
         return 0;
     }
 
-    // Bleibt eine Abbildung, schließt erst sie die Datei; ein Fehler beim Zurückschreiben geht dann verloren (Linux: close schreibt auch nicht).
+    // Bleibt eine Abbildung, schließt erst sie die Datei; ein Fehler beim Zurückschreiben meldet close, wenn sonst nichts scheitert (Review #862 P17).
     // V32: Eine lebende Seitenablage schreibt vorher zurück (Linux braucht das nicht, sein Seitencache bleibt; hier geht so auch ein späterer
     // Neustart nicht am Inhalt vorbei).
     protected override long Release()
     {
-        _ = SharedPages?.Flush(0, long.MaxValue);
+        long flushed = SharedPages?.Flush(0, long.MaxValue) ?? 0;
         // V40: erst schließen (gibt den Halt der Speicherdatei zurück), dann lösen: Ohne Abbildung verlässt der Knoten das Register sofort.
         long r = _shared.ReleaseChecked();
         FileSystem.DetachNode(_fileNode);
-        return r;
+        return r != 0 ? r : flushed;
     }
 
     // V32: fsync schreibt auch, was Abbildungen in die Frames geschrieben haben.

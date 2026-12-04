@@ -1768,6 +1768,12 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
             return false;
         }
 
+        // Review #862 P15: Die Bereichsgrenze der Karte vor dem Freigeben der Seiten prüfen, sonst sind sie bei -ENOMEM schon weg.
+        if (!_map.CanRelease(start, end - start))
+        {
+            return false;
+        }
+
         // Bleibt eine Seite abgebildet (die Tabelle lehnt ab), darf der Frame nicht frei werden: er bleibt beim Prozess,
         // bis Destroy die Tabelle aufgelöst hat.
         List<ulong> stuck = new();

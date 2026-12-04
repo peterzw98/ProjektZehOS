@@ -421,6 +421,17 @@ public sealed class AddressSpaceMapTests
         Assert.IsTrue(map.Reserve(0, Page, MapAccess.ReadWrite, Placement.Hint).IsOK());
     }
 
+    [TestMethod]
+    public void CanReleaseMeldetDieGrenzeOhneDieKarteZuAendern()
+    {
+        // Review #862 P15: Teilen der Mitte würde die Grenze überschreiten; die Prüfung sagt das vorher und ändert nichts.
+        AddressSpaceMap map = CreateFull(out ulong big);
+        Assert.IsFalse(map.CanRelease(big + Page, Page), "Mitte teilen: +1 Region über der Grenze");
+        Assert.IsTrue(map.CanRelease(big, Page), "Rand kürzen wächst nicht");
+        Assert.IsFalse(map.Release(big + Page, Page).IsOK(), "Release lehnt dasselbe ab");
+        Assert.IsTrue(map.CanRelease(big + 4 * Page, Page), "ganze Region entfernen verkleinert");
+    }
+
     // Füllt die Karte bis genau MaxRegions Bereiche; die erste Region ist 3 Seiten lang (Mitte teilbar), danach je eine Seite mit Lücke.
     private static AddressSpaceMap CreateFull(out ulong bigStart)
     {

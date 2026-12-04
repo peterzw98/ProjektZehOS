@@ -158,6 +158,8 @@ internal sealed class AppSaveStore
         if (!open.TryGetValue(handle, out var entry) || entry.Directory || !entry.Writable) return AppSaveErrno.BadFile;
         if (offset < 0) return AppSaveErrno.Invalid;
         if (writesBlocked()) return AppSaveErrno.Busy;
+        // Review #862 P14: Ein Offset nahe long.MaxValue ließe offset + Länge überlaufen; vorher mit FileTooLarge ablehnen.
+        if (offset > limits.FileBytes) return AppSaveErrno.FileTooLarge;
         long end = offset + data.Length;
         int status = Grow(entry, Math.Max(end, entry.Length));
         if (status != AppSaveErrno.Success) return status;

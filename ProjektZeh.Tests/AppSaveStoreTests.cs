@@ -87,6 +87,16 @@ public sealed class AppSaveStoreTests
         Assert.AreEqual(new string('a', 1000) + new string('b', 200), Disk("welt.dat"), "Laenge unveraendert, kein Byte von c");
     }
 
+    [TestMethod]
+    public void WriteMitOffsetNahLongMaxLiefertFileTooLargeStattUeberlauf()
+    {
+        // Review #862 P14: offset + Länge lief über, AsSpan((int)offset) warf.
+        AppSaveStore store = Store();
+        Assert.AreEqual(AppSaveErrno.Success, Create(store, "gross.dat", out int handle));
+        Assert.AreEqual(AppSaveErrno.FileTooLarge, store.Write(handle, long.MaxValue - 8, new byte[16], out int written));
+        Assert.AreEqual(0, written);
+    }
+
     private static int Create(AppSaveStore store, string path, out int handle) =>
         store.Open(path, create: true, exclusive: false, truncate: true, directory: false, write: true, out handle);
 
