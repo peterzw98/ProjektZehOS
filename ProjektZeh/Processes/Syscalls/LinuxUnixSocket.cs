@@ -472,7 +472,13 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
         return true;
     }
 
-    private static bool BudgetRoom(LinuxBufferBudget? budget) => budget == null || budget.Available > MessageOverhead;
+    /// <summary>
+    /// poll: ob die Puffergrenze ein Senden jetzt zulässt. Stream sendet Teile, also genügt eine Nachricht mit einem Byte. Seqpacket und
+    /// Dgram gehen nur ganz: POLLOUT erst, wenn jede Nachricht, die der Kanal mit <paramref name="charged"/> noch annimmt, auch in die
+    /// Grenze passt (Review-P3: sonst meldete poll bereit, send gäbe -EAGAIN und ein epoll-Schreiber kreiste).
+    /// </summary>
+    private static bool BudgetRoom(LinuxBufferBudget? budget, bool stream, int charged)
+        => budget == null || (stream ? budget.Available > MessageOverhead : budget.Available >= Capacity - (long)charged);
 
     /// <summary>Stream: Bytes aus den vorderen Nachrichten; true, wenn nach einer Nachricht mit Dateien angehalten wurde. Nur unter Gate.</summary>
     private static bool TakeStream(Channel ch, LinuxBufferBudget? budget, Span<byte> dst, ref int got, bool peek, ref LinuxSocketFds? fds)
@@ -706,7 +712,7 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
 
         // Linux: schreibbereit, solange höchstens ein Viertel des Sendepuffers belegt ist; nach dem Ende der Gegenseite auch (write: EPIPE).
         // Befund 20: und solange die Puffergrenze des Laufs eine weitere Nachricht zulässt, sonst kreiste ein epoll-Schreiber um -EAGAIN.
-        if (sndShut || (outc.Charged * 4L <= Capacity && !DgramQueueFull(outc) && BudgetRoom(l.Budget)))
+        if (sndShut || (outc.Charged * 4L <= Capacity && !DgramQueueFull(outc) && BudgetRoom(l.Budget, IsStream, outc.Charged)))
         {
             r |= (short)(events & LinuxPipe.PollOut);
         }

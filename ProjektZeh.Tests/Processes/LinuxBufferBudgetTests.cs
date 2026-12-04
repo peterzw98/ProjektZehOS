@@ -145,4 +145,43 @@ public sealed class LinuxBufferBudgetTests
 
         Assert.AreEqual(0, budget.Used);
     }
+
+    [TestMethod]
+    public void SeqpacketMeldetPollOutNurWennJedeAnnehmbareNachrichtInDieGrenzePasst()
+    {
+        // Review-P3: poll meldete bei Seqpacket bereit, sobald eine Nachricht mit einem Byte passte; send einer größeren gab -EAGAIN
+        // und ein epoll-Schreiber kreiste. Stream sendet Teile und bleibt bereit.
+        var budget = new LinuxBufferBudget(LinuxUnixSocket.Capacity + 1000);
+        var (p, q) = LinuxUnixSocket.CreatePair(Seqpacket, false, 1, budget);
+        var (s, t) = LinuxUnixSocket.CreatePair(Stream, false, 1, budget);
+        Assert.AreEqual(1000, Send(p, 1000));
+        Assert.AreNotEqual(0, p.PollEvents(LinuxPipe.PollOut), "alles, was der Kanal noch annimmt, passt in die Grenze");
+
+        Assert.AreEqual(2000, Send(s, 2000));
+        Assert.AreEqual(0, p.PollEvents(LinuxPipe.PollOut), "eine Nachricht bis zur Kanalgrenze passte nicht mehr");
+        Assert.AreEqual(-EAGAIN, Send(p, LinuxUnixSocket.Capacity - 1000 - 2 * Overhead), "dieselbe Nachricht gibt -EAGAIN");
+        Assert.AreNotEqual(0, s.PollEvents(LinuxPipe.PollOut), "Stream bleibt bereit");
+
+        Assert.AreEqual(2000, Receive(t, 4096));
+        Assert.AreNotEqual(0, p.PollEvents(LinuxPipe.PollOut));
+        Assert.AreEqual(1000, Receive(q, 4096));
+        Assert.AreEqual(0, budget.Used);
+    }
+
+    [TestMethod]
+    public void AtomarerSchreiberBuchtNichtsWennErNichtSchreibt()
+    {
+        // Review-P3: ein atomarer Schreiber, der nicht ganz passt, bucht nichts vorab.
+        var budget = new LinuxBufferBudget();
+        var (r, w) = LinuxPipe.Create(null, true, budget);
+        Assert.AreEqual(LinuxPipe.Capacity - 100, w.Write(new byte[LinuxPipe.Capacity - 100]));
+        long used = budget.Used;
+        Assert.AreEqual(LinuxPipe.Capacity - 256, used);
+        Assert.AreEqual(-EAGAIN, w.Write(new byte[200]));
+        Assert.AreEqual(used, budget.Used);
+        Assert.AreEqual(LinuxPipe.Capacity - 100, r.ReadInput(new byte[LinuxPipe.Capacity]));
+        Assert.AreEqual(0, budget.Used);
+        w.Close();
+        r.Close();
+    }
 }
