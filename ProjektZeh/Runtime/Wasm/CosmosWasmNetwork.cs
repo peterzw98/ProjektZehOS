@@ -66,7 +66,12 @@ internal sealed class CosmosWasmNetworkConnector(Func<string, NetworkDeadline, T
         Exception? failure = null;
         lock (Gate)
         {
-            if (Connections.Count >= WasmNetworkSession.MaximumConnections) failure = new WasmNetworkCapacityException();
+            // net_close gibt das Handle der App sofort frei, der Worker beendet die Verbindung aber erst in einer spaeteren Runde
+            // (und nur, wenn er die Netzsperre bekommt). Schliessende Verbindungen zaehlen deshalb nicht gegen die vier der App,
+            // sonst scheitert ein net_open direkt nach net_close mit EMFILE (#834).
+            // Die Gesamtzahl bleibt begrenzt, damit ein Worker im Rueckstand nicht beliebig viele Sockets aufstaut.
+            if (Connections.Count >= 2 * WasmNetworkSession.MaximumConnections || OpenCountLocked() >= WasmNetworkSession.MaximumConnections)
+                failure = new WasmNetworkCapacityException();
             else
             {
                 Connections.Add(connection);
@@ -81,6 +86,13 @@ internal sealed class CosmosWasmNetworkConnector(Func<string, NetworkDeadline, T
         }
         if (failure != null) throw failure;
         return connection;
+    }
+
+    private static int OpenCountLocked()
+    {
+        int open = 0;
+        foreach (Connection connection in Connections) if (!connection.Closing) open++;
+        return open;
     }
 
     /// <summary>
@@ -149,6 +161,7 @@ internal sealed class CosmosWasmNetworkConnector(Func<string, NetworkDeadline, T
         private bool finished;
         private bool eof;
         public bool Finished { get { lock (gate) return finished; } }
+        public bool Closing { get { lock (gate) return closing; } }
 
         public int Status()
         {

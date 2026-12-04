@@ -177,6 +177,22 @@ internal static class CosmosNetworkProbe
         string response = System.Text.Encoding.ASCII.GetString(data, 0, total);
         Check(eof && response.Contains("ZehOS network probe", StringComparison.Ordinal), "Wasm net response");
         Check(network.Close(handle) == 0 && network.CloseAll() == 0, "Wasm net close");
+        // #834: net_open direkt nach net_close darf nicht an noch nicht aufgeraeumten Verbindungen des Workers scheitern (7 < 8, der Worker-Grenze).
+        var rapid = new ProjektZeh.Runtime.Wasm.WasmNetworkSession(new ProjektZeh.Runtime.Wasm.CosmosWasmNetworkConnector(), true);
+        for (int i = 0; i < 7; i++)
+        {
+            Check(rapid.Open("10.0.2.2", 18080, 0, out int quick) == 0, "Wasm rapid open " + i);
+            Check(rapid.Close(quick) == 0, "Wasm rapid close " + i);
+        }
+        Check(rapid.CloseAll() == 0, "Wasm rapid cleanup");
+        // Der Worker raeumt die geschlossenen Verbindungen erst spaeter ab; die Folgeschritte brauchen wieder freie Plaetze.
+        clock.Restart();
+        var refillSession = new ProjektZeh.Runtime.Wasm.WasmNetworkSession(new ProjektZeh.Runtime.Wasm.CosmosWasmNetworkConnector(), true);
+        int refill, again;
+        while ((refill = refillSession.Open("10.0.2.2", 18080, 0, out again)) != 0 && clock.ElapsedMilliseconds < 60000) Thread.Sleep(20);
+        Check(refill == 0, "Wasm rapid connections finished " + refill);
+        Check(refillSession.Close(again) == 0 && refillSession.CloseAll() == 0, "Wasm rapid refill close");
+        Thread.Sleep(5000);
         var pending = new ProjektZeh.Runtime.Wasm.WasmNetworkSession(new ProjektZeh.Runtime.Wasm.CosmosWasmNetworkConnector(), true);
         Check(pending.Open("10.0.2.200", 18080, 0, out int blocked) == 0, "Wasm blocked open");
         Thread.Sleep(300);
