@@ -191,7 +191,7 @@ public sealed class LinuxHomeTests
     [TestMethod]
     public void DownloadsQuotaLimitsGrowthPerStart()
     {
-        (_, Fs fs) = Root(downloadsQuota: 1 << 20);
+        (_, Fs fs) = Root(downloadsQuota: (1 << 20) + DirectoryFileStore.EntryCostBytes);
         Assert.AreEqual(0L, fs.Open("/home/peter/Downloads/gross", Fs.OCreat | Fs.OWrOnly, 0x1A4, out ILinuxFile? file));
         Assert.AreEqual(1L << 20, file!.Write(new byte[(1 << 20) + 1]), "bis zum Kontingent gekürzt");
         Assert.AreEqual(-E.ENOSPC, file.Write(new byte[1]));

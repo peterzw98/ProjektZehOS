@@ -733,7 +733,7 @@ public sealed class LinuxFileSystemTests
             Assert.AreEqual(0L, g!.SetLength(3 * Mib + Mib / 2));
             Assert.AreEqual(4, store.GrowSteps);
             Assert.AreEqual(3L * Mib + Mib / 2, g.Length());
-            Assert.AreEqual(3L * Mib + Mib / 2, store.GrownBytes);
+            Assert.AreEqual(3L * Mib + Mib / 2 + DirectoryFileStore.EntryCostBytes, store.GrownBytes); // Inhalt plus Kosten des Eintrags
 
             // 1 GiB auf einmal: abgelehnt, bevor irgendetwas wächst.
             Assert.AreEqual(-E.ENOSPC, g.SetLength(1L << 30));
@@ -749,7 +749,7 @@ public sealed class LinuxFileSystemTests
             Assert.AreEqual(3L, f.Write("abc"u8)); // Lücke 4 MiB in vier Schritten, dann die Daten
             Assert.AreEqual(8, store.GrowSteps);
             Assert.AreEqual(4L * Mib + 3, new FileInfo(Path.Combine(root, "f")).Length);
-            Assert.AreEqual(7L * Mib + Mib / 2 + 3, store.GrownBytes);
+            Assert.AreEqual(7L * Mib + Mib / 2 + 3 + 2 * DirectoryFileStore.EntryCostBytes, store.GrownBytes);
 
             // Rest des Kontingents: gekürzt, danach -ENOSPC.
             long room = 8L * Mib - store.GrownBytes;
@@ -759,9 +759,9 @@ public sealed class LinuxFileSystemTests
 
             // Löschen und Kürzen geben frei.
             Assert.AreEqual(0L, fs.Unlink("/f"));
-            Assert.AreEqual(3L * Mib + Mib / 2, store.GrownBytes);
+            Assert.AreEqual(3L * Mib + Mib / 2 + DirectoryFileStore.EntryCostBytes, store.GrownBytes);
             Assert.AreEqual(0L, g.SetLength(0));
-            Assert.AreEqual(0L, store.GrownBytes);
+            Assert.AreEqual(DirectoryFileStore.EntryCostBytes, store.GrownBytes, "g besteht weiter und kostet noch");
             Assert.AreEqual(0L, g.Close());
             WriteFile(fs, "/wieder", "ok");
             Assert.AreEqual(0, fs.OpenFiles);
@@ -791,21 +791,21 @@ public sealed class LinuxFileSystemTests
         string tmp = TempDir();
         try
         {
-            var (fs, store) = QuotaDisk(tmp, Mib);
+            var (fs, store) = QuotaDisk(tmp, Mib + DirectoryFileStore.EntryCostBytes);
             byte[] full = new byte[Mib];
 
-            // Gegenfall aus dem Review: voll schreiben, entfernen, Deskriptor behalten, nächste Datei.
+            // Gegenfall aus dem Review: voll schreiben, entfernen, Deskriptor behalten, nächste Datei (scheitert schon beim Anlegen).
             var kept = new List<ILinuxFile>();
-            for (int i = 0; i < 8; i++)
+            ILinuxFile first = OpenOk(fs, "/f0", Create);
+            Assert.AreEqual((long)Mib, first.Write(full));
+            Assert.AreEqual(0L, fs.Unlink("/f0"));
+            kept.Add(first);
+            for (int i = 1; i < 8; i++)
             {
-                ILinuxFile f = OpenOk(fs, "/f" + i, Create);
-                long written = f.Write(full);
-                Assert.AreEqual(i == 0 ? Mib : -E.ENOSPC, written, "Datei " + i);
-                Assert.AreEqual(0L, fs.Unlink("/f" + i));
-                kept.Add(f);
+                Assert.AreEqual(-E.ENOSPC, fs.Open("/f" + i, Create, 0x1A4, out _), "Datei " + i);
             }
 
-            Assert.AreEqual((long)Mib, store.GrownBytes, "die entfernte, offene Datei belegt weiter");
+            Assert.AreEqual(Mib + DirectoryFileStore.EntryCostBytes, store.GrownBytes, "die entfernte, offene Datei belegt weiter");
             foreach (ILinuxFile f in kept)
             {
                 Assert.AreEqual(0L, f.Close());
@@ -877,7 +877,7 @@ public sealed class LinuxFileSystemTests
             Assert.AreEqual(1, store.OpenEntryCount);
             Assert.AreEqual(0L, fs.Unlink("/a"));
             Assert.AreEqual(0L, a1.Close());
-            Assert.AreEqual(512L * Kib, store.GrownBytes);
+            Assert.AreEqual(512L * Kib + DirectoryFileStore.EntryCostBytes, store.GrownBytes);
             Assert.AreEqual(0L, a2.Close());
             Assert.AreEqual(0L, store.GrownBytes);
 
@@ -886,9 +886,9 @@ public sealed class LinuxFileSystemTests
             Assert.AreEqual(256L * Kib, t.Write(new byte[256 * Kib]));
             WriteFile(fs, "/s", new string('s', 100));
             Assert.AreEqual(0L, fs.Rename("/s", "/t"));
-            Assert.AreEqual(256L * Kib + 100, store.GrownBytes);
+            Assert.AreEqual(256L * Kib + 100 + 2 * DirectoryFileStore.EntryCostBytes, store.GrownBytes);
             Assert.AreEqual(0L, t.Close());
-            Assert.AreEqual(100L, store.GrownBytes);
+            Assert.AreEqual(100L + DirectoryFileStore.EntryCostBytes, store.GrownBytes, "das ersetzte Ziel gibt Länge und Eintragskosten zurück");
 
             // Neu anlegen unter demselben Namen während des Aufschubs: keine doppelte Gutschrift.
             ILinuxFile old = OpenOk(fs, "/x", Create);
@@ -897,11 +897,11 @@ public sealed class LinuxFileSystemTests
             ILinuxFile fresh = OpenOk(fs, "/x", Create);
             Assert.AreEqual(256L * Kib, fresh.Write(new byte[256 * Kib]));
             Assert.AreEqual(0L, fresh.Close());
-            Assert.AreEqual(100L + 768 * Kib, store.GrownBytes);
+            Assert.AreEqual(100L + 768 * Kib + 3 * DirectoryFileStore.EntryCostBytes, store.GrownBytes);
             Assert.AreEqual(0L, old.Close());
-            Assert.AreEqual(100L + 256 * Kib, store.GrownBytes);
+            Assert.AreEqual(100L + 256 * Kib + 2 * DirectoryFileStore.EntryCostBytes, store.GrownBytes);
             Assert.AreEqual(0L, fs.Unlink("/x"));
-            Assert.AreEqual(100L, store.GrownBytes);
+            Assert.AreEqual(100L + DirectoryFileStore.EntryCostBytes, store.GrownBytes);
 
             // Umbenannte offene Datei, dann unter dem neuen Namen entfernt: Aufschub bleibt am Eintrag.
             ILinuxFile r = OpenOk(fs, "/r", Create);
@@ -910,9 +910,9 @@ public sealed class LinuxFileSystemTests
             Assert.AreEqual(0L, fs.Rename("/r", "/d/r"));
             Assert.AreEqual(-E.EBUSY, fs.Rename("/d", "/e")); // Ordner mit offener Datei darunter: Cosmos zöge deren Pfad nicht mit
             Assert.AreEqual(0L, fs.Unlink("/d/r"));
-            Assert.AreEqual(100L + 128 * Kib, store.GrownBytes);
+            Assert.AreEqual(100L + 128 * Kib + 3 * DirectoryFileStore.EntryCostBytes, store.GrownBytes);
             Assert.AreEqual(0L, r.Close());
-            Assert.AreEqual(100L, store.GrownBytes);
+            Assert.AreEqual(100L + 2 * DirectoryFileStore.EntryCostBytes, store.GrownBytes, "/t und /d bestehen noch");
             Assert.AreEqual(0, store.OpenEntryCount);
             Assert.AreEqual(0, fs.OpenFiles);
         }
@@ -936,16 +936,16 @@ public sealed class LinuxFileSystemTests
         string tmp = TempDir();
         try
         {
-            var (fs, store) = QuotaDisk(tmp, 2L * Mib);
+            var (fs, store) = QuotaDisk(tmp, 2L * Mib + DirectoryFileStore.EntryCostBytes);
             ILinuxFile f = OpenOk(fs, "/big", Create);
             Assert.AreEqual(0L, f.Truncate(2L * Mib));
-            Assert.AreEqual(2L * Mib, store.GrownBytes);
+            Assert.AreEqual(2L * Mib + DirectoryFileStore.EntryCostBytes, store.GrownBytes);
             Assert.AreEqual(0L, fs.Unlink("/big"));
-            Assert.AreEqual(2L * Mib, store.GrownBytes, "entfernt, aber offen: weiter belegt");
+            Assert.AreEqual(2L * Mib + DirectoryFileStore.EntryCostBytes, store.GrownBytes, "entfernt, aber offen: weiter belegt");
             Assert.AreEqual(0L, f.Truncate(Mib));
-            Assert.AreEqual((long)Mib, store.GrownBytes);
+            Assert.AreEqual(Mib + DirectoryFileStore.EntryCostBytes, store.GrownBytes);
             Assert.AreEqual(0L, f.Truncate(0));
-            Assert.AreEqual(0L, store.GrownBytes, "Verkleinern zählt genau einmal");
+            Assert.AreEqual(DirectoryFileStore.EntryCostBytes, store.GrownBytes, "Verkleinern zählt genau einmal; die Eintragskosten gehen erst beim Schließen");
             Assert.AreEqual(0L, f.Close());
             Assert.AreEqual(0L, store.GrownBytes, "Schließen schreibt nur die Restlänge 0 gut");
 
@@ -992,7 +992,7 @@ public sealed class LinuxFileSystemTests
             string zombie = Path.Combine(root, "d", "a");
             File.WriteAllBytes(zombie, new byte[16]);
             Assert.AreEqual(1, store.PendingPathCount);
-            Assert.AreEqual((long)Mib, store.GrownBytes);
+            Assert.AreEqual(Mib + 2 * DirectoryFileStore.EntryCostBytes, store.GrownBytes); // /d und die entfernte, offene Datei
 
             // Wiederholtes Entfernen, erneutes Öffnen und Entfernen: der Name ist weg, nichts wird erneut gutgeschrieben.
             for (int i = 0; i < 5; i++)
@@ -1001,7 +1001,7 @@ public sealed class LinuxFileSystemTests
                 Assert.AreEqual(-E.ENOENT, fs.Open("/d/a", Fs.ORdOnly, 0, out _));
                 Assert.AreEqual(-E.ENOENT, fs.Stat("/d/a", false, out _));
                 Assert.AreEqual(-E.ENOENT, fs.Rename("/d/a", "/d/b"));
-                Assert.AreEqual((long)Mib, store.GrownBytes);
+                Assert.AreEqual(Mib + 2 * DirectoryFileStore.EntryCostBytes, store.GrownBytes);
             }
 
             // Anlegen und rename auf den stehenden Namen: belegt, solange das Laufwerk ihn führt (kein ".~replace", keine Gutschrift).
@@ -1012,7 +1012,7 @@ public sealed class LinuxFileSystemTests
             WriteFile(fs, "/c", "C");
             Assert.AreEqual(-E.EEXIST, fs.Rename("/c", "/d/a"));
             Assert.AreEqual("C", ReadFile(fs, "/c"));
-            Assert.AreEqual(1L + Mib, store.GrownBytes);
+            Assert.AreEqual(1L + Mib + 3 * DirectoryFileStore.EntryCostBytes, store.GrownBytes);
 
             // Nicht sichtbar, und der Ordner ist bis zum Schließen nicht leer.
             ILinuxFile dir = OpenOk(fs, "/d", Fs.ORdOnly);
@@ -1023,7 +1023,7 @@ public sealed class LinuxFileSystemTests
             // Letztes Schließen (Cosmos entfernt dann den Eintrag): genau eine Gutschrift.
             File.Delete(zombie);
             Assert.AreEqual(0L, a.Close());
-            Assert.AreEqual(1L, store.GrownBytes);
+            Assert.AreEqual(1L + 2 * DirectoryFileStore.EntryCostBytes, store.GrownBytes);
             Assert.AreEqual(0, store.PendingPathCount);
             Assert.AreEqual(0L, fs.Rmdir("/d"));
             WriteFile(fs, "/d2", "frei");
@@ -1060,7 +1060,7 @@ public sealed class LinuxFileSystemTests
             Assert.AreEqual(-E.EBUSY, fs.Rename("/d", "/e"));
             Assert.IsTrue(Directory.Exists(Path.Combine(root, "d")));
             Assert.IsFalse(Directory.Exists(Path.Combine(root, "e")));
-            Assert.AreEqual(256L * Kib, store.GrownBytes);
+            Assert.AreEqual(256L * Kib + 2 * DirectoryFileStore.EntryCostBytes, store.GrownBytes);
 
             // Ziel, das leer wirkt, in dem aber ein entfernter, offener Eintrag steht: -ENOTEMPTY statt -EIO.
             Assert.AreEqual(0L, fs.Mkdir("/s", 0x1ED));
@@ -1068,7 +1068,7 @@ public sealed class LinuxFileSystemTests
 
             File.Delete(zombie);
             Assert.AreEqual(0L, k.Close());
-            Assert.AreEqual(0L, store.GrownBytes);
+            Assert.AreEqual(2 * DirectoryFileStore.EntryCostBytes, store.GrownBytes, "nur /d und /s bestehen noch");
             WriteFile(fs, "/d/k", "neu");
             Assert.AreEqual(0L, fs.Rename("/d", "/e")); // nichts mehr offen: geht
             Assert.AreEqual("neu", ReadFile(fs, "/e/k"));
@@ -1124,7 +1124,7 @@ public sealed class LinuxFileSystemTests
         string tmp = TempDir();
         try
         {
-            var (fs, store) = QuotaDisk(tmp, Mib);
+            var (fs, store) = QuotaDisk(tmp, Mib + DirectoryFileStore.EntryCostBytes);
             ILinuxFile f = OpenOk(fs, "/f", Create);
             Assert.AreEqual((long)Mib, f.Seek(Mib, 0));
             Assert.AreEqual(-E.ENOSPC, f.Write("x"u8));
@@ -1132,7 +1132,7 @@ public sealed class LinuxFileSystemTests
             Assert.AreEqual(0, store.GrowSteps);
             Assert.AreEqual(Mib - 1L, f.Seek(Mib - 1, 0));
             Assert.AreEqual(1L, f.Write("x"u8)); // Lücke + 1 Byte passt genau
-            Assert.AreEqual((long)Mib, store.GrownBytes);
+            Assert.AreEqual(Mib + DirectoryFileStore.EntryCostBytes, store.GrownBytes);
             f.Close();
         }
         finally
