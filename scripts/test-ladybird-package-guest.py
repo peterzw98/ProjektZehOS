@@ -33,9 +33,20 @@ def load_tools():
 def check_packages(guest, command: str, prefix: str, expected: tuple[str, ...]) -> None:
     mark = guest.mark()
     guest.pkg(command, prefix)
-    log = (guest.work / "serial.log").read_text(encoding="utf-8", errors="replace")[mark:]
-    line = next(line for line in log.splitlines() if f"PKG {prefix}" in line)
-    entries = line.split(f"PKG {prefix}", 1)[1].strip().rstrip(".").split(", ")
+    serial = guest.work / "serial.log"
+    marker = f"PKG {prefix}"
+    deadline = time.monotonic() + 15
+    while True:
+        log = serial.read_text(encoding="utf-8", errors="replace")[mark:]
+        # guest.pkg wartet auf das Präfix, während die serielle Zeile noch geschrieben werden kann.
+        complete = log.rpartition("\n")[0]
+        line = next((line for line in complete.splitlines() if marker in line), None)
+        if line is not None:
+            break
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"Keine vollständige Paketzeile nach {command}: {marker}")
+        time.sleep(0.1)
+    entries = line.split(marker, 1)[1].strip().rstrip(".").split(", ")
     names = {entry.split(" ", 1)[0] for entry in entries}
     if names != set(expected):
         raise RuntimeError(f"Unerwartete Pakete nach {command}: {line}")
