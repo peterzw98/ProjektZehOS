@@ -689,11 +689,17 @@ internal static partial class LinuxSyscalls
             case 15: // NOHUGEPAGE
             case 16: // DONTDUMP
             case 17: // DODUMP
-            case 18: // WIPEONFORK
             case 19: // KEEPONFORK
             case 20: // COLD
             case 21: // PAGEOUT
-                return 0; // nur Hinweise; es gibt weder fork noch Kernabzug noch Auslagerung
+                // Nur Hinweise: Es gibt weder Kernabzug noch Auslagerung. DONTFORK bleibt ohne Wirkung (Abweichung: fork kopiert den
+                // Bereich trotzdem ins Kind); Programme prüfen das Ergebnis dieses alten Hinweises oft nicht mehr.
+                return 0;
+            case 18: // WIPEONFORK
+                // Seit V21 kopiert fork den Speicher. Ein Erfolg hier wäre eine falsche Zusage: Bibliotheken schützen so Zufallszustand
+                // und Schlüssel vor dem Kind und verzichten dann auf ihren eigenen Schutz (Review #862, Befund 11). -EINVAL wie ein
+                // Linux vor 4.14; damit rechnet jeder Aufrufer.
+                return -EINVAL;
             case 4: // DONTNEED
             case 8: // FREE
                 // Alles ist anonym und privat: Verwerfen heißt "beim nächsten Zugriff Nullen" (Allokatoren geben so Speicher zurück).

@@ -444,6 +444,10 @@ public sealed class LinuxSyscallsTests
         Assert.AreEqual(-LinuxSyscalls.EINVAL, Call(p, LinuxSyscalls.Madvise, 0x7000_0000, 4096, 9)); // REMOVE
         Assert.AreEqual(-LinuxSyscalls.ENOMEM, Call2(new NoHostProc(), LinuxSyscalls.Madvise, 0x7000_0000, 4096, 4)); // Discard scheitert
         Assert.AreEqual(-LinuxSyscalls.EINVAL, Call(p, LinuxSyscalls.Madvise, 0x7000_0000, 4096, 99));
+        // Review #862, Befund 11: fork kopiert den Speicher (V21), WIPEONFORK darf deshalb keinen Erfolg melden; die übrigen Hinweise bleiben 0.
+        Assert.AreEqual(-LinuxSyscalls.EINVAL, Call(p, LinuxSyscalls.Madvise, 0x7000_0000, 4096, 18), "WIPEONFORK");
+        Assert.AreEqual(0L, Call(p, LinuxSyscalls.Madvise, 0x7000_0000, 4096, 19), "KEEPONFORK");
+        Assert.AreEqual(0L, Call(p, LinuxSyscalls.Madvise, 0x7000_0000, 4096, 10), "DONTFORK: ohne Wirkung, dokumentierte Abweichung");
         Assert.AreEqual(-LinuxSyscalls.EINVAL, Call(p, LinuxSyscalls.Madvise, 0x7000_0000, ulong.MaxValue, 0));
     }
 
