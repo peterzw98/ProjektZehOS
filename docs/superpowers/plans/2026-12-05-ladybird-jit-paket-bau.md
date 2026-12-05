@@ -89,25 +89,26 @@ for patch in "$WORK/project"/pkgs/ladybird/patches/*.patch; do
 done
 ```
 
-Ist `source` kein Git-Baum oder liegt der Kopf woanders, das Quellarchiv frisch entpacken; `source/Build` und
-`source/Build/vcpkg-distribution` vorher beiseitelegen, danach zurücklegen:
+Ist `source` kein Git-Baum oder liegt der Kopf woanders, das Quellarchiv frisch entpacken; `source/Build`
+(vcpkg-Verzeichnis und Caches) vorher beiseitelegen, danach zurücklegen:
 
 ```sh
 cd "$WORK"
 curl -L -o ladybird-6fba5b78.tar.gz \
   https://codeload.github.com/LadybirdBrowser/ladybird/tar.gz/6fba5b78a1043fe93b3451204e04dcc0e3bd983a
 echo '28adad1c17dc31c0d1b7f6e95dc86e572c8863238a26f47823269498a688e4f5  ladybird-6fba5b78.tar.gz' | sha256sum -c
+[ -d source/Build ] && mv source/Build source-Build
 mv source source-vor-paket
 tar -xzf ladybird-6fba5b78.tar.gz
 mv ladybird-6fba5b78a1043fe93b3451204e04dcc0e3bd983a source
+[ -d source-Build ] && mv source-Build source/Build
 for patch in "$WORK/project"/pkgs/ladybird/patches/*.patch; do
-    git -C "$WORK/source" apply --check "$patch" 2>/dev/null || true
-    git apply --directory="$WORK/source" "$patch"
+    git -C "$WORK/source" apply --check "$patch"
+    git -C "$WORK/source" apply "$patch"
 done
 ```
 
-`git apply --directory` wird nur im Ausnahmefall gebraucht; im Git-Baum den oberen Weg verwenden.
-Danach im Quellbaum prüfen: `git status --short` zeigt genau die Patchänderungen.
+Danach im Quellbaum prüfen: `git status --short` zeigt genau die Patchänderungen (nur im Git-Baum möglich).
 
 ## Phase 2: libcurl 8.23.0-r2 und Sysroot
 
