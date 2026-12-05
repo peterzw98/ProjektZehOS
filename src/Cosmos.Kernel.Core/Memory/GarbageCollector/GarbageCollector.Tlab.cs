@@ -285,7 +285,7 @@ internal static unsafe partial class GarbageCollector
             // TLAB, owned by another thread and possibly another CPU, and may hold its
             // sync index or hash (ZehOS patch gc-tlab-gap-header, see PATCHES.md). The
             // sweep reads the last word like a reserved header slot: low half zero.
-            MemoryOp.MemSet(ac.AllocPtr, 0, (int)(gap - TlabGapHeaderSlotSize));
+            MemoryOp.MemSet(ac.AllocPtr, 0, (int)gap); // GEGENPROBE: alter Stand
         }
 
         // The gap now belongs to the free list (or is dead space) — the context
