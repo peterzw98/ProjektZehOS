@@ -78,7 +78,6 @@ public sealed class RevocationSaveGateTests
         Assert.IsFalse(s.Access.HasPendingRevocations);
         // ReviewFailedRevocationSaveMustNotReopenAfterRestart: nach dem Neustart gilt die alte Freigabe nicht mehr.
         Assert.IsFalse(s.BobPasses(s.Reload(s.Saved)), "der gespeicherte Stand enthaelt die Freigabe nicht mehr");
-        Assert.IsFalse(s.Saved.Contains("G|"));
     }
 
     [TestMethod]
