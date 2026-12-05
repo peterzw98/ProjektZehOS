@@ -101,7 +101,9 @@
       "--scenario",
       "remove",
       "--accel",
-      "kvm"
+      "kvm",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "1"
@@ -127,7 +129,9 @@
       "--scenario",
       "upgrade",
       "--accel",
-      "kvm"
+      "kvm",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "1"
@@ -153,7 +157,9 @@
       "--scenario",
       "corrupt",
       "--accel",
-      "kvm"
+      "kvm",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "1"
@@ -179,7 +185,9 @@
       "--scenario",
       "minkernel",
       "--accel",
-      "kvm"
+      "kvm",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "1"
@@ -289,7 +297,9 @@
       "--scenario",
       "remove",
       "--accel",
-      "kvm"
+      "kvm",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "2"
@@ -315,7 +325,9 @@
       "--scenario",
       "upgrade",
       "--accel",
-      "kvm"
+      "kvm",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "2"
@@ -341,7 +353,9 @@
       "--scenario",
       "corrupt",
       "--accel",
-      "kvm"
+      "kvm",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "2"
@@ -367,7 +381,9 @@
       "--scenario",
       "minkernel",
       "--accel",
-      "kvm"
+      "kvm",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "2"
@@ -477,7 +493,9 @@
       "--scenario",
       "remove",
       "--accel",
-      "kvm"
+      "kvm",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "4"
@@ -503,7 +521,9 @@
       "--scenario",
       "upgrade",
       "--accel",
-      "kvm"
+      "kvm",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "4"
@@ -529,7 +549,9 @@
       "--scenario",
       "corrupt",
       "--accel",
-      "kvm"
+      "kvm",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "4"
@@ -555,7 +577,9 @@
       "--scenario",
       "minkernel",
       "--accel",
-      "kvm"
+      "kvm",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "4"
@@ -665,7 +689,9 @@
       "--scenario",
       "remove",
       "--accel",
-      "kvm"
+      "kvm",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "4,cores=2,threads=2"
@@ -691,7 +717,9 @@
       "--scenario",
       "upgrade",
       "--accel",
-      "kvm"
+      "kvm",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "4,cores=2,threads=2"
@@ -717,7 +745,9 @@
       "--scenario",
       "corrupt",
       "--accel",
-      "kvm"
+      "kvm",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "4,cores=2,threads=2"
@@ -743,7 +773,9 @@
       "--scenario",
       "minkernel",
       "--accel",
-      "kvm"
+      "kvm",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "4,cores=2,threads=2"
@@ -853,7 +885,9 @@
       "--scenario",
       "remove",
       "--accel",
-      "kvm"
+      "kvm",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "8,cores=4,threads=2"
@@ -879,7 +913,9 @@
       "--scenario",
       "upgrade",
       "--accel",
-      "kvm"
+      "kvm",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "8,cores=4,threads=2"
@@ -905,7 +941,9 @@
       "--scenario",
       "corrupt",
       "--accel",
-      "kvm"
+      "kvm",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "8,cores=4,threads=2"
@@ -931,7 +969,9 @@
       "--scenario",
       "minkernel",
       "--accel",
-      "kvm"
+      "kvm",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "8,cores=4,threads=2"
@@ -1042,7 +1082,9 @@
       "remove",
       "--accel",
       "tcg",
-      "--no-snapshot"
+      "--no-snapshot",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "1"
@@ -1069,7 +1111,9 @@
       "upgrade",
       "--accel",
       "tcg",
-      "--no-snapshot"
+      "--no-snapshot",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "1"
@@ -1096,7 +1140,9 @@
       "corrupt",
       "--accel",
       "tcg",
-      "--no-snapshot"
+      "--no-snapshot",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "1"
@@ -1123,7 +1169,9 @@
       "minkernel",
       "--accel",
       "tcg",
-      "--no-snapshot"
+      "--no-snapshot",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "1"
@@ -1234,7 +1282,9 @@
       "remove",
       "--accel",
       "tcg",
-      "--no-snapshot"
+      "--no-snapshot",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "2"
@@ -1261,7 +1311,9 @@
       "upgrade",
       "--accel",
       "tcg",
-      "--no-snapshot"
+      "--no-snapshot",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "2"
@@ -1288,7 +1340,9 @@
       "corrupt",
       "--accel",
       "tcg",
-      "--no-snapshot"
+      "--no-snapshot",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "2"
@@ -1315,7 +1369,9 @@
       "minkernel",
       "--accel",
       "tcg",
-      "--no-snapshot"
+      "--no-snapshot",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "2"
@@ -1426,7 +1482,9 @@
       "remove",
       "--accel",
       "tcg",
-      "--no-snapshot"
+      "--no-snapshot",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "4"
@@ -1453,7 +1511,9 @@
       "upgrade",
       "--accel",
       "tcg",
-      "--no-snapshot"
+      "--no-snapshot",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "4"
@@ -1480,7 +1540,9 @@
       "corrupt",
       "--accel",
       "tcg",
-      "--no-snapshot"
+      "--no-snapshot",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "4"
@@ -1507,7 +1569,9 @@
       "minkernel",
       "--accel",
       "tcg",
-      "--no-snapshot"
+      "--no-snapshot",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "4"
@@ -1618,7 +1682,9 @@
       "remove",
       "--accel",
       "tcg",
-      "--no-snapshot"
+      "--no-snapshot",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "4,cores=2,threads=2"
@@ -1645,7 +1711,9 @@
       "upgrade",
       "--accel",
       "tcg",
-      "--no-snapshot"
+      "--no-snapshot",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "4,cores=2,threads=2"
@@ -1672,7 +1740,9 @@
       "corrupt",
       "--accel",
       "tcg",
-      "--no-snapshot"
+      "--no-snapshot",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "4,cores=2,threads=2"
@@ -1699,7 +1769,9 @@
       "minkernel",
       "--accel",
       "tcg",
-      "--no-snapshot"
+      "--no-snapshot",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "4,cores=2,threads=2"
@@ -1810,7 +1882,9 @@
       "remove",
       "--accel",
       "tcg",
-      "--no-snapshot"
+      "--no-snapshot",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "8,cores=4,threads=2"
@@ -1837,7 +1911,9 @@
       "upgrade",
       "--accel",
       "tcg",
-      "--no-snapshot"
+      "--no-snapshot",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "8,cores=4,threads=2"
@@ -1864,7 +1940,9 @@
       "corrupt",
       "--accel",
       "tcg",
-      "--no-snapshot"
+      "--no-snapshot",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "8,cores=4,threads=2"
@@ -1891,7 +1969,9 @@
       "minkernel",
       "--accel",
       "tcg",
-      "--no-snapshot"
+      "--no-snapshot",
+      "--wamrc",
+      "{wamrc}"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "8,cores=4,threads=2"

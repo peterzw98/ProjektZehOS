@@ -144,6 +144,41 @@ Installation und Entfernen sind auf `aa03c0e3d` daher nicht geprüft.
 
 Nicht geprüft: Ladybird-Tabs (Testrepo N6-Z ohne B4), Installer-GPT-Gastablauf, VMware.
 
+**Kernel-Panik TCG smp4 (Review #862, Befund 19):** Einmal gemeldet von agent-nweh-senior25 am 4. Dezember 18:12 im Lauf N7-Z
+auf `0bba09a0` (ISO `6dab072b`, Katalog `9d2b073e`, PC): „TCG smp4 Kernel-Panik vor Desktop (WaitTimeout)“. **Das Protokoll fehlt:**
+Panikzeile, Vektor, Stack und `serial.log` lagen unter `.tools/lb-n7-b6/n7z-evidence` auf dem PC; senior25 ist ausgefallen, die
+Wiederholung auf dem PC entfiel (lead1, 21:25), die Belege sind nicht mehr erreichbar. Ob es die 5-Sekunden-Grenze des TLB-Abschusses
+(`zehos.tlbtimeout`, laut `patches/tlb-shootdown.md` nur unter KVM belegt) oder ein Wettlauf im neuen Code war, ist damit **nicht
+geklärt**. Nicht nachgestellt: auf MSI Story `379c44420` (ISO `36fd586d`) TCG smp4 10 von 10 ohne Panik (`test-desktop-guest.py
+--accel tcg`, QEMU 10.0.13, Desktop 3–4 s), ISO und Last des PC nicht geprüft. Die SMP-Pflichtläufe auf dem Story-Kopf
+(`SMP_PROBE`, `e7e-matrix.json`, Desktop KVM smp1/smp4 und TCG smp4, TCG mit `zehos.tlbtimeout=20000`) laufen beim Clerk auf MSI;
+Ergebnis siehe unten.
+
+**SMP-Matrix auf Story-Kopf `5853ada52` (Cosmos `3.0.97-zehos.6-smp.19`, 5. Dezember 2026), 90 Zellen, je Zelle ein Lauf:**
+**89 bestanden, 1 Fehlschlag** (`8c4t2-kvm-smp`, siehe unten).
+
+| Seite | Zellen | Ergebnis | ISO (SHA-256, Anfang) |
+| --- | --- | --- | --- |
+| MSI, KVM, QEMU 10.0.13 | 25 (1, 2, 4, 4c2t2, 8c4t2 je boot, thread, smp, isolation, shutdown) | 24/25, `8c4t2-kvm-smp` FAIL | normal `a42add1a`, Thread `0703a2a8`, SMP `21b93992`, Isolation `7894ef5c`, Recovery `7bec8002` |
+| MSI, KVM | 20 doomquick (`--wamrc` 2.4.5, wasi-sdk 25.0) | 20/20, 939 s | Wasm `4dede0bd` (unverändert) |
+| MSI, TCG | 20 doomquick (lokale Suite, `--wamrc`) | 20/20, 1105 s | Wasm-Kopie mit `zehos.tlbtimeout=20000` `8cb65163` |
+| PC, TCG | 10 (1, 8c4t2 je boot, thread, smp, isolation, shutdown) | 10/10, 281 s | eigener Bau auf PC, SHA dort |
+| PC, TCG | 15 (2, 4, 4c2t2 je boot, thread, smp, isolation, shutdown) | 15/15 | eigener Bau auf PC, SHA dort |
+
+**Fehlschlag `8c4t2-kvm-smp` (offen, Ursache nicht geklärt):** `SMP_PROBE locks FAIL Sperrenthreads enden nicht` nach 180 s Join.
+Nachgestellt auf MSI mit derselben ISO (`21b93992`), `ZEHOS_QEMU_SMP=8,cores=4,threads=2`, KVM: **1 von 48** Läufen gleich
+(Lauf 24, 184 s), 47 bestanden (locks 0,9–1,6 s). Im Serial-Log des Fehllaufs wirft gleich nach dem Start der 28 Sperrenthreads
+ein Thread (Id 53, nach Startreihenfolge der Queue-Empfänger des ersten Paares) `SynchronizationLockException`
+(„Object synchronization method was called from an unsynchronized block of code“), das heißt `Monitor.Wait` oder
+`Monitor.PulseAll` lief ohne gehaltene Sperre, obwohl der Aufruf in `lock (gate)` steht (`MessageQueue.Receive`/`Wait`).
+Danach endet der Schritt nicht mehr, obwohl alle Wartestellen ein Zeitlimit haben; vermutlich bleibt die Sperre beim Unwind
+belegt und der Partner hängt in `Monitor.Enter`. Das ist ein Fehler in Sperre/Monitor unter SMP (Besitzer der Sperre falsch
+erkannt oder verloren), nicht in der Probe. In den übrigen 24 KVM- und 25 TCG-Zellen und in 4c2t2 (KVM, ein Lauf) nicht
+aufgetreten; Seltenheit und Hardwareabhängigkeit sind nicht gemessen. Belege auf MSI unter
+`agent-peter-senior/belege/862-19/smp-locks/` (Matrixprotokoll, Wiederholungen, Serial-Log Lauf 24).
+
+Nicht geprüft: VMware, echte Hardware, Desktop-Langlauf auf 8c4t2.
+
 ## 5. Was fehlt noch
 
 1. **Native Pakete veröffentlicht:** Ladybird, NetSurf nativ, ClassiCube, Doom nativ, Rechner nativ, musl, libcxx,
