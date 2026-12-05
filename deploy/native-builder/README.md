@@ -39,8 +39,8 @@ zusätzliche Linkeroptionen deshalb über `CMAKE_EXE_LINKER_FLAGS_<CONFIG>` oder
 `scripts/tests/test_libzehos.py` prüft Gleichheit und die Bibliothek gegen ein nachgebildetes `/dev/zehos` auf dem Host.
 Vertrag: [N5-Plan, Abschnitt „Vertrag libzehos“](../../docs/superpowers/plans/2026-12-01-ladybird-n5-plan.md).
 
-`sdl3` und `sdl3-dev` bauen mit demselben `build.sh` (Prüfung `scripts/tests/test_sdl3_pkg.py`) und werden immer gemeinsam
-mit derselben Version freigegeben, weil die CMake-Config den Dateinamen `libSDL3.so.0.4.22` nennt. Plan:
+`sdl3` und `sdl3-dev` bauen mit demselben `build.sh` (Prüfung `scripts/tests/test_sdl3_pkg.py`) und werden zusammen
+freigegeben; die CMake-Config und der Linkername zeigen auf den SONAME-Link `libSDL3.so.0`, damit `sdl3-dev` auch mit einem neueren `sdl3` gültig bleibt. Plan:
 [SDL3-Plan, SDL-0](../../docs/superpowers/plans/2026-12-02-sdl3-plan.md). Gastprobe: `scripts/test-sdl3-native-guest.py --iso <iso>
 --key <private.pem> --out <out mit musl, musl-dev, sdl3, sdl3-dev> --image <name@sha256:…> [--runtime docker] --accel kvm`
 baut ein Testprogramm per `find_package(SDL3)` gegen das Sysroot und prüft im Gast `SDL_Init(SDL_INIT_VIDEO)` mit dem Treiber `dummy`.
