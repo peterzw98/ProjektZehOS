@@ -103,10 +103,11 @@ Alle Befehle aus diesem Ordner; `work` ist ein leerer Arbeitsordner.
    Ohne Netz im ersten Lauf muessen die Quellarchive der Ports bereits in `downloads/` liegen (siehe
    `pkgs/ladybird/README.md`, `--fetch`).
 
-6. Nachweis: `python3 pkgs/ladybird/check-lgpl-relink.py "$work/build" "$work/relink"` im selben Builder linkt jedes
-   betroffene Programm mit einer Ersatzkopie jeder LGPL-Bibliothek und prueft per `nm`, dass die Ersatzkopie wirkt.
-   Die Fassung im Archiv ist aelter: Fuer den Linker gold und das Fenster-Frontend die Fassung aus ZehOS-Branch
-   fix/lb-relink-zehos @9b406eb6b (bzw. master nach dessen Merge) verwenden.
+6. Nachweis: `python3 ../rezept/check-lgpl-relink.py "$work/build" "$work/relink"` im selben Builder linkt jedes
+   betroffene Programm mit einer Ersatzkopie jeder LGPL-Bibliothek und prueft per `nm`, dass die Ersatzkopie wirkt;
+   `bash ../rezept/check-headless.sh "$work"` schreibt das Lizenzinventar. Beide Skripte liegen in `rezept/` in der
+   Fassung von ZehOS master `dcac5b937` (PR #875 und #884: Linker gold, Fenster-Frontend `ladybird-zehos`); die
+   Fassung in `rezept/pkgs-0dea708f7.tar.gz` ist aelter und erfasst das Frontend nicht.
    Auf dem ausgelieferten Bau: rc=0, elf Programme einschliesslich ladybird-zehos (`build/relink.txt`). `build/nr3/linkline-<Programm>.txt`
    enthaelt je Programm die Linkzeile des ausgelieferten Baus.
 

@@ -23,8 +23,8 @@ ladybird 0.0.0-r2 (BSD-2-Clause)
                        (wie libidn2)
   build/: Linkzeile je Programm (nr3/linkline-*.txt, Container-Pfade unter /work), nr3.json, Lizenzinventar des
   Baus (elf-und-lizenzen.txt), Ergebnis der Relink-Probe (relink.txt), vcpkg-Commit (vcpkg-commit.txt).
-  Die beiden Pruefungen liefen mit den Skripten aus ZehOS-Branch fix/lb-relink-zehos @9b406eb6b, die auch das
-  Fenster-Frontend ladybird-zehos erfassen. js und WebRTCClient enthalten keinen LGPL-Anteil (keine der Archive auf
+  Die beiden Pruefungen liefen mit rezept/check-headless.sh und rezept/check-lgpl-relink.py (ZehOS master
+  dcac5b937, inhaltsgleich mit dem gelaufenen Stand 9b406eb6b), die auch das Fenster-Frontend ladybird-zehos erfassen. js und WebRTCClient enthalten keinen LGPL-Anteil (keine der Archive auf
   ihrer Linkzeile, relink.txt fuehrt sie deshalb nicht).
   Weitere statisch eingebundene vcpkg-Ports sind permissiv; Liste und Lizenztexte im Paket ladybird-libs unter
   usr/share/licenses/ladybird-libs/.
