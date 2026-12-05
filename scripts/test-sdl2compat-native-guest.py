@@ -2,8 +2,8 @@
 """Gastprobe SDL-3 (SDL3-Plan): ein unveraendertes SDL2-Programm laeuft ueber sdl2-compat auf libSDL3.
 
 Ein kleines C-Programm (unten, PROBE, reine SDL2-API) wird im Builder-Container netzlos gegen ein Sysroot aus den
-Bauausgaben musl, musl-dev, sdl3, sdl3-dev, sdl2-compat und sdl2-compat-dev gebaut; CMake findet SDL2 ueber die
-SDL2Config.cmake aus sdl2-compat-dev. Das Programm kommt als signiertes v2-Paket zusammen mit musl, sdl3 und sdl2-compat in
+Bauausgaben musl, musl-dev, libzehos, libzehos-dev, sdl3, sdl3-dev, sdl2-compat und sdl2-compat-dev gebaut; CMake findet SDL2 ueber die
+SDL2Config.cmake aus sdl2-compat-dev. Das Programm kommt als signiertes v2-Paket zusammen mit musl, libzehos, sdl3 und sdl2-compat in
 ein Testrepository auf einer frischen Datenplatte. Im Gast: native install, "ld-musl --list" (libSDL2-2.0.so.0 muss aus dem
 Paket kommen), dann das Programm: SDL_Init(SDL_INIT_VIDEO) mit dem Hint SDL_VIDEO_DRIVER=dummy, Fenster mit Framebuffer,
 Tastatur- und Mausereignisse gibt es mit dem Treiber dummy nicht. Das Programm nennt nach SDL_Init alle geladenen
@@ -25,6 +25,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import sysroot_guest  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
+# libSDL3 linkt seit SDL-1 dynamisch gegen libzehos.so.1 (Treiber zehos): Sysroot und Gast brauchen das Paket libzehos.
+SYSROOT = ("musl", "musl-dev", "libzehos", "libzehos-dev", "sdl3", "sdl3-dev", "sdl2-compat", "sdl2-compat-dev")
+RUNTIME = ("musl", "libzehos", "sdl3", "sdl2-compat")
 EXPECT = "sdl2-probe ok dummy 2.32.74 sdl3 libSDL3.so.0"
 
 PROBE = r"""#define _GNU_SOURCE
@@ -101,7 +104,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--iso", type=Path, required=True)
     parser.add_argument("--key", type=Path, required=True, help="privater Testschluessel (PEM)")
-    parser.add_argument("--out", type=Path, required=True, help="Bauausgaben musl, musl-dev, sdl3, sdl3-dev")
+    parser.add_argument("--out", type=Path, required=True, help="Bauausgaben musl, musl-dev, libzehos, libzehos-dev, sdl3, sdl3-dev, sdl2-compat, sdl2-compat-dev")
     parser.add_argument("--image", required=True, help="Builder-Image (name@sha256:...)")
     parser.add_argument("--runtime", choices=("podman", "docker"), default="podman")
     parser.add_argument("--accel", choices=["tcg", "whpx", "kvm"], default="tcg")
@@ -112,12 +115,12 @@ def main() -> int:
     work.mkdir(parents=True)
     sysroot = work / "sysroot"
     subprocess.run([sys.executable, str(ROOT / "scripts/assemble-sysroot.py"),
-                    *(str(out / pid) for pid in ("musl", "musl-dev", "sdl3", "sdl3-dev", "sdl2-compat", "sdl2-compat-dev")), "-o", str(sysroot)], check=True)
+                    *(str(out / pid) for pid in SYSROOT), "-o", str(sysroot)], check=True)
     binary = build_probe(args.runtime, args.image, sysroot, work)
 
     repo = work / "seed" / "repo1"
     repo.mkdir(parents=True)
-    for pid in ("musl", "sdl3", "sdl2-compat"):
+    for pid in RUNTIME:
         sysroot_guest.add(key, repo, out / pid / "manifest.toml", sysroot_guest.files_of(out / pid / "files"))
     spec = work / "sdl2-probe.toml"
     spec.write_text('id = "sdl2-probe"\nversion = "1.0.0"\nrelease = 1\nruntime = "linux-x64-v1"\nlicense = "Zlib"\n'
@@ -137,7 +140,7 @@ def main() -> int:
         guest.connect()
         guest.login(first=True)
         guest.shell()
-        guest.pkg("native update --from /data/repo1", "Katalog v2 geladen (Generation 1, 4 Pakete).", 300)
+        guest.pkg("native update --from /data/repo1", "Katalog v2 geladen (Generation 1, 5 Pakete).", 300)
         guest.pkg("native install --from /data/repo1 sdl2-probe", "v2 installiert: ", 600)
         listing = sysroot_guest.ran(guest, f"run --pkg {sysroot_guest.LD} --list /usr/bin/sdl2-probe")
         if "libSDL2-2.0.so.0 => /usr/lib/libSDL2-2.0.so.0" not in listing:
