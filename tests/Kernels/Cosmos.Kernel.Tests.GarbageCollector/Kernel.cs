@@ -149,6 +149,8 @@ public class Kernel : Sys.Kernel
         TR.Run("GC_TLAB_PreciseLessOrEqualTotal", TestTlabPreciseLessOrEqualTotal);
         TR.Run("GC_TLAB_SurvivalAfterCollect", TestTlabSurvivalAfterCollect);
         TR.Run("GC_TLAB_GapStampedOnCollect", TestTlabGapStampedOnCollect);
+        // A gap too small for a free block keeps the next object's header (ZehOS patch gc-tlab-gap-header)
+        TR.Run("GC_TLAB_SmallGapKeepsNextHeader", TestTlabSmallGapKeepsNextHeader);
 
         // Finalizer Tests
         FinalizerTests.RunAll();
@@ -2939,6 +2941,8 @@ public class Kernel : Sys.Kernel
         }
     }
 
+    private static void TestTlabSmallGapKeepsNextHeader() => TlabGapHeaderTests.Run();
+
     private static void TestTlabGapStampedOnCollect()
     {
         // After GC, unused TLAB gaps are stamped as FreeBlocks.
@@ -2963,6 +2967,47 @@ public class Kernel : Sys.Kernel
         }
 
         Assert.Equal(147, arr[49], "TLAB: post-collect allocation data integrity");
+    }
+}
+
+internal static class TlabGapHeaderTests
+{
+    /// <summary>
+    /// Returns contexts with gaps of 8, 16 and 24 bytes (below a free block) over a stack buffer whose
+    /// last 4 bytes before the limit stand for the header of the object at AllocLimit, as the first
+    /// object of the next bump TLAB has it. The gap must be zeroed, the header must stay.
+    /// </summary>
+    public static unsafe void Run()
+    {
+        const uint Header = 0x08000010; // sync index 0x10, as the probe saw it before the loss
+        byte* buffer = stackalloc byte[64];
+        for (uint gap = 8; gap <= 24; gap += 8)
+        {
+            for (int i = 0; i < 64; i++)
+            {
+                buffer[i] = 0xCD;
+            }
+
+            byte* limit = buffer + 32;
+            *(uint*)(limit - 4) = Header;
+            var ac = new Cosmos.Kernel.Core.Memory.GarbageCollector.AllocContext
+            {
+                AllocPtr = limit - gap,
+                AllocLimit = limit
+            };
+            CoreGC.ReturnAllocContext(ref ac);
+
+            Assert.Equal(Header, *(uint*)(limit - 4), "TLAB small gap: header of the next object kept");
+            bool zero = true;
+            for (byte* p = limit - gap; p < limit - 4; p++)
+            {
+                zero &= *p == 0;
+            }
+
+            Assert.True(zero, "TLAB small gap: gap before the header zeroed");
+            Assert.True(buffer[31 - (int)gap] == 0xCD && limit[0] == 0xCD, "TLAB small gap: nothing outside the gap written");
+            Assert.True(ac.AllocPtr == null && ac.AllocLimit == null, "TLAB small gap: context forgets the gap");
+        }
     }
 }
 
