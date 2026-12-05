@@ -1,13 +1,14 @@
 ZehOS: Ereignisse fuer den Videotreiber zehos (SDL3-Plan, SDL-2)
 
-Tasten mit Scancode-Tabelle, Text, Maus, Rad, relativer Modus ueber zehos_pointer_capture, Fenstergroesse.
+Tasten mit Scancode-Tabelle und deutscher Keymap, Text, Maus, Rad, relativer Modus ueber zehos_pointer_capture,
+Fenstergroesse; Tastaturfokus folgt der Eingabe je Fenster.
 
 diff --git a/src/video/zehos/SDL_zehosevents.c b/src/video/zehos/SDL_zehosevents.c
 new file mode 100644
-index 0000000..e92f73f
+index 0000000..7fed31c
 --- /dev/null
 +++ b/src/video/zehos/SDL_zehosevents.c
-@@ -0,0 +1,182 @@
+@@ -0,0 +1,237 @@
 +/*
 +  Simple DirectMedia Layer
 +  Copyright (C) 2026 ZehOS-Projekt (Treiber zehos)
@@ -32,8 +33,11 @@ index 0000000..e92f73f
 +
 +#ifdef SDL_VIDEO_DRIVER_ZEHOS
 +
-+/* Ereignisse 1-10 von /dev/zehos (docs/PAKETE_ERSTELLEN.md) als SDL3-Ereignisse (SDL3-Plan, SDL-2). Das Geraet meldet keinen
-+ * Fokuswechsel; SDL setzt Tastatur- und Mausfokus beim Zeigen des Fensters selbst (SDL_ShowWindow ohne ShowWindow-Treiber). */
++/* Ereignisse 1-10 von /dev/zehos (docs/PAKETE_ERSTELLEN.md) als SDL3-Ereignisse (SDL3-Plan, SDL-2). Jedes Fenster hat seinen
++ * eigenen fd mit eigener Warteschlange. Das Geraet meldet keinen Fokuswechsel; der Kernel schickt Tasten und Text aber nur
++ * an das aktive Fenster, und ein Klick aktiviert es. Daran setzt der Treiber den SDL-Tastaturfokus (windowID, Texteingabe,
++ * relativer Modus haengen daran). Grenze: Zwischen den Warteschlangen verschiedener Fenster gibt es keine Reihenfolge;
++ * PumpEvents liest Fenster nacheinander. */
 +
 +#include <zehos/zehos.h>
 +
@@ -57,21 +61,35 @@ index 0000000..e92f73f
 +    }
 +}
 +
-+/* SDL ruft das nur fuer das Fenster mit Tastaturfokus auf (SDL_UpdateRelativeMouseMode). Der Kernel faengt den Zeiger nur
-+ * fuer das aktive Fenster (-EAGAIN sonst); Freigeben scheitert nur an einem geschlossenen Fenster und gilt dann als erledigt. */
++/* SDL ruft das fuer das Fenster mit Tastaturfokus auf (SDL_UpdateRelativeMouseMode); den setzt der Treiber aus der Eingabe,
++ * er ist also das aktive Fenster des Desktops. Der Kernel faengt nur fuer das aktive Fenster (-EAGAIN sonst). Freigeben gilt
++ * dem Fenster, das tatsaechlich eingefangen hat, auch wenn der Fokus inzwischen gewechselt hat; Fehler dabei (geschlossenes
++ * Fenster) zaehlen nicht. */
 +static bool ZEHOS_SetRelativeMouseMode(bool enabled)
 +{
-+    SDL_Window *window = SDL_GetKeyboardFocus();
-+    SDL_WindowData *data = window ? window->internal : NULL;
++    SDL_VideoDevice *video = SDL_GetVideoDevice();
++    SDL_Window *focus = SDL_GetKeyboardFocus();
++    SDL_WindowData *data = focus ? focus->internal : NULL;
 +    int result;
 +
-+    if (!data) {
-+        return enabled ? SDL_SetError("zehos: kein Fenster mit Fokus fuer den relativen Modus") : true;
++    if (!enabled) {
++        for (SDL_Window *window = video ? video->windows : NULL; window; window = window->next) {
++            SDL_WindowData *held = window->internal;
++            if (held && held->captured) {
++                zehos_pointer_capture(held->fd, 0);
++                held->captured = false;
++            }
++        }
++        return true;
 +    }
-+    result = zehos_pointer_capture(data->fd, enabled ? 1 : 0);
-+    if (result < 0 && enabled) {
++    if (!data) {
++        return SDL_SetError("zehos: kein Fenster mit Fokus fuer den relativen Modus");
++    }
++    result = zehos_pointer_capture(data->fd, 1);
++    if (result < 0) {
 +        return SDL_SetError("zehos_pointer_capture: Fehler %d", -result);
 +    }
++    data->captured = true;
 +    return true;
 +}
 +
@@ -80,68 +98,104 @@ index 0000000..e92f73f
 + * Absolute Bewegungen (4) selbst taugen nicht als Zeichen: Vor dem Einfangen eingereihte stehen noch in der Warteschlange. */
 +static void ZEHOS_CaptureEnded(SDL_Window *window)
 +{
++    window->internal->captured = false;
 +    if (SDL_GetWindowRelativeMouseMode(window)) {
 +        SDL_SetWindowRelativeMouseMode(window, false);
 +    }
 +}
 +
-+// Knopf und Rad tragen die Zeigerposition; SDL nimmt die Position aus seinem Zustand, deshalb zuerst dorthin bewegen.
-+static void ZEHOS_MoveTo(SDL_Window *window, const zehos_event *ev)
++// Tasten, Text und Knopfdruck kommen nur im aktiven Fenster an: Es hat damit den Tastaturfokus.
++static void ZEHOS_Activate(SDL_Window *window)
 +{
-+    // Eingefangen sind die Koordinaten nur auf das Bild begrenzt und gehoeren nicht zur relativen Bewegung.
++    if (SDL_GetKeyboardFocus() != window) {
++        SDL_SetKeyboardFocus(window);
++    }
++}
++
++// Absolute Zeigerereignisse gehoeren zu diesem Fenster; eingefangen bestimmt SDL den Mausfokus selbst (Tastaturfokus).
++static void ZEHOS_PointerIn(SDL_Window *window, const zehos_event *ev)
++{
 +    if (!SDL_GetWindowRelativeMouseMode(window)) {
++        SDL_SetMouseFocus(window);
++        // Knopf und Rad tragen die Position; SDL nimmt sie aus seinem Zustand, deshalb zuerst dorthin bewegen.
 +        SDL_SendMouseMotion(0, window, SDL_DEFAULT_MOUSE_ID, false, (float)ev->x, (float)ev->y);
 +    }
 +}
 +
 +static void ZEHOS_ReleaseAll(SDL_Window *window)
 +{
-+    const SDL_MouseButtonFlags held = SDL_GetMouseState(NULL, NULL);
-+    Uint8 button;
++    SDL_WindowData *data = window->internal;
 +
-+    SDL_ResetKeyboard();
-+    for (button = 1; button <= 32; ++button) {
-+        if (held & SDL_BUTTON_MASK(button)) {
++    for (int scancode = 0; scancode < SDL_SCANCODE_COUNT; ++scancode) {
++        if (data->keys[scancode / 8] & (1u << (scancode % 8))) {
++            SDL_SendKeyboardKey(0, SDL_DEFAULT_KEYBOARD_ID, 0, (SDL_Scancode)scancode, false);
++        }
++    }
++    SDL_zeroa(data->keys);
++    for (Uint8 button = 1; button <= 32; ++button) {
++        if (data->buttons & SDL_BUTTON_MASK(button)) {
 +            SDL_SendMouseButton(0, window, SDL_DEFAULT_MOUSE_ID, button, false);
 +        }
 +    }
++    data->buttons = 0;
 +}
 +
 +static void ZEHOS_HandleEvent(SDL_Window *window, const zehos_event *ev)
 +{
++    SDL_WindowData *data = window->internal;
++    SDL_Scancode scancode;
 +    char text[5];
 +    Uint8 button;
++    bool down;
 +
 +    switch (ev->type) {
 +    case ZEHOS_EV_KEY_DOWN:
 +    case ZEHOS_EV_KEY_UP:
++        ZEHOS_Activate(window);
++        down = ev->type == ZEHOS_EV_KEY_DOWN;
++        scancode = ZEHOS_TranslateKey(ev->code);
++        if (scancode != SDL_SCANCODE_UNKNOWN) {
++            if (down) {
++                data->keys[scancode / 8] |= (Uint8)(1u << (scancode % 8));
++            } else {
++                data->keys[scancode / 8] &= (Uint8)~(1u << (scancode % 8));
++            }
++        }
 +        // Wiederholung kommt als erneutes Druecken; SDL setzt dafuer selbst repeat.
-+        SDL_SendKeyboardKey(0, SDL_DEFAULT_KEYBOARD_ID, ev->code, ZEHOS_TranslateKey(ev->code), ev->type == ZEHOS_EV_KEY_DOWN);
-+        if (ev->type == ZEHOS_EV_KEY_DOWN && ev->code == 1) { // Esc
++        SDL_SendKeyboardKey(0, SDL_DEFAULT_KEYBOARD_ID, ev->code, scancode, down);
++        if (down && ev->code == 1) { // Esc
 +            ZEHOS_CaptureEnded(window);
 +        }
 +        break;
 +    case ZEHOS_EV_TEXT:
 +        // Unicode-Skalar (der Kernel ersetzt ungueltige Folgen durch U+FFFD); SDL meldet ihn nur bei aktiver Texteingabe.
++        ZEHOS_Activate(window);
 +        if (ev->code > 0 && ev->code <= 0x10FFFF && (ev->code < 0xD800 || ev->code > 0xDFFF)) {
 +            *SDL_UCS4ToUTF8((Uint32)ev->code, text) = '\0';
 +            SDL_SendKeyboardText(text);
 +        }
 +        break;
 +    case ZEHOS_EV_POINTER_MOVE:
-+        SDL_SendMouseMotion(0, window, SDL_DEFAULT_MOUSE_ID, false, (float)ev->x, (float)ev->y);
++        ZEHOS_PointerIn(window, ev);
 +        break;
 +    case ZEHOS_EV_BUTTON_DOWN:
 +    case ZEHOS_EV_BUTTON_UP:
 +        button = ZEHOS_TranslateButton(ev->code);
 +        if (button) {
-+            ZEHOS_MoveTo(window, ev);
-+            SDL_SendMouseButton(0, window, SDL_DEFAULT_MOUSE_ID, button, ev->type == ZEHOS_EV_BUTTON_DOWN);
++            down = ev->type == ZEHOS_EV_BUTTON_DOWN;
++            if (down) {
++                ZEHOS_Activate(window);
++                data->buttons |= SDL_BUTTON_MASK(button);
++            } else {
++                data->buttons &= ~SDL_BUTTON_MASK(button);
++            }
++            ZEHOS_PointerIn(window, ev);
++            SDL_SendMouseButton(0, window, SDL_DEFAULT_MOUSE_ID, button, down);
 +        }
 +        break;
 +    case ZEHOS_EV_WHEEL:
-+        // Schritte, positiv aufwaerts: wie SDL (y > 0 vom Benutzer weg).
-+        ZEHOS_MoveTo(window, ev);
++        // Schritte, positiv aufwaerts: wie SDL (y > 0 vom Benutzer weg). Das Rad aktiviert kein Fenster.
++        ZEHOS_PointerIn(window, ev);
 +        SDL_SendMouseWheel(0, window, SDL_DEFAULT_MOUSE_ID, 0.0f, (float)ev->code, SDL_MOUSEWHEEL_NORMAL);
 +        break;
 +    case ZEHOS_EV_RESET:
@@ -187,15 +241,17 @@ index 0000000..e92f73f
 +    SDL_AddKeyboard(SDL_DEFAULT_KEYBOARD_ID, "ZehOS Tastatur");
 +    SDL_AddMouse(SDL_DEFAULT_MOUSE_ID, "ZehOS Zeiger");
 +    SDL_GetMouse()->SetRelativeMouseMode = ZEHOS_SetRelativeMouseMode;
++    // Keycodes nach der deutschen Belegung des Kernels; ohne Tabelle (Speichermangel) bleibt SDLs US-Belegung.
++    SDL_SetKeymap(ZEHOS_CreateKeymap(), false);
 +}
 +
 +#endif // SDL_VIDEO_DRIVER_ZEHOS
 diff --git a/src/video/zehos/SDL_zehosevents_c.h b/src/video/zehos/SDL_zehosevents_c.h
 new file mode 100644
-index 0000000..78a71e8
+index 0000000..b18f12b
 --- /dev/null
 +++ b/src/video/zehos/SDL_zehosevents_c.h
-@@ -0,0 +1,34 @@
+@@ -0,0 +1,37 @@
 +/*
 +  Simple DirectMedia Layer
 +  Copyright (C) 2026 ZehOS-Projekt (Treiber zehos)
@@ -222,20 +278,23 @@ index 0000000..78a71e8
 +#define SDL_zehosevents_c_h_
 +
 +#include "../SDL_sysvideo.h"
++#include "../../events/SDL_keymap_c.h"
 +
 +// Ereignisse von /dev/zehos (zehos_poll_event) als SDL-Ereignisse; Tabelle im SDL3-Plan, Abschnitt Schnittstelle.
 +extern void ZEHOS_InitEvents(SDL_VideoDevice *_this);
 +extern void ZEHOS_PumpEvents(SDL_VideoDevice *_this);
 +// Normalisierter ZehOS-Tastencode (Ereignis 1/2) -> SDL_Scancode, SDL_SCANCODE_UNKNOWN fuer unbekannte Codes.
 +extern SDL_Scancode ZEHOS_TranslateKey(int code);
++// SDL-Keymap nach der fest eingebauten deutschen Belegung des Kernels (NULL ohne Speicher).
++extern SDL_Keymap *ZEHOS_CreateKeymap(void);
 +
 +#endif // SDL_zehosevents_c_h_
 diff --git a/src/video/zehos/SDL_zehoskeys.c b/src/video/zehos/SDL_zehoskeys.c
 new file mode 100644
-index 0000000..ef49fc6
+index 0000000..86dcd6c
 --- /dev/null
 +++ b/src/video/zehos/SDL_zehoskeys.c
-@@ -0,0 +1,68 @@
+@@ -0,0 +1,133 @@
 +/*
 +  Simple DirectMedia Layer
 +  Copyright (C) 2026 ZehOS-Projekt (Treiber zehos)
@@ -294,6 +353,71 @@ index 0000000..ef49fc6
 +    [91] = SDL_SCANCODE_LGUI, [92] = SDL_SCANCODE_RGUI, [93] = SDL_SCANCODE_APPLICATION,
 +    [96] = SDL_SCANCODE_RALT // AltGr; Cosmos meldet E0 38 als 0x60
 +};
++
++/* Belegung des Kernels: Cosmos DEStandardLayout (Spalten Norm, Shift, AltGr) mit den Korrekturen aus
++ * ProjektZeh/Input/GermanKeyboard.cs (ISO-Tasten 43 = # ' und 86 = < > |). Der Kernel hat nur diese Belegung fest eingebaut;
++ * libzehos kann sie nicht abfragen. Eine einstellbare Belegung braeuchte dafuer eine Schnittstelle am Geraet.
++ * Keycodes sind wie bei SDL ueblich die Unicode-Zeichen der Taste; SDL meldet in Tastenereignissen die Spalte ohne
++ * Umschalt (z auf der Taste Y, ae als 0xE4). Tasten ohne Eintrag behalten SDLs Standard (Pfeile, F-Tasten, ...). */
++static const struct
++{
++    SDL_Scancode scancode;
++    SDL_Keycode normal, shift, altgr;
++} zehos_layout[] = {
++    { SDL_SCANCODE_GRAVE, '^', 0xB0, 0 },
++    { SDL_SCANCODE_1, '1', '!', 0 },
++    { SDL_SCANCODE_2, '2', '"', 0xB2 },
++    { SDL_SCANCODE_3, '3', 0xA7, 0xB3 },
++    { SDL_SCANCODE_4, '4', '$', 0xA3 },
++    { SDL_SCANCODE_5, '5', '%', 0 },
++    { SDL_SCANCODE_6, '6', '&', 0 },
++    { SDL_SCANCODE_7, '7', '/', '{' },
++    { SDL_SCANCODE_8, '8', '(', '[' },
++    { SDL_SCANCODE_9, '9', ')', ']' },
++    { SDL_SCANCODE_0, '0', '=', '}' },
++    { SDL_SCANCODE_MINUS, 0xDF, '?', '\\' },
++    { SDL_SCANCODE_EQUALS, 0xB4, '`', 0 },
++    { SDL_SCANCODE_Q, 'q', 'Q', '@' },
++    { SDL_SCANCODE_E, 'e', 'E', 0x20AC },
++    { SDL_SCANCODE_Y, 'z', 'Z', 0 },
++    { SDL_SCANCODE_LEFTBRACKET, 0xFC, 0xDC, 0 },
++    { SDL_SCANCODE_RIGHTBRACKET, '+', '*', '~' },
++    { SDL_SCANCODE_SEMICOLON, 0xF6, 0xD6, 0 },
++    { SDL_SCANCODE_APOSTROPHE, 0xE4, 0xC4, 0 },
++    { SDL_SCANCODE_BACKSLASH, '#', '\'', 0 },
++    { SDL_SCANCODE_NONUSBACKSLASH, '<', '>', '|' },
++    { SDL_SCANCODE_Z, 'y', 'Y', 0 },
++    { SDL_SCANCODE_M, 'm', 'M', 0xB5 },
++    { SDL_SCANCODE_COMMA, ',', ';', 0 },
++    { SDL_SCANCODE_PERIOD, '.', ':', 0 },
++    { SDL_SCANCODE_SLASH, '-', '_', 0 }
++};
++
++SDL_Keymap *ZEHOS_CreateKeymap(void)
++{
++    SDL_Keymap *keymap = SDL_CreateKeymap(true);
++    if (!keymap) {
++        return NULL;
++    }
++    /* Uebrige Buchstaben liegen wie bei US, Y und Z stehen nur in der Tabelle: SDL behaelt fuer die Rueckrichtung
++     * (SDL_GetScancodeFromKey) den ersten Eintrag je Keycode, ein US-Eintrag fuer y bliebe dort sonst stehen. */
++    for (int i = 0; i < 26; ++i) {
++        if (i == SDL_SCANCODE_Y - SDL_SCANCODE_A || i == SDL_SCANCODE_Z - SDL_SCANCODE_A) {
++            continue;
++        }
++        SDL_SetKeymapEntry(keymap, (SDL_Scancode)(SDL_SCANCODE_A + i), SDL_KMOD_NONE, 'a' + i);
++        SDL_SetKeymapEntry(keymap, (SDL_Scancode)(SDL_SCANCODE_A + i), SDL_KMOD_SHIFT, 'A' + i);
++    }
++    for (size_t i = 0; i < SDL_arraysize(zehos_layout); ++i) {
++        SDL_SetKeymapEntry(keymap, zehos_layout[i].scancode, SDL_KMOD_NONE, zehos_layout[i].normal);
++        SDL_SetKeymapEntry(keymap, zehos_layout[i].scancode, SDL_KMOD_SHIFT, zehos_layout[i].shift);
++        if (zehos_layout[i].altgr) {
++            // AltGr ist in SDL-Keymaps die Ebene SDL_KMOD_MODE (wie bei X11 Level 3).
++            SDL_SetKeymapEntry(keymap, zehos_layout[i].scancode, SDL_KMOD_MODE, zehos_layout[i].altgr);
++        }
++    }
++    return keymap;
++}
 +
 +SDL_Scancode ZEHOS_TranslateKey(int code)
 +{
@@ -357,3 +481,19 @@ index 64b0a47..66d97f8 100644
      return true;
  }
  
+diff --git a/src/video/zehos/SDL_zehosvideo.h b/src/video/zehos/SDL_zehosvideo.h
+index 257bffd..aa41011 100644
+--- a/src/video/zehos/SDL_zehosvideo.h
++++ b/src/video/zehos/SDL_zehosvideo.h
+@@ -30,6 +30,11 @@ struct SDL_WindowData
+ {
+     int fd;              // von zehos_open, nur mit zehos_close schliessen
+     bool close_sent;     // SDL_EVENT_WINDOW_CLOSE_REQUESTED nur einmal je Fenster melden
++    bool captured;       // zehos_pointer_capture(fd, 1) gilt (SDL-2), bis SDL oder der Kernel es beendet
++    /* Ueber dieses Fenster gedrueckte Tasten und Knoepfe: Reset (Ereignis 8) gilt nur fuer dieses Fenster, waehrend ein
++     * anderes Fenster schon Eingaben haben kann, die in derselben Runde von PumpEvents ankommen. */
++    Uint8 keys[SDL_SCANCODE_COUNT / 8];
++    SDL_MouseButtonFlags buttons;
+ };
+ 
+ extern void ZEHOS_RequestClose(SDL_Window *window);

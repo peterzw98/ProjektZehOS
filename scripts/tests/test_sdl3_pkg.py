@@ -69,8 +69,12 @@ class Sdl3RecipeTests(unittest.TestCase):
         patch = (LIB / "patches/0002-zehos-events.patch").read_text(encoding="utf-8")
         for line in ("+++ b/src/video/zehos/SDL_zehosevents.c", "+++ b/src/video/zehos/SDL_zehoskeys.c",
                      "+    SDL_GetMouse()->SetRelativeMouseMode = ZEHOS_SetRelativeMouseMode;",
-                     "+    result = zehos_pointer_capture(data->fd, enabled ? 1 : 0);",
-                     "+    ZEHOS_InitEvents(_this);"):
+                     "+    result = zehos_pointer_capture(data->fd, 1);", "+                zehos_pointer_capture(held->fd, 0);",
+                     "+    ZEHOS_InitEvents(_this);",
+                     # Tastaturfokus folgt der Eingabe je Fenster; Keycodes nach der deutschen Belegung des Kernels.
+                     "+        SDL_SetKeyboardFocus(window);", "+    SDL_SetKeymap(ZEHOS_CreateKeymap(), false);",
+                     "+    { SDL_SCANCODE_Y, 'z', 'Z', 0 },", "+    { SDL_SCANCODE_Z, 'y', 'Y', 0 },",
+                     "+    { SDL_SCANCODE_APOSTROPHE, 0xE4, 0xC4, 0 },", "+    { SDL_SCANCODE_MINUS, 0xDF, '?', '\\\\' },"):
             self.assertIn(line, patch)
         for event in ("KEY_DOWN", "KEY_UP", "TEXT", "POINTER_MOVE", "BUTTON_DOWN", "BUTTON_UP", "WHEEL", "RESET",
                       "POINTER_DELTA", "RESIZE"):
