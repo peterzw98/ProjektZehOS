@@ -60,7 +60,10 @@ test -d "$WORK/sysroot"
 test -d "$WORK/source"
 test -d "$WORK/project"
 test -d "$WORK/packages/musl"
+test -d "$WORK/packages/musl-dev"
 test -d "$WORK/packages/libcxx"
+test -d "$WORK/packages/libcxx-dev"
+test -d "$WORK/packages/toybox"
 test -d "$WORK/packages/openssl"
 test -d "$WORK/packages/libcurl"
 test -d "$WORK/packages/ca-certificates"
@@ -113,7 +116,7 @@ Danach im Quellbaum prüfen: `git status --short` zeigt genau die Patchänderung
 ## Phase 2: libcurl 8.23.0-r2 und Sysroot
 
 Der Story-Kopf enthält #821 (libcurl mit mbedTLS 3.6.8, `libcurl 8.23.0-r2`). Der A3-Sysroot ist älter und
-enthält noch libcurl r1. Deshalb libcurl neu bauen, `libzehos`/`libzehos-dev` prüfen und den Sysroot neu
+enthält noch libcurl r1. Deshalb libcurl neu bauen, die übrigen Sysroot-Pakete prüfen und den Sysroot neu
 zusammensetzen.
 
 ```sh
@@ -128,10 +131,11 @@ Der Bau braucht das lokale Basisimage aus `pkgs/libcurl/package.toml`
 Fehlt das Image, mit `deploy/native-builder` und dem Digest aus dem Rezept bauen; weicht der lokale Digest ab,
 Rezeptkopie mit lokalem Digest verwenden und den Digest an den Lead melden (keine Rezeptänderung im Story-Baum).
 
-`libzehos` und `libzehos-dev` liegen aus dem N6-Fensterbau vor. Fehlen sie, nachbauen:
+`musl-dev`, `libcxx-dev`, `toybox`, `libzehos` und `libzehos-dev` liegen aus dem N6-Fensterbau vor.
+Fehlen sie, nachbauen:
 
 ```sh
-for p in libzehos libzehos-dev; do
+for p in musl-dev libcxx-dev toybox libzehos libzehos-dev; do
     test -d "$WORK/packages/$p/files" && continue
     python3 scripts/build-native-package.py "pkgs/$p" -o "$WORK/packages-neu/$p"
 done
@@ -144,7 +148,7 @@ if [ -e "$WORK/packages/libcurl" ]; then
     mv "$WORK/packages/libcurl" "$WORK/packages/libcurl-r1-$(date +%Y%m%d%H%M)"
 fi
 mv "$WORK/packages-neu/libcurl" "$WORK/packages/libcurl"
-for p in libzehos libzehos-dev; do
+for p in musl-dev libcxx-dev toybox libzehos libzehos-dev; do
     [ -e "$WORK/packages-neu/$p" ] && mv "$WORK/packages-neu/$p" "$WORK/packages/$p"
 done
 grep -E '^(id|version|release|depends)' "$WORK/packages/libcurl/manifest.toml"
