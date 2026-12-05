@@ -1,0 +1,12 @@
+# SDL3-Header, CMake-Config, pkg-config-Datei, statisches libSDL3.a und Linkername libSDL3.so.
+id = "sdl3-dev"
+version = "3.4.22"
+release = 1
+runtime = "linux-x64-v1"
+license = "Zlib AND BSD-3-Clause AND SunPro"
+depends = ["sdl3>=3.4.22-r1", "musl-dev>=1.2.6-r3"]
+
+# Die CMake-Config (build.sh) und der Linkername zeigen auf den Soname-Link libSDL3.so.0 aus sdl3 (Kette erlaubt),
+# damit sdl3-dev auch mit einem neueren sdl3 (depends kennt nur >=) gueltig bleibt.
+[link]
+"usr/lib/libSDL3.so" = "libSDL3.so.0"

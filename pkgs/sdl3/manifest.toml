@@ -1,0 +1,11 @@
+# SDL 3.4.22 ohne X11, Wayland, Audio, OpenGL, Vulkan, GPU, Joystick, Haptik und Kamera; Videotreiber dummy und offscreen (SDL-0).
+id = "sdl3"
+version = "3.4.22"
+release = 1
+runtime = "linux-x64-v1"
+license = "Zlib AND BSD-3-Clause"
+depends = ["musl>=1.2.6-r3"]
+provides = ["so:libSDL3.so.0"]
+
+[link]
+"usr/lib/libSDL3.so.0" = "libSDL3.so.0.4.22"
