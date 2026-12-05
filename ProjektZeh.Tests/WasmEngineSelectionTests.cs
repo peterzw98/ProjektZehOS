@@ -18,18 +18,18 @@ public sealed class WasmEngineSelectionTests
     public void WithoutAotMessageInStandardBuildPointsToUpgradeNotNativePackages()
     {
         // N5-K Stufe 1: ein v1-Paket ohne passendes .aot startet nicht mehr. Der Standardbau startet keine nativen Pakete
-        // (PR #862, Befund 13); die Meldung darf dort nicht auf pkg native install verweisen.
+        // (PR #862, Befund 13); die Meldung darf dort nicht auf die native Version verweisen.
         string message = WasmEngineSelection.WithoutAotMessage("doom", nativeRunBuiltIn: false);
         Assert.AreEqual("doom: Paket ohne voruebersetzte AOT-Datei (.aot) fuer diesen Kernel; ohne Wasm-Interpreter startet die App nicht. "
             + "Eine Paketversion mit .aot installiert pkg upgrade doom, sobald sie veroeffentlicht ist.", message);
-        Assert.IsFalse(message.Contains("pkg native", StringComparison.Ordinal));
+        Assert.IsFalse(message.Contains("Native Version", StringComparison.Ordinal));
     }
 
     [TestMethod]
     public void WithoutAotMessageInLinuxRunBuildNamesNativeInstall()
     {
         Assert.AreEqual("doom: Paket ohne voruebersetzte AOT-Datei (.aot) fuer diesen Kernel; ohne Wasm-Interpreter startet die App nicht. "
-            + "Native Version: pkg native install doom", WasmEngineSelection.WithoutAotMessage("doom", nativeRunBuiltIn: true));
+            + "Native Version: pkg install doom", WasmEngineSelection.WithoutAotMessage("doom", nativeRunBuiltIn: true));
     }
 
     [TestMethod]

@@ -16,8 +16,8 @@ internal sealed record PackageChange2(CatalogEntry2[] Staged, string[] Removed, 
 /// <see cref="PackageTrust"/> mit <see cref="PackageResolver"/> und <see cref="PackageStore2"/>. Jeder aendernde Auftrag berechnet
 /// zuerst die vollstaendige Zielmenge, prueft den Platz, stuft alle neuen Versionen und wechselt dann genau einmal mit
 /// <see cref="PackageStore2.Activate"/>. Scheitert oder endet ein Auftrag vorher, gilt der bisherige Bestand unveraendert; gestufte
-/// Reste entfernt <see cref="Reconcile"/> beim naechsten Einbinden. Die Shell erreicht den Dienst ueber
-/// <c>pkg native</c> (N3-B1); der Bestand v1 bleibt davon unberuehrt.
+/// Reste entfernt <see cref="Reconcile"/> beim naechsten Einbinden. Die Shell erreicht den Dienst ueber die gemeinsamen
+/// <c>pkg</c>-Befehle (PKG-B; die Wahl des Formats trifft <see cref="PackageChoice"/>); der Bestand v1 bleibt davon unberuehrt.
 /// </summary>
 /// <remarks>
 /// Nutzungszaehlung (N3-B3): Jeder lebende Indexstand (der veroeffentlichte und jeder noch von Prozessen gebundene) haelt in
@@ -273,7 +273,10 @@ internal sealed class PackageService2(string root, PackageStore2 store, PackageT
             var catalog = source.Read(CatalogName, PackageCatalog2.MaximumBytes, cancellation);
             if (!catalog.IsOK()) return ResultObjectFactory.CreateFailure<PackageCatalog2>(catalog.Status);
             var signature = source.Read(CatalogName + ".sig", PackageTrust.SignatureBytes, cancellation);
-            if (!signature.IsOK()) return ResultObjectFactory.CreateFailure<PackageCatalog2>(signature.Status);
+            // NotFound heisst fuer pkg update "keine nativen Pakete auf der Quelle"; das gilt nur fuer den Katalog selbst.
+            if (!signature.IsOK())
+                return ResultObjectFactory.CreateFailure<PackageCatalog2>(signature.Status.Code == ResultCode.NotFound ? ResultCode.Failure : signature.Status.Code,
+                    signature.Status.Message);
             // Bricht der Server zwischen den beiden Abrufen um, passt das Paar nicht: abweisen, ein neuer Abruf laedt beide neu.
             if (!trust.Verify(catalog.Value!, signature.Value!))
                 return ResultObjectFactory.CreateFailure<PackageCatalog2>(ResultCode.InvalidArgument, "Katalogsignatur v2 ungueltig; pkg update wiederholen.");
@@ -441,6 +444,35 @@ internal sealed class PackageService2(string root, PackageStore2 store, PackageT
     /// <summary><c>pkg upgrade</c>: erneuert alle Pakete mit neuerer Katalogversion samt Abhaengigkeiten in einem Wechsel; nie auf kleinere Versionen.</summary>
     public ResultObject<PackageChange2> Upgrade(IPackageSource source, CancellationToken cancellation, Action<PackageProgress>? progress = null) =>
         Run(source, progress, PackageResolver.Upgrade, [], cancellation);
+
+    /// <summary>
+    /// <c>pkg upgrade &lt;id&gt;</c> (PKG-B): erneuert genau dieses Paket samt noetiger Abhaengigkeiten in einem Wechsel, wenn der Katalog
+    /// eine neuere Version hat; nie auf kleinere Versionen. Anders als <see cref="Install"/> stuft es die id nicht zu angefordert hoch
+    /// (eine automatische Bibliothek bliebe sonst bei <c>remove --unused</c> liegen), und eine nicht installierte id ist ein Fehler. Ob sie
+    /// installiert ist, entscheidet der Bestand im Plan-Zeitpunkt unter dem Auftragsausschluss.
+    /// </summary>
+    public ResultObject<PackageChange2> UpgradeOne(IPackageSource source, string id, CancellationToken cancellation, Action<PackageProgress>? progress = null)
+    {
+        if (id == null) return Fail(ResultCode.MissingArgument, "Kein Paket angegeben.");
+        return Run(source, progress, (catalog, installed) =>
+        {
+            bool present = false;
+            foreach (var package in installed) present |= package.Id == id;
+            if (!present) return ResultObjectFactory.CreateFailure<CatalogEntry2[]>(ResultCode.NotFound, $"Paket {id} ist nicht installiert.");
+            // Ohne Katalogeintrag oder ohne neuere Version: nichts zu tun (Install wuerde die fehlende id als Fehler melden).
+            var entry = catalog.Find(id);
+            return entry == null ? ResultObjectFactory.CreateSuccess(Array.Empty<CatalogEntry2>()) : PackageResolver.Install(catalog, installed, [id]);
+        }, [], cancellation);
+    }
+
+    /// <summary>Ob die id in der aktiven Menge v2 liegt (Lesen ohne Auftragsausschluss; fuer die Auswahl in der Shell).</summary>
+    public ResultObject<bool> IsInstalled(string id)
+    {
+        if (trust == null) return ResultObjectFactory.CreateFailure<bool>(NoTrust());
+        var active = store.ReadActive();
+        if (!active.IsOK()) return ResultObjectFactory.CreateFailure<bool>(active.Status);
+        return ResultObjectFactory.CreateSuccess(Array.FindIndex(active.Value!, package => package.Manifest.Id == id) >= 0);
+    }
 
     /// <summary><c>pkg remove</c>: entfernt ein Paket aus der aktiven Menge, wenn kein anderes aktives Paket davon abhaengt.</summary>
     public ResultObject<PackageChange2> Remove(string id, CancellationToken cancellation) =>
