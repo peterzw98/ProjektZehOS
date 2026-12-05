@@ -215,17 +215,6 @@ def main() -> int:
     def serial() -> str:
         return (guest.work / "serial.log").read_text(encoding="utf-8", errors="replace")
 
-    def shutdown(machine: subprocess.Popen) -> None:
-        """Tippt shutdown in die Textshell und wartet auf das Ende von QEMU."""
-        try:
-            guest.qmp.line("shutdown")
-        except ConnectionError:
-            pass  # QEMU kann schon zwischen Enter-Druck und -Loslassen enden
-        try:
-            machine.wait(120)
-        except subprocess.TimeoutExpired as error:
-            raise RuntimeError("Gast schaltet nicht aus") from error
-
     def reboot_and_wait(name: str, start: int) -> None:
         """Neustart; der Abschnitt name reicht vom Ersetzen (start) bis zum Desktop des neuen Boots (gleiche serial.log)."""
         mark = guest.mark()
@@ -291,7 +280,7 @@ def main() -> int:
         read_as_bob("3-vorher")
         start = guest.mark()
         run_replace(guest, "privat3")
-        shutdown(vm)
+        home.shutdown(guest, vm)
         sections["ausschalten"] = serial()[start:]
         serial_check(serial())
         print("Ausschalten nach Ersetzen ohne Abbruch", flush=True)
@@ -307,7 +296,7 @@ def main() -> int:
         read_as_bob("3-nachher")
 
         # 6. Ausschalten und Platte pruefen
-        shutdown(vm)
+        home.shutdown(guest, vm)
         serial_check(serial())
         if args.single_path:
             single_path_check(sections)

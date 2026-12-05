@@ -90,6 +90,19 @@ def mtools_check(image: Path, raw: Path, user: str) -> None:
     print(f"Platte: .homer/zaehler=3, Downloads lauf1-3.txt, kein .nohomer, keine notiz", flush=True)
 
 
+def shutdown(guest, vm) -> None:
+    guest.qmp.text("shutdown")
+    try:
+        guest.qmp.tap("ret")
+    except ConnectionError:
+        pass  # QEMU kann zwischen Enter-Druck und -Loslassen enden; vm.wait prueft den Exitcode.
+    try:
+        if vm.wait(120) != 0:
+            raise RuntimeError(f"QEMU endete mit Exitcode {vm.returncode}")
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError("Gast schaltet nicht aus") from error
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--iso", type=Path, required=True)
@@ -140,14 +153,7 @@ def main() -> int:
         guest.shell()
         start(guest, "run --pkg /usr/bin/home_roundtrip .homer", "home ok lauf 3\n", "exit 0")
         mark = guest.mark()
-        try:
-            guest.qmp.line("shutdown")
-        except ConnectionError:
-            pass  # QEMU kann schon zwischen Enter-Druck und -Loslassen enden; ob der Gast ausschaltet, prueft vm.wait
-        try:
-            vm.wait(120)
-        except subprocess.TimeoutExpired as error:
-            raise RuntimeError("Gast schaltet nicht aus") from error
+        shutdown(guest, vm)
         mtools_check(vm_dir / "data.qcow2", work / "data.raw", tools.TEST_USER)
         (work / "data.raw").unlink()
         print(f"LINUX_HOME_GUEST PASS 3 Laeufe mit Home, Neustart dazwischen, ohne Faehigkeit HOME=/, Platte geprueft; Protokolle: {work}", flush=True)
