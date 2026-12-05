@@ -2,15 +2,15 @@
 """Gastprobe SDL-0 (SDL3-Plan): libSDL3 aus pkgs/sdl3 laeuft im Gast mit dem Videotreiber dummy.
 
 Ein kleines C-Programm (unten, PROBE) wird im Builder-Container netzlos gegen ein Sysroot aus den Bauausgaben musl,
-musl-dev, sdl3 und sdl3-dev gebaut; CMake findet SDL3 ueber die SDL3Config.cmake aus sdl3-dev (prueft damit auch das
-Paket sdl3-dev). Das Programm kommt als signiertes v2-Paket zusammen mit musl und sdl3 in ein Testrepository auf einer
+musl-dev, libzehos, libzehos-dev, sdl3 und sdl3-dev gebaut; CMake findet SDL3 ueber die SDL3Config.cmake aus sdl3-dev (prueft damit auch das
+Paket sdl3-dev). Das Programm kommt als signiertes v2-Paket zusammen mit musl, libzehos und sdl3 in ein Testrepository auf einer
 frischen Datenplatte. Im Gast: native install, "ld-musl --list" (libSDL3.so.0 muss aus dem Paket kommen), dann das
 Programm: SDL_Init(SDL_INIT_VIDEO) mit dem Hint SDL_VIDEO_DRIVER=dummy, SDL_GetCurrentVideoDriver() muss "dummy" melden,
 ein Fenster mit Framebuffer wird angelegt und einmal gezeigt.
 
 Das ISO muss mit -p:ZehOSWasm=true -p:ZehOSLinuxRun=true und dem oeffentlichen Gegenstueck von --key (nur Testschluessel)
 in -p:ZehOSPackageKeyPath gebaut sein. --out: Ordner mit den Bauausgaben von build-native-package.py (musl, musl-dev,
-sdl3, sdl3-dev). CPU-Zahl ueber ZEHOS_QEMU_SMP. Protokolle unter .tools/sdl3-guest/.
+libzehos, libzehos-dev, sdl3, sdl3-dev). CPU-Zahl ueber ZEHOS_QEMU_SMP. Protokolle unter .tools/sdl3-guest/.
 """
 import argparse
 import os
@@ -24,6 +24,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import sysroot_guest  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
+# libSDL3 linkt seit SDL-1 dynamisch gegen libzehos.so.1 (Treiber zehos): Sysroot und Gast brauchen das Paket libzehos.
+SYSROOT = ("musl", "musl-dev", "libzehos", "libzehos-dev", "sdl3", "sdl3-dev")
+RUNTIME = ("musl", "libzehos", "sdl3")
 EXPECT = "sdl3-probe ok dummy 3.4.22"
 
 PROBE = r"""#include <SDL3/SDL.h>
@@ -65,12 +68,13 @@ target_link_libraries(sdl3-probe PRIVATE SDL3::SDL3-shared)
 """
 
 
-def build_probe(runtime: str, image: str, sysroot: Path, work: Path) -> Path:
-    source, out = work / "probe-src", work / "build"
+def build_probe(runtime: str, image: str, sysroot: Path, work: Path, name: str = "sdl3-probe", code: str = PROBE) -> Path:
+    """Baut ein SDL3-Programm (eine Datei probe.c) per find_package(SDL3) gegen das Sysroot; auch fuer SDL-1 (test-sdl3-video-guest.py)."""
+    source, out = work / f"{name}-src", work / f"{name}-build"
     source.mkdir(parents=True)
     out.mkdir()
-    (source / "probe.c").write_text(PROBE, encoding="utf-8")
-    (source / "CMakeLists.txt").write_text(CMAKE, encoding="utf-8")
+    (source / "probe.c").write_text(code, encoding="utf-8")
+    (source / "CMakeLists.txt").write_text(CMAKE.replace("sdl3-probe", name), encoding="utf-8")
     command = [runtime, "run", "--rm", "--pull=never", "--network=none", "--read-only", "--tmpfs", "/tmp:rw,exec"]
     if runtime == "podman":
         command.append("--userns=keep-id")
@@ -80,16 +84,16 @@ def build_probe(runtime: str, image: str, sysroot: Path, work: Path) -> Path:
                 "--entrypoint", "/bin/sh", image, "-c",
                 "cmake -G Ninja -S /src -B /tmp/b -DCMAKE_BUILD_TYPE=Release "
                 "-DCMAKE_TOOLCHAIN_FILE=/check/zehos-x86_64-linux-musl.cmake -DZEHOS_SYSROOT=/sysroot "
-                "&& cmake --build /tmp/b && cp /tmp/b/sdl3-probe /out/"]
+                f"&& cmake --build /tmp/b && cp /tmp/b/{name} /out/"]
     subprocess.run(command, check=True)
-    return out / "sdl3-probe"
+    return out / name
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--iso", type=Path, required=True)
     parser.add_argument("--key", type=Path, required=True, help="privater Testschluessel (PEM)")
-    parser.add_argument("--out", type=Path, required=True, help="Bauausgaben musl, musl-dev, sdl3, sdl3-dev")
+    parser.add_argument("--out", type=Path, required=True, help="Bauausgaben musl, musl-dev, libzehos, libzehos-dev, sdl3, sdl3-dev")
     parser.add_argument("--image", required=True, help="Builder-Image (name@sha256:...)")
     parser.add_argument("--runtime", choices=("podman", "docker"), default="podman")
     parser.add_argument("--accel", choices=["tcg", "whpx", "kvm"], default="tcg")
@@ -100,12 +104,12 @@ def main() -> int:
     work.mkdir(parents=True)
     sysroot = work / "sysroot"
     subprocess.run([sys.executable, str(ROOT / "scripts/assemble-sysroot.py"),
-                    *(str(out / pid) for pid in ("musl", "musl-dev", "sdl3", "sdl3-dev")), "-o", str(sysroot)], check=True)
+                    *(str(out / pid) for pid in SYSROOT), "-o", str(sysroot)], check=True)
     binary = build_probe(args.runtime, args.image, sysroot, work)
 
     repo = work / "seed" / "repo1"
     repo.mkdir(parents=True)
-    for pid in ("musl", "sdl3"):
+    for pid in RUNTIME:
         sysroot_guest.add(key, repo, out / pid / "manifest.toml", sysroot_guest.files_of(out / pid / "files"))
     spec = work / "sdl3-probe.toml"
     spec.write_text('id = "sdl3-probe"\nversion = "1.0.0"\nrelease = 1\nruntime = "linux-x64-v1"\nlicense = "Zlib"\n'
@@ -125,7 +129,7 @@ def main() -> int:
         guest.connect()
         guest.login(first=True)
         guest.shell()
-        guest.pkg("native update --from /data/repo1", "Katalog v2 geladen (Generation 1, 3 Pakete).", 300)
+        guest.pkg("native update --from /data/repo1", "Katalog v2 geladen (Generation 1, 4 Pakete).", 300)
         guest.pkg("native install --from /data/repo1 sdl3-probe", "v2 installiert: ", 600)
         listing = sysroot_guest.ran(guest, f"run --pkg {sysroot_guest.LD} --list /usr/bin/sdl3-probe")
         if "libSDL3.so.0 => /usr/lib/libSDL3.so.0" not in listing:
