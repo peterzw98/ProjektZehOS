@@ -275,7 +275,7 @@ internal sealed class FileAccessControl
                 "cause='RevocationsUnsaved' message='Zurueckgenommene Freigaben in Downloads sind noch nicht gespeichert; Datenlaufwerk einhaengen, anmelden und erneut versuchen.'");
         var saved = ProcessPendingRevocations(out _);
         return saved.IsOK() ? saved : ResultErr.CreateFailure(ResultCode.Failure,
-            $"Zurueckgenommene Freigaben in Downloads liessen sich nicht speichern; Platz auf dem Datenlaufwerk schaffen oder eine laufende Migration abwarten und erneut versuchen. Ursache: {saved.Message}");
+            $"Zurueckgenommene Freigaben in Downloads liessen sich nicht speichern; Platz auf dem Datenlaufwerk schaffen oder eine laufende Migration abwarten und erneut versuchen. Ursache: {SplitCause(saved.Message).Text}");
     }
 
     /// <summary>
@@ -289,9 +289,24 @@ internal sealed class FileAccessControl
         lost = null;
         var saved = SavePendingRevocations(dataMounted, required: true);
         if (saved.IsOK()) return saved;
-        if (force) { lost = saved.Message; return ResultErr.CreateSuccess(); }
-        return ResultErr.CreateFailure(saved.Code,
-            saved.Message + " Notfalls mit --force fortfahren: die Vormerkung geht dann verloren, und die alte Freigabe gilt nach dem Neustart.");
+        var (cause, text) = SplitCause(saved.Message);
+        if (force) { lost = text; return ResultErr.CreateSuccess(); }
+        // Der Hinweis gehoert in die Anfuehrung von message='…', sonst haengt er hinter dem schliessenden Hochkomma (Review 6e, P3).
+        text += " Notfalls mit --force fortfahren: die Vormerkung geht dann verloren, und die alte Freigabe gilt nach dem Neustart.";
+        return ResultErr.CreateFailure(saved.Code, cause == null ? text : $"cause='{cause}' message='{text}'");
+    }
+
+    /// <summary>
+    /// Zerlegt eine Meldung der Form <c>cause='X' message='Text'</c> in Ursache und Text; jede andere Meldung bleibt ganz der Text
+    /// (Ursache <c>null</c>). Für Sätze an den Benutzer, die keine Hülle tragen sollen.
+    /// </summary>
+    internal static (string? Cause, string Text) SplitCause(string message)
+    {
+        const string CauseStart = "cause='", MessageStart = "' message='";
+        if (!message.StartsWith(CauseStart, StringComparison.Ordinal) || !message.EndsWith('\'')) return (null, message);
+        int at = message.IndexOf(MessageStart, CauseStart.Length, StringComparison.Ordinal);
+        if (at < 0 || at + MessageStart.Length > message.Length - 1) return (null, message);
+        return (message[CauseStart.Length..at], message[(at + MessageStart.Length)..^1]);
     }
 
     /// <summary>

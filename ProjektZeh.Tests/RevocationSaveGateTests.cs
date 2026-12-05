@@ -129,6 +129,40 @@ public sealed class RevocationSaveGateTests
     }
 
     [TestMethod]
+    public void PowerSaveKeepsTheForceHintInsideTheQuoteAndReportsTheLossWithoutCauseHull()
+    {
+        using var s = new Setup();
+        s.SaveFails = true;
+        var refused = s.Access.SavePendingRevocationsForPower(dataMounted: false, force: false, out _);
+        Assert.IsFalse(refused.IsOK());
+        StringAssert.StartsWith(refused.Message, "cause='RevocationsUnsaved' message='", StringComparison.Ordinal);
+        StringAssert.EndsWith(refused.Message, "die alte Freigabe gilt nach dem Neustart.'", StringComparison.Ordinal);
+        Assert.AreEqual(4, refused.Message.Split('\'').Length - 1, "genau zwei Anfuehrungen, der Hinweis steht in der zweiten");
+
+        Assert.IsTrue(s.Access.SavePendingRevocationsForPower(dataMounted: false, force: true, out string? lost).IsOK());
+        Assert.IsNotNull(lost);
+        Assert.IsFalse(lost.Contains("cause=", StringComparison.Ordinal), lost);
+        StringAssert.StartsWith(lost, "Zurueckgenommene Freigaben in Downloads sind noch nicht gespeichert", StringComparison.Ordinal);
+
+        var failed = s.Access.SavePendingRevocationsForPower(mounted(), force: false, out _);
+        Assert.IsFalse(failed.Message.StartsWith("cause=", StringComparison.Ordinal), "Speicherfehler ohne Huelle bleibt ohne Huelle");
+        StringAssert.EndsWith(failed.Message, "nach dem Neustart.", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    [DataRow("cause='X' message='Text.'", "X", "Text.")]
+    [DataRow("cause='X' message=''", "X", "")]
+    [DataRow("Ohne Huelle.", null, "Ohne Huelle.")]
+    [DataRow("cause='X' kaputt", null, "cause='X' kaputt")]
+    [DataRow("cause='X' message='offen", null, "cause='X' message='offen")]
+    public void SplitCauseSeparatesHullAndText(string message, string? cause, string text)
+    {
+        var split = FileAccessControl.SplitCause(message);
+        Assert.AreEqual(cause, split.Cause);
+        Assert.AreEqual(text, split.Text);
+    }
+
+    [TestMethod]
     public void PowerSaveWithForceReportsNoLossWhenNothingIsPendingOrTheSaveWorks()
     {
         using var s = new Setup();
