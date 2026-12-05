@@ -49,7 +49,7 @@ class PlaceBlockTests(unittest.TestCase):
 
 
 class SettledTests(unittest.TestCase):
-    def run_with(self, pictures, tries=10):
+    def run_with(self, pictures):
         frames = iter(pictures)
         taken = []
 
@@ -58,7 +58,7 @@ class SettledTests(unittest.TestCase):
             return taken[-1]
 
         try:
-            return desktop.settled(snap, lambda first, second: first != second, tries), taken
+            return desktop.settled(snap, lambda first, second: first != second, "nach dem Test"), taken
         except AssertionError as error:
             return error, taken
 
@@ -67,10 +67,11 @@ class SettledTests(unittest.TestCase):
         self.assertEqual(self.run_with(["a", "b", "c", "c", "d"]), ("c", ["a", "b", "c", "c"]))
 
     def test_never_settling_view_fails_after_bound(self):
-        result, taken = self.run_with([str(i) for i in range(100)], tries=10)
+        # Standardgrenze: fuenf Vergleiche (sechs Bilder, rund 18 s bei 3 s Abstand), dann ein klarer Fehler.
+        result, taken = self.run_with([str(i) for i in range(100)])
         self.assertIsInstance(result, AssertionError)
-        self.assertIn("nicht zur Ruhe", str(result))
-        self.assertEqual(len(taken), 11)
+        self.assertIn("nach dem Test in 6 Bildern nicht zur Ruhe", str(result))
+        self.assertEqual(len(taken), 6)
 
 
 if __name__ == "__main__":

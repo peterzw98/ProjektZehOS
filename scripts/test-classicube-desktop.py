@@ -67,8 +67,8 @@ BLOCK_POINTER_X = 33 + 399 + 160
 SCREEN_WIDTH = 1920
 
 
-def settled(snap, differs, tries=10):
-    """Nimmt per snap() Bilder (etwa eins je Sekunde), bis zwei aufeinanderfolgende sich nicht unterscheiden, und liefert
+def settled(snap, differs, what, tries=5):
+    """Nimmt per snap() Bilder (etwa eins je 3 s; unter TCG kommt mitunter weniger als ein Bild je Sekunde), bis zwei aufeinanderfolgende sich nicht unterscheiden, und liefert
     das letzte. Unter TCG kommt das Ende einer Drehung erst spaeter an; ein frueher genommenes Vergleichsbild liesse
     dieses Nachzeichnen als gesetzten Block zaehlen."""
     before = snap()
@@ -77,7 +77,7 @@ def settled(snap, differs, tries=10):
         if not differs(before, after):
             return after
         before = after
-    raise AssertionError(f"Ansicht kommt nach dem Blickwechsel in {tries} Bildern nicht zur Ruhe")
+    raise AssertionError(f"Ansicht kommt {what} in {tries + 1} Bildern nicht zur Ruhe")
 
 
 def place_block(place, turn, turns=BLOCK_TURNS):
@@ -507,14 +507,15 @@ def main():
         # wieder setzen (ClassiCube verbietet Bloecke im Spielerkoerper).
         pointer = [BLOCK_POINTER_X, 120+259+55*8]
 
-        def calm(name):
+        def calm(name, what):
             def snap():
-                time.sleep(1)
+                time.sleep(3)
                 return view(capture(name))
-            return settled(snap, lambda first, second: difference(first, second) > threshold)
+            return settled(snap, lambda first, second: difference(first, second) > threshold, what)
 
+        assert width == SCREEN_WIDTH, f"BLOCK_TURNS sind fuer {SCREEN_WIDTH} Pixel Breite bemessen, nicht {width}"
         # Auch der Blick zum Boden kann unter TCG noch nachzeichnen; das Vergleichsbild erst in Ruhe nehmen.
-        base = [calm("blick-boden-ruhig")]
+        base = [calm("blick-boden-ruhig", "nach dem Blick zum Boden")]
 
         def place(attempt):
             button("right")
@@ -526,14 +527,13 @@ def main():
             # Der Blickwechsel muss selbst sichtbar sein (faengt eine kaputte Maus); das Vergleichsbild gilt erst, wenn
             # die Ansicht zur Ruhe gekommen ist. Ein nur unerkannt gesetzter Block bleibt in der Welt; das vergroessert
             # hoechstens den Unterschied der gespeicherten Welt.
-            assert width == SCREEN_WIDTH, f"BLOCK_TURNS sind fuer {SCREEN_WIDTH} Pixel Breite bemessen, nicht {width}"
             step = 40 if pixels > 0 else -40
             for _ in range(abs(pixels) // 40):
                 pointer[0] += step
                 guest.qmp.move(*pointer, width, height)
                 time.sleep(.1)
             changed(base[0], "blick-wechsel", "Blickwechsel fuer neuen Blockversuch veraendert die Ansicht nicht")
-            base[0] = calm("blick-wechsel-ruhig")
+            base[0] = calm("blick-wechsel-ruhig", "nach dem Blickwechsel")
 
         state, attempts = place_block(place, turn)
         print(f"Block nach {attempts} Versuch(en) gesetzt", flush=True)
