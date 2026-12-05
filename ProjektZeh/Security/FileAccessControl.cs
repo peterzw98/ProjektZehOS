@@ -219,6 +219,10 @@ internal sealed class FileAccessControl
     /// </summary>
     internal void Revoke(string root, string path)
     {
+        // Dieselbe Form wie die Schlüssel der Einträge (FileService.ResolvePath bildet sie mit GetFullPath): Ein doppelter Trenner oder
+        // "." im gemeldeten Pfad träfe sonst keinen Eintrag, und die Rücknahme bliebe still wirkungslos.
+        root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        path = Path.GetFullPath(path);
         lock (pendingGate)
         {
             if (!pending.TryGetValue(root, out var entry)) pending[root] = entry = new PendingRoot(StringComparer.FromComparison(comparison));
@@ -329,7 +333,9 @@ internal sealed class FileAccessControl
     internal ResultErr PrepareMove(string source, string target)
     {
         if (!IsReady || !entries.TryGetValue(source, out var rights) || !IsManagedPath(target) || entries.ContainsKey(target)) return Denied();
-        entries.Add(target, rights);
+        // Sind die Freigaben der Quelle schon zurückgenommen, aber noch nicht verarbeitet, wandern sie nicht an den neuen Namen mit
+        // (dort wäre nichts vorgemerkt, und die alte Freigabe gälte wieder).
+        entries.Add(target, IsRevocationPending(source) ? new FilePermissions(rights.OwnerId) : rights);
         var result = Persist?.Invoke() ?? Denied();
         if (IsFull(result)) entries.Remove(target);
         else if (!result.IsOK()) Lock();

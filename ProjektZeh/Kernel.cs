@@ -795,6 +795,16 @@ public sealed class Kernel : Sys.Kernel
             return ResultErr.CreateFailure(ResultCode.Failure,
                 "cause='PowerUnsupported' message='Cosmos unterstuetzt auf diesem System keine Energieaktionen.'");
         }
+#if ZEHOS_LINUX_RUN
+        // Vorgemerkte Ruecknahmen leben nur im Speicher: vor dem Ausschalten einmal ohne Drossel verarbeiten und speichern, sonst gaelte
+        // nach dem Neustart die alte Freigabe fuer den neuen Inhalt. Scheitert das Speichern, haelt es die Energieaktion nicht auf
+        // (eine volle oder defekte Platte darf das Ausschalten nicht verhindern); die Zeile im Protokoll nennt den Verlust.
+        if (accounts.Access.HasPendingRevocations && accounts.Access.IsReady && accounts.IsDataMounted())
+        {
+            var flushed = accounts.Access.ProcessPendingRevocations(out _);
+            if (!flushed.IsOK()) systemLog.Error("Storage", $"Freigaben ersetzter Downloads vor der Energieaktion nicht gespeichert; nach dem Neustart gelten die alten: {flushed.Message}");
+        }
+#endif
 #if ZEHOS_ROOT_MIGRATION
         // 4.5: StopAll wuerde eine laufende Migration still abbrechen; sie wird ausdruecklich mit system cancel beendet.
         bool stranded = CosmosMigrationService.StrandedReason != null;

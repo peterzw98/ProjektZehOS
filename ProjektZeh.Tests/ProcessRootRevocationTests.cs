@@ -301,6 +301,40 @@ public sealed class ProcessRootRevocationTests
     }
 
     [TestMethod]
+    public void ReportedPathsAreNormalizedLikeRegistryKeys()
+    {
+        using var s = new Setup();
+        char sep = Path.DirectorySeparatorChar;
+        // Wurzel mit Trenner am Ende und "." im Pfad, Name hinter doppeltem Trenner: muss denselben Eintrag treffen.
+        s.Access.Revoke(s.Home + sep + "." + sep + "Downloads" + sep, s.Downloads + sep + sep + "shared.txt");
+
+        Assert.IsFalse(s.BobReads(s.Shared), "die Schreibweise des gemeldeten Pfads darf die Rücknahme nicht wirkungslos machen");
+        Assert.IsTrue(s.BobReads(s.Outside));
+        Assert.IsTrue(s.Access.ProcessPendingRevocations(out int changed).IsOK());
+        Assert.AreEqual(1, changed);
+        Assert.IsFalse(s.Access.HasPendingRevocations);
+        Assert.IsFalse(s.BobReads(s.Shared));
+    }
+
+    [TestMethod]
+    public void MovingAPendingPathDoesNotCarryTheRevokedGrantAlong()
+    {
+        using var s = new Setup();
+        Assert.AreEqual(0L, s.Store.DeleteFile("shared.txt"));
+        s.Replace("shared.txt", "privat");
+        string moved = Path.Combine(s.Downloads, "verschoben.txt");
+
+        // Die Eigentümerin verschiebt den Ersatz, bevor die Rücknahme verarbeitet ist: Am neuen Namen ist nichts vorgemerkt.
+        Assert.IsTrue(s.Alice.MoveFile(s.Shared, moved).IsOK());
+
+        Assert.IsFalse(s.BobReads(moved), "die zurückgenommene Freigabe wandert nicht an den neuen Namen");
+        Assert.IsTrue(s.AliceReads(moved));
+        Assert.IsTrue(s.Access.ProcessPendingRevocations(out _).IsOK());
+        Assert.IsFalse(s.BobReads(moved));
+        Assert.IsFalse(s.Reload(s.Saved).Check(s.BobSession, moved, FilePermission.Read).IsOK(), "auch gespeichert ohne Bobs Freigabe");
+    }
+
+    [TestMethod]
     public void NamesMatchWithoutRegardToCaseOnFat()
     {
         using var s = new Setup();
