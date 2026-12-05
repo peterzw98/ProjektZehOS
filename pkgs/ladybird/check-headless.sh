@@ -14,7 +14,7 @@ loader="$sysroot/lib/ld-musl-x86_64.so.1"
 targets=(AudioServer Compositor Hub ImageDecoder MediaServer RequestServer SystemProbe
     VideoDecoderServer WebContent WebDriver WebRTCClient js)
 # Das Fenster-Frontend entsteht nur mit N6_WITH_ZEHOS_FRONTEND=1 und linkt dieselben statischen Archive mit.
-if [[ -e "$build/bin/ladybird-zehos" ]]; then
+if grep -Eq '^ENABLE_ZEHOS_FRONTEND:[A-Z]+=ON$' "$build/CMakeCache.txt"; then
     targets+=(ladybird-zehos)
 fi
 tmp=$(mktemp -d)

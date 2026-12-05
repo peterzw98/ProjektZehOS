@@ -51,7 +51,8 @@ def main() -> int:
     replacements = {}
     seen = set()
     # Das Fenster-Frontend entsteht nur mit N6_WITH_ZEHOS_FRONTEND=1 und linkt dieselben LGPL-Archive mit.
-    frontend = ("ladybird-zehos",) if (build / "bin/ladybird-zehos").exists() else ()
+    cache = (build / "CMakeCache.txt").read_text(encoding="utf-8")
+    frontend = ("ladybird-zehos",) if re.search(r"^ENABLE_ZEHOS_FRONTEND:[A-Z]+=ON$", cache, re.M) else ()
     for target in TARGETS + frontend:
         command = link_command(build, target)
         used = set()
