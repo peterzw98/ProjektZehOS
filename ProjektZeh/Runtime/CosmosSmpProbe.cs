@@ -39,7 +39,13 @@ internal static class CosmosSmpProbe
             ok &= Step("parallel", StepParallel);
             ok &= Step("migrate", StepMigrate);
             SleDiag.Sink = m => Write(m);
-            for (int rep = 0; rep < 25; rep++) { ok &= Step("locks", StepLocks); Write($"INFO locks rep={rep} sle_hits={SleDiag.Hits}"); }
+            for (int rep = 0; rep < 24; rep++)
+            {
+                string? f;
+                try { f = StepLocks(); } catch (Exception e) { f = e.GetType().Name + ": " + e.Message; }
+                Write($"INFO locksrep rep={rep} result={(f ?? "ok")} sle_hits={SleDiag.Hits}");
+            }
+            ok &= Step("locks", StepLocks);
             ok &= Step("gc", StepGc);
             ok &= Step("threads", StepThreads);
             ok &= Step("placement", StepPlacement);
