@@ -40,7 +40,7 @@ Gerät `/dev/zehos` (Zeichengerät, je `open` ein unsichtbares Fenster bis zum e
 | --- | --- | --- |
 | `ZEHOS_IOC_CREATE` `_IOW('Z', 1, struct zehos_create)` | `{u32 width, height; char title[64]}` (UTF-8, mit NUL) | Titel und Wunschgröße; genau einmal vor dem ersten Bild, sonst `-EBUSY`. `width`/`height` 1..1920/1..1200, sonst `-EINVAL` |
 | `ZEHOS_IOC_PRESENT` `_IOW('Z', 2, struct zehos_frame)` | `{i32 memfd; u32 format; u64 offset; u32 width, height, stride_px, palette_offset}` | `format` 1 = 32 Bit `0x00RRGGBB`, 2 = 8 Bit indiziert mit 256 × u32 Palette bei `palette_offset` im selben `memfd`. `stride_px` in Pixeln, `width` ≤ `stride_px` ≤ 4096. Bereich muss im `memfd` liegen (`-EFAULT`/`-EINVAL`). Der Kernel kopiert (N3); bei verdecktem oder inaktivem Fenster blockiert der Aufruf wie `present`, auch mit `O_NONBLOCK` |
-| `ZEHOS_IOC_PRESENT_NOWAIT` `_IOW('Z', 4, struct zehos_frame)` | wie PRESENT | SDL-K: wartet nie; `-EAGAIN`, solange PRESENT warten würde (Bild nicht übernommen; das erste Bild macht das Fenster trotzdem sichtbar). Bereitschaft meldet `poll` mit `POLLOUT` |
+| `ZEHOS_IOC_PRESENT_NOWAIT` `_IOW('Z', 4, struct zehos_frame)` | wie PRESENT | SDL-K: wartet nie; `-EAGAIN`, solange PRESENT warten würde (Bild nicht übernommen; das erste Bild macht das Fenster trotzdem sichtbar), auch vor der Prüfung des Bildes. Bereitschaft meldet `poll` mit `POLLOUT` |
 | `ZEHOS_IOC_POINTER_CAPTURE` `_IOW('Z', 3, u32)` | 0 oder 1 | wie `pointer_capture`; `-EAGAIN` ohne Fokus |
 
 - `read(fd, buf, 16·n)` liefert ganze Ereignisse (`zehos_event`), `-EAGAIN` ohne Ereignis bei `O_NONBLOCK`, sonst blockierend. `poll`/`epoll` meldet `POLLIN` bei wartendem Ereignis (N4-Teil von N3-F) und `POLLOUT`, wenn PRESENT nicht warten würde (SDL-K).

@@ -190,4 +190,37 @@ public sealed class NativeWindowAppTests
         Assert.IsFalse(app.CanPresent, "nach der Freigabe");
         Assert.AreEqual(-32L, app.Present(new uint[8], 4, 2, false, null));
     }
+
+    [TestMethod]
+    public void RejectedPresentWithoutWaitKeepsFrameAndSendsNoFrameEvent()
+    {
+        // SDL-K: ein abgewiesenes NOWAIT übernimmt nichts: kein neues Bild, keine neue Folge und kein ZEHOS_EV_FRAME beim nächsten Zeichnen.
+        var pixels = new int[64 * 64];
+        var surface = new PixelSurface(64, 64, pixels);
+        var sink = new Sink();
+        NativeWindowApp app = Open(new NativeWindowHost(), sink);
+        Assert.AreEqual(-11L, app.Present(new uint[8] { 0x112233, 0, 0, 0, 0, 0, 0, 0 }, 4, 2, false, null));
+        app.Draw(surface, 0, 0, 64, 64, true);
+        lock (sink.Events) Assert.AreEqual(0, sink.Full.FindAll(e => e.Type == 11).Count, "erstes Bild abgewiesen: keine Bestätigung");
+        Assert.AreEqual(unchecked((int)0xff000000), pixels[16 * 64], "ohne angenommenes Bild bleibt das Fenster schwarz");
+
+        Assert.AreEqual(0L, app.Present(new uint[8] { 0x445566, 0, 0, 0, 0, 0, 0, 0 }, 4, 2, false, null));
+        app.Draw(surface, 0, 0, 64, 64, true);
+        lock (sink.Events) Assert.IsTrue(sink.Full.Contains((11, 1, 4, 2)), "angenommenes Bild: Folge 1, 4x2");
+
+        // Inaktiv: ein Bild anderer Größe und Farbe wird abgewiesen; nach dem Wechsel zurück bleiben Bild, Folge und Bestätigungen gleich.
+        app.Draw(surface, 0, 0, 64, 64, false);
+        uint[] other = new uint[32];
+        Array.Fill(other, 0x778899u);
+        Assert.AreEqual(-11L, app.Present(other, 8, 4, false, null));
+        app.Draw(surface, 0, 0, 64, 64, true);
+        lock (sink.Events) Assert.AreEqual(1, sink.Full.FindAll(e => e.Type == 11).Count, "kein ZEHOS_EV_FRAME für das abgewiesene 8x4-Bild");
+        Assert.AreEqual(unchecked((int)0xff445566), pixels[16 * 64], "altes Bild bleibt");
+
+        // Gegenprobe: das nächste angenommene Bild zählt als Folge 2.
+        Assert.AreEqual(0L, app.Present(other, 8, 4, false, null));
+        app.Draw(surface, 0, 0, 64, 64, true);
+        lock (sink.Events) Assert.IsTrue(sink.Full.Contains((11, 2, 8, 4)), "Folge 2, 8x4");
+        Assert.AreEqual(unchecked((int)0xff778899), pixels[16 * 64]);
+    }
 }

@@ -913,7 +913,7 @@ Hosttests `ZehosDeviceProtocolTests`, `LinuxZehosDeviceTests`, `LinuxZehosOpenTe
 | 2, 257 | `open("/dev/zehos")` | Zeichengerät (`rdev` 0xAF0), in `/dev` aufgelistet, `unlink` `-EACCES`. Jedes `open` ist ein eigenes, noch unsichtbares Fenster; höchstens 4 je Prozess (`-EMFILE`). Ohne Desktop (Start mit `run` aus Terminal oder Textshell) `-ENODEV`. Keine `capability` nötig |
 | 16 | `ioctl` `ZEHOS_IOC_CREATE` `_IOW('Z', 1, 72)` | `{u32 width, height; char title[64]}`; Größe 1..1920 × 1..1200, Titel UTF-8 mit NUL, sonst `-EINVAL`; zweites CREATE oder CREATE nach dem ersten Bild `-EBUSY` |
 | 16 | `ioctl` `ZEHOS_IOC_PRESENT` `_IOW('Z', 2, 32)` | `{i32 memfd; u32 format; u64 offset; u32 width, height, stride_px, palette_offset}`; Format 1 = `0x00RRGGBB`, 2 = 8 Bit mit 256 × u32 Palette im selben memfd. `width` ≤ `stride_px` ≤ 4096, Bereich muss im memfd liegen (`-EFAULT`/`-EINVAL`), fd kein memfd `-EBADF`, PRESENT ohne CREATE `-EINVAL`. Der Kernel kopiert das Bild; das erste Bild macht das Fenster sichtbar. Bei verdecktem oder inaktivem Fenster wartet der Aufruf wie `present` der Wasm-Apps; ein Signal bricht mit `-EINTR` ab, nach dem Schließen `-EPIPE`. `O_NONBLOCK` ändert daran nichts (libzehos öffnet immer damit, gebaute Programme erwarten das Warten) |
-| 16 | `ioctl` `ZEHOS_IOC_PRESENT_NOWAIT` `_IOW('Z', 4, 32)` | SDL-K: Argument und Fehler wie PRESENT, wartet aber nie: `-EAGAIN`, solange PRESENT warten würde (Fenster verdeckt, inaktiv oder länger als 250 ms nicht gezeichnet, noch nicht gezeigt, oder ein anderes PRESENT auf demselben Gerät läuft); das Bild wird dann nicht übernommen. Auch das erste Bild liefert `-EAGAIN`, macht das Fenster aber sichtbar; danach meldet `POLLOUT`, wann ein Bild übernommen würde |
+| 16 | `ioctl` `ZEHOS_IOC_PRESENT_NOWAIT` `_IOW('Z', 4, 32)` | SDL-K: Argument wie PRESENT, wartet aber nie: `-EAGAIN`, solange PRESENT warten würde (Fenster verdeckt, inaktiv oder länger als 250 ms nicht gezeichnet, noch nicht gezeigt, oder ein anderes PRESENT auf demselben Gerät läuft); das Bild wird dann nicht übernommen. Auch das erste Bild liefert `-EAGAIN`, macht das Fenster aber sichtbar; danach meldet `POLLOUT`, wann ein Bild übernommen würde. Fehler wie PRESENT, aber `-EAGAIN` hat Vorrang vor der Prüfung des Bildes: Ist das Fenster schon gezeigt und nicht bereit oder läuft ein anderes PRESENT, liefert auch ein ungültiges Bild `-EAGAIN` (`-EINVAL` erst, wenn NOWAIT annehmen würde) |
 | 16 | `ioctl` `ZEHOS_IOC_POINTER_CAPTURE` `_IOW('Z', 3, 4)` | `u32` an/aus; `-EAGAIN` ohne Fokus. Unbekannte Nummern `-ENOTTY` |
 | 0 | `read` | ganze Ereignisse `{i32 type, code, x, y}` (Typen 1-10 wie `poll_event`, `docs/PAKETE_ERSTELLEN.md`; dazu Typ 11 `ZEHOS_EV_FRAME`, siehe unten), so viele in den Puffer passen; Puffer unter 16 Bytes `-EINVAL`; ohne Ereignis `-EAGAIN` bei `O_NONBLOCK`, sonst blockierend (`-EINTR` bei Signal); nach dem Schließen erst die restlichen Ereignisse, dann 0 |
 | 1 | `write` | `-EINVAL` (Bilder nur per ioctl) |
@@ -944,6 +944,9 @@ Hosttests `ZehosDeviceProtocolTests`, `LinuxZehosDeviceTests`, `LinuxZehosOpenTe
   eigenen Sperre zurück (auch den Weckruf für `POLLOUT` nicht), der Fensterhost hält nur seine Warteliste (Blattsperre). PRESENT wartet ohne Gerätesperre.
 - **Grenzen:** Das Bild wird kopiert (kein geteilter Puffer). Ein Fenster, für das der Desktop keinen Platz hat (Fenstergrenze), gilt sofort als geschlossen.
   Die Fenstergröße folgt den Regeln des Desktops (mindestens 800 × 560, größere mittig); das Bild wird bei anderer Größe eingepasst.
+  NOWAIT (SDL-K): Ein sichtbares Fenster ohne Fokus nimmt kein Bild an; es zeigt das zuletzt angenommene (vor dem ersten angenommenen schwarz), bis es wieder aktiv ist.
+  `EPOLLOUT` mit `EPOLLET` auf einem bereiten Fenster ist ein schon gemeldeter, bereiter flankengesteuerter Eintrag: `epoll_wait` fragt dann in 10-ms-Scheiben
+  ab (allgemeine epoll-Grenze, Abschnitt „epoll (V22)“), statt bis zum nächsten Ereignis zu schlafen.
 
 Geprüft im Gast (`scripts/test-zehos-window-guest.py`, KVM smp1 und smp4 je ein Lauf, QEMU 10.0.13, MSI): Paket v2 mit `entry` aus `scripts/zehos-window-probe.c`
 und `libzehos.c` (statisch gegen musl gelinkt), Start aus dem Startmenü, erstes Bild (Farbe in der Fenstermitte), Taste und Mausklick als Ereignis, Schließen über X mit
@@ -952,7 +955,8 @@ etwa 2,4 s, Lauf endet mit `signal 9`; danach startet das Programm erneut. Nicht
 Zeigerfang im Gast (nur Hosttests), TCG, VMware, echte Hardware.
 SDL-K (`znowait` im selben Skript, KVM smp1 und smp4): zwei Fenster eines Prozesses, NOWAIT erstes Bild `-EAGAIN`, `POLLOUT`, dann 0; das zweite Fenster
 nimmt dem ersten den Fokus (dort `-EAGAIN` ohne `POLLOUT`, das Programm läuft weiter); nach dem Schließen des zweiten meldet das erste wieder `POLLOUT`.
-`libzehos` bietet NOWAIT noch nicht an (die Probe ruft den ioctl mit eigenem memfd); `epoll` mit `POLLOUT` nur in Hosttests.
+`libzehos` bietet NOWAIT noch nicht an (die Probe ruft den ioctl mit eigenem memfd). `POLLOUT` und die Flanke für `EPOLLET` (`EdgeSeq`) nur in Hosttests
+des Geräts (`LinuxZehosDeviceTests`); `epoll` auf `/dev/zehos` ist weder im Host noch im Gast geprüft.
 
 ## W^X und ausführbarer Speicher (N7-A1)
 
