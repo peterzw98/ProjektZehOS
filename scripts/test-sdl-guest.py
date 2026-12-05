@@ -97,8 +97,9 @@ def run_demo(guest, video, picture_type, compare, work, number, run):
     deadline = time.monotonic() + 30
     while True:
         pic = picture_type(guest.shot(f"{program}-{run}-taste"))
-        red = pic.bbox((240, 60, 30))
-        if red and red[0] != x + 40:
+        row = pic.row(y + 60, x, x + FRAME[0])
+        red = [i for i in range(FRAME[0]) if row[3 * i:3 * i + 3] == bytes((240, 60, 30))]
+        if red and red[0] != 40:
             break
         if time.monotonic() > deadline:
             raise RuntimeError(f"{program}: Tastenreaktion fehlt im Bild")
