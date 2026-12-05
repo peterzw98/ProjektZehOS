@@ -38,7 +38,8 @@ internal static class CosmosSmpProbe
             ok &= Step("counters", StepCounters);
             ok &= Step("parallel", StepParallel);
             ok &= Step("migrate", StepMigrate);
-            ok &= Step("locks", StepLocks);
+            SleDiag.Sink = m => Write(m);
+            for (int rep = 0; rep < 25; rep++) { ok &= Step("locks", StepLocks); Write($"INFO locks rep={rep} sle_hits={SleDiag.Hits}"); }
             ok &= Step("gc", StepGc);
             ok &= Step("threads", StepThreads);
             ok &= Step("placement", StepPlacement);
@@ -233,9 +234,11 @@ internal static class CosmosSmpProbe
         {
             lock (gate)
             {
-                while (full) if (!Monitor.Wait(gate, 5000)) return false;
+                int h0 = SleDiag.Header(gate), t0 = Environment.CurrentManagedThreadId;
+                while (full) { SleDiag.Check(gate, "put.wait", h0, t0); if (!Monitor.Wait(gate, 5000)) return false; }
                 slot = value;
                 full = true;
+                SleDiag.Check(gate, "put.pulse", h0, t0);
                 Monitor.PulseAll(gate);
                 return true;
             }
@@ -245,9 +248,11 @@ internal static class CosmosSmpProbe
         {
             lock (gate)
             {
-                while (!full) if (!Monitor.Wait(gate, 5000)) { value = 0; return false; }
+                int h0 = SleDiag.Header(gate), t0 = Environment.CurrentManagedThreadId;
+                while (!full) { SleDiag.Check(gate, "take.wait", h0, t0); if (!Monitor.Wait(gate, 5000)) { value = 0; return false; } }
                 value = slot;
                 full = false;
+                SleDiag.Check(gate, "take.pulse", h0, t0);
                 Monitor.PulseAll(gate);
                 return true;
             }

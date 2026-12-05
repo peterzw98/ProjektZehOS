@@ -38,6 +38,7 @@ internal sealed class MessageQueue<T>
             if (closed) return MessageQueueResult.Closed;
             if (messages.Count == Capacity) return MessageQueueResult.Full;
             messages.Enqueue(message);
+            ProjektZeh.Runtime.SleDiag.Check(gate, "mq.send.pulse", 0, 0);
             Monitor.PulseAll(gate);
             return MessageQueueResult.Success;
         }
@@ -50,6 +51,7 @@ internal sealed class MessageQueue<T>
             message = default!;
             if (messages.Count == 0) return closed ? MessageQueueResult.Closed : MessageQueueResult.Empty;
             message = messages.Dequeue();
+            ProjektZeh.Runtime.SleDiag.Check(gate, "mq.recv.pulse", 0, 0);
             Monitor.PulseAll(gate);
             return MessageQueueResult.Success;
         }
@@ -97,12 +99,14 @@ internal sealed class MessageQueue<T>
         lock (gate)
         {
             closed = true;
+            ProjektZeh.Runtime.SleDiag.Check(gate, "mq.close.pulse", 0, 0);
             Monitor.PulseAll(gate);
         }
     }
 
     private bool Wait(long started, int timeoutMilliseconds)
     {
+        ProjektZeh.Runtime.SleDiag.Check(gate, "mq.wait", 0, 0);
         if (timeoutMilliseconds == Timeout.Infinite)
         {
             Monitor.Wait(gate);
