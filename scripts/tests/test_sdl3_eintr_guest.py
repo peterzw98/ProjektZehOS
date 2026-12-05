@@ -15,7 +15,9 @@ class EintrGuestTests(unittest.TestCase):
     def test_requires_signal_between_present_and_return(self):
         guest.check_output("\n".join(guest.MARKS))
         for output in ("\n".join(guest.MARKS[:-1]), "\n".join((guest.MARKS[0], guest.MARKS[2], guest.MARKS[1], guest.MARKS[3])),
-                       "\n".join(guest.MARKS) + "\neintr signal-fehler"):
+                       "\n".join(guest.MARKS) + "\neintr signal-fehler",
+                       "\n".join(guest.MARKS) + "\neintr fehler Fehlertext",
+                       "\n".join(guest.MARKS) + "\neintr fenster-aktiv"):
             with self.subTest(output=output), self.assertRaises(RuntimeError):
                 guest.check_output(output)
 

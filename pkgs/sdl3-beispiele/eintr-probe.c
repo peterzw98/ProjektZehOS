@@ -38,6 +38,12 @@ int main(void)
     second = SDL_CreateWindow("EINTR vorn", 320, 200, 0);
     if (!second || !draw(second, 160)) goto done;
     SDL_Delay(1000);
+    SDL_PumpEvents();
+    /* Hat das hintere Fenster Fokus, blockiert Present nicht und die Probe wuerde ohne EINTR bestehen. */
+    if (SDL_GetKeyboardFocus() == first) {
+        fprintf(stderr, "eintr fenster-aktiv\n");
+        goto done;
+    }
     main_tid = (pid_t)syscall(SYS_gettid);
     if (main_tid <= 0 || pthread_create(&sender, NULL, send_term, NULL) != 0) goto done;
     started = true;

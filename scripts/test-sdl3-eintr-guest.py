@@ -17,7 +17,7 @@ MARKS = ("eintr present-begin", "eintr signal-senden", "eintr present-zurueck", 
 
 def check_output(output):
     positions = [output.find(mark) for mark in MARKS]
-    if any(pos < 0 for pos in positions) or positions != sorted(positions) or "eintr fehler" in output or "eintr signal-fehler" in output:
+    if any(pos < 0 for pos in positions) or positions != sorted(positions) or "eintr fehler" in output or "eintr signal-fehler" in output or "eintr fenster-aktiv" in output:
         raise RuntimeError(f"Unerwartete Ereignisfolge: {output!r}")
 
 
