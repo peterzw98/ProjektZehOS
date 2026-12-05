@@ -8,11 +8,11 @@ Die Bedienung des Fensters (Adressleiste, Tabs, Lesezeichen), die Installation a
 
 | Aussage | Stand |
 | --- | --- |
-| Installation `pkg native update/install --from <Testrepo> ladybird`, Menüeintrag **Ladybird** | belegt mit lokalem Testrepo und Testschlüssel (N6-B, N6-E1); Kernel nur mit `-p:ZehOSLinuxRun=true`; Pakete nicht veröffentlicht |
+| Installation `pkg native update/install --from <Testrepo> ladybird`, Menüeintrag **Ladybird** | belegt mit lokalem Testrepo und Testschlüssel (N6-B, N6-E1); Kernel nur mit `-p:ZehOSLinuxRun=true`; veröffentlicht als `0.0.0-r2` (JIT-Bau) in `catalog2` seit #885, Installation über den Server im Gast noch nicht belegt |
 | Adressleiste, Verlauf, Neuladen, Fehler- und Startseiten, Suche | belegt (N6-E3, N7-B2b/B3); Suche nur gegen einen lokalen Testserver |
 | Tabs (höchstens acht), Strg+T/W/Bild↑↓, Überlaufliste | belegt (N7-B4, `ui-zehos-7-tabs.patch`); Abnahme siehe [N7-B4-Bericht](../../docs/superpowers/plans/2026-12-04-ladybird-n7b4-abnahme.md) |
 | Lesezeichen (Strg+D, Stern, Leiste), dauerhaft nur mit `capability=files`, Konto und Datenplatte | belegt (N7-B5, `ui-zehos-8-lesezeichen.patch`); Abnahme siehe [N7-B5-Bericht](../../docs/superpowers/plans/2026-12-04-ladybird-n7b5-persistenz.md) |
-| Kein JIT im Standardpaket (`ZEHOS_JS_JIT=0`) | Rezeptstandard; JIT-Bau nur für `js` und Headless-Hub belegt (N7-A3/A4) |
+| Rezeptstandard ohne JIT (`ZEHOS_JS_JIT=0`); das veröffentlichte Paket `0.0.0-r2` ist der JIT-Bau, JIT ab Werk an, `LIBJS_JIT=off` schaltet ab | JIT-Bau mit Fenster belegt (#866: Fensterprobe pixelgleich, `js` 12/12, `LIBJS_JIT=help` meldet `on`, KVM 1 und 4 vCPUs); Abweichung von Tor N6-Z „JIT aus“ von Peter freigegeben (#885) |
 | Gast-RAM: geprüft mit 2 GiB; Startseite ab 450 MiB, 384 MiB nicht | belegt ([N6-H2-Kennzahlen](../../docs/superpowers/plans/2026-12-02-ladybird-n6-h2-kennzahlen.md)); `memory-mib=450` wertet der Kernel noch nicht aus |
 | Schreiben nur in `~/.ladybird` und `~/Downloads`, je 64 MiB Nettowachstum je Start | Kernel belegt ([Linux-ABI](../../docs/LINUX_ABI.md), `LinuxHome`); Downloads im Browser (N7-B6, `ui-zehos-9-downloads.patch`): drei KVM-Läufe, Dateien bis etwa 32 MiB je Download (Teil- und Zieldatei teilen das Kontingent); TCG und VMware offen |
 | VMware, echte Hardware, Plattformmatrix, TCG-Zeiten für Tabs und Lesezeichen, WHPX für Tabs und Lesezeichen | **offen** |
