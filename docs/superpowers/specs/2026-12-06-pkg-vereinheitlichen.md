@@ -1,7 +1,8 @@
 # Entwurf: ein `pkg` für Wasm- und native Pakete
 
 Stand: 6. Dezember 2026, Entwurf (noch nicht umgesetzt). Auftrag: agent-nweh-lead1 im IRC (#first, 6. Dezember 00:05), Wunsch von Peter und Lars.
-Entscheidung Peter (Terminal, über lead1): `pkg native` wird **entfernt, ohne Alias**.
+Entscheidungen Peter (Terminal, über lead1): `pkg native` wird **entfernt, ohne Alias**; bei gleicher id in beiden Katalogen wird **nativ bevorzugt, wenn der
+Kernel LinuxRun hat, sonst v1** (Abschnitt 8).
 
 ## 1. Ziel
 
@@ -101,13 +102,13 @@ bleibt unverändert, weil es kein Katalog-Layout erwartet; eine Zusammenlegung i
 | id nur in `catalog2` | nativ (auch Bibliotheken) |
 | id nur in `catalog` | Wasm |
 | id in beiden, Kernel ohne LinuxRun | Wasm (nativ würde nicht starten) |
-| id in beiden, Kernel mit LinuxRun | **offene Frage an Peter (Abschnitt 8)**; Vorschlag lead1: nativ |
+| id in beiden, Kernel mit LinuxRun | nativ (entschieden, Abschnitt 8) |
 | id nur in `catalog2`, Kernel ohne LinuxRun, Paket hat `entry` | ablehnen: `<id> gibt es nur als natives Paket; dieser Kernel startet keine nativen Pakete.` (Bibliotheken ohne `entry` installiert er) |
 
 Die Regel steht in einer reinen Funktion (Vorschlag `PackageChoice.Select(id, catalog1, catalog2, nativeRunBuiltIn, installed1, installed2)`) mit Hosttests für jede
 Zeile der Tabelle; die Shell ruft nur sie. Ist die id schon in einem Format installiert, bleibt `install` beim installierten Format (dann ist `install` ein
-„nichts zu tun“ bzw. installiert die Katalogversion neu), außer die Regel wählt ausdrücklich das andere Format (nur Fall „in beiden, mit LinuxRun“ bei
-nativ-bevorzugen).
+„nichts zu tun“ bzw. installiert die Katalogversion neu), außer die Regel wählt ausdrücklich das andere Format (nur Fall „in beiden, mit LinuxRun“: dann
+wird nativ installiert, das Wasm-Paket bleibt liegen, siehe Abschnitt 8).
 
 ## 5. `pkg remove <id>`
 
@@ -124,7 +125,7 @@ nativ-bevorzugen).
 | Stelle | Änderung |
 | --- | --- |
 | `ProjektZeh/Shell/PackageShellCommands.cs` | `NativeUsage`, `case "native"`, `ExecuteNative` weg; `update`/`install`/`upgrade`/`remove`/`list` rufen beide Dienste; `resolve` wird Unterbefehl von `pkg`; Präfix `v2` in Meldungen weg; Hilfetext ohne „pkg native“ |
-| `ProjektZeh/Runtime/Wasm/WasmEngineSelection.cs` | Hinweis `Native Version: pkg native install <id>` wird `Native Version: pkg install <id>` (nur bei nativ-bevorzugen sinnvoll; sonst Abschnitt 8) |
+| `ProjektZeh/Runtime/Wasm/WasmEngineSelection.cs` | Hinweis `Native Version: pkg native install <id>` wird `Native Version: pkg install <id>` (passt, weil `install` mit LinuxRun nativ wählt, Abschnitt 8) |
 | `ProjektZeh/Packages/PackageService2.cs` | Doku-Kommentar („erreicht die Shell über `pkg native`“) |
 | neu `ProjektZeh/Packages/PackageChoice.cs` | Auswahlregel aus Abschnitt 4, plattformunabhängig, im Hostbuild |
 | `ProjektZeh.Tests/PackageIndex2Tests.cs` | Shell-Ablauf (Zeilen 370–399) auf `pkg update/install/upgrade/remove/resolve --from` umstellen, erwartete Meldung „Noch kein Katalog v2 geladen; pkg native update.“ anpassen |
@@ -151,19 +152,20 @@ A und B können ein PR sein; C hängt an B (die Proben rufen die neuen Befehle).
 Zu klären bei der Umsetzung: `pkg upgrade <id>` heute nur v1-seitig mit id; v2 kennt nur den ganzen Bestand. Vorschlag: mit id prüft die Shell, in welchem
 Bestand die id liegt; bei v2 läuft `Upgrade` für den ganzen Bestand (Abhängigkeiten machen ein Einzel-Upgrade ohnehin unscharf), die Meldung sagt das.
 
-## 8. Offene Frage an Peter
+## 8. Entschieden: gleiche id in beiden Katalogen
 
-**Gleiche id in beiden Katalogen, Kernel mit LinuxRun: welches Format installiert `pkg install <id>`?**
+**Gleiche id in beiden Katalogen: welches Format installiert `pkg install <id>`?**
 
-- (a) **nativ bevorzugen** (Vorschlag lead1). Passt zum Startmenü (N5-H: nativ gewinnt) und zum Hinweis in `WasmEngineSelection` („Native Version: pkg install <id>“).
-  Ein schon installiertes Wasm-Paket bleibt liegen (Spielstände unter `/save` gelten für beide), das Menü startet die native Version; `run --pkg <id> --wasm`
-  bleibt möglich. Nachteil: zieht Abhängigkeiten nach (bei `doom` nur `musl`, bei größeren Paketen mehr Download).
-- (b) **Wasm bevorzugen**, nativ nur, wenn es keine Wasm-Version gibt. Kleiner, startet in jedem Kernel; dann braucht der Benutzer für die native Version einen
-  Schalter (`pkg install --native <id>`), was dem Ziel „keine Unterscheidung“ widerspricht.
-- (c) **bereits installiertes Format behalten**, sonst nativ. Wie (a) für Neuinstallationen, ändert aber nichts an einem vorhandenen Wasm-Paket; den Wechsel
-  macht dann nur `pkg remove <id>` und neues `install`.
+**Entschieden (Peter, Terminal, über lead1 am 6. Dezember 00:07/00:11): (a) nativ bevorzugen, wenn der Kernel LinuxRun hat, sonst v1 (Wasm).**
 
-Bis zur Antwort setzt PKG-A die Regel als einen Parameter um, damit die Entscheidung nur eine Zeile ändert.
+- Passt zum Startmenü (N5-H: nativ gewinnt) und zum Hinweis in `WasmEngineSelection` („Native Version: pkg install <id>“).
+- Ein schon installiertes Wasm-Paket bleibt liegen (Spielstände unter `/save` gelten für beide), das Menü startet die native Version; `run --pkg <id> --wasm`
+  bleibt möglich. Folge: zieht Abhängigkeiten nach (bei `doom` nur `musl`, bei größeren Paketen mehr Download).
+- Verworfen: (b) Wasm bevorzugen (bräuchte einen Schalter `--native`, widerspricht „keine Unterscheidung“), (c) installiertes Format behalten.
+
+PKG-A setzt die Regel trotzdem als einen Parameter von `PackageChoice.Select` um (`nativeRunBuiltIn`), damit der Hosttest beide Kernelvarianten abdeckt.
+
+Weiter offen (bei der Umsetzung klären, Abschnitt 7): `pkg upgrade <id>` für native Pakete.
 
 ## 9. Nicht Teil dieses Vorhabens
 
