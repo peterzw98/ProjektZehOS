@@ -26,9 +26,16 @@ public sealed class LinuxZehosDeviceTests
         public IZehosWindowSink Sink = null!;
 
         public volatile bool Block, Entered, CloseOnRelease;
+        public volatile bool Ready = true;
+        public int ShowAttempts;
 
-        public long Present(uint[] pixels, int width, int height, ILinuxAbort? abort)
+        public bool CanPresent => Ready;
+
+        public long Present(uint[] pixels, int width, int height, bool wait, ILinuxAbort? abort)
         {
+            ShowAttempts++;
+            if (!wait && !Ready)
+                return -11;
             Entered = true;
             while (Block)
                 Thread.Sleep(5);
@@ -386,5 +393,89 @@ public sealed class LinuxZehosDeviceTests
         Assert.AreEqual(3, hub.OpenCount(3));
         Assert.AreEqual(0L, hub.Open(3, true, out _));
         Assert.AreEqual(0L, open[0].ReadAs(new byte[16], null), "nach close kein Warten mehr");
+    }
+
+    [TestMethod]
+    public void PresentNoWaitShowsFirstFrameThenWaitsForPollOut()
+    {
+        // SDL-K: NOWAIT wartet nie; das erste Bild erreicht das Fenster (macht es sichtbar), wird aber nicht übernommen.
+        var host = new FakeHost();
+        LinuxZehosDevice d = Open(new ZehosDeviceHub(host));
+        Ioctl(d, ZehosDeviceProtocol.IocCreate, Create(2, 2, "t"));
+        FakeWindow w = host.Windows[0];
+        w.Ready = false;
+        var mem = new Mem(new byte[16]);
+        byte[] frame = Frame(5, 1, 0, 2, 2, 2, 0);
+        Assert.AreEqual((short)0, d.PollEvents(LinuxPipe.PollOut), "vor dem ersten Bild kein POLLOUT");
+        Assert.AreEqual(-EAGAIN, Ioctl(d, ZehosDeviceProtocol.IocPresentNoWait, frame, mem));
+        Assert.AreEqual(1, w.ShowAttempts, "erstes Bild geht ins Fenster");
+        Assert.AreEqual(-EAGAIN, Ioctl(d, ZehosDeviceProtocol.IocPresentNoWait, frame, mem));
+        Assert.AreEqual(1, w.ShowAttempts, "danach ohne Umrechnen abgewiesen");
+        Assert.AreEqual(0, w.Presents);
+        Assert.AreEqual((short)0, d.PollEvents(LinuxPipe.PollOut));
+
+        long seq = d.EdgeSeq;
+        w.Ready = true;
+        w.Sink.PresentReady();
+        Assert.IsTrue(d.EdgeSeq > seq, "Flanke für epoll");
+        Assert.AreEqual(LinuxPipe.PollOut, d.PollEvents((short)(LinuxPipe.PollIn | LinuxPipe.PollOut)));
+        Assert.IsTrue(d.WaitPoll(LinuxPipe.PollOut, 0, null));
+        Assert.AreEqual(0L, Ioctl(d, ZehosDeviceProtocol.IocPresentNoWait, frame, mem));
+        Assert.AreEqual(1, w.Presents);
+    }
+
+    [TestMethod]
+    public void PresentIgnoresONonblockForCompatibility()
+    {
+        // libzehos öffnet immer mit O_NONBLOCK und erwartet ein wartendes PRESENT: nur NOWAIT liefert -EAGAIN.
+        var host = new FakeHost();
+        LinuxZehosDevice d = Open(new ZehosDeviceHub(host), nonBlocking: true);
+        Ioctl(d, ZehosDeviceProtocol.IocCreate, Create(2, 2, "t"));
+        FakeWindow w = host.Windows[0];
+        w.Ready = false;
+        long r = 1;
+        var t = new Thread(() => r = d.Ioctl(ZehosDeviceProtocol.IocPresent, Frame(5, 1, 0, 2, 2, 2, 0), _ => new Mem(new byte[16]), null));
+        w.Block = true;
+        t.Start();
+        Assert.IsTrue(SpinWait.SpinUntil(() => w.Entered, 5000), "PRESENT geht mit wait ins Fenster");
+        w.Block = false;
+        Assert.IsTrue(t.Join(5000));
+        Assert.AreEqual(0L, r);
+    }
+
+    [TestMethod]
+    public void PresentNoWaitRejectsWhileAnotherPresentRunsAndSignalsItsEnd()
+    {
+        var host = new FakeHost();
+        LinuxZehosDevice d = Open(new ZehosDeviceHub(host), nonBlocking: false);
+        Ioctl(d, ZehosDeviceProtocol.IocCreate, Create(2, 2, "t"));
+        FakeWindow w = host.Windows[0];
+        var mem = new Mem(new byte[16]);
+        byte[] frame = Frame(5, 1, 0, 2, 2, 2, 0);
+        w.Block = true;
+        long holder = 1;
+        var t = new Thread(() => holder = d.Ioctl(ZehosDeviceProtocol.IocPresent, frame, _ => mem, null));
+        t.Start();
+        Assert.IsTrue(SpinWait.SpinUntil(() => w.Entered, 5000));
+        Assert.AreEqual((short)0, d.PollEvents(LinuxPipe.PollOut), "kein POLLOUT, solange ein PRESENT läuft");
+        Assert.AreEqual(-EAGAIN, Ioctl(d, ZehosDeviceProtocol.IocPresentNoWait, frame, mem));
+        long seq = d.EdgeSeq;
+        w.Block = false;
+        Assert.IsTrue(t.Join(5000));
+        Assert.AreEqual(0L, holder);
+        Assert.IsTrue(d.EdgeSeq > seq, "Ende des PRESENT weckt den abgewiesenen NOWAIT");
+        Assert.AreEqual(LinuxPipe.PollOut, d.PollEvents(LinuxPipe.PollOut));
+    }
+
+    [TestMethod]
+    public void PresentNoWaitAfterUserCloseIsEpipeWithoutPollOut()
+    {
+        var host = new FakeHost();
+        LinuxZehosDevice d = Open(new ZehosDeviceHub(host));
+        Ioctl(d, ZehosDeviceProtocol.IocCreate, Create(2, 2, "t"));
+        host.Windows[0].Sink.Closed();
+        Assert.AreEqual(-EPIPE, Ioctl(d, ZehosDeviceProtocol.IocPresentNoWait, Frame(5, 1, 0, 2, 2, 2, 0), new Mem(new byte[16])));
+        Assert.AreEqual((short)(LinuxPipe.PollIn | LinuxPipe.PollHup), d.PollEvents((short)(LinuxPipe.PollIn | LinuxPipe.PollOut)));
+        Assert.IsTrue(LinuxZehosDevice.KnownRequest(ZehosDeviceProtocol.IocPresentNoWait));
     }
 }

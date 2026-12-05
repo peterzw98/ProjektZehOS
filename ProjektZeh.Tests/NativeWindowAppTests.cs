@@ -30,6 +30,10 @@ public sealed class NativeWindowAppTests
         }
 
         void IZehosWindowSink.Closed() => Interlocked.Increment(ref Closed);
+
+        public int Ready;
+
+        void IZehosWindowSink.PresentReady() => Interlocked.Increment(ref Ready);
     }
 
     private sealed class Abort : ILinuxAbort
@@ -51,7 +55,7 @@ public sealed class NativeWindowAppTests
         var sink = new Sink();
         NativeWindowApp app = Open(host, sink);
         Assert.AreEqual(0, host.TakePending().Length, "unsichtbar vor dem ersten Bild");
-        Task<long> present = Task.Run(() => app.Present(new uint[8] { 0x112233, 0, 0, 0, 0, 0, 0, 0 }, 4, 2, null));
+        Task<long> present = Task.Run(() => app.Present(new uint[8] { 0x112233, 0, 0, 0, 0, 0, 0, 0 }, 4, 2, true, null));
         NativeWindowApp[] shown = Array.Empty<NativeWindowApp>();
         // Ohne feste Zeitgrenze von 1 s: unter Last startet der Task spät. Ein Zeitfenster von 30 s fängt nur Hänger ab.
         DateTime deadline = DateTime.UtcNow.AddSeconds(30);
@@ -76,7 +80,7 @@ public sealed class NativeWindowAppTests
     {
         var app = Open(new NativeWindowHost(), new Sink());
         var abort = new Abort();
-        Task<long> present = Task.Run(() => app.Present(new uint[8], 4, 2, abort));
+        Task<long> present = Task.Run(() => app.Present(new uint[8], 4, 2, true, abort));
         Assert.IsFalse(present.Wait(100));
         abort.Aborted = true;
         Assert.IsTrue(present.Wait(2000));
@@ -91,7 +95,7 @@ public sealed class NativeWindowAppTests
         app.Draw(Surface, 0, 0, 64, 64, true);
         app.Handle(new InputEvent(InputEventType.KeyDown, KeyCode: 30));
         lock (sink.Events) Assert.IsTrue(sink.Events.Exists(e => e.Type == 1 && e.Code == 30), "KeyDown erreicht das Gerät");
-        Task<long> waiting = Task.Run(() => { Thread.Sleep(300); return app.Present(new uint[8], 4, 2, null); });
+        Task<long> waiting = Task.Run(() => { Thread.Sleep(300); return app.Present(new uint[8], 4, 2, true, null); });
         Assert.IsTrue(app.RequestClose());
         app.Close();
         Assert.AreEqual(1, sink.Closed, "einmal, auch nach Close des Desktops");
@@ -109,7 +113,7 @@ public sealed class NativeWindowAppTests
         Assert.IsTrue(app.IsCloseRequested, "der Desktop nimmt das Fenster weg");
         app.Close();
         Assert.AreEqual(0, sink.Closed, "Ende durch das Programm ist kein Schließen durch den Benutzer");
-        Assert.AreEqual(-32L, app.Present(new uint[8], 4, 2, null));
+        Assert.AreEqual(-32L, app.Present(new uint[8], 4, 2, true, null));
     }
 
     [TestMethod]
@@ -139,12 +143,12 @@ public sealed class NativeWindowAppTests
         var sink = new Sink();
         var app = Open(new NativeWindowHost(), sink);
         app.Draw(Surface, 0, 0, 64, 64, true);
-        Assert.AreEqual(0L, app.Present(new uint[8], 4, 2, null));
+        Assert.AreEqual(0L, app.Present(new uint[8], 4, 2, true, null));
         app.Draw(Surface, 0, 0, 64, 64, true);
         lock (sink.Events) Assert.IsTrue(sink.Full.Contains((11, 1, 4, 2)), "erstes gezeigtes Bild: Folge 1, 4x2");
 
         // Neues Bild angenommen, aber noch nicht gezeichnet: der Klick gilt noch für das gezeigte 4x2-Bild.
-        Assert.AreEqual(0L, app.Present(new uint[32], 8, 4, null));
+        Assert.AreEqual(0L, app.Present(new uint[32], 8, 4, true, null));
         app.Handle(new InputEvent(InputEventType.PointerDown, X: 63, Y: 40, Button: PointerButtons.Left));
         app.Draw(Surface, 0, 0, 64, 64, true);
         app.Handle(new InputEvent(InputEventType.PointerDown, X: 63, Y: 40, Button: PointerButtons.Left));
@@ -154,8 +158,36 @@ public sealed class NativeWindowAppTests
             "Klick vor dem Zeichnen in 4x2-Koordinaten, danach Bestätigung 8x4 und Klick in 8x4-Koordinaten");
 
         // Gleiche Größe: keine weitere Bestätigung (Koordinatensystem unverändert).
-        Assert.AreEqual(0L, app.Present(new uint[32], 8, 4, null));
+        Assert.AreEqual(0L, app.Present(new uint[32], 8, 4, true, null));
         app.Draw(Surface, 0, 0, 64, 64, true);
         lock (sink.Events) Assert.AreEqual(2, sink.Full.FindAll(e => e.Type == 11).Count);
+    }
+
+    [TestMethod]
+    public void PresentWithoutWaitShowsWindowAndSignalsReadinessOnce()
+    {
+        // SDL-K: ohne Warten -EAGAIN, das erste Bild meldet das Fenster trotzdem zum Aufstellen an; Draw meldet nur den Wechsel nach bereit.
+        var host = new NativeWindowHost();
+        var sink = new Sink();
+        NativeWindowApp app = Open(host, sink);
+        Assert.AreEqual(-11L, app.Present(new uint[8], 4, 2, false, null));
+        Assert.AreEqual(1, host.TakePending().Length, "erstes Bild macht sichtbar");
+        Assert.IsFalse(app.CanPresent);
+        app.Draw(Surface, 0, 0, 64, 64, true);
+        Assert.AreEqual(1, Volatile.Read(ref sink.Ready));
+        Assert.IsTrue(app.CanPresent);
+        Assert.AreEqual(0L, app.Present(new uint[8] { 0x445566, 0, 0, 0, 0, 0, 0, 0 }, 4, 2, false, null));
+        app.Draw(Surface, 0, 0, 64, 64, true);
+        Assert.AreEqual(1, Volatile.Read(ref sink.Ready), "bleibt bereit: kein zweiter Weckruf");
+
+        app.Draw(Surface, 0, 0, 64, 64, false);
+        Assert.IsFalse(app.CanPresent, "inaktiv");
+        Assert.AreEqual(-11L, app.Present(new uint[8], 4, 2, false, null));
+        app.Draw(Surface, 0, 0, 64, 64, true);
+        Assert.AreEqual(2, Volatile.Read(ref sink.Ready));
+
+        app.Dispose();
+        Assert.IsFalse(app.CanPresent, "nach der Freigabe");
+        Assert.AreEqual(-32L, app.Present(new uint[8], 4, 2, false, null));
     }
 }
