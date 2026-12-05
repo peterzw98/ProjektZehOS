@@ -61,5 +61,6 @@ int main(void)
     SHOWI("kinder beendet", killed);
     SHOWI("eltern konnten 128 MiB", parentok);
     SHOWI("sonst", bad);
+    CHECKEXIT(killed == 12 && parentok == 12 && bad == 0);
     return 0;
 }

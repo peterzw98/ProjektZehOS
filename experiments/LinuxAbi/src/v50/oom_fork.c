@@ -32,5 +32,6 @@ int main(void)
     }
     SHOW("alle gezaehlt", ok + killed + other == started);
     SHOW("keine anderen Ausgaenge", other == 0);
+    CHECKEXIT(started == 8 && ok + killed + other == started && other == 0);
     return 0;
 }

@@ -54,6 +54,8 @@ int main(void)
     printf("fork+thr+pipe+sock+open ausgefuehrt: %d\n", forkok + forkfail == 40 && throk + thrfail == 200 && pipeok + pipefail == 200 && sockok + sockfail == 200);
     fflush(stdout);
     fprintf(stderr, "fork %d/%d thr %d/%d pipe %d/%d sock %d/%d open %d\n", forkok, forkfail, throk, thrfail, pipeok, pipefail, sockok, sockfail, openok);
+    /* Erwartet ist SIGKILL beim Weiterfuellen; ein falscher Pruefwert endet vorher mit Exit 1 und faellt so im Statusvergleich auf. */
+    CHECKEXIT(total > (64UL << 20) && forkok + forkfail == 40 && throk + thrfail == 200 && pipeok + pipefail == 200 && sockok + sockfail == 200);
     for (;;)
     {
         unsigned char *p = mmap(NULL, chunk, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);

@@ -59,6 +59,7 @@ SPECIAL = {
     "v7bfull": {"build": ["v7b"], "files": [("v7b", "v7bfull")], "expected": None, "status": {"v7bfull": "exit 0"},
                 "runner": FULL, "accel": {"kvm"}},
     # V50: Speicher bis zum Ende fuellen; das Ende ist je nach Pfad ENOMEM (Exit 0) oder SIGKILL des Prozesses, der Kernel muss leben (zz_alive).
+    # Ohne Erwartungsdatei zaehlt nur der Status: Die Proben pruefen ihre Werte selbst (CHECKEXIT in util.h) und enden sonst mit Exit 1.
     # N4-S5 (Tor N4-Z): smp_two_cpus, tlb_munmap, tlb_mprotect, futex_stress, kill_spinner auf mehreren CPUs eines Laufs.
     # Mit einer CPU im Lauf (smp1, smp2) meldet smp_two_cpus "one-cpu" (expected/n4smp/smp1); die uebrigen Programme erwarten
     # dasselbe wie auf mehreren.
