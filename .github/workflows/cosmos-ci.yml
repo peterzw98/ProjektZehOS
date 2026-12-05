@@ -22,7 +22,7 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
   DOTNET_NOLOGO: 'true'
   # ZehOS master, der Stand mit den Skripten und dem Kernel, gegen den gebaut wird (voller Commit).
-  ZEHOS_REF: 0393f86cb71b530098338b252f68e09af420cf05
+  ZEHOS_REF: a7f0cffdc3a62bfb9a1915ce972a445f58167833
 
 jobs:
   changes:

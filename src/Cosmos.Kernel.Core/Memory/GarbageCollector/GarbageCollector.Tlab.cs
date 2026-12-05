@@ -30,6 +30,13 @@ internal static unsafe partial class GarbageCollector
     private const uint TlabSearchLimit = 8;
 
     /// <summary>
+    /// Bytes at the end of a small TLAB gap that <see cref="StampUnusedTlab"/> leaves as they are:
+    /// the runtime header (objRef-4) of the object that follows the gap
+    /// (ZehOS patch gc-tlab-gap-header, see PATCHES.md).
+    /// </summary>
+    internal const uint TlabGapHeaderSlotSize = 4;
+
+    /// <summary>
     /// Returns a reference to the current thread's allocation context.
     /// Uses the scheduler's current thread when enabled, otherwise falls back to the static context.
     /// </summary>
@@ -269,11 +276,16 @@ internal static unsafe partial class GarbageCollector
             freeBlock->Next = null;
             AddToFreeList(freeBlock, 't');
         }
-        else if (gap > 0)
+        else if (gap > TlabGapHeaderSlotSize)
         {
             // Gap too small for a FreeBlock — zero it so sweep doesn't see
-            // stale MethodTable pointers and break early.
-            MemoryOp.MemSet(ac.AllocPtr, 0, (int)gap);
+            // stale MethodTable pointers and break early. Except its last 4 bytes:
+            // they are the runtime header (objRef-4) of the object at AllocLimit, which
+            // for a TLAB carved from segment bump space is the first object of the next
+            // TLAB, owned by another thread and possibly another CPU, and may hold its
+            // sync index or hash (ZehOS patch gc-tlab-gap-header, see PATCHES.md). The
+            // sweep reads the last word like a reserved header slot: low half zero.
+            MemoryOp.MemSet(ac.AllocPtr, 0, (int)(gap - TlabGapHeaderSlotSize));
         }
 
         // The gap now belongs to the free list (or is dead space) — the context
