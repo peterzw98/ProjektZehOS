@@ -1,0 +1,13 @@
+# SDL2-Header, CMake-Config, sdl2-config, pkg-config-Datei, libSDL2main.a, libSDL2_test.a und die Linkernamen libSDL2.so/libSDL2-2.0.so.
+id = "sdl2-compat-dev"
+version = "2.32.74"
+release = 1
+runtime = "linux-x64-v1"
+license = "Zlib"
+depends = ["sdl2-compat>=2.32.74-r1", "musl-dev>=1.2.6-r3"]
+
+# Die CMake-Config nennt libSDL2-2.0.so.0.3200.74 genau; sdl2-compat und sdl2-compat-dev immer
+# gemeinsam mit derselben Version freigeben. Die Linkernamen folgen dem Soname-Link aus sdl2-compat (Kette erlaubt).
+[link]
+"usr/lib/libSDL2-2.0.so" = "libSDL2-2.0.so.0"
+"usr/lib/libSDL2.so" = "libSDL2-2.0.so"

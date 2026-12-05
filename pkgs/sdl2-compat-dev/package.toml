@@ -1,0 +1,14 @@
+# Builder-Image aus deploy/native-builder/Containerfile; Platzhalter bis zum ersten Bau, dann lokalen Digest eintragen (alle Rezepte gemeinsam).
+image = "localhost/zehos-native-builder@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+
+[[source]]
+# Release-Tarball von release-2.32.74 (2.10.2026); SHA-256 am 5.12. selbst berechnet (der Release nennt keine Pruefsumme).
+name = "sdl2-compat-2.32.74.tar.gz"
+url = "https://github.com/libsdl-org/sdl2-compat/releases/download/release-2.32.74/sdl2-compat-2.32.74.tar.gz"
+sha256 = "ec68abde77e2e459c8abc4f9587b8976b5d2a657b2bfda2fb3a079b0f8924588"
+
+# Nur fuer die SDL3-Header beim Bau (sdl2-compat laedt libSDL3 zur Laufzeit per dlopen); dieselbe Quelle wie pkgs/sdl3.
+[[source]]
+name = "SDL3-3.4.22.tar.gz"
+url = "https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz"
+sha256 = "60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427"
