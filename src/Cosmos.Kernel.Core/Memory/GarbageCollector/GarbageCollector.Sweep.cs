@@ -78,7 +78,9 @@ internal static unsafe partial class GarbageCollector
             }
 
             // Anything that is not a plausible MethodTable is dead filler:
-            //  - null: zeroed TLAB gap (< MinBlockSize, zeroed by StampUnusedTlab);
+            //  - null: zeroed TLAB gap (< MinBlockSize, zeroed by StampUnusedTlab up to its last
+            //    4 bytes, which keep the header of the following object: see the next case;
+            //    ZehOS patch gc-tlab-gap-header, see PATCHES.md);
             //  - below AddressSpace.KernelSpaceStart: data, most commonly the runtime object header
             //    (identity hash / thin lock) written at objRef-4 of an object that
             //    directly follows a gap — the word then reads as header << 32;
