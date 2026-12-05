@@ -352,22 +352,17 @@ public sealed class LinuxSyscallsTests
     }
 
     [TestMethod]
-    public void SchedYieldIstNull()
-    {
-        Assert.AreEqual(0L, Call(new Proc(), LinuxSyscalls.SchedYield));
-    }
-
-    [TestMethod]
     public void SchedYieldGibtCpuAbUndBeideThreadsKommenVoran()
     {
         // Zwei Threads wechseln sich per sched_yield ab; die Spinwarte endet, ohne dass einer auf der CPU kleben bleibt.
         int turn = 0;
+        long fremdSumme = 0; // Rueckgabewerte im Hilfsthread sammeln, im Haupt-Thread pruefen
         var t = new System.Threading.Thread(() =>
         {
             var p = new Proc();
             for (int i = 0; i < 200; i++)
             {
-                while (System.Threading.Volatile.Read(ref turn) % 2 != 1) Assert.AreEqual(0L, Call(p, LinuxSyscalls.SchedYield));
+                while (System.Threading.Volatile.Read(ref turn) % 2 != 1) fremdSumme |= Call(p, LinuxSyscalls.SchedYield);
                 System.Threading.Interlocked.Increment(ref turn);
             }
         });
@@ -380,6 +375,7 @@ public sealed class LinuxSyscallsTests
         }
         Assert.IsTrue(t.Join(10000));
         Assert.AreEqual(400, turn);
+        Assert.AreEqual(0L, fremdSumme);
     }
 
     [TestMethod]
