@@ -3,7 +3,7 @@ id = "sdl3"
 version = "3.4.22"
 release = 1
 runtime = "linux-x64-v1"
-license = "Zlib"
+license = "Zlib AND BSD-3-Clause"
 depends = ["musl>=1.2.6-r3"]
 provides = ["so:libSDL3.so.0"]
 
