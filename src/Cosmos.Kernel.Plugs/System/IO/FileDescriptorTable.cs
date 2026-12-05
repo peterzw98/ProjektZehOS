@@ -437,9 +437,22 @@ internal static unsafe class FileDescriptorTable
             return PalError.EROFS;
         }
 
-        if (!SetSize(file.Handle.Inode, (ulong)length))
+        // ZehOS patch truncate-enospc, see PATCHES.md
+        // Growing past the end can only fail on the 4 GiB cap or on cluster exhaustion (as in PWrite);
+        // a failed shrink or an unreadable size stays EIO.
+        IVfsInode inode = file.Handle.Inode;
+        bool growing = inode.InodeOperations is not null
+            && inode.InodeOperations.GetAttr(inode, out VfsStat current)
+            && (ulong)length > current.Size;
+
+        if (!SetSize(inode, (ulong)length))
         {
-            return length > uint.MaxValue ? PalError.EFBIG : PalError.EIO;
+            if (length > uint.MaxValue)
+            {
+                return PalError.EFBIG;
+            }
+
+            return growing ? PalError.ENOSPC : PalError.EIO;
         }
 
         return PalError.SUCCESS;
