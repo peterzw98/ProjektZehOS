@@ -8,7 +8,7 @@ Die Bedienung des Fensters (Adressleiste, Tabs, Lesezeichen), die Installation a
 
 | Aussage | Stand |
 | --- | --- |
-| Installation `pkg native update/install --from <Testrepo> ladybird`, Menüeintrag **Ladybird** | belegt mit lokalem Testrepo und Testschlüssel (N6-B, N6-E1); Kernel nur mit `-p:ZehOSLinuxRun=true`; veröffentlicht als `0.0.0-r2` (JIT-Bau) in `catalog2` seit #885, Installation über den Server im Gast noch nicht belegt |
+| Installation `pkg native update/install --from <Testrepo> ladybird`, Menüeintrag **Ladybird** | belegt mit lokalem Testrepo und Testschlüssel (N6-B, N6-E1); Kernel nur mit `-p:ZehOSLinuxRun=true`; veröffentlicht als `0.0.0-r2` (JIT-Bau) in `catalog2` seit #885; Installation über den Server ohne `--from` im Gast belegt (KVM, eine vCPU, Kernel von `master` mit LinuxRun) |
 | Adressleiste, Verlauf, Neuladen, Fehler- und Startseiten, Suche | belegt (N6-E3, N7-B2b/B3); Suche nur gegen einen lokalen Testserver |
 | Tabs (höchstens acht), Strg+T/W/Bild↑↓, Überlaufliste | belegt (N7-B4, `ui-zehos-7-tabs.patch`); Abnahme siehe [N7-B4-Bericht](../../docs/superpowers/plans/2026-12-04-ladybird-n7b4-abnahme.md) |
 | Lesezeichen (Strg+D, Stern, Leiste), dauerhaft nur mit `capability=files`, Konto und Datenplatte | belegt (N7-B5, `ui-zehos-8-lesezeichen.patch`); Abnahme siehe [N7-B5-Bericht](../../docs/superpowers/plans/2026-12-04-ladybird-n7b5-persistenz.md) |
