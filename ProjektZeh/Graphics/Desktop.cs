@@ -192,6 +192,13 @@ internal sealed class Desktop
     // Installierte Paket-Apps: ein offenes Fenster derselben App wird nach vorn geholt statt eine zweite Instanz zu starten.
     private bool OpenExternal(ExternalApplication app)
     {
+        if (app.Launch != null)
+        {
+            // N3-F: natives Programm; seine Fenster stellt Update auf, sobald es ein Bild zeigt (NativeWindows).
+            string? error = app.Launch(NativeWindows);
+            menuStatus = error ?? "";
+            return error == null;
+        }
         for (int index = 0; index < Windows.Count; index++)
         {
             Window window = Windows.GetWindow(index);
@@ -260,6 +267,7 @@ internal sealed class Desktop
         if (value.IsRepeat) return true;
         if (CloseNetworkFlyout()) return true;
         if (ClosePopup() || CloseMenu()) return true;
+        if (Windows.ActiveWindow?.Application.CapturesEscape == true) { Windows.Handle(value); return true; }
         if (!Windows.HasAppPointerCapture) return false;
         Windows.Handle(value);
         return true;
@@ -269,6 +277,7 @@ internal sealed class Desktop
     {
         display?.Revert();
         Handle(new(InputEventType.Reset));
+        WasmLaunchRequests.MarkDesktopInactive();
     }
 
     private void ToggleMenu()
@@ -289,12 +298,14 @@ internal sealed class Desktop
     private void RefreshExternal()
     {
         var apps = listExternal?.Invoke() ?? [];
-        external = new ApplicationEntry[apps.Length];
-        for (int index = 0; index < apps.Length; index++)
+        var entries = new List<ApplicationEntry>(apps.Length);
+        foreach (var app in apps)
         {
-            var app = apps[index];
-            external[index] = new(app.Name, AppIcon.Pong, () => OpenExternal(app));
+            if (app.Shadowed) continue;
+            var shown = app;
+            entries.Add(new(shown.Name, AppIcon.Pong, () => OpenExternal(shown)));
         }
+        external = [.. entries];
         FilterApplications();
         RebuildShortcuts();
     }
@@ -440,7 +451,12 @@ internal sealed class Desktop
         if (value.Type is InputEventType.KeyDown or InputEventType.KeyUp)
         {
             bool down = value.Type == InputEventType.KeyDown;
-            if (value.KeyCode == (byte)PhysicalKey.Alt) { alt = down; return; }
+            if (value.KeyCode == (byte)PhysicalKey.Alt)
+            {
+                alt = down;
+                if (!menuOpen || !down) Windows.HandleNativeAlt(value);
+                return;
+            }
             if (value.KeyCode == (byte)PhysicalKey.Control) control = down;
             if (alt && control && down && WorkspaceShortcut(value.KeyCode)) return;
             if (value.KeyCode == (byte)PhysicalKey.LeftShift) leftShift = down;
@@ -454,6 +470,12 @@ internal sealed class Desktop
                 return;
             }
             if (down && value.KeyCode == (byte)PhysicalKey.Escape && (ClosePopup() || CloseMenu())) return;
+            if (alt && !control && !leftShift && !rightShift && Windows.HasNativeAlt
+                && value.KeyCode is (byte)PhysicalKey.Left or (byte)PhysicalKey.Right)
+            {
+                Windows.Handle(value);
+                return;
+            }
         }
         if (alt && value.Type is InputEventType.KeyDown or InputEventType.Text) return;
         if (Windows.HasPointerCapture && value.Type is InputEventType.PointerMove or InputEventType.PointerDown or InputEventType.PointerUp or InputEventType.PointerScroll)
@@ -649,8 +671,47 @@ internal sealed class Desktop
     internal UiRect PagerBounds(int index) =>
         new(width - ClockWidth - TrayWidth - (WindowManager.WorkspaceCount - index) * PagerSlot - 8, height - 46, PagerSlot, 36);
 
+    /// <summary>N3-F: Fensterhost für <c>/dev/zehos</c>; native Programme dieses Desktops legen ihre Fenster hier an.</summary>
+    public Apps.Native.NativeWindowHost NativeWindows { get; } = new();
+
+    // Fenster nativer Programme, die seit dem letzten Durchlauf ihr erstes Bild gezeigt haben. Ohne Platz gilt das Fenster für das
+    // Programm als geschlossen (POLLHUP), statt dass sein Present ewig auf ein Zeichnen wartet.
+    private void ShowNativeWindows()
+    {
+        foreach (Apps.Native.NativeWindowApp app in NativeWindows.TakePending())
+        {
+            if (app.IsCloseRequested) continue;
+            if (!OpenApplication(app.Title, AppIcon.Pong, app, 320, 240 + Window.TitleHeight, app.Width, app.Height + Window.TitleHeight))
+            {
+                menuStatus = "Kein Platz fuer ein weiteres Fenster.";
+                app.Refuse();
+            }
+        }
+    }
+
+    // N5-H: run --pkg <id> --wasm; öffnet immer die v1-Version, auch wenn das Menü für die id den nativen Eintrag zeigt.
+    private void OpenRequestedWasm()
+    {
+        WasmLaunchRequests.MarkDesktopActive();
+        while (WasmLaunchRequests.TryTake(out string id))
+        {
+            ExternalApplication? target = null;
+            foreach (var app in listExternal?.Invoke() ?? []) if (app.Launch == null && app.Id == id) target = app;
+            if (target == null) menuStatus = "Keine Wasm-App " + id + " installiert.";
+            else
+            {
+                // Review #792 P3(1): Das Terminal hat nur die Anforderung gemeldet; jeder Fehlschlag steht im Startmenü.
+                menuStatus = "";
+                if (!OpenExternal(target) && menuStatus.Length == 0) menuStatus = "Kein Platz fuer ein weiteres Fenster (Wasm-App " + id + ").";
+            }
+            sceneDirty = true;
+        }
+    }
+
     public void Update(long milliseconds)
     {
+        ShowNativeWindows();
+        OpenRequestedWasm();
         if (getNetwork != null && milliseconds / 500 != networkSample)
         {
             networkSample = milliseconds / 500;

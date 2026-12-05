@@ -1,0 +1,30 @@
+# Builder-Image: pkgs/netsurf/Containerfile auf localhost/zehos-native-builder (Image-ID b9a57702fd46, Digest sha256:29ec7bc1...);
+# eingetragen ist der lokale Digest, mit dem das abgenommene Paket (N5-G/N5-Z, ablage/n5g, build-info.json) gebaut wurde.
+# Ein lokal gebautes Image ist nicht bytegleich reproduzierbar: wer neu baut, traegt den eigenen Digest in eine Rezeptkopie ein.
+image = "localhost/zehos-netsurf-builder@sha256:5e210a2bbd4cc9553cc982d0cfdd75200e0f33027146a78620d6203cec0b7d79"
+# Eigene Quellen (zehos.h, libzehos.c, COPYING: Kopien aus pkgs/libzehos; Seiten aus experiments/NetSurf.Wasi/pages;
+# scripts/tests/test_netsurf_pkg.py prueft Gleichheit). zehos_native.c ist die libnsfb-Flaeche auf libzehos.
+local = ["zehos_native.c", "zehos.h", "libzehos.c", "COPYING", "Makefile.config", "Choices",
+         "MPL-2.0.txt", "index.html", "ziel.html", "formular.html", "lang.html"]
+
+# NetSurf 3.11 (GPL-2.0-only); der NetSurf-Server war nicht immer erreichbar, der Spiegel liefert dasselbe Archiv.
+[[source]]
+name = "netsurf-all-3.11.tar.gz"
+url = "https://cdn.netbsd.org/pub/pkgsrc/distfiles/netsurf-all-3.11.tar.gz"
+sha256 = "4dea880ff3c2f698bfd62c982b259340f9abcd7f67e6c8eb2b32c61f71644b7b"
+
+[[source]]
+name = "zlib-1.3.1.tar.gz"
+url = "https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz"
+sha256 = "9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23"
+
+# curl und mbedTLS nur zum Linken (Header, libcurl.so.4): gleiche Quellen wie pkgs/libcurl; zur Laufzeit gilt das Paket libcurl.
+[[source]]
+name = "curl-8.23.0.tar.xz"
+url = "https://curl.se/download/curl-8.23.0.tar.xz"
+sha256 = "8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5"
+
+[[source]]
+name = "mbedtls-3.6.8.tar.bz2"
+url = "https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.8/mbedtls-3.6.8.tar.bz2"
+sha256 = "bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b"

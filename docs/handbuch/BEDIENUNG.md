@@ -11,8 +11,8 @@ Nach der Anmeldung lässt sich über das Startmenü oder die angeheftete Termina
 | `help` | Verfügbare Befehle mit Verwendung anzeigen |
 | `echo [Text ...]` | Argumente als Text ausgeben |
 | `clear` | Konsole leeren |
-| `reboot` | Datenlaufwerk aushängen und ZehOS neu starten |
-| `shutdown` | Datenlaufwerk aushängen und den Rechner ausschalten |
+| `reboot [--force]` | Datenlaufwerk aushängen und ZehOS neu starten; `--force` nur im Linux-Testbau (`-p:ZehOSLinuxRun=true`) wirksam, siehe unten |
+| `shutdown [--force]` | Datenlaufwerk aushängen und den Rechner ausschalten; `--force` wie bei `reboot` |
 | `about` | Informationen über ZehOS anzeigen |
 | `pwd` | Aktuelles Arbeitsverzeichnis anzeigen |
 | `cd <Pfad>` | Arbeitsverzeichnis wechseln |
@@ -24,12 +24,11 @@ Nach der Anmeldung lässt sich über das Startmenü oder die angeheftete Termina
 | `disk init <Name> [--yes-large] [--yes-overwrite]` | Leere Platte (64 MiB bis 128 GiB; über 4 GiB nur Stichprobenprüfung und nur mit `--yes-large`) mit MBR und FAT32 (Label `ZEHOSDATA`) einrichten; ist schon `/data` eingebunden oder trägt `sata0` eine Partition, verlangt der Befehl zusätzlich `--yes-overwrite` |
 | `disk use <Name> --yes` | Auf die `ZEHOSDATA`-Partition des Laufwerks umschalten; ein eingebundenes `/data` wird vorher ausgehängt. Der Boot bindet eine einzelne `ZEHOSDATA`-Platte ohne Bestand auf `sata0` nur dann selbst ein, wenn sie schon eine Kontendatei trägt |
 | `disk mount <Name> [--yes]` | Einzige FAT-Partition des Laufwerks unter `/data` einbinden; `sata0` (Bestand) ohne, jede andere Platte nur mit `--yes` |
-| `disk unmount` | `/data` mit Schreiben der Dateisystempuffer aushängen |
+| `disk unmount` | `/data` mit Schreiben der Dateisystempuffer aushängen; solange ein Linux-Programm aus einem Paket (Paketdateien, `/save` und Home liegen auf `/data`) oder mit Datenwurzel läuft, abgelehnt (ebenso `shutdown` und `reboot`), bis es beendet ist; wird `/data` gerade ausgehängt oder gesperrt, startet ein solches Programm nicht (`run: /data wird gerade ausgehaengt oder gesperrt; spaeter erneut starten.`, im Startmenü als Statuszeile) |
 | `version` | Versionen der geladenen ZehOS- und Cosmos-Assemblies anzeigen |
 | `uptime` | Millisekunden seit ZehOS-Start anzeigen; ohne initialisierten Timer als nicht verfügbar melden |
 | `log` | Die letzten maximal 128 Systemdiagnosen in zeitlicher Reihenfolge anzeigen |
 | `frametimes [on\|off]` | Bildzeit laufender Paket-Apps in Anteile zerlegen (App-Wanduhrzeit einschließlich Verdrängung durch den Desktop, `sleep_ms`, Bildkopie, Skalierung, Desktop, Anzeige); bei `on` je 60-s-Messfenster eine Zeile `Anteile …` im seriellen Protokoll, ohne Argument der aktuelle Stand |
-| `wasmaot [on\|off]` | Paket-Apps mit passendem `.aot` beim nächsten Start nativ über WAMR ausführen (Standard an). `off` gilt bis zum Neustart, die Apps laufen dann unter wasm3. Recovery- und Installer-Kernel und Builds mit `-p:ZehOSWasmAot=false` enthalten WAMR nicht; dort meldet der Befehl „nicht verfügbar“. Jeder App-Start schreibt `WASM Start <id> Laufzeit=…` ins serielle Protokoll |
 
 Befehlsnamen sind unabhängig von Groß- und Kleinschreibung. Doppelte Anführungszeichen fassen Argumente zusammen, beispielsweise `echo "Hallo ZehOS"`. Backslashes bleiben normale Zeichen; Escape-Sequenzen werden nicht ausgewertet. Pipes (`|`) und abschließende Ausgabeumleitung (`>`/`>>`) funktionieren außerhalb doppelter Anführungszeichen. Leerzeilen werden ignoriert. Bei unbekannten Befehlen, falschen Argumenten oder nicht geschlossenen Anführungszeichen erscheint eine Fehlermeldung und danach der nächste Prompt.
 

@@ -12,16 +12,17 @@ using ProjektZeh.Scheduling;
 using ProjektZeh.Security;
 using ProjektZeh.Shared;
 using ProjektZeh.Storage;
+using ProjektZeh.Storage.AppSave;
 using SchedulerDiagnostics = Cosmos.Kernel.System.Diagnostics.SchedulerDiagnostics;
 using ThreadReapResult = Cosmos.Kernel.System.Diagnostics.ThreadReapResult;
 
 namespace ProjektZeh.Runtime.Wasm;
 
 /// <summary>
-/// Fuehrt Wasm-Module ueber den statisch gebundenen wasm3-Interpreter aus, mit .aot-Bytes und ohne Gasbudget
-/// optional nativ ueber WAMR-AOT (Standard, ZehOSWasmAot). Alle Laeufe teilen sich einen langlebigen Worker mit festem
-/// Stack, weil die nativen Stackgrenzen von wasm3 (d_m3MaxNativeStack, siehe ProjektZeh.csproj) und WAMR
-/// (zehos_host_wamr.c) auf diesen Stack abgestimmt sind und ein 8-MiB-Stack nach Dateilast leicht scheitert (E4.0 1G).
+/// Fuehrt das .aot eines Wasm-Moduls nativ ueber den WAMR-AOT-Lader aus (ZehOSWasmAot); seit N5-K Stufe 1 ist das die
+/// einzige Wasm-Laufzeit, ein .wasm allein laeuft nicht mehr. Alle Laeufe teilen sich einen langlebigen Worker mit festem
+/// Stack, weil die native Stackgrenze von WAMR (zehos_host_wamr.c) auf diesen Stack abgestimmt ist und ein 8-MiB-Stack
+/// nach Dateilast leicht scheitert (E4.0 1G).
 /// </summary>
 internal static unsafe partial class WasmRuntime
 {
@@ -34,7 +35,7 @@ internal static unsafe partial class WasmRuntime
     private static Thread? worker;
     private static Action<WasmStatus, int, string>? running;
     private static int isolatedRuns;
-    // Thread und Stack (E6-G) sowie den nativen Speicher des Laufs (I2-C fuer wasm3, #582 fuer AOT) gibt die Hauptschleife
+    // Thread und Stack (E6-G) sowie den nativen Speicher des Laufs (I2-C, #582) gibt die Hauptschleife
     // nach einer Isolation frei. Bis zum Neustart begrenzt sind nur noch Isolationen, nach denen davon etwas belegt bleibt
     // (IsolationBudget); nur die Hauptschleife zaehlt.
     private static readonly ProjektZeh.Runtime.IsolationBudget isolationBudget = new();
@@ -43,16 +44,8 @@ internal static unsafe partial class WasmRuntime
     private static bool workerRetired;
     private static bool cleaningUp;
     private static WasmNetworkSession? network;
-    private static WasmSaveStore? save;
+    private static AppSaveStore? save;
 
-    /// <summary>Waechter fuer Symlinks und Mountgrenzen des App-Speichers; der Kernel setzt ihn beim Start.</summary>
-    public static Func<string, bool, ResultErr>? SavePathGuard { get; set; }
-    /// <summary>Freier Platz des Datentraegers fuer die ENOSPC-Vorpruefung.</summary>
-    public static Func<string, ResultObject<(long TotalBytes, long AvailableBytes)>>? SaveDiskSpace { get; set; }
-    /// <summary>Migrations- (4.5) bzw. Energiesperre (7b): solange true, melden schreibende Aufrufe EBUSY.</summary>
-    public static Func<bool> SaveWritesBlocked { get; set; } = () => false;
-    /// <summary>Pfadvergleich des Profils (Legacy-FAT ohne, ext2-Root mit Gross-/Kleinschreibung).</summary>
-    public static StringComparison SaveComparison { get; set; } = StringComparison.OrdinalIgnoreCase;
 
     /// <summary>Summe der Wartezeit (sleep_ms) des laufenden bzw. letzten Laufs in Stopwatch-Ticks; trennt Rechen- von Wartezeit.</summary>
     public static long WaitedTicks { get; private set; }
@@ -65,26 +58,25 @@ internal static unsafe partial class WasmRuntime
     private static int pending;
 
     /// <summary>
-    /// Stellt einen Lauf in die Warteschlange; completed laeuft danach auf dem Worker. Mit aot (Bytes eines .aot zum
-    /// selben Modul) laeuft der Einstieg nativ unter WAMR, sofern WasmEngineSelection das zulaesst; sonst das .wasm.
+    /// Stellt einen Lauf des .aot in die Warteschlange; completed laeuft danach auf dem Worker. Ohne WAMR im Kernel endet
+    /// der Lauf mit LoadFailed.
     /// </summary>
-    public static void Enqueue(byte[] module, string entry, ulong gas, IWasmSession session,
-        Action<WasmStatus, int, string> completed, byte[]? aot = null)
+    public static void Enqueue(byte[] aot, string entry, IWasmSession session, Action<WasmStatus, int, string> completed)
     {
-        ArgumentNullException.ThrowIfNull(module);
-        EnqueueLoaded(() => (module, aot, null), entry, gas, session, completed, null);
+        ArgumentNullException.ThrowIfNull(aot);
+        EnqueueLoaded(() => (aot, null), entry, session, completed, null);
     }
 
     /// <summary>
-    /// Wie oben, laedt Modul und optionales .aot aber erst auf dem Worker, etwa nach einer Integritaetspruefung grosser
-    /// Paketdateien. Liefert load kein Modul, endet der Lauf mit LoadFailed und der Fehlermeldung. Mit name meldet der Lauf
-    /// seriell die gewaehlte Laufzeit und einen Rueckfall auf wasm3 (Gasttests fragen beides ab).
+    /// Wie oben, laedt das .aot aber erst auf dem Worker, etwa nach einer Integritaetspruefung grosser Paketdateien.
+    /// Liefert load kein .aot, endet der Lauf mit LoadFailed und der Fehlermeldung. Mit name meldet der Lauf seriell die
+    /// Laufzeit (Gasttests fragen sie ab).
     /// </summary>
-    public static void Enqueue(Func<(byte[]? Module, byte[]? Aot, string? Error)> load, string entry, ulong gas, IWasmSession session,
+    public static void Enqueue(Func<(byte[]? Aot, string? Error)> load, string entry, IWasmSession session,
         Action<WasmStatus, int, string> completed, string? name = null) =>
-        EnqueueLoaded(load, entry, gas, session, completed, name);
+        EnqueueLoaded(load, entry, session, completed, name);
 
-    private static void EnqueueLoaded(Func<(byte[]? Module, byte[]? Aot, string? Error)> load, string entry, ulong gas,
+    private static void EnqueueLoaded(Func<(byte[]? Aot, string? Error)> load, string entry,
         IWasmSession session, Action<WasmStatus, int, string> completed, string? name)
     {
         ArgumentNullException.ThrowIfNull(load);
@@ -100,7 +92,7 @@ internal static unsafe partial class WasmRuntime
                 // Ohne Worker bliebe der Lauf ewig in der Warteschlange (Run wartet dann unbegrenzt).
                 var started = StartWorkerLocked();
                 if (!started.IsOK()) notStarted = "Wasm-Worker nicht gestartet: " + started.Message;
-                else EnqueueLockedJob(load, entry, gas, session, completed, name);
+                else EnqueueLockedJob(load, entry, session, completed, name);
             }
         }
         if (retired) completed(WasmStatus.CpuFault, 0, RetiredMessage);
@@ -108,7 +100,7 @@ internal static unsafe partial class WasmRuntime
     }
 
     // Unter gate gerufen.
-    private static void EnqueueLockedJob(Func<(byte[]? Module, byte[]? Aot, string? Error)> load, string entry, ulong gas,
+    private static void EnqueueLockedJob(Func<(byte[]? Aot, string? Error)> load, string entry,
         IWasmSession session, Action<WasmStatus, int, string> completed, string? name)
     {
         pending++;
@@ -124,12 +116,14 @@ internal static unsafe partial class WasmRuntime
             WasmStatus status = WasmStatus.LoadFailed;
             int result = 0;
             string message;
-            (byte[]? Module, byte[]? Aot, string? Error) loaded;
+            (byte[]? Aot, string? Error) loaded;
             // Ein Ladefehler darf den gemeinsamen Worker nicht beenden.
             try { loaded = load(); }
-            catch (Exception exception) { loaded = (null, null, exception.Message); }
-            if (loaded.Module != null) status = Execute(loaded.Module, loaded.Aot, entry, gas, session, name, out result, out message);
-            else message = loaded.Error ?? "Modul nicht geladen.";
+            catch (Exception exception) { loaded = (null, exception.Message); }
+            if (loaded.Aot == null) message = loaded.Error ?? "Modul nicht geladen.";
+            else if (!WasmEngineSelection.AotBuiltIn) message = "WAMR-AOT ist in diesem Kernel nicht enthalten.";
+            else if (loaded.Aot.Length == 0) message = "AOT-Datei ist leer.";
+            else status = Execute(loaded.Aot, entry, session, name, out result, out message);
             // Vor completed freigeben: das Fenster darf danach sofort eine neue App starten (IsBusy).
             lock (gate)
             {
@@ -173,7 +167,7 @@ internal static unsafe partial class WasmRuntime
         try { save?.CloseAll(); }
         catch (Exception) { clean = false; }
         save = null;
-        if (network != null && network.CloseAll() != WasmNetworkError.Success) clean = false;
+        if (network != null && network.CloseAll() != AppNetworkError.Success) clean = false;
         network = null;
         foreach (var stream in files.Values)
         {
@@ -366,14 +360,13 @@ internal static unsafe partial class WasmRuntime
     }
 
     /// <summary>Fuehrt einen Lauf aus und wartet auf das Ergebnis; nur ausserhalb des Workers aufrufen.</summary>
-    public static WasmStatus Run(byte[] module, string entry, ulong gas, IWasmSession session, out int result, out string message,
-        byte[]? aot = null)
+    public static WasmStatus Run(byte[] aot, string entry, IWasmSession session, out int result, out string message)
     {
         using var done = new ManualResetEvent(false);
         WasmStatus status = WasmStatus.Trap;
         int value = 0;
         string text = string.Empty;
-        Enqueue(module, entry, gas, session, (s, r, m) => { status = s; value = r; text = m; done.Set(); }, aot);
+        Enqueue(aot, entry, session, (s, r, m) => { status = s; value = r; text = m; done.Set(); });
         done.WaitOne();
         result = value;
         message = text;
@@ -423,34 +416,27 @@ internal static unsafe partial class WasmRuntime
             $"WASM Speicher frei={physical.Free / 1024} KiB heap={GC.GetGCMemoryInfo().HeapSizeBytes / 1024} KiB spitze={TakeArenaPeak()}\n");
     }
 
-    private static WasmStatus Execute(byte[] module, byte[]? aot, string entry, ulong gas, IWasmSession session,
-        string? name, out int result, out string message)
+    private static WasmStatus Execute(byte[] aot, string entry, IWasmSession session, string? name, out int result,
+        out string message)
     {
         byte[] entryBytes = Encoding.ASCII.GetBytes(entry + "\0");
         byte* text = stackalloc byte[256];
         int value = 0;
         int code;
         current = session;
-        network = new WasmNetworkSession(new CosmosWasmNetworkConnector(CreateTlsClient), session.AllowsNetwork);
-        save = session.SaveRoot is { } saveRoot ? new WasmSaveStore(saveRoot, () => AppStorageGate.IsBlocked || SaveWritesBlocked(), SavePathGuard,
-            SaveDiskSpace, disk: operation => AppStorageGate.Run(operation, WasiErrno.Busy), comparison: SaveComparison) : null;
+        network = new WasmNetworkSession(new CosmosAppNetworkConnector(WasmNetworkSession.Quota, CreateTlsClient), session.AllowsNetwork);
+        save = session.SaveRoot is { } saveRoot ? new AppSaveStore(saveRoot, () => AppStorageGate.IsBlocked || AppSaveEnvironment.WritesBlocked(), AppSaveEnvironment.PathGuard,
+            AppSaveEnvironment.DiskSpace, disk: operation => AppStorageGate.Run(operation, AppSaveErrno.Busy), comparison: AppSaveEnvironment.Comparison) : null;
         WaitedTicks = 0;
         try
         {
             fixed (byte* entryName = entryBytes)
             {
-                bool native = WasmEngineSelection.Select(WasmEngineSelection.AotBuiltIn, aot, gas) == WasmEngine.Aot;
-                ReportEngine(name, native ? "aot " + WasmEngineSelection.AotAbi : "wasm3");
+                ReportEngine(name, "aot " + WasmEngineSelection.AotAbi);
                 int instantiated = 0;
-                code = native ? RunAot(aot!, entryName, &value, text, &instantiated) : RunWasm3(module, entryName, gas, &value, text);
-                // Scheitert das .aot vor dem Instanziieren (Format, Laden, Speicherobergrenze), laeuft dieselbe App unter
-                // wasm3. Ohne .wasm (AOT-Probe) bleibt der AOT-Status stehen.
-                if (native && WasmEngineSelection.FallsBackToWasm3(module.Length > 0, code != (int)WasmStatus.Ok, instantiated != 0))
-                {
-                    ReportEngine(name, $"wasm3 AOT-Rueckfall: {(WasmStatus)code} {Marshal.PtrToStringAnsi((IntPtr)text)}");
-                    value = 0;
-                    code = RunWasm3(module, entryName, gas, &value, text);
-                }
+                // Scheitert das .aot vor dem Instanziieren (Format, Laden, Speicherobergrenze), endet der Lauf mit diesem
+                // Fehler; einen Rueckfall gibt es seit N5-K Stufe 1 nicht mehr.
+                code = RunAot(aot, entryName, &value, text, &instantiated);
             }
         }
         catch (Exception exception)
@@ -468,41 +454,17 @@ internal static unsafe partial class WasmRuntime
         return (WasmStatus)code;
     }
 
-    private static int RunWasm3(byte[] module, byte* entry, ulong gas, int* value, byte* text)
-    {
-        fixed (byte* bytes = module)
-        {
-            ProjektZeh.Runtime.FaultIsolation.EnterNativeRun();
-            bool arena = false;
-            try
-            {
-                arena = BeginArena(aot: false);
-                return NativeRun(bytes, (uint)module.Length, entry, gas, WasmStackBytes, MemoryLimitBytes, value, text, 256);
-            }
-            finally
-            {
-                EndArena(arena);
-                ProjektZeh.Runtime.FaultIsolation.LeaveNativeRun();
-                ReportArenaStart(arena);
-            }
-        }
-    }
-
-    [DllImport("*", EntryPoint = "zehos_wasm_run", ExactSpelling = true)]
-    private static extern int NativeRun(byte* bytes, uint length, byte* entry, ulong gas, uint stackBytes, ulong memoryBytes,
-        int* result, byte* message, uint messageLength);
-
     // Eigene WASM-Zeile statt "APP <id> ...": Gasttests werten jede andere APP-Zeile beim Warten auf "erstes Bild" als
-    // Fehlschlag. Format: "WASM Start <name> Laufzeit=aot <AotAbi>" bzw. "Laufzeit=wasm3[ AOT-Rueckfall: <Status> <Text>]".
+    // Fehlschlag. Format: "WASM Start <name> Laufzeit=aot <AotAbi>".
     private static void ReportEngine(string? name, string engine)
     {
         if (name != null) Cosmos.Kernel.System.Diagnostics.Log.WriteString($"WASM Start {name} Laufzeit={engine}\n");
     }
 
-    // WAMR fehlt in Recovery, Installer und mit -p:ZehOSWasmAot=false; ohne ihn waehlt WasmEngineSelection immer wasm3.
+    // WAMR fehlt nur mit -p:ZehOSWasmAot=false; dann startet EnqueueLockedJob keinen Lauf (AotBuiltIn).
 #if ZEHOS_WASM_AOT
 
-    // Dieselben Grenzen wie wasm3 (Speicher, Stack der Ausfuehrungsumgebung), aber kein Gasbudget.
+    // Grenzen: Speicher (MemoryLimitBytes) und Stack der Ausfuehrungsumgebung (WasmStackBytes); kein Gasbudget.
     private static int RunAot(byte[] aot, byte* entry, int* value, byte* text, int* instantiated)
     {
         fixed (byte* bytes = aot)
@@ -533,7 +495,7 @@ internal static unsafe partial class WasmRuntime
 
     // Derselbe Ankerspeicher wie fuer pkg und fetch: Das Bundle wird einmal je Kernellauf geparst, auch wenn zuerst eine
     // App HTTPS nutzt; der Schluessel des verwendeten Ankers bleibt danach fuer beide gelesen.
-    private static TlsClient CreateTlsClient(string host, NetworkDeadline deadline) => CosmosWasmNetworkConnector.CreateAppClient(host,
+    private static TlsClient CreateTlsClient(string host, NetworkDeadline deadline) => CosmosAppNetworkConnector.CreateAppClient(host,
         CosmosSaltSource.Fill, () => TlsTransport.CachedAnchors(TlsRoots.Load()), ProjektZeh.SystemServices.SystemClock.UtcNow, deadline);
 
     // Hostrueckrufe der C-Schicht. Ausnahmen duerfen die native Grenze nicht ueberqueren.
@@ -543,20 +505,20 @@ internal static unsafe partial class WasmRuntime
     {
         try
         {
-            if (length > 253) return WasmNetworkError.Invalid;
+            if (length > 253) return AppNetworkError.Invalid;
             var bytes = new ReadOnlySpan<byte>(host, (int)length);
-            foreach (byte value in bytes) if (value > 127) return WasmNetworkError.Invalid;
-            int status = network?.Open(Encoding.ASCII.GetString(bytes), port, flags, out *handle) ?? WasmNetworkError.Access;
+            foreach (byte value in bytes) if (value > 127) return AppNetworkError.Invalid;
+            int status = network?.Open(Encoding.ASCII.GetString(bytes), port, flags, out *handle) ?? AppNetworkError.Access;
             return status;
         }
-        catch (Exception) { return WasmNetworkError.Io; }
+        catch (Exception) { return AppNetworkError.Io; }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "zehos_wasm_host_net_status")]
     private static int HostNetStatus(int handle)
     {
-        try { return network?.Status(handle) ?? WasmNetworkError.BadHandle; }
-        catch (Exception) { return WasmNetworkError.Io; }
+        try { return network?.Status(handle) ?? AppNetworkError.BadHandle; }
+        catch (Exception) { return AppNetworkError.Io; }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "zehos_wasm_host_net_send")]
@@ -564,10 +526,10 @@ internal static unsafe partial class WasmRuntime
     {
         try
         {
-            if (length > WasmNetworkSession.MaximumTransferBytes) return WasmNetworkError.Invalid;
-            return network?.Send(handle, new ReadOnlySpan<byte>(data, (int)length), out *count) ?? WasmNetworkError.BadHandle;
+            if (length > WasmNetworkSession.MaximumTransferBytes) return AppNetworkError.Invalid;
+            return network?.Send(handle, new ReadOnlySpan<byte>(data, (int)length), out *count) ?? AppNetworkError.BadHandle;
         }
-        catch (Exception) { return WasmNetworkError.Io; }
+        catch (Exception) { return AppNetworkError.Io; }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "zehos_wasm_host_net_recv")]
@@ -575,17 +537,17 @@ internal static unsafe partial class WasmRuntime
     {
         try
         {
-            if (length > WasmNetworkSession.MaximumTransferBytes) return WasmNetworkError.Invalid;
-            return network?.Receive(handle, new Span<byte>(data, (int)length), out *count) ?? WasmNetworkError.BadHandle;
+            if (length > WasmNetworkSession.MaximumTransferBytes) return AppNetworkError.Invalid;
+            return network?.Receive(handle, new Span<byte>(data, (int)length), out *count) ?? AppNetworkError.BadHandle;
         }
-        catch (Exception) { return WasmNetworkError.Io; }
+        catch (Exception) { return AppNetworkError.Io; }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "zehos_wasm_host_net_close")]
     private static int HostNetClose(int handle)
     {
-        try { return network?.Close(handle) ?? WasmNetworkError.BadHandle; }
-        catch (Exception) { return WasmNetworkError.Io; }
+        try { return network?.Close(handle) ?? AppNetworkError.BadHandle; }
+        catch (Exception) { return AppNetworkError.Io; }
     }
 
     // Rasterizer: Die C-Bruecke uebergibt den linearen Speicher; WasmRasterizer prueft jeden Bereich. Eine unerwartete
@@ -662,13 +624,13 @@ internal static unsafe partial class WasmRuntime
     {
         try
         {
-            if (save == null) return WasiErrno.BadFile;
+            if (save == null) return AppSaveErrno.BadFile;
             int status = save.Open(Encoding.UTF8.GetString(path, (int)length), (flags & 1) != 0, (flags & 4) != 0, (flags & 8) != 0,
                 (flags & 2) != 0, (flags & 16) != 0, out int opened);
             *handle = opened;
             return status;
         }
-        catch (Exception) { return WasiErrno.Io; }
+        catch (Exception) { return AppSaveErrno.Io; }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "zehos_wasm_host_save_read")]
@@ -676,12 +638,12 @@ internal static unsafe partial class WasmRuntime
     {
         try
         {
-            if (save == null || offset > long.MaxValue) return WasiErrno.BadFile;
+            if (save == null || offset > long.MaxValue) return AppSaveErrno.BadFile;
             int status = save.Read(handle, (long)offset, new Span<byte>(buffer, (int)length), out int count);
             *read = (uint)count;
             return status;
         }
-        catch (Exception) { return WasiErrno.Io; }
+        catch (Exception) { return AppSaveErrno.Io; }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "zehos_wasm_host_save_write")]
@@ -689,11 +651,11 @@ internal static unsafe partial class WasmRuntime
     {
         try
         {
-            if (save == null) return WasiErrno.BadFile;
-            if (offset > int.MaxValue) return WasiErrno.FileTooLarge;
+            if (save == null) return AppSaveErrno.BadFile;
+            if (offset > int.MaxValue) return AppSaveErrno.FileTooLarge;
             return save.Write(handle, (long)offset, new ReadOnlySpan<byte>(data, (int)length), out _);
         }
-        catch (Exception) { return WasiErrno.Io; }
+        catch (Exception) { return AppSaveErrno.Io; }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "zehos_wasm_host_save_size")]
@@ -706,22 +668,22 @@ internal static unsafe partial class WasmRuntime
     [UnmanagedCallersOnly(EntryPoint = "zehos_wasm_host_save_set_size")]
     private static int HostSaveSetSize(int handle, ulong size)
     {
-        try { return save == null ? WasiErrno.BadFile : size > int.MaxValue ? WasiErrno.FileTooLarge : save.SetSize(handle, (long)size); }
-        catch (Exception) { return WasiErrno.Io; }
+        try { return save == null ? AppSaveErrno.BadFile : size > int.MaxValue ? AppSaveErrno.FileTooLarge : save.SetSize(handle, (long)size); }
+        catch (Exception) { return AppSaveErrno.Io; }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "zehos_wasm_host_save_sync")]
     private static int HostSaveSync(int handle)
     {
-        try { return save?.Sync(handle) ?? WasiErrno.BadFile; }
-        catch (Exception) { return WasiErrno.Io; }
+        try { return save?.Sync(handle) ?? AppSaveErrno.BadFile; }
+        catch (Exception) { return AppSaveErrno.Io; }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "zehos_wasm_host_save_close")]
     private static int HostSaveClose(int handle)
     {
-        try { return save?.Close(handle) ?? WasiErrno.BadFile; }
-        catch (Exception) { return WasiErrno.Io; }
+        try { return save?.Close(handle) ?? AppSaveErrno.BadFile; }
+        catch (Exception) { return AppSaveErrno.Io; }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "zehos_wasm_host_save_stat")]
@@ -729,14 +691,14 @@ internal static unsafe partial class WasmRuntime
     {
         try
         {
-            if (save == null) return WasiErrno.BadFile;
+            if (save == null) return AppSaveErrno.BadFile;
             int status = save.Stat(Encoding.UTF8.GetString(path, (int)length), out long bytes, out bool directory);
             *size = (ulong)bytes;
             *type = directory ? 3 : 4;
             *modifiedNs = UnknownModifiedNs;
             return status;
         }
-        catch (Exception) { return WasiErrno.Io; }
+        catch (Exception) { return AppSaveErrno.Io; }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "zehos_wasm_host_save_fstat")]
@@ -744,10 +706,10 @@ internal static unsafe partial class WasmRuntime
     {
         try
         {
-            if (save == null) return WasiErrno.BadFile;
+            if (save == null) return AppSaveErrno.BadFile;
             return save.Fstat(handle, out *modifiedNs);
         }
-        catch (Exception) { return WasiErrno.Io; }
+        catch (Exception) { return AppSaveErrno.Io; }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "zehos_wasm_host_save_path")]
@@ -755,17 +717,17 @@ internal static unsafe partial class WasmRuntime
     {
         try
         {
-            if (save == null) return WasiErrno.BadFile;
+            if (save == null) return AppSaveErrno.BadFile;
             string name = Encoding.UTF8.GetString(path, (int)length);
             return operation switch
             {
                 1 => save.CreateDirectory(name),
                 2 => save.RemoveDirectory(name),
                 3 => save.Unlink(name),
-                _ => WasiErrno.Invalid,
+                _ => AppSaveErrno.Invalid,
             };
         }
-        catch (Exception) { return WasiErrno.Io; }
+        catch (Exception) { return AppSaveErrno.Io; }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "zehos_wasm_host_save_rename")]
@@ -773,9 +735,9 @@ internal static unsafe partial class WasmRuntime
     {
         try
         {
-            return save?.Rename(Encoding.UTF8.GetString(from, (int)fromLength), Encoding.UTF8.GetString(to, (int)toLength)) ?? WasiErrno.BadFile;
+            return save?.Rename(Encoding.UTF8.GetString(from, (int)fromLength), Encoding.UTF8.GetString(to, (int)toLength)) ?? AppSaveErrno.BadFile;
         }
-        catch (Exception) { return WasiErrno.Io; }
+        catch (Exception) { return AppSaveErrno.Io; }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "zehos_wasm_host_save_readdir")]
@@ -783,13 +745,13 @@ internal static unsafe partial class WasmRuntime
     {
         try
         {
-            if (save == null) return WasiErrno.BadFile;
+            if (save == null) return AppSaveErrno.BadFile;
             int status = save.List(handle, out var entries);
-            if (status != WasiErrno.Success) return status;
+            if (status != AppSaveErrno.Success) return status;
             *used = (uint)WasiDirectoryEntries.Write(entries, cookie, new Span<byte>(buffer, (int)length));
-            return WasiErrno.Success;
+            return AppSaveErrno.Success;
         }
-        catch (Exception) { return WasiErrno.Io; }
+        catch (Exception) { return AppSaveErrno.Io; }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "zehos_wasm_host_ticks_ms")]

@@ -1,0 +1,7 @@
+# Unveraendertes Cargo-Projekt fuer die N3-D-Abnahme (ohne Abhaengigkeiten, baut netzlos).
+[package]
+name = "sysroot-check-rust"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]

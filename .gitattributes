@@ -4,6 +4,11 @@
 * text=auto
 # Shell-Skripte laufen unter Linux, etwa im Paketserver-Container; CRLF wuerde sie brechen.
 *.sh text eol=lf
+# Paketrezepte und Builder laufen im Linux-Container; aus einem Windows-Checkout (autocrlf) kaemen sonst CRLF-Dateien
+# in Rezepte und Vergleichslisten (toybox commands.txt, N3-D auf WSL).
+pkgs/** text eol=lf
+pkgs/ladybird/tests/chrome-draw/*.png binary
+deploy/native-builder/** text eol=lf
 
 ###############################################################################
 # Set default behavior for command prompt diff.
@@ -74,3 +79,14 @@ experiments/Ladybird.Probe/pages/fonts/*.ttf binary
 # Diffs sichtbar; nur die Signaturen sind echt binaer.
 ProjektZeh.Tests/TestData/Package2/** -text
 ProjektZeh.Tests/TestData/Package2/**/*.sig binary
+
+# Quellen, die als Kopie in Rezepten unter pkgs/** liegen (Rezepttests vergleichen Bytes, NetSurf-Patches werden im
+# Linux-Container angewandt): Ein autocrlf-Checkout unter Windows liesse Original (CRLF) und Kopie (LF, pkgs/**) auseinanderlaufen.
+experiments/Rechner.Wasi/src/** text eol=lf
+experiments/Rechner.Wasi/tests/** text eol=lf
+experiments/Wasm.DoomProbe/platform/doomgeneric_native.c text eol=lf
+experiments/NetSurf.Wasi/patches/** text eol=lf
+experiments/NetSurf.Wasi/pages/** text eol=lf
+experiments/NetSurf.Wasi/licenses/** text eol=lf
+experiments/ClassiCube.Wasi/platform/Measure_ZehOS.c text eol=lf
+experiments/ClassiCube.Wasi/texpack/*.txt text eol=lf

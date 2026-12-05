@@ -1,0 +1,12 @@
+# Rechner nativ (N5-D): gleiche id wie das Wasm-Paket im Katalog v1 (1.0.0), eigene Version ab 2.0.0.
+# libzehos.c ist in das Programm eingebunden (statisch); gedeutet wird nur musl dynamisch.
+id = "rechner"
+version = "2.0.0"
+release = 1
+runtime = "linux-x64-v1"
+license = "GPL-3.0-or-later"
+name = "Rechner"
+entry = "usr/bin/rechner"
+memory-mib = 8
+depends = ["musl>=1.2.6-r3"]
+exec = ["usr/bin/rechner"]

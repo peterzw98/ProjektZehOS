@@ -107,7 +107,6 @@ internal static unsafe class CosmosAotProbe
     private const ulong LeakToleranceBytes = 64 * 1024;
     private const int DoomSeconds = 20;
     private const string DoomTestFrame = "ff0000/00ff00/0000ff/ffffff";
-    private static readonly byte[] NoModule = [];
 
     private static bool RunRuntime()
     {
@@ -221,7 +220,7 @@ internal static unsafe class CosmosAotProbe
         Check(aot.Length <= MaximumModuleBytes, "doom.aot zu gross.");
         var session = new ProbeSession(DataRoot, DoomSeconds * 1000);
         var watch = Stopwatch.StartNew();
-        WasmStatus status = WasmRuntime.Run(NoModule, "_start", 0, session, out int result, out string message, aot);
+        WasmStatus status = WasmRuntime.Run(aot, "_start", session, out int result, out string message);
         double playSeconds = Math.Max(1, session.LastFrameMs - session.FirstFrameMs) / 1000.0;
         Write($"d doom status={status} exit={result} ms={watch.ElapsedMilliseconds} firstFrameMs={session.FirstFrameMs} " +
             $"frames={session.Frames} fps={session.Frames / playSeconds:F1} testFrame={session.TestFrame} {message}");
@@ -234,8 +233,8 @@ internal static unsafe class CosmosAotProbe
         string? messagePart = null, string? root = null, ProbeSession? session = null)
     {
         var watch = Stopwatch.StartNew();
-        WasmStatus status = WasmRuntime.Run(NoModule, entry, 0, session ?? new ProbeSession(root), out int result,
-            out string message, aot);
+        WasmStatus status = WasmRuntime.Run(aot, entry, session ?? new ProbeSession(root), out int result,
+            out string message);
         Write($"{name} status={status} result={result} ms={watch.ElapsedMilliseconds} {message}");
         Check(status == expectedStatus && result == expectedResult, $"{name}: erwartet {expectedStatus}/{expectedResult}.");
         Check(messagePart == null || message.Contains(messagePart, StringComparison.Ordinal),

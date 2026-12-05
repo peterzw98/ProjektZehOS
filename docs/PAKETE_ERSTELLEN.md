@@ -5,7 +5,7 @@ Stand: 15. November 2026. Diese Anleitung beschreibt, was eine App für den ZehO
 ## Was eine App ist
 
 - Ein **WebAssembly-Modul (wasm32, WASI Preview 1)** mit Einstiegspunkt `_start`. Kein natives ELF und keine .NET-DLL.
-- Der Kernel interpretiert es mit wasm3. Es gibt keinen JIT. Rechenintensive Apps laufen unter QEMU TCG deutlich langsamer als nativ: Doom erreicht dort rund 23 Bilder/s.
+- Seit N5-K Stufe 1 (wasm3 entfernt) startet der Kernel nur noch das vom Herausgeber mit `wamrc` übersetzte `.aot` (siehe AOT unten); ein Paket ohne passendes `.aot` startet nicht. Neue Apps sollten als native Pakete (v2, `pkgs/`) entstehen.
 - Erprobte Toolchains:
   - **C/C++:** wasi-sdk 25 mit `--target=wasm32-wasip1`. Beispiel: `experiments/Wasm.DoomProbe/build.py`.
   - **C#:** .NET 10 `wasi-experimental` mit dem WASIp1-Umbau aus `experiments/Wasm.CSharpProbe/`. Das ist experimentell und hängt an internen SDK-Targets. Die App wird doppelt interpretiert (Mono in wasm3), und der Start dauert Sekunden.
@@ -183,8 +183,9 @@ Pakete mit `capability=storage` erhalten einen eigenen, schreibbaren Ordner als 
 ## Grenzen
 
 - **Grafische Apps:** Eine App startet nur als Fenster aus dem Startmenü. Reine Konsolen-Apps und einen Shellbefehl `run` gibt es noch nicht.
+- **Gleiche `id` in Format 1 und 2 (N5-H):** Ist eine `id` als Wasm-Paket (dieses Format) und als natives Paket (Format 2, mit `entry`) installiert, zeigt das Startmenü einen Eintrag und startet die native Version; das Wasm-Paket bleibt nur im Menü, wenn der Index v2 die `id` nicht als Menüeintrag enthält (nicht installiert oder Index beschädigt, der Kernel schreibt dann eine Zeile `Startmenue: Index v2 unbrauchbar, nur Pakete v1 (…)` ins Systemprotokoll). Die Wasm-Version startet mit `run --pkg <id> --wasm` aus einem Terminal des Desktops (Testbau mit `-p:ZehOSLinuxRun=true`); die Ausgabe bestätigt nur die Anforderung, ob das Fenster aufgeht (Wasm-Laufzeit frei, Platz im Desktop), zeigt der Desktop. Abgefangen wird nur genau diese Form mit einer gültigen Paketkennung; ein Programmpfad mit `/` (`run --pkg /usr/bin/x --wasm`) startet das native Programm und gibt ihm `--wasm` als Argument. `pkg native install <id>` lässt das Wasm-Paket stehen; `pkg remove` entfernt nur v1, `pkg native remove` nur v2.
 - **Eine App zur Zeit:** Alle Paket-Apps teilen einen Worker. Läuft eine, startet keine zweite.
-- **CPU-Fehler:** Löst der App-Code eine der Ausnahmen #DE (Division durch null), #UD (ungültiger Befehl), #GP (allgemeine Schutzverletzung) oder #PF (Seitenfehler) aus (etwa durch einen Fehler im Interpreter oder im AOT-Code), beendet der Kernel nur die App. Andere Ausnahmen wie NMI, Machine Check oder Double Fault halten das System wie bisher an. Das Fenster meldet „CPU-Fehler im App-Code; die App wurde beendet. Neustart empfohlen.“ Der Kernel gibt Thread, 8-MiB-Stack und nativen Speicher dieses Laufs wieder frei. Unter AOT gilt das nur, wenn die Ausnahme im AOT-Code der App lag; lag sie in der Laufzeit WAMR selbst, bleibt ihr Speicher belegt, und Apps laufen bis zum Neustart unter wasm3. Erst nach drei Fehlern, nach denen etwas belegt blieb oder offen war (auch nicht sauber geschlossene Dateien oder Verbindungen), starten Paket-Apps bis zum Neustart nicht mehr. Eine Ausnahme in einer Hostfunktion hält das System wie bisher an.
+- **CPU-Fehler:** Löst der App-Code eine der Ausnahmen #DE (Division durch null), #UD (ungültiger Befehl), #GP (allgemeine Schutzverletzung) oder #PF (Seitenfehler) aus (etwa durch einen Fehler im Interpreter oder im AOT-Code), beendet der Kernel nur die App. Andere Ausnahmen wie NMI, Machine Check oder Double Fault halten das System wie bisher an. Das Fenster meldet „CPU-Fehler im App-Code; die App wurde beendet. Neustart empfohlen.“ Der Kernel gibt Thread, 8-MiB-Stack und nativen Speicher dieses Laufs wieder frei. Unter AOT gilt das nur, wenn die Ausnahme im AOT-Code der App lag; lag sie in der Laufzeit WAMR selbst, bleibt ihr Speicher belegt. Früher liefen Apps danach bis zum Neustart unter wasm3; diesen Rückfall gibt es seit N5-K Stufe 1 nicht mehr (wasm3 entfernt, WAMR-AOT ist die einzige Wasm-Laufzeit). Was der Kernel nach einem solchen Fehler in WAMR für weitere Starts tut, ist hier nicht belegt. Erst nach drei Fehlern, nach denen etwas belegt blieb oder offen war (auch nicht sauber geschlossene Dateien oder Verbindungen), starten Paket-Apps bis zum Neustart nicht mehr. Eine Ausnahme in einer Hostfunktion hält das System wie bisher an.
 - **Ressourcen:** höchstens 256 MiB lineare Memory, 1 MiB Wasm-Stack, Modul höchstens 64 MiB, kein Gaslimit für Paket-Apps. Die 256 MiB sind eine Obergrenze, keine Zusage: Nach Anmeldung, Netzstart und Paketinstallation waren unter QEMU/KVM rund 425 MB belegt (18. November 2026, vor dem Start von ClassiCube). In einer VM mit 512 MiB blieben damit für eine App rund 80 MB frei; Messwerte für ClassiCube stehen in der [README](../README.md).
 - **Beenden:** Nach dem Schließen des Fensters hat die App 5 s Zeit, über `should_exit()` selbst zu enden. Danach beendet der Kernel den Lauf (Roadmap 12.4-I2-A): Er endet am nächsten Prüfpunkt als Trap mit Status `Aborted`, das Protokoll zeigt `WASM Abbruch: App reagierte 5 s nicht auf das Schliessen`, und das Paket ist wieder frei. Prüfpunkte sind vor und nach jedem Hostaufruf (nie mitten darin) und unter wasm3 jeder Aufruf einer Wasm-Funktion und jeder Schleifendurchlauf (Roadmap 12.4-I2-B), also auch eine Schleife ganz ohne Aufruf. Unter AOT beendet der Scheduler-Tick eine solche Schleife, sobald er den Lauf im übersetzten Code antrifft (#423, R8). Grenzen: Ein langer Hostaufruf verzögert den Abbruch bis zu seinem Ende (heute höchstens 10 s im Netz, 1 s je `sleep_ms`). Die Hauptschleife sollte deshalb `should_exit()` abfragen. Ein Abbruch kann Speicherstände unvollständig hinterlassen.
 - **Speicherstände nur mit `capability=storage`:** Ohne diese Fähigkeit können Apps nichts dauerhaft speichern; mit ihr nur im eigenen Ordner `/save` (siehe [App-Speicher](#app-speicher-save-etappe-134)).
@@ -193,7 +194,7 @@ Pakete mit `capability=storage` erhalten einen eigenen, schreibbaren Ordner als 
   - Bei Fokusverlust werden gehaltene Tasten losgelassen.
 - **Pause:** Ist das Fenster nicht aktiv oder nicht sichtbar, blockiert `present` und `ticks_ms` steht still.
 - **Fehler:** Ein Trap (ungültiger Speicherzugriff, falscher indirekter Aufruf) beendet nur die App; das Fenster zeigt die Ursache. Ein Fehler im Interpreter oder Host kann trotzdem den Kernel treffen. Das ist eine logische Grenze, keine Prozessisolation.
-- **AOT (im Kernel Standard, Veröffentlichung von Paketen mit `.aot` noch nicht freigegeben):** Ein Paket darf `<entry ohne .wasm>.wamr245-aot5-x64-bc-nrz.aot` enthalten ([Paketformat](PACKAGE_FORMAT.md#aot-datei-optional-aot-plan-etappe-e)). Der normale Kernel nutzt es ohne weiteren Befehl; nach `wasmaot off`, in Kernels ohne WAMR (Recovery, Installer), bei fremder Kennung, bei einem `.aot` über 64 MiB und wenn das `.aot` schon beim Laden scheitert, läuft das `.wasm` unter wasm3. Scheitert es erst beim Instanziieren oder am Einstieg, bricht der Start ohne zweiten Versuch ab. Ältere Kernel installieren solche Pakete und starten das `.wasm`. Dieselbe App muss deshalb unter beiden Laufzeiten gleich funktionieren. Unterschiede unter AOT: kein Gasbudget (wie heute bei Paket-Apps), und eine WASI-Funktion, die ZehOS nur als Stub anbietet, trappt bei einer ungültigen Gastadresse, statt wie unter wasm3 `EBADF`/`ENOSYS` zu liefern. NetSurf und andere Apps mit Ausnahmen im exnref-Format laden unter WAMR 2.4.5 nicht und bleiben bei wasm3.
+- **AOT (im Kernel Standard und einzige Wasm-Laufzeit; im Branch `packages` enthält bisher nur Doom 1.1.1 ein `.aot`):** Ein Paket darf `<entry ohne .wasm>.wamr245-aot5-x64-bc-nrz.aot` enthalten ([Paketformat](PACKAGE_FORMAT.md#aot-datei-optional-aot-plan-etappe-e)). Seit N5-K Stufe 1 ist es Pflicht: Ohne passendes `.aot` (fremde Kennung, über 64 MiB, Kernel ohne WAMR wie Recovery und Installer) lehnt der Start mit Meldung ab; scheitert das `.aot`, endet der Start ohne zweiten Versuch. Ältere Kernel installieren solche Pakete und starten das `.wasm` unter wasm3; dieselbe App sollte deshalb unter beiden Laufzeiten gleich funktionieren. Unterschiede unter AOT: kein Gasbudget, und eine WASI-Funktion, die ZehOS nur als Stub anbietet, trappt bei einer ungültigen Gastadresse, statt wie unter wasm3 `EBADF`/`ENOSYS` zu liefern. NetSurf und andere Apps mit Ausnahmen im exnref-Format laden unter WAMR 2.4.5 nicht und starten deshalb nur noch als native Pakete.
 - **Paketformat:**
   - höchstens 128 Dateien und 128 MiB je Paket
   - Pfade nur aus `A–Z a–z 0–9 . _ -`, ohne Groß-/Kleinschreibungs-Duplikate
@@ -234,7 +235,7 @@ Den privaten Herausgeberschlüssel nie ins Repository, in Logs oder auf den Serv
 - **Red-Zone-Prüfung:** `aot` und `package --aot-file` disassemblieren die `.aot` mit `objdump` (GNU Binutils) und brechen ab, sobald Code unter RSP zugreift (`[rsp-0x..]`); `aot` löscht die Ausgabe dann. Das belegt am Ergebnis, was die `wamrc`-Prüfsumme nur voraussetzt. Ohne `objdump` baut das Skript keine AOT-Pakete. Einzeln: `python scripts/check-aot-redzone.py <app.aot>` (Ausgabe mit Zähler, Exitcode 1 bei Treffern). Grenzen: Die ganze Datei wird roh disassembliert, ein Treffer in Daten wäre ein Fehlalarm und von Hand zu klären (bei Doom, ClassiCube und den Probe-Fixtures gab es keinen), eine aus dem Takt geratene Dekodierung kann umgekehrt einen echten Befehl verfehlen, und `lea [rsp-0x..]` zählt mit, obwohl es nicht zugreift; Zugriffe über eine Kopie von RSP in einem anderen Register erkennt die Prüfung nicht. Die CI prüft so die committeten Probe-Fixtures; die waren schon mit dem alten `wamrc` frei von Treffern, der Schritt schützt also nur diese Dateien, nicht gegen ein falsches `wamrc` (das fängt `build-package.py` ab).
 - **Temporäres Verzeichnis:** `aot` führt `wamrc` aus dem temporären Verzeichnis aus. Ist `/tmp` mit `noexec` eingehängt, `TMPDIR` auf ein ausführbares Verzeichnis setzen.
 - **Grenzen:** Das `.aot` zählt gegen 128 Dateien und 128 MiB Paketinhalt und vergrößert den Download auch für Kernel, die es nicht nutzen. Der Pfad mit Suffix darf wie jeder Paketpfad höchstens 200 Zeichen lang sein, sonst bricht `package` ab. Ohne `--aot-file` arbeitet `package` unverändert.
-- **Kernelstand:** Der normale Kernel nutzt ein passendes `.aot` standardmäßig. Ältere Kernel und Kernel ohne WAMR starten jede App unter wasm3 und behandeln die Datei als gewöhnliche Paketdatei: `PackageManifest.Parse` nimmt jeden gültigen Pfad an, `pkg install` lädt und prüft sie wie jede andere Datei per SHA-256, gestartet wird nur `entry`. Die Datei kostet dort also nur Download, Speicherplatz und Prüfzeit.
+- **Kernelstand:** Der normale Kernel startet nur noch ein passendes `.aot` (N5-K Stufe 1). Ältere Kernel starten jede App unter wasm3 und behandeln die Datei als gewöhnliche Paketdatei: `PackageManifest.Parse` nimmt jeden gültigen Pfad an, `pkg install` lädt und prüft sie wie jede andere Datei per SHA-256, gestartet wird nur `entry`. Die Datei kostet dort also nur Download, Speicherplatz und Prüfzeit.
 - **Nur unter Linux:** Für Windows gibt es kein `wamrc`, und der Windows-Entwicklungsrechner hat kein WSL. `.aot`-Dateien entstehen deshalb bis auf Weiteres nur auf einem Linux-Rechner; signiert werden kann danach wie bisher.
 
 ### wamrc 2.4.5 und LLVM 18.1.8 bauen
@@ -255,3 +256,41 @@ python scripts/build-package.py package --key <privater-Schlüssel.pem> --repo <
 ```
 
 Die Belegdatei `<app.aot>.json` muss neben `<app.aot>` mit auf die Signiermaschine; ist das `.wasm` in Schritt 2 ein anderes als in Schritt 1, bricht `package` ab.
+
+## Natives Paket auf dem Host bauen
+
+N3-C baut unter Linux oder WSL. Ein Rezeptordner wie `pkgs/hello/` enthält
+`package.toml`, `manifest.toml` und `build.sh`. Für `manifest.toml` gilt
+[Paketformat 2](PACKAGE_FORMAT.md). `package.toml` nennt ein bereits lokal
+vorhandenes Container-Image per vollständigem Digest. Für jede externe
+Quelle enthält es einen `[[source]]`-Abschnitt mit `name`, öffentlicher
+HTTPS-`url` und `sha256`. Der Bau erhält nur die drei Rezeptdateien,
+`patches/*.patch` und ausdrücklich unter `local = ["datei"]` benannte
+Dateien aus dem Rezeptordner. Für alle Downloads zusammen gilt 1 GiB.
+
+`build.sh` läuft unter `/bin/sh` ohne Netzwerk. `/recipe` und die vorab
+geprüften Downloads in `/sources` sind nur lesbar. Zwischenprodukte gehören
+nach `/tmp`, reguläre Paketdateien unter `usr/`, `lib/` oder `etc/` nach
+`/output/files`. Virtuelle Links stehen im Manifest. Lizenztexte werden
+zum Beispiel unter `/output/files/usr/share/licenses/hello/` abgelegt.
+Ein Signaturschlüssel gehört außerhalb des Rezeptordners.
+
+```bash
+python3 scripts/build-native-package.py pkgs/hello --output out/hello
+python3 scripts/package2.py package --key /sicher/test-key.pem --repo out/test-repo \
+  --spec out/hello/manifest.toml out/hello/files/usr/bin/hello=usr/bin/hello \
+  out/hello/files/usr/share/licenses/hello/LICENSE=usr/share/licenses/hello/LICENSE
+```
+
+Der erste Befehl verwendet standardmäßig Rootless-Podman mit der Identität
+des aufrufenden Benutzers. Alternativ ist `--runtime docker` mit einem lokalen
+Docker-Dienst ohne Umabbildung der Benutzerkennungen möglich. Rootless-Docker
+und automatische SELinux-Relabels für eingehängte Pfade sind nicht eingerichtet.
+Verwende pro
+gleichzeitigem Bau ein eigenes Ausgabeverzeichnis. Die Umbenennung folgt dem
+[Verhalten des Paketwerkzeugs](PACKAGE_FORMAT.md#werkzeug).
+Die neue Ausgabe enthält `files/`, `manifest.toml` und `build-info.json`
+mit Image-Digest, Lizenz, Quellen und Prüfsummen der Eingaben und Produkte.
+Der zweite Befehl signiert
+das Paket für das angegebene lokale Repository. Toolchain-Freigabe,
+Gastabnahme und Veröffentlichung folgen in eigenen Arbeitsschritten.

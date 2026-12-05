@@ -14,3 +14,5 @@
 | 6 | Speicher, Startzeit, Dauerlauf, Paketgröße | Tor N6-Z |
 
 Nach dem ersten Bild wird ein Rhythmus für neue Ladybird-Stände festgelegt. NetSurf bleibt Standardbrowser, bis Peter oder Lars anders entscheiden. **Abnahme:** Tor N6-Z.
+
+Arbeitspakete: [N6-Plan vom 1.12.](2026-12-01-ladybird-n6-plan.md).

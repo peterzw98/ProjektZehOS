@@ -82,6 +82,9 @@ public sealed class Kernel : Sys.Kernel
     private RootPowerSequence? rootPower;
 #endif
     private PackageStore packages = null!;
+    // Paketbestand v2 (N3-B1) im selben Ordner unter v2/; eine Instanz fuer alle Shells, damit Auftraege sich ausschliessen.
+    private PackageStore2 packageStore2 = null!;
+    private PackageService2 packages2 = null!;
     private static bool SecurityRecovery =>
 #if ZEHOS_SECURITY_RECOVERY
         true;
@@ -143,13 +146,34 @@ public sealed class Kernel : Sys.Kernel
         // Die Ersteinrichtung setzt ein tatsaechlich eingebundenes /data voraus (nicht nur eine fehlende Datei).
         accounts.IsDataMounted = () => StorageLock.Run(() => VfsManager.TryGetMount(systemPaths.AdminRoot, out _));
         // Unter einem .zehos-Verzeichnis, das der normale Dateidienst nicht freigibt; nur PackageStore schreibt dort.
-        packages = new(systemPaths.PackagesDirectory, PackageTrust.FromBuild(), CurrentVersion, PackageWrites);
+        var packageTrust = PackageTrust.FromBuild();
+        packages = new(systemPaths.PackagesDirectory, packageTrust, CurrentVersion, PackageWrites);
+        packageStore2 = new(systemPaths.PackagesDirectory, packageTrust, CurrentVersion, PackageWrites);
+        string packageRoot = systemPaths.PackagesDirectory;
+        packages2 = new(packageRoot, packageStore2, packageTrust, () =>
+        {
+            var space = CosmosSystemInfo.DiskSpace(packageRoot);
+            return space.IsOK() ? ResultObjectFactory.CreateSuccess(space.Value.AvailableBytes) : ResultObjectFactory.CreateFailure<long>(space.Status);
+        }, PackageWrites);
         desktopIdentity = accounts.CreateSession();
 #if ZEHOS_WASM
         // Etappe 13.4: App-Speicher mit demselben Waechter wie die Kontendatei.
-        Runtime.Wasm.WasmRuntime.SavePathGuard = CosmosPathGuard.For(systemPaths.AdminRoot);
-        Runtime.Wasm.WasmRuntime.SaveDiskSpace = CosmosSystemInfo.DiskSpace;
-        Runtime.Wasm.WasmRuntime.SaveComparison = systemPaths.Comparison;
+        Storage.AppSave.AppSaveEnvironment.PathGuard = CosmosPathGuard.For(systemPaths.AdminRoot);
+        Storage.AppSave.AppSaveEnvironment.DiskSpace = CosmosSystemInfo.DiskSpace;
+        Storage.AppSave.AppSaveEnvironment.Comparison = systemPaths.Comparison;
+        // N5-B: native Laeufe mit capability=storage haengen denselben Ordner als /save ein.
+        Storage.AppSave.AppSaveEnvironment.RootPathFor = SaveRootPathFor;
+        Storage.AppSave.AppSaveEnvironment.CreateRootAt = CreateSaveRoot;
+#endif
+#if ZEHOS_LINUX_RUN
+        // N7-home: Paketlaeufe mit capability=files haengen ~/.<id> und ~/Downloads des angemeldeten Kontos ein.
+        Processes.LinuxHome.Prepare = PrepareLinuxHome;
+        Processes.LinuxHome.Adopt = AdoptLinuxHome;
+        Processes.LinuxHome.Revoke = (folder, name) =>
+            accounts.Access.Revoke(folder, folder + System.IO.Path.DirectorySeparatorChar + name.Replace('/', System.IO.Path.DirectorySeparatorChar));
+        Processes.LinuxHome.PollRevocations = ProcessLinuxRevocations;
+        // disk unmount: erst speichern, was noch vorgemerkt ist; scheitert das, bleibt /data eingehaengt und laesst sich aufraeumen.
+        storage.BeforeUnmount = SaveRevocationsBeforeUnmount;
 #endif
         interactive = new InteractiveSession(CreateShell(desktopIdentity), () => CreateTerminalShell(desktopIdentity),
             () => new FileService(desktopIdentity.HomeDirectory ?? systemPaths.StartDirectory, access: accounts.Access, session: desktopIdentity,
@@ -159,9 +183,46 @@ public sealed class Kernel : Sys.Kernel
 #if ZEHOS_WASM
             ListPackageApplications, () => networkService.Status);
 #else
-            null, () => networkService.Status);
+            ListNativeApplications, () => networkService.Status);
 #endif
     }
+
+    /// <summary>
+    /// N3-F: Startmenüeinträge nativer Apps aus dem aktiven Bestand v2 (Pakete mit <c>entry</c>). Gestartet wird wie <c>run --pkg</c>
+    /// (<see cref="Runtime.CosmosLinuxRun.StartFromMenu"/>); ein Fehler des Index lässt nur diese Einträge weg.
+    /// </summary>
+#if !ZEHOS_LINUX_RUN
+    // Ohne Linux-Lauf (-p:ZehOSLinuxRun=true) gibt es keinen Prozessstart für native Apps.
+    private static Apps.ExternalApplication[] ListNativeApplications() => [];
+#else
+    private string? nativeMenuError;
+
+    private Apps.ExternalApplication[] ListNativeApplications()
+    {
+        var index = packages2.CurrentIndex();
+        if (!index.IsOK())
+        {
+            var reason = index.Status.ToString();
+            // N5-H: Ohne gültigen Index v2 zeigt das Menü die Pakete v1 weiter; die Meldung nennt den Grund.
+            if (nativeMenuError != reason)
+            {
+                nativeMenuError = reason;
+                systemLog.Error("Packages", "Startmenue: Index v2 unbrauchbar, nur Pakete v1 (" + reason + ")");
+            }
+            return [];
+        }
+        nativeMenuError = null;
+        var desktop = desktopIdentity; // Das Menue startet fuer das Desktopkonto, nicht fuer ein Terminal (Astra-Review #862, Befund 1).
+        var apps = new System.Collections.Generic.List<Apps.ExternalApplication>();
+        foreach (var package in index.Value!.Packages)
+        {
+            if (package.Manifest.Entry == null) continue;
+            string id = package.Manifest.Id;
+            apps.Add(new(id, package.Manifest.Name ?? id, _ => null, windows => Runtime.CosmosLinuxRun.StartFromMenu(packages2, id, windows, desktop)));
+        }
+        return [.. apps];
+    }
+#endif
 
     /// <summary>
     /// Sperrgrund vor jeder Kontenmutation (7a): mit Profilwahl zuerst deren Grund, der fuer die ganze Sitzung gilt
@@ -205,25 +266,30 @@ public sealed class Kernel : Sys.Kernel
     private Apps.ExternalApplication[] ListPackageApplications()
     {
         var installed = packages.ReadInstalled();
-        if (!installed.IsOK()) return [];
-        var apps = new Apps.ExternalApplication[installed.Value!.Length];
-        for (int index = 0; index < apps.Length; index++)
+        if (!installed.IsOK()) return ListNativeApplications();
+        var native = ListNativeApplications();
+        var desktop = desktopIdentity; // das Menue startet fuer das Desktopkonto
+        var wasm = new Apps.ExternalApplication[installed.Value!.Length];
+        for (int index = 0; index < wasm.Length; index++)
         {
             string id = installed.Value[index].Manifest.Id;
-            apps[index] = new(id, installed.Value[index].Manifest.Name,
+            wasm[index] = new(id, installed.Value[index].Manifest.Name,
                 painter => Runtime.Wasm.WasmRuntime.IsBusy ? null : new Apps.Wasm.WasmGameApp(packages, id, painter,
-                    text => Cosmos.Kernel.System.Diagnostics.Log.WriteString("APP " + id + " " + text + "\n"), SaveRootPathFor, CreateSaveRoot));
+                    text => Cosmos.Kernel.System.Diagnostics.Log.WriteString("APP " + id + " " + text + "\n"), id => SaveRootPathFor(desktop, id), CreateSaveRoot));
         }
-        return apps;
+        // N5-H: gleiche id in v1 und v2: der native Eintrag gewinnt, v1 bleibt nur ohne v2-Eintrag.
+        var nativeIds = new System.Collections.Generic.HashSet<string>();
+        foreach (var app in native) nativeIds.Add(app.Id);
+        return Apps.ExternalApplicationList.Merge(wasm, native, nativeIds);
     }
 
     /// <summary>
-    /// Etappe 13.4: /save einer App fuer das angemeldete Desktopkonto, nur mit eingebundenem /data. Der Ordner wird bei
+    /// Etappe 13.4: /save einer App fuer das angemeldete Konto der Sitzung (Menue: Desktopkonto, run: Konto des Terminals), nur mit eingebundenem /data. Der Ordner wird bei
     /// Bedarf ueber einen Dateidienst ohne Rechteverwaltung mit Waechter angelegt; ohne ihn laeuft die App ohne Speichern.
     /// </summary>
-    private string? SaveRootPathFor(string packageId)
+    private string? SaveRootPathFor(UserSession session, string packageId)
     {
-        if (!accounts.IsDataMounted() || desktopIdentity.UserId is not { } user) return null;
+        if (!accounts.IsDataMounted() || session.UserId is not { } user) return null;
         var path = systemPaths.AppState(packageId, user);
         return path.IsOK() ? path.Value : null;
     }
@@ -232,7 +298,7 @@ public sealed class Kernel : Sys.Kernel
     private string? CreateSaveRoot(string packageId, string path)
     {
         // #210 (ebenenweise anlegen) mit dem Profilpfad aus 4.3; im Root-Profil liegt der App-Zustand unter /var/lib/zehos/apps.
-        var created = Runtime.Wasm.WasmSaveStore.CreateRoot(new FileService(systemPaths.AdminRoot, pathGuard: CosmosPathGuard.For(systemPaths.AdminRoot), tryBeginWrite: SourceWrites),
+        var created = Storage.AppSave.AppSaveEnvironment.CreateRoot(new FileService(systemPaths.AdminRoot, pathGuard: CosmosPathGuard.For(systemPaths.AdminRoot), tryBeginWrite: SourceWrites),
             systemPaths.AdminRoot, path);
         if (!created.IsOK())
         {
@@ -243,11 +309,152 @@ public sealed class Kernel : Sys.Kernel
     }
 
 #endif
+#if ZEHOS_LINUX_RUN
+    /// <summary>
+    /// N7-home: Home eines Paketlaufs fuer das angemeldete Konto der Sitzung des Aufrufers (Astra-Review #862, Befund 1: bei <c>run --pkg</c>
+    /// die Shell-Sitzung des Terminals, im Menue der Desktop), nur mit eingebundenem /data (wie /save). Legt jeden Ordner aus
+    /// <paramref name="folders"/> unter dem Home ueber den Dateidienst an (Rechteeintrag des Kontos, damit der Dateimanager ihn zeigt und
+    /// AuthorizeProcessRoot ihn als eigen erkennt) und prueft ihn wie eine Prozesswurzel: Das Programm schreibt darin ohne eigene Rechtepruefung.
+    /// Laeuft auf der Hauptschleife vor dem Start (Menue, Shell), liest also UserId und HomeDirectory dort, wo Login und Logout sie schreiben.
+    /// </summary>
+    private ResultObject<Processes.LinuxHomeAccount> PrepareLinuxHome(UserSession session, string[] folders)
+    {
+        if (!accounts.IsDataMounted() || session.UserId is not { } userId || session.UserName is not { } name || session.HomeDirectory is not { } home)
+            return ResultObjectFactory.CreateFailure<Processes.LinuxHomeAccount>(ResultCode.Failure, "kein angemeldetes Konto oder /data nicht eingebunden");
+        if (!Processes.LinuxHome.IsValidName(name))
+            return ResultObjectFactory.CreateFailure<Processes.LinuxHomeAccount>(ResultCode.InvalidArgument, "Kontoname taugt nicht als Pfad");
+        home = home.TrimEnd('/');
+        var files = new FileService(home, access: accounts.Access, session: session,
+            diskSpace: CosmosSystemInfo.DiskSpace, directoryEntryLimit: CosmosDirectoryEntryLimit.ForDirectory);
+        foreach (string folder in folders)
+        {
+            string path = home + "/" + folder;
+            var created = files.CreateDirectory(path);
+            if (!created.IsOK())
+                return ResultObjectFactory.CreateFailure<Processes.LinuxHomeAccount>(created.Code, path + ": " + created.Message);
+            // Mit Zuordnung (Review #862, Befund 21): holt in ~/Downloads nach, was ein früherer Lauf hinterlassen hat, etwa nach einem
+            // Logout vor dessen Ende. Das Profil bleibt ohne Zuordnung (LinuxHome.AdoptsEntries).
+            var allowed = Processes.LinuxHome.AdoptsEntries(folder) ? files.AuthorizeProcessRoot(path, out _) : files.AuthorizeProcessRoot(path);
+            if (!allowed.IsOK())
+                return ResultObjectFactory.CreateFailure<Processes.LinuxHomeAccount>(allowed.Code, allowed.Message);
+        }
+
+        return ResultObjectFactory.CreateSuccess(new Processes.LinuxHomeAccount(name, home, systemPaths.Comparison, session, userId));
+    }
+
+    /// <summary>
+    /// Review #862, Befund 21: Nach einem Paketlauf mit Home die Eintraege, die das Programm in den Ordnern hinterlassen hat, dem Konto
+    /// zuordnen. Das Programm schreibt an der Rechteverwaltung vorbei; ohne Zuordnung zeigt der Dateimanager Downloads nicht, und der
+    /// Benutzer kann sie weder oeffnen noch loeschen. Nur, wenn die Sitzung des Starts noch als dasselbe Konto angemeldet ist (sonst beim naechsten Start in
+    /// PrepareLinuxHome); laeuft auf der Hauptschleife wie Login und Logout.
+    /// </summary>
+    private void AdoptLinuxHome(Processes.LinuxHomeAccount account, string[] folders)
+    {
+        if (!accounts.IsDataMounted() || !Processes.LinuxHome.StillLoggedIn(account)) return;
+        var files = new FileService(account.Directory, access: accounts.Access, session: account.Session,
+            diskSpace: CosmosSystemInfo.DiskSpace, directoryEntryLimit: CosmosDirectoryEntryLimit.ForDirectory);
+        for (int i = 0; i < folders.Length; i++)
+        {
+            string folder = folders[i];
+            if (!Processes.LinuxHome.AdoptsEntries(folder)) continue;
+            var allowed = files.AuthorizeProcessRoot(account.Directory + "/" + folder, out int adopted);
+            if (adopted > 0) systemLog.Information("Storage", $"{adopted} neue Eintraege in {folder} dem Konto {account.Name} zugeordnet.");
+            else if (!allowed.IsOK()) systemLog.Error("Storage", $"Eintraege in {folder} nicht zugeordnet: {allowed.Message}");
+            else if (adopted < 0) systemLog.Error("Storage", $"Eintraege in {folder} noch nicht zugeordnet: Rechte nicht speicherbar oder /data gesperrt; naechster Start holt es nach.");
+        }
+    }
+
+    // Befund 6 (Nachreview): frühestens alle 500 ms, nach einem Fehler erst nach 5 s wieder; die Hauptschleife soll nicht von
+    // Plattenarbeit leben. revocationFailureLogged hält die Fehlerzeile auf eine je Störung.
+#if !ZEHOS_REVOKE_PROBE_NOPOLL
+    private long revocationNextMs;
+    private bool revocationFailureLogged;
+#endif
+
+    /// <summary>
+    /// Befund 6 (Nachreview): Verarbeitet die Rücknahmen, die Programmthreads vorgemerkt haben (<c>FileAccessControl.Revoke</c>): auch
+    /// während das Programm läuft und unabhängig von der angemeldeten Sitzung (der Kernel nimmt zurück, kein Benutzer). Bis zum erfolgreichen
+    /// Speichern sperrt <c>Check</c> die betroffenen Pfade für alle außer dem Eigentümer; ohne /data oder bei nicht bereiter Verwaltung
+    /// bleibt die Menge unberührt. Ein Neustart verliert sie; bis dahin gilt die Sperre.
+    /// </summary>
+    private void ProcessLinuxRevocations()
+    {
+#if ZEHOS_REVOKE_PROBE_NOPOLL
+        return; // Nachweisbau: nur Energieaktion und disk unmount speichern (scripts/test-linux-home-revoke-guest.py)
+#else
+        var access = accounts.Access;
+        if (!access.HasPendingRevocations) return;
+        long now = GetElapsedMilliseconds();
+        if (now < revocationNextMs) return;
+        revocationNextMs = now + 500;
+        if (!access.IsReady || !accounts.IsDataMounted()) return;
+        var result = access.ProcessPendingRevocations(out int changed);
+        if (!result.IsOK())
+        {
+            revocationNextMs = now + 5000;
+            if (!revocationFailureLogged) systemLog.Error("Storage", $"Freigaben ersetzter Downloads nicht gespeichert (bis dahin gesperrt, neuer Versuch in 5 s): {result.Message}");
+            revocationFailureLogged = true;
+            return;
+        }
+
+        revocationFailureLogged = false;
+        if (changed > 0) systemLog.Information("Storage", $"{changed} Rechteeintraege in Downloads zurueckgenommen (vom Programm entfernt oder ersetzt).");
+#endif
+    }
+
+    /// <summary>
+    /// disk unmount: erst speichern, was noch vorgemerkt ist; scheitert das, bleibt /data eingehaengt und laesst sich aufraeumen. Die
+    /// Protokollzeile belegt in der Gastprobe, dass dieser Weg gespeichert hat (Review #862, Befund 3).
+    /// </summary>
+    private ResultErr SaveRevocationsBeforeUnmount()
+    {
+#if ZEHOS_REVOKE_PROBE_NOSAVE
+        return ResultErr.CreateSuccess(); // Positivkontrolle: Vormerkung geht beim Neustart verloren, die Gastprobe muss scheitern
+#else
+        bool pending = accounts.Access.HasPendingRevocations;
+        var saved = accounts.Access.SavePendingRevocations(accounts.IsDataMounted(), required: false);
+        if (pending && saved.IsOK() && !accounts.Access.HasPendingRevocations)
+            systemLog.Information("Storage", "Ruecknahmen in Downloads vor dem Aushaengen gespeichert.");
+        return saved;
+#endif
+    }
+
+    /// <summary>
+    /// N5-H: <c>run --pkg &lt;id&gt; --wasm</c> startet die Wasm-Version (Format 1) einer <c>id</c> im Desktop, auch wenn sie nativ installiert ist
+    /// und das Menü die native Version startet. Alles andere geht unverändert an <c>run</c>, auch <c>run --pkg /usr/bin/x --wasm</c> (Pfad mit <c>/</c>,
+    /// <c>--wasm</c> ist dann ein Argument des nativen Programms).
+    /// </summary>
+    private ResultErr RunWasmOrNative(FileService files, string[] arguments, ITextOutput output, ShellService? shell)
+    {
+        if (!Apps.WasmLaunchRequests.IsWasmRunRequest(arguments))
+            return Runtime.CosmosLinuxRun.RunFile(files, arguments, output, shell, packages2);
+#if ZEHOS_WASM
+        string id = arguments[1];
+        var installed = packages.ReadInstalled();
+        if (!installed.IsOK()) return installed.Status;
+        bool found = false;
+        foreach (var package in installed.Value!) if (package.Manifest.Id == id) found = true;
+        if (!found) return ResultErr.CreateFailure(ResultCode.NotFound, "run --pkg --wasm: kein Wasm-Paket " + id + " installiert");
+        if (!Apps.WasmLaunchRequests.Request(id)) return ResultErr.CreateFailure(ResultCode.Failure, "run --pkg --wasm: kein Desktop aktiv oder zu viele offene Startanforderungen");
+        // Review #792 P3(1): Der Desktop startet erst in seinem naechsten Update; Fehler (Paket-App laeuft schon, kein Fensterplatz)
+        // kann dieses Terminal nicht mehr sehen, sie stehen im Startmenue.
+        output.WriteLine("Startanforderung fuer Wasm-App " + id + " an den Desktop gegeben; Fehler zeigt das Startmenue.");
+        return ResultErr.CreateSuccess();
+#else
+        return ResultErr.CreateFailure(ResultCode.InvalidArgument, "run --pkg --wasm: dieser Bau enthaelt keine Wasm-Laufzeit");
+#endif
+    }
+
+#endif
     // Nach jedem Einbinden, beim Boot wie bei disk mount: halbe Installationen abschliessen oder entfernen.
     private void ReconcilePackages()
     {
         var reconciled = packages.Reconcile();
         if (!reconciled.IsOK()) systemLog.Error("Packages", reconciled.Message);
+        // v2 ueber den Dienst (N3-B3): Reconcile laesst Versionen liegen, die noch laufende Paketprozesse gebunden haben, und baut
+        // danach den Index aus dem gueltigen active2 neu; ohne Daten-/Rootlaufwerk ist der Bestand leer.
+        var reconciled2 = packages2.Reconcile();
+        if (!reconciled2.IsOK()) systemLog.Error("Packages", reconciled2.Message);
     }
 
     private static string VersionText =>
@@ -263,7 +470,7 @@ public sealed class Kernel : Sys.Kernel
         var packageCommands = new PackageShellCommands(packages, url => new CosmosHttpsPackageSource(url), path => files.IsVirtualPath(path)
                 ? ResultObjectFactory.CreateFailure<string>(ResultCode.InvalidArgument, "cause='VirtualSource' message='Pakete nur aus normalen Verzeichnissen installieren.'")
                 : files.ResolvePath(path), tasks,
-            () => accounts.IsAdmin(identity), text => Cosmos.Kernel.System.Diagnostics.Log.WriteString("PKG " + text + "\n"), () => identity.Generation);
+            () => accounts.IsAdmin(identity), text => Cosmos.Kernel.System.Diagnostics.Log.WriteString("PKG " + text + "\n"), () => identity.Generation, packages2);
 #if ZEHOS_ROOT_MIGRATION
         var migration = new MigrationShellCommands(new CosmosMigrationService(storage), tasks, () => accounts.IsAdmin(identity),
             () => systemPaths.Profile == PathProfile.Legacy, () => identity.Generation, text => Cosmos.Kernel.System.Diagnostics.Log.WriteString("MIGRATE " + text + "\n"));
@@ -300,6 +507,16 @@ public sealed class Kernel : Sys.Kernel
 #endif
 #if ZEHOS_ROOT_MIGRATION
             .. migration.Commands,
+#endif
+#if ZEHOS_LINUX_RUN
+            // Nur Testbau (-p:ZehOSLinuxRun=true, Ladybird V3): startet ein statisches Linux-Programm im Ring 3.
+            new ShellCommand("run", "run [--pkg] [NAME=WERT...] <datei> [argumente...] | run --pkg <id> --wasm", "Testbau: startet ein statisches Linux-Programm (x86-64, musl), NAME=WERT davor setzt die Umgebung; --pkg startet eine Paketdatei v2 aus dem Paketindex (Wurzel schreibgeschuetzt, Rest im Arbeitsspeicher); run --pkg <id> --wasm oeffnet im Desktop die Wasm-Version (Paket v1) derselben id, auch wenn das Menue die native startet (Programmpfade mit / bekommen --wasm als Argument); legt /tmp und /.cache in der Prozesswurzel an (nur bei Standardwerten); Enter-Zeilen sind seine Eingabe, Strg+C/Esc bricht ab.", true,
+                (arguments, output) => RunWasmOrNative(files, arguments, output, shell)),
+#endif
+#if ZEHOS_LINUX_KILL_PROBE
+            // Nur N6-G-Testbau: Prozesse des Linux-Laufs zeigen und einen Dienst mit SIGKILL beenden.
+            new ShellCommand("lbprobe", "lbprobe ps | lbprobe pss | lbprobe kill <name>", "Testbau N6-G/N6-H2: listet die Prozesse des laufenden Linux-Laufs, zeigt je Prozess Rss und Pss wie smaps_rollup oder beendet jeden Prozess mit dieser Programmdatei mit SIGKILL.", true,
+                (arguments, output) => Runtime.CosmosLinuxRun.Probe(arguments, output)),
 #endif
 #if ZEHOS_POWER_FAULT_PROBE
             // Nur P4-Testbuild: schaltet genau einen Fehlerpunkt der naechsten Energieaktion scharf.
@@ -478,12 +695,12 @@ public sealed class Kernel : Sys.Kernel
 #if ZEHOS_WASM && !ZEHOS_INSTALLER
         // Langlaeufer beim Boot anlegen, solange der Heap noch frei von Netz- und App-Muell ist; spaeter nur wiederverwenden.
         LogWorkerStart("Wasm-Worker", Runtime.Wasm.WasmRuntime.StartWorker());
-        LogWorkerStart("Wasm-Netzworker", Runtime.Wasm.CosmosWasmNetworkConnector.StartWorker());
+        LogWorkerStart("Wasm-Netzworker", Network.CosmosAppNetworkConnector.StartWorker());
 #endif
 #if ZEHOS_ISOLATION_PROBE
         Runtime.CosmosIsolationProbe.Start();
 #endif
-#if ZEHOS_ABORT_PROBE && ZEHOS_WASM && !ZEHOS_INSTALLER
+#if ZEHOS_ABORT_PROBE && ZEHOS_WASM_AOT && !ZEHOS_INSTALLER
         Runtime.Wasm.CosmosAbortProbe.Start();
 #endif
 #if ZEHOS_NETWORK_PROBE
@@ -498,6 +715,27 @@ public sealed class Kernel : Sys.Kernel
 #endif
 #if ZEHOS_SMP_PROBE
         if (!CosmosSmpProbe.Run())
+        {
+            Stop();
+            return;
+        }
+#endif
+#if ZEHOS_LOAD_PROBE
+        if (!Runtime.CosmosLoadProbe.Run())
+        {
+            Stop();
+            return;
+        }
+#endif
+#if ZEHOS_USER_MODE_PROBE
+        if (!CosmosUserModeProbe.Run())
+        {
+            Stop();
+            return;
+        }
+#endif
+#if ZEHOS_LINUX_RUN_PROBE
+        if (!CosmosLinuxRunProbe.Run())
         {
             Stop();
             return;
@@ -518,9 +756,6 @@ public sealed class Kernel : Sys.Kernel
 #endif
 #if ZEHOS_STORAGE_ROOT_PROBE
         if (RunStorageRootProbeAndPowerOff()) return;
-#endif
-#if ZEHOS_WASM_PROBE
-        if (!CosmosWasmProbe.Run()) { Stop(); return; }
 #endif
 #if ZEHOS_AOT_PROBE
         if (!CosmosAotProbe.Run()) { Stop(); return; }
@@ -575,7 +810,9 @@ public sealed class Kernel : Sys.Kernel
     }
 
 #endif
-    private ResultErr PreparePowerAction()
+    /// <param name="force">Nur shutdown/reboot --force: uebergeht ungesicherte Ruecknahmen (Linux-Testbau); alles andere verweigert weiter.</param>
+    /// <param name="reportLoss">Bekommt den Satz fuer die Shell, wenn dabei etwas verloren geht.</param>
+    private ResultErr PreparePowerAction(bool force = false, Action<string>? reportLoss = null)
     {
         if (ShellService.HasRunningPasswordOperations)
             return ResultErr.CreateFailure(ResultCode.Failure, "Kennwortoperationen laufen noch. Energieaktion nach Abschluss erneut ausfuehren.");
@@ -602,6 +839,43 @@ public sealed class Kernel : Sys.Kernel
 #endif
             return ResultErr.CreateFailure(ResultCode.Failure, "Hintergrundaufgaben laufen noch; Energieaktion abgebrochen.");
         }
+        bool forcedLoss = false; // --force hat ungesicherte Ruecknahmen uebergangen: das Aushaengen darf nicht noch einmal daran scheitern
+        string? lostRevocations = null; // Ursache des Verlusts; gemeldet erst, wenn die Energieaktion danach wirklich vorbereitet ist
+#if ZEHOS_LINUX_RUN
+        // Vorgemerkte Ruecknahmen leben nur im Speicher: vor dem Ausschalten einmal ohne Drossel verarbeiten und speichern, sonst gaelte
+        // nach dem Neustart die alte Freigabe fuer den neuen Inhalt. Solange sie ungesichert sind (Speichern scheitert, /data fehlt,
+        // Verwaltung gesperrt), bricht die Energieaktion ab und die Shell nennt den Grund (Review #862, Nachreview d0251df64).
+        // Erst nach StopAll und direkt vor dem Aushaengen: Was ein Programm bis hierher noch umbenennt, ist dabei. Ein Programm mit Home
+        // haelt /data, das Aushaengen scheitert dann und die Hauptschleife verarbeitet weiter; offen bleibt nur ein Programm, das zwischen
+        // dieser Stelle und dem Aushaengen einen Namen aendert und endet.
+#if ZEHOS_REVOKE_PROBE_NOSAVE
+        // Positivkontrolle: nichts speichern und das Aushaengen nicht daran scheitern lassen; die Gastprobe muss dann scheitern.
+        var revocations = ResultErr.CreateSuccess();
+        forcedLoss = true;
+#else
+        bool revocationsPending = accounts.Access.HasPendingRevocations;
+        var revocations = accounts.Access.SavePendingRevocationsForPower(accounts.IsDataMounted(), force, out lostRevocations);
+        if (revocationsPending && revocations.IsOK() && lostRevocations == null && !accounts.Access.HasPendingRevocations)
+            systemLog.Information("Storage", "Ruecknahmen in Downloads vor der Energieaktion gespeichert.");
+#endif
+        if (lostRevocations != null) forcedLoss = true;
+#if ZEHOS_ROOT_MIGRATION
+        // Gestrandete Migration: /data haengt hoechstens lesend, Speichern kann nie gelingen, und der Neustart ist der einzige Ausweg.
+        if (!revocations.IsOK() && stranded)
+        {
+            systemLog.Error("Storage", $"Neustart trotz ungesicherter Ruecknahmen (Migration gestrandet); danach gelten die alten Freigaben: {revocations.Message}");
+            revocations = ResultErr.CreateSuccess();
+        }
+#endif
+        if (!revocations.IsOK())
+        {
+            systemLog.Error("Storage", $"Energieaktion abgebrochen: {revocations.Message}");
+#if !ZEHOS_INSTALLER
+            StartAutomaticNetwork();
+#endif
+            return revocations;
+        }
+#endif
         ResultErr unmounted;
 #if ZEHOS_ROOT_MIGRATION
         // Nach gescheitertem Zurueckhaengen haengt /data hoechstens ueber den Lese-Wrapper; dort ist nichts zu schreiben, und
@@ -616,14 +890,32 @@ public sealed class Kernel : Sys.Kernel
         // zweimal Sync, s_state = 1; jeder Fehler nimmt das zurueck. / selbst laesst sich nicht aushaengen.
         unmounted = layout?.RootVolume is { } rootVolume
             ? (rootPower ??= new RootPowerSequence(new CosmosRootPowerPlatform(rootVolume, RunningAppReason))).Prepare()
-            : systemPaths.Profile == PathProfile.Legacy && StorageLock.Run(() => VfsManager.TryGetMount(systemPaths.AdminRoot, out _)) ? storage.Unmount() : ResultErr.CreateSuccess();
+            : systemPaths.Profile == PathProfile.Legacy && StorageLock.Run(() => VfsManager.TryGetMount(systemPaths.AdminRoot, out _)) ? UnmountForPower(forcedLoss) : ResultErr.CreateSuccess();
 #else
-        unmounted = StorageLock.Run(() => VfsManager.TryGetMount(systemPaths.AdminRoot, out _)) ? storage.Unmount() : ResultErr.CreateSuccess();
+        unmounted = StorageLock.Run(() => VfsManager.TryGetMount(systemPaths.AdminRoot, out _)) ? UnmountForPower(forcedLoss) : ResultErr.CreateSuccess();
 #endif
 #if !ZEHOS_INSTALLER
         if (!unmounted.IsOK()) StartAutomaticNetwork();
 #endif
+        // Erst hier (Review 6e, P3): Scheitert das Aushaengen (ein Programm haelt /data), laeuft das System weiter, die Vormerkung
+        // bleibt im Speicher und nichts ist verloren; eine Fehlerzeile vorher waere irrefuehrend.
+        if (unmounted.IsOK() && lostRevocations != null)
+        {
+            systemLog.Error("Storage", $"Energieaktion mit --force trotz ungesicherter Ruecknahmen; danach gelten die alten Freigaben: {lostRevocations}");
+            reportLoss?.Invoke($"Achtung: Zurueckgenommene Freigaben in Downloads liessen sich nicht speichern ({lostRevocations}). Die Vormerkung geht verloren, die alte Freigabe gilt nach dem Neustart.");
+        }
         return unmounted;
+    }
+
+    private ResultErr UnmountForPower(bool skipRevocationSave)
+    {
+        var hook = storage.BeforeUnmount;
+        if (!skipRevocationSave) return storage.Unmount();
+        // Der Speicherversuch ist eben gescheitert; der Haken liesse das Aushaengen sonst genau daran scheitern. Danach wieder scharf,
+        // auch wenn die Energieaktion scheitert und das System weiterlaeuft.
+        storage.BeforeUnmount = null;
+        try { return storage.Unmount(); }
+        finally { storage.BeforeUnmount = hook; }
     }
 
 #if ZEHOS_ROOT_PROFILE
@@ -642,7 +934,11 @@ public sealed class Kernel : Sys.Kernel
         return restored;
     }
 
-    private string? RunningAppReason() => packages?.RunningPackage is { } id ? $"Paket-App {id} laeuft;" : null;
+    private string? RunningAppReason() => packages?.RunningPackage is { } id ? $"Paket-App {id} laeuft;"
+#if ZEHOS_LINUX_RUN
+        : Runtime.CosmosLinuxRun.DataHeld ? "Linux-Programm laeuft;"
+#endif
+        : null;
 #endif
 
 #if !ZEHOS_INSTALLER

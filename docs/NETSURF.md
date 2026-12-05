@@ -1,6 +1,7 @@
 # NetSurf als Offline-Paket
 
-Stand: 15. November 2026. NetSurf 3.11 läuft als separates `wasm32-wasip1`-Paket im bestehenden wasm3-Loader.
+Stand: 15. November 2026. NetSurf 3.11 läuft als separates `wasm32-wasip1`-Paket im Wasm-Loader des Kernels (damals wasm3;
+seit N5-K Stufe 1 ist wasm3 entfernt, Pakete starten über WAMR-AOT, siehe `docs/PACKAGE_FORMAT.md`).
 HTML, CSS, Links, Zurück, Scrollen und Formulareingabe sind im ZehOS-Gast unter QEMU geprüft.
 GPL-Code bleibt im Paket. Der Kernel ergänzt allgemeine Text-/Zeigereingabe und lesende Dateistatusabfragen.
 NetSurf ist noch nicht im öffentlichen Paketkatalog veröffentlicht.
@@ -10,8 +11,8 @@ NetSurf ist noch nicht im öffentlichen Paketkatalog veröffentlicht.
 Die Linux-Bauanleitung steht in [experiments/NetSurf.Wasi/README.md](../experiments/NetSurf.Wasi/README.md).
 `python3 experiments/NetSurf.Wasi/build.py` lädt feste Quellen/Toolchain-Versionen mit SHA-256-Prüfung,
 wendet die Portpatches auf einen zum Patchsatz gehörenden Quellbaum an und liefert
-`experiments/NetSurf.Wasi/bin/package/`. Der CI-Job „NetSurf offline package“ baut denselben Stand und
-liefert diese Dateien als **unsigniertes** Artefakt `NetSurf-offline-files`.
+`experiments/NetSurf.Wasi/bin/package/`. Die CI baut diese Wasm-Fassung seit N5-K nicht mehr; der Workflow
+„Native packages“ baut stattdessen das native Paket `pkgs/netsurf` (Artefakt `native-netsurf`, unsigniert).
 
 Diese Dateien werden mit [build-package.py](../scripts/build-package.py) zu einem signierten Paket
 `netsurf` mit Einstieg `netsurf.wasm` zusammengefasst. Alle Ressourcen, Testseiten und Lizenztexte müssen
@@ -50,7 +51,8 @@ die HTTPS-Fehlerseite; diese drei Inhalte werden visuell geprüft. Drei Speicher
 ## Bisheriger Nachweis
 
 - 445 Hosttests mit Warnungen als Fehler bestanden; native Release- und Recovery-Builds ohne Warnungen.
-- Acht native Tests verwenden die echte C-Brücke mit wasm3: Ereignislayout, unaligned Pointer,
+- Acht native Tests verwendeten die damalige C-Brücke mit wasm3 (mit N5-K entfernt; Nachfolger
+  `scripts/tests/wamr-call-host.c`): Ereignislayout, unaligned Pointer,
   Speicherende/Überlauf, lesende Dateiabfragen und Paketpfadgrenzen. Zwei Tests sichern wiederholte Builds
   mit neuen bzw. zuvor fehlgeschlagenen Patches ab. Der Browserbuild führt einen nativen Eingabetest aus.
 - Linux-CI-Lauf [43743357576](https://github.com/peterzw98/ProjektZehOS/actions/runs/43743357576):

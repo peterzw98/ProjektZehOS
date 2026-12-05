@@ -49,7 +49,7 @@ internal static unsafe partial class WasmRuntime
         {
             first = watchdog.ShouldAbort(abortRun, abortClock());
             // Auch nach dem ersten Mal je Runde erneut setzen: Der Lauf loescht den Merker beim Start der Laufzeit, etwa
-            // wenn er waehrend des Ladens geschlossen wurde oder von AOT auf wasm3 zurueckfaellt.
+            // wenn er waehrend des Ladens geschlossen wurde.
             if (!first && !watchdog.IsAborting(abortRun)) return;
             NativeSetAbort(1);
         }

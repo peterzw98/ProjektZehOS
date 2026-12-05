@@ -145,15 +145,11 @@ internal static class CosmosNetworkProbe
 
     private static void CheckWasmNetwork()
     {
-        // Minimalmodul ruft net_open fuer den lokalen Testserver auf und liefert den WASI-Status.
-        byte[] module = Convert.FromHexString("0061736d01000000010e0260057f7f7f7f7f017f6000017f021501087a65686f735f7631086e65745f6f70656e00000302010105030100010707010372756e00010a14011200418001410841a08d01410041900110000b0b0f01004180010b0831302e302e322e32");
-        var deniedSession = new NetworkProbeSession(false);
-        var allowedSession = new NetworkProbeSession(true);
-        Check(ProjektZeh.Runtime.Wasm.WasmRuntime.Run(module, "run", 100000, deniedSession, out int deniedStatus, out _) == ProjektZeh.Runtime.Wasm.WasmStatus.Ok && deniedStatus == 2, "Wasm import denies network");
-        Check(ProjektZeh.Runtime.Wasm.WasmRuntime.Run(module, "run", 100000, allowedSession, out int allowedStatus, out _) == ProjektZeh.Runtime.Wasm.WasmStatus.Ok && allowedStatus == 0, "Wasm import allows network");
-        var denied = new ProjektZeh.Runtime.Wasm.WasmNetworkSession(new ProjektZeh.Runtime.Wasm.CosmosWasmNetworkConnector(), false);
+        // Den Wasm-Import net_open pruefte hier ein wasm3-Lauf mit Gas; er entfaellt mit wasm3 (N5-K Stufe 1).
+        // Das Netzrecht nativer Apps prueft N5-A; diese Probe prueft die Sitzung direkt.
+        var denied = new ProjektZeh.Runtime.Wasm.WasmNetworkSession(new ProjektZeh.Network.CosmosAppNetworkConnector(ProjektZeh.Runtime.Wasm.WasmNetworkSession.Quota), false);
         Check(denied.Open("10.0.2.2", 18080, 0, out _) == 2, "Wasm network capability");
-        var network = new ProjektZeh.Runtime.Wasm.WasmNetworkSession(new ProjektZeh.Runtime.Wasm.CosmosWasmNetworkConnector(), true);
+        var network = new ProjektZeh.Runtime.Wasm.WasmNetworkSession(new ProjektZeh.Network.CosmosAppNetworkConnector(ProjektZeh.Runtime.Wasm.WasmNetworkSession.Quota), true);
         Check(network.Open("10.0.2.2", 18080, 0, out int handle) == 0, "Wasm net open");
         var clock = Stopwatch.StartNew();
         int status;
@@ -178,7 +174,7 @@ internal static class CosmosNetworkProbe
         Check(eof && response.Contains("ZehOS network probe", StringComparison.Ordinal), "Wasm net response");
         Check(network.Close(handle) == 0 && network.CloseAll() == 0, "Wasm net close");
         // #834: net_open direkt nach net_close darf nicht an noch nicht aufgeraeumten Verbindungen des Workers scheitern (Grenze acht im Worker; die Verbindung "handle" aus dem Schritt davor ist bereits aufgeraeumt oder zaehlt mit: 1 + 7 = 8 reicht gerade, weil vor dem Einfuegen gezaehlt wird).
-        var rapid = new ProjektZeh.Runtime.Wasm.WasmNetworkSession(new ProjektZeh.Runtime.Wasm.CosmosWasmNetworkConnector(), true);
+        var rapid = new ProjektZeh.Runtime.Wasm.WasmNetworkSession(new ProjektZeh.Network.CosmosAppNetworkConnector(ProjektZeh.Runtime.Wasm.WasmNetworkSession.Quota), true);
         for (int i = 0; i < 7; i++)
         {
             Check(rapid.Open("10.0.2.2", 18080, 0, out int quick) == 0, "Wasm rapid open " + i);
@@ -187,7 +183,7 @@ internal static class CosmosNetworkProbe
         Check(rapid.CloseAll() == 0, "Wasm rapid cleanup");
         // Der Worker raeumt die geschlossenen Verbindungen erst spaeter ab; die Folgeschritte brauchen wieder freie Plaetze.
         clock.Restart();
-        var refillSession = new ProjektZeh.Runtime.Wasm.WasmNetworkSession(new ProjektZeh.Runtime.Wasm.CosmosWasmNetworkConnector(), true);
+        var refillSession = new ProjektZeh.Runtime.Wasm.WasmNetworkSession(new ProjektZeh.Network.CosmosAppNetworkConnector(ProjektZeh.Runtime.Wasm.WasmNetworkSession.Quota), true);
         int refill, again;
         while ((refill = refillSession.Open("10.0.2.2", 18080, 0, out again)) != 0 && clock.ElapsedMilliseconds < 60000) Thread.Sleep(20);
         Check(refill == 0, "Wasm open possible again after backlog " + refill);
@@ -195,7 +191,7 @@ internal static class CosmosNetworkProbe
         // Wartet auf die Rueckstandsverbindungen des Workers, damit der naechste Schritt (blockiertes Open, braucht einen freien
         // Platz) nicht an der Gesamtgrenze scheitert; 5 s sind ein grosszuegiger Erfahrungswert, keine gemessene Schranke.
         Thread.Sleep(5000);
-        var pending = new ProjektZeh.Runtime.Wasm.WasmNetworkSession(new ProjektZeh.Runtime.Wasm.CosmosWasmNetworkConnector(), true);
+        var pending = new ProjektZeh.Runtime.Wasm.WasmNetworkSession(new ProjektZeh.Network.CosmosAppNetworkConnector(ProjektZeh.Runtime.Wasm.WasmNetworkSession.Quota), true);
         Check(pending.Open("10.0.2.200", 18080, 0, out int blocked) == 0, "Wasm blocked open");
         Thread.Sleep(300);
         Check(pending.Status(blocked) == 6, "Wasm connect did not remain pending");
@@ -214,7 +210,7 @@ internal static class CosmosNetworkProbe
     private static void CheckWasmTls(byte[] probeCa)
     {
         var anchors = TlsTransport.LoadAnchors(probeCa);
-        var network = new ProjektZeh.Runtime.Wasm.WasmNetworkSession(new ProjektZeh.Runtime.Wasm.CosmosWasmNetworkConnector((host, deadline) =>
+        var network = new ProjektZeh.Runtime.Wasm.WasmNetworkSession(new ProjektZeh.Network.CosmosAppNetworkConnector(ProjektZeh.Runtime.Wasm.WasmNetworkSession.Quota, (host, deadline) =>
             TlsTransport.CreateClient(host, ProjektZeh.Security.CosmosSaltSource.Fill, anchors, ProjektZeh.SystemServices.SystemClock.UtcNow, true,
                 deadline)), true);
         int tls = ProjektZeh.Runtime.Wasm.WasmNetworkSession.FlagTls;
@@ -269,20 +265,6 @@ internal static class CosmosNetworkProbe
         Write("wasm-tls PASS");
     }
 #endif
-
-    private sealed class NetworkProbeSession(bool allowed) : ProjektZeh.Runtime.Wasm.IWasmSession
-    {
-        public string? Root => null;
-        public string? SaveRoot => null;
-        public bool AllowsNetwork => allowed;
-        public bool ShouldExit => false;
-        public uint TicksMilliseconds => 0;
-        public void Write(int fd, ReadOnlySpan<byte> data) { }
-        public void Present(ReadOnlySpan<uint> pixels, int width, int height, int tic, bool test) { }
-        public int PollKey() => -1;
-        public bool TryReadEvent(out ProjektZeh.Runtime.Wasm.WasmInputEvent value) { value = default; return false; }
-        public bool SetPointerCapture(bool enabled) => false;
-    }
 #endif
 #if ZEHOS_NETWORK_TLS_PROBE
     private static bool IsCancellation(Exception exception)

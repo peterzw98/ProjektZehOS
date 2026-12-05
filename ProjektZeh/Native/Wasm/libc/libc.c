@@ -1,4 +1,4 @@
-// ZehOS: minimale C-Laufzeit fuer den statisch gebundenen wasm3-Kern.
+// ZehOS: minimale C-Laufzeit fuer die statisch gebundene Wasm-Laufzeit (WAMR; bis N5-K Stufe 1 wasm3).
 // floor(f), ceil(f), trunc(f) und sqrt(f) stellt Cosmos bereits bereit; sie werden nicht erneut definiert.
 // memcpy, memmove, memset und memcmp kommen standardkonform aus Cosmos (siehe string.h).
 
@@ -156,7 +156,7 @@ void* realloc(void* pointer, size_t size)
 
 _Noreturn void abort(void)
 {
-    __cosmos_serial_write("[wasm3] abort\n");
+    __cosmos_serial_write("[wasm] abort\n");
     for (;;) __asm__ volatile("cli; hlt");
 }
 

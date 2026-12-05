@@ -2,10 +2,11 @@
 """Misst die Bildzeit einer Paket-App und ihre Anteile (frametimes on) in einer frischen QEMU-Platte.
 
 Standard ist das veroeffentlichte Doom 1.1.0 aus dem Branch packages; das ISO muss dessen Herausgeberschluessel
-vertrauen (normaler Build). Doom laeuft ohne Eingabe im Titel-/Demoablauf, damit die Messung reproduzierbar bleibt.
+vertrauen (normaler Build). Seit N5-K Stufe 1 (ohne wasm3) startet es nur mit .aot; das veroeffentlichte Paket hat
+keins, gemessen wird deshalb mit --package und --aot-file. Doom laeuft ohne Eingabe im Titel-/Demoablauf, damit die Messung reproduzierbar bleibt.
 Mit --package/--key wird stattdessen ein lokal mit einem Testschluessel signiertes Paket verwendet (ISO mit
--p:ZehOSPackageKeyPath=<Test-public.b64>), optional mit --aot-file. --aot on|off sendet vor dem Start
-"wasmaot on|off" und bricht ab, wenn die App nicht unter der verlangten Laufzeit startet (AOT ist Standard). --start-keys tippt nach dem ersten Bild Tasten (ClassiCube: ret
+-p:ZehOSPackageKeyPath=<Test-public.b64>), mit --aot-file. Der Lauf bricht ab, wenn die App nicht unter AOT startet
+(keine oder eine andere Zeile "WASM Start <id> Laufzeit=..."). --start-keys tippt nach dem ersten Bild Tasten (ClassiCube: ret
 startet Singleplayer aus dem Launcher). --background busy startet vorher eine rechnende Hintergrundaufgabe
 (tasks start busy; Beleg nur als Foto, die Shell meldet das nicht seriell). Jeder der --runs Laeufe bekommt eine
 frische Platte.
@@ -45,7 +46,6 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--min-kernel", help="an build-package.py package durchgereicht")
     parser.add_argument("--network", action="store_true", help="an build-package.py package durchgereicht")
     parser.add_argument("--aot-file", type=Path, help="an build-package.py package durchgereicht (Beleg .json daneben)")
-    parser.add_argument("--aot", choices=["on", "off"], default="off")
     parser.add_argument("--start-keys", nargs="*", default=[],
                         help="QMP-Tasten nach dem ersten Bild, etwa ret; shift-f drueckt beide zusammen, "
                              "wait:<s> wartet dazwischen (Welt laden)")
@@ -110,16 +110,15 @@ def seed(args: argparse.Namespace, work: Path) -> Path:
 
 
 def shell_setup(args: argparse.Namespace) -> list[str]:
-    """Shellbefehle vor dem App-Start: Messung an, Laufzeit ausdruecklich waehlen (Kernelstandard ist AOT), wahlweise rechnende Hintergrundlast."""
-    return ["frametimes on", f"wasmaot {args.aot}",
+    """Shellbefehle vor dem App-Start: Messung an, wahlweise rechnende Hintergrundlast."""
+    return ["frametimes on",
             *([f"tasks start {args.background}"] if args.background else [])]
 
 
-def check_engine(aot: str, engines: list[str]) -> None:
-    """Bricht ab, wenn die App nicht durchgehend unter der verlangten Laufzeit lief; sonst misst ein Rueckfall still die andere."""
-    expected = "aot" if aot == "on" else "wasm3"
-    if not engines or any(engine.split()[:1] != [expected] for engine in engines):
-        raise RuntimeError(f"--aot {aot}, aber Laufzeit={engines or 'keine Zeile WASM Start'}")
+def check_engine(engines: list[str]) -> None:
+    """Bricht ab, wenn die App nicht durchgehend unter AOT lief (seit N5-K Stufe 1 die einzige Laufzeit)."""
+    if not engines or any(engine.split()[:1] != ["aot"] for engine in engines):
+        raise RuntimeError(f"AOT verlangt, aber Laufzeit={engines or 'keine Zeile WASM Start'}")
 
 
 def run(args: argparse.Namespace, seed_dir: Path, work: Path) -> list[str]:
@@ -143,7 +142,7 @@ def run(args: argparse.Namespace, seed_dir: Path, work: Path) -> list[str]:
         log = (work / "serial.log").read_text(encoding="utf-8", errors="replace")[mark:]
         engine = re.search(rf"WASM Start {re.escape(args.id)} Laufzeit=([^\r\n]*)", log)
         print(f"Laufzeit: {engine.group(1) if engine else 'keine Zeile WASM Start'}", flush=True)
-        check_engine(args.aot, re.findall(rf"WASM Start {re.escape(args.id)} Laufzeit=([^\r\n]*)", log))
+        check_engine(re.findall(rf"WASM Start {re.escape(args.id)} Laufzeit=([^\r\n]*)", log))
         if args.start_keys:
             # Der Launcher von ClassiCube nimmt Eingaben erst nach einigen Sekunden an (siehe test-classicube-desktop.py).
             time.sleep(3)
@@ -195,12 +194,12 @@ def main() -> int:
     if args.runs > 1:
         known = [value for value in medians if value is not None]
         overall = f"{statistics.median(known)} ms" if known else "-"
-        print(f"Zusammenfassung {args.id} aot={args.aot} accel={args.accel}: Bildzeit-Median letztes Fenster je Lauf "
+        print(f"Zusammenfassung {args.id} accel={args.accel}: Bildzeit-Median letztes Fenster je Lauf "
               f"{medians} ms, Median ueber Laeufe {overall}", flush=True)
     # Peters Messlatte fuer ClassiCube (18.11.2026): Mittelwert der Bilder je Sekunde, nicht Median der Bildzeit.
     known_fps = [value for value in averages if value is not None]
     mean_fps = f"{statistics.mean(known_fps):.1f}" if known_fps else "-"
-    print(f"Durchschnitt {args.id} aot={args.aot} accel={args.accel} move={args.move}: avg fps letztes Fenster je Lauf "
+    print(f"Durchschnitt {args.id} accel={args.accel} move={args.move}: avg fps letztes Fenster je Lauf "
           f"{averages}, Mittel {mean_fps}", flush=True)
     return 0 if all(any(line.startswith("Anteile") for line in lines) for lines in results) else 1
 

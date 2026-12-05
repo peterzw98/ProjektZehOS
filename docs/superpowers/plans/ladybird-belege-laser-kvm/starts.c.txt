@@ -1,0 +1,58 @@
+// Messprogramm lbkvm (N2-Z): WARM Aufwaermstarts, dann N Starts von sich selbst; vorher/nachher sysinfo.
+// MODE 0: posix_spawn (vfork+execve), 1: fork+_exit, 2: vfork+_exit, 3: pthread create/join, 4: fork+execve.
+// Im Messbau erzwingt jedes sysinfo eine GC-Sammlung (und schreibt im Zaehlbau eine ALLOC-Zeile).
+#define _GNU_SOURCE
+#include <pthread.h>
+#include <spawn.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/sysinfo.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+extern char **environ;
+static char self[256];
+static void *nop(void *a) { return a; }
+static int one(void)
+{
+    char *av[] = { self, "kind", 0 };
+    pid_t p = 0;
+    int st = 0;
+    if (MODE == 3) { pthread_t t; return pthread_create(&t, 0, nop, 0) || pthread_join(t, 0); }
+    if (MODE == 0) { if (posix_spawn(&p, self, 0, 0, av, environ)) return 1; }
+    else {
+        p = MODE == 2 ? vfork() : fork();
+        if (p == 0) { if (MODE == 4) execve(self, av, environ); _exit(MODE == 4 ? 9 : 0); }
+        if (p < 0) return 2;
+    }
+    if (waitpid(p, &st, 0) != p) return 3;
+    return WIFEXITED(st) && WEXITSTATUS(st) == 0 ? 0 : 4;
+}
+static long long freekib(void)
+{
+    struct timespec t = { 0, 500 * 1000 * 1000 };
+    struct sysinfo s;
+    nanosleep(&t, 0);
+    sysinfo(&s);              // erste Sammlung
+    nanosleep(&t, 0);
+    sysinfo(&s);              // zweite: gemessener Wert
+    return (long long)s.freeram * s.mem_unit / 1024;
+}
+static long ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000 + t.tv_nsec / 1000000; }
+int main(int argc, char **argv)
+{
+    if (argc > 1 && !strcmp(argv[1], "kind")) return 0;
+    ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
+    if (n <= 0) { puts("kein exe"); return 1; }
+    self[n] = 0;
+    for (int i = 0; i < WARM; i++) if (one()) { printf("fehler warm %d\n", i); fflush(stdout); return 1; }
+    long long a = freekib();
+    printf("vor free_kib=%lld exe=%s\n", a, self); fflush(stdout);
+    long t0 = ms();
+    for (int i = 0; i < N; i++) if (one()) { printf("fehler lauf %d\n", i); fflush(stdout); return 1; }
+    long dt = ms() - t0;
+    long long b = freekib();
+    printf("ergebnis mode=%d warm=%d n=%d free_vor_kib=%lld free_nach_kib=%lld verlust_kib=%lld ms=%ld\n", MODE, WARM, N, a, b, a - b, dt);
+    fflush(stdout);
+    return 0;
+}

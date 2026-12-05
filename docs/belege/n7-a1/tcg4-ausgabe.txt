@@ -1,0 +1,36 @@
+### Lauf 1: LINUXRUN BEGIN /data/t/jitprobe
+JITPROBE start cpus=3
+JITPROBE rx-flip ok wert=0x1234567
+JITPROBE repatch ok runden=10000 falsch=0 errno=0 ns_je_paar=89525 gesamt_ms=1223
+JITPROBE cross-cpu ok runden=10000 aufrufe=10000 patches=9999 falsch=0 lesen_falsch=0 errno=0 bindung_a=38 bindung_b=38 cpus_a=0x7 cpus_b=0x7 fremd=9993 stale=9985 ns_je_paar=109115 gesamt_ms=6083
+JITPROBE wx-refused ok mmap_errno=12 mprotect_errno=12
+JITPROBE nx-fault ok si_code=2 si_addr_off=0 kind_signal=11 kind_exit=-1
+JITPROBE nx-flip ok kinder=10 bestanden=10 fremd=10 alle SIGSEGV mit si_code=2
+JITPROBE memfd-dual ok runden=100 falsch=0
+JITPROBE pkey ok rc=-1 errno=38
+JITPROBE ende ok fehler=0
+LINUXRUN END exit 0
+### Lauf 2: LINUXRUN BEGIN /data/t/jitprobe
+JITPROBE start cpus=3
+JITPROBE rx-flip ok wert=0x1234567
+JITPROBE repatch ok runden=10000 falsch=0 errno=0 ns_je_paar=75800 gesamt_ms=1065
+JITPROBE cross-cpu ok runden=10000 aufrufe=10000 patches=9999 falsch=0 lesen_falsch=0 errno=0 bindung_a=38 bindung_b=38 cpus_a=0x7 cpus_b=0x7 fremd=9995 stale=9983 ns_je_paar=106801 gesamt_ms=5889
+JITPROBE wx-refused ok mmap_errno=12 mprotect_errno=12
+JITPROBE nx-fault ok si_code=2 si_addr_off=0 kind_signal=11 kind_exit=-1
+JITPROBE nx-flip ok kinder=10 bestanden=10 fremd=10 alle SIGSEGV mit si_code=2
+JITPROBE memfd-dual ok runden=100 falsch=0
+JITPROBE pkey ok rc=-1 errno=38
+JITPROBE ende ok fehler=0
+LINUXRUN END exit 0
+### Lauf 3: LINUXRUN BEGIN /data/t/jitprobe
+JITPROBE start cpus=3
+JITPROBE rx-flip ok wert=0x1234567
+JITPROBE repatch ok runden=10000 falsch=0 errno=0 ns_je_paar=77669 gesamt_ms=1097
+JITPROBE cross-cpu ok runden=10000 aufrufe=10000 patches=9999 falsch=0 lesen_falsch=0 errno=0 bindung_a=38 bindung_b=38 cpus_a=0x7 cpus_b=0x7 fremd=9993 stale=9979 ns_je_paar=107010 gesamt_ms=5946
+JITPROBE wx-refused ok mmap_errno=12 mprotect_errno=12
+JITPROBE nx-fault ok si_code=2 si_addr_off=0 kind_signal=11 kind_exit=-1
+JITPROBE nx-flip ok kinder=10 bestanden=10 fremd=10 alle SIGSEGV mit si_code=2
+JITPROBE memfd-dual ok runden=100 falsch=0
+JITPROBE pkey ok rc=-1 errno=38
+JITPROBE ende ok fehler=0
+LINUXRUN END exit 0

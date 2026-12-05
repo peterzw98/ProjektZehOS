@@ -1,0 +1,1765 @@
+diff --git a/UI/ZehOS/AddressBar.h b/UI/ZehOS/AddressBar.h
+deleted file mode 100644
+index 6d6a32f..0000000
+--- a/UI/ZehOS/AddressBar.h
++++ /dev/null
+@@ -1,152 +0,0 @@
+-/* SPDX-License-Identifier: BSD-2-Clause */
+-#pragma once
+-
+-#include <AK/StringBuilder.h>
+-#include <AK/Utf8View.h>
+-#include <Hub/View.h>
+-#include <LibWebCommon/Page/InputEvent.h>
+-#include <LibWebView/URL.h>
+-#include <ft2build.h>
+-#include FT_FREETYPE_H
+-
+-namespace ZehOS {
+-
+-class AddressBar {
+-public:
+-    static constexpr int height = 26;
+-
+-    AddressBar()
+-    {
+-        if (FT_Init_FreeType(&m_library) != 0
+-            || FT_New_Face(m_library, "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", 0, &m_font) != 0
+-            || FT_Set_Pixel_Sizes(m_font, 0, 14) != 0)
+-            warnln("ZehOS: Schrift der Adresszeile konnte nicht geladen werden.");
+-    }
+-
+-    ~AddressBar()
+-    {
+-        if (m_font)
+-            FT_Done_Face(m_font);
+-        if (m_library)
+-            FT_Done_FreeType(m_library);
+-    }
+-
+-    bool active() const { return m_active; }
+-    bool take_redraw() { return exchange(m_redraw, false); }
+-
+-    void dismiss()
+-    {
+-        if (exchange(m_active, false))
+-            m_redraw = true;
+-    }
+-
+-    bool handle_key(Hub::View& view, Web::KeyEvent const& event)
+-    {
+-        using namespace Web::UIEvents;
+-        auto key = event.key;
+-        if (key == Key_L && event.modifiers == Mod_Ctrl) {
+-            if (!event.repeat) {
+-                m_text.clear();
+-                auto url = view.url();
+-                for (auto code_point : Utf8View(url.serialize()))
+-                    m_text.append(code_point);
+-                m_active = true;
+-                m_selected = true;
+-                m_invalid = false;
+-                m_redraw = true;
+-            }
+-            return true;
+-        }
+-        if (!m_active) {
+-            if (event.modifiers == Mod_Alt && (key == Key_Left || key == Key_Right)) {
+-                if (!event.repeat)
+-                    view.traverse_the_history_by_delta(key == Key_Left ? -1 : 1);
+-                return true;
+-            }
+-            if (key == Key_F5 && event.modifiers == Mod_None) {
+-                if (!event.repeat)
+-                    view.reload();
+-                return true;
+-            }
+-            return false;
+-        }
+-
+-        if (key == Key_Escape) {
+-            dismiss();
+-        } else if (key == Key_Return) {
+-            StringBuilder typed;
+-            for (auto code_point : m_text)
+-                typed.append_code_point(code_point);
+-            if (auto url = WebView::sanitize_url(typed.string_view()); url.has_value()) {
+-                dismiss();
+-                view.load(*url);
+-            } else {
+-                m_invalid = true;
+-                m_redraw = true;
+-            }
+-        } else if (key == Key_Backspace || (event.should_insert_text && event.code_point >= 32)) {
+-            if (exchange(m_selected, false))
+-                m_text.clear();
+-            else if (key == Key_Backspace && !m_text.is_empty())
+-                m_text.take_last();
+-            if (key != Key_Backspace && m_text.size() < 2048)
+-                m_text.append(event.code_point);
+-            m_invalid = false;
+-            m_redraw = true;
+-        }
+-        return true;
+-    }
+-
+-    void paint(u32* pixels, int width, int rows, int stride) const
+-    {
+-        if (!m_active || width < 24 || rows < height)
+-            return;
+-
+-        auto background = m_invalid ? 0x00602323u : 0x0012293fu;
+-        for (int y = 0; y < height; ++y)
+-            for (int x = 0; x < width; ++x)
+-                pixels[y * stride + x] = background;
+-
+-        if (!m_font)
+-            return;
+-        auto count = static_cast<size_t>((width - 20) / 9);
+-        auto first = m_text.size() > count ? m_text.size() - count : 0;
+-        int cursor = 10;
+-        for (size_t i = first; i < m_text.size() && cursor < width - 10; ++i) {
+-            if (FT_Load_Char(m_font, m_text[i], FT_LOAD_RENDER) != 0)
+-                continue;
+-            auto const& glyph = *m_font->glyph;
+-            if (glyph.bitmap.pixel_mode == FT_PIXEL_MODE_GRAY && glyph.bitmap.pitch > 0) {
+-                for (unsigned row = 0; row < glyph.bitmap.rows; ++row) {
+-                    auto y = 18 - glyph.bitmap_top + static_cast<int>(row);
+-                    if (y < 0 || y >= height)
+-                        continue;
+-                    for (unsigned column = 0; column < glyph.bitmap.width; ++column) {
+-                        auto x = cursor + glyph.bitmap_left + static_cast<int>(column);
+-                        if (x < 0 || x >= width)
+-                            continue;
+-                        unsigned alpha = glyph.bitmap.buffer[row * glyph.bitmap.pitch + column];
+-                        unsigned shade = (m_selected ? 180 : 255) * alpha / 255;
+-                        auto mix = [&](unsigned shift) { return shade + ((background >> shift) & 255) * (255 - alpha) / 255; };
+-                        pixels[y * stride + x] = (mix(16) << 16) | (mix(8) << 8) | mix(0);
+-                    }
+-                }
+-            }
+-            cursor += static_cast<int>(glyph.advance.x / 64);
+-        }
+-        if (!m_selected && cursor < width)
+-            for (int y = 6; y < 21; ++y)
+-                pixels[y * stride + cursor] = 0x00ffffff;
+-    }
+-
+-private:
+-    FT_Library m_library { nullptr };
+-    FT_Face m_font { nullptr };
+-    Vector<u32> m_text;
+-    bool m_active { false };
+-    bool m_selected { false };
+-    bool m_invalid { false };
+-    bool m_redraw { false };
+-};
+-
+-}
+diff --git a/UI/ZehOS/CMakeLists.txt b/UI/ZehOS/CMakeLists.txt
+index 66be815..d6f64b0 100644
+--- a/UI/ZehOS/CMakeLists.txt
++++ b/UI/ZehOS/CMakeLists.txt
+@@ -1,5 +1,5 @@
+ find_library(ZEHOS_WINDOW_LIBRARY NAMES zehos REQUIRED)
+ find_package(Freetype REQUIRED)
+-add_executable(ladybird-zehos main.cpp)
++add_executable(ladybird-zehos main.cpp Chrome.cpp)
+ target_include_directories(ladybird-zehos PRIVATE "${LADYBIRD_SOURCE_DIR}/Services")
+ target_link_libraries(ladybird-zehos PRIVATE hubservice LibCore LibGfx LibMain LibURL LibWebView Freetype::Freetype "${ZEHOS_WINDOW_LIBRARY}")
+diff --git a/UI/ZehOS/Chrome.cpp b/UI/ZehOS/Chrome.cpp
+new file mode 100644
+index 0000000..25519b5
+--- /dev/null
++++ b/UI/ZehOS/Chrome.cpp
+@@ -0,0 +1,192 @@
++/* SPDX-License-Identifier: BSD-2-Clause */
++
++#include "Chrome.h"
++#include <AK/StringBuilder.h>
++#include <AK/Utf8View.h>
++#include <LibWebView/URL.h>
++#include <chrono>
++#include <cstring>
++#include <zehos/zehos.h>
++
++namespace ZehOS {
++
++namespace {
++
++long long now_ms()
++{
++    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
++}
++
++std::vector<uint32_t> code_points(StringView text)
++{
++    std::vector<uint32_t> out;
++    for (auto code_point : Utf8View(text))
++        out.push_back(code_point);
++    return out;
++}
++
++// Ohne Schriftdatei bleibt die Leiste bedienbar, nur ohne Text.
++class NoFont final : public Draw::Font {
++protected:
++    void load(uint32_t, Draw::Glyph& glyph) override { glyph.advance = 7; }
++};
++
++}
++
++Chrome::Chrome(ChromeLevel level)
++    : m_font([]() -> std::unique_ptr<Draw::Font> {
++        auto font = std::make_unique<Draw::FreeTypeFont>("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 13);
++        if (font->ok())
++            return font;
++        warnln("ZehOS: Schrift der Leiste konnte nicht geladen werden.");
++        return std::make_unique<NoFont>();
++    }())
++    , m_bar(level, *m_font, false)
++{
++}
++
++Chrome::~Chrome() = default;
++
++void Chrome::update(Hub::ViewState const& state)
++{
++    auto url = state.url.serialize();
++    m_bar.update(code_points(url.bytes_as_string_view()), state.is_loading, state.can_navigate_back, state.can_navigate_forward, now_ms());
++}
++
++void Chrome::tick()
++{
++    m_bar.tick(now_ms());
++}
++
++bool Chrome::take_redraw()
++{
++    if (!m_bar.take_redraw())
++        return false;
++    m_cache_valid = false;
++    return true;
++}
++
++bool Chrome::handle_key(Hub::View& view, Web::KeyEvent const& event)
++{
++    using namespace Web::UIEvents;
++    using Key = ChromeBar::Key;
++    auto key = event.key;
++    auto modifiers = event.modifiers;
++    auto bar_key = Key::Other;
++    if (key == Key_L && modifiers == Mod_Ctrl)
++        bar_key = Key::FocusAddress;
++    else if (key == Key_A && modifiers == Mod_Ctrl)
++        bar_key = Key::SelectAll;
++    else if (modifiers == Mod_Alt && key == Key_Left)
++        bar_key = Key::HistoryBack;
++    else if (modifiers == Mod_Alt && key == Key_Right)
++        bar_key = Key::HistoryForward;
++    else if (key == Key_F5 && modifiers == Mod_None)
++        bar_key = Key::Reload;
++    else if (key == Key_Escape)
++        bar_key = Key::Escape;
++    else if (key == Key_Return)
++        bar_key = Key::Return;
++    else if (key == Key_Backspace)
++        bar_key = Key::Backspace;
++    else if (key == Key_Delete)
++        bar_key = Key::Delete;
++    else if (key == Key_Tab)
++        bar_key = (modifiers & Mod_Shift) ? Key::BackTab : Key::Tab;
++    else if (key == Key_Left && !(modifiers & (Mod_Ctrl | Mod_Alt)))
++        bar_key = Key::Left;
++    else if (key == Key_Right && !(modifiers & (Mod_Ctrl | Mod_Alt)))
++        bar_key = Key::Right;
++    else if (key == Key_Home)
++        bar_key = Key::Home;
++    else if (key == Key_End)
++        bar_key = Key::End;
++    else if (event.should_insert_text && event.code_point >= 32)
++        bar_key = Key::Text;
++
++    auto result = m_bar.handle_key(bar_key, event.code_point, event.repeat);
++    run(view, result.command);
++    return result.consumed;
++}
++
++bool Chrome::handle_mouse(Hub::View& view, int x, int y, u8 zehos_event_type, u8 buttons)
++{
++    using Pointer = ChromeBar::Pointer;
++    ChromeBar::Result result;
++    switch (zehos_event_type) {
++    case ZEHOS_EV_POINTER_MOVE:
++        result = m_bar.handle_pointer(Pointer::Move, x, y, 0);
++        break;
++    case ZEHOS_EV_BUTTON_DOWN:
++        result = m_bar.handle_pointer(Pointer::Down, x, y, buttons);
++        break;
++    case ZEHOS_EV_BUTTON_UP:
++        result = m_bar.handle_pointer(Pointer::Up, x, y, buttons);
++        break;
++    default:
++        // Mausrad ueber der Leiste: verbraucht, ohne Wirkung.
++        return y >= 0 && y < height();
++    }
++    run(view, result.command);
++    return result.consumed;
++}
++
++void Chrome::run(Hub::View& view, ChromeBar::Command command)
++{
++    using Command = ChromeBar::Command;
++    switch (command) {
++    case Command::None:
++        break;
++    case Command::Back:
++        view.traverse_the_history_by_delta(-1);
++        break;
++    case Command::Forward:
++        view.traverse_the_history_by_delta(1);
++        break;
++    case Command::Reload:
++        view.reload();
++        break;
++    case Command::Stop:
++        view.stop_loading();
++        break;
++    case Command::Load: {
++        StringBuilder typed;
++        bool has_space = false;
++        for (auto code_point : m_bar.text()) {
++            typed.append_code_point(code_point);
++            has_space |= code_point == ' ';
++        }
++        if (auto url = WebView::sanitize_url(typed.string_view()); url.has_value()) {
++            m_bar.close();
++            view.load(*url);
++        } else {
++            // Vor N7-B3 (Suche) bleibt eine nicht aufbereitbare Eingabe rot stehen, wie in N6-E3.
++            m_bar.reject(code_points(has_space ? "Keine gültige Adresse: Leerzeichen in der Eingabe. Esc verwirft."sv
++                                               : "Keine gültige Adresse. Esc verwirft."sv));
++        }
++        break;
++    }
++    }
++}
++
++void Chrome::paint(u32* pixels, int width, int rows, int stride) const
++{
++    int chrome_rows = height();
++    if (width <= 0 || rows < chrome_rows)
++        return;
++    if (m_bar.invalid()) {
++        // Mit Sprechblase direkt ins Bild, sie liegt ueber der Seite (selten, kein Zwischenspeicher).
++        m_bar.paint(pixels, width, rows, stride);
++        return;
++    }
++    if (!m_cache_valid || m_bar.redraw_pending() || m_cache_width != width) {
++        m_cache.resize(static_cast<size_t>(width) * chrome_rows);
++        m_bar.paint(m_cache.data(), width, chrome_rows, width);
++        m_cache_width = width;
++        m_cache_valid = true;
++    }
++    for (int y = 0; y < chrome_rows; ++y)
++        std::memcpy(pixels + static_cast<size_t>(y) * stride, m_cache.data() + static_cast<size_t>(y) * width, width * sizeof(u32));
++}
++
++}
+diff --git a/UI/ZehOS/Chrome.h b/UI/ZehOS/Chrome.h
+new file mode 100644
+index 0000000..073523c
+--- /dev/null
++++ b/UI/ZehOS/Chrome.h
+@@ -0,0 +1,43 @@
++/* SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++
++// Browserleiste des ZehOS-Frontends (N7-B1). Schnittstelle laut Plan N7-B (verbindlich fuer B2 bis B6);
++// die Logik steckt Ladybird-frei in ChromeBar.h, hier wird sie an Hub::View und Web::KeyEvent angeschlossen.
++
++#include "ChromeBar.h"
++#include <memory>
++#include <Hub/View.h>
++#include <LibWebCommon/Page/InputEvent.h>
++
++namespace ZehOS {
++
++class Chrome {
++public:
++    explicit Chrome(ChromeLevel);
++    ~Chrome();
++
++    int height() const { return m_bar.height(); }                                  // 44, 84 oder 116 (Raster oben)
++    void update(Hub::ViewState const&);                                             // URL, Laden, Zurueck/Vor
++    bool handle_key(Hub::View&, Web::KeyEvent const&);                             // true: verbraucht, nicht an die Seite
++    bool handle_mouse(Hub::View&, int x, int y, u8 zehos_event_type, u8 buttons);  // true: y < height()
++    bool editing() const { return m_bar.editing(); }                               // offene Zeile <=> Zeigerfang
++    bool take_redraw();
++    void paint(u32* pixels, int width, int rows, int stride) const;                // Zeilen 0 .. height()-1, Sprechblase darunter
++
++    // Ergaenzungen zum Plan: Ladebalken weiterschalten (16-ms-Takt des Frontends) und Zeile schliessen (ZEHOS_EV_RESET).
++    void tick();
++    void dismiss() { m_bar.close(); }
++
++private:
++    void run(Hub::View&, ChromeBar::Command);
++
++    std::unique_ptr<Draw::Font> m_font;
++    mutable ChromeBar m_bar;
++    // Leistenbild ohne Sprechblase; neu gerechnet nur bei Aenderung oder anderer Breite. Jedes Seitenbild kopiert es nur
++    // (unter TCG kostet das Zeichnen der Leiste rund 2 ms, B-A5).
++    mutable std::vector<u32> m_cache;
++    mutable int m_cache_width { 0 };
++    mutable bool m_cache_valid { false };
++};
++
++}
+diff --git a/UI/ZehOS/ChromeBar.h b/UI/ZehOS/ChromeBar.h
+new file mode 100644
+index 0000000..b7b1414
+--- /dev/null
++++ b/UI/ZehOS/ChromeBar.h
+@@ -0,0 +1,537 @@
++/* SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++
++// Kern der ZehOS-Browserleiste (N7-B1): Raster, Zustaende, Tastatur, Zeiger und Zeichnen der Werkzeugleiste.
++// Ohne AK und ohne Ladybird-Typen, damit der Hosttest (pkgs/ladybird/tests/chrome-draw) ihn ohne Ladybird-Bau prueft.
++// Chrome.h/.cpp setzen Hub::View, Web::KeyEvent und WebView::sanitize_url darauf.
++// Raster (Entwurf, Abschnitt "Raster"): P1 Leiste 0-43; P3 Tabs 0-39, Leiste 40-83, Lesezeichen 84-115.
++// Knoepfe bei x 8, 44, 80 (32 x 32), Feld ab x 124 bis 8 px vor dem rechten Rand.
++
++#include "ChromeDraw.h"
++#include "ChromeIcons.h"
++
++#include <vector>
++
++namespace ZehOS {
++
++// Farben aus ladybird-browser-ui.html (:root .dark / .light). shadow traegt im oberen Byte die Deckkraft
++// (dunkel rgba(0,0,0,.5), hell rgba(20,30,45,.2)); alle anderen Werte sind 0x00RRGGBB.
++struct ChromeTheme {
++    uint32_t frame, tab_hover, bar, field, field_edit, field_invalid, line, text, muted, hover, press, accent, on_accent, danger, shadow;
++};
++
++inline ChromeTheme const& chrome_theme(bool dark)
++{
++    static constexpr ChromeTheme dark_theme { 0x181a1f, 0x23262c, 0x2b2e35, 0x1d2025, 0x1d2025, 0x3b2222, 0x3b404a, 0xeceef1,
++        0xa2a9b4, 0x3a3e47, 0x474c57, 0x6cb0ff, 0x0a1626, 0xff9086, 0x80000000 };
++    static constexpr ChromeTheme light_theme { 0xe5e9ee, 0xd8dde4, 0xffffff, 0xeef1f5, 0xffffff, 0xfdeceb, 0xd3d9e0, 0x1b1f24,
++        0x59626c, 0xe4e8ed, 0xd3d9e0, 0x0a5fd0, 0xffffff, 0xb3261e, 0x33141e2d };
++    return dark ? dark_theme : light_theme;
++}
++
++enum class ChromeLevel : uint8_t { P1, P2, P3 };
++
++class ChromeBar {
++public:
++    static constexpr int bar_height = 44;
++    static constexpr int load_steps = 8;
++    static constexpr int load_step_ms = 400; // eine Stufe je 400 ms, also hoechstens alle 120 ms neu zeichnen (Plan: >= 120 ms)
++
++    // Tasten, wie Chrome.cpp sie aus Web::KeyEvent ableitet.
++    enum class Key : uint8_t { Other, Text, Backspace, Delete, Left, Right, Home, End, Return, Escape, Tab, BackTab, FocusAddress,
++        SelectAll, HistoryBack, HistoryForward, Reload };
++    enum class Command : uint8_t { None, Back, Forward, Reload, Stop, Load };
++    enum class Pointer : uint8_t { Move, Down, Up };
++    enum class Part : uint8_t { None, Back, Forward, Reload, Field };
++
++    struct Result {
++        bool consumed { false };
++        Command command { Command::None };
++    };
++
++    ChromeBar(ChromeLevel level, Draw::Font& font, bool dark)
++        : m_level(level)
++        , m_font(font)
++        , m_theme(chrome_theme(dark))
++    {
++    }
++
++    ChromeLevel level() const { return m_level; }
++    int height() const { return m_level == ChromeLevel::P1 ? 44 : m_level == ChromeLevel::P2 ? 84 : 116; }
++    int bar_top() const { return m_level == ChromeLevel::P1 ? 0 : 40; }
++    bool editing() const { return m_editing; }
++    bool invalid() const { return m_invalid; }
++    bool loading() const { return m_loading; }
++    Part focus() const { return m_focus; }
++    Part hover() const { return m_hover; }
++    Part pressed() const { return m_pressed; }
++    int load_step() const { return m_load_step; }
++    size_t cursor() const { return m_cursor; }
++    bool selected() const { return m_selected; }
++    std::vector<uint32_t> const& text() const { return m_text; }
++    std::vector<uint32_t> const& url() const { return m_url; }
++    bool redraw_pending() const { return m_redraw; }
++    bool take_redraw()
++    {
++        bool redraw = m_redraw;
++        m_redraw = false;
++        return redraw;
++    }
++
++    // Stand der Seite (aus Hub::ViewState). now_ms: monotone Zeit fuer den Ladebalken.
++    void update(std::vector<uint32_t> url, bool loading, bool can_back, bool can_forward, long long now_ms)
++    {
++        if (url != m_url) {
++            m_url = std::move(url);
++            m_redraw = true;
++        }
++        if (loading != m_loading) {
++            m_loading = loading;
++            m_load_start_ms = now_ms;
++            m_load_step = loading ? 1 : 0;
++            m_redraw = true;
++        }
++        if (can_back != m_can_back || can_forward != m_can_forward) {
++            m_can_back = can_back, m_can_forward = can_forward;
++            if ((m_focus == Part::Back && !can_back) || (m_focus == Part::Forward && !can_forward))
++                m_focus = Part::Field;
++            m_redraw = true;
++        }
++    }
++
++    // Ladebalken: 8 feste Stufen; neu gezeichnet wird nur, wenn die Stufe wechselt.
++    void tick(long long now_ms)
++    {
++        if (!m_loading)
++            return;
++        long long step = 1 + (now_ms - m_load_start_ms) / load_step_ms;
++        if (step > load_steps - 1)
++            step = load_steps - 1;
++        if (step != m_load_step) {
++            m_load_step = static_cast<int>(step);
++            m_redraw = true;
++        }
++    }
++
++    // Ergebnis von Command::Load ablehnen: Feld rot, Sprechblase mit dem Grund, Zeile bleibt offen.
++    void reject(std::vector<uint32_t> reason)
++    {
++        m_invalid = true;
++        m_reason = std::move(reason);
++        m_redraw = true;
++    }
++
++    void close()
++    {
++        if (!m_editing)
++            return;
++        m_editing = m_invalid = m_selected = false;
++        m_focus = Part::None;
++        m_text.clear();
++        m_redraw = true;
++    }
++
++    void open()
++    {
++        m_text = m_url;
++        m_cursor = m_text.size();
++        m_selected = !m_text.empty();
++        m_editing = true;
++        m_invalid = false;
++        m_focus = Part::Field;
++        m_scroll = 0;
++        m_redraw = true;
++    }
++
++    Result handle_key(Key key, uint32_t code_point, bool repeat)
++    {
++        if (key == Key::FocusAddress) {
++            if (!repeat)
++                open();
++            return { true };
++        }
++        if (!m_editing) {
++            switch (key) {
++            case Key::HistoryBack:
++                return { true, repeat || !m_can_back ? Command::None : Command::Back };
++            case Key::HistoryForward:
++                return { true, repeat || !m_can_forward ? Command::None : Command::Forward };
++            case Key::Reload:
++                return { true, repeat ? Command::None : Command::Reload };
++            default:
++                return {};
++            }
++        }
++
++        // Offene Zeile: alles bleibt in der Leiste (wie die Zeile aus N6-E3).
++        if (key == Key::Escape) {
++            close();
++            return { true };
++        }
++        if (key == Key::Tab || key == Key::BackTab) {
++            move_focus(key == Key::Tab ? 1 : -1);
++            return { true };
++        }
++        if (m_focus != Part::Field) {
++            if (!repeat && (key == Key::Return || (key == Key::Text && code_point == ' ')))
++                return { true, activate(m_focus) };
++            return { true };
++        }
++        switch (key) {
++        case Key::Return:
++            return { true, repeat ? Command::None : Command::Load };
++        case Key::SelectAll:
++            m_selected = !m_text.empty();
++            m_cursor = m_text.size();
++            break;
++        case Key::Left:
++            m_cursor = m_selected ? 0 : (m_cursor > 0 ? m_cursor - 1 : 0);
++            m_selected = false;
++            break;
++        case Key::Right:
++            m_cursor = m_selected ? m_text.size() : (m_cursor < m_text.size() ? m_cursor + 1 : m_cursor);
++            m_selected = false;
++            break;
++        case Key::Home:
++            m_cursor = 0, m_selected = false;
++            break;
++        case Key::End:
++            m_cursor = m_text.size(), m_selected = false;
++            break;
++        case Key::Backspace:
++        case Key::Delete:
++            if (m_selected) {
++                m_text.clear(), m_cursor = 0, m_selected = false;
++            } else if (key == Key::Backspace && m_cursor > 0) {
++                m_text.erase(m_text.begin() + static_cast<long>(--m_cursor));
++            } else if (key == Key::Delete && m_cursor < m_text.size()) {
++                m_text.erase(m_text.begin() + static_cast<long>(m_cursor));
++            }
++            m_invalid = false;
++            break;
++        case Key::Text:
++            if (code_point < 32 || code_point == 127)
++                return { true };
++            if (m_selected)
++                m_text.clear(), m_cursor = 0, m_selected = false;
++            if (m_text.size() < max_text) {
++                m_text.insert(m_text.begin() + static_cast<long>(m_cursor), code_point);
++                ++m_cursor;
++            }
++            m_invalid = false;
++            break;
++        default:
++            return { true };
++        }
++        m_redraw = true;
++        return { true };
++    }
++
++    // Zeiger in Fensterkoordinaten. button: 1 links (andere Knoepfe druecken nichts in der Leiste).
++    // consumed: der Punkt liegt in der Leiste (y < height()); sonst gehoert das Ereignis der Seite.
++    Result handle_pointer(Pointer type, int x, int y, int button)
++    {
++        bool inside = y >= 0 && y < height();
++        Part part = inside ? part_at(x, y) : Part::None;
++        if (part != m_hover) {
++            m_hover = part;
++            m_redraw = true;
++        }
++        if (type == Pointer::Down && !inside) {
++            // Ein Klick in die Seite schliesst die offene Zeile; der Klick geht an die Seite.
++            close();
++            return {};
++        }
++        if (!inside) {
++            if (type == Pointer::Up && m_pressed != Part::None)
++                m_pressed = Part::None, m_redraw = true;
++            return {};
++        }
++        if (button != 1 && type != Pointer::Move)
++            return { true };
++        Result result { true };
++        if (type == Pointer::Down) {
++            if (part == Part::Field) {
++                if (!m_editing) {
++                    open();
++                } else {
++                    m_selected = false;
++                    m_cursor = index_at(x);
++                    m_redraw = true;
++                }
++                m_focus = Part::Field;
++            } else if (part != Part::None && enabled(part)) {
++                m_pressed = part;
++                m_redraw = true;
++            }
++        } else if (type == Pointer::Up) {
++            if (m_pressed != Part::None && m_pressed == part)
++                result.command = activate(part);
++            if (m_pressed != Part::None)
++                m_redraw = true;
++            m_pressed = Part::None;
++        }
++        return result;
++    }
++
++    Draw::Rect part_rect(Part part) const
++    {
++        int top = bar_top() + 6;
++        switch (part) {
++        case Part::Back:
++            return { 8, top, 32, 32 };
++        case Part::Forward:
++            return { 44, top, 32, 32 };
++        case Part::Reload:
++            return { 80, top, 32, 32 };
++        case Part::Field:
++            return { 124, top, m_width - 8 - 124, 32 };
++        default:
++            return {};
++        }
++    }
++
++    void set_width(int width)
++    {
++        if (width != m_width) {
++            m_width = width;
++            m_redraw = true;
++        }
++    }
++
++    // Zeichnet die Zeilen 0 .. height()-1 und die Sprechblase darunter (rows: Hoehe des ganzen Bildes).
++    void paint(uint32_t* pixels, int width, int rows, int stride)
++    {
++        if (width <= 0 || rows < height())
++            return;
++        set_width(width);
++        Draw::Canvas c(pixels, width, rows, stride);
++        c.set_clip({ 0, 0, width, height() });
++        auto const& t = m_theme;
++        if (m_level != ChromeLevel::P1)
++            c.fill_rect({ 0, 0, width, 40 }, t.frame); // Tableiste: N7-B4
++        if (m_level == ChromeLevel::P3) {
++            c.fill_rect({ 0, 84, width, 31 }, t.bar); // Lesezeichen: N7-B5
++            c.fill_rect({ 0, 115, width, 1 }, t.line);
++        }
++        int top = bar_top();
++        c.fill_rect({ 0, top, width, bar_height - 1 }, t.bar);
++        c.fill_rect({ 0, top + bar_height - 1, width, 1 }, t.line);
++
++        paint_button(c, Part::Back, Icons::Icon::Back);
++        paint_button(c, Part::Forward, Icons::Icon::Forward);
++        paint_button(c, Part::Reload, m_loading ? Icons::Icon::Stop : Icons::Icon::Reload);
++        paint_field(c);
++        if (m_loading)
++            c.fill_rect({ 0, top + 42, width * m_load_step / load_steps, 2 }, t.accent);
++
++        if (m_invalid && !m_reason.empty())
++            paint_tip(c, rows);
++    }
++
++private:
++    static constexpr size_t max_text = 2048;
++
++    bool enabled(Part part) const
++    {
++        return (part != Part::Back || m_can_back) && (part != Part::Forward || m_can_forward);
++    }
++
++    Command activate(Part part)
++    {
++        switch (part) {
++        case Part::Back:
++            return m_can_back ? Command::Back : Command::None;
++        case Part::Forward:
++            return m_can_forward ? Command::Forward : Command::None;
++        case Part::Reload:
++            return m_loading ? Command::Stop : Command::Reload;
++        default:
++            return Command::None;
++        }
++    }
++
++    void move_focus(int direction)
++    {
++        static constexpr Part order[] = { Part::Field, Part::Back, Part::Forward, Part::Reload };
++        int index = 0;
++        for (int i = 0; i < 4; ++i)
++            if (order[i] == m_focus)
++                index = i;
++        for (int i = 0; i < 4; ++i) {
++            index = (index + direction + 4) % 4;
++            if (enabled(order[index]))
++                break;
++        }
++        m_focus = order[index];
++        m_redraw = true;
++    }
++
++    Part part_at(int x, int y) const
++    {
++        for (auto part : { Part::Back, Part::Forward, Part::Reload, Part::Field })
++            if (part_rect(part).contains(x, y))
++                return part;
++        return Part::None;
++    }
++
++    int text_x() const { return part_rect(Part::Field).x + 12 + 16 + 8; }
++    int text_width() const { return part_rect(Part::Field).right() - 12 - text_x(); }
++
++    size_t index_at(int x)
++    {
++        int position = text_x() - m_scroll;
++        for (size_t i = 0; i < m_text.size(); ++i) {
++            int advance = m_font.glyph(m_text[i]).advance;
++            if (x < position + advance / 2)
++                return i;
++            position += advance;
++        }
++        return m_text.size();
++    }
++
++    void paint_button(Draw::Canvas& c, Part part, Icons::Icon icon)
++    {
++        auto const& t = m_theme;
++        auto r = part_rect(part);
++        bool on = enabled(part);
++        if (on && m_pressed == part)
++            c.fill_rounded_rect(r, 6, t.press);
++        else if (on && m_hover == part)
++            c.fill_rounded_rect(r, 6, t.hover);
++        if (m_editing && m_focus == part)
++            c.stroke_rounded_rect_outside({ r.x + 2, r.y + 2, r.w - 4, r.h - 4 }, 4, 2, t.accent);
++        Icons::draw(c, icon, r.x + 8, r.y + 8, on ? t.text : t.line);
++    }
++
++    // Host hervorgehoben, Rest gedaempft: Host = zwischen "://" und dem naechsten '/', '?' oder '#'.
++    void host_range(size_t& begin, size_t& end) const
++    {
++        begin = end = 0;
++        for (size_t i = 0; i + 2 < m_url.size(); ++i) {
++            if (m_url[i] == ':' && m_url[i + 1] == '/' && m_url[i + 2] == '/') {
++                begin = end = i + 3;
++                while (end < m_url.size() && m_url[end] != '/' && m_url[end] != '?' && m_url[end] != '#')
++                    ++end;
++                return;
++            }
++            if (m_url[i] == '/')
++                return;
++        }
++    }
++
++    bool starts_with(char const* prefix) const
++    {
++        size_t i = 0;
++        for (; prefix[i]; ++i)
++            if (i >= m_url.size() || m_url[i] != static_cast<unsigned char>(prefix[i]))
++                return false;
++        return true;
++    }
++
++    Icons::Icon security_icon() const
++    {
++        if (m_url.empty())
++            return Icons::Icon::Search;
++        if (starts_with("https:"))
++            return Icons::Icon::Lock;
++        if (starts_with("http:"))
++            return Icons::Icon::Info;
++        return Icons::Icon::File;
++    }
++
++    void paint_field(Draw::Canvas& c)
++    {
++        auto const& t = m_theme;
++        auto r = part_rect(Part::Field);
++        if (r.w < 64)
++            return;
++        uint32_t background = m_invalid ? t.field_invalid : m_editing ? t.field_edit : (m_hover == Part::Field ? t.hover : t.field);
++        c.fill_rounded_rect(r, 16, background);
++        if (m_editing)
++            c.stroke_rounded_rect_outside(r, 16, 2, m_invalid ? t.danger : t.accent);
++        int icon_x = r.x + 12, icon_y = r.y + 8;
++        if (m_invalid)
++            Icons::draw(c, Icons::Icon::Warn, icon_x, icon_y, t.danger);
++        else
++            Icons::draw(c, m_editing ? (m_text.empty() ? Icons::Icon::Search : security_icon()) : security_icon(), icon_x, icon_y, t.muted);
++
++        int x = text_x(), width = text_width(), baseline = r.y + 21;
++        auto saved = c.clip();
++        c.set_clip(Draw::intersect(saved, { x, r.y, width, r.h }));
++        if (!m_editing) {
++            if (m_url.empty()) {
++                static uint32_t const placeholder[] = { 'A', 'd', 'r', 'e', 's', 's', 'e', ' ', 'e', 'i', 'n', 'g', 'e', 'b', 'e', 'n' };
++                m_font.draw(c, x, baseline, placeholder, 16, t.muted, width);
++            } else {
++                size_t host_begin, host_end;
++                host_range(host_begin, host_end);
++                int end = m_font.draw(c, x, baseline, m_url.data(), host_begin, t.muted, width);
++                end = m_font.draw(c, end, baseline, m_url.data() + host_begin, host_end - host_begin, t.text, x + width - end);
++                if (end < x + width)
++                    m_font.draw(c, end, baseline, m_url.data() + host_end, m_url.size() - host_end, t.muted, x + width - end);
++            }
++        } else {
++            // Sichtbaren Ausschnitt so verschieben, dass der Cursor im Feld bleibt.
++            int caret = m_font.measure(m_text.data(), m_cursor);
++            if (caret - m_scroll > width - 2)
++                m_scroll = caret - width + 2;
++            if (caret < m_scroll)
++                m_scroll = caret;
++            int total = m_font.measure(m_text.data(), m_text.size());
++            if (m_scroll > 0 && total - m_scroll < width - 2)
++                m_scroll = total - width + 2 > 0 ? total - width + 2 : 0;
++            int start = x - m_scroll;
++            if (m_selected) {
++                c.fill_rounded_rect({ start, r.y + 7, total, 18 }, 2, t.accent);
++                m_font.draw(c, start, baseline, m_text.data(), m_text.size(), t.on_accent);
++            } else {
++                m_font.draw(c, start, baseline, m_text.data(), m_text.size(), t.text);
++                c.fill_rect({ start + caret, r.y + 9, 1, 15 }, t.text);
++            }
++        }
++        c.set_clip(saved);
++    }
++
++    void paint_tip(Draw::Canvas& c, int rows)
++    {
++        auto const& t = m_theme;
++        int width = m_font.measure(m_reason.data(), m_reason.size());
++        int top = bar_top() + 48;
++        Draw::Rect tip { 124, top, 12 + 16 + 8 + width + 12, 34 };
++        if (tip.right() > c.width() - 8)
++            tip.w = c.width() - 8 - tip.x;
++        if (tip.w < 64 || tip.bottom() + 12 > rows)
++            return;
++        c.set_clip({ 0, 0, c.width(), rows });
++        c.shadow(tip, 8, 8, 24, t.shadow & 0xffffff, t.shadow >> 24);
++        c.fill_rounded_rect(tip, 8, t.bar);
++        c.stroke_rounded_rect_outside(tip, 8, 1, m_theme.text, 15);
++        Icons::draw(c, Icons::Icon::Warn, tip.x + 12, tip.y + 9, t.danger);
++        m_font.draw(c, tip.x + 36, tip.y + 22, m_reason.data(), m_reason.size(), t.text, tip.w - 36 - 12);
++    }
++
++    ChromeLevel m_level;
++    Draw::Font& m_font;
++    ChromeTheme const& m_theme;
++    int m_width { 0 };
++    std::vector<uint32_t> m_url;
++    std::vector<uint32_t> m_text;
++    std::vector<uint32_t> m_reason;
++    size_t m_cursor { 0 };
++    int m_scroll { 0 };
++    bool m_editing { false };
++    bool m_selected { false };
++    bool m_invalid { false };
++    bool m_loading { false };
++    bool m_can_back { false };
++    bool m_can_forward { false };
++    bool m_redraw { true };
++    Part m_focus { Part::None };
++    Part m_hover { Part::None };
++    Part m_pressed { Part::None };
++    long long m_load_start_ms { 0 };
++    int m_load_step { 0 };
++};
++
++}
+diff --git a/UI/ZehOS/ChromeDraw.h b/UI/ZehOS/ChromeDraw.h
+new file mode 100644
+index 0000000..909b0d9
+--- /dev/null
++++ b/UI/ZehOS/ChromeDraw.h
+@@ -0,0 +1,442 @@
++/* SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++
++// Kleiner Software-Zeichner fuer die ZehOS-Browserleiste (N7-B1, Entwurf 2 "modern").
++// Bewusst ohne AK und ohne Ladybird-Typen, damit derselbe Code im Hosttest und in der Gastmessung (B-A5) laeuft.
++// Pixel sind 0x00RRGGBB wie im Bild fuer zehos_present; das obere Byte wird nie gelesen und als 0 geschrieben.
++// Kantenglaettung analytisch ueber den Abstand des Pixelmittelpunkts zur Form (eine Deckkraft je Pixel, kein
++// Supersampling). Verlaeufe, Unschaerfe (ausser dem einen Menueschatten) und Animationen gibt es nicht.
++
++#include <algorithm>
++#include <cmath>
++#include <cstdint>
++#include <cstring>
++#include <vector>
++
++#if __has_include(<ft2build.h>)
++#    include <ft2build.h>
++#    include FT_FREETYPE_H
++#    define ZEHOS_CHROME_HAS_FREETYPE 1
++#endif
++
++namespace ZehOS::Draw {
++
++struct Rect {
++    int x { 0 }, y { 0 }, w { 0 }, h { 0 };
++    int right() const { return x + w; }
++    int bottom() const { return y + h; }
++    bool contains(int px, int py) const { return px >= x && py >= y && px < right() && py < bottom(); }
++};
++
++inline Rect intersect(Rect a, Rect b)
++{
++    int x0 = a.x > b.x ? a.x : b.x, y0 = a.y > b.y ? a.y : b.y;
++    int x1 = a.right() < b.right() ? a.right() : b.right(), y1 = a.bottom() < b.bottom() ? a.bottom() : b.bottom();
++    return x1 > x0 && y1 > y0 ? Rect { x0, y0, x1 - x0, y1 - y0 } : Rect {};
++}
++
++// Mischt color mit Deckkraft alpha (0..255) ueber das Ziel. Ganzzahlig und rundend; alpha 255 ersetzt exakt.
++inline uint32_t blend(uint32_t dst, uint32_t color, unsigned alpha)
++{
++    if (alpha >= 255)
++        return color & 0x00ffffffu;
++    if (alpha == 0)
++        return dst & 0x00ffffffu;
++    unsigned inv = 255 - alpha;
++    auto ch = [&](unsigned shift) {
++        unsigned v = ((color >> shift) & 255) * alpha + ((dst >> shift) & 255) * inv + 128;
++        return ((v + (v >> 8)) >> 8) << shift;
++    };
++    return ch(16) | ch(8) | ch(0);
++}
++
++// Deckkraft 0..255 aus einem vorzeichenbehafteten Abstand (negativ = innen) mit 1 px breiter Kante.
++inline unsigned coverage(float distance)
++{
++    float c = 0.5f - distance;
++    if (c <= 0.0f)
++        return 0;
++    if (c >= 1.0f)
++        return 255;
++    return static_cast<unsigned>(c * 255.0f + 0.5f);
++}
++
++// Abstand zum Rundrechteck (Mitte cx/cy, halbe Ausdehnung hx/hy, Radius r); klassische SDF.
++inline float rounded_rect_distance(float px, float py, float cx, float cy, float hx, float hy, float r)
++{
++    float qx = std::fabs(px - cx) - (hx - r), qy = std::fabs(py - cy) - (hy - r);
++    float ox = qx > 0 ? qx : 0, oy = qy > 0 ? qy : 0;
++    float inside = qx > qy ? qx : qy;
++    return std::sqrt(ox * ox + oy * oy) + (inside < 0 ? inside : 0) - r;
++}
++
++class Canvas {
++public:
++    Canvas(uint32_t* pixels, int width, int height, int stride)
++        : m_pixels(pixels)
++        , m_width(width)
++        , m_height(height)
++        , m_stride(stride)
++        , m_clip { 0, 0, width, height }
++    {
++    }
++
++    int width() const { return m_width; }
++    int height() const { return m_height; }
++    uint32_t at(int x, int y) const { return m_pixels[y * m_stride + x]; }
++    void set_clip(Rect clip) { m_clip = intersect(clip, Rect { 0, 0, m_width, m_height }); }
++    Rect clip() const { return m_clip; }
++
++    void fill_rect(Rect r, uint32_t color, unsigned alpha = 255)
++    {
++        r = intersect(r, m_clip);
++        for (int y = r.y; y < r.bottom(); ++y) {
++            auto* row = m_pixels + y * m_stride;
++            if (alpha >= 255) {
++                for (int x = r.x; x < r.right(); ++x)
++                    row[x] = color & 0x00ffffffu;
++            } else {
++                for (int x = r.x; x < r.right(); ++x)
++                    row[x] = blend(row[x], color, alpha);
++            }
++        }
++    }
++
++    void blend_pixel(int x, int y, uint32_t color, unsigned alpha)
++    {
++        if (alpha == 0 || !m_clip.contains(x, y))
++            return;
++        auto& p = m_pixels[y * m_stride + x];
++        p = blend(p, color, alpha);
++    }
++
++    // Gefuelltes Rundrechteck. radius >= h/2 ergibt eine Pille. Nur die vier Eckfelder rechnen Abstaende,
++    // der Rest wird zeilenweise gefuellt; so bleibt die Leiste unter TCG billig.
++    void fill_rounded_rect(Rect r, int radius, uint32_t color, unsigned alpha = 255)
++    {
++        if (r.w <= 0 || r.h <= 0)
++            return;
++        int max_radius = (r.w < r.h ? r.w : r.h) / 2;
++        if (radius > max_radius)
++            radius = max_radius;
++        if (radius <= 0) {
++            fill_rect(r, color, alpha);
++            return;
++        }
++        fill_rect({ r.x + radius, r.y, r.w - 2 * radius, r.h }, color, alpha);
++        fill_rect({ r.x, r.y + radius, radius, r.h - 2 * radius }, color, alpha);
++        fill_rect({ r.right() - radius, r.y + radius, radius, r.h - 2 * radius }, color, alpha);
++        float cx = r.x + r.w * 0.5f, cy = r.y + r.h * 0.5f, hx = r.w * 0.5f, hy = r.h * 0.5f;
++        Rect corners[4] = { { r.x, r.y, radius, radius }, { r.right() - radius, r.y, radius, radius },
++            { r.x, r.bottom() - radius, radius, radius }, { r.right() - radius, r.bottom() - radius, radius, radius } };
++        for (auto corner : corners) {
++            corner = intersect(corner, m_clip);
++            for (int y = corner.y; y < corner.bottom(); ++y)
++                for (int x = corner.x; x < corner.right(); ++x) {
++                    unsigned c = coverage(rounded_rect_distance(x + 0.5f, y + 0.5f, cx, cy, hx, hy, static_cast<float>(radius)));
++                    if (c)
++                        blend_pixel(x, y, color, c * alpha / 255);
++                }
++        }
++    }
++
++    // Ring der Breite thickness, der ausserhalb von r liegt (wie CSS box-shadow 0 0 0 Npx: Fokus- und Bearbeitungsring).
++    void stroke_rounded_rect_outside(Rect r, int radius, int thickness, uint32_t color, unsigned alpha = 255)
++    {
++        Rect outer { r.x - thickness, r.y - thickness, r.w + 2 * thickness, r.h + 2 * thickness };
++        int max_radius = (r.w < r.h ? r.w : r.h) / 2;
++        if (radius > max_radius)
++            radius = max_radius;
++        float cx = r.x + r.w * 0.5f, cy = r.y + r.h * 0.5f;
++        float ihx = r.w * 0.5f, ihy = r.h * 0.5f, ir = static_cast<float>(radius);
++        float ohx = ihx + thickness, ohy = ihy + thickness, orr = ir + thickness;
++        auto band = [&](Rect area) {
++            area = intersect(area, m_clip);
++            for (int y = area.y; y < area.bottom(); ++y)
++                for (int x = area.x; x < area.right(); ++x) {
++                    float px = x + 0.5f, py = y + 0.5f;
++                    int out = static_cast<int>(coverage(rounded_rect_distance(px, py, cx, cy, ohx, ohy, orr)));
++                    int in = static_cast<int>(coverage(rounded_rect_distance(px, py, cx, cy, ihx, ihy, ir)));
++                    if (out > in)
++                        blend_pixel(x, y, color, static_cast<unsigned>(out - in) * alpha / 255);
++                }
++        };
++        int edge = radius + thickness + 1;
++        // Gerade Kanten ohne Abstandsrechnung, Ecken mit.
++        fill_rect({ r.x + radius, outer.y, r.w - 2 * radius, thickness }, color, alpha);
++        fill_rect({ r.x + radius, r.bottom(), r.w - 2 * radius, thickness }, color, alpha);
++        fill_rect({ outer.x, r.y + radius, thickness, r.h - 2 * radius }, color, alpha);
++        fill_rect({ r.right(), r.y + radius, thickness, r.h - 2 * radius }, color, alpha);
++        band({ outer.x, outer.y, edge, edge });
++        band({ outer.right() - edge, outer.y, edge, edge });
++        band({ outer.x, outer.bottom() - edge, edge, edge });
++        band({ outer.right() - edge, outer.bottom() - edge, edge, edge });
++    }
++
++    // Weicher Schatten unter einem Rundrechteck (CSS "0 dy blur" angenaehert): Deckkraft folgt einer Gausskante
++    // ueber dem Abstand zur verschobenen Form, sigma = blur/2. Innen wird nicht gezeichnet (das Menue deckt es).
++    void shadow(Rect r, int radius, int dy, int blur, uint32_t color, unsigned alpha)
++    {
++        if (blur <= 0 || alpha == 0)
++            return;
++        float sigma = blur * 0.5f;
++        int reach = blur + 2;
++        // Tabelle der Kante: Wert je 1/4 px Abstand, einmal je Aufruf (blur ist klein, hoechstens ein Menue je Bild).
++        int steps = reach * 4 + 1;
++        unsigned table[4 * 64 + 1];
++        if (steps > 4 * 64 + 1)
++            steps = 4 * 64 + 1;
++        for (int i = 0; i < steps; ++i) {
++            float d = i * 0.25f;
++            float v = 0.5f * std::erfc(d / (sigma * 1.41421356f));
++            table[i] = static_cast<unsigned>(v * 2.0f * alpha + 0.5f); // 2x: am Rand (d=0) volle Deckkraft*0.5 -> alpha
++            if (table[i] > alpha)
++                table[i] = alpha;
++        }
++        Rect s { r.x, r.y + dy, r.w, r.h };
++        int max_radius = (r.w < r.h ? r.w : r.h) / 2;
++        if (radius > max_radius)
++            radius = max_radius;
++        float cx = s.x + s.w * 0.5f, cy = s.y + s.h * 0.5f, hx = s.w * 0.5f, hy = s.h * 0.5f;
++        Rect area = intersect({ s.x - reach, s.y - reach, s.w + 2 * reach, s.h + 2 * reach }, m_clip);
++        for (int y = area.y; y < area.bottom(); ++y)
++            for (int x = area.x; x < area.right(); ++x) {
++                if (r.contains(x, y) && x >= r.x + radius && x < r.right() - radius)
++                    continue; // vom Menue verdeckt
++                float d = rounded_rect_distance(x + 0.5f, y + 0.5f, cx, cy, hx, hy, static_cast<float>(radius));
++                if (d < 0)
++                    d = 0;
++                int i = static_cast<int>(d * 4.0f);
++                if (i >= steps)
++                    continue;
++                blend_pixel(x, y, color, table[i]);
++            }
++    }
++
++    // Polylinie mit Strichbreite width und runden Enden/Ecken. Je Pixel zaehlt das Maximum ueber alle Teilstrecken,
++    // damit Gelenke nicht doppelt gemischt werden. points: x0,y0,x1,y1,... in Pixeln (Mitte = .5).
++    void stroke_polyline(float const* points, int count, float width, uint32_t color, unsigned alpha = 255)
++    {
++        if (count < 1)
++            return;
++        float half = width * 0.5f;
++        float minx = points[0], maxx = points[0], miny = points[1], maxy = points[1];
++        for (int i = 1; i < count; ++i) {
++            float x = points[2 * i], y = points[2 * i + 1];
++            minx = x < minx ? x : minx, maxx = x > maxx ? x : maxx;
++            miny = y < miny ? y : miny, maxy = y > maxy ? y : maxy;
++        }
++        Rect box = intersect({ static_cast<int>(std::floor(minx - half - 1)), static_cast<int>(std::floor(miny - half - 1)),
++                                 static_cast<int>(std::ceil(maxx - minx + 2 * half + 3)), static_cast<int>(std::ceil(maxy - miny + 2 * half + 3)) },
++            m_clip);
++        for (int y = box.y; y < box.bottom(); ++y)
++            for (int x = box.x; x < box.right(); ++x) {
++                float px = x + 0.5f, py = y + 0.5f, best = 1e9f;
++                for (int i = 0; i < (count > 1 ? count - 1 : 1); ++i) {
++                    float ax = points[2 * i], ay = points[2 * i + 1];
++                    float bx = count > 1 ? points[2 * i + 2] : ax, by = count > 1 ? points[2 * i + 3] : ay;
++                    float dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
++                    float t = len2 > 0 ? ((px - ax) * dx + (py - ay) * dy) / len2 : 0;
++                    t = t < 0 ? 0 : (t > 1 ? 1 : t);
++                    float ex = ax + t * dx - px, ey = ay + t * dy - py, d2 = ex * ex + ey * ey;
++                    best = d2 < best ? d2 : best;
++                }
++                unsigned c = coverage(std::sqrt(best) - half);
++                if (c)
++                    blend_pixel(x, y, color, c * alpha / 255);
++            }
++    }
++
++    // Gefuelltes Polygon (gerade-ungerade-Regel, Test der Pixelmitte, ohne Kantenglaettung: ein Strich darueber glaettet).
++    // Hoechstens 32 Kantenschnitte je Zeile (die Symbole haben hoechstens 10 Ecken).
++    void fill_polygon(float const* points, int count, uint32_t color, unsigned alpha = 255)
++    {
++        if (count < 3)
++            return;
++        float miny = points[1], maxy = points[1];
++        for (int i = 1; i < count; ++i) {
++            float py = points[2 * i + 1];
++            miny = py < miny ? py : miny, maxy = py > maxy ? py : maxy;
++        }
++        int y0 = static_cast<int>(std::floor(miny)), y1 = static_cast<int>(std::ceil(maxy));
++        y0 = y0 < m_clip.y ? m_clip.y : y0, y1 = y1 > m_clip.bottom() ? m_clip.bottom() : y1;
++        for (int y = y0; y < y1; ++y) {
++            float py = y + 0.5f, xs[32];
++            int n = 0;
++            for (int i = 0; i < count && n < 32; ++i) {
++                float ax = points[2 * i], ay = points[2 * i + 1];
++                float bx = points[2 * ((i + 1) % count)], by = points[2 * ((i + 1) % count) + 1];
++                if ((ay <= py) != (by <= py))
++                    xs[n++] = ax + (py - ay) * (bx - ax) / (by - ay);
++            }
++            std::sort(xs, xs + n);
++            for (int k = 0; k + 1 < n; k += 2)
++                for (int x = static_cast<int>(std::ceil(xs[k] - 0.5f)); x < static_cast<int>(std::ceil(xs[k + 1] - 0.5f)); ++x)
++                    blend_pixel(x, y, color, alpha);
++        }
++    }
++
++    // Graustufenmaske (z. B. Glyphe) an x/y mit Farbe mischen.
++    void blit_mask(int x, int y, uint8_t const* mask, int w, int h, int pitch, uint32_t color, unsigned alpha = 255)
++    {
++        Rect r = intersect({ x, y, w, h }, m_clip);
++        for (int yy = r.y; yy < r.bottom(); ++yy) {
++            auto const* src = mask + (yy - y) * pitch - x;
++            auto* row = m_pixels + yy * m_stride;
++            for (int xx = r.x; xx < r.right(); ++xx) {
++                unsigned a = src[xx];
++                if (a)
++                    row[xx] = blend(row[xx], color, alpha >= 255 ? a : a * alpha / 255);
++            }
++        }
++    }
++
++private:
++    uint32_t* m_pixels;
++    int m_width, m_height, m_stride;
++    Rect m_clip;
++};
++
++// Eine gerenderte Glyphe; coverage gehoert dem Cache der Schrift.
++struct Glyph {
++    int left { 0 }, top { 0 }, width { 0 }, height { 0 }, advance { 0 };
++    std::vector<uint8_t> coverage;
++};
++
++// Schrift mit Glyphencache. Die Quelle (FreeType oder im Test eine feste Tabelle) wird ueber load() gefuellt;
++// jede Glyphe wird genau einmal gerastert. Gemessen wird ueber den ganzzahligen Vorschub, wie gezeichnet wird.
++class Font {
++public:
++    virtual ~Font() = default;
++    int ascent() const { return m_ascent; }
++    int line_height() const { return m_line_height; }
++
++    Glyph const& glyph(uint32_t code_point)
++    {
++        if (code_point < 256) {
++            auto& slot = m_latin[code_point];
++            if (!slot.loaded) {
++                load(code_point, slot.glyph);
++                slot.loaded = true;
++            }
++            return slot.glyph;
++        }
++        for (auto& entry : m_other)
++            if (entry.code_point == code_point)
++                return entry.glyph;
++        if (m_other.size() >= 512)
++            m_other.erase(m_other.begin());
++        m_other.push_back({ code_point, {} });
++        load(code_point, m_other.back().glyph);
++        return m_other.back().glyph;
++    }
++
++    int measure(uint32_t const* text, size_t length)
++    {
++        int width = 0;
++        for (size_t i = 0; i < length; ++i)
++            width += glyph(text[i]).advance;
++        return width;
++    }
++
++    // Wie viele Zeichen passen in max_width? Passt nicht alles, wird Platz fuer "…" gelassen (*ellipsis = true).
++    size_t fit(uint32_t const* text, size_t length, int max_width, bool* ellipsis)
++    {
++        if (measure(text, length) <= max_width) {
++            *ellipsis = false;
++            return length;
++        }
++        *ellipsis = true;
++        int room = max_width - glyph(0x2026).advance, width = 0;
++        size_t count = 0;
++        while (count < length && width + glyph(text[count]).advance <= room)
++            width += glyph(text[count++]).advance;
++        return count;
++    }
++
++    // Zeichnet ab x auf der Grundlinie baseline, gekuerzt auf max_width (<= 0: ohne Grenze). Ergebnis: Ende in x.
++    int draw(Canvas& canvas, int x, int baseline, uint32_t const* text, size_t length, uint32_t color, int max_width = 0)
++    {
++        bool ellipsis = false;
++        size_t count = max_width > 0 ? fit(text, length, max_width, &ellipsis) : length;
++        for (size_t i = 0; i < count; ++i)
++            x = draw_glyph(canvas, x, baseline, text[i], color);
++        if (ellipsis)
++            x = draw_glyph(canvas, x, baseline, 0x2026, color);
++        return x;
++    }
++
++protected:
++    virtual void load(uint32_t code_point, Glyph& out) = 0;
++    int m_ascent { 0 };
++    int m_line_height { 0 };
++
++private:
++    int draw_glyph(Canvas& canvas, int x, int baseline, uint32_t code_point, uint32_t color)
++    {
++        auto const& g = glyph(code_point);
++        if (g.width > 0 && g.height > 0)
++            canvas.blit_mask(x + g.left, baseline - g.top, g.coverage.data(), g.width, g.height, g.width, color);
++        return x + g.advance;
++    }
++
++    struct Slot {
++        bool loaded { false };
++        Glyph glyph;
++    };
++    struct Entry {
++        uint32_t code_point;
++        Glyph glyph;
++    };
++    Slot m_latin[256];
++    std::vector<Entry> m_other;
++};
++
++#ifdef ZEHOS_CHROME_HAS_FREETYPE
++// DejaVu Sans ueber FreeType, wie die Zeile aus N6-E3; Groesse in Pixeln (Entwurf: 13).
++class FreeTypeFont final : public Font {
++public:
++    FreeTypeFont(char const* path, int pixel_size)
++    {
++        if (FT_Init_FreeType(&m_library) != 0 || FT_New_Face(m_library, path, 0, &m_face) != 0
++            || FT_Set_Pixel_Sizes(m_face, 0, static_cast<FT_UInt>(pixel_size)) != 0) {
++            m_face = nullptr;
++            return;
++        }
++        m_ascent = static_cast<int>(m_face->size->metrics.ascender / 64);
++        m_line_height = static_cast<int>(m_face->size->metrics.height / 64);
++    }
++    ~FreeTypeFont() override
++    {
++        if (m_face)
++            FT_Done_Face(m_face);
++        if (m_library)
++            FT_Done_FreeType(m_library);
++    }
++    bool ok() const { return m_face != nullptr; }
++
++protected:
++    void load(uint32_t code_point, Glyph& out) override
++    {
++        if (!m_face || FT_Load_Char(m_face, code_point, FT_LOAD_RENDER) != 0)
++            return;
++        auto const& slot = *m_face->glyph;
++        out.advance = static_cast<int>((slot.advance.x + 32) / 64);
++        if (slot.bitmap.pixel_mode != FT_PIXEL_MODE_GRAY || slot.bitmap.pitch <= 0)
++            return;
++        out.left = slot.bitmap_left;
++        out.top = slot.bitmap_top;
++        out.width = static_cast<int>(slot.bitmap.width);
++        out.height = static_cast<int>(slot.bitmap.rows);
++        out.coverage.resize(static_cast<size_t>(out.width) * out.height);
++        for (int row = 0; row < out.height; ++row)
++            std::memcpy(out.coverage.data() + row * out.width, slot.bitmap.buffer + row * slot.bitmap.pitch, out.width);
++    }
++
++private:
++    FT_Library m_library { nullptr };
++    FT_Face m_face { nullptr };
++};
++#endif
++
++}
+diff --git a/UI/ZehOS/ChromeIcons.h b/UI/ZehOS/ChromeIcons.h
+new file mode 100644
+index 0000000..da68653
+--- /dev/null
++++ b/UI/ZehOS/ChromeIcons.h
+@@ -0,0 +1,131 @@
++/* SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++
++// Die 15 Strichsymbole aus docs/design/ladybird-browser-ui.html (viewBox 16 x 16, Strich 1,5 px, runde Enden).
++// Die SVG-Pfade sind hier als Polylinien abgeschrieben; Boegen und Kreise werden beim Zeichnen abgetastet.
++// Koordinaten sind die des Entwurfs: Pixel x deckt [x, x+1], die Pixelmitte liegt bei x + 0,5 (wie ChromeDraw.h).
++
++#include "ChromeDraw.h"
++
++namespace ZehOS::Icons {
++
++enum class Icon : uint8_t { Back, Forward, Reload, Stop, Close, Plus, Lock, Warn, Info, Star, StarOn, Down, Search, Chevron, File };
++
++namespace Detail {
++
++constexpr float stroke = 1.5f;
++
++inline void line(Draw::Canvas& c, int x, int y, std::initializer_list<float> points, uint32_t color)
++{
++    float buffer[16];
++    int count = 0;
++    for (auto value : points) {
++        buffer[count] = value + ((count & 1) ? y : x);
++        ++count;
++    }
++    c.stroke_polyline(buffer, count / 2, stroke, color);
++}
++
++// Bogen um (cx, cy) mit Radius r von Winkel a0 nach a1 (Grad, SVG-Richtung: positiv = im Uhrzeigersinn auf dem Schirm).
++inline void arc(Draw::Canvas& c, int x, int y, float cx, float cy, float r, float a0, float a1, uint32_t color)
++{
++    constexpr int steps = 24;
++    float buffer[2 * (steps + 1)];
++    for (int i = 0; i <= steps; ++i) {
++        float a = (a0 + (a1 - a0) * i / steps) * 3.14159265f / 180.0f;
++        buffer[2 * i] = x + cx + r * std::cos(a);
++        buffer[2 * i + 1] = y + cy + r * std::sin(a);
++    }
++    c.stroke_polyline(buffer, steps + 1, stroke, color);
++}
++
++constexpr float star_points[] = { 8, 2, 9.8f, 5.7f, 13.8f, 6.3f, 10.9f, 9.1f, 11.6f, 13.1f, 8, 11.2f, 4.4f, 13.1f, 5.1f, 9.1f,
++    2.2f, 6.3f, 6.2f, 5.7f, 8, 2 };
++
++}
++
++// Zeichnet das Symbol mit der linken oberen Ecke (x, y).
++inline void draw(Draw::Canvas& c, Icon icon, int x, int y, uint32_t color)
++{
++    using namespace Detail;
++    switch (icon) {
++    case Icon::Back:
++        line(c, x, y, { 13, 8, 3, 8 }, color);
++        line(c, x, y, { 7.5f, 3.5f, 3, 8, 7.5f, 12.5f }, color);
++        break;
++    case Icon::Forward:
++        line(c, x, y, { 3, 8, 13, 8 }, color);
++        line(c, x, y, { 8.5f, 3.5f, 13, 8, 8.5f, 12.5f }, color);
++        break;
++    case Icon::Reload:
++        // M13 8 a5 5 0 1 1 -1.6 -3.7: Mitte (8, 8), von 0 Grad im Uhrzeigersinn bis -47,4 Grad (= 312,6 Grad).
++        arc(c, x, y, 8, 8, 5, 0, 312.6f, color);
++        line(c, x, y, { 13, 2.5f, 13, 5.5f, 10, 5.5f }, color);
++        break;
++    case Icon::Stop:
++        line(c, x, y, { 4, 4, 12, 12 }, color);
++        line(c, x, y, { 12, 4, 4, 12 }, color);
++        break;
++    case Icon::Close:
++        line(c, x, y, { 4.5f, 4.5f, 11.5f, 11.5f }, color);
++        line(c, x, y, { 11.5f, 4.5f, 4.5f, 11.5f }, color);
++        break;
++    case Icon::Plus:
++        line(c, x, y, { 8, 3, 8, 13 }, color);
++        line(c, x, y, { 3, 8, 13, 8 }, color);
++        break;
++    case Icon::Lock:
++        // rect 3.5/7 9 x 6.5, rx 1.5: Kanten und vier Viertelboegen.
++        line(c, x, y, { 5, 7, 11, 7 }, color);
++        line(c, x, y, { 12.5f, 8.5f, 12.5f, 12 }, color);
++        line(c, x, y, { 11, 13.5f, 5, 13.5f }, color);
++        line(c, x, y, { 3.5f, 12, 3.5f, 8.5f }, color);
++        arc(c, x, y, 11, 8.5f, 1.5f, 270, 360, color);
++        arc(c, x, y, 11, 12, 1.5f, 0, 90, color);
++        arc(c, x, y, 5, 12, 1.5f, 90, 180, color);
++        arc(c, x, y, 5, 8.5f, 1.5f, 180, 270, color);
++        // Buegel: M5.5 7 V5.5 a2.5 2.5 0 0 1 5 0 V7
++        line(c, x, y, { 5.5f, 7, 5.5f, 5.5f }, color);
++        arc(c, x, y, 8, 5.5f, 2.5f, 180, 360, color);
++        line(c, x, y, { 10.5f, 5.5f, 10.5f, 7 }, color);
++        break;
++    case Icon::Warn:
++        line(c, x, y, { 8, 2.5f, 14, 13, 2, 13, 8, 2.5f }, color);
++        line(c, x, y, { 8, 6.5f, 8, 9.5f }, color);
++        line(c, x, y, { 8, 11.3f, 8, 11.4f }, color);
++        break;
++    case Icon::Info:
++        arc(c, x, y, 8, 8, 6, 0, 360, color);
++        line(c, x, y, { 8, 7.5f, 8, 11 }, color);
++        line(c, x, y, { 8, 5, 8, 5.1f }, color);
++        break;
++    case Icon::Star:
++    case Icon::StarOn: {
++        float buffer[sizeof(star_points) / sizeof(float)];
++        for (size_t i = 0; i < sizeof(star_points) / sizeof(float); ++i)
++            buffer[i] = star_points[i] + ((i & 1) ? y : x);
++        if (icon == Icon::StarOn)
++            c.fill_polygon(buffer, static_cast<int>(sizeof(buffer) / sizeof(float) / 2), color);
++        c.stroke_polyline(buffer, static_cast<int>(sizeof(buffer) / sizeof(float) / 2), stroke, color);
++        break;
++    }
++    case Icon::Down:
++        line(c, x, y, { 8, 2.5f, 8, 10.5f }, color);
++        line(c, x, y, { 4.5f, 7.5f, 8, 11, 11.5f, 7.5f }, color);
++        line(c, x, y, { 3, 13.5f, 13, 13.5f }, color);
++        break;
++    case Icon::Search:
++        arc(c, x, y, 7, 7, 4.5f, 0, 360, color);
++        line(c, x, y, { 10.5f, 10.5f, 14, 14 }, color);
++        break;
++    case Icon::Chevron:
++        line(c, x, y, { 4, 6, 8, 10, 12, 6 }, color);
++        break;
++    case Icon::File:
++        line(c, x, y, { 4, 2.5f, 9, 2.5f, 12, 5.5f, 12, 13.5f, 4, 13.5f, 4, 2.5f }, color);
++        line(c, x, y, { 9, 2.5f, 9, 5.5f, 12, 5.5f }, color);
++        break;
++    }
++}
++
++}
+diff --git a/UI/ZehOS/main.cpp b/UI/ZehOS/main.cpp
+index 3823bfe..4b2844e 100755
+--- a/UI/ZehOS/main.cpp
++++ b/UI/ZehOS/main.cpp
+@@ -1,7 +1,7 @@
+ /*
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+-#include "AddressBar.h"
++#include "Chrome.h"
+ #include <AK/HashTable.h>
+ #include <AK/LexicalPath.h>
+ #include <AK/Vector.h>
+@@ -27,8 +27,14 @@
+ 
+ namespace {
+ 
+-using ZehOS::AddressBar;
++using ZehOS::Chrome;
+ constexpr Gfx::IntSize initial_window_size { 798, 519 };
++
++// Die Seite bekommt das Fenster ohne die Leiste.
++Gfx::IntSize page_size(Gfx::IntSize window, Chrome const& chrome)
++{
++    return { window.width(), max(1, window.height() - chrome.height()) };
++}
+ using Web::UIEvents::KeyCode;
+ using Web::UIEvents::KeyModifier;
+ using Web::UIEvents::MouseButton;
+@@ -108,8 +114,8 @@ struct InputBatch {
+ 
+ class InputTranslator {
+ public:
+-    explicit InputTranslator(AddressBar& address_bar)
+-        : m_address_bar(address_bar)
++    explicit InputTranslator(Chrome& chrome)
++        : m_chrome(chrome)
+     {
+     }
+ 
+@@ -134,7 +140,7 @@ public:
+             if (event.type == ZEHOS_EV_RESET) {
+                 m_pending_key.clear();
+                 reset(view);
+-                m_address_bar.dismiss();
++                m_chrome.dismiss();
+                 continue;
+             }
+ 
+@@ -158,7 +164,7 @@ public:
+         if (batch.viewport.has_value() && *batch.viewport != m_viewport) {
+             m_viewport = *batch.viewport;
+             view.set_window_size(m_viewport);
+-            view.set_viewport(m_viewport.to_type<Web::DevicePixels>(), 1.0);
++            view.set_viewport(page_size(m_viewport, m_chrome).to_type<Web::DevicePixels>(), 1.0);
+         }
+     }
+ 
+@@ -180,7 +186,7 @@ private:
+     {
+         auto index = static_cast<u8>(event.key);
+         if (event.type == Web::KeyEvent::Type::KeyDown) {
+-            if (m_address_bar.handle_key(view, event))
++            if (m_chrome.handle_key(view, event))
+                 return;
+             if (event.key != KeyCode::Key_Invalid)
+                 m_delivered_keys[index] = true;
+@@ -203,13 +209,20 @@ private:
+     {
+         auto type = Web::MouseEvent::Type::MouseMove;
+         auto button = MouseButton::None;
+-        auto over_address_bar = m_address_bar.active() && event.y < AddressBar::height;
++        // Die Leiste bekommt den Zeiger zuerst. Haelt die Seite einen Knopf (Ziehen aus der Seite), gehen Knopf und Bewegung
++        // weiter an die Seite, damit sie ihr Loslassen bekommt; die Leiste sieht dann nur die Bewegung (Hover).
++        if (m_buttons == MouseButton::None) {
++            if (m_chrome.handle_mouse(view, event.x, event.y, static_cast<u8>(event.type), static_cast<u8>(event.code)))
++                return;
++        } else if (event.type == ZEHOS_EV_POINTER_MOVE) {
++            (void)m_chrome.handle_mouse(view, event.x, event.y, static_cast<u8>(event.type), 0);
++        }
+         if (event.type == ZEHOS_EV_BUTTON_DOWN || event.type == ZEHOS_EV_BUTTON_UP) {
+             if (event.code != 1 && event.code != 2 && event.code != 4)
+                 return;
+             button = static_cast<MouseButton>(event.code);
+-            // Ein unterhalb der Leiste begonnener Klick braucht sein Loslassen.
+-            if (over_address_bar && (event.type != ZEHOS_EV_BUTTON_UP || (m_buttons & button) == MouseButton::None))
++            // Ein auf der Leiste begonnener Klick endet nicht in der Seite: kein MouseUp ohne MouseDown.
++            if (event.type == ZEHOS_EV_BUTTON_UP && (m_buttons & button) == MouseButton::None)
+                 return;
+             if (event.type == ZEHOS_EV_BUTTON_DOWN) {
+                 type = Web::MouseEvent::Type::MouseDown;
+@@ -218,12 +231,11 @@ private:
+                 type = Web::MouseEvent::Type::MouseUp;
+                 m_buttons &= ~button;
+             }
+-        } else if (over_address_bar) {
+-            return;
+         } else if (event.type == ZEHOS_EV_WHEEL) {
+             type = Web::MouseEvent::Type::MouseWheel;
+         }
+-        m_position = { event.x, event.y };
++        // Seitenversatz: y = height() im Fenster ist y = 0 in der Seite.
++        m_position = { event.x, event.y - m_chrome.height() };
+         auto wheel = type == Web::MouseEvent::Type::MouseWheel ? -120.0 * event.code : 0.0;
+         view.enqueue_input_event(Web::MouseEvent {
+             .type = type,
+@@ -254,7 +266,7 @@ private:
+         }
+     }
+ 
+-    AddressBar& m_address_bar;
++    Chrome& m_chrome;
+     Gfx::IntSize m_viewport { initial_window_size };
+     std::array<bool, keys.size()> m_held {};
+     std::array<bool, 256> m_delivered_keys {};
+@@ -304,7 +316,7 @@ public:
+         return batch;
+     }
+ 
+-    void did_present_frame(WebView::PageBackingStores::Frame const& displayed, AddressBar const& address_bar)
++    void did_present_frame(WebView::PageBackingStores::Frame const& displayed, Chrome const& chrome)
+     {
+         if (!displayed.shared_image_buffer)
+             return;
+@@ -313,10 +325,11 @@ public:
+             return;
+         auto width = displayed.size.width();
+         auto height = displayed.size.height();
++        auto chrome_rows = chrome.height();
+         auto pitch = bitmap->pitch();
+         if ((bitmap->format() != Gfx::BitmapFormat::BGRx8888 && bitmap->format() != Gfx::BitmapFormat::BGRA8888)
+             || width <= 0 || width > ZEHOS_MAX_WIDTH || width > bitmap->width()
+-            || height <= 0 || height > ZEHOS_MAX_HEIGHT || height > bitmap->height()
++            || height <= 0 || height + chrome_rows > ZEHOS_MAX_HEIGHT || height > bitmap->height()
+             || pitch % sizeof(u32) || pitch / sizeof(u32) > ZEHOS_MAX_STRIDE_PX
+             || pitch / sizeof(u32) < static_cast<size_t>(width)) {
+             if (!m_rejected_frame) {
+@@ -330,15 +343,17 @@ public:
+         std::lock_guard lock(m_lock);
+         if (m_done.load())
+             return;
+-        auto words = pitch / sizeof(u32) * static_cast<size_t>(height);
+-        if (auto result = m_pending.pixels.try_resize(words, true); result.is_error()) {
++        // Bild = Leiste (Zeilen 0 .. chrome_rows-1) und darunter die Seite.
++        auto page_words = pitch / sizeof(u32) * static_cast<size_t>(height);
++        auto chrome_words = pitch / sizeof(u32) * static_cast<size_t>(chrome_rows);
++        if (auto result = m_pending.pixels.try_resize(chrome_words + page_words, true); result.is_error()) {
+             warnln("ZehOS: Bildpuffer nicht verfuegbar: {}", result.error());
+             return;
+         }
+-        std::memcpy(m_pending.pixels.data(), bitmap->scanline(0), words * sizeof(u32));
+-        address_bar.paint(m_pending.pixels.data(), width, height, static_cast<int>(pitch / sizeof(u32)));
++        std::memcpy(m_pending.pixels.data() + chrome_words, bitmap->scanline(0), page_words * sizeof(u32));
++        chrome.paint(m_pending.pixels.data(), width, chrome_rows + height, static_cast<int>(pitch / sizeof(u32)));
+         m_pending.width = width;
+-        m_pending.height = height;
++        m_pending.height = chrome_rows + height;
+         m_pending.stride = static_cast<int>(pitch / sizeof(u32));
+         m_has_frame = true;
+         m_wake.notify_one();
+@@ -526,20 +541,32 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+     }
+ 
+     Presentation presentation(fd);
++    Chrome chrome(ZehOS::ChromeLevel::P1);
+     Hub::View::InitialState state;
+     state.system_theme = move(theme);
+     state.local_backing_stores = true;
+     auto& view = application->create_view(move(state));
+     view.set_window_size(size);
+-    view.set_viewport(size.to_type<Web::DevicePixels>(), 1.0);
++    view.set_viewport(page_size(size, chrome).to_type<Web::DevicePixels>(), 1.0);
+     view.set_system_visibility_state(Web::HTML::VisibilityState::Visible);
+     application->set_active_view(view.view_id());
+-    AddressBar address_bar;
+     view.on_ready_to_paint = [&] {
+         if (auto frame = view.backing_stores().displayed_frame(); frame.has_value())
+-            presentation.did_present_frame(*frame, address_bar);
++            presentation.did_present_frame(*frame, chrome);
++    };
++    // Ohne UI-Prozess bleibt push_state_to_ui stumm (Hub/View.cpp: ConnectionFromUI::the() ist null). Die Leiste
++    // liest den Stand deshalb selbst, an denselben Stellen, an denen View ihn sonst an die UI schickt.
++    auto refresh = [&] { chrome.update(view.current_state()); };
++    view.on_load_start = [&] { refresh(); };
++    view.on_load_finish = [&](URL::URL const& url) {
++        refresh();
++        outln("ZEHOS_PAGE {}", url);
+     };
+-    view.on_load_finish = [](URL::URL const& url) { outln("ZEHOS_PAGE {}", url); };
++    view.on_url_change = [&](URL::URL const&) { refresh(); };
++    view.on_title_change = [&](Utf16String const&) { refresh(); };
++    view.on_loading_state_change = [&](bool) { refresh(); };
++    view.on_top_level_navigation_commit = [&] { refresh(); };
++    view.on_browser_history_traversal_complete = [&] { refresh(); };
+     application->ui_did_start();
+     auto const& options = Hub::Application::browser_options();
+     if (options.raw_urls.is_empty() || options.urls.is_empty()) {
+@@ -551,18 +578,19 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+     }
+ 
+     auto& loop = Core::EventLoop::current();
+-    InputTranslator input(address_bar);
++    InputTranslator input(chrome);
+     bool pointer_requested = false;
+     auto watch_window = Core::Timer::create_repeating(AK::Duration::from_milliseconds(16), [&] {
+         if (presentation.should_exit())
+             loop.quit(presentation.result());
+         else {
+             input.dispatch(view, presentation.take_input());
+-            if (pointer_requested != address_bar.active()) {
+-                pointer_requested = address_bar.active();
++            if (pointer_requested != chrome.editing()) {
++                pointer_requested = chrome.editing();
+                 presentation.request_pointer_capture(pointer_requested);
+             }
+-            if (address_bar.take_redraw()) {
++            chrome.tick();
++            if (chrome.take_redraw()) {
+                 view.on_ready_to_paint();
+             }
+         }

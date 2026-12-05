@@ -37,6 +37,10 @@ internal sealed class TerminalApp(ShellService shell, byte[] font, int glyphWidt
     public int Zoom { get; private set; } = 1;
     public bool IsClosed { get; private set; }
     public bool IsCloseRequested => shell.ExitRequested;
+    /// <summary>Esc bricht ein laufendes Programm ab (run), statt den Desktop zu verlassen.</summary>
+    public bool CapturesEscape => shell.HasForeground;
+    // Laeuft ein Programm, steht seine angefangene Zeile ("> ") an Stelle des Shellprompts.
+    private string InputPrompt => shell.ForegroundPrompt ?? Prompt;
     private int CellWidth => glyphWidth * Zoom;
     private int CellHeight => glyphHeight * Zoom;
     private TerminalBuffer Output => pager ?? Buffer;
@@ -66,12 +70,27 @@ internal sealed class TerminalApp(ShellService shell, byte[] font, int glyphWidt
             if (value.KeyCode == (byte)PhysicalKey.Control) { control = down; return; }
             if (value.KeyCode is (byte)PhysicalKey.LeftShift or (byte)PhysicalKey.RightShift) { shift = down; return; }
         }
-        if (control && !shift && value.Type == InputEventType.KeyDown && value.KeyCode == 46 && shell.TryInterrupt(Buffer))
+        // Reservierte Abbruchtaste (Issue #735 P2-3): Strg+Umschalt+Esc bricht das Vordergrundprogramm immer ab, auch im Rohmodus ohne
+        // ISIG, wo Strg+C und Esc als Bytes an das Programm gehen. Sie erreicht nie das Programm; ein zweiter Druck gibt das Fenster frei.
+        if (control && shift && value.Type == InputEventType.KeyDown && value.KeyCode == (byte)PhysicalKey.Escape && pager == null && shell.HasForeground)
+        {
+            shell.TryInterrupt(Buffer);
+            ScrollOffset = 0;
+            return;
+        }
+        if (control && !shift && value.Type == InputEventType.KeyDown && value.KeyCode == 46 && !shell.ForegroundTakesInterruptKey && shell.TryInterrupt(Buffer))
         {
             ScrollOffset = 0;
             return;
         }
         if (HandlePointer(value)) return;
+        if (pager == null && shell.ForegroundRawInput && HandleRawKey(value)) return;
+        if (value.Type == InputEventType.KeyDown && value.KeyCode == (byte)PhysicalKey.Escape && pager == null && shell.HasForeground)
+        {
+            shell.TryInterrupt(Buffer);
+            ScrollOffset = 0;
+            return;
+        }
         if (value.Type == InputEventType.KeyDown && !value.IsTextKey)
         {
             if (value.KeyCode == (byte)PhysicalKey.PageUp) { Scroll(-visibleRows); return; }
@@ -91,9 +110,10 @@ internal sealed class TerminalApp(ShellService shell, byte[] font, int glyphWidt
                 else if (shift && value.KeyCode == 47) PasteClipboard();
                 else if (value.KeyCode == 38) { Buffer.Clear(); ClearSelection(); ScrollOffset = 0; }
                 else if (value.KeyCode == 19 && !shell.IsSecretInput) Editor.SearchHistory();
+                else if (value.KeyCode == 32 && Editor.Text.Length == 0) shell.EndForegroundInput();
                 return;
             }
-            if (value.KeyCode == (byte)PhysicalKey.Tab && !shell.IsSecretInput && !shell.IsBusy)
+            if (value.KeyCode == (byte)PhysicalKey.Tab && !shell.IsSecretInput && !shell.IsBusy && !shell.HasForeground)
             {
                 var alternatives = Editor.Complete(shell);
                 if (alternatives.Count > 0)
@@ -118,10 +138,29 @@ internal sealed class TerminalApp(ShellService shell, byte[] font, int glyphWidt
         ScrollOffset = 0;
         cursorVisible = true;
         if (command == null) return;
-        Buffer.WriteLine(Prompt + (Editor.IsSecret ? "********" : command));
+        Buffer.WriteLine(shell.HasForeground ? InputPrompt + command : Prompt + (Editor.IsSecret ? "********" : command));
         var result = shell.ExecuteLine(command, Buffer);
         if (!result.IsOK()) Buffer.WriteLine(result.Message);
         SyncPager();
+    }
+
+    /// <summary>
+    /// Rohmodus des Vordergrundprogramms (Ladybird V3 raw, etwa die js-REPL mit LibLine): Tasten gehen als Terminalbytes an das
+    /// Programm, Esc eingeschlossen; der Zeileneditor der Shell bleibt still. Bild auf/ab und Strg+Umschalt (Kopieren, Einfuegen)
+    /// behaelt das Fenster. true, wenn das Ereignis verbraucht ist.
+    /// </summary>
+    private bool HandleRawKey(InputEvent value)
+    {
+        if (value.Type is not (InputEventType.KeyDown or InputEventType.Text)) return false;
+        if (value.Type == InputEventType.KeyDown && value.KeyCode is (byte)PhysicalKey.PageUp or (byte)PhysicalKey.PageDown) return false;
+        if (control && shift) return false;
+        byte[]? bytes = TerminalKeys.Encode(value, control);
+        if (bytes != null && shell.SendForegroundInput(bytes))
+        {
+            ScrollOffset = 0;
+            cursorVisible = true;
+        }
+        return true;
     }
 
     public void Update(long milliseconds)
@@ -140,6 +179,7 @@ internal sealed class TerminalApp(ShellService shell, byte[] font, int glyphWidt
         Buffer.Reflow(Math.Max(1, (width - 16) / CellWidth));
         pager?.Reflow(Math.Max(1, (width - 16) / CellWidth));
         visibleRows = Math.Max(1, (height - 16) / CellHeight - 1);
+        shell.SetWindowSize(visibleRows, Buffer.Columns);
         ScrollOffset = Math.Clamp(ScrollOffset, 0, Math.Max(0, Buffer.Count - visibleRows));
         pagerOffset = Math.Clamp(pagerOffset, 0, MaximumScroll);
         ValidateSelection();
@@ -196,6 +236,13 @@ internal sealed class TerminalApp(ShellService shell, byte[] font, int glyphWidt
     {
         SyncSession();
         if (IsClosed || shell.IsSecretInput || shell.IsBusy || pager != null) return;
+        if (shell.ForegroundRawInput)
+        {
+            // Rohmodus: wie Tippen, Zeilenenden als Enter (CR); das Programm entscheidet, was es damit macht.
+            shell.SendForegroundInput(Encoding.UTF8.GetBytes(TerminalClipboard.Text.Replace("\r\n", "\r", StringComparison.Ordinal).Replace('\n', '\r')));
+            ScrollOffset = 0;
+            return;
+        }
         string text = TerminalClipboard.Text.Replace("\r\n", " ", StringComparison.Ordinal).Replace('\r', ' ').Replace('\n', ' ').Replace('\t', ' ');
         int available = LineEditor.MaximumLength - Editor.Text.Length;
         text = text[..Math.Min(text.Length, available)];
@@ -281,14 +328,30 @@ internal sealed class TerminalApp(ShellService shell, byte[] font, int glyphWidt
         }
         int inputY = y + height - CellHeight - 8;
         if (pager != null) Text(surface, "less: Pfeile, Bild, q", x + 8, inputY, accent);
+        else if (shell.ForegroundRawInput)
+        {
+            // Rohmodus: die Zeile, die das Programm gezeichnet hat, mit seinem Cursor; die Shell zeigt keinen eigenen Prompt.
+            string line = InputPrompt;
+            int cursor = Math.Max(0, shell.ForegroundCursor);
+            int inputColumns = Math.Max(1, (width - 16) / CellWidth - 1);
+            int start = Math.Max(0, cursor - inputColumns + 1);
+            if (start < line.Length) Text(surface, line.AsSpan(start, Math.Min(inputColumns, line.Length - start)), x + 8, inputY, foreground);
+            if (active && cursorVisible)
+            {
+                int cursorLeft = x + 8 + (cursor - start) * CellWidth;
+                surface.FillRectangle(cursorLeft, inputY, CellWidth, CellHeight, accent);
+                if (cursor < line.Length) Text(surface, line.AsSpan(cursor, 1), cursorLeft, inputY, background);
+            }
+        }
         else
         {
-            int inputColumns = Math.Max(1, (width - 16) / CellWidth - Prompt.Length - 1);
+            string prompt = InputPrompt;
+            int inputColumns = Math.Max(1, (width - 16) / CellWidth - prompt.Length - 1);
             string text = Editor.DisplayText;
             int start = Math.Max(0, Editor.Cursor - inputColumns + 1);
             string visible = text.Substring(start, Math.Min(inputColumns, text.Length - start));
-            Text(surface, Prompt, x + 8, inputY, accent);
-            int textLeft = x + 8 + Prompt.Length * CellWidth;
+            Text(surface, prompt, x + 8, inputY, accent);
+            int textLeft = x + 8 + prompt.Length * CellWidth;
             Text(surface, visible, textLeft, inputY, foreground);
             if (start == 0 && Editor.Suggestion is { } suggestion && suggestion.Length <= inputColumns)
                 Text(surface, suggestion.AsSpan(text.Length), textLeft + text.Length * CellWidth, inputY, UiPainter.Mix(foreground, background, 40));

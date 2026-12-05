@@ -45,7 +45,7 @@ internal sealed class AbortWatchdog
 
     /// <summary>
     /// true, solange currentRun der abgebrochene Lauf ist. WasmRuntime setzt den Merker der C-Schicht damit erneut, falls
-    /// der Lauf ihn nach dem Setzen noch geloescht hat (Laufstart in zehos_wasm_run, Rueckfall von AOT auf wasm3).
+    /// der Lauf ihn nach dem Setzen noch geloescht hat (Laufstart in zehos_wasm_run_aot).
     /// </summary>
     public bool IsAborting(object? currentRun) => currentRun != null && ReferenceEquals(currentRun, aborted);
 }

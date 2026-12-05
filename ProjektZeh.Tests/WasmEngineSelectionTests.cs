@@ -15,30 +15,29 @@ public sealed class WasmEngineSelectionTests
     private static readonly byte[] Aot = [0x00, 0x61, 0x6f, 0x74];
 
     [TestMethod]
-    public void AotRunsOnlyWithLoaderBytesAndWithoutBudget()
+    public void WithoutAotMessageInStandardBuildPointsToUpgradeNotNativePackages()
     {
-        Assert.AreEqual(WasmEngine.Aot, WasmEngineSelection.Select(aotBuiltIn: true, Aot, gas: 0));
+        // N5-K Stufe 1: ein v1-Paket ohne passendes .aot startet nicht mehr. Der Standardbau startet keine nativen Pakete
+        // (PR #862, Befund 13); die Meldung darf dort nicht auf pkg native install verweisen.
+        string message = WasmEngineSelection.WithoutAotMessage("doom", nativeRunBuiltIn: false);
+        Assert.AreEqual("doom: Paket ohne voruebersetzte AOT-Datei (.aot) fuer diesen Kernel; ohne Wasm-Interpreter startet die App nicht. "
+            + "Eine Paketversion mit .aot installiert pkg upgrade doom, sobald sie veroeffentlicht ist.", message);
+        Assert.IsFalse(message.Contains("pkg native", StringComparison.Ordinal));
     }
 
     [TestMethod]
-    public void WithoutAotBytesEverythingStaysWithWasm3()
+    public void WithoutAotMessageInLinuxRunBuildNamesNativeInstall()
     {
-        Assert.AreEqual(WasmEngine.Wasm3, WasmEngineSelection.Select(aotBuiltIn: true, null, gas: 0));
-        Assert.AreEqual(WasmEngine.Wasm3, WasmEngineSelection.Select(aotBuiltIn: true, [], gas: 0));
+        Assert.AreEqual("doom: Paket ohne voruebersetzte AOT-Datei (.aot) fuer diesen Kernel; ohne Wasm-Interpreter startet die App nicht. "
+            + "Native Version: pkg native install doom", WasmEngineSelection.WithoutAotMessage("doom", nativeRunBuiltIn: true));
     }
 
     [TestMethod]
-    public void KernelWithoutWamrIgnoresAotBytes()
+    public void WithoutAotMessageFollowsBuild()
     {
-        Assert.AreEqual(WasmEngine.Wasm3, WasmEngineSelection.Select(aotBuiltIn: false, Aot, gas: 0));
-    }
-
-    [TestMethod]
-    public void GasBudgetKeepsTheRunOnWasm3()
-    {
-        // AOT-Code misst kein Gas; ein Lauf mit Budget (Probe, Netzwerkprobe) darf es nicht verlieren.
-        Assert.AreEqual(WasmEngine.Wasm3, WasmEngineSelection.Select(aotBuiltIn: true, Aot, gas: 1));
-        Assert.AreEqual(WasmEngine.Wasm3, WasmEngineSelection.Select(aotBuiltIn: true, Aot, gas: ulong.MaxValue));
+        // Der Hostbuild der Tests setzt ZEHOS_LINUX_RUN nicht und entspricht damit dem Standardbau.
+        Assert.IsFalse(WasmEngineSelection.NativeRunBuiltIn);
+        Assert.AreEqual(WasmEngineSelection.WithoutAotMessage("doom", nativeRunBuiltIn: false), WasmEngineSelection.WithoutAotMessage("doom"));
     }
 
     private const string OwnAot = "app." + WasmEngineSelection.AotAbi + ".aot";
@@ -65,18 +64,17 @@ public sealed class WasmEngineSelectionTests
     public void MatchingAbiIsFoundOnlyWhenBuiltInAndEnabled()
     {
         var manifest = Manifest((OwnAot, Aot));
-        Assert.AreEqual(OwnAot, WasmEngineSelection.FindAot(manifest, aotBuiltIn: true, enabled: true)?.Path);
-        Assert.IsNull(WasmEngineSelection.FindAot(manifest, aotBuiltIn: true, enabled: false));
-        Assert.IsNull(WasmEngineSelection.FindAot(manifest, aotBuiltIn: false, enabled: true));
+        Assert.AreEqual(OwnAot, WasmEngineSelection.FindAot(manifest, aotBuiltIn: true)?.Path);
+        Assert.IsNull(WasmEngineSelection.FindAot(manifest, aotBuiltIn: false));
     }
 
     [TestMethod]
-    public void ForeignAbiOrMissingFileStaysWithWasm3()
+    public void ForeignAbiOrMissingFileFindsNoAot()
     {
         // Ein .aot anderer Kennung (anderes WAMR oder andere Pruefschalter) ist fuer diesen Kernel nur Daten.
-        Assert.IsNull(WasmEngineSelection.FindAot(Manifest(("app.wamr999-aot6-x64-bc.aot", Aot)), aotBuiltIn: true, enabled: true));
-        Assert.IsNull(WasmEngineSelection.FindAot(Manifest(("other." + WasmEngineSelection.AotAbi + ".aot", Aot)), aotBuiltIn: true, enabled: true));
-        Assert.IsNull(WasmEngineSelection.FindAot(Manifest(), aotBuiltIn: true, enabled: true));
+        Assert.IsNull(WasmEngineSelection.FindAot(Manifest(("app.wamr999-aot6-x64-bc.aot", Aot)), aotBuiltIn: true));
+        Assert.IsNull(WasmEngineSelection.FindAot(Manifest(("other." + WasmEngineSelection.AotAbi + ".aot", Aot)), aotBuiltIn: true));
+        Assert.IsNull(WasmEngineSelection.FindAot(Manifest(), aotBuiltIn: true));
     }
 
     [TestMethod]
@@ -110,7 +108,7 @@ public sealed class WasmEngineSelectionTests
     }
 
     [TestMethod]
-    public void EmptyOrOversizedAotFallsBackToWasm3()
+    public void EmptyOrOversizedAotIsNotFound()
     {
         // Die Groesse steht im signierten Manifest; ausserhalb der Grenze wird das .aot gar nicht erst gelesen.
         string hash = new('a', 64);
@@ -120,10 +118,10 @@ public sealed class WasmEngineSelectionTests
         {
             var parsed = PackageManifest.Parse(Encoding.UTF8.GetBytes(Manifest(size)));
             Assert.IsTrue(parsed.IsOK(), parsed.Status.Message);
-            Assert.IsNull(WasmEngineSelection.FindAot(parsed.Value!, aotBuiltIn: true, enabled: true), size.ToString(CultureInfo.InvariantCulture));
+            Assert.IsNull(WasmEngineSelection.FindAot(parsed.Value!, aotBuiltIn: true), size.ToString(CultureInfo.InvariantCulture));
         }
         var limit = PackageManifest.Parse(Encoding.UTF8.GetBytes(Manifest(WasmEngineSelection.MaximumAotBytes)));
-        Assert.IsNotNull(WasmEngineSelection.FindAot(limit.Value!, aotBuiltIn: true, enabled: true));
+        Assert.IsNotNull(WasmEngineSelection.FindAot(limit.Value!, aotBuiltIn: true));
     }
 
     [TestMethod]
@@ -137,16 +135,5 @@ public sealed class WasmEngineSelectionTests
             Assert.IsFalse(read.IsOK());
             StringAssert.Contains(read.Status.Message, "ungueltige Groesse");
         }
-    }
-
-    [TestMethod]
-    public void OnlyFailuresBeforeInstantiationRunAgainUnderWasm3()
-    {
-        Assert.IsTrue(WasmEngineSelection.FallsBackToWasm3(hasWasm: true, aotFailed: true, aotInstantiated: false));
-        // Nach dem Instanziieren kann Gastcode gelaufen sein (start-Funktion, Konstruktoren): kein zweiter Lauf.
-        Assert.IsFalse(WasmEngineSelection.FallsBackToWasm3(hasWasm: true, aotFailed: true, aotInstantiated: true));
-        Assert.IsFalse(WasmEngineSelection.FallsBackToWasm3(hasWasm: true, aotFailed: false, aotInstantiated: true));
-        // Ohne .wasm (AOT-Probe) bleibt der AOT-Status stehen.
-        Assert.IsFalse(WasmEngineSelection.FallsBackToWasm3(hasWasm: false, aotFailed: true, aotInstantiated: false));
     }
 }

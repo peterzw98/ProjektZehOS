@@ -18,7 +18,7 @@ internal sealed class FileService
     // Produktgrenze 65.536 je ext2-Verzeichnis (Lead-Entscheid E2-P7, 19.11.2026), ein Platz Reserve fuer Rename wie zuvor.
     // Cosmos selbst begrenzt seit TryParseDirectory (cosmos #345) nur noch auf 4096 Bloecke/16 MiB; geprueft im Gast bis 20.000 (Lauf 16 mit 20.000 Eintraegen, Pin zehos.6 mit P8).
     internal const int MaximumExt2DirectoryEntries = 65535;
-    private readonly Action<string, string, bool> moveFile;
+    private Action<string, string, bool> moveFile;
     private readonly Func<string, ResultObject<(long TotalBytes, long AvailableBytes)>>? diskSpace;
     private readonly Func<string, int?>? directoryEntryLimit;
     private readonly Func<IDisposable?>? tryBeginWrite;
@@ -33,10 +33,16 @@ internal sealed class FileService
     internal Func<int, byte[]?> AllocateBuffer { get; init; } = BufferAllocation.TryAllocate;
     /// <summary>Oeffnet die ungepufferte Temp-Datei; Tests liefern einen Stream, der Schreibzugriffe still kuerzt.</summary>
     internal Func<string, FileStream>? OpenTemporary { get; init; }
+    /// <summary>Tests: Umbenennen und Loeschen beim Ersetzen nachbilden (scheiternde Wiederherstellung, nicht loeschbare Sicherung).</summary>
+    internal Action<string, string, bool> ReplaceMove { set => moveFile = value; }
+    internal Action<string> ReplaceDelete { private get; set; } = File.Delete;
     // Typquelle fuer Kopier-/Verschiebequellen (Spec §0.8); im Kernel VfsManager.TryStat + VfsStat.IsRegularFile.
     private readonly Func<string, bool> isRegularFile;
 
     public string CurrentDirectory { get; private set; }
+
+    /// <summary>Sitzung des Aufrufers dieses Dienstes (null ohne Rechteverwaltung); Paketläufe binden Home und /save daran.</summary>
+    internal UserSession? Session => session;
 
     public FileService(string initialDirectory, Action<string, string, bool>? moveFile = null,
         FileAccessControl? access = null, UserSession? session = null,
@@ -179,6 +185,61 @@ internal sealed class FileService
     }
 
     public ResultObject<byte[]> ReadBytes(string? path, int maximumLength) => StorageLock.Run(() => ReadBytesStorageLocked(path, maximumLength));
+
+    /// <summary>
+    /// V28: liest von einem ELF-Programm nur den Teil, den der Lader braucht (<see cref="Processes.ElfFile.LoadedLength"/>); die Grenze
+    /// gilt für diesen Teil. Ladybirds WebContent (175 MB, davon 117 MB ladbar) passt so unter 128 MiB, ohne die Debugabschnitte zu lesen.
+    /// </summary>
+    public ResultObject<byte[]> ReadExecutable(string? path, int maximumLength)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumLength);
+
+        // Pruefen und Oeffnen unter der Sperre, das Lesen (bis 128 MiB) blockweise wie PackageStore2.Intact: Auch ein Lesen auf dem
+        // Desktopthread oder im Programmstart haelt die Platte nie laenger als einen Block von 1 MiB (Review 862 Punkt 23).
+        StorageLockReadStream? stream = null;
+        try
+        {
+            ResultObject<StorageLockReadStream?> opened = StorageLock.Run(() => OpenExecutableStorageLocked(path));
+            if (!opened.IsOK()) return ResultObjectFactory.CreateFailure<byte[]>(opened.Status);
+            stream = opened.Value!;
+            long ReadAt(long offset, Span<byte> dst)
+            {
+                stream.Position = offset;
+                return stream.Read(dst);
+            }
+
+            _ = Processes.ElfFile.LoadedLength(stream.Length, ReadAt, out long needed);
+            if (needed < 0 || needed > maximumLength)
+                return ResultObjectFactory.CreateFailure<byte[]>(ResultCode.InvalidArgument, "Das Programm ist zu gross (ladbarer Teil ueber " + maximumLength + " Bytes).");
+            if (AllocateBuffer((int)needed) is not { } data) return OutOfMemory<byte[]>();
+            long read = Processes.ElfFile.ReadFull(ReadAt, 0, data);
+            return ResultObjectFactory.CreateSuccess(read == data.Length ? data : data.AsSpan(0, (int)read).ToArray());
+        }
+        catch (Exception exception) when (FileErrors.IsFileError(exception))
+        {
+            return ResultObjectFactory.CreateFromException<byte[]>(exception);
+        }
+        finally
+        {
+            stream?.Dispose();
+        }
+    }
+
+    private ResultObject<StorageLockReadStream?> OpenExecutableStorageLocked(string? path)
+    {
+        var resolved = ResolvePath(path);
+        if (!resolved.IsOK()) return ResultObjectFactory.CreateFailure<StorageLockReadStream?>(resolved.Status);
+        try
+        {
+            AuthorizeStorageLocked(resolved.Value!, FilePermission.Read);
+            return ResultObjectFactory.CreateSuccess<StorageLockReadStream?>(
+                new StorageLockReadStream(new FileStream(resolved.Value!, FileMode.Open, FileAccess.Read, FileShare.Read)));
+        }
+        catch (Exception exception) when (FileErrors.IsFileError(exception))
+        {
+            return ResultObjectFactory.CreateFromException<StorageLockReadStream?>(exception);
+        }
+    }
 
     private ResultObject<byte[]> ReadBytesStorageLocked(string? path, int maximumLength)
     {
@@ -351,8 +412,16 @@ internal sealed class FileService
     /// <summary>
     /// Ersetzt den Inhalt einer Textdatei.
     /// </summary>
-    public ResultErr WriteText(string? path, string? text, int maximumLength = MaximumTextLength)
+    public ResultErr WriteText(string? path, string? text, int maximumLength = MaximumTextLength) =>
+        WriteText(path, text, maximumLength, out _);
+
+    /// <summary>
+    /// Wie oben; <paramref name="state"/> sagt bei einem Fehler, was am Ziel steht (Review #862, Befund 4). Wer Speicher und Platte
+    /// gleich halten muss (Rechtedatei), entscheidet danach: Altstand zurueckrollen, Neustand behalten oder bei unklarem Stand sperren.
+    /// </summary>
+    internal ResultErr WriteText(string? path, string? text, int maximumLength, out ReplaceState state)
     {
+        state = ReplaceState.Unchanged;
         if (text is null)
         {
             return ResultErr.CreateFailure(ResultCode.MissingArgument,
@@ -364,7 +433,11 @@ internal sealed class FileService
             return TextTooLarge(maximumLength);
         }
 
-        return StorageLock.Run(() => WriteDataStorageLocked(path, () => new UTF8Encoding(false, true).GetBytes(text), false));
+        var reported = ReplaceState.Unchanged;
+        var result = StorageLock.Run(() => WriteDataStorageLocked(path, () => new UTF8Encoding(false, true).GetBytes(text), false,
+            outcome => reported = outcome));
+        state = reported;
+        return result;
     }
 
     /// <summary>Schreibt gepruefte Binaerdaten; auf Wunsch bleibt das Original als feste .bak-Datei erhalten.</summary>
@@ -376,7 +449,8 @@ internal sealed class FileService
         return StorageLock.Run(() => WriteDataStorageLocked(path, () => data, keepBackup));
     }
 
-    private ResultErr WriteDataStorageLocked(string? path, Func<ReadOnlyMemory<byte>> getData, bool keepBackup)
+    private ResultErr WriteDataStorageLocked(string? path, Func<ReadOnlyMemory<byte>> getData, bool keepBackup,
+        Action<ReplaceState>? report = null)
     {
         var resolved = ResolvePath(path, creating: true);
         if (!resolved.IsOK())
@@ -414,6 +488,11 @@ internal sealed class FileService
         }
         catch (Exception exception) when (FileErrors.IsFileError(exception))
         {
+            var state = (exception as ReplaceException)?.State ?? ReplaceState.Unchanged;
+            report?.Invoke(state);
+            // Die neue Fassung liegt schon am Ziel, nur das Aufraeumen der Sicherung scheiterte: Die Datei existiert, ihre Rechte
+            // bleiben; die Temp-Datei ist bereits umbenannt.
+            if (state == ReplaceState.Committed) return ResultErr.CreateFromException(exception);
             if (registered) access!.ForgetCreated(resolved.Value!);
             if (backupRegistered) access!.ForgetCreated(resolved.Value! + ".bak");
             if (temporaryCreated)
@@ -499,7 +578,8 @@ internal sealed class FileService
                 try { moveFile(backupPath, targetPath, false); }
                 catch (Exception restoreException) when (FileErrors.IsFileError(restoreException))
                 {
-                    throw new IOException($"Wiederherstellung fehlgeschlagen. Die Originaldatei liegt unter '{backupPath}'.",
+                    throw new ReplaceException(ReplaceState.Unclear,
+                        $"Wiederherstellung fehlgeschlagen. Die Originaldatei liegt unter '{backupPath}'.",
                         new AggregateException(exception, restoreException));
                 }
                 throw;
@@ -513,14 +593,28 @@ internal sealed class FileService
                 try { moveFile(previousBackup, backupPath, false); }
                 catch (Exception restoreException) when (FileErrors.IsFileError(restoreException))
                 {
-                    throw new IOException($"Vorherige Sicherung liegt unter '{previousBackup}'.", new AggregateException(exception, restoreException));
+                    // Der Zustand des Ziels bleibt der des ersten Fehlers; beide Pfade stehen in der Meldung.
+                    string message = $"{exception.Message} Vorherige Sicherung liegt unter '{previousBackup}'.";
+                    var both = new AggregateException(exception, restoreException);
+                    if (exception is ReplaceException { State: ReplaceState.Unclear }) throw new ReplaceException(ReplaceState.Unclear, message, both);
+                    throw new IOException(message, both);
                 }
             }
             throw;
         }
 
-        if (!keepBackup) File.Delete(backupPath);
-        if (previousBackup != null) File.Delete(previousBackup);
+        // Ab hier ist die neue Fassung aktiv. Scheitert nur noch das Loeschen einer Sicherung, darf der Aufrufer das nicht als
+        // "Altstand" lesen (Review #862, Befund 4): Die Rechteverwaltung naehme sonst Eintraege zurueck, die schon auf der Platte stehen.
+        try
+        {
+            if (!keepBackup) ReplaceDelete(backupPath);
+            if (previousBackup != null) ReplaceDelete(previousBackup);
+        }
+        catch (Exception exception) when (FileErrors.IsFileError(exception))
+        {
+            throw new ReplaceException(ReplaceState.Committed,
+                $"Neue Fassung gespeichert, Sicherung nicht entfernt: '{(keepBackup ? previousBackup : backupPath)}'.", exception);
+        }
     }
 
     /// <summary>
@@ -881,6 +975,128 @@ internal sealed class FileService
 
     internal void ResetDirectory(string directory) => CurrentDirectory = directory;
 
+    /// <summary>Höchstzahl der Einträge, die <see cref="AuthorizeProcessRoot(string, out int)"/> je Aufruf einem Konto zuordnet.</summary>
+    internal const int MaximumAdoptedEntries = 256;
+
+    /// <summary>Höchstzahl der Einträge, die <see cref="AuthorizeProcessRoot"/> unter einer Prozesswurzel prüft.</summary>
+    internal const int MaximumProcessRootEntries = 4096;
+
+    /// <summary>
+    /// Ladybird V8 (Review V8, P1): Darf <c>run</c> <paramref name="directory"/> als Prozesswurzel nehmen? Das Programm schreibt im
+    /// ganzen Unterbaum ohne eigene Rechteprüfung; deshalb gilt hier mehr als für <c>cd</c> (nur Lesen): angemeldete Sitzung, Pfad
+    /// unter der Verwaltungswurzel, aber nicht sie selbst, kein Systempfad (<see cref="IsProcessRootForbidden"/>), Schreibrecht auf
+    /// die Wurzel und Verwaltungsrecht (Eigentümer oder Administrator) auf die Wurzel und jeden zugeordneten Eintrag darunter.
+    /// Einträge ohne Rechtezuordnung sind für Nicht-Administratoren über den Dateidienst ohnehin unsichtbar; sie stammen von früheren
+    /// Läufen (der Prozess legt keine Rechteeinträge an) und bleiben erlaubt. Restrisiko: zwischen Prüfung und Lauf kann sich der
+    /// Baum ändern (etwa ein fremder Eintrag mit Schreibfreigabe des Eigentümers).
+    /// </summary>
+    public ResultErr AuthorizeProcessRoot(string directory) => StorageLock.Run(() => AuthorizeProcessRootStorageLocked(directory, null));
+
+    /// <summary>
+    /// Review #862, Befund 21: wie <see cref="AuthorizeProcessRoot(string)"/>, ordnet dabei aber die Einträge ohne Rechtezuordnung
+    /// unter der Wurzel dem Konto der Sitzung zu. Sie stammen von Läufen des Programms, das dort ohne Rechteprüfung schreibt; ohne
+    /// Zuordnung zeigt der Dateidienst sie nicht, und der Benutzer kann seine Downloads weder öffnen noch löschen. Derselbe Durchlauf
+    /// und dieselbe Grenze wie die Prüfung; Verknüpfungen und Mountgrenzen (Pfadwächter) und Namen mit <c>.zehos</c> am Anfang bleiben
+    /// ohne Zuordnung. Je Aufruf höchstens <see cref="MaximumAdoptedEntries"/>: Die Rechtedatei ist für alle Konten zusammen
+    /// begrenzt, und ein Programm soll sie nicht mit einem Lauf füllen; der Rest folgt bei den nächsten Aufrufen. Das Ergebnis ist das
+    /// der Prüfung: Scheitert nur das Speichern der Zuordnung (Rechtedatei voll, Schreibfehler, /data gesperrt), bleibt die Wurzel
+    /// erlaubt und <paramref name="adopted"/> ist -1; ohne Einträge zum Zuordnen 0.
+    /// </summary>
+    public ResultErr AuthorizeProcessRoot(string directory, out int adopted)
+    {
+        int count = 0;
+        ResultErr allowed = StorageLock.Run(() =>
+        {
+            var unassigned = new List<string>();
+            ResultErr checkedRoot = AuthorizeProcessRootStorageLocked(directory, unassigned);
+            if (!checkedRoot.IsOK() || unassigned.Count == 0) return checkedRoot;
+            count = -1;
+            using var writer = access!.TryBeginWrite?.Invoke();
+            if (access.TryBeginWrite != null && writer == null) return checkedRoot; // Aushängen oder Migration: beim nächsten Mal
+            var registered = access.RegisterAdopted(session!.UserId!, unassigned);
+            if (registered.IsOK()) count = registered.Value;
+            return checkedRoot;
+        });
+        adopted = count;
+        return allowed;
+    }
+
+    private ResultErr AuthorizeProcessRootStorageLocked(string directory, List<string>? unassigned)
+    {
+        if (access == null || session?.UserId == null) return FileAccessControl.Denied();
+        var resolved = ResolvePath(directory);
+        if (!resolved.IsOK()) return resolved.Status;
+        string root = resolved.Value!;
+        StringComparison rootComparison = access.Comparison;
+        if (string.Equals(root, access.RootDirectory, rootComparison) || !access.IsManagedPath(root) || IsProcessRootForbidden(root))
+            return ProcessRootDenied(root, "Verwaltungswurzel oder Systempfad");
+        if (!access.Check(session, root, FilePermission.Write).IsOK() || !Manages(root))
+            return ProcessRootDenied(root, "Schreib- und Verwaltungsrecht fehlen");
+
+        // Zugeordnet wird nur dem Eigentümer der Wurzel: Ein Administrator, der eine fremde Wurzel verwalten darf, bekäme sonst die
+        // Dateien des anderen Kontos.
+        bool adopt = unassigned != null && access.IsOwner(root, session.UserId);
+        var pending = new Stack<(string Directory, bool Adopt)>();
+        pending.Push((root, adopt));
+        int visited = 0;
+        try
+        {
+            while (pending.Count > 0)
+            {
+                (string directoryPath, bool adoptHere) = pending.Pop();
+                foreach (string entry in Directory.EnumerateFileSystemEntries(directoryPath))
+                {
+                    if (++visited > MaximumProcessRootEntries)
+                        return ProcessRootDenied(root, "mehr als " + MaximumProcessRootEntries + " Einträge");
+                    if (access.Contains(entry) && !Manages(entry))
+                        return ProcessRootDenied(root, "fremder Eintrag " + entry);
+                    // Vor GetAttributes: Cosmos folgt dort Symlinks. Verknüpfungen und Mountgrenzen löst der Prozess selbst
+                    // innerhalb der Wurzel auf (DirectoryFileStore); hier wird nicht hineingegangen.
+                    if (!FileAccessControl.RunGuard(pathGuard, entry, false).IsOK()) continue;
+                    // Namen mit .zehos am Anfang sind Systemdaten: Weder der Eintrag noch etwas darunter wird zugeordnet. Geprüft
+                    // (fremde Einträge, Grenze) wird darunter trotzdem.
+                    // Unter einem Ordner, der schon einem anderen Konto zugeordnet ist (ein Administrator darf ihn verwalten), auch nicht.
+                    bool adoptEntry = adoptHere && !Path.GetFileName(entry).StartsWith(".zehos", StringComparison.OrdinalIgnoreCase) &&
+                        (!access.Contains(entry) || access.IsOwner(entry, session.UserId));
+                    if (adoptEntry && !access.Contains(entry) && access.IsManagedPath(entry) && unassigned!.Count < MaximumAdoptedEntries)
+                        unassigned.Add(entry);
+                    var attributes = File.GetAttributes(entry);
+                    if ((attributes & FileAttributes.ReparsePoint) == 0 && (attributes & FileAttributes.Directory) != 0) pending.Push((entry, adoptEntry));
+                }
+            }
+        }
+        catch (Exception exception) when (FileErrors.IsFileError(exception))
+        {
+            return ResultErr.CreateFromException(exception);
+        }
+
+        return ResultErr.CreateSuccess();
+    }
+
+    // Verwaltungsrecht wie bei Rechtevergabe (AccountService.Grant): Administrator oder Eigentümer des Eintrags.
+    private bool Manages(string path) => session!.IsAdministrator || access!.IsOwner(path, session.UserId!);
+
+    /// <summary>
+    /// Systempfade, die nie Prozesswurzel werden: jede Komponente mit <c>.zehos</c> am Anfang (Legacy-Systemdaten unter /data) und,
+    /// wenn die Verwaltungswurzel das Dateisystem selbst ist (Root-Profil), alles unter /etc, /var und /boot. Strenger als
+    /// <see cref="FileAccessControl.IsManagedPath"/>, das nur /etc/zehos und /var/lib/zehos sperrt: Ein Programm bekäme dort
+    /// sonst als "/zehos" die Systemdaten.
+    /// </summary>
+    private bool IsProcessRootForbidden(string path)
+    {
+        StringComparison rootComparison = access!.Comparison;
+        string prefix = Path.EndsInDirectorySeparator(access.RootDirectory) ? access.RootDirectory : access.RootDirectory + Path.DirectorySeparatorChar;
+        string[] parts = path[prefix.Length..].Split(Path.DirectorySeparatorChar);
+        foreach (string part in parts)
+            if (part.StartsWith(".zehos", StringComparison.OrdinalIgnoreCase)) return true;
+        bool fileSystemRoot = string.Equals(access.RootDirectory, Path.GetPathRoot(access.RootDirectory), rootComparison);
+        return fileSystemRoot && (string.Equals(parts[0], "etc", rootComparison) || string.Equals(parts[0], "var", rootComparison) ||
+            string.Equals(parts[0], "boot", rootComparison));
+    }
+
+    private static ResultErr ProcessRootDenied(string root, string reason) =>
+        ResultErr.CreateFailure(ResultCode.Failure, $"cause='ProcessRootDenied' message='{root} ist als Prozesswurzel gesperrt: {reason}.'");
+
     /// <summary>Ein Listeneintrag ist sichtbar nach Rechten, ohne Rechteverwaltung nach dem Pfadwaechter.</summary>
     private bool Visible(string entry) => access != null
         ? access.Check(session!, entry, FilePermission.Read).IsOK()
@@ -891,4 +1107,20 @@ internal sealed class FileService
         return ResultErr.CreateFailure(ResultCode.InvalidArgument,
             $"cause='TextTooLarge' message='Textdateien sind auf {maximumLength} Zeichen begrenzt.'");
     }
+}
+
+/// <summary>Was nach einem gescheiterten Ersetzen am Ziel steht (Review #862, Befund 4).</summary>
+internal enum ReplaceState
+{
+    /// <summary>Das Ziel hat seinen alten Inhalt (oder fehlte schon vorher).</summary>
+    Unchanged,
+    /// <summary>Das Ziel hat den neuen Inhalt; nur das Entfernen der Sicherung scheiterte.</summary>
+    Committed,
+    /// <summary>Das Ziel kann fehlen; die Originaldatei liegt unter dem in der Meldung genannten Sicherungspfad.</summary>
+    Unclear,
+}
+
+internal sealed class ReplaceException(ReplaceState state, string message, Exception inner) : IOException(message, inner)
+{
+    internal ReplaceState State { get; } = state;
 }

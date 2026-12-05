@@ -1,0 +1,12 @@
+# musl-Laufzeit aus dem Builder-Image (Alpine musl 1.2.6-r3), N3-D Entscheidung 3.
+id = "musl"
+version = "1.2.6"
+release = 3
+runtime = "linux-x64-v1"
+license = "MIT"
+provides = ["so:libc.musl-x86_64.so.1"]
+exec = ["lib/ld-musl-x86_64.so.1"]
+
+[link]
+# Alpine-Programme nennen libc.musl-x86_64.so.1 als DT_NEEDED (Soname von ld-musl).
+"lib/libc.musl-x86_64.so.1" = "ld-musl-x86_64.so.1"

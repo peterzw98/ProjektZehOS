@@ -70,7 +70,7 @@ tatsächlich Geprüftes auseinanderhalten. Quellen: `README.md` (Bedienung, Baue
 | `ProjektZeh/Kernel.cs`, `Runtime/` | Boot, Dienste, Ereignisschleife, Wechsel Textshell/Desktop |
 | `ProjektZeh/Input/`, `Graphics/`, `Apps/`, `Shell/` | Eingabe, Anzeige und Fenster, Apps, Shell über `ShellService` und `ITextOutput` |
 | `ProjektZeh/Storage/` | Dateien und Laufwerke |
-| `ProjektZeh/Runtime/Wasm/`, `Native/Wasm/`, `ThirdParty/wasm3/`, `Packages/` | Wasm-Loader (`-p:ZehOSWasm=true`), Hostfunktionen, signierte Pakete |
+| `ProjektZeh/Runtime/Wasm/`, `Native/Wasm/`, `ThirdParty/wamr/`, `Packages/` | Wasm-AOT-Lader (WAMR, `-p:ZehOSWasm=true`), Hostfunktionen, signierte Pakete |
 | `deploy/cosmos/` (Branch `cosmos`), `deploy/package-repo/` (Branch `packages`), `deploy/agent-team/` | Cosmos-Bau, Paketserver, Agententeam |
 | `ProjektZeh.Tests/`, `scripts/`, `.github/workflows/` | Hosttests, VM-Helfer und Proben, CI |
 

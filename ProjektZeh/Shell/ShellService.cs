@@ -43,7 +43,15 @@ internal sealed partial class ShellService
     /// <summary>Legt den Kennwort-Worker beim Boot an, solange ein Thread-Start noch sicher Platz findet.</summary>
     internal static ResultErr StartPasswordWorker() => PasswordWorker.Start();
 
-    public bool TryInterrupt(ITextOutput output) => !closed && !IsSecretInput && InterruptJob?.Invoke(output) == true;
+    public bool TryInterrupt(ITextOutput output)
+    {
+        if (!closed && foreground != null)
+        {
+            InterruptForeground(output);
+            return true;
+        }
+        return !closed && !IsSecretInput && InterruptJob?.Invoke(output) == true;
+    }
 
     public void BeginSecretInput(Func<string, Func<Func<ResultErr>>> prepare) => secretInput = prepare;
 
@@ -52,7 +60,7 @@ internal sealed partial class ShellService
 
     public bool Poll(ITextOutput output)
     {
-        bool written = false;
+        bool written = PollForeground(output);
         if (!closed && TakeJobProgress?.Invoke() is string progress)
         {
             if (output is IProgressOutput live) live.WriteProgress(progress);
@@ -80,6 +88,7 @@ internal sealed partial class ShellService
     {
         if (closed) return;
         closed = true;
+        CloseForeground();
         history.Clear(); aliases.Clear(); DismissPager();
         secretInput = null;
         OnClose?.Invoke();
@@ -112,7 +121,6 @@ internal sealed partial class ShellService
             new ShellCommand("uptime", "uptime", "Zeigt die Laufzeit seit ZehOS-Start.", false, WriteUptime),
             new ShellCommand("log", "log", "Zeigt die gepufferten Systemdiagnosen.", false, WriteLog),
             new ShellCommand("frametimes", "frametimes [on|off]", "Zerlegt die Bildzeit von Paket-Apps in Anteile (Bericht je 60 s im Protokoll).", true, ExecuteFrametimes),
-            new ShellCommand("wasmaot", "wasmaot [on|off]", "Startet Paket-Apps mit passendem .aot nativ ueber WAMR (Standard an; off gilt bis zum Neustart).", true, ExecuteWasmAot),
             .. CreateFeatureCommands(),
             .. additionalCommands
         ];
@@ -128,6 +136,8 @@ internal sealed partial class ShellService
     {
         SyncIdentity();
         if (closed || IsBusy) return ResultErr.CreateFailure(ResultCode.Failure, "Kennwortoperation laeuft oder Sitzung geschlossen.");
+        // Laeuft ein Programm im Vordergrund (run), ist die Zeile seine Eingabe, kein Befehl.
+        if (foreground != null) { foreground.Submit(line ?? ""); return ResultErr.CreateSuccess(); }
         if (secretInput != null)
         {
             // Geschlossene Fenster duerfen die globale Grenze nicht durch neue Sitzungen umgehen.
@@ -222,17 +232,6 @@ internal sealed partial class ShellService
         if (on || arguments.Length == 1 && string.Equals(arguments[0], "off", StringComparison.OrdinalIgnoreCase)) profile.SetEnabled(on);
         else if (arguments.Length != 0) return ResultErr.CreateFailure(ResultCode.InvalidArgument, "Verwendung: frametimes [on|off]");
         output.WriteLine((profile.Enabled ? "Bildzeitmessung an. " : "Bildzeitmessung aus. ") + profile.Peek());
-        return ResultErr.CreateSuccess();
-    }
-
-    // Gilt fuer den naechsten App-Start; eine laufende App behaelt ihre Laufzeit.
-    private static ResultErr ExecuteWasmAot(string[] arguments, ITextOutput output)
-    {
-        bool on = arguments.Length == 1 && string.Equals(arguments[0], "on", StringComparison.OrdinalIgnoreCase);
-        if (on || arguments.Length == 1 && string.Equals(arguments[0], "off", StringComparison.OrdinalIgnoreCase)) WasmEngineSelection.AotEnabled = on;
-        else if (arguments.Length != 0) return ResultErr.CreateFailure(ResultCode.InvalidArgument, "Verwendung: wasmaot [on|off]");
-        output.WriteLine((WasmEngineSelection.AotEnabled ? "WAMR-AOT an" : "WAMR-AOT aus") + $" (Kennung {WasmEngineSelection.AotAbi}).");
-        if (!WasmEngineSelection.AotBuiltIn) output.WriteLine("WAMR-AOT ist in diesem Kernel nicht verfuegbar; Apps laufen unter wasm3.");
         return ResultErr.CreateSuccess();
     }
 

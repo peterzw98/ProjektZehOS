@@ -6,21 +6,10 @@ using ProjektZeh.Storage;
 
 namespace ProjektZeh.Runtime.Wasm;
 
-/// <summary>Laufzeit, die einen Wasm-Lauf ausfuehrt.</summary>
-internal enum WasmEngine
-{
-    /// <summary>wasm3-Interpreter mit dem .wasm; Rueckfall und Laufzeit aller Pakete ohne passendes .aot.</summary>
-    Wasm3,
-
-    /// <summary>WAMR-AOT-Lader mit dem vom Herausgeber erzeugten .aot.</summary>
-    Aot,
-}
-
 /// <summary>
-/// Waehlt die Laufzeit eines Laufs (AOT-Plan Etappen D und E). AOT nur, wenn der Kernel WAMR enthaelt, der
-/// Laufzeitschalter an ist, das Paket ein .aot mit der eigenen Kennung enthaelt, dessen Bytes zum signierten Manifest
-/// passen, und kein Gasbudget gilt: der AOT-Code misst kein Gas, Laeufe mit Budget bleiben deshalb bei wasm3. In jedem
-/// anderen Fall laeuft das .wasm wie bisher.
+/// Findet und liest das .aot einer Paket-App (AOT-Plan Etappen D und E). Seit N5-K Stufe 1 ist WAMR-AOT die einzige
+/// Wasm-Laufzeit: Ein v1-Paket startet nur, wenn der Kernel WAMR enthaelt und das Paket ein .aot mit der eigenen Kennung
+/// enthaelt, dessen Bytes zum signierten Manifest passen; sonst lehnt der Start mit <see cref="WithoutAotMessage"/> ab.
 /// </summary>
 internal static class WasmEngineSelection
 {
@@ -29,56 +18,58 @@ internal static class WasmEngineSelection
     /// AOT-Format 5, Ziel x86-64, Speicher-/Stackpruefung (wamrc-Schalter in Native/AotProbe/fixture/compile-aot.sh) und
     /// nrz: wamrc mit fixture/wamrc-noredzone.patch, ohne Red Zone (Cosmos-Interrupts ueberschrieben sonst Werte unter
     /// RSP). Aendert sich einer davon, aendert sich die Kennung; aeltere .aot werden dann nicht mehr gefunden und die App
-    /// laeuft unter wasm3.
+    /// startet nicht mehr.
     /// </summary>
     internal const string AotAbi = "wamr245-aot5-x64-bc-nrz";
 
-    // Wie die Obergrenze fuer das .wasm in WasmGameApp; das .aot wird vollstaendig in den Speicher gelesen.
+    // Obergrenze des .aot (frueher wie die des .wasm in WasmGameApp); es wird vollstaendig in den Speicher gelesen.
     internal const int MaximumAotBytes = 64 * 1024 * 1024;
 
 // Eigenschaft statt Konstante: sonst meldet der Compiler je nach Build unerreichbaren Code (Warnungen als Fehler).
 #if ZEHOS_WASM_AOT
     internal static bool AotBuiltIn => true;
 #else
-    // Ohne WAMR (Recovery, Installer, -p:ZehOSWasmAot=false) laeuft jede App unter wasm3.
+    // Ohne WAMR (Hostbuild der Tests, -p:ZehOSWasmAot=false) startet keine Wasm-App.
     internal static bool AotBuiltIn => false;
 #endif
 
-    private static volatile bool aotEnabled = true;
+// Native Pakete (Format 2) startet nur ein Bau mit -p:ZehOSLinuxRun=true; nur dort fuehrt der Hinweis darauf weiter.
+#if ZEHOS_LINUX_RUN
+    internal static bool NativeRunBuiltIn => true;
+#else
+    internal static bool NativeRunBuiltIn => false;
+#endif
 
-    /// <summary>Laufzeitschalter "wasmaot on|off"; Standard an (Peters Entscheidung vom 25.11.2026, #423), "off" gilt bis zum Neustart.</summary>
-    public static bool AotEnabled
+    /// <summary>
+    /// Meldung im Fenster und im Log, wenn ein v1-Paket kein passendes .aot hat (oder der Kernel kein WAMR enthaelt): Das
+    /// Paket bleibt installiert, nur der Start wird abgelehnt. Den Weg ueber <c>pkg native install</c> nennt sie nur in
+    /// einem Kernel, der native Pakete startet (PR #862, Befund 13); im Standardbau fuehrte er ins Leere.
+    /// </summary>
+    public static string WithoutAotMessage(string packageId) => WithoutAotMessage(packageId, NativeRunBuiltIn);
+
+    internal static string WithoutAotMessage(string packageId, bool nativeRunBuiltIn)
     {
-        get => aotEnabled;
-        set => aotEnabled = value;
+        string reason = $"{packageId}: Paket ohne voruebersetzte AOT-Datei (.aot) fuer diesen Kernel; ohne Wasm-Interpreter startet die App nicht.";
+        return nativeRunBuiltIn
+            ? $"{reason} Native Version: pkg native install {packageId}"
+            : $"{reason} Eine Paketversion mit .aot installiert pkg upgrade {packageId}, sobald sie veroeffentlicht ist.";
     }
-
-    public static WasmEngine Select(bool aotBuiltIn, byte[]? aot, ulong gas) =>
-        aotBuiltIn && aot is { Length: > 0 } && gas == 0 ? WasmEngine.Aot : WasmEngine.Wasm3;
 
     /// <summary>Dateiname des .aot zu einem Einstieg; das Manifest garantiert die Endung .wasm.</summary>
     public static string AotPath(string entry) => entry[..^".wasm".Length] + "." + AotAbi + ".aot";
 
     /// <summary>
-    /// Die .aot-Datei des Einstiegs mit genau der eigenen Kennung, oder null: AOT nicht enthalten, ausgeschaltet, keine
-    /// passende Datei oder laut signiertem Manifest leer bzw. groesser als <see cref="MaximumAotBytes"/>; dann laeuft das
-    /// .wasm. Ein .aot fremder Kennung wird wie jede andere Paketdatei als Daten behandelt.
+    /// Die .aot-Datei des Einstiegs mit genau der eigenen Kennung, oder null: AOT nicht enthalten, keine passende Datei
+    /// oder laut signiertem Manifest leer bzw. groesser als <see cref="MaximumAotBytes"/>; dann startet die App nicht. Ein
+    /// .aot fremder Kennung wird wie jede andere Paketdatei als Daten behandelt.
     /// </summary>
-    public static PackageFile? FindAot(PackageManifest manifest, bool aotBuiltIn, bool enabled)
+    public static PackageFile? FindAot(PackageManifest manifest, bool aotBuiltIn)
     {
-        if (!aotBuiltIn || !enabled) return null;
+        if (!aotBuiltIn) return null;
         string path = AotPath(manifest.Entry);
         var file = Array.Find(manifest.Files, entry => string.Equals(entry.Path, path, StringComparison.Ordinal));
         return file is { Size: > 0 and <= MaximumAotBytes } ? file : null;
     }
-
-    /// <summary>
-    /// Ob ein gescheiterter AOT-Lauf unter wasm3 wiederholt wird: nur mit .wasm und nur, wenn WAMR noch nicht mit dem
-    /// Instanziieren begonnen hat. Danach kann Gastcode gelaufen sein (start-Funktion, Konstruktoren), ein zweiter Lauf
-    /// wiederholte dessen Wirkungen.
-    /// </summary>
-    public static bool FallsBackToWasm3(bool hasWasm, bool aotFailed, bool aotInstantiated) =>
-        hasWasm && aotFailed && !aotInstantiated;
 
     /// <summary>
     /// Liest das von <see cref="FindAot"/> gelieferte .aot genau einmal ueber einen einzigen Dateizugriff und prueft genau
@@ -114,8 +105,7 @@ internal static class WasmEngineSelection
         return ResultObjectFactory.CreateSuccess(bytes);
     }
 
-    // Gleicher Text wie PackageStore.VerifyFiles: eine veraenderte signierte Datei sperrt den Start, statt auf wasm3
-    // auszuweichen.
+    // Gleicher Text wie PackageStore.VerifyFiles: eine veraenderte signierte Datei sperrt den Start.
     private static ResultObject<byte[]> Modified(string path) =>
         ResultObjectFactory.CreateFailure<byte[]>(ResultCode.Failure, $"Paketdatei {path} wurde veraendert; Start gesperrt.");
 }

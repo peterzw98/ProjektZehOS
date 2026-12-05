@@ -30,8 +30,8 @@ internal readonly record struct CatalogEntry2Key(string Id, PackageVersion2 Vers
 /// <remarks>
 /// Jede Signatur wird vor <see cref="PackageManifest2.Parse"/> geprueft: Der Parser bekommt nur Text des Herausgebers zu sehen
 /// (Review von #668: die Pfadmenge im Parser hasht ohne Salt). Schreibende Operationen schliessen sich innerhalb einer Instanz
-/// aus; nicht aktive Versionen entfernt nur <see cref="Reconcile"/>, das vor dem Start von Paketprogrammen laufen muss, weil es
-/// noch keine Belegung laufender Versionen gibt.
+/// aus; nicht aktive Versionen entfernt nur <see cref="Reconcile"/>. Es laesst Versionen mit Nutzern (<see cref="Acquire"/>, N3-B3)
+/// liegen, darf also auch laufen, waehrend Paketprogramme Dateien eines aelteren Stands lesen.
 /// </remarks>
 internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVersion kernel, Func<IDisposable?>? tryBeginWrite = null)
 {
@@ -51,6 +51,10 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
     // In dieser Instanz vollstaendig gestufte Versionen ("id/version-rN") mit dem Hash ihres Manifests. Die Dateien wurden beim
     // Schreiben gehasht; im laufenden Kernel aendert nur dieser Bestand sie. Nach einem Neustart entfernt Reconcile die Stufen.
     private readonly Dictionary<string, string> staged = new(StringComparer.Ordinal);
+    // Unter gate (N3-B3): Nutzer je Paketversion ("id/version-rN"). Ein Nutzer ist ein lebender Indexstand des Paketdienstes
+    // (veroeffentlicht oder von laufenden Prozessen gebunden). Reconcile entfernt nur Versionen ohne Eintrag. gate ist ein Blatt:
+    // Der Dienst ruft Acquire/Release unter seiner eigenen Sperre (Reihenfolge Dienst-gate vor Store-gate), hier darin nichts weiter.
+    private readonly Dictionary<string, int> users = new(StringComparer.Ordinal);
 
     /// <summary>Testnaht: wird vor jedem veraendernden Dateischritt aufgerufen (Abbruch- und Schreibfehlertests).</summary>
     internal Action<string>? FileStep { get; init; }
@@ -100,7 +104,7 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
     /// Laedt eine Version aus <paramref name="source"/> (<c>&lt;id&gt;/&lt;version&gt;-r&lt;release&gt;/</c>) in ihren Ordner, ohne
     /// sie zu aktivieren. Reihenfolge: Katalog-Hash, Signatur, erst dann Parsen, Mindest-Kernel, Dateien (beim Schreiben gehasht),
     /// zuletzt Manifest und Signatur. Bei Fehler oder Abbruch bleibt kein Ordner liegen; die aktive Menge bleibt unberuehrt.
-    /// Eine bereits aktive Version wird nicht ueberschrieben, sondern nur geprueft.
+    /// Eine bereits aktive oder von einem laufenden Prozess gebundene Version wird nicht ueberschrieben, sondern nur geprueft.
     /// </summary>
     public ResultObject<PackageManifest2> Stage(IPackageSource source, CatalogEntry2Key expected, CancellationToken cancellation)
     {
@@ -147,6 +151,23 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
         // Ist active2 gerade nicht lesbar, kann ein vorhandener Ordner aktiv sein: dann wie eine aktive Version behandeln, nie
         // loeschen (wie Reconcile). Eine wirklich zerstoerte active2 laesst sich so weiter reparieren, solange der Ordner intakt ist
         // oder fehlt.
+        // #862 Befund 5: Eine Version, die ein laufender Prozess noch ueber seinen Indexstand gebunden hat, ist fuer ihn so aktiv
+        // wie eine Zeile in active2, auch wenn sie inzwischen entfernt wurde. Ihr Ordner wird nie geloescht oder neu geschrieben:
+        // Gleiches Manifest und intakte Dateien werden unveraendert wiederverwendet, sonst wird die Neuinstallation abgelehnt.
+        // Einen neuen Nutzer bekommt eine Version nur aus einem active2-Stand; ausserhalb von active2 kann der Eintrag also
+        // nach dieser Pruefung nur verschwinden, nicht entstehen (siehe Reconcile).
+        bool bound;
+        lock (gate) bound = users.ContainsKey(key);
+        if (active == null && bound)
+        {
+            var held = Load(target, manifest.Id, manifest.Version, expected.ManifestSha256);
+            if (!held.IsOK() || !VerifyFiles(new ActivePackage2(held.Value!, false, target), cancellation).IsOK())
+                return ResultObjectFactory.CreateFailure<PackageManifest2>(ResultCode.Failure,
+                    $"{manifest.Id} {manifest.Version} wird noch von einem laufenden Programm benutzt und weicht vom Katalog ab oder ist veraendert; "
+                    + "nichts geloescht. Nach dem Ende des Programms erneut installieren.");
+            lock (gate) staged[key] = expected.ManifestSha256;
+            return parsed;
+        }
         if (active != null || (!lines.IsOK() && StorageLock.Run(() => Directory.Exists(target))))
         {
             // Die aktive Version darf nicht geloescht und neu geschrieben werden: Ein Abbruch liesse sonst einen aktiven, halben
@@ -182,8 +203,8 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
 
     private ResultErr WriteVersion(IPackageSource source, string prefix, PackageManifest2 manifest, byte[] signature, string target, CancellationToken cancellation)
     {
-        // Reste eines abgebrochenen Versuchs derselben Version: nur erreichbar, wenn active2 lesbar ist und sie nicht nennt (oben
-        // geprueft); sie waren also nie aktiv und werden verworfen.
+        // Reste eines abgebrochenen Versuchs derselben Version: nur erreichbar, wenn active2 lesbar ist, sie nicht nennt und kein
+        // laufender Prozess sie gebunden hat (oben geprueft); sie waren also nie aktiv oder werden nicht mehr benutzt und werden verworfen.
         if (StorageLock.Run(() => Directory.Exists(target))) DeleteTree(target);
         string files = Path.Combine(target, "files");
         Step("Ordner anlegen");
@@ -303,10 +324,16 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
     }
 
     /// <summary>
-    /// Beim Einbinden, bevor Paketprogramme laufen: halb ersetztes active2 abschliessen, dann unvollstaendige Stufen und nicht
-    /// aktive Versionen entfernen. Ist active2 unlesbar, wird nichts geloescht; der Bestand bleibt gesperrt statt Daten zu verlieren.
-    /// Ordner, die keine gueltige Kennung oder Version tragen, bleiben unberuehrt.
+    /// Beim Einbinden und nach dem Wechsel oder der letzten Freigabe (N3-B3): halb ersetztes active2 abschliessen, dann
+    /// unvollstaendige Stufen und nicht aktive Versionen ohne Nutzer entfernen. Ist active2 unlesbar, wird nichts geloescht; der
+    /// Bestand bleibt gesperrt statt Daten zu verlieren. Ordner, die keine gueltige Kennung oder Version tragen, bleiben unberuehrt.
     /// </summary>
+    /// <remarks>
+    /// Die Nutzer werden nach dem Lesen von active2 einmal festgehalten. Sicher ist das, weil eine Version ohne Nutzer und ausserhalb
+    /// von active2 keinen neuen Nutzer mehr bekommt: Der Dienst zaehlt nur Indexstaende, die er aus einem active2 gebaut hat, und
+    /// ruft Reconcile nur unter seinem Auftragsausschluss, nachdem er den Stand nach dem letzten Activate veroeffentlicht hat
+    /// (<see cref="PackageService2.Reconcile"/>). Wer die Methode direkt ruft (Tests), muss das selbst sicherstellen.
+    /// </remarks>
     public ResultErr Reconcile()
     {
         var begun = Begin();
@@ -322,7 +349,11 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
             if (!lines.IsOK()) return ResultErr.CreateFailure(ResultCode.Failure, lines.Status.Message + " Nichts aufgeraeumt.");
             var keep = new HashSet<string>(StringComparer.Ordinal);
             foreach (var line in lines.Value!) keep.Add(Key(line.Id, line.Version));
-            lock (gate) foreach (string key in staged.Keys) keep.Add(key);
+            lock (gate)
+            {
+                foreach (string key in staged.Keys) keep.Add(key);
+                foreach (string key in users.Keys) keep.Add(key);
+            }
             foreach (string directory in directories)
             {
                 string id = Path.GetFileName(directory);
@@ -348,6 +379,47 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
         finally { End(); }
     }
 
+    /// <summary>Schluessel der Nutzungszaehlung fuer die Versionen einer Menge; ausserhalb jeder Sperre bilden (allokiert).</summary>
+    internal static string[] UsageKeys(ActivePackage2[] packages)
+    {
+        var keys = new string[packages.Length];
+        for (int i = 0; i < packages.Length; i++) keys[i] = Key(packages[i].Manifest.Id, packages[i].Manifest.Version);
+        return keys;
+    }
+
+    /// <summary>Zaehlt je Version einen Nutzer mehr (N3-B3); solange er lebt, entfernt <see cref="Reconcile"/> die Version nicht.</summary>
+    internal void Acquire(string[] keys)
+    {
+        lock (gate) foreach (string key in keys) users[key] = users.GetValueOrDefault(key) + 1;
+    }
+
+    /// <summary>
+    /// Gibt je Version einen Nutzer frei. Liefert true, wenn dabei eine Version ihren letzten Nutzer verlor: Dann kann ein
+    /// <see cref="Reconcile"/> wieder etwas entfernen. Ohne Allokation; unbekannte Schluessel (doppelte Freigabe) zaehlen nicht.
+    /// </summary>
+    internal bool Release(string[] keys)
+    {
+        bool freed = false;
+        lock (gate)
+            foreach (string key in keys)
+            {
+                if (!users.TryGetValue(key, out int count)) continue;
+                if (count > 1) users[key] = count - 1;
+                else
+                {
+                    users.Remove(key);
+                    freed = true;
+                }
+            }
+        return freed;
+    }
+
+    /// <summary>Anzahl lebender Nutzer einer Version (Tests und Diagnose).</summary>
+    public int Users(string id, PackageVersion2 version)
+    {
+        lock (gate) return users.GetValueOrDefault(Key(id, version));
+    }
+
     /// <summary>Prueft alle gespeicherten Dateien gegen das signierte Manifest; eine spaetere Veraenderung sperrt den Start.</summary>
     public static ResultErr VerifyFiles(ActivePackage2 package, CancellationToken cancellation)
     {
@@ -356,13 +428,9 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
             byte[] buffer = new byte[BufferBytes];
             foreach (var file in package.Manifest.Files)
             {
-                bool intact;
                 string path = Path.Combine(package.FilesDirectory, file.Path.Replace('/', Path.DirectorySeparatorChar));
-                // Grosse Dateien nicht unter einer einzigen Sperre hashen: Oeffnen, jeder Leseblock und Schliessen sperren einzeln.
-                var stream = StorageLock.Run(() => new FileStream(path, FileMode.Open, FileAccess.Read));
-                try { intact = Matches(stream, file, buffer, cancellation); }
-                finally { StorageLock.Run(() => stream.Dispose()); }
-                if (!intact) return ResultErr.CreateFailure(ResultCode.Failure, $"Paketdatei {file.Path} wurde veraendert; Start gesperrt.");
+                if (!Intact(path, file, buffer, cancellation))
+                    return ResultErr.CreateFailure(ResultCode.Failure, $"Paketdatei {file.Path} wurde veraendert; Start gesperrt.");
             }
             return ResultErr.CreateSuccess();
         }
@@ -372,7 +440,29 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
         }
     }
 
-    private static bool Matches(FileStream stream, PackageFile2 file, byte[] buffer, CancellationToken cancellation)
+    /// <summary>Prueft eine einzelne Paketdatei an <paramref name="path"/> gegen ihre Manifestzeile (Paketindex, N3-B).</summary>
+    internal static ResultErr VerifyFile(string path, PackageFile2 file, CancellationToken cancellation)
+    {
+        try
+        {
+            return Intact(path, file, new byte[BufferBytes], cancellation) ? ResultErr.CreateSuccess()
+                : ResultErr.CreateFailure(ResultCode.Failure, $"Paketdatei {file.Path} wurde veraendert; Start gesperrt.");
+        }
+        catch (Exception exception) when (FileErrors.IsFileError(exception))
+        {
+            return ResultErr.CreateFailure(ResultCode.Failure, $"Paketdatei {file.Path} nicht lesbar: " + exception.Message);
+        }
+    }
+
+    // Grosse Dateien nicht unter einer einzigen Sperre hashen: Oeffnen, jeder Leseblock und Schliessen sperren einzeln.
+    private static bool Intact(string path, PackageFile2 file, byte[] buffer, CancellationToken cancellation)
+    {
+        var stream = StorageLock.Run(() => new FileStream(path, FileMode.Open, FileAccess.Read));
+        try { return Matches(stream, file, buffer, cancellation); }
+        finally { StorageLock.Run(() => stream.Dispose()); }
+    }
+
+    internal static bool Matches(FileStream stream, PackageFile2 file, byte[] buffer, CancellationToken cancellation)
     {
         if (StorageLock.Run(() => stream.Length) != file.Size) return false;
         var digest = new Sha256Digest();

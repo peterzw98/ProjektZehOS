@@ -20,7 +20,7 @@ public sealed class PowerShellCommandsTests
         var calls = new List<string>();
         var output = new Mock<ITextOutput>(MockBehavior.Strict);
         output.Setup(target => target.WriteLine(It.IsAny<string>())).Callback(() => calls.Add("output"));
-        var commands = new PowerShellCommands(() =>
+        var commands = new PowerShellCommands((_, _) =>
         {
             calls.Add("prepare");
             return ResultErr.CreateSuccess();
@@ -43,7 +43,7 @@ public sealed class PowerShellCommandsTests
         var expected = ResultErr.CreateFailure(ResultCode.Failure, "UnmountRefused");
         var output = new Mock<ITextOutput>(MockBehavior.Strict);
         int powerCalls = 0;
-        var shell = new ShellService(new PowerShellCommands(() => expected,
+        var shell = new ShellService(new PowerShellCommands((_, _) => expected,
             () => powerCalls++, () => powerCalls++).Commands);
 
         var result = shell.ExecuteLine(input, output.Object);
@@ -56,11 +56,15 @@ public sealed class PowerShellCommandsTests
     [DataTestMethod]
     [DataRow("reboot now")]
     [DataRow("shutdown extra")]
+    [DataRow("reboot --forced")]
+    [DataRow("shutdown -f")]
+    [DataRow("shutdown --force now")]
+    [DataRow("reboot --FORCE")]
     public void ExecuteLine_ExtraArguments_DoesNotPrepareOrInvokePowerAction(string input)
     {
         int calls = 0;
         var output = new Mock<ITextOutput>(MockBehavior.Strict);
-        var shell = new ShellService(new PowerShellCommands(() =>
+        var shell = new ShellService(new PowerShellCommands((_, _) =>
         {
             calls++;
             return ResultErr.CreateSuccess();
@@ -80,7 +84,7 @@ public sealed class PowerShellCommandsTests
     {
         int powerCalls = 0;
         var output = new Mock<ITextOutput>();
-        var shell = new ShellService(new PowerShellCommands(() =>
+        var shell = new ShellService(new PowerShellCommands((_, _) =>
         {
             if (failPreparation)
             {
@@ -103,14 +107,14 @@ public sealed class PowerShellCommandsTests
     public void ExecuteLine_Help_ListsPowerCommands()
     {
         var output = new Mock<ITextOutput>();
-        var shell = new ShellService(new PowerShellCommands(ResultErr.CreateSuccess,
+        var shell = new ShellService(new PowerShellCommands((_, _) => ResultErr.CreateSuccess(),
             () => Assert.Fail("Help darf keinen Neustart ausloesen."),
             () => Assert.Fail("Help darf nicht ausschalten.")).Commands);
 
         Assert.IsTrue(shell.ExecuteLine("help", output.Object).IsOK(), "Help muss verfuegbar bleiben.");
 
-        output.Verify(target => target.WriteLine(It.Is<string>(line => line.StartsWith("reboot -", StringComparison.Ordinal))), Times.Once);
-        output.Verify(target => target.WriteLine(It.Is<string>(line => line.StartsWith("shutdown -", StringComparison.Ordinal))), Times.Once);
+        output.Verify(target => target.WriteLine(It.Is<string>(line => line.StartsWith("reboot [--force] -", StringComparison.Ordinal))), Times.Once);
+        output.Verify(target => target.WriteLine(It.Is<string>(line => line.StartsWith("shutdown [--force] -", StringComparison.Ordinal))), Times.Once);
     }
 
     [TestMethod]
@@ -118,7 +122,7 @@ public sealed class PowerShellCommandsTests
     {
         var calls = new List<string>();
         var output = new Mock<ITextOutput>();
-        var shell = new ShellService(new PowerShellCommands(ResultErr.CreateSuccess,
+        var shell = new ShellService(new PowerShellCommands((_, _) => ResultErr.CreateSuccess(),
             () => { calls.Add("reboot"); throw new InvalidOperationException("Power failed"); },
             () => Assert.Fail("Shutdown wurde nicht angefordert."),
             () => { calls.Add("restore"); return ResultErr.CreateFailure(ResultCode.Failure, "Root schreibgesperrt"); }).Commands);
@@ -133,10 +137,49 @@ public sealed class PowerShellCommandsTests
     [TestMethod]
     public void ExecuteLine_PreparationFails_DoesNotRestore()
     {
-        var shell = new ShellService(new PowerShellCommands(() => ResultErr.CreateFailure(ResultCode.Failure, "PowerBusy"),
+        var shell = new ShellService(new PowerShellCommands((_, _) => ResultErr.CreateFailure(ResultCode.Failure, "PowerBusy"),
             () => Assert.Fail("Kein Neustart."), () => Assert.Fail("Kein Ausschalten."),
             () => { Assert.Fail("Nichts vorbereitet, nichts zurueckzunehmen."); return ResultErr.CreateSuccess(); }).Commands);
 
         Assert.IsFalse(shell.ExecuteLine("shutdown", new Mock<ITextOutput>().Object).IsOK());
+    }
+
+    [DataTestMethod]
+    [DataRow("reboot", false, "reboot")]
+    [DataRow("reboot --force", true, "reboot")]
+    [DataRow("shutdown", false, "shutdown")]
+    [DataRow("shutdown --force", true, "shutdown")]
+    public void ExecuteLine_ForceFlag_ReachesPrepare(string input, bool expectedForce, string expectedAction)
+    {
+        bool? seen = null;
+        var calls = new List<string>();
+        var shell = new ShellService(new PowerShellCommands((force, _) => { seen = force; return ResultErr.CreateSuccess(); },
+            () => calls.Add("reboot"), () => calls.Add("shutdown")).Commands);
+
+        shell.ExecuteLine(input, new Mock<ITextOutput>().Object);
+
+        Assert.AreEqual(expectedForce, seen);
+        CollectionAssert.AreEqual(new[] { expectedAction }, calls);
+    }
+
+    [TestMethod]
+    public void ExecuteLine_ForcedLoss_IsPrintedBeforeTheActionAndNotWhenPrepareFails()
+    {
+        var calls = new List<string>();
+        var output = new Mock<ITextOutput>();
+        output.Setup(target => target.WriteLine(It.IsAny<string>())).Callback<string>(line => calls.Add("out:" + line));
+        var shell = new ShellService(new PowerShellCommands((_, loss) => { loss("Vormerkung geht verloren"); return ResultErr.CreateSuccess(); },
+            () => calls.Add("reboot"), () => calls.Add("shutdown")).Commands);
+
+        shell.ExecuteLine("shutdown --force", output.Object);
+
+        CollectionAssert.AreEqual(new[] { "out:Vormerkung geht verloren", "out:ZehOS wird ausgeschaltet.", "shutdown" }, calls);
+
+        // Scheitert die Vorbereitung danach noch (etwa Aushaengen verweigert), laeuft das System weiter: kein Verlust melden.
+        var failing = new Mock<ITextOutput>(MockBehavior.Strict);
+        var refused = new ShellService(new PowerShellCommands((_, loss) => { loss("x"); return ResultErr.CreateFailure(ResultCode.Failure, "UnmountRefused"); },
+            () => Assert.Fail("Kein Neustart."), () => Assert.Fail("Kein Ausschalten.")).Commands);
+        Assert.IsFalse(refused.ExecuteLine("reboot --force", failing.Object).IsOK());
+        failing.VerifyNoOtherCalls();
     }
 }

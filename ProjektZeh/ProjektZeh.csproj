@@ -9,7 +9,7 @@
     <!-- Version = Prefix.(PatchBase + Merges auf master seit der letzten Aenderung dieser beiden Elementzeilen), Ziel
          ZehOSVersionFromGit. Jede Aenderung einer der beiden Zeilen setzt den Zaehler zurueck: PatchBase dann auf den aktuellen
          Patch + 1 (oder 0 mit neuem Prefix, etwa 0.6). PRs aendern keine Version; -p:Version (Release) gewinnt. -->
-    <ZehOSVersionPrefix>0.7</ZehOSVersionPrefix>
+    <ZehOSVersionPrefix>0.8</ZehOSVersionPrefix>
     <ZehOSPatchBase>0</ZehOSPatchBase>
     <!-- Vor den SDK-Targets ausgewertet: nicht leer nur bei -p:Version von aussen (das SDK setzt sonst spaeter 1.0.0). -->
     <ZehOSVersionFromBuild>$(Version)</ZehOSVersionFromBuild>
@@ -34,6 +34,26 @@
     <DefineConstants Condition="'$(ZehOSSmpProbe)' == 'true'">$(DefineConstants);ZEHOS_SMP_PROBE</DefineConstants>
     <!-- E7-B: Panic auf einer CPU muss die Ticks eines Threads auf einer anderen CPU anhalten; ersetzt die Schritte der SMP-Probe. -->
     <DefineConstants Condition="'$(ZehOSSmpProbePanic)' == 'true'">$(DefineConstants);ZEHOS_SMP_PROBE;ZEHOS_SMP_PROBE_PANIC</DefineConstants>
+    <!-- Ladybird N1-A6: Ring-3-Faelle, braucht den Cosmos-Probestand von N1-A4; Negative haelt mit #PF im Kernelthread an. -->
+    <ZehOSUserModeProbe Condition="'$(ZehOSUserModeProbeNegative)' == 'true'">true</ZehOSUserModeProbe>
+    <DefineConstants Condition="'$(ZehOSUserModeProbe)' == 'true'">$(DefineConstants);ZEHOS_USER_MODE_PROBE</DefineConstants>
+    <DefineConstants Condition="'$(ZehOSUserModeProbeNegative)' == 'true'">$(DefineConstants);ZEHOS_USER_MODE_PROBE_NEGATIVE</DefineConstants>
+    <!-- Ladybird N1-A (#733): rechengebundene Lasten fuer den Vergleich mit und ohne Ring-3-Patches; nur Messbau. -->
+    <DefineConstants Condition="'$(ZehOSLoadProbe)' == 'true'">$(DefineConstants);ZEHOS_LOAD_PROBE</DefineConstants>
+    <!-- Ladybird V3: Befehl run fuer statische Linux-Programme, nur Testbau. Die Probe startet beim Boot ein eingebettetes Buendel und haelt an. -->
+    <ZehOSLinuxRun Condition="'$(ZehOSLinuxRunProbe)' == 'true'">true</ZehOSLinuxRun>
+    <DefineConstants Condition="'$(ZehOSLinuxRun)' == 'true'">$(DefineConstants);ZEHOS_LINUX_RUN</DefineConstants>
+    <DefineConstants Condition="'$(ZehOSLinuxRunProbe)' == 'true'">$(DefineConstants);ZEHOS_LINUX_RUN_PROBE</DefineConstants>
+    <!-- Review #862 Befund 3 (Gastprobe test-linux-home-revoke-guest.py): ZehOSRevokeProbe=nopoll laesst die Hauptschleife keine Ruecknahmen speichern
+         (Einzelnachweis fuer Energieaktion und disk unmount), =nosave zusaetzlich auch diese Wege nicht (Positivkontrolle, Probe muss scheitern). Nur Testbau. -->
+    <DefineConstants Condition="'$(ZehOSLinuxRun)' == 'true' and ('$(ZehOSRevokeProbe)' == 'nopoll' or '$(ZehOSRevokeProbe)' == 'nosave')">$(DefineConstants);ZEHOS_REVOKE_PROBE_NOPOLL</DefineConstants>
+    <DefineConstants Condition="'$(ZehOSLinuxRun)' == 'true' and '$(ZehOSRevokeProbe)' == 'nosave'">$(DefineConstants);ZEHOS_REVOKE_PROBE_NOSAVE</DefineConstants>
+    <!-- Ladybird N6-G: Befehl lbprobe listet die Prozesse des laufenden Linux-Laufs und beendet einen Dienst mit SIGKILL; nur Testbau mit ZehOSLinuxRun. -->
+    <DefineConstants Condition="'$(ZehOSLinuxRun)' == 'true' and '$(ZehOSLinuxKillProbe)' == 'true'">$(DefineConstants);ZEHOS_LINUX_KILL_PROBE</DefineConstants>
+    <!-- N4-S5: Probe wie mit zehos.linuxsmp=1, ohne die Limine-Kommandozeile zu aendern (scripts/test-linux-all.py mit linuxsmp 1, Satz n4smp). -->
+    <DefineConstants Condition="'$(ZehOSLinuxRunProbe)' == 'true' and '$(ZehOSLinuxRunSmp)' == 'true'">$(DefineConstants);ZEHOS_LINUX_RUN_SMP</DefineConstants>
+    <!-- N4-Z: Probe wie mit zehos.linuxsmp=0 (Opt-out; seit N4-Z ist 1 die Vorgabe), test-linux-all.py mit linuxsmp 0. -->
+    <DefineConstants Condition="'$(ZehOSLinuxRunProbe)' == 'true' and '$(ZehOSLinuxRunSmp)' == 'false'">$(DefineConstants);ZEHOS_LINUX_RUN_NO_SMP</DefineConstants>
     <DefineConstants Condition="'$(ZehOSSimdProbe)' == 'true'">$(DefineConstants);ZEHOS_SIMD_PROBE</DefineConstants>
     <DefineConstants Condition="'$(ZehOSStorageProbe)' == 'true'">$(DefineConstants);ZEHOS_STORAGE_PROBE</DefineConstants>
     <DefineConstants Condition="'$(ZehOSStorageRootProbe)' == 'true'">$(DefineConstants);ZEHOS_STORAGE_ROOT_PROBE</DefineConstants>
@@ -45,15 +65,16 @@
     <DefineConstants Condition="'$(ZehOSSecurityProbe)' == 'true'">$(DefineConstants);ZEHOS_SECURITY_PROBE</DefineConstants>
     <DefineConstants Condition="'$(ZehOSSecurityFileProbe)' == 'true'">$(DefineConstants);ZEHOS_SECURITY_PROBE;ZEHOS_SECURITY_FILE_PROBE</DefineConstants>
     <DefineConstants Condition="'$(ZehOSSecurityRecovery)' == 'true'">$(DefineConstants);ZEHOS_SECURITY_RECOVERY;ZEHOS_RECOVERY</DefineConstants>
+    <!-- N5-K Stufe 1 (E3): Recovery, Sicherheits-Recovery und Installer bauen ohne Wasm; seit wasm3 entfernt ist, gaebe es
+         dort ohne WAMR keine Wasm-Laufzeit, und Einrichtung und Rettungsweg sollen ohne nativen App-Code auskommen. -->
+    <ZehOSWasm Condition="'$(ZehOSWasm)' == '' and ('$(ZehOSRecovery)' == 'true' or '$(ZehOSSecurityRecovery)' == 'true' or '$(ZehOSInstaller)' == 'true')">false</ZehOSWasm>
     <ZehOSWasm Condition="'$(ZehOSWasm)' == ''">true</ZehOSWasm>
-    <ZehOSWasm Condition="'$(ZehOSWasmProbe)' == 'true'">true</ZehOSWasm>
     <DefineConstants Condition="'$(ZehOSWasm)' == 'true'">$(DefineConstants);ZEHOS_WASM</DefineConstants>
-    <DefineConstants Condition="'$(ZehOSWasmProbe)' == 'true'">$(DefineConstants);ZEHOS_WASM_PROBE</DefineConstants>
-    <!-- WAMR-AOT-Lader: Standard an (#423, Peters Entscheidung vom 25.11.2026), -p:ZehOSWasmAot=false baut ohne ihn. Er braucht
-         wasm3s freistehende C-Laufzeit und entfaellt deshalb mit ZehOSWasm=false. Recovery und Installer bleiben ohne WAMR:
-         Einrichtung und Rettungsweg sollen ohne nativen App-Code auskommen. -->
+    <!-- WAMR-AOT-Lader (#423): seit N5-K Stufe 1 die einzige Wasm-Laufzeit, deshalb an, sobald ZehOSWasm an ist. Er braucht
+         die freistehende C-Laufzeit unter Native/Wasm und entfaellt mit ZehOSWasm=false. -p:ZehOSWasmAot=false baut den
+         Wasm-Teil ohne Laufzeit (jeder Start endet mit einer Meldung). -->
     <ZehOSWasmAot Condition="'$(ZehOSAotProbe)' == 'true'">true</ZehOSWasmAot>
-    <ZehOSWasmAot Condition="'$(ZehOSWasmAot)' == '' and '$(ZehOSWasm)' == 'true' and '$(ZehOSRecovery)' != 'true' and '$(ZehOSSecurityRecovery)' != 'true' and '$(ZehOSInstaller)' != 'true'">true</ZehOSWasmAot>
+    <ZehOSWasmAot Condition="'$(ZehOSWasmAot)' == '' and '$(ZehOSWasm)' == 'true'">true</ZehOSWasmAot>
     <ZehOSWasm Condition="'$(ZehOSWasmAot)' == 'true'">true</ZehOSWasm>
     <DefineConstants Condition="'$(ZehOSWasmAot)' == 'true'">$(DefineConstants);ZEHOS_WASM_AOT</DefineConstants>
     <DefineConstants Condition="'$(ZehOSAotProbe)' == 'true'">$(DefineConstants);ZEHOS_AOT_PROBE</DefineConstants>
@@ -65,22 +86,19 @@
     <DefineConstants Condition="'$(ZehOSAbortProbe)' == 'true'">$(DefineConstants);ZEHOS_ABORT_PROBE</DefineConstants>
   </PropertyGroup>
 
-  <!-- wasm3 und seine freistehende C-Laufzeit gehoeren zum normalen Kernelbuild. -->
+  <!-- Die freistehende C-Laufzeit und die Hostfunktionen fuer WAMR gehoeren zum normalen Kernelbuild. -->
   <PropertyGroup Condition="'$(ZehOSWasm)' == 'true'">
-    <!-- Cosmos-Standardflags (3.0.94 bis 3.0.97 gleich) plus nativem wasm3-Stackbudget (7 MiB): Wasm laeuft auf einem Thread mit
-         8 MiB Stack (WasmRuntime.ThreadStackBytes); Rekursion endet so als Wasm-Trap statt im Triple Fault. -->
-    <CCCompilerFlags>-O2 -fno-stack-protector -nostdinc -fno-builtin -Dd_m3MaxNativeStack=7340032</CCCompilerFlags>
+    <!-- Cosmos-Standardflags (3.0.94 bis 3.0.97 gleich); das Stackbudget der Wasm-Laeufe setzt zehos_host_wamr.c. -->
+    <CCCompilerFlags>-O2 -fno-stack-protector -nostdinc -fno-builtin</CCCompilerFlags>
   </PropertyGroup>
   <!-- zehos_probe_fault.c (#UD fuer die Isolationsprobe) ist ohne diesen Schalter leer. -->
   <PropertyGroup Condition="'$(ZehOSWasm)' == 'true' And ('$(ZehOSIsolationProbe)' == 'true' Or '$(ZehOSIsolationProbeNegative)' == 'true' Or '$(ZehOSIsolationProbeNmi)' == 'true')">
     <CCCompilerFlags>$(CCCompilerFlags) -DZEHOS_ISOLATION_PROBE</CCCompilerFlags>
   </PropertyGroup>
   <ItemGroup Condition="'$(ZehOSWasm)' == 'true'">
-    <GCCProject Include="$(MSBuildThisFileDirectory)ThirdParty/wasm3/source/" />
     <GCCProject Include="$(MSBuildThisFileDirectory)Native/Wasm/libc/" />
     <GCCProject Include="$(MSBuildThisFileDirectory)Native/Wasm/host/" />
     <GCCIncludePath Include="$(MSBuildThisFileDirectory)Native/Wasm/libc/include/" />
-    <GCCIncludePath Include="$(MSBuildThisFileDirectory)ThirdParty/wasm3/source/" />
   </ItemGroup>
   <!-- WAMR 2.4.5 nur als AOT-Lader (Plan 5c, Etappe B2): kein Interpreter, kein JIT, keine WASI-libc, keine Threads,
        explizite statt hardwaregestuetzter Bereichspruefung. Die Schalter gelten fuer alle C-Quellen, betreffen aber nur WAMR
@@ -93,6 +111,31 @@
   <ItemGroup Condition="'$(ZehOSSimdProbe)' == 'true' and '$(ZehOSSimdInstructionSet)' != ''">
     <IlcArg Include="--instruction-set:$(ZehOSSimdInstructionSet)" />
   </ItemGroup>
+  <ItemGroup Condition="'$(ZehOSLoadProbe)' == 'true'">
+    <AsmFiles Include="$(MSBuildThisFileDirectory)Native/LoadProbe/breakpoints.s" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(ZehOSUserModeProbe)' == 'true'">
+    <AsmFiles Include="$(MSBuildThisFileDirectory)Native/UserProbe/probe.S;$(MSBuildThisFileDirectory)Native/UserProbe/entry.s" />
+  </ItemGroup>
+  <!-- Ladybird V3: Das Testbuendel (scripts/test-linux-run.py bundle) kommt per .incbin ins Kernelabbild; die Quelle entsteht im obj-Ordner,
+       damit der Pfad absolut ist. Intel-Syntax, weil % in MSBuild-Items ein Escape ist. -->
+  <Target Name="ZehOSLinuxRunBundle" BeforeTargets="FindAsmSourceFiles" Condition="'$(ZehOSLinuxRunProbe)' == 'true'">
+    <Error Condition="'$(ZehOSLinuxRunBundle)' == '' or !Exists('$(ZehOSLinuxRunBundle)')" Text="ZehOSLinuxRunProbe braucht -p:ZehOSLinuxRunBundle=&lt;datei&gt; (scripts/test-linux-run.py bundle)." />
+    <PropertyGroup>
+      <ZehOSLinuxRunDir>$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'linuxrun'))</ZehOSLinuxRunDir>
+      <ZehOSLinuxRunBundleFull>$([System.IO.Path]::GetFullPath('$(ZehOSLinuxRunBundle)'))</ZehOSLinuxRunBundleFull>
+    </PropertyGroup>
+    <ItemGroup>
+      <ZehOSLinuxRunLine Include=".intel_syntax noprefix;.text;.global zehos_linux_run_bundle_address;zehos_linux_run_bundle_address:;lea rax, [rip + zehos_linux_run_begin];ret" />
+      <ZehOSLinuxRunLine Include=".global zehos_linux_run_bundle_size;zehos_linux_run_bundle_size:;lea rax, [rip + zehos_linux_run_end];lea rcx, [rip + zehos_linux_run_begin];sub rax, rcx;ret" />
+      <ZehOSLinuxRunLine Include=".section .rodata;.balign 16;zehos_linux_run_begin:;.incbin &quot;$(ZehOSLinuxRunBundleFull)&quot;;zehos_linux_run_end:" />
+    </ItemGroup>
+    <MakeDir Directories="$(ZehOSLinuxRunDir)" />
+    <WriteLinesToFile File="$(ZehOSLinuxRunDir)/linux_run_bundle.s" Lines="@(ZehOSLinuxRunLine)" Overwrite="true" />
+    <ItemGroup>
+      <AsmFiles Include="$(ZehOSLinuxRunDir)/linux_run_bundle.s" />
+    </ItemGroup>
+  </Target>
   <ItemGroup Condition="'$(ZehOSAotProbe)' == 'true'">
     <GCCProject Include="$(MSBuildThisFileDirectory)Native/AotProbe/" />
   </ItemGroup>
@@ -122,7 +165,7 @@
   </Target>
 
   <!-- Cosmos.Build.CC 3.0.97 (CCBuildTask) benennt Objektdateien nur nach dem Inhalt der .c-Datei und ueberspringt
-       vorhandene. Geaenderte Header oder C-Flags (etwa d_m3MaxNativeStack, ZehOSAotProbe) liessen so alte Objekte in
+       vorhandene. Geaenderte Header oder C-Flags (etwa ZehOSAotProbe) liessen so alte Objekte in
        cobj/ stehen, bis zu "undefined symbol" beim Linken. Ein Stempel aus Flags, Include-Pfaden und dem Inhalt aller
        eigenen Header leert cobj/, sobald sich davon etwas aendert; danach uebersetzt Cosmos alle C-Dateien neu.
        Bewusst grob: auch Header, die der jeweilige Build nicht einbindet (etwa WAMR ohne ZehOSAotProbe), loesen das aus. -->
@@ -227,6 +270,11 @@
     </Task>
   </UsingTask>
 
+  <!-- Der Shellbefehl pkg (auch pkg native) und der /save-Ordner (AppSaveEnvironment.RootFor) stehen in Kernel.cs unter ZEHOS_WASM.
+       Ohne Wasm liefe der Paketlauf (run, Option pkg) ohne pkg native install und ohne /save; kein Skript baut so (alle Linux-Laeufe mit ZehOSWasm=true). -->
+  <Target Name="ZehOSCheckLinuxRunNeedsWasm" BeforeTargets="PrepareForBuild" Condition="'$(ZehOSLinuxRun)' == 'true' And '$(ZehOSWasm)' != 'true'">
+    <Error Text="ZehOSLinuxRun (auch ZehOSLinuxRunProbe) braucht ZehOSWasm=true: pkg native und /save gibt es nur mit Wasm. ZehOSWasm=false, ZehOSRecovery, ZehOSSecurityRecovery und ZehOSInstaller schalten Wasm ab." />
+  </Target>
   <Target Name="ValidateInstallerPayload" BeforeTargets="PrepareForBuild" Condition="'$(ZehOSInstaller)' == 'true'">
     <Error Condition="'$(ZehOSPayloadDir)' == ''" Text="ZehOSInstaller benoetigt -p:ZehOSPayloadDir mit normalem ProjektZeh.elf und BOOTX64.EFI." />
     <Error Condition="!Exists('$(ZehOSPayloadDir)/ProjektZeh.elf') Or !Exists('$(ZehOSPayloadDir)/BOOTX64.EFI')" Text="Die Installer-Payload ist unvollstaendig." />

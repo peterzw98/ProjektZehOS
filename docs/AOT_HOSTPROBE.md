@@ -2,7 +2,8 @@
 
 > Stand 17. November 2026, Grundlage der AOT-Etappe (ClassiCube-Plan, Etappe 5). Der Probecode (`host/zehos_host_wamr.c`, `bench.py`) wurde nicht nach master übernommen: Die Hostschnittstelle `zehos_host_*` erwartet seither einen Kontextparameter, der Code baut dagegen nicht mehr. Letzter Stand: Commit `abd999c` (Branch `experiments/aot-hostprobe`, am 18. November 2026 gelöscht).
 
-Misst Paket-Apps auf dem Linux-Host unter wasm3 (Kernelkonfiguration) und WAMR. Kein Kernelcode; Werkzeuge und
+Misst Paket-Apps auf dem Linux-Host unter wasm3 (damalige Kernelkonfiguration; mit N5-K entfernt, ebenso der
+wasm3-Prüfhost `zehos-wasm3`) und WAMR. Kein Kernelcode; Werkzeuge und
 Apps liegen nur unter `.tools/aot/` (nicht eingecheckt).
 
 - `host/zehos_host_wamr.c`: volle `zehos_v1`-Tabelle für WAMR (`iwasm --native-lib`), dieselbe Hostlogik wie der

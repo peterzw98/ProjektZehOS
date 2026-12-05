@@ -14,3 +14,5 @@
 | 6 | wasm3 entfernen; ein Release später WAMR und `zehos_v1`. CI, Lizenzhinweise und Doku nachziehen | 5 |
 
 Jede App behält ihre `id`; Speicherstände werden gelesen und erst überschrieben, wenn die native App läuft. Vor Schritt 6 gibt es für jedes eigene Wasm-Paket ein natives Upgrade; alles andere wird gemeldet, nicht gelöscht. **Abnahme:** Tor N5-Z und nach Schritt 6 ein Kernelbau ohne Wasm-Quellen.
+
+Arbeitspakete: [N5-Plan vom 1.12.](2026-12-01-ladybird-n5-plan.md).

@@ -360,11 +360,16 @@ internal sealed class CosmosStorageService : IStorageService
         return ResultErr.CreateSuccess();
     }
 
+    /// <summary>Letzter Schritt vor dem Aushaengen, der noch auf /data schreibt; ein Fehler bricht das Aushaengen ab.</summary>
+    internal Func<ResultErr>? BeforeUnmount { get; set; }
+
     /// <summary>
     /// Schreibt ausstehende Dateisystemdaten und haengt /data aus.
     /// </summary>
     public ResultErr Unmount()
     {
+        // Vor der Sperre: der Schritt schreibt selbst noch auf /data (Rechtedatei) und braucht dafuer das Schreibrecht.
+        if (BeforeUnmount?.Invoke() is { } refused && !refused.IsOK()) return refused;
         // Aktive Schreiber/Migration sofort ablehnen, statt die Ereignisschleife auf ein langes Schreiben warten zu lassen.
         if (!AppStorageGate.TryBlock()) return Failure("StorageBusy", AppStorageGate.BusyDescription + " laeuft; spaeter erneut aushaengen.");
         try

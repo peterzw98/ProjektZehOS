@@ -1,0 +1,307 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Threading;
+using ProjektZeh.Graphics;
+using ProjektZeh.Input;
+using ProjektZeh.Processes.Syscalls;
+using ProjektZeh.Runtime.Wasm;
+using ProjektZeh.UI;
+
+namespace ProjektZeh.Apps.Native;
+
+/// <summary>
+/// N3-F: Fensterhost des Desktops für <c>/dev/zehos</c>. Fenster entstehen auf dem Programmthread (ioctl CREATE) und bleiben
+/// unsichtbar bis zum ersten Bild; dann stellt sie die Hauptschleife des Desktops über <see cref="TakePending"/> auf. Der Host hält nur
+/// diese Warteliste unter seiner Sperre (Blattsperre).
+/// </summary>
+internal sealed class NativeWindowHost : IZehosWindowHost
+{
+    private readonly object gate = new();
+    private readonly List<NativeWindowApp> pending = new();
+
+    public IZehosWindow? Open(string title, int width, int height, IZehosWindowSink sink) => new NativeWindowApp(this, title, width, height, sink);
+
+    internal void RequestShow(NativeWindowApp app)
+    {
+        lock (gate) pending.Add(app);
+    }
+
+    /// <summary>Fenster, die seit dem letzten Aufruf ihr erstes Bild gezeigt haben (Hauptschleife des Desktops).</summary>
+    public NativeWindowApp[] TakePending()
+    {
+        lock (gate)
+        {
+            if (pending.Count == 0) return [];
+            var taken = pending.ToArray();
+            pending.Clear();
+            return taken;
+        }
+    }
+}
+
+/// <summary>
+/// N3-F: ein Fenster eines nativen Programms. Das Programm liefert Bilder über <see cref="Present"/> (blockiert wie <c>present</c>
+/// der Wasm-Spiele, solange das Fenster verdeckt oder inaktiv ist) und liest Eingaben über das Gerät (<see cref="IZehosWindowSink"/>).
+/// <para>
+/// Sperren: <see cref="gate"/> schützt Bild und Eingabe. Das Gerät ruft <see cref="Dispose"/> auch unter seiner eigenen Sperre;
+/// deshalb ruft dieses Fenster den <see cref="sink"/> nie unter <see cref="gate"/> (Reihenfolge Gerät vor Fenster).
+/// </para>
+/// </summary>
+internal sealed class NativeWindowApp : IApplication, IZehosWindow
+{
+    // Ohne Zeichnen in dieser Zeit ist das Fenster nicht sichtbar (Textshell, minimiert): Present wartet wie bei WasmGameApp.
+    private const long VisibleTimeoutMilliseconds = 250;
+    private const long KeepAliveMilliseconds = 100;
+    private const int WaitSliceMilliseconds = 50;
+
+    /// <summary>
+    /// Ereignistyp „Bild gezeigt“ (<c>ZEHOS_EV_FRAME</c>, nur native Fenster): <c>code</c> = Folgenummer des gezeigten PRESENT (1, 2, … je Fenster,
+    /// nur erfolgreiche zählen), <c>x/y</c> = dessen Breite/Höhe. Kommt beim ersten gezeigten Bild und immer, wenn sich die Größe des gezeigten Bildes
+    /// ändert; alle Zeigerereignisse danach haben Koordinaten in diesem Bild, alle davor in dem vorher gezeigten (Fund B4).
+    /// </summary>
+    internal const int FrameShownEvent = ZehosDeviceProtocol.EventFrameShown;
+    private readonly NativeWindowHost host;
+    private readonly IZehosWindowSink sink;
+    private readonly Stopwatch clock = Stopwatch.StartNew();
+    private readonly object gate = new();
+    private readonly WasmInputBuffer input = new();
+    private readonly List<WasmInputEvent> drained = new();
+    private uint[] frame = [];
+    private int frameWidth, frameHeight, frameRevision, drawnRevision = -1;
+    private int[] scaled = [];
+    private int[] sourceColumns = [], sourceRows = [];
+    private int scaledFrameWidth, scaledFrameHeight;
+    private long lastDrawMilliseconds = long.MinValue / 2;
+    // Größe des Bildes, auf das die Eingabe zuletzt abgebildet wurde (gemeldet mit FrameShownEvent); nur unter gate.
+    private int shownFrameWidth, shownFrameHeight;
+    private bool active, shown, presentWaiting, released;
+    private int userClosed;
+
+    internal NativeWindowApp(NativeWindowHost host, string title, int width, int height, IZehosWindowSink sink)
+    {
+        this.host = host;
+        this.sink = sink;
+        Title = title.Length == 0 ? "Programm" : title;
+        Width = width;
+        Height = height;
+    }
+
+    public string Title { get; }
+
+    /// <summary>Wunschgröße aus ZEHOS_IOC_CREATE (Inhalt ohne Titelleiste).</summary>
+    public int Width { get; }
+
+    public int Height { get; }
+
+    /// <summary>true, sobald das Programm das Gerät geschlossen hat: der Desktop nimmt das Fenster dann weg.</summary>
+    public bool IsCloseRequested
+    {
+        get { lock (gate) return released; }
+    }
+
+    public bool NeedsAnimation
+    {
+        get
+        {
+            lock (gate)
+                return shown && active && !released && (presentWaiting || drawnRevision != frameRevision
+                    || clock.ElapsedMilliseconds - lastDrawMilliseconds >= KeepAliveMilliseconds);
+        }
+    }
+
+    public bool CapturesPointer
+    {
+        get { lock (gate) return input.IsCaptured; }
+    }
+
+    public void Start() { }
+
+    public long Present(uint[] pixels, int width, int height, ILinuxAbort? abort)
+    {
+        bool show = false;
+        lock (gate)
+        {
+            if (Volatile.Read(ref userClosed) != 0 || released) return -32; // EPIPE
+            if (!shown)
+            {
+                shown = true;
+                show = true;
+            }
+        }
+
+        // Erst nach dem ersten Bild sichtbar (Vertrag); außerhalb der Sperre, der Host nimmt seine eigene.
+        if (show) host.RequestShow(this);
+        lock (gate)
+        {
+            while (Volatile.Read(ref userClosed) == 0 && !released
+                && (!active || clock.ElapsedMilliseconds - lastDrawMilliseconds > VisibleTimeoutMilliseconds))
+            {
+                if (abort is not null && abort.IsAborted || abort is ILinuxSignalWake { SignalWaiting: true })
+                {
+                    presentWaiting = false;
+                    return -4; // EINTR
+                }
+
+                presentWaiting = true;
+                Monitor.Wait(gate, WaitSliceMilliseconds);
+            }
+
+            presentWaiting = false;
+            if (Volatile.Read(ref userClosed) != 0 || released) return -32;
+            int count = width * height;
+            if (frame.Length < count) frame = new uint[count];
+            Array.Copy(pixels, frame, count);
+            frameWidth = width;
+            frameHeight = height;
+            frameRevision++;
+            return 0;
+        }
+    }
+
+    public bool SetPointerCapture(bool on)
+    {
+        lock (gate)
+        {
+            if (on && !active) return false;
+            input.SetCapture(on);
+            return true;
+        }
+    }
+
+    /// <summary>Das Programm gibt das Fenster frei (letztes close des Geräts); der Desktop schließt es bei der nächsten Aktualisierung.</summary>
+    public void Dispose()
+    {
+        lock (gate)
+        {
+            released = true;
+            Monitor.PulseAll(gate);
+        }
+    }
+
+    /// <summary>Der Desktop konnte das Fenster nicht aufstellen (kein Platz): für das Programm wie ein Schließen durch den Benutzer.</summary>
+    public void Refuse() => CloseByUser();
+
+    public void Handle(InputEvent value)
+    {
+        lock (gate) input.Handle(value);
+        Forward();
+    }
+
+    public void Update(long milliseconds) => Forward();
+
+    public void Draw(PixelSurface surface, int x, int y, int width, int height, bool isActive)
+    {
+        lock (gate)
+        {
+            // Reset und Deaktivierung unter derselben Sperre: sonst könnte pointer_capture dazwischen noch einfangen.
+            if (active && !isActive) input.Reset();
+            active = isActive;
+            lastDrawMilliseconds = clock.ElapsedMilliseconds;
+            Monitor.PulseAll(gate);
+        }
+
+        surface.FillRectangle(x, y, width, height, unchecked((int)0xff000000));
+        lock (gate)
+        {
+            // Eingabe wechselt hier auf das neue Bild: Bestätigung in derselben Reihenfolge wie die Ereignisse, also hinter allem, was noch
+            // nach dem alten Bild abgebildet wurde (das Programm hat das neue Bild schon bei PRESENT abgegeben und kann sonst nicht trennen).
+            if (frameWidth > 0 && (frameWidth != shownFrameWidth || frameHeight != shownFrameHeight))
+            {
+                while (input.TryRead(out WasmInputEvent value)) drained.Add(value);
+                drained.Add(new((WasmInputEventType)FrameShownEvent, frameRevision & int.MaxValue, frameWidth, frameHeight));
+                shownFrameWidth = frameWidth;
+                shownFrameHeight = frameHeight;
+            }
+
+            input.SetViewport(width, height, frameWidth, frameHeight);
+            var (targetWidth, targetHeight) = WasmImageFit.Fit(width, height, frameWidth, frameHeight);
+            if (targetWidth > 0)
+            {
+                if (sourceColumns.Length != targetWidth || sourceRows.Length != targetHeight
+                    || scaledFrameWidth != frameWidth || scaledFrameHeight != frameHeight)
+                {
+                    if (scaled.Length < targetWidth * targetHeight) scaled = new int[targetWidth * targetHeight];
+                    sourceColumns = new int[targetWidth];
+                    sourceRows = new int[targetHeight];
+                    WasmImageFit.FillSourceIndices(sourceColumns, frameWidth);
+                    WasmImageFit.FillSourceIndices(sourceRows, frameHeight);
+                    scaledFrameWidth = frameWidth;
+                    scaledFrameHeight = frameHeight;
+                    drawnRevision = -1;
+                }
+
+                if (drawnRevision != frameRevision) Scale(targetWidth);
+                drawnRevision = frameRevision;
+                surface.DrawPixels(scaled, x + (width - targetWidth) / 2, y + (height - targetHeight) / 2, targetWidth, targetHeight);
+            }
+        }
+
+        Forward();
+    }
+
+    // Nächster Nachbar wie WasmGameApp; wiederholte Quellzeilen als ganze Zeile kopiert.
+    private void Scale(int targetWidth)
+    {
+        for (int row = 0; row < sourceRows.Length; row++)
+        {
+            int target = row * targetWidth;
+            if (row > 0 && sourceRows[row] == sourceRows[row - 1])
+            {
+                Array.Copy(scaled, target - targetWidth, scaled, target, targetWidth);
+                continue;
+            }
+
+            int source = sourceRows[row] * frameWidth;
+            for (int column = 0; column < targetWidth; column++)
+                scaled[target + column] = unchecked((int)(0xff000000 | frame[source + sourceColumns[column]]));
+        }
+    }
+
+    // Eingaben unter der Sperre abholen, außerhalb an das Gerät geben (Sperrreihenfolge in der Klassenbeschreibung).
+    private void Forward()
+    {
+        if (Volatile.Read(ref userClosed) != 0)
+        {
+            drained.Clear();
+            return;
+        }
+
+        lock (gate)
+        {
+            while (input.TryRead(out WasmInputEvent value)) drained.Add(value);
+            if (drained.Count == 0) return;
+        }
+
+        // drained kann schon vor dem Sperrbereich eine Bildbestätigung aus Draw enthalten (dieselbe Reihenfolge wie die Abbildung).
+        // Nur der Desktopthread ruft Forward; drained gehört ihm zwischen den beiden Sperrbereichen.
+        foreach (WasmInputEvent value in drained) sink.Event((int)value.Type, value.Code, value.X, value.Y);
+        drained.Clear();
+    }
+
+    public bool RequestClose()
+    {
+        CloseByUser();
+        return true;
+    }
+
+    /// <summary>Der Desktop nimmt das Fenster weg (Schließen, Abmelden); kam das nicht vom Programm, gilt es als Schließen durch den Benutzer.</summary>
+    public void Close()
+    {
+        bool byProgram;
+        lock (gate)
+        {
+            byProgram = released;
+            input.Reset();
+        }
+
+        if (!byProgram) CloseByUser();
+    }
+
+    private void CloseByUser()
+    {
+        if (Interlocked.Exchange(ref userClosed, 1) != 0) return;
+        lock (gate) Monitor.PulseAll(gate);
+        sink.Closed();
+    }
+}
