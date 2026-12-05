@@ -1,7 +1,9 @@
 import importlib.util
 from pathlib import Path
 import re
+import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -77,6 +79,29 @@ class OutcomeTests(unittest.TestCase):
         self.assertIn("| `lseek` | ja | PASS |", text)
         self.assertIn("| `sock_shutdown-not_sock` | nein: Sockets (sock_*) | AUSSERHALB (FAIL) | a/b |", text)
         self.assertTrue(re.search(r"nicht gelaufen", guest.table(entries[:1], {})))
+
+
+class RepositoryTests(unittest.TestCase):
+    def test_each_test_is_compiled_to_aot_before_signing(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            (base / "packages" / "lseek").mkdir(parents=True)
+            (base / "packages" / "lseek" / "lseek.wasm").write_bytes(b"\0asm")
+            (base / "packages" / "lseek" / "lseek.txt").write_text("x")
+            entries = [{"test": "lseek", "id": "wasits-lseek", "name": "WT lseek", "entry": "lseek.wasm"}]
+            with mock.patch.object(guest.subprocess, "run") as run:
+                guest.build_repository(entries, base / "packages", base / "key.pem", base / "seed", base / "wamrc",
+                                       base / "aot")
+            (aot_call,), _ = run.call_args_list[0]
+            (package_call,), _ = run.call_args_list[1]
+            aot = str(base / "aot" / "lseek.aot")
+            self.assertEqual(["aot", str((base / "wamrc").resolve())], aot_call[2:4])
+            self.assertEqual(aot, aot_call[aot_call.index("-o") + 1])
+            self.assertEqual("package", package_call[2])
+            self.assertEqual(aot, package_call[package_call.index("--aot-file") + 1])
+            # Das .aot kommt nur ueber --aot-file ins Paket, nicht als gewoehnliche Datei.
+            self.assertFalse(any(arg.endswith("=lseek.aot") for arg in package_call))
+            self.assertTrue(any(arg.endswith("=lseek.wasm") for arg in package_call))
 
 
 if __name__ == "__main__":

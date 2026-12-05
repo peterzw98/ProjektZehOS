@@ -24,10 +24,14 @@ python3 experiments/WasiTestsuite/build.py
 ISO mit `-p:ZehOSWasm=true -p:ZehOSPackageKeyPath=<Test-public.b64>` bauen, dann:
 
 ```sh
-python3 scripts/test-wasi-testsuite.py --iso ProjektZeh/bin/Release/net10.0/linux-x64/cosmos/ProjektZeh.iso --key <Test-private.pem> --accel kvm
+python3 scripts/test-wasi-testsuite.py --iso ProjektZeh/bin/Release/net10.0/linux-x64/cosmos/ProjektZeh.iso --key <Test-private.pem> \
+    --wamrc .tools/aot/<wamrc> --accel kvm
 ```
 
-Das Skript signiert die Pakete mit dem Testschlüssel in ein lokales Repository auf einer frischen Datenplatte, installiert sie mit
+Seit N5-K Stufe 1 startet der Kernel nur noch das `.aot` eines Pakets. Das Skript übersetzt deshalb jeden Einstieg mit
+`scripts/build-package.py aot` und dem zugelassenen `wamrc` 2.4.5 (`--wamrc`, siehe [PAKETE_ERSTELLEN.md](../../docs/PAKETE_ERSTELLEN.md), AOT)
+und legt das `.aot` per `--aot-file` ins Paket. Ist `/tmp` mit `noexec` eingehängt, `TMPDIR` auf ein ausführbares Verzeichnis setzen.
+Danach signiert es die Pakete mit dem Testschlüssel in ein lokales Repository auf einer frischen Datenplatte, installiert sie mit
 `pkg install-local`, startet sie nacheinander über das Startmenü und wertet die serielle Ausgabe aus: `APP <id> beendet` (Exitcode 0) ist `PASS`,
 `APP <id> Ende: …` (Exitcode ungleich 0, Trap) ist `FAIL` mit dieser Meldung. Ohne Ende innerhalb von `--timeout` (Standard 60 s) gilt der Test als
 `FAIL`, und die übrigen laufen in einer neuen VM. `--only <test> …` wählt einzelne Tests. Ein `assert` der Suite endet unter wasi-libc mit
@@ -56,5 +60,21 @@ Spalte „Braucht“: Lesen (Datei aus dem Paket), Schreiben, Ordner, Uhr, Args/
 | `sock_shutdown-not_sock` | Sockets | AUSSERHALB | FAIL (Trap) | `sock_*` nicht im Umfang |
 
 Im Umfang: 9 von 10 `PASS`. Args/Env braucht keiner der 14 Tests (die `*.json` der Suite nennen nur `root`).
+Den `FAIL` von `fdopendir-with-access` behebt #488 (`d_ino` = `st_ino`); den wasm3-Lauf danach nennt #488, er ist hier nicht wiederholt.
 
-Offen: AOT (WAMR) und VMware sind nicht geprüft; beides gehört zur Abnahme P4-Z.
+## Abnahmelauf AOT (P4-Z)
+
+Gastlauf am 5.12.2026 auf `master` `b478d5ffa` (Kernel nur WAMR-AOT, wasm3 entfernt), ISO nativ gebaut mit Cosmos
+`3.0.97-zehos.6-smp.20`, `-warnaserror` (0 Warnungen, 0 Fehler), `-p:ZehOSWasm=true` und Testschlüssel, ISO-SHA-256
+`6952d13ef585b9df55ef993d9bcd527e43eccaadacd785cc240cef1bad4a467d`. `wamrc` 2.4.5 SHA-256 `c4367cf9…b678197` (zugelassen),
+Red-Zone-Prüfung ohne Treffer. QEMU 10.0.13 mit KVM, `-cpu qemu64,+rdrand,+rdseed`, eine CPU (seriell `CPUs online=1`), Rechner MSI.
+Zwei Läufe hintereinander, je frische Datenplatte:
+
+| Lauf | Im Umfang | Außerhalb | Laufzeit laut serieller Ausgabe |
+| --- | --- | --- | --- |
+| 1 | 10/10 `PASS` | 4/4 `FAIL` (Trap `unreachable`), wie erwartet | 14/14 Starts `Laufzeit=aot wamr245-aot5-x64-bc-nrz` |
+| 2 | 10/10 `PASS` | 4/4 `FAIL` (Trap `unreachable`), wie erwartet | 14/14 Starts `Laufzeit=aot wamr245-aot5-x64-bc-nrz` |
+
+Die Ergebnisse je Test gleichen der Tabelle oben (Spalte „Erwartet“). Nicht geprüft: VMware, echte Hardware, mehrere CPUs (`smp` > 1),
+TCG. Der wasm3-Teil der Abnahme ist auf dem heutigen Kernel nicht mehr ausführbar; Beleg dafür bleibt der Lauf aus P4-F.
+

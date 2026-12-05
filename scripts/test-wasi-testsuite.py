@@ -3,7 +3,8 @@
 
 Das ISO muss mit -p:ZehOSWasm=true und dem oeffentlichen Gegenstueck von --key (ausschliesslich Testschluessel) in
 -p:ZehOSPackageKeyPath gebaut sein. --packages ist bin/packages aus experiments/WasiTestsuite/build.py. Das Skript
-signiert jedes Paket mit --key in ein lokales Repository auf einer frischen Datenplatte (qcow2), installiert es mit
+uebersetzt den Einstieg jedes Tests mit --wamrc (scripts/build-package.py aot, zugelassenes wamrc 2.4.5) zu .aot, weil der
+Kernel seit N5-K Stufe 1 nur noch das .aot startet, signiert jedes Paket samt .aot (--aot-file) mit --key in ein lokales Repository auf einer frischen Datenplatte (qcow2), installiert es mit
 "pkg install-local" und startet es ueber das Startmenue. Ergebnis je Test aus der seriellen Ausgabe:
   "APP <id> beendet"      -> Exitcode 0 -> PASS
   "APP <id> Ende: <text>" -> Exitcode ungleich 0 oder Abbruch (Trap, fehlender Import) -> FAIL mit <text>
@@ -61,14 +62,20 @@ def table(entries: list[dict], results: dict[str, tuple[str, str]]) -> str:
     return "\n".join(lines)
 
 
-def build_repository(entries: list[dict], packages: Path, key: Path, seed: Path) -> None:
+def build_repository(entries: list[dict], packages: Path, key: Path, seed: Path, wamrc: Path, aot_dir: Path) -> None:
+    tool = [sys.executable, str(ROOT / "scripts/build-package.py")]
+    aot_dir.mkdir(parents=True, exist_ok=True)
     for entry in entries:
         directory = packages / entry["test"]
         files = [f"{path.resolve()}={path.relative_to(directory).as_posix()}"
                  for path in sorted(directory.rglob("*")) if path.is_file()]
-        subprocess.run([sys.executable, str(ROOT / "scripts/build-package.py"), "package", "--key", str(key.resolve()),
-                        "--repo", str(seed / "pkgs"), "--id", entry["id"], "--version", VERSION, "--name", entry["name"],
-                        "--entry", entry["entry"], *files], check=True, stdout=subprocess.DEVNULL)
+        # Das .aot liegt ausserhalb des Paketordners, sonst kaeme es zusaetzlich als gewoehnliche Datei ins Paket.
+        aot = aot_dir / f"{entry['test']}.aot"
+        subprocess.run([*tool, "aot", str(wamrc.resolve()), str((directory / entry["entry"]).resolve()), "-o", str(aot)],
+                       check=True, stdout=subprocess.DEVNULL)
+        subprocess.run([*tool, "package", "--key", str(key.resolve()), "--repo", str(seed / "pkgs"), "--id", entry["id"],
+                        "--version", VERSION, "--name", entry["name"], "--entry", entry["entry"], "--aot-file", str(aot),
+                        *files], check=True, stdout=subprocess.DEVNULL)
 
 
 def run_vm(tools, iso: Path, accel: str, work: Path, entries: list[dict], timeout: float,
@@ -117,6 +124,7 @@ def main() -> int:
     parser.add_argument("--iso", type=Path, required=True)
     parser.add_argument("--packages", type=Path, default=ROOT / "experiments/WasiTestsuite/bin/packages")
     parser.add_argument("--key", type=Path, required=True)
+    parser.add_argument("--wamrc", type=Path, required=True, help="zugelassenes wamrc 2.4.5 (docs/PAKETE_ERSTELLEN.md, AOT)")
     parser.add_argument("--accel", choices=["tcg", "whpx", "kvm"], default="tcg")
     parser.add_argument("--timeout", type=float, default=60, help="Sekunden je Test bis zur Ende-Zeile")
     parser.add_argument("--only", nargs="*", help="nur diese Tests (Namen wie in tests.json)")
@@ -129,7 +137,7 @@ def main() -> int:
         entries = [entry for entry in entries if entry["test"] in args.only]
     tools = load_tools()
     work = ROOT / ".tools/wasi-testsuite-guest" / uuid.uuid4().hex[:12]
-    build_repository(entries, args.packages, args.key, work / "seed")
+    build_repository(entries, args.packages, args.key, work / "seed", args.wamrc, work / "aot")
     results: dict[str, tuple[str, str]] = {}
     remaining, attempt = entries, 0
     while remaining:
