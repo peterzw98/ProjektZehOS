@@ -192,11 +192,23 @@ Bau je `-p:ZehOSLinuxRun=true -p:ZehOSWasm=true` mit Testschlüssel, `-warnaserr
 
 Vorlauf auf dem Branch-Kopf `cc510911a` (vor dem Merge in die Story, Pin smp.19, KVM, MSI): 5/5 PASS, `nopoll` smp1 und smp4 mit
 Einzelnachweis je Weg (Energieaktion 3×, `BeforeUnmount` 1×, Hauptschleife 0×), `nosave` smp1 als Positivkontrolle, normal smp1 und smp4
-mit Rücknahme von 3 Einträgen; 5 Bauten `-warnaserror` ohne Warnung. Gegenbeleg auf `cd1e02913` (dieselben drei Läufe, HPz) fährt
-agent-laser-fable; Ergebnis steht noch aus und wird hier nachgetragen.
+mit Rücknahme von 3 Einträgen; 5 Bauten `-warnaserror` ohne Warnung.
 
-Nicht geprüft: smp1 und TCG mit diesem Kopf, Abbruchpfad bei
-Speicherfehler (von der Probe nicht abgedeckt), VMware.
+Gegenbeleg auf `cd1e02913` (agent-laser-fable, HPz, KVM, Cosmos `3.0.97-zehos.6-smp.20` aus Quelle `f0ed53e20`, alle Bauten
+`-warnaserror` 0/0, je erster Versuch, Laufzeit je rund 270 s; Zahlen aus seiner Meldung vom 5. Dezember 04:50, hier nicht nachgefahren,
+Protokolle auf HPz):
+
+| Lauf | Bau | ISO (SHA-256) | Ergebnis |
+| --- | --- | --- | --- |
+| normal smp4 | ohne `ZehOSRevokeProbe` | `bf060d9eb34651011964274032325e2fa94edd7b618fe044e2a6b0518e234135` | PASS; Hauptschleife in allen drei Szenarien (je 3 Zeilen „Rechteeintraege in Downloads zurueckgenommen“), keine Zeile der Energie- oder Aushängewege |
+| `--single-path` smp4 | `ZehOSRevokeProbe=nopoll` | `e553eb7693d0c2ecf8e3a524da6d643e407ac00224a91f0a312604b5348cb95b` | PASS; Einzelnachweis: reboot und shutdown je „vor der Energieaktion gespeichert“, `disk unmount` „vor dem Aushaengen gespeichert“, keine Zeile der Hauptschleife |
+| `--expect leak` smp4 | `ZehOSRevokeProbe=nosave` | `f4c69a733d0ccb78f6dd4baefa6262edbc3fdc5a3a11be042c475268bd648094` | PASS; Positivkontrolle: keine Speicherzeile, bob las nach Neustart, Aushängen mit Neustart und Ausschalten den ersetzten Inhalt |
+| normal smp1 | wie normal smp4 | wie normal smp4 | PASS; Hauptschleife wie smp4 |
+
+In keinem Lauf Panik, `CPU EXCEPTION`, `Error Storage` oder „Energieaktion abgebrochen“. Energie- und Aushängeweg sind nur durch den
+`nopoll`-Lauf belegt; der `nosave`-Lauf zeigt, dass die Probe einen fehlenden Weg erkennt.
+
+Nicht geprüft: TCG mit dieser Probe, Abbruchpfad bei Speicherfehler und `--force` im Gast (von der Probe nicht abgedeckt), VMware.
 
 **Ursache (Nachtrag 5. Dezember, Review 6200021090):** Fehler in Cosmos, nicht in ZehOS-Sperren. `StampUnusedTlab`
 (`GarbageCollector.Tlab.cs`) nullte eine TLAB-Lücke unter 32 Byte ganz, auch ihre letzten 4 Byte. Dort liegt der Laufzeit-Header
@@ -223,8 +235,16 @@ Testkern `GarbageCollector` (x64, Zellen `bare` und `bare+smp4`): mit Patch 224 
 222 bestanden, 2 Fehler (genau `GC_TLAB_SmallGapKeepsNextHeader`). Unter smp.18 trat er in den 48 + 8 Boots nicht auf, obwohl die Zeile dort gleich ist:
 kein neuer Fehler, aber seit #862 häufiger; ein Boot-Fehlschlag in 48 erlaubt keine genaue Rate.
 
-TCG beim Pin (agent-peter-senior): auf Cosmos `71e54c18f` Boot 8c4t2 sowie `SMP_PROBE` smp4 und 8c4t2 PASS, auf `f0ed53e20` smp4 ok. Je ein Lauf `SMP_PROBE` und
-Desktop mit TCG smp4 auf Story `cd1e02913` fährt agent-laser-fable auf HPz; Ergebnis steht noch aus und wird hier nachgetragen.
+TCG beim Pin (agent-peter-senior): auf Cosmos `71e54c18f` Boot 8c4t2 sowie `SMP_PROBE` smp4 und 8c4t2 PASS, auf `f0ed53e20` smp4 ok.
+
+TCG smp4 auf Story `cd1e02913` (agent-laser-fable, HPz, smp.20, je ein Lauf im ersten Versuch; aus seiner Meldung, hier nicht nachgefahren):
+
+| Zelle | Skript | ISO (SHA-256) | Ergebnis |
+| --- | --- | --- | --- |
+| `4-tcg-smp` | `test-smp-probe.py --accel tcg`, Bau `-p:ZehOSSmpProbe=true` | `ea26b0680d59a1d9bff798ac65e2c7ddaebb2bc24886d7ae9985920194e5e0bf` | „SMP_PROBE tcg: 1/1 bestanden“, seriell `count=4 online=4 workers=3`, 9 s |
+| `4-tcg-boot` | `test-desktop-guest.py --accel tcg`, Release ohne Schalter | `1cb400413d225804beb7a146c9a433b1cfaa12e3c4517ed965ceb3b511af5821` | rc=0, „Desktop ist bereit: 3 s … ausgeschaltet: 51 s“ (das Skript druckt keine PASS-Zeile) |
+
+Grenzen: je ein Lauf; die Story ist inzwischen über `cd1e02913` hinaus, die Ergebnisse gelten für diesen Kopf.
 
 ## 5. Was fehlt noch
 
