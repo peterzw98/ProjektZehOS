@@ -92,6 +92,13 @@ class Sdl3RecipeTests(unittest.TestCase):
         self.assertEqual(manifest(DEV)["link"], {"usr/lib/libSDL3.so": "libSDL3.so.0"})
         self.assertEqual(manifest(LIB)["provides"], ["so:libSDL3.so.0"])
 
+    def test_cmake_config_imports_soname_link(self):
+        # Ein neueres sdl3 (depends >=) behaelt den Soname, nicht libSDL3.so.0.4.22; build.sh schreibt die Config um.
+        build = (LIB / "build.sh").read_text()
+        self.assertIn("SDL3sharedTargets-release.cmake", build)
+        self.assertIn("sed -i 's|/lib/libSDL3\\.so\\.0\\.4\\.22\"|/lib/libSDL3.so.0\"|'", build)
+        self.assertIn("! grep -q 'libSDL3.so.0.4.22' \"$targets\"", build)
+
 
 if __name__ == "__main__":
     unittest.main()

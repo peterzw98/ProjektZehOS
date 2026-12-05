@@ -1,0 +1,11 @@
+# SDL2-ABI auf SDL3 (sdl2-compat 2.32.74): libSDL2-2.0.so.0 laedt libSDL3.so.0 per dlopen (SDL3-Plan, SDL-3).
+id = "sdl2-compat"
+version = "2.32.74"
+release = 1
+runtime = "linux-x64-v1"
+license = "Zlib"
+depends = ["musl>=1.2.6-r3", "sdl3>=3.4.22-r1"]
+provides = ["so:libSDL2-2.0.so.0"]
+
+[link]
+"usr/lib/libSDL2-2.0.so.0" = "libSDL2-2.0.so.0.3200.74"
