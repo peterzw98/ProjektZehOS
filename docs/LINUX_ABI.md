@@ -802,10 +802,16 @@ Plattformunabhängig in `ProjektZeh/Processes/Syscalls/LinuxFileLocks.cs` (Tabel
   Eigentümer (oder entfernt ihn, wenn der Pfad fehlt) und speichert einmal; scheitert das, bleibt es gesperrt und wird wiederholt. Die Menge ist je Ordner auf 4096 Pfade
   begrenzt (darüber gilt der ganze Ordner) und überlebt Abmelden, Aushängen und Neuladen der Rechte. `shutdown`, `reboot` und `disk unmount` verarbeiten und speichern die Menge zuerst und brechen mit einer
   Meldung ab, solange das nicht gelingt: Speichern scheitert (Platz auf dem Datenlaufwerk schaffen), Rechteverwaltung gesperrt oder /data nicht eingehängt (`shutdown` und `reboot`;
-  `disk unmount` darf dann weitergehen, die Menge bleibt im Speicher und hält jede spätere Energieaktion auf, bis /data oder ein anderes Laufwerk eingehängt ist). Die Energieaktion läuft
+  `disk unmount` darf dann weitergehen, die Menge bleibt im Speicher und hält jede spätere Energieaktion auf, bis /data wieder eingehängt ist). Grenze: Die Menge ist nicht an das Laufwerk gebunden. Wird stattdessen mit `disk use` ein anderes Datenlaufwerk eingehängt, wendet die Hauptschleife die Rücknahmen dort auf gleichnamige Pfade an (sie verlieren ihre Freigaben) und leert die Menge; auf dem ursprünglichen Laufwerk gelten nach dem Wiedereinhängen die alten Freigaben für den ersetzten Inhalt. Die Energieaktion läuft
   nach dem Stopp der Hintergrundaufgaben und direkt vor dem Aushängen; ein Programm mit Home hält /data, sodass das Aushängen dann scheitert. Verloren geht die Menge nur noch
-  bei einem Ausfall ohne Energieaktion (Reset, Stromausfall, Panik); nach dem Neustart gilt dann die alte Freigabe. Grenze: Überschreibt ein Programm eine vorhandene, freigegebene Datei an Ort und Stelle (öffnen, kürzen, schreiben),
+  bei einem Ausfall ohne Energieaktion (Reset, Stromausfall, Panik); nach dem Neustart gilt dann die alte Freigabe. Ausweg bei dauerhaft scheiternder Speicherung: `shutdown --force` und `reboot --force` fahren trotzdem fort, schreiben eine Fehlerzeile ins Systemprotokoll, nennen in der Shell vor der Aktion den Verlust (die Vormerkung geht verloren, die alte Freigabe gilt nach dem Neustart) und hängen /data wie gewohnt aus (der Speichern-Haken von `disk unmount` blockiert diesen einen Aushängevorgang nicht). `--force` übergeht nur ungesicherte Rücknahmen; jede andere Verweigerung (laufendes Programm mit /data, Kennwortoperation, Hintergrundaufgaben, Migration, Root-Profil) bleibt. `disk unmount` hat keine solche Option. Grenze: Überschreibt ein Programm eine vorhandene, freigegebene Datei an Ort und Stelle (öffnen, kürzen, schreiben),
   bleibt die Freigabe; der Benutzer hat diesen Namen freigegeben, und das Programm handelt mit seinen Rechten.
+  Gastprobe der Verdrahtung (Review #862, Befund 3): `scripts/test-linux-home-revoke-guest.py` (ein zweites Konto liest die freigegebene Datei, das Programm
+  `home_revoke` ersetzt sie, danach `reboot`, `disk unmount` und `reboot` beziehungsweise `shutdown` mit neuem QEMU-Start; das zweite Konto darf sie danach nicht mehr lesen,
+  der Eigentümer sieht den neuen Inhalt). Im Normalbau entscheidet die Tippzeit, ob die Hauptschleife oder der Energie-/Aushängepfad speichert; deshalb zwei Nachweisbauten
+  (nur Testbau): `-p:ZehOSRevokeProbe=nopoll` (Hauptschleife speichert nie, `--single-path` verlangt je Szenario genau die Zeile seines Weges) und
+  `-p:ZehOSRevokeProbe=nosave` (kein Weg speichert, `--expect leak`: Positivkontrolle, das zweite Konto muss nach jedem Neustart lesen).
+  Nicht abgedeckt: der Abbruchpfad bei Speicherfehler, der Netzneustart nach Abbruch, die gestrandete Migration, TCG und VMware.
 
 ## Dateiseiten erst beim Zugriff (V30)
 

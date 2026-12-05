@@ -44,6 +44,10 @@
     <ZehOSLinuxRun Condition="'$(ZehOSLinuxRunProbe)' == 'true'">true</ZehOSLinuxRun>
     <DefineConstants Condition="'$(ZehOSLinuxRun)' == 'true'">$(DefineConstants);ZEHOS_LINUX_RUN</DefineConstants>
     <DefineConstants Condition="'$(ZehOSLinuxRunProbe)' == 'true'">$(DefineConstants);ZEHOS_LINUX_RUN_PROBE</DefineConstants>
+    <!-- Review #862 Befund 3 (Gastprobe test-linux-home-revoke-guest.py): ZehOSRevokeProbe=nopoll laesst die Hauptschleife keine Ruecknahmen speichern
+         (Einzelnachweis fuer Energieaktion und disk unmount), =nosave zusaetzlich auch diese Wege nicht (Positivkontrolle, Probe muss scheitern). Nur Testbau. -->
+    <DefineConstants Condition="'$(ZehOSLinuxRun)' == 'true' and ('$(ZehOSRevokeProbe)' == 'nopoll' or '$(ZehOSRevokeProbe)' == 'nosave')">$(DefineConstants);ZEHOS_REVOKE_PROBE_NOPOLL</DefineConstants>
+    <DefineConstants Condition="'$(ZehOSLinuxRun)' == 'true' and '$(ZehOSRevokeProbe)' == 'nosave'">$(DefineConstants);ZEHOS_REVOKE_PROBE_NOSAVE</DefineConstants>
     <!-- Ladybird N6-G: Befehl lbprobe listet die Prozesse des laufenden Linux-Laufs und beendet einen Dienst mit SIGKILL; nur Testbau mit ZehOSLinuxRun. -->
     <DefineConstants Condition="'$(ZehOSLinuxRun)' == 'true' and '$(ZehOSLinuxKillProbe)' == 'true'">$(DefineConstants);ZEHOS_LINUX_KILL_PROBE</DefineConstants>
     <!-- N4-S5: Probe wie mit zehos.linuxsmp=1, ohne die Limine-Kommandozeile zu aendern (scripts/test-linux-all.py mit linuxsmp 1, Satz n4smp). -->

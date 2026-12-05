@@ -7,7 +7,7 @@ test-netsurf-desktop.py und test-storage-data-disk.py, sowie Monitor in test-net
 
 # Mit Umschalttaste: Zeichen -> Tastenposition (US-Name).
 SHIFTED = {":": "dot", ";": "comma", "/": "7", "_": "slash", "=": "0", "?": "minus", "\"": "2", "&": "6",
-           "%": "5", "$": "4", "(": "8", ")": "9", "*": "bracket_right"}
+           "%": "5", "$": "4", "(": "8", ")": "9", "*": "bracket_right", ">": "less"}
 # Ohne Umschalttaste, wo sich Zeichen und Position unterscheiden.
 PLAIN = {" ": "spc", ".": "dot", ",": "comma", "-": "slash", "+": "bracket_right", "#": "backslash", "y": "z", "z": "y"}
 

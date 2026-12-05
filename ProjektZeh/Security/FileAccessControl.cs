@@ -199,8 +199,10 @@ internal sealed class FileAccessControl
     // entfernt oder umbenannt hat. Eine eigene Menge mit eigener Sperre, unabhängig von entries: Programmthreads tragen ein (Revoke,
     // unter StorageLock im selben Abschnitt wie die Plattenoperation, also bevor ein Leser den Ersatz sehen kann), die Hauptschleife
     // verarbeitet (ProcessPendingRevocations). Die Menge überlebt Lock, Initialize und Restore: Ein neu geladener, älterer Stand mit den
-    // alten Freigaben öffnet sie nicht wieder. Nur ein Neustart verliert sie; das Fenster reicht bis zum nächsten erfolgreichen Speichern
-    // (bei gesunder Platte etwa eine Sekunde, der Kernel verarbeitet gedrosselt).
+    // alten Freigaben öffnet sie nicht wieder. shutdown, reboot und disk unmount speichern sie vorher und brechen ab, solange das
+    // nicht gelingt (SavePendingRevocations); verloren geht sie nur bei Reset, Stromausfall oder Panik vor dem nächsten erfolgreichen
+    // Speichern (bei gesunder Platte etwa eine Sekunde, der Kernel verarbeitet gedrosselt). Die Menge ist nicht an ein Laufwerk
+    // gebunden: Wird bei gesperrter Verwaltung ein anderes Datenlaufwerk eingehängt, trifft sie dort gleichnamige Pfade.
     internal const int MaximumPendingPathsPerRoot = 4096;
     private readonly object pendingGate = new();
     private readonly Dictionary<string, PendingRoot> pending = new();
@@ -274,6 +276,22 @@ internal sealed class FileAccessControl
         var saved = ProcessPendingRevocations(out _);
         return saved.IsOK() ? saved : ResultErr.CreateFailure(ResultCode.Failure,
             $"Zurueckgenommene Freigaben in Downloads liessen sich nicht speichern; Platz auf dem Datenlaufwerk schaffen oder eine laufende Migration abwarten und erneut versuchen. Ursache: {saved.Message}");
+    }
+
+    /// <summary>
+    /// Energieaktion (Review #862, Nachreview a7f0cffdc, Befund 2): wie <see cref="SavePendingRevocations"/> mit <c>required</c>, aber mit
+    /// ausdrücklichem Ausweg. Ohne <paramref name="force"/> scheitert es wie bisher, die Meldung nennt zusätzlich <c>--force</c>. Mit
+    /// <paramref name="force"/> gilt ein Fehler als überwunden; <paramref name="lost"/> nennt dann die Ursache (die Vormerkung geht beim
+    /// Ausschalten verloren, die alte Freigabe gilt nach dem Neustart). Ohne Vormerkung ist <paramref name="lost"/> immer <c>null</c>.
+    /// </summary>
+    internal ResultErr SavePendingRevocationsForPower(bool dataMounted, bool force, out string? lost)
+    {
+        lost = null;
+        var saved = SavePendingRevocations(dataMounted, required: true);
+        if (saved.IsOK()) return saved;
+        if (force) { lost = saved.Message; return ResultErr.CreateSuccess(); }
+        return ResultErr.CreateFailure(saved.Code,
+            saved.Message + " Notfalls mit --force fortfahren: die Vormerkung geht dann verloren, und die alte Freigabe gilt nach dem Neustart.");
     }
 
     /// <summary>
