@@ -5,7 +5,7 @@ image = "localhost/zehos-netsurf-builder@sha256:5e210a2bbd4cc9553cc982d0cfdd7520
 # Eigene Quellen (zehos.h, libzehos.c, COPYING: Kopien aus pkgs/libzehos; Seiten aus experiments/NetSurf.Wasi/pages;
 # scripts/tests/test_netsurf_pkg.py prueft Gleichheit). zehos_native.c ist die libnsfb-Flaeche auf libzehos.
 local = ["zehos_native.c", "zehos.h", "libzehos.c", "COPYING", "Makefile.config", "Choices",
-         "MPL-2.0.txt", "index.html", "ziel.html", "formular.html", "lang.html"]
+         "MPL-2.0.txt", "warned_targets.h", "zehos_warn.h", "index.html", "ziel.html", "formular.html", "lang.html"]
 
 # NetSurf 3.11 (GPL-2.0-only); der NetSurf-Server war nicht immer erreichbar, der Spiegel liefert dasselbe Archiv.
 [[source]]

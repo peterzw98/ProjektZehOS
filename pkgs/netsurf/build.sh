@@ -39,6 +39,7 @@ cp /recipe/zehos.h /tmp/b/zehos/zehos.h
 cp /recipe/zehos_native.c "$src/libnsfb/src/surface/zehos.c"
 cp /recipe/zehos.h /recipe/libzehos.c /tmp/b/
 cp /recipe/Makefile.config "$src/netsurf/Makefile.config"
+cp /recipe/warned_targets.h /recipe/zehos_warn.h "$src/netsurf/content/fetchers/"
 
 # Pfadabbildung: keine Baupfade im Programm (der Bau ist wiederholbar).
 CCMAP="-ffile-prefix-map=$src=/netsurf-src -ffile-prefix-map=/tmp/b=/netsurf-zehos -ffile-prefix-map=$INST=/usr"

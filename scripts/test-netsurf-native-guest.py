@@ -35,12 +35,15 @@ PACKAGES = ("musl", "libcurl", "ca-certificates", "netsurf")
 START = "d8ecff"
 HTTP_PAGE, REDIRECTED, HTTPS_PAGE = "00ff40", "ff8000", "ff00c0"
 BASE_COLOUR, MIXED_COLOUR, UNTRUSTED = "c0c000", "00a0ff", "ff0040"
+# #836: Warnseite (Hintergrund aus pkgs/netsurf/zehos_warn.h), Seiten mit Formular und Antworten auf das Formular.
+WARN_COLOUR, FORM_COLOUR, POST_COLOUR, GET_COLOUR = "fff0d8", "40c0c0", "8000ff", "00c080"
 MIN_POINTS = 4000
 ADDRESS = (33 + 284, 120 + 13)  # Adresszeile im Inhalt (wie test-netsurf-desktop.py)
 CLOSE = (812, 100)              # X des ersten Paketfensters
 MAXIMIZE, RESTORE = (776, 100), (1864, 20)  # Knopf im ersten Paketfenster / im maximierten Fenster (wie test-netsurf-desktop.py)
 LARGE = (1, 40)                 # Inhalt des maximierten Fensters (1918x983 bei 1920x1080)
 WASM_TOLERANCE = 0.5
+WARN_LINK, WARN_BUTTON = (80, 171), (80, 171)  # Link bzw. Schaltflaeche der Warnseite relativ zur Seitenecke (Bildschirmfoto bestaetigt)
 
 
 def load(name: str, file: str):
@@ -92,6 +95,10 @@ def make_certificates(tls: Path) -> None:
 class Site(http.server.BaseHTTPRequestHandler):
     """Alle Seiten; http_port steht fuer das Stylesheet der Mixed-Content-Probe (Klassenattribut, vor dem Start gesetzt)."""
     http_port = 0
+    hits: list = []  # (Port, Methode, Pfad, Rumpf) jedes Abrufs: Vor der Bestaetigung darf nichts am http://-Ziel ankommen
+
+    def record(self, body: bytes = b"") -> None:
+        Site.hits.append((self.server.server_address[1], self.command, self.path, body.decode("ascii", "replace")))
 
     def log_message(self, format, *args):
         pass
@@ -105,13 +112,32 @@ class Site(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def do_POST(self) -> None:
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        self.record(body)
+        self.send(200, page(POST_COLOUR, title="POST"))
+
     def do_GET(self) -> None:
         css = f'<link rel="stylesheet" href="http://10.0.2.2:{Site.http_port}/marker.css">'
-        if self.path == "/seite.html":
+        target = f"http://10.0.2.2:{Site.http_port}"
+        self.record()
+        if self.path == "/downgrade":
+            self.send(302, b"", headers=[("Location", f"{target}/ziel-herabgestuft.html")])
+        elif self.path == "/https-umleitung":
+            self.send(302, b"", headers=[("Location", "/ziel.html")])
+        elif self.path in ("/formular-post", "/formular-get"):
+            method = self.path.rsplit("-", 1)[1]
+            # Grosse Schaltflaeche am linken oberen Rand: das Klickziel haengt so nicht vom Seitenaufbau ab.
+            form = (f'<form method="{method}" action="{target}/{method}"><input type="hidden" name="feld" value="1">'
+                    '<input type="submit" value="Senden" style="width:300px;height:100px"></form>')
+            self.send(200, page(FORM_COLOUR, form, "Formular"))
+        elif self.path.startswith("/get?"):
+            self.send(200, page(GET_COLOUR, title="GET"))
+        elif self.path == "/seite.html":
             self.send(200, page(HTTP_PAGE, title="HTTP"))
         elif self.path == "/umleitung":
             self.send(302, b"", headers=[("Location", "/ziel.html")])
-        elif self.path == "/ziel.html":
+        elif self.path in ("/ziel.html", "/ziel-herabgestuft.html"):
             self.send(200, page(REDIRECTED, title="Ziel"))
         elif self.path == "/https.html":
             self.send(200, page(HTTPS_PAGE, title="HTTPS"))
@@ -248,6 +274,43 @@ def main() -> int:
                 raise RuntimeError(f"{name}: Farbe #{colour} an {edges}: {hits}")
             time.sleep(1)
 
+    def click_page(colour: str, name: str, dx: int, dy: int) -> None:
+        """Klickt dx/dy Punkte neben der linken oberen Ecke des Seitenbereichs der Hintergrundfarbe."""
+        box = rechner.Picture(guest.shot(name)).bbox(tuple(bytes.fromhex(colour)))
+        if box is None:
+            raise RuntimeError(f"{name}: Hintergrund #{colour} fehlt")
+        guest.qmp.click(box[0] + dx, box[1] + dy, *guest.size)
+
+    def reached(port: int, method: str, path: str) -> list:
+        return [hit for hit in Site.hits if hit[:3] == (port, method, path)]
+
+    def warning_flow() -> None:
+        """#836: HTTPS->HTTP-Weiterleitung und Formulare von HTTPS an http:// warnen; HTTPS->HTTPS und HTTP->HTTP nicht."""
+        http_port = ports[0]
+        address(f"{https_base}/https-umleitung")
+        expect(REDIRECTED, "https-https", True)
+        expect(WARN_COLOUR, "https-https-ohne-warnung", False)
+        address(f"{https_base}/downgrade")
+        expect(WARN_COLOUR, "warnung-weiterleitung", True)
+        expect(REDIRECTED, "warnung-weiterleitung-ziel", False)
+        if reached(http_port, "GET", "/ziel-herabgestuft.html"):
+            raise RuntimeError("Weiterleitung auf http:// erreichte den Server vor der Bestaetigung")
+        click_page(WARN_COLOUR, "warnung-weiterleitung", *WARN_LINK)
+        expect(REDIRECTED, "warnung-weiterleitung-klick", True)
+        for method, colour in (("post", POST_COLOUR), ("get", GET_COLOUR)):
+            address(f"{https_base}/formular-{method}")
+            expect(FORM_COLOUR, f"formular-{method}", True)
+            click_page(FORM_COLOUR, f"formular-{method}", 50, 50)
+            expect(WARN_COLOUR, f"warnung-formular-{method}", True)
+            expect(colour, f"warnung-formular-{method}-ziel", False)
+            if reached(http_port, method.upper(), f"/{method}" + ("?feld=1" if method == "get" else "")):
+                raise RuntimeError(f"Formular ({method}) erreichte http:// vor der Bestaetigung")
+            click_page(WARN_COLOUR, f"warnung-formular-{method}", *(WARN_BUTTON if method == "post" else WARN_LINK))
+            expect(colour, f"warnung-formular-{method}-klick", True)
+        post = reached(http_port, "POST", "/post")
+        if len(post) != 1 or post[0][3] != "feld=1":
+            raise RuntimeError(f"POST am Ziel: {post}")
+
     def maximize_and_back() -> None:
         # Randpunkte des maximierten Inhalts; das Fenster 800x560 reicht nicht bis dorthin. Der Seitenbereich
         # endet bei x=1900, ab x=1901 liegt die senkrechte Bildlaufleiste (Gastbild KVM, a3e5c2956).
@@ -308,6 +371,8 @@ def main() -> int:
         expect(BASE_COLOUR, "gemischt-https", True)
         expect(MIXED_COLOUR, "gemischt-https-css", False)
         guest.log("Mixed Content: http-Stylesheet auf HTTPS-Seite blockiert, Kontrolle ueber HTTP laedt es")
+        warning_flow()
+        guest.log("HTTPS->HTTP-Weiterleitung und Formulare (POST, GET) an http:// warnen, Klick laedt das Ziel; HTTPS->HTTPS ohne Warnung")
         maximize_and_back()
         guest.log("Maximiert: Seite bis an den Rand, Adresse und Zurueck bedienbar, wiederhergestellt")
         seconds = close_app()
