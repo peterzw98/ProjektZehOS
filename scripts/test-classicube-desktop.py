@@ -61,6 +61,23 @@ def quota_fillers(used: int, rest: int = QUOTA_REST) -> list[int]:
 # Steinblock das Bild kaum. Vor jedem weiteren Versuch dreht der Blick waagrecht (Mauspixel, rund 0,15 Grad je Pixel):
 # erst weit nach rechts, dann zurueck auf etwa die halbe Strecke. Mehr Versuche verdecken eher einen echten Fehler.
 BLOCK_TURNS = (1200, -600)
+# Zeiger nach dem Blick zum Boden (waagrecht 160 Pixel rechts der Inhaltsmitte); die Drehungen muessen innerhalb der
+# QEMU-Anzeige bleiben, sonst kappt das Tablet die Koordinate und die Drehung faellt kleiner aus.
+BLOCK_POINTER_X = 33 + 399 + 160
+SCREEN_WIDTH = 1920
+
+
+def settled(snap, differs, tries=10):
+    """Nimmt per snap() Bilder (etwa eins je Sekunde), bis zwei aufeinanderfolgende sich nicht unterscheiden, und liefert
+    das letzte. Unter TCG kommt das Ende einer Drehung erst spaeter an; ein frueher genommenes Vergleichsbild liesse
+    dieses Nachzeichnen als gesetzten Block zaehlen."""
+    before = snap()
+    for _ in range(tries):
+        after = snap()
+        if not differs(before, after):
+            return after
+        before = after
+    raise AssertionError(f"Ansicht kommt nach dem Blickwechsel in {tries} Bildern nicht zur Ruhe")
 
 
 def place_block(place, turn, turns=BLOCK_TURNS):
@@ -483,13 +500,21 @@ def main():
         # Nach unten blicken, damit Block-Klicks sicher den Boden treffen. Mit 25 Pixeln je Schritt lag das Ziel an der
         # Reichweitengrenze (rund 5 Bloecke); je nach Laufweite von W fiel der Rechtsklick dann ins Leere.
         for dy in range(1, 9):
-            guest.qmp.move(33+399+160, 120+259+55*dy, width, height)
+            guest.qmp.move(BLOCK_POINTER_X, 120+259+55*dy, width, height)
             time.sleep(.1)
         state = changed(state, "blick-boden", "Blick nach unten veraendert die Ansicht nicht")
         # Erst setzen, dann denselben Block entfernen: Ein entfernter Block direkt vor dem Spieler laesst sich nicht
         # wieder setzen (ClassiCube verbietet Bloecke im Spielerkoerper).
-        pointer = [33+399+160, 120+259+55*8]
-        base = [state]
+        pointer = [BLOCK_POINTER_X, 120+259+55*8]
+
+        def calm(name):
+            def snap():
+                time.sleep(1)
+                return view(capture(name))
+            return settled(snap, lambda first, second: difference(first, second) > threshold)
+
+        # Auch der Blick zum Boden kann unter TCG noch nachzeichnen; das Vergleichsbild erst in Ruhe nehmen.
+        base = [calm("blick-boden-ruhig")]
 
         def place(attempt):
             button("right")
@@ -498,17 +523,17 @@ def main():
             return after
 
         def turn(pixels):
-            # Der Blickwechsel muss selbst sichtbar sein; danach ruhen lassen, damit spaetes Nachzeichnen der Drehung
-            # nicht als gesetzter Block zaehlt. Ein nur unerkannt gesetzter Block bleibt in der Welt; das vergroessert
+            # Der Blickwechsel muss selbst sichtbar sein (faengt eine kaputte Maus); das Vergleichsbild gilt erst, wenn
+            # die Ansicht zur Ruhe gekommen ist. Ein nur unerkannt gesetzter Block bleibt in der Welt; das vergroessert
             # hoechstens den Unterschied der gespeicherten Welt.
+            assert width == SCREEN_WIDTH, f"BLOCK_TURNS sind fuer {SCREEN_WIDTH} Pixel Breite bemessen, nicht {width}"
             step = 40 if pixels > 0 else -40
             for _ in range(abs(pixels) // 40):
                 pointer[0] += step
                 guest.qmp.move(*pointer, width, height)
                 time.sleep(.1)
             changed(base[0], "blick-wechsel", "Blickwechsel fuer neuen Blockversuch veraendert die Ansicht nicht")
-            time.sleep(3)
-            base[0] = view(capture("blick-wechsel-ruhig"))
+            base[0] = calm("blick-wechsel-ruhig")
 
         state, attempts = place_block(place, turn)
         print(f"Block nach {attempts} Versuch(en) gesetzt", flush=True)

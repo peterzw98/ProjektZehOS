@@ -41,11 +41,36 @@ class PlaceBlockTests(unittest.TestCase):
         self.assertEqual(len(turns), 2)
 
     def test_turns_stay_on_screen(self):
-        # Der Zeiger steht nach dem Blick zum Boden bei x=592; die QMP-Tablet-Koordinaten enden am Bildrand (1920).
-        x = 33 + 399 + 160
+        # Die QMP-Tablet-Koordinaten enden am Bildrand; dahinter fiele die Drehung kleiner aus.
+        x = desktop.BLOCK_POINTER_X
         for pixels in desktop.BLOCK_TURNS:
             x += pixels
-            self.assertTrue(0 <= x < 1920, x)
+            self.assertTrue(0 <= x < desktop.SCREEN_WIDTH, x)
+
+
+class SettledTests(unittest.TestCase):
+    def run_with(self, pictures, tries=10):
+        frames = iter(pictures)
+        taken = []
+
+        def snap():
+            taken.append(next(frames))
+            return taken[-1]
+
+        try:
+            return desktop.settled(snap, lambda first, second: first != second, tries), taken
+        except AssertionError as error:
+            return error, taken
+
+    def test_returns_first_picture_matching_its_predecessor(self):
+        # Spaet ankommende Drehbilder (b, c) duerfen nicht das Vergleichsbild werden.
+        self.assertEqual(self.run_with(["a", "b", "c", "c", "d"]), ("c", ["a", "b", "c", "c"]))
+
+    def test_never_settling_view_fails_after_bound(self):
+        result, taken = self.run_with([str(i) for i in range(100)], tries=10)
+        self.assertIsInstance(result, AssertionError)
+        self.assertIn("nicht zur Ruhe", str(result))
+        self.assertEqual(len(taken), 11)
 
 
 if __name__ == "__main__":
