@@ -38,7 +38,12 @@ public sealed class RevocationSaveGateTests
                 return ResultErr.CreateSuccess();
             };
             Access.Assign(Root, "0");
-            foreach (string folder in new[] { Path.Combine(Root, "home"), home, Downloads }) Access.Assign(folder, "1");
+            Access.Grant(Root, "*", FilePermission.Read);
+            foreach (string folder in new[] { Path.Combine(Root, "home"), home, Downloads })
+            {
+                Access.Assign(folder, "1");
+                Access.Grant(folder, "2", FilePermission.Read); // sonst scheiterte Bob schon am Ordner und die Prüfungen unten sagten nichts
+            }
             Access.Assign(Shared, "1");
             Access.Grant(Shared, "2", FilePermission.Read);
             Saved = Access.Serialize();

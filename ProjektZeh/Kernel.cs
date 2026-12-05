@@ -822,6 +822,14 @@ public sealed class Kernel : Sys.Kernel
         // haelt /data, das Aushaengen scheitert dann und die Hauptschleife verarbeitet weiter; offen bleibt nur ein Programm, das zwischen
         // dieser Stelle und dem Aushaengen einen Namen aendert und endet.
         var revocations = accounts.Access.SavePendingRevocations(accounts.IsDataMounted(), required: true);
+#if ZEHOS_ROOT_MIGRATION
+        // Gestrandete Migration: /data haengt hoechstens lesend, Speichern kann nie gelingen, und der Neustart ist der einzige Ausweg.
+        if (!revocations.IsOK() && stranded)
+        {
+            systemLog.Error("Storage", $"Neustart trotz ungesicherter Ruecknahmen (Migration gestrandet); danach gelten die alten Freigaben: {revocations.Message}");
+            revocations = ResultErr.CreateSuccess();
+        }
+#endif
         if (!revocations.IsOK())
         {
             systemLog.Error("Storage", $"Energieaktion abgebrochen: {revocations.Message}");
