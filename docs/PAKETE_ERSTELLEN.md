@@ -308,7 +308,8 @@ Native Programme (Format 2) können SDL3 oder, über `sdl2-compat`, die SDL2-API
   `sdl3-dev` liefert Header, `libSDL3.a`, `sdl3.pc`, die CMake-Config und den Linkernamen `libSDL3.so`.
 - **`sdl2-compat`** (2.32.74) ist `libSDL2-2.0.so.0` und lädt `libSDL3.so.0` zur Laufzeit mit `dlopen`; die SDL2-Bibliothek hat deshalb **nur musl als `NEEDED`**,
   und `sdl3` steht in `depends`, damit sie beim Start da ist. `sdl2-compat-dev` bringt Header, `sdl2-config`, `sdl2.pc` und die CMake-Config.
-  Programme gegen die SDL2-API verlangen im Manifest `depends = ["sdl3>=…"]` (und damit `sdl2-compat`, wenn sie die SDL2-Bibliothek laden).
+  Programme gegen die SDL2-API nennen im Manifest **`sdl2-compat`** in `depends` (zum Beispiel `depends = ["musl>=…", "sdl2-compat>=…"]`); `sdl3` kommt über
+  dessen `depends` mit. Nur Programme gegen die SDL3-API nennen `sdl3` (Muster `pkgs/sdl3-beispiele/sdl2-demo.toml` und `sdl3-demo.toml`).
 - **Ein Rezept, zwei Pakete:** `pkgs/sdl3` und `pkgs/sdl3-dev` haben dieselbe `build.sh`; sie liest die `id` aus `/recipe/manifest.toml` und legt nur den
   Teil ins Paket, der zu dieser `id` gehört. Dasselbe gilt für `sdl2-compat` und `sdl2-compat-dev`. Ein Rezept sieht nur seinen Ordner, deshalb liegen
   gemeinsame Dateien (`libzehos.c`, `zehos.h`, Patches) in beiden Ordnern; `scripts/tests/test_sdl3_pkg.py` und `scripts/tests/test_sdl2_compat_pkg.py`
@@ -324,6 +325,13 @@ Native Programme (Format 2) können SDL3 oder, über `sdl2-compat`, die SDL2-API
 - **Fenster:** Der Treiber nutzt die Fenster-Surface (`SDL_GetWindowSurface`, `SDL_UpdateWindowSurface`, Software-Renderer `SDL_CreateRenderer(window, "software")`
   oder `SDL_CreateWindowAndRenderer`). Das Bild geht als XRGB8888 an `/dev/zehos`. Das Programm muss aus dem Startmenü laufen (`run` im Terminal: kein Gerät,
   `SDL_CreateWindow` scheitert); höchstens 4 Fenster je Prozess.
+
+### Lizenzen
+
+`libzehos` (Paket `libzehos`, Header `zehos.h`) steht seit #888 unter **LGPL-2.1-or-later** (vorher GPL-2.0-or-later). `libSDL3` linkt dagegen dynamisch; SDL3 und
+`sdl2-compat` stehen unter Zlib. Wer ein SDL3- oder SDL2-Programm weitergibt, hält damit die LGPL für `libzehos` ein (Lizenztext und Hinweis auf die Quelle der
+Bibliothek mitliefern, Austausch der Bibliothek nicht verhindern); das eigene Programm bleibt davon frei. Die Lizenzfelder in den Manifesten von `sdl3` und `sdl3-dev`
+nennen nur den Inhalt des jeweiligen Pakets, nicht `libzehos`.
 
 ### Ereignisabbildung
 
