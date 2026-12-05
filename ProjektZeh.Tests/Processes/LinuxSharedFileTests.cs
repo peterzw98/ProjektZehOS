@@ -67,6 +67,8 @@ public sealed class LinuxSharedFileTests
         }
 
         public StringComparison NameComparison => inner.NameComparison;
+
+        public string NameKey(string path) => inner.NameKey(path);
         public long Lookup(string path, out LinuxStoreNode node) => inner.Lookup(path, out node);
         public void BeginResolve() => inner.BeginResolve();
         public void EndResolve() => inner.EndResolve();

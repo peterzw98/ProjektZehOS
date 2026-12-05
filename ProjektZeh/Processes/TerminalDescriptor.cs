@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Text;
+using System.Threading;
 using ProjektZeh.Processes.Syscalls;
 using ProjektZeh.Shell;
 
@@ -29,10 +31,32 @@ internal sealed class TerminalDescriptor : ILinuxAbortableInput, ILinuxTerminal
 
     // Schützt _line und _length (Lars-Review #862 P5): fd 1 und 2 aller Threads und Kinder eines Laufs sind dieses eine Objekt, und
     // Systemaufrufe laufen auf mehreren CPUs. Sperrreihenfolge: _gate vor der Sperre der LinuxTerminalSession (SetPrompt, TakePrompt,
-    // Respond, WriteLine); die Sitzung ruft nie zurück. Lesen (ReadInput, WaitInput) läuft außerhalb, damit ein wartendes read keine
+    // Respond); die Sitzung ruft nie zurück. WriteLine läuft nie unter _gate (Deliver), weil es bei voller Warteschlange wartet. Lesen (ReadInput, WaitInput) läuft außerhalb, damit ein wartendes read keine
     // Ausgabe anderer Threads aufhält.
     private readonly object _gate = new();
     private volatile bool _closed;
+
+    // Fertige Zeilen, die noch an _output gehen (Nachtrag P3 aus Review P5-P9): Die Sitzung wartet in WriteLine, solange ihre
+    // Warteschlange voll ist. Unter _gate gewartet, hingen alle anderen Writer, PublishPrompt und Flush ohne Abbruchprüfung an der
+    // Sperre. Deshalb werden Zeilen unter _gate nur gesammelt und von Deliver außerhalb ausgegeben. _pending, _queued, _delivered und
+    // _delivering nur unter _gate.
+    private readonly Queue<string> _pending = new();
+    private long _queued;
+    private long _delivered;
+    private bool _delivering;
+
+    // Writer, der gerade stückweise schreibt (Review p3-gate P3 b): Solange er nicht alle Bytes in Zeilen zerlegt hat, setzt kein
+    // anderer Writer Bytes in _line, damit ein write atomar bleibt wie vorher unter _gate. 0 = keiner. Nur unter _gate.
+    private long _owner;
+    private long _tickets;
+
+    // Ein read/poll wartet auf Eingabe, konnte die angefangene Zeile aber noch nicht als Aufforderung zeigen, weil frühere Zeilen
+    // noch ausgegeben wurden oder ein Writer sie noch füllt (Review p3-gate P3 a). Wer danach die letzte Zeile übergibt oder sein
+    // write beendet, zeigt sie (TryPublishPrompt). Nur unter _gate.
+    private bool _promptWanted;
+
+    /// <summary>Höchstens so viele gesammelte Zeilen; dann gibt der Writer erst aus, bevor er weiter zerlegt (Grenze für den Kernelheap).</summary>
+    public const int MaxPending = 64;
 
     public TerminalDescriptor(ITextOutput output)
     {
@@ -85,33 +109,162 @@ internal sealed class TerminalDescriptor : ILinuxAbortableInput, ILinuxTerminal
             return data.Length;
         }
 
-        lock (_gate)
+        int done = 0;
+        long ticket = 0;
+        try
         {
-            // Unter der Sperre: Der Spiegel sieht die Aufrufe in derselben Reihenfolge wie die Zeilen.
-            Mirror?.Invoke(data);
-            Reclaim();
-            foreach (byte b in data)
+            do
             {
-                if (b == (byte)'\n')
+                long upTo;
+                lock (_gate)
                 {
-                    Emit();
+                    if (_owner != 0 && _owner != ticket)
+                    {
+                        // Ein anderes write ist noch nicht ganz zerlegt: warten, ohne Sperre (wie auf eine volle Pipe).
+                        upTo = -1;
+                    }
+                    else
+                    {
+                        upTo = Take(data, ref done, ref ticket);
+                    }
+                }
+
+                if (upTo < 0)
+                {
+                    if (_closed)
+                    {
+                        return data.Length;
+                    }
+
+                    Thread.Sleep(1);
                     continue;
                 }
 
-                if (_length == MaxLine && (_canonical || !Compact()))
+                // Erst zurück, wenn die eigenen Zeilen übergeben sind (wie vorher: write wartet bei voller Warteschlange der Sitzung).
+                Deliver(upTo);
+            }
+            while (done < data.Length);
+        }
+        finally
+        {
+            if (ticket != 0)
+            {
+                lock (_gate)
                 {
-                    EmitFull();
-                }
+                    if (_owner == ticket)
+                    {
+                        _owner = 0;
+                    }
 
-                _line[_length++] = b;
-                if (b == (byte)'n' && IsStatusRequest())
-                {
-                    AnswerStatusRequest();
+                    TryPublishPrompt();
                 }
             }
         }
 
         return data.Length;
+    }
+
+    /// <summary>
+    /// Zerlegt die nächsten Bytes von <paramref name="data"/> in Zeilen und gibt zurück, bis zu welcher Zeile der Writer warten muss
+    /// (0 = keine). Bleiben Bytes übrig, gehört die Zeile weiter diesem Writer (<see cref="_owner"/>). Nur unter <see cref="_gate"/>.
+    /// </summary>
+    private long Take(ReadOnlySpan<byte> data, ref int done, ref long ticket)
+    {
+        // Stückweise, bis MaxPending Zeilen gesammelt sind: Ein write mit vielen Zeilenenden füllt sonst unter der Sperre
+        // beliebig viel Speicher. Jedes Byte erzeugt höchstens eine Zeile.
+        int start = done;
+        long before = _queued;
+        Reclaim();
+        while (done < data.Length && _pending.Count < MaxPending)
+        {
+            Put(data[done++]);
+        }
+
+        // Unter der Sperre: Der Spiegel sieht die Bytes in derselben Reihenfolge wie die Zeilen.
+        // Bei vollem _pending ging kein Byte: dann keinen leeren Ausschnitt melden (Review p3-gate P3 c).
+        if (done > start)
+        {
+            Mirror?.Invoke(data.Slice(start, done - start));
+        }
+
+        if (done < data.Length && ticket == 0)
+        {
+            ticket = ++_tickets;
+            _owner = ticket;
+        }
+
+        // Ohne eigene Zeile (etwa "> " vor einem read) nicht auf Zeilen anderer warten; die Warteschlange hält die Reihenfolge.
+        // Ist _pending schon von anderen voll, ging kein Byte: dann auf (oder mit) die nächste Zeile warten, sonst liefe die Schleife leer.
+        return _queued > before ? _queued : done == start && done < data.Length ? _delivered + 1 : 0;
+    }
+
+    /// <summary>Ein Byte in die Zeile. Nur unter <see cref="_gate"/>.</summary>
+    private void Put(byte b)
+    {
+        if (b == (byte)'\n')
+        {
+            Emit();
+            return;
+        }
+
+        if (_length == MaxLine && (_canonical || !Compact()))
+        {
+            EmitFull();
+        }
+
+        _line[_length++] = b;
+        if (b == (byte)'n' && IsStatusRequest())
+        {
+            AnswerStatusRequest();
+        }
+    }
+
+    /// <summary>
+    /// Gibt gesammelte Zeilen außerhalb von <see cref="_gate"/> aus, bis die ersten <paramref name="upTo"/> übergeben sind. Immer nur
+    /// ein Thread gibt eine Zeile aus (<see cref="_delivering"/>), deshalb bleibt die Reihenfolge; wer seine Zeilen bei einem anderen
+    /// sieht, wartet ohne Sperre. Ein Thread nimmt dabei auch Zeilen anderer mit, aber nie mehr als bis zu seiner eigenen letzten.
+    /// </summary>
+    private void Deliver(long upTo)
+    {
+        while (true)
+        {
+            string? line = null;
+            lock (_gate)
+            {
+                if (_delivered >= upTo)
+                {
+                    return;
+                }
+
+                if (!_delivering)
+                {
+                    // _delivered < upTo <= _queued und niemand gibt aus: Die nächste Zeile steht in _pending.
+                    _delivering = true;
+                    line = _pending.Dequeue();
+                }
+            }
+
+            if (line == null)
+            {
+                // Ein anderer Thread gibt gerade aus (wartet vielleicht in der vollen Sitzung); das ist die Wartezeit einer vollen Pipe.
+                Thread.Sleep(1);
+                continue;
+            }
+
+            try
+            {
+                _output.WriteLine(line);
+            }
+            finally
+            {
+                lock (_gate)
+                {
+                    _delivered++;
+                    _delivering = false;
+                    TryPublishPrompt();
+                }
+            }
+        }
     }
 
     /// <summary>
@@ -123,13 +276,35 @@ internal sealed class TerminalDescriptor : ILinuxAbortableInput, ILinuxTerminal
     /// <summary>Gibt eine angefangene Zeile aus (Prozessende).</summary>
     public void Flush()
     {
-        lock (_gate)
+        while (true)
         {
-            Reclaim();
-            if (_length > 0)
+            long upTo;
+            lock (_gate)
             {
-                Emit();
+                // Ein write, das noch zerlegt wird, nicht mitten in seiner Zeile teilen (Review p3-gate P3 b).
+                if (_owner == 0 || _closed)
+                {
+                    Reclaim();
+                    if (_length > 0)
+                    {
+                        Emit();
+                    }
+
+                    upTo = _queued;
+                }
+                else
+                {
+                    upTo = -1;
+                }
             }
+
+            if (upTo >= 0)
+            {
+                Deliver(upTo);
+                return;
+            }
+
+            Thread.Sleep(1);
         }
     }
 
@@ -173,11 +348,29 @@ internal sealed class TerminalDescriptor : ILinuxAbortableInput, ILinuxTerminal
     {
         lock (_gate)
         {
-            if (_length > 0 && !_session!.InputReady)
-            {
-                _session.SetPrompt(_line.AsSpan(0, _length).ToArray());
-                _length = 0;
-            }
+            _promptWanted = true;
+            TryPublishPrompt();
+        }
+    }
+
+    /// <summary>
+    /// Zeigt die angefangene Zeile als Aufforderung, wenn ein read/poll sie will. Nur, wenn alle früheren Zeilen übergeben sind und
+    /// kein write sie noch füllt: Sonst stünde die Aufforderung vor Zeilen, die ein anderer Thread noch ausgibt. Dann zeigt sie, wer
+    /// die letzte Zeile übergibt oder sein write beendet; gewartet wird hier nicht (poll/read anderer Threads hängen sonst an einer
+    /// vollen Sitzung). Nur unter <see cref="_gate"/>.
+    /// </summary>
+    private void TryPublishPrompt()
+    {
+        if (!_promptWanted || _session == null || _owner != 0 || _delivered != _queued)
+        {
+            return;
+        }
+
+        _promptWanted = false;
+        if (_length > 0 && !_session.InputReady)
+        {
+            _session.SetPrompt(_line.AsSpan(0, _length).ToArray());
+            _length = 0;
         }
     }
 
@@ -336,12 +529,13 @@ internal sealed class TerminalDescriptor : ILinuxAbortableInput, ILinuxTerminal
         return -1;
     }
 
-    /// <summary>Gibt die Zeile aus. Nur unter <see cref="_gate"/> (auch über Write, Flush, EmitFull).</summary>
+    /// <summary>Stellt die Zeile zur Ausgabe ein (<see cref="Deliver"/> schreibt sie). Nur unter <see cref="_gate"/> (auch über Write, Flush, EmitFull).</summary>
     private void Emit()
     {
         string text = Encoding.UTF8.GetString(_line, 0, _length);
         // Im Rohmodus ist die Zeile das, was der Zeileneditor zuletzt gezeichnet hat (V3 raw), nicht die Folge seiner Neuzeichnungen.
-        _output.WriteLine(_canonical ? Printable(text) : TerminalLine.Render(text, out _).TrimEnd(' '));
+        _pending.Enqueue(_canonical ? Printable(text) : TerminalLine.Render(text, out _).TrimEnd(' '));
+        _queued++;
         _length = 0;
     }
 

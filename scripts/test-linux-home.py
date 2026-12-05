@@ -11,6 +11,8 @@ Ablauf nach der Anmeldung des Testkontos:
   3. Neustart, Anmeldung, homer -> "lauf 3";
   4. nach dem Ausschalten mit mtools auf einer Rohkopie der Platte: home/<konto>/.homer/zaehler = 3, Downloads/lauf1-3.txt da,
      kein .nohomer, keine notiz.
+Review #862, Befund 21: Nach jedem Lauf wartet die Probe auf die Zeile der Rechtezuordnung und kopiert danach Downloads/lauf1.txt mit
+cp (Dateidienst mit Rechtepruefung) nach ~/sichtbar.txt; Schritt 4 verlangt die Kopie auf der Platte.
 Protokolle unter .tools/linux-home-guest/. Ein Gast zur selben Zeit; die CPU-Zahl kommt aus ZEHOS_QEMU_SMP (scripts/test-wasm-doom-desktop.py).
 """
 import argparse
@@ -83,6 +85,8 @@ def mtools_check(image: Path, raw: Path, user: str) -> None:
     rest = run("mdir", "-b", "-a", "-i", target, f"{home}/").lower()
     if ".nohomer" in rest or "notiz" in rest or ".homer" not in rest:
         raise RuntimeError(f"Platte: Home unerwartet: {rest!r}")
+    if "sichtbar.txt" not in rest:
+        raise RuntimeError(f"Platte: Kopie des Downloads fehlt (cp über den Dateidienst gescheitert, Rechtezuordnung?): {rest!r}")
     print(f"Platte: .homer/zaehler=3, Downloads lauf1-3.txt, kein .nohomer, keine notiz", flush=True)
 
 
@@ -121,6 +125,12 @@ def main() -> int:
             mark = guest.mark()
             start(guest, "run --pkg /usr/bin/home_roundtrip .homer", f"home ok lauf {lauf}\n", "exit 0")
             guest.wait("LINUXRUN HOME /home/" + tools.TEST_USER, 5, mark)
+            # Review #862, Befund 21: Nach dem Lauf ordnet der Kernel die neuen Dateien dem Konto zu, sonst zeigt der Dateidienst sie nicht.
+            guest.wait(f"in Downloads dem Konto {tools.TEST_USER} zugeordnet.", 30, mark)
+        # Der Dateidienst lässt den Benutzer den Download lesen: cp gelingt nur mit Rechtezuordnung. Die Kopie prüft mtools_check.
+        home = f"/data/home/{tools.TEST_USER}"
+        guest.qmp.line(f"cp {home}/Downloads/lauf1.txt {home}/sichtbar.txt")
+        time.sleep(2)
         start(guest, "run --pkg /usr/bin/nohome_roundtrip .nohomer", "home aus\n", "exit 0")
         mark = guest.mark()
         guest.qmp.line("reboot")

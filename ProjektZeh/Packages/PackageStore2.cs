@@ -104,7 +104,7 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
     /// Laedt eine Version aus <paramref name="source"/> (<c>&lt;id&gt;/&lt;version&gt;-r&lt;release&gt;/</c>) in ihren Ordner, ohne
     /// sie zu aktivieren. Reihenfolge: Katalog-Hash, Signatur, erst dann Parsen, Mindest-Kernel, Dateien (beim Schreiben gehasht),
     /// zuletzt Manifest und Signatur. Bei Fehler oder Abbruch bleibt kein Ordner liegen; die aktive Menge bleibt unberuehrt.
-    /// Eine bereits aktive Version wird nicht ueberschrieben, sondern nur geprueft.
+    /// Eine bereits aktive oder von einem laufenden Prozess gebundene Version wird nicht ueberschrieben, sondern nur geprueft.
     /// </summary>
     public ResultObject<PackageManifest2> Stage(IPackageSource source, CatalogEntry2Key expected, CancellationToken cancellation)
     {
@@ -151,6 +151,23 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
         // Ist active2 gerade nicht lesbar, kann ein vorhandener Ordner aktiv sein: dann wie eine aktive Version behandeln, nie
         // loeschen (wie Reconcile). Eine wirklich zerstoerte active2 laesst sich so weiter reparieren, solange der Ordner intakt ist
         // oder fehlt.
+        // #862 Befund 5: Eine Version, die ein laufender Prozess noch ueber seinen Indexstand gebunden hat, ist fuer ihn so aktiv
+        // wie eine Zeile in active2, auch wenn sie inzwischen entfernt wurde. Ihr Ordner wird nie geloescht oder neu geschrieben:
+        // Gleiches Manifest und intakte Dateien werden unveraendert wiederverwendet, sonst wird die Neuinstallation abgelehnt.
+        // Einen neuen Nutzer bekommt eine Version nur aus einem active2-Stand; ausserhalb von active2 kann der Eintrag also
+        // nach dieser Pruefung nur verschwinden, nicht entstehen (siehe Reconcile).
+        bool bound;
+        lock (gate) bound = users.ContainsKey(key);
+        if (active == null && bound)
+        {
+            var held = Load(target, manifest.Id, manifest.Version, expected.ManifestSha256);
+            if (!held.IsOK() || !VerifyFiles(new ActivePackage2(held.Value!, false, target), cancellation).IsOK())
+                return ResultObjectFactory.CreateFailure<PackageManifest2>(ResultCode.Failure,
+                    $"{manifest.Id} {manifest.Version} wird noch von einem laufenden Programm benutzt und weicht vom Katalog ab oder ist veraendert; "
+                    + "nichts geloescht. Nach dem Ende des Programms erneut installieren.");
+            lock (gate) staged[key] = expected.ManifestSha256;
+            return parsed;
+        }
         if (active != null || (!lines.IsOK() && StorageLock.Run(() => Directory.Exists(target))))
         {
             // Die aktive Version darf nicht geloescht und neu geschrieben werden: Ein Abbruch liesse sonst einen aktiven, halben
@@ -186,8 +203,8 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
 
     private ResultErr WriteVersion(IPackageSource source, string prefix, PackageManifest2 manifest, byte[] signature, string target, CancellationToken cancellation)
     {
-        // Reste eines abgebrochenen Versuchs derselben Version: nur erreichbar, wenn active2 lesbar ist und sie nicht nennt (oben
-        // geprueft); sie waren also nie aktiv und werden verworfen.
+        // Reste eines abgebrochenen Versuchs derselben Version: nur erreichbar, wenn active2 lesbar ist, sie nicht nennt und kein
+        // laufender Prozess sie gebunden hat (oben geprueft); sie waren also nie aktiv oder werden nicht mehr benutzt und werden verworfen.
         if (StorageLock.Run(() => Directory.Exists(target))) DeleteTree(target);
         string files = Path.Combine(target, "files");
         Step("Ordner anlegen");

@@ -162,11 +162,13 @@ public sealed class Kernel : Sys.Kernel
         Storage.AppSave.AppSaveEnvironment.DiskSpace = CosmosSystemInfo.DiskSpace;
         Storage.AppSave.AppSaveEnvironment.Comparison = systemPaths.Comparison;
         // N5-B: native Laeufe mit capability=storage haengen denselben Ordner als /save ein.
-        Storage.AppSave.AppSaveEnvironment.RootFor = id => SaveRootPathFor(id) is { } path ? CreateSaveRoot(id, path) : null;
+        Storage.AppSave.AppSaveEnvironment.RootPathFor = SaveRootPathFor;
+        Storage.AppSave.AppSaveEnvironment.CreateRootAt = CreateSaveRoot;
 #endif
 #if ZEHOS_LINUX_RUN
         // N7-home: Paketlaeufe mit capability=files haengen ~/.<id> und ~/Downloads des angemeldeten Kontos ein.
         Processes.LinuxHome.Prepare = PrepareLinuxHome;
+        Processes.LinuxHome.Adopt = AdoptLinuxHome;
 #endif
         interactive = new InteractiveSession(CreateShell(desktopIdentity), () => CreateTerminalShell(desktopIdentity),
             () => new FileService(desktopIdentity.HomeDirectory ?? systemPaths.StartDirectory, access: accounts.Access, session: desktopIdentity,
@@ -205,12 +207,13 @@ public sealed class Kernel : Sys.Kernel
             return [];
         }
         nativeMenuError = null;
+        var desktop = desktopIdentity; // Das Menue startet fuer das Desktopkonto, nicht fuer ein Terminal (Astra-Review #862, Befund 1).
         var apps = new System.Collections.Generic.List<Apps.ExternalApplication>();
         foreach (var package in index.Value!.Packages)
         {
             if (package.Manifest.Entry == null) continue;
             string id = package.Manifest.Id;
-            apps.Add(new(id, package.Manifest.Name ?? id, _ => null, windows => Runtime.CosmosLinuxRun.StartFromMenu(packages2, id, windows)));
+            apps.Add(new(id, package.Manifest.Name ?? id, _ => null, windows => Runtime.CosmosLinuxRun.StartFromMenu(packages2, id, windows, desktop)));
         }
         return [.. apps];
     }
@@ -260,13 +263,14 @@ public sealed class Kernel : Sys.Kernel
         var installed = packages.ReadInstalled();
         if (!installed.IsOK()) return ListNativeApplications();
         var native = ListNativeApplications();
+        var desktop = desktopIdentity; // das Menue startet fuer das Desktopkonto
         var wasm = new Apps.ExternalApplication[installed.Value!.Length];
         for (int index = 0; index < wasm.Length; index++)
         {
             string id = installed.Value[index].Manifest.Id;
             wasm[index] = new(id, installed.Value[index].Manifest.Name,
                 painter => Runtime.Wasm.WasmRuntime.IsBusy ? null : new Apps.Wasm.WasmGameApp(packages, id, painter,
-                    text => Cosmos.Kernel.System.Diagnostics.Log.WriteString("APP " + id + " " + text + "\n"), SaveRootPathFor, CreateSaveRoot));
+                    text => Cosmos.Kernel.System.Diagnostics.Log.WriteString("APP " + id + " " + text + "\n"), id => SaveRootPathFor(desktop, id), CreateSaveRoot));
         }
         // N5-H: gleiche id in v1 und v2: der native Eintrag gewinnt, v1 bleibt nur ohne v2-Eintrag.
         var nativeIds = new System.Collections.Generic.HashSet<string>();
@@ -275,12 +279,12 @@ public sealed class Kernel : Sys.Kernel
     }
 
     /// <summary>
-    /// Etappe 13.4: /save einer App fuer das angemeldete Desktopkonto, nur mit eingebundenem /data. Der Ordner wird bei
+    /// Etappe 13.4: /save einer App fuer das angemeldete Konto der Sitzung (Menue: Desktopkonto, run: Konto des Terminals), nur mit eingebundenem /data. Der Ordner wird bei
     /// Bedarf ueber einen Dateidienst ohne Rechteverwaltung mit Waechter angelegt; ohne ihn laeuft die App ohne Speichern.
     /// </summary>
-    private string? SaveRootPathFor(string packageId)
+    private string? SaveRootPathFor(UserSession session, string packageId)
     {
-        if (!accounts.IsDataMounted() || desktopIdentity.UserId is not { } user) return null;
+        if (!accounts.IsDataMounted() || session.UserId is not { } user) return null;
         var path = systemPaths.AppState(packageId, user);
         return path.IsOK() ? path.Value : null;
     }
@@ -302,19 +306,20 @@ public sealed class Kernel : Sys.Kernel
 #endif
 #if ZEHOS_LINUX_RUN
     /// <summary>
-    /// N7-home: Home eines Paketlaufs fuer das angemeldete Desktopkonto, nur mit eingebundenem /data (wie /save). Legt jeden Ordner aus
+    /// N7-home: Home eines Paketlaufs fuer das angemeldete Konto der Sitzung des Aufrufers (Astra-Review #862, Befund 1: bei <c>run --pkg</c>
+    /// die Shell-Sitzung des Terminals, im Menue der Desktop), nur mit eingebundenem /data (wie /save). Legt jeden Ordner aus
     /// <paramref name="folders"/> unter dem Home ueber den Dateidienst an (Rechteeintrag des Kontos, damit der Dateimanager ihn zeigt und
     /// AuthorizeProcessRoot ihn als eigen erkennt) und prueft ihn wie eine Prozesswurzel: Das Programm schreibt darin ohne eigene Rechtepruefung.
     /// Laeuft auf der Hauptschleife vor dem Start (Menue, Shell), liest also UserId und HomeDirectory dort, wo Login und Logout sie schreiben.
     /// </summary>
-    private ResultObject<Processes.LinuxHomeAccount> PrepareLinuxHome(string[] folders)
+    private ResultObject<Processes.LinuxHomeAccount> PrepareLinuxHome(UserSession session, string[] folders)
     {
-        if (!accounts.IsDataMounted() || desktopIdentity.UserId == null || desktopIdentity.UserName is not { } name || desktopIdentity.HomeDirectory is not { } home)
+        if (!accounts.IsDataMounted() || session.UserId is not { } userId || session.UserName is not { } name || session.HomeDirectory is not { } home)
             return ResultObjectFactory.CreateFailure<Processes.LinuxHomeAccount>(ResultCode.Failure, "kein angemeldetes Konto oder /data nicht eingebunden");
         if (!Processes.LinuxHome.IsValidName(name))
             return ResultObjectFactory.CreateFailure<Processes.LinuxHomeAccount>(ResultCode.InvalidArgument, "Kontoname taugt nicht als Pfad");
         home = home.TrimEnd('/');
-        var files = new FileService(home, access: accounts.Access, session: desktopIdentity,
+        var files = new FileService(home, access: accounts.Access, session: session,
             diskSpace: CosmosSystemInfo.DiskSpace, directoryEntryLimit: CosmosDirectoryEntryLimit.ForDirectory);
         foreach (string folder in folders)
         {
@@ -322,12 +327,44 @@ public sealed class Kernel : Sys.Kernel
             var created = files.CreateDirectory(path);
             if (!created.IsOK())
                 return ResultObjectFactory.CreateFailure<Processes.LinuxHomeAccount>(created.Code, path + ": " + created.Message);
-            var allowed = files.AuthorizeProcessRoot(path);
+            // Mit Zuordnung (Review #862, Befund 21): holt in ~/Downloads nach, was ein früherer Lauf hinterlassen hat, etwa nach einem
+            // Logout vor dessen Ende. Das Profil bleibt ohne Zuordnung (LinuxHome.AdoptsEntries).
+            var allowed = Processes.LinuxHome.AdoptsEntries(folder) ? files.AuthorizeProcessRoot(path, out _) : files.AuthorizeProcessRoot(path);
             if (!allowed.IsOK())
                 return ResultObjectFactory.CreateFailure<Processes.LinuxHomeAccount>(allowed.Code, allowed.Message);
         }
 
-        return ResultObjectFactory.CreateSuccess(new Processes.LinuxHomeAccount(name, home, systemPaths.Comparison));
+        return ResultObjectFactory.CreateSuccess(new Processes.LinuxHomeAccount(name, home, systemPaths.Comparison, session, userId));
+    }
+
+    /// <summary>
+    /// Review #862, Befund 21: Nach einem Paketlauf mit Home die Eintraege, die das Programm in den Ordnern hinterlassen hat, dem Konto
+    /// zuordnen. Das Programm schreibt an der Rechteverwaltung vorbei; ohne Zuordnung zeigt der Dateimanager Downloads nicht, und der
+    /// Benutzer kann sie weder oeffnen noch loeschen. Nur, wenn die Sitzung des Starts noch als dasselbe Konto angemeldet ist (sonst beim naechsten Start in
+    /// PrepareLinuxHome); laeuft auf der Hauptschleife wie Login und Logout.
+    /// </summary>
+    private void AdoptLinuxHome(Processes.LinuxHomeAccount account, string[] folders, Processes.Vfs.NameJournal?[] journals)
+    {
+        if (!accounts.IsDataMounted() || !Processes.LinuxHome.StillLoggedIn(account)) return;
+        var files = new FileService(account.Directory, access: accounts.Access, session: account.Session,
+            diskSpace: CosmosSystemInfo.DiskSpace, directoryEntryLimit: CosmosDirectoryEntryLimit.ForDirectory);
+        for (int i = 0; i < folders.Length; i++)
+        {
+            string folder = folders[i];
+            if (!Processes.LinuxHome.AdoptsEntries(folder)) continue;
+            // Befund 6: Namen, die das Programm entfernt, ersetzt oder umbenannt hat, behalten ihren alten Eintrag nicht (sonst erbte
+            // eine neue Datei die Freigaben einer entfernten). Ohne Journal (Lauf ohne Einhängung) gibt es nichts zurückzusetzen.
+            if (journals[i] is { } journal)
+            {
+                var reset = files.ResetProcessRootNames(account.Directory + "/" + folder, journal.Names(), journal.Overflowed, out int resetCount);
+                if (!reset.IsOK()) systemLog.Error("Storage", $"Rechte in {folder} nach dem Lauf nicht gespeichert (im Speicher zurueckgesetzt, nach Neustart gelten die alten bis zum naechsten Speichern): {reset.Message}");
+                else if (resetCount > 0) systemLog.Information("Storage", $"{resetCount} Rechteeintraege in {folder} zurueckgesetzt (vom Programm entfernt oder ersetzt).");
+            }
+            var allowed = files.AuthorizeProcessRoot(account.Directory + "/" + folder, out int adopted);
+            if (adopted > 0) systemLog.Information("Storage", $"{adopted} neue Eintraege in {folder} dem Konto {account.Name} zugeordnet.");
+            else if (!allowed.IsOK()) systemLog.Error("Storage", $"Eintraege in {folder} nicht zugeordnet: {allowed.Message}");
+            else if (adopted < 0) systemLog.Error("Storage", $"Eintraege in {folder} noch nicht zugeordnet: Rechte nicht speicherbar oder /data gesperrt; naechster Start holt es nach.");
+        }
     }
 
     /// <summary>

@@ -49,6 +49,8 @@ internal sealed class PackageRootStore : ILinuxFileStore
     /// <summary>Wie der Speicher darunter; Paketpfade findet der Index zusaetzlich ohne Gross-/Kleinschreibung.</summary>
     public StringComparison NameComparison => below.NameComparison;
 
+    public string NameKey(string path) => below.NameKey(path);
+
     /// <summary>Testnaht: wird nach dem Oeffnen und vor der Pruefung einer Paketdatei aufgerufen.</summary>
     internal Action<string>? OnVerify { get; init; }
 

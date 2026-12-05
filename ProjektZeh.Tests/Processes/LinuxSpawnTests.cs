@@ -175,6 +175,8 @@ public sealed class LinuxSpawnTests
         public int Reads;
 
         public StringComparison NameComparison => inner.NameComparison;
+
+        public string NameKey(string path) => inner.NameKey(path);
         public void BeginResolve() => inner.BeginResolve();
         public void EndResolve() => inner.EndResolve();
         public long Lookup(string path, out LinuxStoreNode node) => inner.Lookup(path, out node);

@@ -88,4 +88,14 @@ public sealed class AppStorageGateLeaseTests
         Assert.IsFalse(hold.TryTake(begin), "während des Aushängens bekommt kein Lauf /data");
         Assert.IsFalse(hold.Held);
     }
+
+    [TestMethod]
+    public void LinuxRunHoldsDataForEveryPackageRunAndDataRootButNotForTheBareMemoryRun()
+    {
+        // Review #862, Befund 3: ClassiCube hat capability=storage ohne files; Paketdateien und /save liegen trotzdem auf /data.
+        Assert.IsTrue(ProjektZeh.Processes.LinuxDataHold.Needed(hasRoot: false, hasPackageLease: true), "Paketlauf ohne Home");
+        Assert.IsTrue(ProjektZeh.Processes.LinuxDataHold.Needed(hasRoot: true, hasPackageLease: false), "Datenwurzel");
+        Assert.IsTrue(ProjektZeh.Processes.LinuxDataHold.Needed(hasRoot: true, hasPackageLease: true));
+        Assert.IsFalse(ProjektZeh.Processes.LinuxDataHold.Needed(hasRoot: false, hasPackageLease: false), "Lauf nur im Arbeitsspeicher");
+    }
 }

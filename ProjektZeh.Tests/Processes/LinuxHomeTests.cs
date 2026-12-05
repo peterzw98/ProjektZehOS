@@ -6,6 +6,9 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ProjektZeh.Processes;
 using ProjektZeh.Processes.Syscalls;
 using ProjektZeh.Processes.Vfs;
+using ProjektZeh.Security;
+using ProjektZeh.Shared;
+using ProjektZeh.Storage.AppSave;
 using E = ProjektZeh.Processes.Vfs.LinuxErrno;
 using Fs = ProjektZeh.Processes.Vfs.LinuxFileSystem;
 
@@ -22,6 +25,27 @@ public sealed class LinuxHomeTests
     private sealed class Sink : ILinuxDescriptor
     {
         public long Write(ReadOnlySpan<byte> data) => data.Length;
+    }
+
+    [TestMethod]
+    public void RefusedNoticeNamesReasonOnOneBoundedLine()
+    {
+        string notice = LinuxHome.RefusedNotice("Downloads: zu viele Eintraege (4097)");
+        StringAssert.Contains(notice, "zu viele Eintraege (4097)");
+
+        string longNotice = LinuxHome.RefusedNotice("a\nb\r\n" + new string('x', 500) + " Ende");
+        Assert.IsFalse(longNotice.Contains('\n') || longNotice.Contains('\r'));
+        Assert.AreEqual(LinuxHome.NoticeMaxLength, longNotice.Length);
+        Assert.IsTrue(longNotice.StartsWith("Start ohne Benutzerordner: ...", StringComparison.Ordinal));
+        Assert.IsTrue(longNotice.EndsWith(" Ende", StringComparison.Ordinal), "der Grund am Ende bleibt, der Anfang fällt weg");
+
+        // Meldung des Dateidienstes: nur der Text, und bei langem Pfad bleibt der eigentliche Grund lesbar.
+        string denied = LinuxHome.RefusedNotice("cause='ProcessRootDenied' message='/data/home/" + new string('n', 120)
+            + "/Downloads ist als Prozesswurzel gesperrt: mehr als 4096 Einträge.'");
+        Assert.IsFalse(denied.Contains("cause="), denied);
+        Assert.IsTrue(denied.EndsWith("gesperrt: mehr als 4096 Einträge.", StringComparison.Ordinal), denied);
+        Assert.AreEqual(LinuxHome.NoticeMaxLength, denied.Length);
+        Assert.AreEqual("Start ohne Benutzerordner: kurz", LinuxHome.RefusedNotice("cause='X' message='kurz'"));
     }
 
     [TestInitialize]
@@ -207,5 +231,86 @@ public sealed class LinuxHomeTests
         Assert.ThrowsException<ArgumentException>(() => new MountPointStore(below, "home//a", below));
         Assert.ThrowsException<ArgumentException>(() => new MountPointStore(below, "home/../a", below));
         Assert.ThrowsException<ArgumentException>(() => new MountPointStore(below, "", below));
+    }
+
+    private static UserSession Session(string id, string name) => new(id, name, false, "/data/home/" + name);
+
+    /// <summary>
+    /// Astra-Review #862, Befund 1: Home und /save richten sich nach der Sitzung des Aufrufers (Terminal als zweites Konto), nicht nach
+    /// einem festen Desktopkonto. Die Platzhalter des Kernels bilden das ab; Gegenstück im Kernel ist PrepareLinuxHome/SaveRootPathFor.
+    /// </summary>
+    [TestMethod]
+    public void HomeAndSavePathsFollowTheCallersSession()
+    {
+        var desktop = Session("u1", "anna");
+        var terminal = Session("u2", "ben");
+        var oldPrepare = LinuxHome.Prepare;
+        var oldRoot = AppSaveEnvironment.RootPathFor;
+        try
+        {
+            LinuxHome.Prepare = (session, _) => ResultObjectFactory.CreateSuccess(
+                new LinuxHomeAccount(session.UserName!, session.HomeDirectory!, StringComparison.Ordinal, session, session.UserId!));
+            AppSaveEnvironment.RootPathFor = (session, id) => "/data/.zehos-apps/" + id + "/" + session.UserId;
+
+            var a = LinuxHome.Prepare(desktop, [])!.Value!;
+            var b = LinuxHome.Prepare(terminal, [])!.Value!;
+            Assert.AreEqual("/data/home/anna", a.Directory);
+            Assert.AreEqual("/data/home/ben", b.Directory);
+            Assert.AreSame(terminal, b.Session, "das Konto merkt sich die Sitzung des Aufrufers");
+            Assert.AreNotEqual(AppSaveEnvironment.RootPathFor(desktop, "ladybird"), AppSaveEnvironment.RootPathFor(terminal, "ladybird"));
+        }
+        finally
+        {
+            LinuxHome.Prepare = oldPrepare;
+            AppSaveEnvironment.RootPathFor = oldRoot;
+        }
+    }
+
+    [TestMethod]
+    public void AdoptionOnlyForTheSessionThatStartedTheRun()
+    {
+        var terminal = Session("u2", "ben");
+        var account = new LinuxHomeAccount("ben", "/data/home/ben", StringComparison.Ordinal, terminal, "u2");
+        Assert.IsTrue(LinuxHome.StillLoggedIn(account));
+
+        terminal.Logout();
+        Assert.IsFalse(LinuxHome.StillLoggedIn(account), "abgemeldet");
+
+        terminal.Login("u3", "carla", false, "/data/home/carla");
+        Assert.IsFalse(LinuxHome.StillLoggedIn(account), "anderes Konto in derselben Sitzung");
+
+        terminal.Login("u2", "ben", false, "/data/home/ben/");
+        Assert.IsTrue(LinuxHome.StillLoggedIn(account), "wieder dasselbe Konto: der Lauf darf zugeordnet werden");
+    }
+
+    [TestMethod]
+    public void FatHomeUnterWurzelMitGrossKleinschreibungGibtJederSchreibweiseDieselbeIdentitaet()
+    {
+        // Review #862 Befund 9: Der Mount übernahm die Namensregel der Wurzel (Ordinal); dieselbe Datei im FAT-Home bekam je Schreibweise
+        // eigene Inodenummern und Knoten (Sperren, MAP_SHARED-Seiten).
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Inconclusive("Die Wurzel ist ein Pfad mit '/' wie im Kernel.");
+        }
+
+        var below = new MemoryFileStore();
+        Assert.AreEqual(0, below.CreateDirectory("home", 0x1ED));
+        Assert.AreEqual(0, below.CreateDirectory("home/peter", 0x1ED));
+        Directory.CreateDirectory(Path.Combine(disk, "fat"));
+        var fat = DirectoryFileStore.Open(Path.Combine(disk, "fat"), new HostLinuxDiskLinks(), StringComparison.OrdinalIgnoreCase);
+        Assert.IsTrue(fat.IsOK(), fat.Status.Message);
+        var store = new MountPointStore(below, "home/peter/.ladybird", fat.Value!);
+        var fs = new Fs(store, new Sink());
+
+        Assert.AreEqual(fs.InodeOf("home/peter/.ladybird/prefs/a.json"), fs.InodeOf("home/peter/.ladybird/PREFS/A.Json"));
+        Assert.AreEqual(store.NameKey("home/peter/.ladybird"), store.NameKey("home/peter/.ladybird/x")[..^2], "teilbar am '/'");
+        LinuxFileNode lower = fs.AttachNode("home/peter/.ladybird/a.json");
+        LinuxFileNode upper = fs.AttachNode("home/peter/.ladybird/A.JSON");
+        Assert.AreSame(lower, upper, "ein Knoten je Datei, gleich welche Schreibweise");
+
+        // Gegenproben: Der Weg zum Mount und die Wurzel unterscheiden weiter Groß-/Kleinschreibung.
+        Assert.AreNotEqual(fs.InodeOf("home/peter/x"), fs.InodeOf("home/peter/X"));
+        Assert.AreNotEqual(fs.InodeOf("home/peter/.ladybird/a"), fs.InodeOf("home/peter/.LADYBIRD/a"), "außerhalb des Mounts");
+        Assert.AreNotSame(fs.AttachNode("home/x"), fs.AttachNode("home/X"));
     }
 }

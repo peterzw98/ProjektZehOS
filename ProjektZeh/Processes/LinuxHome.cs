@@ -1,11 +1,17 @@
 using System;
 using System.Collections.Generic;
+using ProjektZeh.Processes.Vfs;
+using ProjektZeh.Security;
 using ProjektZeh.Shared;
 
 namespace ProjektZeh.Processes;
 
-/// <summary>Konto für das Home eines Paketlaufs: Name (für <c>/home/&lt;name&gt;</c>) und Home-Ordner auf der Platte.</summary>
-internal readonly record struct LinuxHomeAccount(string Name, string Directory, StringComparison Comparison);
+/// <summary>
+/// Konto für das Home eines Paketlaufs: Name (für <c>/home/&lt;name&gt;</c>) und Home-Ordner auf der Platte. <paramref name="Session"/> und
+/// <paramref name="UserId"/> halten fest, wessen Sitzung den Lauf gestartet hat (Astra-Review #862, Befund 1): Ein Terminal kann als anderes
+/// Konto angemeldet sein als der Desktop, und nur diese Sitzung zählt für Rechte und Zuordnung danach.
+/// </summary>
+internal readonly record struct LinuxHomeAccount(string Name, string Directory, StringComparison Comparison, UserSession Session, string UserId);
 
 /// <summary>Ein Ordner, der aus dem Home auf der Platte in die Prozesswurzel eingehängt wird.</summary>
 internal readonly record struct LinuxHomeFolder(string Name, long QuotaBytes);
@@ -36,6 +42,15 @@ internal static class LinuxHome
     /// <summary>Die eingehängten Ordner, Profil zuerst.</summary>
     public static LinuxHomeFolder[] Folders(string packageId) =>
         [new(ProfileFolder(packageId), ProfileQuotaBytes), new(DownloadsFolder, DownloadsQuotaBytes)];
+
+    /// <summary>
+    /// Review #862, Befund 21: In welchem Home-Ordner ordnet der Kernel die Einträge eines Laufs dem Konto zu? Nur in
+    /// <c>~/Downloads</c>: Dort sucht der Benutzer seine Dateien im Dateimanager. Das Profil <c>~/.&lt;paket-id&gt;</c> hält Caches mit
+    /// vielen Dateien; sie alle einzutragen füllte die für alle Konten gemeinsame, auf 1 MiB begrenzte Rechtedatei, und der Benutzer
+    /// könnte dann selbst keine Dateien mehr anlegen. Das Profil bleibt deshalb wie bisher ohne Zuordnung (ein Administrator kann
+    /// einzelne Einträge mit <c>security adopt</c> zuordnen).
+    /// </summary>
+    public static bool AdoptsEntries(string folder) => string.Equals(folder, DownloadsFolder, StringComparison.Ordinal);
 
     /// <summary>Kontoname, der als Pfadteil taugt: wie <c>AccountService</c> 1–32 Zeichen aus <c>A–Z a–z 0–9 _ -</c>.</summary>
     public static bool IsValidName(string? name)
@@ -97,11 +112,64 @@ internal static class LinuxHome
         env.Add(prefix + value);
     }
 
+    /// <summary>Längste Hinweiszeile: passt in die zwei Zeilen der Statuszeile des Startmenüs.</summary>
+    public const int NoticeMaxLength = 110;
+
     /// <summary>
-    /// Vom Kernel gesetzt: Konto für ein Home, nur mit angemeldetem Desktopkonto und eingebundenem /data. Legt die Ordner aus
+    /// Review #862, Befund 24: Hinweis für den Benutzer, wenn ein Paket mit <c>capability=files</c> ohne Home startet (sonst nur
+    /// seriell, und der Browser meldet nur "Benutzerordner fehlt"). Eine Zeile, Steuerzeichen werden zu Leerzeichen. Von einer
+    /// Meldung des Dateidienstes (<c>cause='…' message='…'</c>) bleibt nur der Text. Ist sie länger als <see cref="NoticeMaxLength"/>,
+    /// fällt ihr Anfang weg: Vorn steht der Pfad, der eigentliche Grund am Ende ("… gesperrt: mehr als 4096 Einträge.").
+    /// </summary>
+    public static string RefusedNotice(string reason)
+    {
+        const string Prefix = "Start ohne Benutzerordner: ";
+        const string MessageStart = "message='";
+        int at = reason.IndexOf(MessageStart, StringComparison.Ordinal);
+        if (at >= 0)
+        {
+            reason = reason[(at + MessageStart.Length)..];
+            if (reason.EndsWith('\''))
+            {
+                reason = reason[..^1];
+            }
+        }
+
+        var text = new System.Text.StringBuilder();
+        foreach (char c in reason.Trim())
+        {
+            text.Append(char.IsControl(c) ? ' ' : c);
+        }
+
+        int room = NoticeMaxLength - Prefix.Length;
+        return Prefix + (text.Length <= room ? text.ToString() : "..." + text.ToString(text.Length - (room - 3), room - 3));
+    }
+
+    /// <summary>
+    /// Ob <see cref="LinuxHomeAccount.Session"/> noch als dasselbe Konto angemeldet ist wie beim Start (dieselbe Sitzung, Benutzer-ID,
+    /// Name und Home). Sonst ordnet der Kernel nichts zu: Ein anderes Konto darf die Einträge nicht erben; der nächste Start des
+    /// Kontos holt sie über <see cref="Prepare"/> nach. Auf der Hauptschleife rufen (dort schreiben Login und Logout).
+    /// </summary>
+    public static bool StillLoggedIn(LinuxHomeAccount account) =>
+        account.Session.UserId is { } id && string.Equals(id, account.UserId, StringComparison.Ordinal) &&
+        string.Equals(account.Session.UserName, account.Name, StringComparison.Ordinal) &&
+        account.Session.HomeDirectory is { } home && string.Equals(home.TrimEnd('/'), account.Directory, account.Comparison);
+
+    /// <summary>
+    /// Vom Kernel gesetzt: Konto für ein Home, nur mit angemeldetem Konto der übergebenen Sitzung (der des Aufrufers: Shell-Sitzung
+    /// oder Desktop, nicht blind das Desktopkonto) und eingebundenem /data. Legt die Ordner aus
     /// <paramref name="folders"/> unter dem Home des Kontos über den Dateidienst an (mit Rechteeintrag des Kontos) und prüft jeden wie
     /// eine Prozesswurzel (<c>FileService.AuthorizeProcessRoot</c>). Fehler mit Grund, wenn kein Home eingehängt werden darf.
     /// Null ohne Linux-Lauf oder vor dem Start der Dienste.
     /// </summary>
-    public static Func<string[], ResultObject<LinuxHomeAccount>>? Prepare { get; set; }
+    public static Func<UserSession, string[], ResultObject<LinuxHomeAccount>>? Prepare { get; set; }
+
+    /// <summary>
+    /// Vom Kernel gesetzt (Review #862, Befund 21): ordnet nach einem Lauf die neuen Einträge in den Ordnern aus
+    /// <paramref name="folders"/> dem Konto zu, damit der Dateimanager Downloads zeigt. Auf der Hauptschleife rufen (dort schreiben Login
+    /// und Logout das Konto); ist die Sitzung des Starts nicht mehr als dasselbe Konto angemeldet (<see cref="StillLoggedIn"/>), geschieht nichts, und der nächste Start desselben Kontos
+    /// holt es über <see cref="Prepare"/> nach. <paramref name="journals"/> hat je Ordner das Namensjournal des Laufs oder null (Befund 6:
+    /// Der Kernel setzt vor der Zuordnung die Rechte der Namen zurück, die das Programm angelegt, entfernt oder umbenannt hat).
+    /// </summary>
+    public static Action<LinuxHomeAccount, string[], NameJournal?[]>? Adopt { get; set; }
 }

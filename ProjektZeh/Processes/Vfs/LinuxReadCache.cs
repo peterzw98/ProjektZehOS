@@ -229,4 +229,6 @@ internal sealed class LinuxCachedStoreFile : ILinuxStoreFile
 
         return _file.Close();
     }
+
+    public long Sync() => _file.Sync();
 }

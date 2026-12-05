@@ -25,6 +25,14 @@ internal interface ILinuxFileStore
     /// <summary>Vergleich der Namen, wie der Speicher sie unterscheidet (FAT ohne Groß-/Kleinschreibung).</summary>
     StringComparison NameComparison { get; }
 
+    /// <summary>
+    /// Review #862 Befund 9: Schlüssel der Dateiidentität (Knotenregister, Inodenummer) für <paramref name="path"/>. Zwei Pfade desselben
+    /// Eintrags haben denselben Schlüssel; jeder Teil wird nach der Regel des Speichers gebildet, dem er gehört (ein eingehängtes FAT-Home
+    /// ohne Groß-/Kleinschreibung unter einer Wurzel mit). Teilbar am '/': der Schlüssel eines Pfads unter einem Ordner beginnt mit dem
+    /// Schlüssel des Ordners und '/'.
+    /// </summary>
+    string NameKey(string path);
+
     /// <summary>Eintrag ohne Folgen; ein fehlender Eintrag ist Erfolg mit <see cref="LinuxNodeKind.Missing"/>.</summary>
     long Lookup(string path, out LinuxStoreNode node);
 
@@ -81,4 +89,28 @@ internal interface ILinuxStoreFile
 
     /// <summary>Schließt die Datei; 0 oder -errno (etwa -EIO beim Zurückschreiben). Danach ist sie in jedem Fall zu, ein zweiter Aufruf liefert 0.</summary>
     long Close();
+
+    /// <summary>fsync: schreibt gepufferte Änderungen auf den Träger; 0 oder -errno (Review #862 P2-7). Stores ohne Puffer haben nichts zu tun.</summary>
+    long Sync() => 0;
+}
+
+/// <summary>Review #862 Befund 9: <see cref="ILinuxFileStore.NameKey"/> eines Speichers mit einer einzigen Vergleichsregel.</summary>
+internal static class LinuxNameKey
+{
+    /// <summary>Ohne Groß-/Kleinschreibung in Großbuchstaben (invariant), sonst unverändert.</summary>
+    public static string Of(string path, StringComparison comparison)
+    {
+        if (comparison is not (StringComparison.OrdinalIgnoreCase or StringComparison.InvariantCultureIgnoreCase))
+        {
+            return path;
+        }
+
+        char[] folded = new char[path.Length];
+        for (int i = 0; i < folded.Length; i++)
+        {
+            folded[i] = char.ToUpperInvariant(path[i]);
+        }
+
+        return new string(folded);
+    }
 }

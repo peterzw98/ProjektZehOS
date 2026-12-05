@@ -196,6 +196,38 @@ public sealed class FileServiceTests
             "Nur die Sicherung darf zur manuellen Wiederherstellung bleiben.");
     }
 
+    [TestMethod]
+    public void WriteText_ReportsWhatTheTargetHoldsAfterAFailedReplace()
+    {
+        // Review #862, Befund 4: Aufrufer, die Speicher und Platte gleich halten, brauchen den Zustand des Ziels.
+        string target = Path.Combine(directory, "test.txt");
+        File.WriteAllText(target, "vorher");
+        files.ReplaceDelete = path => throw new IOException("Sicherung nicht loeschbar");
+        Assert.IsFalse(files.WriteText("test.txt", "nachher", FileService.MaximumTextLength, out ReplaceState state).IsOK());
+        Assert.AreEqual(ReplaceState.Committed, state);
+        Assert.AreEqual("nachher", File.ReadAllText(target));
+
+        files = new FileService(directory, (source, destination, overwrite) =>
+        {
+            if (source.EndsWith(".tmp", StringComparison.Ordinal)) throw new IOException("Austausch fehlgeschlagen");
+            MoveLikeCosmos(source, destination, overwrite);
+        });
+        Assert.IsFalse(files.WriteText("test.txt", "drittens", FileService.MaximumTextLength, out state).IsOK());
+        Assert.AreEqual(ReplaceState.Unchanged, state);
+        Assert.AreEqual("nachher", File.ReadAllText(target));
+
+        files = new FileService(directory, (source, destination, overwrite) =>
+        {
+            if (source != target) throw new IOException("Umbenennung fehlgeschlagen");
+            MoveLikeCosmos(source, destination, overwrite);
+        });
+        var result = files.WriteText("test.txt", "viertens", FileService.MaximumTextLength, out state);
+        Assert.IsFalse(result.IsOK());
+        Assert.AreEqual(ReplaceState.Unclear, state);
+        Assert.IsFalse(File.Exists(target));
+        StringAssert.Contains(result.Message, ".bak");
+    }
+
     private static void MoveLikeCosmos(string source, string destination, bool overwrite)
     {
         if (overwrite && File.Exists(destination))

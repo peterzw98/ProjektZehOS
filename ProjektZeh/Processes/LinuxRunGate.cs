@@ -33,6 +33,16 @@ internal sealed class LinuxDataHold
 {
     private IDisposable? _hold;
 
+    /// <summary>
+    /// Review #862, Befund 3: Ob ein Lauf <c>/data</c> halten muss. Ein Paketlauf (<paramref name="hasPackageLease"/>) tut es immer: Im
+    /// Legacy-Profil liest <c>PackageRootStore</c> die Paketdateien beim Seitenfehler von /data, und /save sowie das Home (beide setzen
+    /// eine Paketbindung voraus) schreiben dorthin, /save gepuffert bis zum Schließen. Im Root-Profil liegen Pakete und /save auf dem
+    /// Root; dort macht die Haltung die Energieaktion ablehnen (<c>RunningAppReason</c>), und das Aushängen einer Zusatzplatte lehnt
+    /// während eines Laufs zusätzlich ab (vorsichtig, ein Programm läuft ohnehin nur zur Zeit). Eine Datenwurzel (<paramref name="hasRoot"/>,
+    /// <c>run</c> in einem Plattenordner) hält ebenfalls.
+    /// </summary>
+    public static bool Needed(bool hasRoot, bool hasPackageLease) => hasRoot || hasPackageLease;
+
     public bool Held => Volatile.Read(ref _hold) != null;
 
     /// <summary>

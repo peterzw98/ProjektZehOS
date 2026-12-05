@@ -21,6 +21,12 @@ internal sealed class FileAccessControl
     public bool IsReady { get; private set; }
     internal Func<ResultErr>? Persist { get; set; }
 
+    /// <summary>
+    /// Speichern fuer <see cref="RegisterAdopted"/>: wie <see cref="Persist"/>, sperrt aber auch bei einem Schreibfehler nicht
+    /// (Review #862, Befund 21). Ohne eigenen Weg gilt <see cref="Persist"/>.
+    /// </summary>
+    internal Func<ResultErr>? PersistAdopted { get; set; }
+
     /// <summary>FAT-Verhalten wie bisher: OrdinalIgnoreCase, ohne Pfadwaechter.</summary>
     public FileAccessControl(string rootDirectory) : this(rootDirectory, StringComparison.OrdinalIgnoreCase) { }
 
@@ -151,6 +157,65 @@ internal sealed class FileAccessControl
         if (IsFull(result)) entries.Remove(path);
         else if (!result.IsOK()) Lock();
         return result;
+    }
+
+    /// <summary>
+    /// Review #862, Befund 21: ordnet vorhandene Eintraege ohne Zuordnung <paramref name="ownerId"/> zu und speichert einmal (ein Lauf
+    /// hinterlaesst bis zu <c>FileService.MaximumProcessRootEntries</c> davon; je Eintrag zu speichern stuende die Hauptschleife).
+    /// Liefert die Zahl der neuen Zuordnungen. Scheitert das Speichern, gleich aus welchem Grund, werden die neuen Zuordnungen
+    /// zurückgenommen: Der Stand im Speicher ist dann wieder der zuletzt gespeicherte. Anders als <see cref="RegisterCreated"/> sperrt
+    /// das nicht. Auslöser ist hier ein Programm, kein Benutzer; es könnte sonst mit einer vollen Platte die Rechteverwaltung aller
+    /// Konten bis zum Neustart sperren.
+    /// </summary>
+    internal ResultObject<int> RegisterAdopted(string ownerId, IReadOnlyList<string> paths)
+    {
+        var added = new List<string>();
+        foreach (string path in paths)
+        {
+            if (Contains(path)) continue;
+            Assign(path, ownerId);
+            added.Add(path);
+        }
+
+        if (added.Count == 0) return ResultObjectFactory.CreateSuccess(0);
+        var result = (PersistAdopted ?? Persist)?.Invoke() ?? Denied();
+        if (result.IsOK()) return ResultObjectFactory.CreateSuccess(added.Count);
+        foreach (string path in added) entries.Remove(path);
+        return ResultObjectFactory.CreateFailure<int>(result.Code, result.Message);
+    }
+
+    /// <summary>
+    /// Review #862, Befund 6: Ein Programm hat unter <paramref name="folder"/> Namen angelegt, entfernt oder umbenannt, ohne die Rechte
+    /// zu fragen. Jeder Eintrag unter dem Ordner, dessen Pfad oder ein Oberordner (unter <paramref name="folder"/>) in
+    /// <paramref name="changedNames"/> steht, gilt für neuen Inhalt: Existiert der Pfad nicht mehr, entfällt der Eintrag; sonst ersetzt
+    /// ihn ein Eintrag nur für <paramref name="ownerId"/> (Freigaben weg). Mit <paramref name="all"/> (Journal übergelaufen) trifft es
+    /// jeden Eintrag darunter: lieber Freigaben verlieren als eine fremde erhalten. Speichert einmal. Scheitert das, bleibt der
+    /// strengere Stand im Speicher (ein Zurückrollen öffnete die alte Freigabe im laufenden System wieder); nach einem Neustart gelten
+    /// bis zum nächsten erfolgreichen Speichern die alten Freigaben von der Platte. <paramref name="exists"/> fragt die Platte (Aufrufer unter <c>StorageLock</c>). <paramref name="changed"/> zählt die Änderungen.
+    /// </summary>
+    internal ResultErr ResetChangedNames(string folder, string ownerId, IReadOnlyCollection<string> changedNames, bool all, Func<string, bool> exists, out int changed)
+    {
+        changed = 0;
+        if (!IsReady) return Denied();
+        var names = new HashSet<string>(changedNames, StringComparer.FromComparison(comparison));
+        string prefix = folder + Path.DirectorySeparatorChar;
+        foreach (string path in new List<string>(entries.Keys))
+        {
+            if (!path.StartsWith(prefix, comparison) || !(all || IsOrIsBelowAny(path, folder, names))) continue;
+            if (exists(path)) entries[path] = new FilePermissions(ownerId);
+            else entries.Remove(path);
+            changed++;
+        }
+
+        if (changed == 0) return ResultErr.CreateSuccess();
+        return (PersistAdopted ?? Persist)?.Invoke() ?? Denied();
+    }
+
+    private bool IsOrIsBelowAny(string path, string folder, HashSet<string> names)
+    {
+        for (string? current = path; current != null && !string.Equals(current, folder, comparison); current = Path.GetDirectoryName(current))
+            if (names.Contains(current)) return true;
+        return false;
     }
 
     // Nimmt einen Eintrag zurueck, dessen Datei nie entstanden ist; ohne gespeicherte Rechte bleibt alles gesperrt.

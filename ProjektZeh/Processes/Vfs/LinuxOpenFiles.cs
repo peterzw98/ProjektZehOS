@@ -310,7 +310,17 @@ internal sealed class LinuxRegularFile : LinuxOpenFile, ILinuxPageSourceFile
     }
 
     // V32: fsync schreibt auch, was Abbildungen in die Frames geschrieben haben.
-    protected override long SyncCore() => SharedPages?.Flush(0, long.MaxValue) ?? 0;
+    // Nach den Seiten auch den Schreibpuffer des Stores (/save hält Änderungen bis close im RAM; Review #862 P2-7).
+    protected override long SyncCore()
+    {
+        long flushed = SharedPages?.Flush(0, long.MaxValue) ?? 0;
+        if (flushed < 0)
+        {
+            return flushed;
+        }
+
+        return _file.Sync();
+    }
 
     /// <summary>V30: Quelle für Seiten aus dieser Datei, unter FileGate geholt; null nach close.</summary>
     public ILinuxPageSource? OpenPageSource()
