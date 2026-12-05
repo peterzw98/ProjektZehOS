@@ -55,5 +55,12 @@ else
     grep -q 'provided that this notice' "$out/usr/share/licenses/$id/libm-NOTICE" || { echo 'Baufehler: libm-Hinweis fehlt.' >&2; exit 1; }
     mkdir -p "$out/usr/lib/pkgconfig" "$out/usr/lib/cmake"
     cp /tmp/stage/usr/lib/pkgconfig/sdl3.pc "$out/usr/lib/pkgconfig/"
+    # Die CMake-Config soll ueber den Soname-Link libSDL3.so.0 importieren statt ueber den vollen Dateinamen: depends kennt
+    # nur >=, ein neueres sdl3 bringt eine andere libSDL3.so.0.x.y mit, behaelt aber den Soname. Genau zwei Stellen
+    # (IMPORTED_LOCATION und Pruefliste); IMPORTED_SONAME bleibt libSDL3.so.0.
+    targets=/tmp/stage/usr/lib/cmake/SDL3/SDL3sharedTargets-release.cmake
+    [ "$(grep -c '/lib/libSDL3.so.0.4.22"' "$targets")" = 2 ] || { echo 'Baufehler: libSDL3.so.0.4.22 nicht wie erwartet in der CMake-Config.' >&2; exit 1; }
+    sed -i 's|/lib/libSDL3\.so\.0\.4\.22"|/lib/libSDL3.so.0"|' "$targets"
+    ! grep -q 'libSDL3.so.0.4.22' "$targets" || { echo 'Baufehler: libSDL3.so.0.4.22 bleibt in der CMake-Config.' >&2; exit 1; }
     cp -R /tmp/stage/usr/lib/cmake/SDL3 "$out/usr/lib/cmake/"
 fi
