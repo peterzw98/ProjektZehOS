@@ -111,7 +111,7 @@ Umgesetzt in PKG-A als `PackageChoice.Select(id, catalog1, catalog2, nativeRunBu
 
 - **Ohne LinuxRun wird nichts Natives installiert, auch keine Bibliothek.** Der Katalog v2 trägt kein `entry` (`CatalogEntry2`: id, Version, Hash, Größe,
   `depends`, `provides`); ob ein Paket ein Programm ist, steht erst im Manifest, also nach dem Download. Ohne LinuxRun startet kein natives Programm, und
-  keines nutzt dort eine Bibliothek; ein Download wäre toter Platz (bei großen Paketen wie `ladybird` mehrere hundert MB, Größe nicht gemessen).
+  keines nutzt dort eine Bibliothek; ein Download wäre toter Platz.
 - **Das installierte Format ändert die Wahl nicht** (Parameter `installed1`/`installed2` entfallen). Mit LinuxRun gewinnt nativ ohnehin; der einzige
   Fall, in dem das installierte Format etwas ändern würde (nativ installiert, id in beiden Katalogen, Kernel ohne LinuxRun), installiert Wasm, weil nur das
   dort startet. Ein schon installiertes Paket im gewählten Format ist für `install` „nichts zu tun“ bzw. eine Neuinstallation der Katalogversion; das
