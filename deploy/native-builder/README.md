@@ -34,6 +34,8 @@ zusätzliche Linkeroptionen deshalb über `CMAKE_EXE_LINKER_FLAGS_<CONFIG>` oder
 | `libzehos-dev` 1.0.0-r1 | `usr/include/zehos/zehos.h`, `libzehos.a` (PIC), Link `libzehos.so` | dieselbe Quelle |
 | `sdl3` 3.4.22-r1 | `usr/lib/libSDL3.so.0.4.22` (+ Link `.so.0`); Video `zehos` (Patch, dynamisch gegen `libzehos.so.1`), `dummy`/`offscreen`, ohne Audio, GPU, OpenGL, Vulkan, X11, Wayland | Quelle libsdl.org (`release-3.4.22`), `patches/` |
 | `sdl3-dev` 3.4.22-r1 | `usr/include/SDL3`, CMake-Config, `sdl3.pc`, `libSDL3.a` (statisch zusätzlich `-lzehos`), Link `libSDL3.so` | dieselbe Quelle |
+| `sdl2-compat` 2.32.74-r1 | `usr/lib/libSDL2-2.0.so.0.3200.74` (+ Link `.so.0`); lädt `libSDL3.so.0` per `dlopen`, `depends` auf `sdl3` | Quelle libsdl.org (`release-2.32.74`), SDL3-Header aus dem sdl3-Tarball |
+| `sdl2-compat-dev` 2.32.74-r1 | `usr/include/SDL2`, `sdl2-config`, CMake-Config, `sdl2.pc`, `libSDL2main.a`, Links `libSDL2.so`, `libSDL2-2.0.so` | dieselbe Quelle |
 
 `zehos.h` und `libzehos.c` liegen in beiden Rezepten (ein Rezept sieht nur sich selbst);
 `scripts/tests/test_libzehos.py` prüft Gleichheit und die Bibliothek gegen ein nachgebildetes `/dev/zehos` auf dem Host.
@@ -48,6 +50,13 @@ baut ein Testprogramm per `find_package(SDL3)` gegen das Sysroot und prüft im G
 Bildschirmfoto, Schließen über X mit Exit 0 innerhalb 1 s, Wiederstart; in der Textshell scheitert `zehos_open` erwartungsgemäß mit `ENODEV`.
 Der Treiber liegt als `pkgs/sdl3/patches/0001-video-zehos.patch` (gleich in `pkgs/sdl3-dev`); `build.sh` baut `libzehos.so.1` aus den
 Kopien `zehos.h`/`libzehos.c` im Rezept nur zum Linken.
+
+`sdl2-compat` und `sdl2-compat-dev` (SDL-3) bauen ebenfalls aus einem `build.sh` (Prüfung `scripts/tests/test_sdl2_compat_pkg.py`) und
+werden gemeinsam freigegeben. `libSDL2-2.0.so.0` hat nur musl als `NEEDED`; `libSDL3.so.0` lädt sdl2-compat zur Laufzeit mit
+`dlopen("libSDL3.so.0")`. Ohne Schrägstrich sucht musl `LD_LIBRARY_PATH`, `/etc/ld-musl-x86_64.path`, dann `/lib:/usr/local/lib:/usr/lib`; ein
+eigener Pfad ist nicht nötig (im Gast bestätigt, `libSDL3.so.0` kommt aus `/usr/lib`). `ld-musl --list` zeigt `libSDL3` deshalb nicht, das
+Probeprogramm listet die geladenen Objekte selbst. Gastprobe: `scripts/test-sdl2compat-native-guest.py` (Aufruf wie bei sdl3, `--out` mit
+zusätzlich sdl2-compat und sdl2-compat-dev).
 
 Jedes Rezept prüft die apk-Version im Image und bricht bei Abweichung ab. Das toybox-Rezept vergleicht die
 gebauten Befehle mit `pkgs/toybox/commands.txt`; weicht die Liste ab, werden Datei und `[link]` gemeinsam nachgezogen.
@@ -74,11 +83,11 @@ trägt es nur in eine Rezeptkopie ein; die eingecheckten Rezepte bleiben unverä
 podman build -t localhost/zehos-native-builder deploy/native-builder
 podman image inspect --format '{{.Digest}}' localhost/zehos-native-builder
 # 2. Digest in alle Rezepte eintragen (ersetzt den Platzhalter aus Nullen).
-sed -i 's/@sha256:0\{64\}/@sha256:<digest>/' pkgs/{musl,musl-dev,libcxx,libcxx-dev,toybox,libzehos,libzehos-dev,sdl3,sdl3-dev}/package.toml
+sed -i 's/@sha256:0\{64\}/@sha256:<digest>/' pkgs/{musl,musl-dev,libcxx,libcxx-dev,toybox,libzehos,libzehos-dev,sdl3,sdl3-dev,sdl2-compat,sdl2-compat-dev}/package.toml
 # 3. Pakete bauen (netzlos), Sysroot zusammensetzen.
-for p in musl musl-dev libcxx libcxx-dev toybox libzehos libzehos-dev sdl3 sdl3-dev; do python3 scripts/build-native-package.py pkgs/$p -o out/$p; done
+for p in musl musl-dev libcxx libcxx-dev toybox libzehos libzehos-dev sdl3 sdl3-dev sdl2-compat sdl2-compat-dev; do python3 scripts/build-native-package.py pkgs/$p -o out/$p; done
 python3 scripts/assemble-sysroot.py -o out/sysroot out/musl out/musl-dev out/libcxx out/libcxx-dev out/toybox \
-  out/libzehos out/libzehos-dev out/sdl3 out/sdl3-dev
+  out/libzehos out/libzehos-dev out/sdl3 out/sdl3-dev out/sdl2-compat out/sdl2-compat-dev
 # 4. Abnahme: CMake- und Cargo-Projekt unverändert gegen das Sysroot bauen, Protokoll in out/check/protokoll.txt.
 mkdir out/check
 podman run --rm --pull=never --network=none --read-only --userns=keep-id --user "$(id -u):$(id -g)" \
