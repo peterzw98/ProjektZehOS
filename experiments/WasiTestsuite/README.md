@@ -24,13 +24,18 @@ python3 experiments/WasiTestsuite/build.py
 ISO mit `-p:ZehOSWasm=true -p:ZehOSPackageKeyPath=<Test-public.b64>` bauen, dann:
 
 ```sh
-python3 scripts/test-wasi-testsuite.py --iso ProjektZeh/bin/Release/net10.0/linux-x64/cosmos/ProjektZeh.iso --key <Test-private.pem> --accel kvm
+python3 scripts/test-wasi-testsuite.py --iso ProjektZeh/bin/Release/net10.0/linux-x64/cosmos/ProjektZeh.iso --key <Test-private.pem> \
+    --wamrc .tools/aot/<wamrc> --accel kvm
 ```
 
-Das Skript signiert die Pakete mit dem Testschlüssel in ein lokales Repository auf einer frischen Datenplatte, installiert sie mit
+Seit N5-K Stufe 1 startet der Kernel nur noch das `.aot` eines Pakets. Das Skript übersetzt deshalb jeden Einstieg mit
+`scripts/build-package.py aot` und dem zugelassenen `wamrc` 2.4.5 (`--wamrc`, siehe [PAKETE_ERSTELLEN.md](../../docs/PAKETE_ERSTELLEN.md), AOT)
+und legt das `.aot` per `--aot-file` ins Paket. Ist `/tmp` mit `noexec` eingehängt, `TMPDIR` auf ein ausführbares Verzeichnis setzen.
+Danach signiert es die Pakete mit dem Testschlüssel in ein lokales Repository auf einer frischen Datenplatte, installiert sie mit
 `pkg install-local`, startet sie nacheinander über das Startmenü und wertet die serielle Ausgabe aus: `APP <id> beendet` (Exitcode 0) ist `PASS`,
 `APP <id> Ende: …` (Exitcode ungleich 0, Trap) ist `FAIL` mit dieser Meldung. Ohne Ende innerhalb von `--timeout` (Standard 60 s) gilt der Test als
-`FAIL`, und die übrigen laufen in einer neuen VM. `--only <test> …` wählt einzelne Tests. Ein `assert` der Suite endet unter wasi-libc mit
+`FAIL`, und die übrigen laufen in einer neuen VM. Fehlt vor der Ende-Zeile `WASM Start <id> Laufzeit=aot`, gilt der Test als `FAIL` (auch außerhalb des Umfangs),
+und das Skript endet mit 1. `--only <test> …` wählt einzelne Tests. Ein `assert` der Suite endet unter wasi-libc mit
 `abort()` und damit als Trap `unreachable`; die Assertion-Meldung auf stderr erscheint nur im Fenster der App, nicht seriell.
 
 ## Tests und Ausgangswerte
@@ -55,6 +60,23 @@ Spalte „Braucht“: Lesen (Datei aus dem Paket), Schreiben, Ordner, Uhr, Args/
 | `sock_shutdown-invalid_fd` | Sockets | AUSSERHALB | FAIL (Trap) | `sock_*` nicht im Umfang; fd 3 ist in ZehOS immer das Paket-Preopen |
 | `sock_shutdown-not_sock` | Sockets | AUSSERHALB | FAIL (Trap) | `sock_*` nicht im Umfang |
 
-Im Umfang: 9 von 10 `PASS`. Args/Env braucht keiner der 14 Tests (die `*.json` der Suite nennen nur `root`).
+Ausgangswert (wasm3, 19.11.2026) im Umfang: 9 von 10 `PASS`; den AOT-Stand belegt der Abschnitt „Abnahmelauf AOT“ unten. Args/Env braucht keiner der 14 Tests (die `*.json` der Suite nennen nur `root`).
+Den `FAIL` von `fdopendir-with-access` behebt #488 (`d_ino` = `st_ino`); den wasm3-Lauf danach nennt #488, er ist hier nicht wiederholt.
 
-Offen: AOT (WAMR) und VMware sind nicht geprüft; beides gehört zur Abnahme P4-Z.
+## Abnahmelauf AOT (P4-Z)
+
+Gastlauf am 5.12.2026 auf `master` `b478d5ffa` (Kernel nur WAMR-AOT, wasm3 entfernt), ISO nativ gebaut mit Cosmos
+`3.0.97-zehos.6-smp.20`, `-warnaserror` (0 Warnungen, 0 Fehler), `-p:ZehOSWasm=true` und Testschlüssel, ISO-SHA-256
+`6952d13ef585b9df55ef993d9bcd527e43eccaadacd785cc240cef1bad4a467d`. `wamrc` 2.4.5 SHA-256 `c4367cf9…b678197` (zugelassen),
+Red-Zone-Prüfung ohne Treffer. QEMU 10.0.13 mit KVM, `-cpu qemu64,+rdrand,+rdseed`, eine CPU (seriell `CPUs online=1`), Rechner MSI.
+Zwei Läufe hintereinander, je frische Datenplatte (noch ohne die Laufzeitprüfung des Skripts; die serielle Ausgabe beider Läufe
+besteht sie nachträglich, 14/14 je Lauf):
+
+| Lauf | Im Umfang | Außerhalb | Laufzeit laut serieller Ausgabe |
+| --- | --- | --- | --- |
+| 1 | 10/10 `PASS` | 4/4 `FAIL` (Trap `unreachable`), wie erwartet | 14/14 Starts `Laufzeit=aot wamr245-aot5-x64-bc-nrz` |
+| 2 | 10/10 `PASS` | 4/4 `FAIL` (Trap `unreachable`), wie erwartet | 14/14 Starts `Laufzeit=aot wamr245-aot5-x64-bc-nrz` |
+
+Die Ergebnisse je Test gleichen der Tabelle oben (Spalte „Erwartet“). Nicht geprüft: VMware, echte Hardware, mehrere CPUs (`smp` > 1),
+TCG. Der wasm3-Teil der Abnahme ist auf dem heutigen Kernel nicht mehr ausführbar; Beleg dafür bleibt der Lauf aus P4-F.
+
