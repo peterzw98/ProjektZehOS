@@ -7,7 +7,7 @@ Sysroot aus den Bauausgaben gebaut und kommt als signiertes v2-Paket mit entry (
 libzehos und sdl3 auf eine frische Datenplatte. Im Gast:
   1. Textshell: "ld-musl --list" laedt libSDL3.so.0 und libzehos.so.1 aus den Paketen. Gegenprobe mit Argument ff0000: Ohne
      Desktopfenster (Textshell) waehlt SDL den Treiber zehos, zehos_open scheitert mit ENODEV (19), das Programm endet mit 3.
-  2. Startmenue: Ausgabe "treiber zehos anzeige 1920x1200" (SDL_GetDisplayBounds), "bild 320x200" (Wunschgroesse) und danach
+  2. Startmenue: Ausgabe "treiber zehos anzeige 1920x1200" (SDL_GetDisplayBounds), "bild 320x200" (Wunschgroesse, optional) und danach
      "bild 798x519": Der Desktop bestimmt die Groesse (Plan SetWindowSize/Ereignis 10, Desktop.OpenApplication klemmt auf
      800x560), meldet sie mit ZEHOS_EV_RESIZE, SDL legt die Surface in Inhaltsgroesse neu an (SDL-2, Patch 0002). Das
      Bildschirmfoto zeigt die Standardfarbe als Flaeche von genau 798x519, ohne Skalierung und schwarze Raender.
@@ -31,7 +31,6 @@ import sysroot_guest  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 STANDARD = (0x2E, 0x8B, 0x57)
-SIZE = (320, 200)  # Wunschgroesse an SDL_CreateWindow
 MIN_CONTENT = (798, 519)  # kleinster Fensterinhalt des Desktops (wie FRAME in test-rechner-native-guest.py)
 CLOSE_LIMIT = 1.0  # Abnahme SDL-1: Ende innerhalb 1 s nach dem Schliessen
 
@@ -129,7 +128,7 @@ def menu_round(guest, picture_type, name: str) -> float:
     mark = guest.mark()
     guest.launch("SDL3 Farbe")
     guest.wait("LINUXRUN BEGIN /usr/bin/sdl3-farbe", 60, mark)
-    wait_output(guest, f"sdl3-farbe bild {SIZE[0]}x{SIZE[1]}", 60, mark)
+    # Die Wunschgroesse ist nur Hinweis: Kommt ZEHOS_EV_RESIZE vor dem ersten Zeichnen, erscheint "bild 320x200" nie.
     wait_output(guest, f"sdl3-farbe bild {MIN_CONTENT[0]}x{MIN_CONTENT[1]}", 60, mark)
     text = output_since(guest, mark)
     if "sdl3-farbe treiber zehos anzeige 1920x1200" not in text:
@@ -143,7 +142,6 @@ def menu_round(guest, picture_type, name: str) -> float:
     width, height = x1 - x0 + 1, y1 - y0 + 1
     # SDL zeichnet nach ZEHOS_EV_RESIZE in Inhaltsgroesse, der Desktop zeigt das Bild 1:1. Ein Rueckfall auf Skalieren
     # (320:200 in 798x499 mit schwarzen Raendern) muss hier scheitern, deshalb genaue Groesse und Farbe in allen Ecken.
-    top = y0
     points = [((x0 + x1) // 2, (y0 + y1) // 2)] + [(x + dx, y + dy) for x, dx in ((x0, 2), (x1, -2)) for y, dy in ((y0, 2), (y1, -2))]
     if (abs(width - MIN_CONTENT[0]) > 1 or abs(height - MIN_CONTENT[1]) > 1
             or any(picture.at(x, y) != STANDARD for x, y in points)):
@@ -152,7 +150,7 @@ def menu_round(guest, picture_type, name: str) -> float:
 
     # X der Titelleiste: 19 Punkte vor dem rechten Inhaltsrand, 20 ueber dem Inhalt (wie test-rechner-native-guest.py).
     closed = guest.mark()
-    guest.qmp.click(x1 + 1 - 19, top - 20, *guest.size)
+    guest.qmp.click(x1 + 1 - 19, y0 - 20, *guest.size)
     t_closed = wait_at(guest, "LINUXRUN WINDOW CLOSED", 30, closed)
     t_end = wait_at(guest, "LINUXRUN END exit 0", 30, closed)
     after = serial_since(guest, closed)
