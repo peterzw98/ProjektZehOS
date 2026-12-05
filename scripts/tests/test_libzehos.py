@@ -1,5 +1,6 @@
 """Prueft libzehos (pkgs/libzehos) gegen ein nachgebildetes /dev/zehos auf dem Host (benoetigt gcc)."""
 from pathlib import Path
+import hashlib
 import shutil
 import subprocess
 import tempfile
@@ -16,23 +17,26 @@ class LibzehosCopyTests(unittest.TestCase):
         for name in ("zehos.h", "libzehos.c"):
             self.assertEqual((LIB / name).read_bytes(), (DEV / name).read_bytes(), name)
 
-    def test_recipes_carry_gpl2_license(self):
-        # Beide Pakete legen COPYING unter usr/share/licenses/<id>/ ab; libzehos steht unter GPL-2.0-or-later (NetSurf, GPL-2.0-only, muss linken duerfen); Text wie doomgeneric.
-        # Zeilenenden ignorieren: die Quelle ist text=auto (Windows-Checkout CRLF), pkgs/** immer LF.
-        expected = (ROOT / "experiments/Wasm.DoomProbe/LICENSE").read_bytes().replace(b"\r\n", b"\n")
+    def test_recipes_carry_lgpl21_license(self):
+        # Beide Pakete legen COPYING unter usr/share/licenses/<id>/ ab; libzehos steht unter LGPL-2.1-or-later (Lars, 5.12.:
+        # SDL3 und andere Nicht-GPL-Programme duerfen linken; NetSurf, GPL-2.0-only, ebenso, deshalb nicht LGPL-3).
+        # COPYING ist der unveraenderte LGPL-2.1-Text (Debian /usr/share/common-licenses/LGPL-2.1), geprueft per SHA-256.
+        expected = "20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95"
         for recipe in (LIB, DEV):
-            self.assertEqual((recipe / "COPYING").read_bytes(), expected, recipe.name)
+            text = (recipe / "COPYING").read_bytes()
+            self.assertEqual(hashlib.sha256(text).hexdigest(), expected, recipe.name)
+            self.assertTrue(text.lstrip().startswith(b"GNU LESSER GENERAL PUBLIC LICENSE"), recipe.name)
             self.assertIn('"COPYING"', (recipe / "package.toml").read_text(), recipe.name)
             self.assertIn(f"/output/files/usr/share/licenses/{recipe.name}/COPYING",
                           (recipe / "build.sh").read_text(), recipe.name)
 
     def test_spdx_and_manifest_license_agree(self):
-        # Quelle, Header und Manifest nennen dieselbe Lizenz (GPL-2.0-or-later); die Rezepte mit Kopien von libzehos.c ebenso.
+        # Quelle, Header und Manifest nennen dieselbe Lizenz (LGPL-2.1-or-later); die Rezepte mit Kopien von libzehos.c ebenso.
         for recipe in (LIB, DEV):
-            self.assertIn('license = "GPL-2.0-or-later"', (recipe / "manifest.toml").read_text(), recipe.name)
-        for path in sorted((ROOT / "pkgs").glob("*/libzehos.c")) + [LIB / "zehos.h"]:
+            self.assertIn('license = "LGPL-2.1-or-later"', (recipe / "manifest.toml").read_text(), recipe.name)
+        for path in sorted((ROOT / "pkgs").glob("*/libzehos.c")) + sorted((ROOT / "pkgs").glob("*/zehos.h")):
             first = path.read_text().splitlines()[0]
-            self.assertIn("SPDX-License-Identifier: GPL-2.0-or-later", first, str(path))
+            self.assertIn("SPDX-License-Identifier: LGPL-2.1-or-later", first, str(path))
 
 
 @unittest.skipIf(shutil.which("gcc") is None, "gcc fehlt")

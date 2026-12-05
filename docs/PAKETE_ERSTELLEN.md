@@ -294,3 +294,75 @@ mit Image-Digest, Lizenz, Quellen und Prüfsummen der Eingaben und Produkte.
 Der zweite Befehl signiert
 das Paket für das angegebene lokale Repository. Toolchain-Freigabe,
 Gastabnahme und Veröffentlichung folgen in eigenen Arbeitsschritten.
+
+## Native Programme mit SDL3
+
+Native Programme (Format 2) können SDL3 oder, über `sdl2-compat`, die SDL2-API nutzen. Es gibt nur Fenster mit Software-Bild: kein Audio, keine GPU
+(OpenGL, Vulkan), keine Gamepads oder Joysticks, keine Kamera. Die Pakete sind `sdl3`, `sdl3-dev`, `sdl2-compat` und `sdl2-compat-dev` (Rezepte unter
+`pkgs/`, Beispiele unter `pkgs/sdl3-beispiele/`).
+
+### Pakete und Rezeptmuster
+
+- **`sdl3`** (3.4.22) enthält `libSDL3.so.0.4.22` mit dem eingebauten Videotreiber `zehos` (Patch `0001-video-zehos.patch`) und den Ereignissen (Patch
+  `0002-zehos-events.patch`). Die Bibliothek braucht nur musl und `libzehos` (`depends` im Manifest); `libzehos` bringt der Treiber für `/dev/zehos` mit.
+  `sdl3-dev` liefert Header, `libSDL3.a`, `sdl3.pc`, die CMake-Config und den Linkernamen `libSDL3.so`.
+- **`sdl2-compat`** (2.32.74) ist `libSDL2-2.0.so.0` und lädt `libSDL3.so.0` zur Laufzeit mit `dlopen`; die SDL2-Bibliothek hat deshalb **nur musl als `NEEDED`**,
+  und `sdl3` steht in `depends`, damit sie beim Start da ist. `sdl2-compat-dev` bringt Header, `sdl2-config`, `sdl2.pc` und die CMake-Config.
+  Programme gegen die SDL2-API verlangen im Manifest `depends = ["sdl3>=…"]` (und damit `sdl2-compat`, wenn sie die SDL2-Bibliothek laden).
+- **Ein Rezept, zwei Pakete:** `pkgs/sdl3` und `pkgs/sdl3-dev` haben dieselbe `build.sh`; sie liest die `id` aus `/recipe/manifest.toml` und legt nur den
+  Teil ins Paket, der zu dieser `id` gehört. Dasselbe gilt für `sdl2-compat` und `sdl2-compat-dev`. Ein Rezept sieht nur seinen Ordner, deshalb liegen
+  gemeinsame Dateien (`libzehos.c`, `zehos.h`, Patches) in beiden Ordnern; `scripts/tests/test_sdl3_pkg.py` und `scripts/tests/test_sdl2_compat_pkg.py`
+  prüfen, dass die Kopien gleich sind. Dein eigenes Paket mit `-dev`-Teil folgt diesem Muster.
+- **Rezeptregeln:** Quellen kommen mit `sha256` aus `[[source]]` in `package.toml`; Patches liegen unter `patches/` und laufen in Namensreihenfolge; nicht
+  gebrauchte Backends sind **ausdrücklich** abgeschaltet (`-DSDL_AUDIO=OFF`, `-DSDL_X11=OFF` …), damit ein späteres Image nichts still einschaltet. Die
+  Links `libSDL3.so.0` und `libSDL3.so` stehen im Manifest unter `[link]`, nicht in der Bauausgabe. Die Lizenztexte (auch der eingebetteten Teile) kommen
+  unter `usr/share/licenses/<id>/` mit.
+- **Eigenes Programm bauen:** gegen `sdl3-dev` beziehungsweise `sdl2-compat-dev` (mit musl-dev und libzehos-dev) in einem Sysroot, dynamisch gelinkt
+  (`find_package(SDL3 CONFIG COMPONENTS SDL3-shared)` oder `find_package(SDL2 CONFIG)`, siehe `pkgs/sdl3-beispiele/CMakeLists.txt`). Das Manifest nennt
+  `entry`, `name`, `memory-mib`, `exec` und `depends = ["musl>=…", "sdl3>=…"]` (Muster `pkgs/sdl3-beispiele/sdl3-demo.toml`). `pkgs/sdl3-beispiele/`
+  hat bisher kein eigenes `build-native-package.py`-Rezept; der Paketbauer bindet kein Sysroot ein.
+- **Fenster:** Der Treiber nutzt die Fenster-Surface (`SDL_GetWindowSurface`, `SDL_UpdateWindowSurface`, Software-Renderer `SDL_CreateRenderer(window, "software")`
+  oder `SDL_CreateWindowAndRenderer`). Das Bild geht als XRGB8888 an `/dev/zehos`. Das Programm muss aus dem Startmenü laufen (`run` im Terminal: kein Gerät,
+  `SDL_CreateWindow` scheitert); höchstens 4 Fenster je Prozess.
+
+### Ereignisabbildung
+
+`/dev/zehos` liefert die Ereignisse 1–10 (Tabelle in [LINUX_ABI.md](LINUX_ABI.md)); der Treiber setzt sie so um:
+
+| Gerät | SDL3 |
+| --- | --- |
+| Taste (Scancode, Make/Break) | `SDL_EVENT_KEY_DOWN/UP` mit SDL-Scancode aus einer Tabelle; Wiederholung als erneutes Drücken (SDL setzt `repeat`) |
+| Text (Unicode-Skalar) | `SDL_EVENT_TEXT_INPUT`, nur bei aktiver Texteingabe (`SDL_StartTextInput`) |
+| Zeiger, Taste links/rechts/Mitte | `SDL_EVENT_MOUSE_MOTION`, `SDL_EVENT_MOUSE_BUTTON_DOWN/UP` (`SDL_BUTTON_LEFT/RIGHT/MIDDLE`); ein Tastendruck aktiviert das Fenster |
+| Rad | `SDL_EVENT_MOUSE_WHEEL`, nur senkrecht (`y`), positiv aufwärts; aktiviert kein Fenster |
+| Zeiger relativ (`SDL_SetWindowRelativeMouseMode`) | über `zehos_pointer_capture`; Bewegung als relative Mausbewegung; Esc gibt den Zeiger frei (die Taste kommt trotzdem an) |
+| Größenänderung (10) | `SDL_EVENT_WINDOW_RESIZED`; die Fenster-Surface wird in der neuen Größe neu angelegt |
+| Reset (Fokusverlust, Fensterwechsel) | gehaltene Tasten und Maustasten werden losgelassen, ein eingefangener Zeiger frei |
+| Schließen (X, `should_exit`) | `SDL_EVENT_WINDOW_CLOSE_REQUESTED`; beim letzten Fenster danach `SDL_EVENT_QUIT` |
+| Bildbestätigung (11) und unbekannte Typen | werden ignoriert |
+
+Tastaturbelegung ist die deutsche Tastatur des Kernels (Spalten Normal, Shift, AltGr); AltGr meldet SDL als `SDLK_MODE` mit `SDL_KMOD_MODE`.
+
+### Grenzen
+
+- **Kein Audio, keine GPU, keine Gamepads:** Audio, Joystick, Haptik und Kamera sind beim Bau ausgeschaltet; ein Programm initialisiert nur `SDL_INIT_VIDEO | SDL_INIT_EVENTS`.
+  OpenGL-, Vulkan- und GPU-Fenster gibt es nicht (nur Software-Surface oder Software-Renderer).
+- **Mehrere Fenster und Bildabgabe:** `SDL_UpdateWindowSurface` wartet im Kernel (`PRESENT`), solange das Fenster verdeckt oder nicht aktiv ist oder
+  länger als 250 ms nicht gezeichnet wurde. Ein Fenster **ohne Fokus nimmt keine Bilder an**: Ein Thread, der ein hinteres Fenster neu zeichnet, hält
+  dort an, bis der Benutzer es aktiviert; ein Signal bricht mit `-EINTR` ab (das Bild fällt weg, SDL meldet dann `SDL_EVENT_QUIT`). Mit mehreren
+  Fenstern in **einem** Thread friert damit das ganze Programm ein, wenn es ein inaktives Fenster zeichnet. Abhilfe ohne SDL-Treiber: Der Kernel
+  bietet `ioctl ZEHOS_IOC_PRESENT_NOWAIT` (`-EAGAIN` statt Warten, Bild fällt dann weg) und `POLLOUT` auf dem Fenster-fd (Bild würde angenommen, SDL-K,
+  siehe [LINUX_ABI.md](LINUX_ABI.md)). Der SDL-Treiber nutzt beides noch nicht und gibt den fd nicht heraus; ein Programm, das ein inaktives Fenster
+  nicht anhalten darf, zeichnet nur das aktive Fenster oder nutzt `libzehos` und `/dev/zehos` direkt.
+- **Reihenfolge der Ereignisse:** Jedes Fenster hat eine eigene Warteschlange. SDL fragt zuerst das Fenster mit Fokus, dann die anderen ab; wechselt der
+  Fokus zwischen zwei Abfragen mehrfach, kann die Reihenfolge der Fenster nicht stimmen. Den Fokus meldet das Gerät nicht; der Treiber schließt ihn aus
+  Tasten, Text und Klicks.
+- **Keine Layout-Abfrage:** Die Belegung ist fest die deutsche des Kernels. Eine Abfrage oder ein Wechsel des Layouts ist nicht vorgesehen;
+  ein Programm darf nicht von einer anderen Belegung ausgehen.
+- **Kein E0-Merker, Ziffernblock:** Die normalisierten Tastencodes tragen kein E0-Merkmal; Navigation und Ziffernblock teilen sich einen Code. Die Tabelle
+  wählt die Taste **außerhalb** des Ziffernblocks (Pfeile, Bild auf/ab, Pos1/Ende, Enter, Strg), Ziffern kommen als Text. Programme erhalten daher nie
+  `SDL_SCANCODE_KP_ENTER`, `KP_0`–`KP_4` oder `KP_6`–`KP_9` als Tasten, nur `KP_MULTIPLY`, `KP_MINUS`, `KP_PLUS` und `KP_5` (Code 76) kommen vor.
+- **Startmenü ohne `argv`:** Das Menü startet das Programm ohne Argumente (`argc` = 1, nur `argv[0]` mit dem Pfad). Dateien, Optionen oder Kommandozeile
+  braucht das Programm aus anderen Quellen (Konfigurationsdatei im App-Speicher, Auswahldialog im Programm).
+- **Ein Programm zur Zeit:** Das Menü startet höchstens ein Programm zugleich; ein zweiter Start meldet „Es laeuft schon ein Programm“.
+- **Nicht geprüft:** VMware und echte Hardware; die Gastprobe (`scripts/test-sdl-guest.py`) läuft unter QEMU.
