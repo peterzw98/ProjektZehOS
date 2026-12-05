@@ -56,6 +56,10 @@ int main(void)
 	pending_expire();
 	assert(pending.body == NULL);
 
+	/* Ohne gehaltenen POST (etwa abgelaufen oder nie gewarnt) liefert die Bestaetigung nichts und bricht nichts ab. */
+	error = NULL;
+	assert(warn_confirm_take(post, url, true, &error) == NULL && error != NULL && pending.body == NULL);
+
 	/* GET-Formular: Link, nichts gehalten. */
 	page = warn_form_page("http://10.0.2.2/g?x=1", NULL, &len, &error);
 	assert(page != NULL && strstr(page, "<a href=") && !strstr(page, "<form") && pending.body == NULL);
