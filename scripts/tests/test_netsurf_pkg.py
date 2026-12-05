@@ -56,8 +56,8 @@ class NetsurfRecipeTests(unittest.TestCase):
         self.assertIn("NETSURF_USE_OPENSSL := NO", (RECIPE / "Makefile.config").read_text())
         self.assertNotIn("--with-openssl=", (RECIPE / "build.sh").read_text())
         self.assertFalse(any("openssl" in source["name"] for source in tomllib.loads((RECIPE / "package.toml").read_text())["source"]))
-        # libzehos steht unter GPL-2.0-or-later und ist in das Programm eingebunden.
-        self.assertEqual(tomllib.loads((ROOT / "pkgs/libzehos/manifest.toml").read_text())["license"], "GPL-2.0-or-later")
+        # libzehos steht unter LGPL-2.1-or-later (mit GPL-2.0-only vertraeglich) und ist in das Programm eingebunden.
+        self.assertEqual(tomllib.loads((ROOT / "pkgs/libzehos/manifest.toml").read_text())["license"], "LGPL-2.1-or-later")
 
 
 if __name__ == "__main__":
