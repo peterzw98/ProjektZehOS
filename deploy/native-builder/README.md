@@ -50,7 +50,9 @@ Der Treiber liegt als `pkgs/sdl3/patches/0001-video-zehos.patch` (gleich in `pkg
 Kopien `zehos.h`/`libzehos.c` im Rezept nur zum Linken. `0002-zehos-events.patch` (SDL-2) bildet die Ereignisse von `/dev/zehos` ab:
 Tasten über eine Scancode-Tabelle, Text, Maus, Rad, relativer Modus über `zehos_pointer_capture`, Fenstergröße. Ohne E0-Merkmal im
 Tastencode meldet der Treiber Pfeile und Navigation statt Ziffernblock-Ziffern (die kommen als Text). Keycodes folgen der fest
-eingebauten deutschen Belegung des Kernels (Z/Y getauscht, Umlaute, ß); der Tastaturfokus folgt dem Fenster, das Tasten oder einen Klick bekommt. `scripts/test-sdl3-events-guest.py`
+eingebauten deutschen Belegung des Kernels (Z/Y getauscht, Umlaute, ß); der Tastaturfokus folgt dem Fenster, das Tasten oder einen Klick bekommt. AltGr ist wie unter X11 `SDLK_MODE`.
+Bekannte Grenze (Kernelblock SDL-K): `zehos_present` wartet, solange ein Fenster nicht aktiv ist; ein Programm mit einem Thread, das
+ein hinteres Fenster neu zeichnet, hält dort an, bis dieses Fenster aktiviert wird. `scripts/test-sdl3-events-guest.py`
 (gleiche Argumente) löst die Eingaben per QMP aus und verlangt genau die erwartete Ereignisfolge.
 
 Jedes Rezept prüft die apk-Version im Image und bricht bei Abweichung ab. Das toybox-Rezept vergleicht die

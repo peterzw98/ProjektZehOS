@@ -18,7 +18,9 @@ Ein Fenster:
      danach wieder absolute Bewegung;
   7. Fenstergroesse ueber die rechte untere Ecke auf 958x615 ziehen; 8. Schliessen ueber X (CLOSE_REQUESTED, QUIT, exit 0).
 Zwei Fenster: Klick und Taste in Fenster 1, dann 2, dann wieder 1; Fokus, windowID und Text folgen dem geklickten Fenster.
-Zeigerfang in Fenster 2 (der Kernel faengt nur fuer das aktive Fenster). Schliessen beider Fenster ueber X.
+Umschalt+A in Fenster 1 halten, waehrend das Programm 5 s nicht pumpt, Klick in Fenster 2 und A dort: Fenster 1 gibt beim Wechsel
+frei, SDL haelt danach nichts mehr. Zeigerfang in Fenster 2 (der Kernel faengt nur fuer das aktive Fenster). Schliessen beider
+Fenster ueber X. AltGr (Ein-Fenster-Lauf): SDL_GetKeyFromScancode mit SDL_GetModState() liefert @, Euro und {.
 
 ISO und Argumente wie test-sdl3-native-guest.py (-p:ZehOSWasm=true -p:ZehOSLinuxRun=true, oeffentlicher Testschluessel in
 -p:ZehOSPackageKeyPath). CPU-Zahl ueber ZEHOS_QEMU_SMP. Protokolle und Bildschirmfotos unter .tools/sdl3-guest/.
@@ -39,7 +41,8 @@ COLORS = {1: (0x57, 0x2E, 0x8B), 2: (0x8B, 0x57, 0x2E)}
 FRAME = (798, 519)  # Inhalt eines Paketfensters beim Start (wie test-ladybird-window-guest.py)
 GROWN = (958, 615)
 # Diese Ereignisse bilden die genau erwartete Folge; Bewegungen und uebrige Fensterereignisse prueft das Skript gesondert.
-SEQUENCE = ("key_down", "key_up", "text", "button_down", "button_up", "wheel", "resized", "close_requested", "quit")
+SEQUENCE = ("key_down", "key_up", "text", "button_down", "button_up", "wheel", "resized", "close_requested", "quit", "altgr",
+            "gehalten")
 FOCUS = SEQUENCE + ("focus_gained", "focus_lost")
 
 PROBE = r"""#include <SDL3/SDL.h>
@@ -89,8 +92,32 @@ int main(int argc, char **argv)
             case SDL_EVENT_KEY_DOWN:
             case SDL_EVENT_KEY_UP: {
                 int w = index_of(e.key.windowID);
-                OUT("%s %d %s 0x%x w%d\n", e.type == SDL_EVENT_KEY_DOWN ? "key_down" : "key_up", (int)e.key.scancode,
-                    SDL_GetScancodeName(e.key.scancode), (unsigned)e.key.key, w);
+                OUT("%s %d %s 0x%x w%d%s\n", e.type == SDL_EVENT_KEY_DOWN ? "key_down" : "key_up", (int)e.key.scancode,
+                    SDL_GetScancodeName(e.key.scancode), (unsigned)e.key.key, w, e.key.repeat ? " repeat" : "");
+                if (e.type == SDL_EVENT_KEY_DOWN && (SDL_GetModState() & SDL_KMOD_MODE)) {
+                    /* AltGr gehalten: die AltGr-Ebene der Keymap ueber den echten Modifikatorzustand. */
+                    SDL_Keymod mod = SDL_GetModState();
+                    OUT("altgr q 0x%x e 0x%x 7 0x%x w%d\n", (unsigned)SDL_GetKeyFromScancode(SDL_SCANCODE_Q, mod, false),
+                        (unsigned)SDL_GetKeyFromScancode(SDL_SCANCODE_E, mod, false), (unsigned)SDL_GetKeyFromScancode(SDL_SCANCODE_7, mod, false), w);
+                }
+                if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_O) {
+                    /* Tastenzustand von SDL (global) ohne O selbst. */
+                    int n = 0, any = 0;
+                    const bool *state = SDL_GetKeyboardState(&n);
+                    fprintf(stderr, "sdl3-events gehalten");
+                    for (int k = 0; k < n; ++k) {
+                        if (state[k] && k != SDL_SCANCODE_O) {
+                            fprintf(stderr, " %d", k);
+                            any = 1;
+                        }
+                    }
+                    fprintf(stderr, "%s mod 0x%x w%d\n", any ? "" : " -", (unsigned)SDL_GetModState(), w);
+                }
+                if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_P && count == 2) {
+                    /* Kein PumpEvents fuer 5 s: Eingaben in beiden Fenstern sammeln sich in den Warteschlangen des Geraets. */
+                    OUT("pause w%d\n", w);
+                    SDL_Delay(5000);
+                }
                 if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_R && !e.key.repeat && w
                     && !SDL_SetWindowRelativeMouseMode(win[w], !SDL_GetWindowRelativeMouseMode(win[w]))) {
                     OUT("relativ fehler %s w%d\n", SDL_GetError(), w);
@@ -283,6 +310,19 @@ def run_events(guest, video, picture_type) -> str:
     step(video, guest, "Belegung Z, Y, sz", lambda: (q.tap("y"), q.tap("z"), q.tap("minus")),
          [*key(28, "Y", 0x7A, text="z"), *key(29, "Z", 0x79, text="y"), *key(45, "-", 0xDF, text="ß")], FOCUS)
 
+    def altgr():
+        q.key("alt_r", True)
+        time.sleep(0.3)
+        q.tap("q")
+        time.sleep(0.3)
+        q.key("alt_r", False)
+    # AltGr wie unter X11 und Wayland: Scancode RALT, Keycode SDLK_MODE, Modifikator MODE; damit erreicht
+    # SDL_GetKeyFromScancode mit SDL_GetModState() die AltGr-Ebene (Q -> @, E -> Euro, 7 -> {).
+    step(video, guest, "AltGr", altgr,
+         ["key_down 230 Right Alt 0x40000101 w1", "altgr q 0x40 e 0x20ac 7 0x7b w1", "key_down 20 Q 0x71 w1",
+          "altgr q 0x40 e 0x20ac 7 0x7b w1", "text @ w1",
+          "key_up 20 Q 0x71 w1", "key_up 230 Right Alt 0x40000101 w1"], FOCUS)
+
     lines = step(video, guest, "Klick links", lambda: (q.move(x0 + 100, y0 + 50, *screen), time.sleep(0.3), button(q, "left")),
                  ["button_down 1 100 50 w1", "button_up 1 100 50 w1"], FOCUS)
     if not has_motion(lines, 100, 50):
@@ -358,6 +398,30 @@ def run_two_windows(guest, video, picture_type) -> str:
     step(video, guest, "Fenster 1", lambda: (click(1)(), q.tap("k")), into(1, 2, "k", 14), FOCUS)
     step(video, guest, "Fenster 2", lambda: (click(2)(), q.tap("l")), into(2, 1, "l", 15), FOCUS)
     step(video, guest, "wieder Fenster 1", lambda: (click(1)(), q.tap("k")), into(1, 2, "k", 14), FOCUS)
+
+    def hold_and_switch():
+        q.tap("p")  # Programm pumpt 5 s nicht
+        time.sleep(0.5)
+        q.key("shift", True)
+        q.key("a", True)
+        time.sleep(0.2)
+        click(2)()
+        q.key("a", True)  # wie Tastenwiederholung, jetzt im aktiven Fenster 2
+        time.sleep(0.1)
+        q.key("a", False)
+        q.key("shift", False)
+        time.sleep(5)
+        q.tap("o")  # Zustand nach dem Wechsel
+    # Umschalt und A in Fenster 1 gehalten, Wechsel nach Fenster 2, A dort erneut: Was Fenster 1 hielt, gilt beim Wechsel als
+    # losgelassen; das A in Fenster 2 ist ein neuer Druck. Danach haelt SDL nichts mehr (Umschalt-Loslassen in Fenster 2 faellt
+    # weg, SDL hielt es nicht mehr).
+    step(video, guest, "Halten und Wechsel", hold_and_switch,
+         [*key(19, "P", 0x70, text="p"), "key_down 225 Left Shift 0x400000e1 w1", "key_down 4 A 0x61 w1", "text A w1",
+          "key_up 4 A 0x61 w1", "key_up 225 Left Shift 0x400000e1 w1", "focus_lost w1", "focus_gained w2",
+          f"button_down 1 {p2[0]} {p2[1]} w2", f"button_up 1 {p2[0]} {p2[1]} w2", *key(4, "A", 0x61, "w2", text="A"),
+          "key_down 18 O 0x6f w2", "gehalten - mod 0x0 w2", "text o w2", "key_up 18 O 0x6f w2"], FOCUS, timeout=40)
+    # Zurueck in Fenster 1 fuer den naechsten Schritt (Zeigerfang beginnt mit dem Wechsel nach Fenster 2).
+    step(video, guest, "zurueck in Fenster 1", lambda: (click(1)(), q.tap("k")), into(1, 2, "k", 14), FOCUS)
 
     r2 = key(21, "R", 0x72, "w2", text="r")
     lines = step(video, guest, "Zeigerfang in Fenster 2",

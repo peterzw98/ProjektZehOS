@@ -72,7 +72,9 @@ class Sdl3RecipeTests(unittest.TestCase):
                      "+    result = zehos_pointer_capture(data->fd, 1);", "+                zehos_pointer_capture(held->fd, 0);",
                      "+    ZEHOS_InitEvents(_this);",
                      # Tastaturfokus folgt der Eingabe je Fenster; Keycodes nach der deutschen Belegung des Kernels.
-                     "+        SDL_SetKeyboardFocus(window);", "+    SDL_SetKeymap(ZEHOS_CreateKeymap(), false);",
+                     "+        SDL_SetKeyboardFocus(window);", "+    SDL_SetKeymap(ZEHOS_CreateKeymap(), false);", "+    SDL_SetKeymapEntry(keymap, SDL_SCANCODE_RALT, SDL_KMOD_NONE, SDLK_MODE);",
+                     # Fenster mit Fokus zuerst; Wechsel gibt frei, was das alte Fenster hielt.
+                     "+        ZEHOS_PumpWindow(focus);", "+            ZEHOS_ReleaseAll(focus);",
                      "+    { SDL_SCANCODE_Y, 'z', 'Z', 0 },", "+    { SDL_SCANCODE_Z, 'y', 'Y', 0 },",
                      "+    { SDL_SCANCODE_APOSTROPHE, 0xE4, 0xC4, 0 },", "+    { SDL_SCANCODE_MINUS, 0xDF, '?', '\\\\' },"):
             self.assertIn(line, patch)
