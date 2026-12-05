@@ -13,7 +13,7 @@ RUN apk add --no-cache \
         musl-dev=1.2.6-r3 \
         gcc=15.2.0-r5 g++=15.2.0-r5 libstdc++-dev=15.2.0-r5 \
         binutils=2.45.1-r1 make=4.4.1-r4 cmake=4.2.3-r0 samurai=1.2-r8 pkgconf=2.5.1-r0 \
-        linux-headers=7.0.0-r1 patch=2.8.1-r0 xz=5.8.4-r0 \
+        linux-headers=7.0.0-r1 patch=2.8.1-r0 xz=5.8.5-r0 \
         bash=5.3.9-r1
 
 # Rust 1.98.0 aus dem offiziellen Dist-Archiv statt Alpines rust 1.96.1; Prüfsumme fest.
