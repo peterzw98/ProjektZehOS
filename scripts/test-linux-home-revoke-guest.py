@@ -9,7 +9,8 @@ experiments/LinuxAbi/src/n7home/home_revoke.c (build.sh n7home). Konto "tester" 
 Die Shell zeigt ihre Ausgabe nur am Bildschirm, seriell steht von cat/ls/cp nichts. Gelesen wird deshalb ueber cp und ls mit Umleitung in
 das Home des lesenden Kontos; das Ergebnis liegt als Datei auf der Platte und wird am Ende mit mtools geprueft (Datei fehlt = abgelehnt).
 Ablauf:
-  1. tester: Programm legt Downloads/shared.txt ("alt") an (die Probe legt die Datei nicht selbst an: Downloads entsteht erst beim Lauf);
+  1. tester: Programm legt Downloads/shared.txt ("alt") an (die Probe legt die Datei nicht selbst an: Downloads entsteht erst beim Lauf),
+     dann ein Neustart (auch das Anlegen ist vorgemerkt; im Nachweisbau nopoll speichert erst die Energieaktion);
      tester gibt Home, Downloads und die Datei fuer bob lesend frei. VORBEDINGUNG: bob kopiert die Datei und listet Downloads (kopie-vorher
      muss "alt" enthalten, liste-vorher "shared.txt"), sonst FAIL.
   2. Das Programm ersetzt die Datei ("privat"), sofort danach "reboot" ohne die 500 ms der Hauptschleife abzuwarten.
@@ -151,7 +152,7 @@ def serial_check(log: str) -> None:
 
 def single_path_check(sections: dict[str, str]) -> None:
     """Nachweisbau nopoll: Jedes Szenario hat genau die Zeile seines Weges, keines eine der Hauptschleife."""
-    expected = {"neustart": POWER_LINE, "aushaengen": UNMOUNT_LINE, "ausschalten": POWER_LINE}
+    expected = {"vorbereitung": POWER_LINE, "neustart": POWER_LINE, "aushaengen": UNMOUNT_LINE, "ausschalten": POWER_LINE}
     for name, text in sections.items():
         if POLL_LINE in text:
             raise RuntimeError(f"Einzelnachweis: Abschnitt {name} enthaelt die Zeile der Hauptschleife (kein nopoll-Bau?)")
@@ -201,6 +202,7 @@ def main() -> int:
         login_as(guest, tools, OTHER)
         command(guest, f"ls {downloads} > {bob}/liste{suffix}.txt")
         command(guest, f"cp {shared} {bob}/kopie{suffix}.txt")
+        guest.shot("bob" + suffix)
         login_as(guest, tools, owner)
 
     def share() -> None:
@@ -244,13 +246,21 @@ def main() -> int:
         # Zweites Konto (Nicht-Administrator, dasselbe Testkennwort); "user add" fragt das Kennwort verdeckt ab.
         command(guest, f"user add {OTHER} user", 1)
         command(guest, tools.TEST_PASSWORD, 3)
+        # Die Kennwortberechnung laeuft im Hintergrund; ein "grant ... bob" davor scheitert still (Konto unbekannt), und die
+        # Vorbedingung fiele aus. Erst wenn sich bob anmelden kann, existiert das Konto.
+        login_as(guest, tools, OTHER)
+        login_as(guest, tools, owner)
 
         # 1. Datei anlegen lassen (Zuordnung zum Konto nach dem Ende), freigeben, Vorbedingung
         mark = guest.mark()
         guest.qmp.line("run --pkg /usr/bin/home_revoke seed alt")
         guest.wait("LINUXRUN END exit 0", 120, mark)
         guest.wait(f"in Downloads dem Konto {owner} zugeordnet.", 30, mark)
+        # Auch das Anlegen ist ein Namenswechsel und wird vorgemerkt; im Nachweisbau nopoll speichert erst eine Energieaktion, bis
+        # dahin sperrt Check bob. Ein Neustart vor der Freigabe macht den Ausgangsstand in allen Bauten gleich.
+        reboot_and_wait("vorbereitung", mark)
         share()
+        guest.shot("freigabe")
         read_as_bob("-vorher")
         print("Vorbedingung gesendet: bob liest die freigegebene Datei (Pruefung auf der Platte am Ende)", flush=True)
 
