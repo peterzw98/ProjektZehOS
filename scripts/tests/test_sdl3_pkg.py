@@ -64,6 +64,28 @@ class Sdl3RecipeTests(unittest.TestCase):
         # Der Treiber steht in der Bootstrap-Liste vor offscreen und dummy (die nur auf Hinweis laufen).
         self.assertLess(patch.index("&ZEHOS_bootstrap"), patch.index(" #ifdef SDL_VIDEO_DRIVER_OFFSCREEN\n     &OFFSCREEN_bootstrap"))
 
+    def test_events_patch_maps_device_events(self):
+        # SDL-2: Ereignisse 1-10 von /dev/zehos, Scancode-Tabelle und relativer Modus ueber zehos_pointer_capture.
+        patch = (LIB / "patches/0002-zehos-events.patch").read_text(encoding="utf-8")
+        for line in ("+++ b/src/video/zehos/SDL_zehosevents.c", "+++ b/src/video/zehos/SDL_zehoskeys.c",
+                     "+    SDL_GetMouse()->SetRelativeMouseMode = ZEHOS_SetRelativeMouseMode;",
+                     "+    result = zehos_pointer_capture(data->fd, 1);", "+                zehos_pointer_capture(held->fd, 0);",
+                     "+    ZEHOS_InitEvents(_this);",
+                     # Tastaturfokus folgt der Eingabe je Fenster; Keycodes nach der deutschen Belegung des Kernels.
+                     "+        SDL_SetKeyboardFocus(window);", "+    SDL_SetKeymap(ZEHOS_CreateKeymap(), false);", "+    SDL_SetKeymapEntry(keymap, SDL_SCANCODE_RALT, SDL_KMOD_NONE, SDLK_MODE);",
+                     # Fenster mit Fokus zuerst; Wechsel gibt frei, was das alte Fenster hielt.
+                     "+        ZEHOS_PumpWindow(focus);", "+            ZEHOS_ReleaseAll(focus);",
+                     "+    { SDL_SCANCODE_Y, 'z', 'Z', 0 },", "+    { SDL_SCANCODE_Z, 'y', 'Y', 0 },",
+                     "+    { SDL_SCANCODE_APOSTROPHE, 0xE4, 0xC4, 0 },", "+    { SDL_SCANCODE_MINUS, 0xDF, '?', '\\\\' },"):
+            self.assertIn(line, patch)
+        for event in ("KEY_DOWN", "KEY_UP", "TEXT", "POINTER_MOVE", "BUTTON_DOWN", "BUTTON_UP", "WHEEL", "RESET",
+                      "POINTER_DELTA", "RESIZE"):
+            self.assertIn(f"+    case ZEHOS_EV_{event}:", patch, event)
+        # Pfeile (72/75/77/80), Entf 83, AltGr 96 wie in docs/PAKETE_ERSTELLEN.md; F11/F12 und die ISO-Taste.
+        for code, scancode in ((72, "UP"), (75, "LEFT"), (77, "RIGHT"), (80, "DOWN"), (83, "DELETE"), (96, "RALT"),
+                               (59, "F1"), (68, "F10"), (87, "F11"), (88, "F12"), (86, "NONUSBACKSLASH"), (55, "KP_MULTIPLY")):
+            self.assertRegex(patch, rf"\[{code}\] = SDL_SCANCODE_{scancode}\b")
+
     def test_links_point_to_shipped_library(self):
         self.assertIn('cp "$lib" "$out/usr/lib/libSDL3.so.0.4.22"', (LIB / "build.sh").read_text(encoding="utf-8"))
         self.assertEqual(manifest(LIB)["link"], {"usr/lib/libSDL3.so.0": "libSDL3.so.0.4.22"})

@@ -49,7 +49,13 @@ baut ein Testprogramm per `find_package(SDL3)` gegen das Sysroot und prüft im G
 `scripts/test-sdl3-video-guest.py` (gleiche Argumente) prüft den Treiber `zehos` (SDL-1): Programm aus dem Startmenü, Farbe im
 Bildschirmfoto, Schließen über X mit Exit 0 innerhalb 1 s, Wiederstart; in der Textshell scheitert `zehos_open` erwartungsgemäß mit `ENODEV`.
 Der Treiber liegt als `pkgs/sdl3/patches/0001-video-zehos.patch` (gleich in `pkgs/sdl3-dev`); `build.sh` baut `libzehos.so.1` aus den
-Kopien `zehos.h`/`libzehos.c` im Rezept nur zum Linken.
+Kopien `zehos.h`/`libzehos.c` im Rezept nur zum Linken. `0002-zehos-events.patch` (SDL-2) bildet die Ereignisse von `/dev/zehos` ab:
+Tasten über eine Scancode-Tabelle, Text, Maus, Rad, relativer Modus über `zehos_pointer_capture`, Fenstergröße. Ohne E0-Merkmal im
+Tastencode meldet der Treiber Pfeile und Navigation statt Ziffernblock-Ziffern (die kommen als Text). Keycodes folgen der fest
+eingebauten deutschen Belegung des Kernels (Z/Y getauscht, Umlaute, ß); der Tastaturfokus folgt dem Fenster, das Tasten oder einen Klick bekommt. AltGr ist wie unter X11 `SDLK_MODE`.
+Bekannte Grenze (Kernelblock SDL-K): `zehos_present` wartet, solange ein Fenster nicht aktiv ist; ein Programm mit einem Thread, das
+ein hinteres Fenster neu zeichnet, hält dort an, bis dieses Fenster aktiviert wird. `scripts/test-sdl3-events-guest.py`
+(gleiche Argumente) löst die Eingaben per QMP aus und verlangt genau die erwartete Ereignisfolge.
 
 `sdl2-compat` und `sdl2-compat-dev` (SDL-3) bauen ebenfalls aus einem `build.sh` (Prüfung `scripts/tests/test_sdl2_compat_pkg.py`) und
 werden gemeinsam freigegeben. `libSDL2-2.0.so.0` hat nur musl als `NEEDED`; `libSDL3.so.0` lädt sdl2-compat zur Laufzeit mit
