@@ -21,7 +21,7 @@ def build_library(folder, *defines):
     exports = Path(folder) / "exports.map"
     # Nur die Test-Schnittstelle exportieren; Host- und WAMR-Namen bleiben lokal.
     exports.write_text("{ global: wamr_test_*; *_test_*; local: *; };\n")
-    subprocess.run(["gcc", "-shared", "-fPIC", "-O1", "-Wall", "-Werror", "-ffunction-sections", "-fdata-sections",
+    subprocess.run(["gcc", "-std=gnu17", "-shared", "-fPIC", "-O1", "-Wall", "-Werror", "-ffunction-sections", "-fdata-sections",
                     "-Wl,--gc-sections", f"-Wl,--version-script={exports}", "-DZEHOS_WASM_AOT", "-DBH_PLATFORM_ZEHOS",
                     "-DBUILD_TARGET_X86_64", "-DWASM_ENABLE_AOT=1", *(f"-D{name}" for name in defines),
                     *(f"-I{path}" for path in includes), str(ROOT / "scripts/tests/wamr-call-host.c"),

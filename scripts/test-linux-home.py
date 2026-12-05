@@ -140,12 +140,14 @@ def main() -> int:
         guest.shell()
         start(guest, "run --pkg /usr/bin/home_roundtrip .homer", "home ok lauf 3\n", "exit 0")
         mark = guest.mark()
+        guest.qmp.text("shutdown")
         try:
-            guest.qmp.line("shutdown")
+            guest.qmp.tap("ret")
         except ConnectionError:
             pass  # QEMU kann schon zwischen Enter-Druck und -Loslassen enden; ob der Gast ausschaltet, prueft vm.wait
         try:
-            vm.wait(120)
+            if vm.wait(120) != 0:
+                raise RuntimeError(f"QEMU endete mit Exitcode {vm.returncode}")
         except subprocess.TimeoutExpired as error:
             raise RuntimeError("Gast schaltet nicht aus") from error
         mtools_check(vm_dir / "data.qcow2", work / "data.raw", tools.TEST_USER)

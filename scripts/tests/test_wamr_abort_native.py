@@ -19,7 +19,7 @@ class WamrAbortTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             program = Path(folder) / "wamr-abort"
             build = subprocess.run(
-                ["gcc", "-O1", "-Wall", "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections", "-DZEHOS_WASM_AOT",
+                ["gcc", "-std=gnu17", "-O1", "-Wall", "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections", "-DZEHOS_WASM_AOT",
                  "-DBH_PLATFORM_ZEHOS", "-DBUILD_TARGET_X86_64", "-DWASM_ENABLE_AOT=1", *(f"-I{path}" for path in includes), ROOT / "scripts/tests/wamr-abort-host.c", host / "zehos_host_core.c", "-o", program],
                 capture_output=True, text=True)
             self.assertEqual(0, build.returncode, build.stderr)
