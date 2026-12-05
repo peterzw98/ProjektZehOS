@@ -1,0 +1,10 @@
+zehos-package 2
+id=ca-certificates
+version=2026.10.20
+release=1
+runtime=linux-x64-v1
+license=MPL-2.0
+file=5961c0a3c65459931c023e0075c09733f09aea4ca439cb85bc4a08bb4f3f568b 178791 etc/ssl/certs/ca-certificates.crt
+file=3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04 16726 usr/share/licenses/ca-certificates/MPL-2.0.txt
+link=etc/ssl/cert.pem certs/ca-certificates.crt
+end

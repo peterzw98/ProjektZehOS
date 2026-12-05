@@ -1,0 +1,15 @@
+zehos-package 2
+id=libcxx
+version=15.2.0
+release=5
+runtime=linux-x64-v1
+license=GPL-3.0-or-later WITH GCC-exception-3.1
+depends=musl>=1.2.6-r3
+provides=so:libgcc_s.so.1
+provides=so:libstdc++.so.6
+exec=5ea51dd885b6fc691eccc569d0bda739204204f6161e97075b26dc9c050d1ca1 173920 usr/lib/libgcc_s.so.1
+exec=67a940194aec6c44c3eb47a98e44c53d248e4dac5f4eb57c0971c0d6286eafe5 2804104 usr/lib/libstdc++.so.6.0.34
+file=9d6b43ce4d8de0c878bf16b54d8e7a10d9bd42b75178153e3af6a815bdc90f74 3324 usr/share/licenses/libcxx/COPYING.RUNTIME
+file=8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903 35147 usr/share/licenses/libcxx/COPYING3
+link=usr/lib/libstdc++.so.6 libstdc++.so.6.0.34
+end
