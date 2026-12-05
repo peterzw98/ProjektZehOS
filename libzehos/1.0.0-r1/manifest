@@ -1,0 +1,10 @@
+zehos-package 2
+id=libzehos
+version=1.0.0
+release=1
+runtime=linux-x64-v1
+license=GPL-2.0-or-later
+depends=musl>=1.2.6-r3
+file=eed0b26fe0f2a284b64fcea735715f217ee786a68c7a589400ef72d95fa8aa7c 14536 usr/lib/libzehos.so.1
+file=8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643 18092 usr/share/licenses/libzehos/COPYING
+end

@@ -1,0 +1,27 @@
+zehos-package 2
+id=libcurl
+version=8.23.0
+release=2
+runtime=linux-x64-v1
+license=curl AND (Apache-2.0 OR GPL-2.0-or-later)
+depends=ca-certificates>=2026.10.20-r1
+depends=musl>=1.2.6-r3
+provides=so:libcurl.so.4
+file=ad8989a81e79b407355e14d673410d51420bfec48287f4b890d0b211d9235ec3 136671 usr/include/curl/curl.h
+file=fed299993c517a6a1785f44b19893d4ae65061a7d7b5ca43036b35bf998065b4 3052 usr/include/curl/curlver.h
+file=f101da02dd373151ea7b00082cb62c9d6e482361ab26b6d430ee96aab1b71565 4000 usr/include/curl/easy.h
+file=e92525a91bb1119034dd45dd42d255ff9b6a49d964ca7105964e0107671b3395 2922 usr/include/curl/header.h
+file=a79657fa15db71e732bcb58bc4645ab65bdb3222767f34be5bab56aa0d4f4cc9 3078 usr/include/curl/mprintf.h
+file=621048debd536e82084cefa22d0cf8444c02991b7ade28d5e1884dbadcbe0189 21210 usr/include/curl/multi.h
+file=32fe87f843367d25a9db91a47386652402f08c9668617b4c51295ef31d93f8b0 2402 usr/include/curl/options.h
+file=d7588b86814a35ffc3766ff6242e6f6705e04401fc9c208a195caff3503af81c 1362 usr/include/curl/stdcheaders.h
+file=edb2c507a084448a5e3c7e2b9c65c408e22ffeaca5ab0c1ee2e76d82a21113fa 14943 usr/include/curl/system.h
+file=62bf346ae4dc33bc61cd99a9e935c62dfbcd8120399cdbd5874d15897a57e681 58092 usr/include/curl/typecheck-gcc.h
+file=d888326d5bdebb84b5fe133d7ef7703d4e88732757ce4d6b0476f0c668d38a6e 5870 usr/include/curl/urlapi.h
+file=05b70dbce5274aa6e360703bb17d67a0390fea18bf4437745a25b08b55d6962b 3197 usr/include/curl/websockets.h
+file=a317ff6f8c24f75800e0185c6c85cbb4f6bd3a362f633bd8e91f63230c00b5af 1703696 usr/lib/libcurl.so.4
+file=b749b1b9cdce0997e0f0a458bb63320d744930d70af2f58348f5051caea49e0a 1643 usr/lib/pkgconfig/libcurl.pc
+file=82f2f4427d6545ee5aaac4f0b80428da6cc8ba41c2cf5da3a03680ec327b9681 1088 usr/share/licenses/libcurl/COPYING
+file=9b405ef4c89342f5eae1dd828882f931747f71001cfba7d114801039b52ad09b 29852 usr/share/licenses/libcurl/mbedtls-LICENSE
+link=usr/lib/libcurl.so libcurl.so.4
+end

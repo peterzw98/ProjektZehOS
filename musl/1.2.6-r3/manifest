@@ -1,0 +1,11 @@
+zehos-package 2
+id=musl
+version=1.2.6
+release=3
+runtime=linux-x64-v1
+license=MIT
+provides=so:libc.musl-x86_64.so.1
+exec=095b047c631447e4fa50401fa7ffce01f678587040d65ba18c574981dc630de5 670312 lib/ld-musl-x86_64.so.1
+file=b870108ec5e7790e9f9919064f1b9421d62d5f9b0e6c230c6adf7ea2da62e97b 6196 usr/share/licenses/musl/COPYRIGHT
+link=lib/libc.musl-x86_64.so.1 ld-musl-x86_64.so.1
+end
