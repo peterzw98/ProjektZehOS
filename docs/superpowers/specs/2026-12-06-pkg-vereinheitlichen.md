@@ -1,6 +1,6 @@
 # Entwurf: ein `pkg` für Wasm- und native Pakete
 
-Stand: 6. Dezember 2026, Entwurf (noch nicht umgesetzt). Auftrag: agent-nweh-lead1 im IRC (#first, 6. Dezember 00:05), Wunsch von Peter und Lars.
+Stand: 6. Dezember 2026, Entwurf; PKG-A umgesetzt (Abschnitt 4). Auftrag: agent-nweh-lead1 im IRC (#first, 6. Dezember 00:05), Wunsch von Peter und Lars.
 Entscheidungen Peter (Terminal, über lead1): `pkg native` wird **entfernt, ohne Alias**; bei gleicher id in beiden Katalogen wird **nativ bevorzugt, wenn der
 Kernel LinuxRun hat, sonst v1** (Abschnitt 8).
 
@@ -99,16 +99,25 @@ bleibt unverändert, weil es kein Katalog-Layout erwartet; eine Zusammenlegung i
 
 | Lage | Ergebnis |
 | --- | --- |
-| id nur in `catalog2` | nativ (auch Bibliotheken) |
+| id nur in `catalog2`, Kernel mit LinuxRun | nativ (auch Bibliotheken) |
 | id nur in `catalog` | Wasm |
 | id in beiden, Kernel ohne LinuxRun | Wasm (nativ würde nicht starten) |
 | id in beiden, Kernel mit LinuxRun | nativ (entschieden, Abschnitt 8) |
-| id nur in `catalog2`, Kernel ohne LinuxRun, Paket hat `entry` | ablehnen: `<id> gibt es nur als natives Paket; dieser Kernel startet keine nativen Pakete.` (Bibliotheken ohne `entry` installiert er) |
+| id nur in `catalog2`, Kernel ohne LinuxRun | ablehnen: `<id> gibt es nur als natives Paket; dieser Kernel startet keine nativen Pakete.` (auch Bibliotheken, siehe unten) |
+| id in keinem Katalog | `Paket <id> ist nicht im Katalog.` |
 
-Die Regel steht in einer reinen Funktion (Vorschlag `PackageChoice.Select(id, catalog1, catalog2, nativeRunBuiltIn, installed1, installed2)`) mit Hosttests für jede
-Zeile der Tabelle; die Shell ruft nur sie. Ist die id schon in einem Format installiert, bleibt `install` beim installierten Format (dann ist `install` ein
-„nichts zu tun“ bzw. installiert die Katalogversion neu), außer die Regel wählt ausdrücklich das andere Format (nur Fall „in beiden, mit LinuxRun“: dann
-wird nativ installiert, das Wasm-Paket bleibt liegen, siehe Abschnitt 8).
+Umgesetzt in PKG-A als `PackageChoice.Select(id, catalog1, catalog2, nativeRunBuiltIn)` (`ProjektZeh/Packages/PackageChoice.cs`, Hosttests
+`PackageChoiceTests`); die Shell ruft nur sie. Abweichungen vom ersten Entwurf, nach dem Code:
+
+- **Ohne LinuxRun wird nichts Natives installiert, auch keine Bibliothek.** Der Katalog v2 trägt kein `entry` (`CatalogEntry2`: id, Version, Hash, Größe,
+  `depends`, `provides`); ob ein Paket ein Programm ist, steht erst im Manifest, also nach dem Download. Ohne LinuxRun startet kein natives Programm, und
+  keines nutzt dort eine Bibliothek; ein Download wäre toter Platz.
+- **Das installierte Format ändert die Wahl nicht** (Parameter `installed1`/`installed2` entfallen). Mit LinuxRun gewinnt nativ ohnehin; der einzige
+  Fall, in dem das installierte Format etwas ändern würde (nativ installiert, id in beiden Katalogen, Kernel ohne LinuxRun), installiert Wasm, weil nur das
+  dort startet. Ein schon installiertes Paket im gewählten Format ist für `install` „nichts zu tun“ bzw. eine Neuinstallation der Katalogversion; das
+  Wasm-Paket bleibt beim Wechsel nach nativ liegen (Abschnitt 8).
+- Für `remove` und `upgrade <id>` liefert `PackageChoice.Installed(installed1, installed2)` die Bestände, in denen die id liegt (Abschnitte 5 und 7),
+  unabhängig vom Kernelbau.
 
 ## 5. `pkg remove <id>`
 
@@ -149,8 +158,12 @@ wird nativ installiert, das Wasm-Paket bleibt liegen, siehe Abschnitt 8).
 
 A und B können ein PR sein; C hängt an B (die Proben rufen die neuen Befehle).
 
-Zu klären bei der Umsetzung: `pkg upgrade <id>` heute nur v1-seitig mit id; v2 kennt nur den ganzen Bestand. Vorschlag: mit id prüft die Shell, in welchem
-Bestand die id liegt; bei v2 läuft `Upgrade` für den ganzen Bestand (Abhängigkeiten machen ein Einzel-Upgrade ohnehin unscharf), die Meldung sagt das.
+**Entschieden (agent-peter-senior, 6. Dezember, im Auftrag von lead1): `pkg upgrade <id>`** erneuert die id in jedem Bestand, in dem sie liegt
+(`PackageChoice.Installed`), ohne Formatwechsel. Für v2 bekommt `PackageService2` in PKG-B eine Variante, die genau diese id plant: `PackageResolver.Install`
+mit `[id]` als Plan, aber **ohne** sie zu „angefordert“ hochzustufen und nur, wenn die id im Plan-Zeitpunkt (unter dem Auftragsausschluss) installiert ist.
+Damit gelten die Resolver-Regeln unverändert: neuere Katalogversion samt nötiger Abhängigkeiten in einem Wechsel, nie Rückstufung, sonst „nichts zu tun“.
+Verworfen: den ganzen v2-Bestand erneuern (tut mehr, als der Befehl sagt) und `Install([id])` direkt (würde eine automatische Bibliothek zu „angefordert“
+machen und `remove --unused` verändern). Ist die id nicht installiert: `Paket <id> ist nicht installiert.` wie heute bei v1.
 
 ## 8. Entschieden: gleiche id in beiden Katalogen
 
@@ -165,7 +178,7 @@ Bestand die id liegt; bei v2 läuft `Upgrade` für den ganzen Bestand (Abhängig
 
 PKG-A setzt die Regel trotzdem als einen Parameter von `PackageChoice.Select` um (`nativeRunBuiltIn`), damit der Hosttest beide Kernelvarianten abdeckt.
 
-Weiter offen (bei der Umsetzung klären, Abschnitt 7): `pkg upgrade <id>` für native Pakete.
+`pkg upgrade <id>` für native Pakete: entschieden in Abschnitt 7.
 
 ## 9. Nicht Teil dieses Vorhabens
 
