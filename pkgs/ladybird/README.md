@@ -2,7 +2,7 @@
 
 Der Qt-freie Vollbau und die ELF-Prüfung aller zwölf Ziele liefen in WSL ohne Container-Netz. Die Programme und Ressourcen liegen in einem signierten lokalen Testrepo.
 
-## Bedienung, Installation und Grenzen (Stand `story/ladybird`)
+## Bedienung, Installation und Grenzen (Stand `master`)
 
 Die Bedienung des Fensters (Adressleiste, Tabs, Lesezeichen), die Installation aus einem lokalen Testrepo und die Grenzen stehen im [Handbuch](../../docs/handbuch/APPS.md#ladybird-native-pakete-testbau). Kurz, mit dem Beleg je Punkt in dieser Datei und in der [Abnahme](ABNAHME.md):
 
