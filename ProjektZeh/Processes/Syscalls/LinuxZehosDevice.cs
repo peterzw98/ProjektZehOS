@@ -587,7 +587,12 @@ internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILin
                 return;
             }
 
-            _outWanted = false;
+            // Hält ein PRESENT den Puffer, gilt POLLOUT erst an seinem Ende: _outWanted bleibt, damit dessen finally die Flanke für epoll liefert.
+            if (!_presenting)
+            {
+                _outWanted = false;
+            }
+
             _seq++;
             Monitor.PulseAll(_gate);
         }

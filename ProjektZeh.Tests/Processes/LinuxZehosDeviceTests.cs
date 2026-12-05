@@ -468,6 +468,33 @@ public sealed class LinuxZehosDeviceTests
     }
 
     [TestMethod]
+    public void PresentReadyDuringRunningPresentKeepsEdgeForItsEnd()
+    {
+        // Review-P3 SDL-K: Meldet das Fenster Bereitschaft, während ein PRESENT den Puffer hält, gilt POLLOUT noch nicht;
+        // das Ende des PRESENT muss die Flanke für den abgewiesenen NOWAIT trotzdem liefern.
+        var host = new FakeHost();
+        LinuxZehosDevice d = Open(new ZehosDeviceHub(host), nonBlocking: false);
+        Ioctl(d, ZehosDeviceProtocol.IocCreate, Create(2, 2, "t"));
+        FakeWindow w = host.Windows[0];
+        var mem = new Mem(new byte[16]);
+        byte[] frame = Frame(5, 1, 0, 2, 2, 2, 0);
+        w.Block = true;
+        long holder = 1;
+        var t = new Thread(() => holder = d.Ioctl(ZehosDeviceProtocol.IocPresent, frame, _ => mem, null));
+        t.Start();
+        Assert.IsTrue(SpinWait.SpinUntil(() => w.Entered, 5000));
+        Assert.AreEqual(-EAGAIN, Ioctl(d, ZehosDeviceProtocol.IocPresentNoWait, frame, mem));
+        w.Sink.PresentReady();
+        Assert.AreEqual((short)0, d.PollEvents(LinuxPipe.PollOut), "PRESENT läuft noch");
+        long seq = d.EdgeSeq;
+        w.Block = false;
+        Assert.IsTrue(t.Join(5000));
+        Assert.AreEqual(0L, holder);
+        Assert.IsTrue(d.EdgeSeq > seq, "Ende des PRESENT liefert die Flanke trotz PresentReady dazwischen");
+        Assert.AreEqual(LinuxPipe.PollOut, d.PollEvents(LinuxPipe.PollOut));
+    }
+
+    [TestMethod]
     public void PresentNoWaitAfterUserCloseIsEpipeWithoutPollOut()
     {
         var host = new FakeHost();
