@@ -246,6 +246,27 @@ TCG smp4 auf Story `cd1e02913` (agent-laser-fable, HPz, smp.20, je ein Lauf im e
 
 Grenzen: je ein Lauf; die Story ist inzwischen über `cd1e02913` hinaus, die Ergebnisse gelten für diesen Kopf.
 
+### Nachtrag 5. Dezember: TCG auf dem PR-Kopf vor dem Merge
+
+Agent `agent-laser-terra`, Rechner HPz: Story-Kopf `16198540fe46b26df181b02bfc62e99d7dfbcf3c` (Kopf von #862), Cosmos `3.0.97-zehos.6-smp.20` aus `f0ed53e206754259658f24bbafd28b0d3e66baaa`, Quellbau mit SDK 10.0.404. Aus `scripts/guest-suites/e7e-matrix.json` wurden die fünf folgenden TCG-Zellen je Topologie einmal ausgeführt, höchstens zwei Gäste gleichzeitig. Insgesamt **10/10 Zellen bestanden**, 0 fehlgeschlagen, 0 Zeitüberschreitungen, 143,5 s Gesamtzeit.
+
+| Topologie | boot | thread | smp | isolation | shutdown |
+| --- | --- | --- | --- | --- | --- |
+| 1 CPU | PASS | PASS | PASS | PASS (2/2 Gastläufe) | PASS |
+| 8 CPUs, 4 Kerne × 2 Threads | PASS | PASS | PASS | PASS (2/2 Gastläufe) | PASS |
+
+Die SMP-Probe bei einer CPU überspringt Parallelität, Migration, Placement und SMT; bei 8c4t2 bestanden diese Schritte. Die Isolation-Zellen enthalten laut Matrix jeweils zwei Gastläufe. `shutdown` verwendet das Recovery-ISO und prüft Neustart und Ausschalten. Die übrigen Matrixzellen, insbesondere Doom, waren nicht Teil dieses Auftrags.
+
+| ISO | SHA-256 |
+| --- | --- |
+| Standard (boot) | `16007cd0bc372ef43b9f93c499607cc5014f1816d4d0f0898e5bf8cf61fc198c` |
+| Thread-Probe | `4a8f43552cb5c69a3e42e1caed4be31a80f170f39d73cf470461cd4c118e6930` |
+| SMP-Probe | `a7a9f1b1a7539080bba0aa1371cbda90d4ba647f7db8cec0af6997b5634bd02d` |
+| Isolation-Probe | `ffeda2a5fb8f7346b9a00ce74ad4f49b1b59bc243b139c449fa26c0e928aa195` |
+| Recovery | `f39d577c7d722270f9a102865059a00dcdcd8f17a3da63a34f4bcf4a05456495` |
+
+Ein erster Versuch in der Sandbox scheiterte vor dem Gaststart, weil lokale Sockets gesperrt waren; die Tabelle beschreibt den vollständigen Lauf mit Socketzugang. Die frühere TCG-smp4-Panik bleibt mangels Protokoll ungeklärt; diese Läufe allein beweisen nicht ihre Ursache. VMware und echte Hardware sind mit diesen TCG-Läufen nicht geprüft.
+
 ## 5. Was fehlt noch
 
 1. **Native Pakete veröffentlicht:** Ladybird, NetSurf nativ, ClassiCube, Doom nativ, Rechner nativ, musl, libcxx,
