@@ -787,7 +787,9 @@ public sealed class Kernel : Sys.Kernel
     }
 
 #endif
-    private ResultErr PreparePowerAction()
+    /// <param name="force">Nur shutdown/reboot --force: uebergeht ungesicherte Ruecknahmen (Linux-Testbau); alles andere verweigert weiter.</param>
+    /// <param name="reportLoss">Bekommt den Satz fuer die Shell, wenn dabei etwas verloren geht.</param>
+    private ResultErr PreparePowerAction(bool force = false, Action<string>? reportLoss = null)
     {
         if (ShellService.HasRunningPasswordOperations)
             return ResultErr.CreateFailure(ResultCode.Failure, "Kennwortoperationen laufen noch. Energieaktion nach Abschluss erneut ausfuehren.");
@@ -814,6 +816,7 @@ public sealed class Kernel : Sys.Kernel
 #endif
             return ResultErr.CreateFailure(ResultCode.Failure, "Hintergrundaufgaben laufen noch; Energieaktion abgebrochen.");
         }
+        bool forcedLoss = false; // --force hat ungesicherte Ruecknahmen uebergangen: das Aushaengen darf nicht noch einmal daran scheitern
 #if ZEHOS_LINUX_RUN
         // Vorgemerkte Ruecknahmen leben nur im Speicher: vor dem Ausschalten einmal ohne Drossel verarbeiten und speichern, sonst gaelte
         // nach dem Neustart die alte Freigabe fuer den neuen Inhalt. Solange sie ungesichert sind (Speichern scheitert, /data fehlt,
@@ -821,7 +824,13 @@ public sealed class Kernel : Sys.Kernel
         // Erst nach StopAll und direkt vor dem Aushaengen: Was ein Programm bis hierher noch umbenennt, ist dabei. Ein Programm mit Home
         // haelt /data, das Aushaengen scheitert dann und die Hauptschleife verarbeitet weiter; offen bleibt nur ein Programm, das zwischen
         // dieser Stelle und dem Aushaengen einen Namen aendert und endet.
-        var revocations = accounts.Access.SavePendingRevocations(accounts.IsDataMounted(), required: true);
+        var revocations = accounts.Access.SavePendingRevocationsForPower(accounts.IsDataMounted(), force, out string? lostRevocations);
+        if (lostRevocations != null)
+        {
+            forcedLoss = true;
+            systemLog.Error("Storage", $"Energieaktion mit --force trotz ungesicherter Ruecknahmen; danach gelten die alten Freigaben: {lostRevocations}");
+            reportLoss?.Invoke($"Achtung: Zurueckgenommene Freigaben in Downloads liessen sich nicht speichern ({lostRevocations}). Die Vormerkung geht verloren, die alte Freigabe gilt nach dem Neustart.");
+        }
 #if ZEHOS_ROOT_MIGRATION
         // Gestrandete Migration: /data haengt hoechstens lesend, Speichern kann nie gelingen, und der Neustart ist der einzige Ausweg.
         if (!revocations.IsOK() && stranded)
@@ -853,14 +862,25 @@ public sealed class Kernel : Sys.Kernel
         // zweimal Sync, s_state = 1; jeder Fehler nimmt das zurueck. / selbst laesst sich nicht aushaengen.
         unmounted = layout?.RootVolume is { } rootVolume
             ? (rootPower ??= new RootPowerSequence(new CosmosRootPowerPlatform(rootVolume, RunningAppReason))).Prepare()
-            : systemPaths.Profile == PathProfile.Legacy && StorageLock.Run(() => VfsManager.TryGetMount(systemPaths.AdminRoot, out _)) ? storage.Unmount() : ResultErr.CreateSuccess();
+            : systemPaths.Profile == PathProfile.Legacy && StorageLock.Run(() => VfsManager.TryGetMount(systemPaths.AdminRoot, out _)) ? UnmountForPower(forcedLoss) : ResultErr.CreateSuccess();
 #else
-        unmounted = StorageLock.Run(() => VfsManager.TryGetMount(systemPaths.AdminRoot, out _)) ? storage.Unmount() : ResultErr.CreateSuccess();
+        unmounted = StorageLock.Run(() => VfsManager.TryGetMount(systemPaths.AdminRoot, out _)) ? UnmountForPower(forcedLoss) : ResultErr.CreateSuccess();
 #endif
 #if !ZEHOS_INSTALLER
         if (!unmounted.IsOK()) StartAutomaticNetwork();
 #endif
         return unmounted;
+    }
+
+    private ResultErr UnmountForPower(bool skipRevocationSave)
+    {
+        var hook = storage.BeforeUnmount;
+        if (!skipRevocationSave) return storage.Unmount();
+        // Der Speicherversuch ist eben gescheitert; der Haken liesse das Aushaengen sonst genau daran scheitern. Danach wieder scharf,
+        // auch wenn die Energieaktion scheitert und das System weiterlaeuft.
+        storage.BeforeUnmount = null;
+        try { return storage.Unmount(); }
+        finally { storage.BeforeUnmount = hook; }
     }
 
 #if ZEHOS_ROOT_PROFILE
