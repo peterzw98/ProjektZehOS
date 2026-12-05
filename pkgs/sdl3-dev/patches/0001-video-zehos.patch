@@ -1,0 +1,456 @@
+ZehOS: Videotreiber zehos ueber libzehos (SDL3-Plan, SDL-1)
+
+Fenster, Framebuffer XRGB8888 und Schliessen; Ereignisse folgen mit 0002 (SDL-2).
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index eb286ca..c240bb9 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -3530,6 +3530,26 @@ endif()
+ 
+ # Platform-independent options
+ 
++# ZehOS: Videotreiber zehos ueber libzehos (zehos/zehos.h, -lzehos). Standard an, wenn der Header gefunden wird;
++# ausdruecklich -DSDL_ZEHOS=ON ohne Header bricht ab, statt den Treiber still wegzulassen.
++if(SDL_VIDEO)
++  check_include_file("zehos/zehos.h" HAVE_ZEHOS_ZEHOS_H)
++  set_option(SDL_ZEHOS "Use ZehOS video driver (libzehos)" ${HAVE_ZEHOS_ZEHOS_H})
++  if(SDL_ZEHOS)
++    if(NOT HAVE_ZEHOS_ZEHOS_H)
++      message(FATAL_ERROR "SDL_ZEHOS=ON, aber zehos/zehos.h fehlt")
++    endif()
++    set(SDL_VIDEO_DRIVER_ZEHOS 1)
++    sdl_glob_sources(
++      "${SDL3_SOURCE_DIR}/src/video/zehos/*.c"
++      "${SDL3_SOURCE_DIR}/src/video/zehos/*.h"
++    )
++    sdl_link_dependency(zehos LIBS zehos)
++    set(HAVE_ZEHOS TRUE)
++    set(HAVE_SDL_VIDEO TRUE)
++  endif()
++endif()
++
+ if(SDL_VIDEO)
+   if(SDL_OFFSCREEN)
+     set(SDL_VIDEO_DRIVER_OFFSCREEN 1)
+diff --git a/include/build_config/SDL_build_config.h.cmake b/include/build_config/SDL_build_config.h.cmake
+index d7bb97b..2bebfb6 100644
+--- a/include/build_config/SDL_build_config.h.cmake
++++ b/include/build_config/SDL_build_config.h.cmake
+@@ -409,6 +409,7 @@
+ #cmakedefine SDL_VIDEO_DRIVER_N3DS 1
+ #cmakedefine SDL_VIDEO_DRIVER_NGAGE 1
+ #cmakedefine SDL_VIDEO_DRIVER_OFFSCREEN 1
++#cmakedefine SDL_VIDEO_DRIVER_ZEHOS 1
+ #cmakedefine SDL_VIDEO_DRIVER_PS2 1
+ #cmakedefine SDL_VIDEO_DRIVER_PSP 1
+ #cmakedefine SDL_VIDEO_DRIVER_RISCOS 1
+diff --git a/src/video/SDL_sysvideo.h b/src/video/SDL_sysvideo.h
+index 7f4801a..103212d 100644
+--- a/src/video/SDL_sysvideo.h
++++ b/src/video/SDL_sysvideo.h
+@@ -553,6 +553,7 @@ extern VideoBootStrap Wayland_preferred_bootstrap;
+ extern VideoBootStrap Wayland_bootstrap;
+ extern VideoBootStrap VIVANTE_bootstrap;
+ extern VideoBootStrap Emscripten_bootstrap;
++extern VideoBootStrap ZEHOS_bootstrap;
+ extern VideoBootStrap OFFSCREEN_bootstrap;
+ extern VideoBootStrap QNX_bootstrap;
+ extern VideoBootStrap OPENVR_bootstrap;
+diff --git a/src/video/SDL_video.c b/src/video/SDL_video.c
+index 1e24993..ca26219 100644
+--- a/src/video/SDL_video.c
++++ b/src/video/SDL_video.c
+@@ -146,6 +146,9 @@ static VideoBootStrap *bootstrap[] = {
+ #ifdef SDL_VIDEO_DRIVER_QNX
+     &QNX_bootstrap,
+ #endif
++#ifdef SDL_VIDEO_DRIVER_ZEHOS
++    &ZEHOS_bootstrap, // ZehOS: vor offscreen und dummy, die nur auf Hinweis laufen
++#endif
+ #ifdef SDL_VIDEO_DRIVER_OFFSCREEN
+     &OFFSCREEN_bootstrap,
+ #endif
+diff --git a/src/video/zehos/SDL_zehosframebuffer.c b/src/video/zehos/SDL_zehosframebuffer.c
+new file mode 100644
+index 0000000..167c7e5
+--- /dev/null
++++ b/src/video/zehos/SDL_zehosframebuffer.c
+@@ -0,0 +1,97 @@
++/*
++  Simple DirectMedia Layer
++  Copyright (C) 2026 ZehOS-Projekt (Treiber zehos)
++
++  This software is provided 'as-is', without any express or implied
++  warranty.  In no event will the authors be held liable for any damages
++  arising from the use of this software.
++
++  Permission is granted to anyone to use this software for any purpose,
++  including commercial applications, and to alter it and redistribute it
++  freely, subject to the following restrictions:
++
++  1. The origin of this software must not be misrepresented; you must not
++     claim that you wrote the original software. If you use this software
++     in a product, an acknowledgment in the product documentation would be
++     appreciated but is not required.
++  2. Altered source versions must be plainly marked as such, and must not be
++     misrepresented as being the original software.
++  3. This notice may not be removed or altered from any source distribution.
++*/
++#include "SDL_internal.h"
++
++#ifdef SDL_VIDEO_DRIVER_ZEHOS
++
++#include <errno.h>
++#include <zehos/zehos.h>
++
++#include "../SDL_sysvideo.h"
++#include "../../SDL_properties_c.h"
++#include "SDL_zehosvideo.h"
++#include "SDL_zehosframebuffer_c.h"
++
++#define ZEHOS_SURFACE "SDL.internal.window.surface"
++
++// Wie der Treiber dummy: eine Surface XRGB8888 in Fenstergroesse; 0x00RRGGBB ist genau das Bildformat von zehos_present.
++bool SDL_ZEHOS_CreateWindowFramebuffer(SDL_VideoDevice *_this, SDL_Window *window, SDL_PixelFormat *format, void **pixels, int *pitch)
++{
++    SDL_Surface *surface;
++    const SDL_PixelFormat surface_format = SDL_PIXELFORMAT_XRGB8888;
++    int w, h;
++
++    SDL_GetWindowSizeInPixels(window, &w, &h);
++    surface = SDL_CreateSurface(w, h, surface_format);
++    if (!surface) {
++        return false;
++    }
++    // zehos_present erwartet die Zeilenlaenge in ganzen Pixeln (hoechstens ZEHOS_MAX_STRIDE_PX).
++    if ((surface->pitch % 4) != 0 || surface->pitch / 4 > ZEHOS_MAX_STRIDE_PX) {
++        SDL_DestroySurface(surface);
++        return SDL_SetError("zehos: Zeilenlaenge %d passt nicht zu zehos_present", surface->pitch);
++    }
++
++    SDL_SetSurfaceProperty(SDL_GetWindowProperties(window), ZEHOS_SURFACE, surface);
++    *format = surface_format;
++    *pixels = surface->pixels;
++    *pitch = surface->pitch;
++    return true;
++}
++
++bool SDL_ZEHOS_UpdateWindowFramebuffer(SDL_VideoDevice *_this, SDL_Window *window, const SDL_Rect *rects, int numrects)
++{
++    SDL_WindowData *data = window->internal;
++    SDL_Surface *surface;
++    int result;
++
++    surface = (SDL_Surface *)SDL_GetPointerProperty(SDL_GetWindowProperties(window), ZEHOS_SURFACE, NULL);
++    if (!surface) {
++        return SDL_SetError("zehos: keine Surface fuer das Fenster");
++    }
++    if (!data || data->close_sent) {
++        // Fenster ist geschlossen; das Programm endet gerade, ein Fehler je Bild wuerde nur stoeren.
++        return true;
++    }
++
++    // Der Kernel kopiert immer das ganze Bild (libzehos haelt dafuer einen memfd); rects spielen keine Rolle.
++    // zehos_present blockiert bei verdecktem oder inaktivem Fenster, ein Signal bricht mit -EINTR ab.
++    do {
++        result = zehos_present(data->fd, (const uint32_t *)surface->pixels, surface->w, surface->h, surface->pitch / 4);
++    } while (result == -EINTR);
++
++    if (result == -EPIPE) {
++        // Das Fenster wurde geschlossen, waehrend das Programm zeichnete.
++        ZEHOS_RequestClose(window);
++        return true;
++    }
++    if (result < 0) {
++        return SDL_SetError("zehos_present: Fehler %d", -result);
++    }
++    return true;
++}
++
++void SDL_ZEHOS_DestroyWindowFramebuffer(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    SDL_ClearProperty(SDL_GetWindowProperties(window), ZEHOS_SURFACE);
++}
++
++#endif // SDL_VIDEO_DRIVER_ZEHOS
+diff --git a/src/video/zehos/SDL_zehosframebuffer_c.h b/src/video/zehos/SDL_zehosframebuffer_c.h
+new file mode 100644
+index 0000000..fa4e2c0
+--- /dev/null
++++ b/src/video/zehos/SDL_zehosframebuffer_c.h
+@@ -0,0 +1,30 @@
++/*
++  Simple DirectMedia Layer
++  Copyright (C) 2026 ZehOS-Projekt (Treiber zehos)
++
++  This software is provided 'as-is', without any express or implied
++  warranty.  In no event will the authors be held liable for any damages
++  arising from the use of this software.
++
++  Permission is granted to anyone to use this software for any purpose,
++  including commercial applications, and to alter it and redistribute it
++  freely, subject to the following restrictions:
++
++  1. The origin of this software must not be misrepresented; you must not
++     claim that you wrote the original software. If you use this software
++     in a product, an acknowledgment in the product documentation would be
++     appreciated but is not required.
++  2. Altered source versions must be plainly marked as such, and must not be
++     misrepresented as being the original software.
++  3. This notice may not be removed or altered from any source distribution.
++*/
++#include "SDL_internal.h"
++
++#ifndef SDL_zehosframebuffer_c_h_
++#define SDL_zehosframebuffer_c_h_
++
++extern bool SDL_ZEHOS_CreateWindowFramebuffer(SDL_VideoDevice *_this, SDL_Window *window, SDL_PixelFormat *format, void **pixels, int *pitch);
++extern bool SDL_ZEHOS_UpdateWindowFramebuffer(SDL_VideoDevice *_this, SDL_Window *window, const SDL_Rect *rects, int numrects);
++extern void SDL_ZEHOS_DestroyWindowFramebuffer(SDL_VideoDevice *_this, SDL_Window *window);
++
++#endif // SDL_zehosframebuffer_c_h_
+diff --git a/src/video/zehos/SDL_zehosvideo.c b/src/video/zehos/SDL_zehosvideo.c
+new file mode 100644
+index 0000000..64b0a47
+--- /dev/null
++++ b/src/video/zehos/SDL_zehosvideo.c
+@@ -0,0 +1,195 @@
++/*
++  Simple DirectMedia Layer
++  Copyright (C) 2026 ZehOS-Projekt (Treiber zehos)
++
++  This software is provided 'as-is', without any express or implied
++  warranty.  In no event will the authors be held liable for any damages
++  arising from the use of this software.
++
++  Permission is granted to anyone to use this software for any purpose,
++  including commercial applications, and to alter it and redistribute it
++  freely, subject to the following restrictions:
++
++  1. The origin of this software must not be misrepresented; you must not
++     claim that you wrote the original software. If you use this software
++     in a product, an acknowledgment in the product documentation would be
++     appreciated but is not required.
++  2. Altered source versions must be plainly marked as such, and must not be
++     misrepresented as being the original software.
++  3. This notice may not be removed or altered from any source distribution.
++*/
++#include "SDL_internal.h"
++
++#ifdef SDL_VIDEO_DRIVER_ZEHOS
++
++/* Videotreiber fuer ZehOS: jedes SDL-Fenster ist ein Fenster von /dev/zehos ueber libzehos (zehos/zehos.h).
++ * Ohne GPU: nur die Fenster-Surface (SDL_GetWindowSurface, Software-Renderer). Bild, Fenster und Schliessen (SDL3-Plan, SDL-1);
++ * Tasten, Text, Maus und Groessenaenderung bildet SDL_zehosevents.c ab (SDL-2), bis dahin verwirft PumpEvents die Eingabe. */
++
++#include <errno.h>
++#include <unistd.h>
++#include <zehos/zehos.h>
++
++#include "../SDL_sysvideo.h"
++#include "../../events/SDL_events_c.h"
++#include "SDL_zehosvideo.h"
++#include "SDL_zehosframebuffer_c.h"
++
++#define ZEHOSVID_DRIVER_NAME "zehos"
++
++// Nur unter ZehOS vorhanden. access statt open: open legt bereits ein (unsichtbares) Fenster an.
++static bool ZEHOS_Available(void)
++{
++    return access("/dev/zehos", R_OK | W_OK) == 0;
++}
++
++static void ZEHOS_ClampSize(int *w, int *h)
++{
++    *w = SDL_clamp(*w, 1, ZEHOS_MAX_WIDTH);
++    *h = SDL_clamp(*h, 1, ZEHOS_MAX_HEIGHT);
++}
++
++void ZEHOS_RequestClose(SDL_Window *window)
++{
++    SDL_WindowData *data = window->internal;
++    if (data && !data->close_sent) {
++        data->close_sent = true;
++        // Beim letzten Fenster sendet SDL danach selbst SDL_EVENT_QUIT (SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE).
++        SDL_SendWindowEvent(window, SDL_EVENT_WINDOW_CLOSE_REQUESTED, 0, 0);
++    }
++}
++
++static bool ZEHOS_CreateWindow(SDL_VideoDevice *_this, SDL_Window *window, SDL_PropertiesID create_props)
++{
++    SDL_WindowData *data;
++    const char *title = NULL;
++    int w = window->floating.w, h = window->floating.h;
++    int fd;
++
++    // SDL setzt window->title erst nach CreateSDLWindow; beim Neuanlegen (SDL_RecreateWindow) gibt es keine Eigenschaften.
++    if (create_props) {
++        title = SDL_GetStringProperty(create_props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, NULL);
++    }
++    if (!title) {
++        title = window->title;
++    }
++
++    // Groesser als ZEHOS_MAX_* lehnt ZEHOS_IOC_CREATE mit -EINVAL ab; der Desktop skaliert das Bild ohnehin ins Fenster.
++    ZEHOS_ClampSize(&w, &h);
++    window->floating.w = window->windowed.w = window->w = w;
++    window->floating.h = window->windowed.h = window->h = h;
++
++    data = (SDL_WindowData *)SDL_calloc(1, sizeof(*data));
++    if (!data) {
++        return false;
++    }
++    fd = zehos_open(title ? title : "", w, h);
++    if (fd < 0) {
++        SDL_free(data);
++        // -ENODEV ohne Desktop (Textshell), -EMFILE ab dem fuenften Fenster eines Prozesses.
++        return SDL_SetError("zehos_open: Fehler %d", -fd);
++    }
++    data->fd = fd;
++    window->internal = data;
++    return true;
++}
++
++static void ZEHOS_DestroyWindow(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    SDL_WindowData *data = window->internal;
++    if (data) {
++        zehos_close(data->fd);
++        SDL_free(data);
++        window->internal = NULL;
++    }
++}
++
++// Titel gehen nur mit ZEHOS_IOC_CREATE; spaetere Aenderungen sieht der Desktop nicht.
++static void ZEHOS_SetWindowTitle(SDL_VideoDevice *_this, SDL_Window *window)
++{
++}
++
++/* Die Fenstergroesse auf dem Desktop legt ZEHOS_IOC_CREATE fest, danach der Benutzer (Ereignis 10, SDL-2). Eine andere
++ * Bildgroesse skaliert der Desktop ins Fenster; deshalb gilt der Wunsch des Programms wie beim Treiber dummy sofort. */
++static void ZEHOS_SetWindowSize(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    int w = window->pending.w, h = window->pending.h;
++    ZEHOS_ClampSize(&w, &h);
++    SDL_SendWindowEvent(window, SDL_EVENT_WINDOW_RESIZED, w, h);
++}
++
++static void ZEHOS_PumpEvents(SDL_VideoDevice *_this)
++{
++    for (SDL_Window *window = _this->windows; window; window = window->next) {
++        SDL_WindowData *data = window->internal;
++        zehos_event ev;
++        if (!data || data->close_sent) {
++            continue;
++        }
++        // Warteschlange leeren; die Abbildung auf SDL-Ereignisse folgt mit SDL-2.
++        while (zehos_poll_event(data->fd, &ev) > 0) {
++        }
++        if (zehos_should_exit(data->fd)) {
++            ZEHOS_RequestClose(window);
++        }
++    }
++}
++
++static bool ZEHOS_VideoInit(SDL_VideoDevice *_this)
++{
++    SDL_DisplayMode mode;
++
++    // Ein Bildschirm in der Groesse der Geraetegrenze: SDL_GetDisplayBounds liefert die groesste moegliche Fenstergroesse.
++    SDL_zero(mode);
++    mode.format = SDL_PIXELFORMAT_XRGB8888;
++    mode.w = ZEHOS_MAX_WIDTH;
++    mode.h = ZEHOS_MAX_HEIGHT;
++    if (SDL_AddBasicVideoDisplay(&mode) == 0) {
++        return false;
++    }
++    return true;
++}
++
++static void ZEHOS_VideoQuit(SDL_VideoDevice *_this)
++{
++}
++
++static void ZEHOS_DeleteDevice(SDL_VideoDevice *device)
++{
++    SDL_free(device);
++}
++
++static SDL_VideoDevice *ZEHOS_CreateDevice(void)
++{
++    SDL_VideoDevice *device;
++
++    if (!ZEHOS_Available()) {
++        return NULL;
++    }
++    device = (SDL_VideoDevice *)SDL_calloc(1, sizeof(SDL_VideoDevice));
++    if (!device) {
++        return NULL;
++    }
++
++    device->VideoInit = ZEHOS_VideoInit;
++    device->VideoQuit = ZEHOS_VideoQuit;
++    device->PumpEvents = ZEHOS_PumpEvents;
++    device->CreateSDLWindow = ZEHOS_CreateWindow;
++    device->DestroyWindow = ZEHOS_DestroyWindow;
++    device->SetWindowTitle = ZEHOS_SetWindowTitle;
++    device->SetWindowSize = ZEHOS_SetWindowSize;
++    device->CreateWindowFramebuffer = SDL_ZEHOS_CreateWindowFramebuffer;
++    device->UpdateWindowFramebuffer = SDL_ZEHOS_UpdateWindowFramebuffer;
++    device->DestroyWindowFramebuffer = SDL_ZEHOS_DestroyWindowFramebuffer;
++    device->free = ZEHOS_DeleteDevice;
++    return device;
++}
++
++VideoBootStrap ZEHOS_bootstrap = {
++    ZEHOSVID_DRIVER_NAME, "SDL ZehOS video driver",
++    ZEHOS_CreateDevice,
++    NULL, // keine eigene Meldungsbox
++    false
++};
++
++#endif // SDL_VIDEO_DRIVER_ZEHOS
+diff --git a/src/video/zehos/SDL_zehosvideo.h b/src/video/zehos/SDL_zehosvideo.h
+new file mode 100644
+index 0000000..257bffd
+--- /dev/null
++++ b/src/video/zehos/SDL_zehosvideo.h
+@@ -0,0 +1,37 @@
++/*
++  Simple DirectMedia Layer
++  Copyright (C) 2026 ZehOS-Projekt (Treiber zehos)
++
++  This software is provided 'as-is', without any express or implied
++  warranty.  In no event will the authors be held liable for any damages
++  arising from the use of this software.
++
++  Permission is granted to anyone to use this software for any purpose,
++  including commercial applications, and to alter it and redistribute it
++  freely, subject to the following restrictions:
++
++  1. The origin of this software must not be misrepresented; you must not
++     claim that you wrote the original software. If you use this software
++     in a product, an acknowledgment in the product documentation would be
++     appreciated but is not required.
++  2. Altered source versions must be plainly marked as such, and must not be
++     misrepresented as being the original software.
++  3. This notice may not be removed or altered from any source distribution.
++*/
++#include "SDL_internal.h"
++
++#ifndef SDL_zehosvideo_h_
++#define SDL_zehosvideo_h_
++
++#include "../SDL_sysvideo.h"
++
++// Ein SDL-Fenster ist genau ein Fenster von /dev/zehos (libzehos, zehos_open).
++struct SDL_WindowData
++{
++    int fd;              // von zehos_open, nur mit zehos_close schliessen
++    bool close_sent;     // SDL_EVENT_WINDOW_CLOSE_REQUESTED nur einmal je Fenster melden
++};
++
++extern void ZEHOS_RequestClose(SDL_Window *window);
++
++#endif // SDL_zehosvideo_h_

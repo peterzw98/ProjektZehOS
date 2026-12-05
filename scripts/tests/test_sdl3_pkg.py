@@ -46,6 +46,24 @@ class Sdl3RecipeTests(unittest.TestCase):
         for option in ("VIDEO", "DUMMYVIDEO", "OFFSCREEN"):
             self.assertNotIn(f"-DSDL_{option}=OFF", build, option)
 
+    def test_zehos_driver_links_libzehos(self):
+        # SDL-1: Treiber zehos als Patch, libSDL3 linkt dynamisch gegen libzehos.so.1 (Paket libzehos, nicht eingebunden).
+        for recipe in (LIB, DEV):
+            for name in ("zehos.h", "libzehos.c"):
+                self.assertEqual((recipe / name).read_bytes(), (ROOT / "pkgs/libzehos" / name).read_bytes(), f"{recipe.name}/{name}")
+            self.assertEqual(tomllib.loads((recipe / "package.toml").read_text(encoding="utf-8"))["local"], ["zehos.h", "libzehos.c"])
+        build = (LIB / "build.sh").read_text(encoding="utf-8")
+        self.assertIn("-DSDL_ZEHOS=ON", build)
+        self.assertIn('[ "$needed" = "libc.musl-x86_64.so.1 libzehos.so.1 " ]', build)
+        self.assertIn("libzehos>=1.0.0-r1", manifest(LIB)["depends"])
+        self.assertIn("libzehos-dev>=1.0.0-r1", manifest(DEV)["depends"])
+        patch = (LIB / "patches/0001-video-zehos.patch").read_text(encoding="utf-8")
+        for line in ("+#cmakedefine SDL_VIDEO_DRIVER_ZEHOS 1", "+    &ZEHOS_bootstrap,", "+    sdl_link_dependency(zehos LIBS zehos)",
+                     "+++ b/src/video/zehos/SDL_zehosvideo.c", "+++ b/src/video/zehos/SDL_zehosframebuffer.c"):
+            self.assertIn(line, patch)
+        # Der Treiber steht in der Bootstrap-Liste vor offscreen und dummy (die nur auf Hinweis laufen).
+        self.assertLess(patch.index("&ZEHOS_bootstrap"), patch.index(" #ifdef SDL_VIDEO_DRIVER_OFFSCREEN\n     &OFFSCREEN_bootstrap"))
+
     def test_links_point_to_shipped_library(self):
         self.assertIn('cp "$lib" "$out/usr/lib/libSDL3.so.0.4.22"', (LIB / "build.sh").read_text(encoding="utf-8"))
         self.assertEqual(manifest(LIB)["link"], {"usr/lib/libSDL3.so.0": "libSDL3.so.0.4.22"})

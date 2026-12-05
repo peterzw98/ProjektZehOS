@@ -32,8 +32,8 @@ zusätzliche Linkeroptionen deshalb über `CMAKE_EXE_LINKER_FLAGS_<CONFIG>` oder
 | `toybox` 0.8.15-r1 | `usr/bin/toybox` (defconfig, dynamisch), 239 Links aus `commands.txt` | Quelle landley.net |
 | `libzehos` 1.0.0-r1 | `usr/lib/libzehos.so.1` (nur die sieben `zehos_*`-Funktionen exportiert) | eigene Quelle `pkgs/libzehos/libzehos.c` |
 | `libzehos-dev` 1.0.0-r1 | `usr/include/zehos/zehos.h`, `libzehos.a` (PIC), Link `libzehos.so` | dieselbe Quelle |
-| `sdl3` 3.4.22-r1 | `usr/lib/libSDL3.so.0.4.22` (+ Link `.so.0`); Video `dummy`/`offscreen`, ohne Audio, GPU, OpenGL, Vulkan, X11, Wayland | Quelle libsdl.org (`release-3.4.22`) |
-| `sdl3-dev` 3.4.22-r1 | `usr/include/SDL3`, CMake-Config, `sdl3.pc`, `libSDL3.a`, Link `libSDL3.so` | dieselbe Quelle |
+| `sdl3` 3.4.22-r1 | `usr/lib/libSDL3.so.0.4.22` (+ Link `.so.0`); Video `zehos` (Patch, dynamisch gegen `libzehos.so.1`), `dummy`/`offscreen`, ohne Audio, GPU, OpenGL, Vulkan, X11, Wayland | Quelle libsdl.org (`release-3.4.22`), `patches/` |
+| `sdl3-dev` 3.4.22-r1 | `usr/include/SDL3`, CMake-Config, `sdl3.pc`, `libSDL3.a` (statisch zusätzlich `-lzehos`), Link `libSDL3.so` | dieselbe Quelle |
 
 `zehos.h` und `libzehos.c` liegen in beiden Rezepten (ein Rezept sieht nur sich selbst);
 `scripts/tests/test_libzehos.py` prüft Gleichheit und die Bibliothek gegen ein nachgebildetes `/dev/zehos` auf dem Host.
@@ -42,8 +42,12 @@ Vertrag: [N5-Plan, Abschnitt „Vertrag libzehos“](../../docs/superpowers/plan
 `sdl3` und `sdl3-dev` bauen mit demselben `build.sh` (Prüfung `scripts/tests/test_sdl3_pkg.py`) und werden immer gemeinsam
 mit derselben Version freigegeben, weil die CMake-Config den Dateinamen `libSDL3.so.0.4.22` nennt. Plan:
 [SDL3-Plan, SDL-0](../../docs/superpowers/plans/2026-12-02-sdl3-plan.md). Gastprobe: `scripts/test-sdl3-native-guest.py --iso <iso>
---key <private.pem> --out <out mit musl, musl-dev, sdl3, sdl3-dev> --image <name@sha256:…> [--runtime docker] --accel kvm`
+--key <private.pem> --out <out mit musl, musl-dev, libzehos, libzehos-dev, sdl3, sdl3-dev> --image <name@sha256:…> [--runtime docker] --accel kvm`
 baut ein Testprogramm per `find_package(SDL3)` gegen das Sysroot und prüft im Gast `SDL_Init(SDL_INIT_VIDEO)` mit dem Treiber `dummy`.
+`scripts/test-sdl3-video-guest.py` (gleiche Argumente) prüft den Treiber `zehos` (SDL-1): Programm aus dem Startmenü, Farbe im
+Bildschirmfoto, Schließen über X mit Exit 0 innerhalb 1 s, Wiederstart; in der Textshell scheitert `zehos_open` erwartungsgemäß mit `ENODEV`.
+Der Treiber liegt als `pkgs/sdl3/patches/0001-video-zehos.patch` (gleich in `pkgs/sdl3-dev`); `build.sh` baut `libzehos.so.1` aus den
+Kopien `zehos.h`/`libzehos.c` im Rezept nur zum Linken.
 
 Jedes Rezept prüft die apk-Version im Image und bricht bei Abweichung ab. Das toybox-Rezept vergleicht die
 gebauten Befehle mit `pkgs/toybox/commands.txt`; weicht die Liste ab, werden Datei und `[link]` gemeinsam nachgezogen.
