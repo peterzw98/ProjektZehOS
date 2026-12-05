@@ -273,7 +273,7 @@ internal sealed class FileAccessControl
                 "cause='RevocationsUnsaved' message='Zurueckgenommene Freigaben in Downloads sind noch nicht gespeichert; Datenlaufwerk einhaengen, anmelden und erneut versuchen.'");
         var saved = ProcessPendingRevocations(out _);
         return saved.IsOK() ? saved : ResultErr.CreateFailure(ResultCode.Failure,
-            $"Zurueckgenommene Freigaben in Downloads liessen sich nicht speichern; Platz auf dem Datenlaufwerk schaffen und erneut versuchen. Ursache: {saved.Message}");
+            $"Zurueckgenommene Freigaben in Downloads liessen sich nicht speichern; Platz auf dem Datenlaufwerk schaffen oder eine laufende Migration abwarten und erneut versuchen. Ursache: {saved.Message}");
     }
 
     /// <summary>
