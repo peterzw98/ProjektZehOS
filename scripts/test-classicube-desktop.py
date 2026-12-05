@@ -12,14 +12,19 @@ mit freiem Speicher. Ohne --storage muss das Speichern scheitern, ohne das Spiel
 Paket den App-Speicher /save (Etappe 13.4): die Welt wird mit einem zusaetzlich gesetzten Block gespeichert, im
 zweiten Start ueber "Load level" gefunden und geladen; danach liest das Skript options.txt (Sichtweite per F
 umgeschaltet) und die Welt aus der Testplatte. --disk-full fuellt die Platte vorab, Speichern muss dann scheitern.
---unmount (mit --storage) haengt /data per "disk unmount" aus, waehrend die App laeuft: Speichern muss mit Meldung
-scheitern (App und Desktop bleiben bedienbar), nach "disk mount sata0" wieder gelingen. Danach wird /data vor einem
-App-Start ausgehaengt: Start oder Speichern muessen sauber scheitern, der Desktop bleibt bedienbar.
+--unmount (mit --storage) haengt /data per "disk unmount" aus, waehrend die App laeuft: Der Benutzer wird abgemeldet,
+die App endet sauber, die Anzeige ist gesperrt und die Textshell bedienbar. "disk mount" ist ohne Konten (liegen auf
+/data) abgelehnt; nach "reboot" und Anmeldung muss "Load level" die gespeicherte Welt laden.
+--quota (mit --storage) prueft die Quote des App-Speichers (64 MiB): ClassiCube einmal starten und schliessen (legt den
+Kontoordner mit zufaelliger ID an), herunterfahren, auf dem Host Fuelldateien in diesen Ordner kopieren (mtools), bis nur
+noch 16 KiB Quote frei sind, die Platte aber Hunderte MiB frei hat; neu booten, "Save level" muss scheitern, keine Welt
+auf der Platte entstehen und die App ueber X schliessen.
 """
 import argparse
 import gzip
 import importlib.util
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import sys
@@ -30,6 +35,36 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("package_guest", ROOT / "scripts/test-wasm-doom-desktop.py")
 tools = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tools)
+
+
+# Grenzen und Ordneranteil aus ProjektZeh/Storage/AppSave/AppSaveStore.cs (AppSaveLimits, DirectoryBytes); dort geaendert,
+# hier mitziehen.
+QUOTA_BYTES = 64 * 1024 * 1024
+QUOTA_FILE_BYTES = 16 * 1024 * 1024
+QUOTA_DIRECTORY_BYTES = 32 * 1024
+# Rest nach dem Fuellen: Die leere Datei beim Anlegen (O_CREAT, 0 Bytes) passt noch, die Welt (rund 75 KB) nicht mehr.
+QUOTA_REST = 16 * 1024
+
+
+def quota_fillers(used: int, rest: int = QUOTA_REST) -> list[int]:
+    """Groessen der Fuelldateien, nach denen von der Quote genau rest Bytes frei bleiben. Keine ueber 16 MiB: Die Belegung
+    zaehlt zwar jede Groesse, eine groessere Datei waere aber keine, die eine App selbst schreiben koennte."""
+    total = QUOTA_BYTES - used - rest
+    if total <= 0:
+        raise ValueError(f"App-Speicher belegt schon {used} Bytes; Quote {QUOTA_BYTES}, Rest {rest}")
+    sizes = [QUOTA_FILE_BYTES] * (total // QUOTA_FILE_BYTES)
+    return sizes + ([total % QUOTA_FILE_BYTES] if total % QUOTA_FILE_BYTES else [])
+
+
+def inject(raw: Path, folder: str, sizes: list[int], work: Path) -> None:
+    """Kopiert Fuelldateien (Nullen) per mcopy in einen Ordner der FAT-Partition der Rohplatte."""
+    offset = struct.unpack_from("<I", raw.read_bytes()[:512], 446 + 8)[0] * 512
+    for index, size in enumerate(sizes):
+        source = work / f"quota-{index}.bin"
+        with source.open("wb") as filler:
+            filler.truncate(size)
+        subprocess.run(["mcopy", "-i", f"{raw}@@{offset}", str(source), f"::/{folder}/quota-{index}.bin"], check=True)
+        source.unlink()
 
 
 def disk_raw(work: Path) -> Path:
@@ -93,12 +128,28 @@ def fat16(raw: Path):
                 return current if found[1] & 0x10 else current[:found[3]]
         return current
 
+    def usage(path):
+        """Belegung eines Ordners wie AppSaveStore.Usage: (Bytes, Eintraege), Dateigroessen plus 32 KiB je Ordner,
+        ohne .zehos-Namen (Sicherungen des Dateidienstes)."""
+        total, count = 0, 0
+        for name, attributes, _, size in entries(read(path)):
+            if name in (".", "..") or name.startswith(".zehos-") or attributes & 0x08:
+                continue
+            count += 1
+            if attributes & 0x10:
+                inner = usage(f"{path}/{name}")
+                total, count = total + QUOTA_DIRECTORY_BYTES + inner[0], count + inner[1]
+            else:
+                total += size
+        return total, count
+
     def names(path):
         """Namen in einem Ordner (fuer den Kontoordner mit unbekannter ID)."""
         directory = read(path)
         return [] if directory is None else [e[0] for e in entries(directory) if e[0] not in (".", "..")]
 
     read.names = names
+    read.usage = usage
     return table[2:].count(0) * cluster, cluster, read
 
 
@@ -113,12 +164,15 @@ def main():
     parser.add_argument("--raster-compare", action="store_true")
     parser.add_argument("--storage", action="store_true", help="Paket mit capability=storage: Welt speichern und laden")
     parser.add_argument("--disk-full", action="store_true", help="mit --storage: fast volle Datenplatte, Speichern scheitert")
-    parser.add_argument("--unmount", action="store_true", help="mit --storage: /data waehrend und vor der App aushaengen")
+    parser.add_argument("--unmount", action="store_true", help="mit --storage: /data waehrend der App aushaengen")
+    parser.add_argument("--quota", action="store_true", help="mit --storage: Quote vorbelegen, Speichern scheitert")
     args = parser.parse_args()
-    if (args.disk_full or args.unmount) and not args.storage:
-        parser.error("--disk-full und --unmount brauchen --storage")
-    if args.disk_full and args.unmount:
-        parser.error("--disk-full und --unmount schliessen sich aus")
+    if (args.disk_full or args.unmount or args.quota) and not args.storage:
+        parser.error("--disk-full, --unmount und --quota brauchen --storage")
+    if args.disk_full + args.unmount + args.quota > 1:
+        parser.error("--disk-full, --unmount und --quota schliessen sich aus")
+    if args.quota and not shutil.which("mcopy"):
+        parser.error("--quota braucht mcopy (mtools)")
     work = ROOT / ".tools/classicube-guest" / uuid.uuid4().hex[:12]
     work.mkdir(parents=True)
     files = [str(p.resolve()) + "=" + p.relative_to(args.package).as_posix()
@@ -237,6 +291,25 @@ def main():
         guest.shell(command)
         guest.wait("Laufwerksaenderung abgeschlossen.", 60, mark)
 
+    def shutdown():
+        # "shutdown" haengt /data aus und schreibt die Puffer; ein Abbruch der VM koennte Eintraege verlieren.
+        try:
+            guest.shell("shutdown")
+        except ConnectionError:
+            # Unter KVM schaltet der Gast schon beim Druecken von Enter ab; das Loslassen per QMP erreicht dann
+            # kein QEMU mehr. Ob das Herunterfahren sauber war, entscheidet allein der Exitcode.
+            pass
+        vm.wait(timeout=120)
+        assert vm.returncode == 0, f"shutdown endete mit {vm.returncode}; Plattenstand unsicher"
+
+    def close(run, name):
+        # Ist das Fenster beim Start aktiv, faengt ClassiCube die Maus; Esc gibt sie frei, dann ist X erreichbar.
+        mark = guest.mark()
+        guest.qmp.click(812+28*run, 100+28*run, *guest.size)
+        time.sleep(2)
+        capture(name)
+        guest.wait_finished("classicube", mark)
+
     def button(name):
         for down in (True, False):
             guest.qmp.command("input-send-event", {"events":[{"type":"btn", "data":{"button":name,"down":down}}]})
@@ -300,6 +373,59 @@ def main():
         guest.desktop()
         memory_mark = guest.mark()
         app_mark = memory_mark
+        if args.quota:
+            # Erster Start legt den Kontoordner (zufaellige ID) samt maps an; erst danach laesst er sich fuellen.
+            start()
+            world("welt")
+            guest.qmp.tap("esc")
+            time.sleep(3)
+            close(0, "schliessen-vor-quote")
+            shutdown()
+            raw = disk_raw(work)
+            _, _, read = fat16(raw)
+            accounts = read.names(".zehos-apps/classicube")
+            assert len(accounts) == 1, f"Ein Kontoordner erwartet: {accounts}"
+            folder = f".zehos-apps/classicube/{accounts[0]}"
+            used, count = read.usage(folder)
+            sizes = quota_fillers(used)
+            inject(raw, folder, sizes, work)
+            free, _, read = fat16(raw)
+            assert read.usage(folder)[0] == QUOTA_BYTES - QUOTA_REST, "Fuellung trifft die Quote nicht"
+            print(f"Quote vorbelegt: {used} Bytes in {count} Eintraegen, dazu {len(sizes)} Fuelldateien "
+                  f"({sum(sizes)} Bytes); Rest {QUOTA_REST} Bytes, Platte frei {free} Bytes", flush=True)
+            tool, environment = tools.qemu_img()
+            subprocess.run([*tool, "convert", "-f", "raw", "-O", "qcow2", str(raw), str(work / "data.qcow2")],
+                           check=True, env=environment)
+            # Der zweite QEMU-Lauf legt serial.log neu an; das Protokoll des ersten bleibt daneben erhalten.
+            (work / "serial.log").rename(work / "serial-vor-quote.log")
+            port = tools.free_port()
+            vm = tools.start_qemu(args.iso.resolve(), work / "data.qcow2", work, port, args.accel, None)
+            guest = tools.Guest(work, port, "", time.monotonic())
+            guest.wait("Desktop ist bereit", 180)
+            guest.connect()
+            guest.login(first=False)
+            launches[:] = [0]
+            start()
+            world("welt-nach-quote")
+            guest.qmp.tap("esc")
+            time.sleep(3)
+            save_level(0, False)
+            # Fenster schliessen geht nur, solange die App Ereignisse verarbeitet; shutdown danach braucht den Desktop.
+            close(0, "schliessen-nach-quote")
+            shutdown()
+            free, _, read = fat16(disk_raw(work))
+            assert read(folder + "/maps") is not None, "maps fehlt: /save war nicht aktiv"
+            # O_CREAT legt die Datei leer an (0 Bytes passen in den Rest), erst das Schreiben der Welt scheitert.
+            world_file = read(folder + "/maps/zehtest.cw")
+            assert not world_file, f"Trotz voller Quote {len(world_file)} Bytes in maps/zehtest.cw"
+            # Mit so viel freiem Platz kann nur die Quote das Speichern abgelehnt haben, nicht die Platte.
+            assert free > 64 * 1024 * 1024, f"Platte hat nur {free} Bytes frei; Ablehnung nicht eindeutig die Quote"
+            print("CLASSICUBE_GUEST PASS: lokal installieren, Start aus Menue, Quote auf dem Host bis auf "
+                  f"{QUOTA_REST} Bytes vorbelegt, nach Neustart Save level abgelehnt ohne Abbruch, keine Welt auf der "
+                  f"Platte ({'leere Datei' if world_file is not None else 'keine Datei'}), Platte frei {free} Bytes, "
+                  "Schliessen ueber X, shutdown", flush=True)
+            print("Bildschirmfotos visuell pruefen.", flush=True)
+            return 0
         start()
         state = world("welt")
         # Measure_ZehOS.c meldet alle 5 s Bildrate und Anteile im Chat; zwei Berichtsfenster abwarten.
@@ -441,16 +567,8 @@ def main():
             capture("schliessen-nach-vm-neustart")
             guest.wait_finished("classicube", mark)
         if args.storage:
-            # Platte nach dem Lauf auf dem Host lesen; der Kontoordner hat eine zufaellige ID. Vorher herunterfahren:
-            # "shutdown" haengt /data aus und schreibt die Puffer, ein Abbruch der VM koennte Eintraege verlieren.
-            try:
-                guest.shell("shutdown")
-            except ConnectionError:
-                # Unter KVM schaltet der Gast schon beim Druecken von Enter ab; das Loslassen per QMP erreicht dann
-                # kein QEMU mehr. Ob das Herunterfahren sauber war, entscheidet allein der Exitcode.
-                pass
-            vm.wait(timeout=120)
-            assert vm.returncode == 0, f"shutdown endete mit {vm.returncode}; Plattenstand unsicher"
+            # Platte nach dem Lauf auf dem Host lesen; der Kontoordner hat eine zufaellige ID. Vorher herunterfahren.
+            shutdown()
             _, _, read = fat16(disk_raw(work))
             accounts = read.names(".zehos-apps/classicube")
             assert len(accounts) == 1, f"Ein Kontoordner erwartet: {accounts}"
