@@ -358,6 +358,31 @@ public sealed class LinuxSyscallsTests
     }
 
     [TestMethod]
+    public void SchedYieldGibtCpuAbUndBeideThreadsKommenVoran()
+    {
+        // Zwei Threads wechseln sich per sched_yield ab; die Spinwarte endet, ohne dass einer auf der CPU kleben bleibt.
+        int turn = 0;
+        var t = new System.Threading.Thread(() =>
+        {
+            var p = new Proc();
+            for (int i = 0; i < 200; i++)
+            {
+                while (System.Threading.Volatile.Read(ref turn) % 2 != 1) Assert.AreEqual(0L, Call(p, LinuxSyscalls.SchedYield));
+                System.Threading.Interlocked.Increment(ref turn);
+            }
+        });
+        t.Start();
+        var me = new Proc();
+        for (int i = 0; i < 200; i++)
+        {
+            while (System.Threading.Volatile.Read(ref turn) % 2 != 0) Assert.AreEqual(0L, Call(me, LinuxSyscalls.SchedYield));
+            System.Threading.Interlocked.Increment(ref turn);
+        }
+        Assert.IsTrue(t.Join(10000));
+        Assert.AreEqual(400, turn);
+    }
+
+    [TestMethod]
     public void PollMeldetSchreibbereitschaftUndUngueltigeFds()
     {
         var p = new Proc(); // nur fd 1 ist offen
