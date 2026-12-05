@@ -73,10 +73,10 @@ index 1e24993..ca26219 100644
  #endif
 diff --git a/src/video/zehos/SDL_zehosframebuffer.c b/src/video/zehos/SDL_zehosframebuffer.c
 new file mode 100644
-index 0000000..167c7e5
+index 0000000..43e00bd
 --- /dev/null
 +++ b/src/video/zehos/SDL_zehosframebuffer.c
-@@ -0,0 +1,97 @@
+@@ -0,0 +1,100 @@
 +/*
 +  Simple DirectMedia Layer
 +  Copyright (C) 2026 ZehOS-Projekt (Treiber zehos)
@@ -123,8 +123,8 @@ index 0000000..167c7e5
 +    if (!surface) {
 +        return false;
 +    }
-+    // zehos_present erwartet die Zeilenlaenge in ganzen Pixeln (hoechstens ZEHOS_MAX_STRIDE_PX).
-+    if ((surface->pitch % 4) != 0 || surface->pitch / 4 > ZEHOS_MAX_STRIDE_PX) {
++    // zehos_present erwartet die Zeilenlaenge in ganzen Pixeln; libzehos kopiert das Bild dicht, eine Obergrenze gibt es nicht.
++    if ((surface->pitch % 4) != 0) {
 +        SDL_DestroySurface(surface);
 +        return SDL_SetError("zehos: Zeilenlaenge %d passt nicht zu zehos_present", surface->pitch);
 +    }
@@ -152,10 +152,13 @@ index 0000000..167c7e5
 +    }
 +
 +    // Der Kernel kopiert immer das ganze Bild (libzehos haelt dafuer einen memfd); rects spielen keine Rolle.
-+    // zehos_present blockiert bei verdecktem oder inaktivem Fenster, ein Signal bricht mit -EINTR ab.
-+    do {
-+        result = zehos_present(data->fd, (const uint32_t *)surface->pixels, surface->w, surface->h, surface->pitch / 4);
-+    } while (result == -EINTR);
++    // zehos_present blockiert bei verdecktem oder inaktivem Fenster; ein Signal bricht mit -EINTR ab. Nicht wiederholen:
++    // Dieses Bild faellt weg und das Programm kehrt in seine Ereignisschleife zurueck, wo SDL ein SIGINT oder SIGTERM
++    // als SDL_EVENT_QUIT meldet. Das naechste Bild uebertraegt wieder alles.
++    result = zehos_present(data->fd, (const uint32_t *)surface->pixels, surface->w, surface->h, surface->pitch / 4);
++    if (result == -EINTR) {
++        return true;
++    }
 +
 +    if (result == -EPIPE) {
 +        // Das Fenster wurde geschlossen, waehrend das Programm zeichnete.

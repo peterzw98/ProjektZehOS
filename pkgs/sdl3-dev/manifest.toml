@@ -3,6 +3,8 @@ id = "sdl3-dev"
 version = "3.4.22"
 release = 1
 runtime = "linux-x64-v1"
+# Lizenz gilt fuer den Inhalt dieses Pakets. libSDL3 linkt gegen libzehos (Paket libzehos, eigene Lizenz, derzeit
+# GPL-2.0-or-later; Wechsel auf LGPL in #888 offen): Wer ein SDL3-Programm weitergibt, beachtet auch die Lizenz von libzehos.
 license = "Zlib AND BSD-3-Clause AND SunPro"
 depends = ["sdl3>=3.4.22-r1", "musl-dev>=1.2.6-r3", "libzehos-dev>=1.0.0-r1"]
 
