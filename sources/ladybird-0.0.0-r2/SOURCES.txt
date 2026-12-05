@@ -1,6 +1,6 @@
 Quellen zu den nativen Paketen in catalog2 (Generation 1), Bau-Kopf ZehOS 0dea708f71cb2053fb461502c4cde50aeb00d7d8
 
-Alle Pakete wurden auf diesem Kopf mit den Rezepten unter pkgs/ gebaut (Kopien unter rezept/). Die Lizenztexte liegen in
+Alle Pakete wurden auf diesem Kopf mit den Rezepten unter pkgs/ gebaut (alle Rezepte: rezept/pkgs-0dea708f7.tar.gz; Bauwerkzeuge und Builder-Containerfile: rezept/zehos-werkzeuge-0dea708f7.tar.gz). Die Lizenztexte liegen in
 jedem Paket unter usr/share/licenses/<id>/. Pruefsummen aller Dateien dieses Ordners: SHA256SUMS. Wie man Ladybird mit
 einer geaenderten LGPL-Bibliothek neu baut: REBUILD.md.
 
@@ -8,20 +8,24 @@ ladybird 0.0.0-r2 (BSD-2-Clause)
   Quelle: ladybird/ladybird-6fba5b78a1043fe93b3451204e04dcc0e3bd983a.tar.gz
           (Upstream https://codeload.github.com/LadybirdBrowser/ladybird/tar.gz/6fba5b78a1043fe93b3451204e04dcc0e3bd983a,
           SHA-256 28adad1c17dc31c0d1b7f6e95dc86e572c8863238a26f47823269498a688e4f5)
-  ZehOS-Patches, Bauskripte, Builder: rezept/pkgs-ladybird-0dea708f7.tar.gz
+  ZehOS-Patches, Bauskripte, Builder: pkgs/ladybird in rezept/pkgs-0dea708f7.tar.gz
   Statisch eingebunden unter LGPL (Quellarchive unveraendert wie gebaut unter lgpl/, vcpkg-Portrezepte samt Patches
   unter ports/, vcpkg-Baseline 8f363bdc11359ede4bc51e5eb32a2617538049c8):
     FFmpeg n9.0.2      LGPL-2.1-or-later  lgpl/ffmpeg-ffmpeg-n9.0.2.tar.gz
                        SHA-256 6e374ed621e48faa40639307dff48ba6fe574a509977956d2cce9669b7cc27e9
-                       (Compositor, Hub, MediaServer, VideoDecoderServer, WebContent)
+                       (Compositor, Hub, MediaServer, VideoDecoderServer, WebContent, ladybird-zehos)
     libidn2 2.3.7      LGPL-3.0-or-later  lgpl/libidn2-2.3.7.tar.gz
                        SHA-256 4c21a791b610b9519b9d0e12b8097bf2f359b12f8dd92647611a929e6bfd7d64
-                       (AudioServer, ImageDecoder, RequestServer, SystemProbe, WebDriver)
+                       (AudioServer, Compositor, Hub, ImageDecoder, MediaServer, RequestServer, SystemProbe,
+                       VideoDecoderServer, WebContent, WebDriver, ladybird-zehos)
     libunistring 1.2   LGPL-3.0-or-later  lgpl/libunistring-1.2.tar.xz
                        SHA-256 632bd65ed74a881ca8a0309a1001c428bd1cbd5cd7ddbf8cedcd2e65f4dcdc44
                        (wie libidn2)
   build/: Linkzeile je Programm (nr3/linkline-*.txt, Container-Pfade unter /work), nr3.json, Lizenzinventar des
   Baus (elf-und-lizenzen.txt), Ergebnis der Relink-Probe (relink.txt), vcpkg-Commit (vcpkg-commit.txt).
+  Die beiden Pruefungen liefen mit den Skripten aus ZehOS-Branch fix/lb-relink-zehos @9b406eb6b, die auch das
+  Fenster-Frontend ladybird-zehos erfassen. js und WebRTCClient enthalten keinen LGPL-Anteil (keine der Archive auf
+  ihrer Linkzeile, relink.txt fuehrt sie deshalb nicht).
   Weitere statisch eingebundene vcpkg-Ports sind permissiv; Liste und Lizenztexte im Paket ladybird-libs unter
   usr/share/licenses/ladybird-libs/.
 
@@ -36,10 +40,10 @@ libcxx 15.2.0-r5           GPL-3.0-or-later WITH GCC-exception-3.1; libstdc++ un
                            Quelle: gcc/gcc-15.2.0.tar.xz.part-* (zusammengesetzt SHA-256
                            438fd996826b0c82485a29da03a72d71d6e3541a83ec702df4271f6fe025d24e) und Alpines APKBUILD mit
                            Patches: gcc/aports-gcc-fd4fecacbfd0cd40be42efa3c9d72bc03a88428c.tar.gz (aports 3.24-stable,
-                           main/gcc). Rezept: rezept/pkgs-libcxx-0dea708f7.tar.gz.
+                           main/gcc). Rezept: pkgs/libcxx in rezept/pkgs-0dea708f7.tar.gz.
 openssl 3.5.9-r2           Apache-2.0; openssl-3.5.9.tar.gz und Alpine-Patches laut pkgs/openssl/package.toml am Bau-Kopf.
 libcurl 8.23.0-r2          curl AND (Apache-2.0 OR GPL-2.0-or-later), mbedTLS unter Apache-2.0 gewaehlt; curl-8.23.0.tar.xz
                            und mbedtls-3.6.8.tar.bz2 laut pkgs/libcurl/package.toml am Bau-Kopf.
 ca-certificates 2026.10.20-r1  MPL-2.0; ca-certificates-bundle-20261020-r0.apk (Alpine v3.24) laut
                            pkgs/ca-certificates/package.toml am Bau-Kopf.
-libzehos 1.0.0-r1          GPL-2.0-or-later; eigene Quelle: rezept/pkgs-libzehos-0dea708f7.tar.gz.
+libzehos 1.0.0-r1          GPL-2.0-or-later; eigene Quelle: pkgs/libzehos in rezept/pkgs-0dea708f7.tar.gz.

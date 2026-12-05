@@ -2,111 +2,121 @@
 == AudioServer ==
 8377b3603167467579b45b7a0108763a40d19b5b39ac34120897e2f7931ce65b  /work/build/bin/AudioServer
       [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
-	/lib/ld-musl-x86_64.so.1 (0x76e8bf42d000)
-	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x76e8bec00000)
-	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x76e8bf3f9000)
-	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x76e8bf42d000)
+	/lib/ld-musl-x86_64.so.1 (0x75f3ca209000)
+	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x75f3c9a00000)
+	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x75f3ca1d5000)
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x75f3ca209000)
 
 == Compositor ==
 f6dc1172954abd6262d5f0e5c23116dfdfa1597e8f3df0ca09e07b0b13ccfdb8  /work/build/bin/Compositor
       [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
-	/lib/ld-musl-x86_64.so.1 (0x79f09d1db000)
-	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x79f09b800000)
-	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x79f09d1a7000)
-	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x79f09d1db000)
+	/lib/ld-musl-x86_64.so.1 (0x796ab59dc000)
+	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x796ab4000000)
+	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x796ab59a8000)
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x796ab59dc000)
 
 == Hub ==
 2fb4032c2333ee862271a440de11baf99de37a19fdbb8fe948941f5b4384de35  /work/build/bin/Hub
       [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
-	/lib/ld-musl-x86_64.so.1 (0x700258b58000)
-	libcrypto.so.3 => /work/sysroot/usr/lib/libcrypto.so.3 (0x700256e00000)
-	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x700256a00000)
-	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x700258b24000)
-	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x700258b58000)
+	/lib/ld-musl-x86_64.so.1 (0x766b9408b000)
+	libcrypto.so.3 => /work/sysroot/usr/lib/libcrypto.so.3 (0x766b92200000)
+	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x766b91e00000)
+	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x766b94057000)
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x766b9408b000)
 
 == ImageDecoder ==
 e68d036951cd828cba9d9452a03cd0e1a9249d12fbf96e9035e5ae6d609a8b68  /work/build/bin/ImageDecoder
       [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
-	/lib/ld-musl-x86_64.so.1 (0x760d0899c000)
-	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x760d07a00000)
-	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x760d08968000)
-	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x760d0899c000)
+	/lib/ld-musl-x86_64.so.1 (0x736f90238000)
+	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x736f8f400000)
+	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x736f90204000)
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x736f90238000)
 
 == MediaServer ==
 7337b60177420c210ff2f182c23332f7d8d147f257fb3b2f1a2b664909cc95ac  /work/build/bin/MediaServer
       [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
-	/lib/ld-musl-x86_64.so.1 (0x745f3b773000)
-	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x745f3a600000)
-	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x745f3b73f000)
-	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x745f3b773000)
+	/lib/ld-musl-x86_64.so.1 (0x7044e6118000)
+	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x7044e5000000)
+	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x7044e60e4000)
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x7044e6118000)
 
 == RequestServer ==
 626a7c9ca661f304a5b6ed9c11e47713db39dfc9f101f58e7b9374a8b5dbbeaa  /work/build/bin/RequestServer
       [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
-	/lib/ld-musl-x86_64.so.1 (0x7b4fa51d9000)
-	libcurl.so.4 => /work/sysroot/usr/lib/libcurl.so.4 (0x7b4fa505f000)
-	libssl.so.3 => /work/sysroot/usr/lib/libssl.so.3 (0x7b4fa48f0000)
-	libcrypto.so.3 => /work/sysroot/usr/lib/libcrypto.so.3 (0x7b4fa4200000)
-	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x7b4fa3e00000)
-	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x7b4fa48c4000)
-	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x7b4fa51d9000)
-	libcurl.so.4 => /work/sysroot/usr/lib/libcurl.so.4 (0x7b4fa505f000)
-	libssl.so.3 => /work/sysroot/usr/lib/libssl.so.3 (0x7b4fa48f0000)
-	libcrypto.so.3 => /work/sysroot/usr/lib/libcrypto.so.3 (0x7b4fa4200000)
+	/lib/ld-musl-x86_64.so.1 (0x7ec891b89000)
+	libcurl.so.4 => /work/sysroot/usr/lib/libcurl.so.4 (0x7ec89128e000)
+	libssl.so.3 => /work/sysroot/usr/lib/libssl.so.3 (0x7ec891a71000)
+	libcrypto.so.3 => /work/sysroot/usr/lib/libcrypto.so.3 (0x7ec890c00000)
+	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x7ec890800000)
+	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x7ec891262000)
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x7ec891b89000)
+	libcurl.so.4 => /work/sysroot/usr/lib/libcurl.so.4 (0x7ec89128e000)
+	libssl.so.3 => /work/sysroot/usr/lib/libssl.so.3 (0x7ec891a71000)
+	libcrypto.so.3 => /work/sysroot/usr/lib/libcrypto.so.3 (0x7ec890c00000)
 
 == SystemProbe ==
 aa9b547091dbe4ea6e42594b16dc4cc66a5699c00f14b98674b817b972e5b5f2  /work/build/bin/SystemProbe
       [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
-	/lib/ld-musl-x86_64.so.1 (0x799b6e5e5000)
-	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x799b6e000000)
-	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x799b6e42e000)
-	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x799b6e5e5000)
+	/lib/ld-musl-x86_64.so.1 (0x709a93f8c000)
+	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x709a93a00000)
+	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x709a93dd5000)
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x709a93f8c000)
 
 == VideoDecoderServer ==
 5c69c31a457b38714d3f329d3c5401cae3991c857b6c0fbc42d260a4f57f7b74  /work/build/bin/VideoDecoderServer
       [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
-	/lib/ld-musl-x86_64.so.1 (0x77dde9b6b000)
-	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x77dde8c00000)
-	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x77dde9b37000)
-	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x77dde9b6b000)
+	/lib/ld-musl-x86_64.so.1 (0x7f3adecbd000)
+	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x7f3adde00000)
+	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x7f3adec89000)
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x7f3adecbd000)
 
 == WebContent ==
 b64315dc70cd21b14a41e4b35700ae14270a8248729d86a385b7c1d4d241889d  /work/build/bin/WebContent
       [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
-	/lib/ld-musl-x86_64.so.1 (0x7735e169f000)
-	libcrypto.so.3 => /work/sysroot/usr/lib/libcrypto.so.3 (0x7735da800000)
-	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x7735da400000)
-	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x7735e166b000)
-	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x7735e169f000)
+	/lib/ld-musl-x86_64.so.1 (0x75e528837000)
+	libcrypto.so.3 => /work/sysroot/usr/lib/libcrypto.so.3 (0x75e521a00000)
+	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x75e521600000)
+	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x75e528803000)
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x75e528837000)
 
 == WebDriver ==
 8500fb4aca94ec73f37b6392b2e23918c37741c0ef53ce9ba95c14250d2d39bb  /work/build/bin/WebDriver
       [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
-	/lib/ld-musl-x86_64.so.1 (0x714320eab000)
-	libcrypto.so.3 => /work/sysroot/usr/lib/libcrypto.so.3 (0x714320200000)
-	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x71431fe00000)
-	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x714320e77000)
-	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x714320eab000)
+	/lib/ld-musl-x86_64.so.1 (0x7d44664f5000)
+	libcrypto.so.3 => /work/sysroot/usr/lib/libcrypto.so.3 (0x7d4465800000)
+	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x7d4465400000)
+	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x7d44664c1000)
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x7d44664f5000)
 
 == WebRTCClient ==
 d0f2b74470103e4c4cbfc197397477b2efa289ce56feae4faef64824bd15fbc5  /work/build/bin/WebRTCClient
       [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
-	/lib/ld-musl-x86_64.so.1 (0x7f8c75095000)
-	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x7f8c74000000)
-	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x7f8c75061000)
-	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x7f8c75095000)
+	/lib/ld-musl-x86_64.so.1 (0x787da85f0000)
+	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x787da7600000)
+	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x787da85bc000)
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x787da85f0000)
 
 == js ==
 c6bd390bbae81e9a6951afe840cb3b1b6c5b1fa357c760f9b32e98b5099d0582  /work/build/bin/js
       [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
-	/lib/ld-musl-x86_64.so.1 (0x7c314c578000)
-	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x7c314b000000)
-	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x7c314c544000)
-	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x7c314c578000)
+	/lib/ld-musl-x86_64.so.1 (0x74d5689d1000)
+	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x74d567400000)
+	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x74d56899d000)
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x74d5689d1000)
+
+== ladybird-zehos ==
+3da0ab3bd798867a6c3b951a75e3bffa4e5994d76f01d4fdce68bf154f386337  /work/build/bin/ladybird-zehos
+      [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
+	/lib/ld-musl-x86_64.so.1 (0x72a15fd50000)
+	libzehos.so.1 => /work/sysroot/usr/lib/libzehos.so.1 (0x72a15fd43000)
+	libcrypto.so.3 => /work/sysroot/usr/lib/libcrypto.so.3 (0x72a15e000000)
+	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x72a15dc00000)
+	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x72a15fd17000)
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x72a15fd50000)
 
 curl-Header /work/sysroot/usr/include/curl/curl.h
 
-ELF-Ziele 12
+ELF-Ziele 13
 Statische vcpkg-Archive je Ziel
 AudioServer	lib/libicudata.a
 AudioServer	lib/libicui18n.a
@@ -348,6 +358,33 @@ js	lib/libicuuc.a
 js	lib/libmimalloc-secure.a
 js	lib/libsimdutf.a
 js	lib/libzmij.a
+ladybird-zehos	lib/libavcodec-ladybird.a
+ladybird-zehos	lib/libavutil-ladybird.a
+ladybird-zehos	lib/libbrotlicommon.a
+ladybird-zehos	lib/libbrotlidec.a
+ladybird-zehos	lib/libbz2.a
+ladybird-zehos	lib/libdav1d.a
+ladybird-zehos	lib/libexpat.a
+ladybird-zehos	lib/libfontconfig.a
+ladybird-zehos	lib/libfreetype.a
+ladybird-zehos	lib/libharfbuzz.a
+ladybird-zehos	lib/libicudata.a
+ladybird-zehos	lib/libicui18n.a
+ladybird-zehos	lib/libicuuc.a
+ladybird-zehos	lib/libidn2.a
+ladybird-zehos	lib/libjpeg.a
+ladybird-zehos	lib/libmimalloc-secure.a
+ladybird-zehos	lib/libopus.a
+ladybird-zehos	lib/libpng16.a
+ladybird-zehos	lib/libpsl.a
+ladybird-zehos	lib/libsimdutf.a
+ladybird-zehos	lib/libsqlite3.a
+ladybird-zehos	lib/libswresample-ladybird.a
+ladybird-zehos	lib/libunistring.a
+ladybird-zehos	lib/libwoff2common.a
+ladybird-zehos	lib/libwoff2dec.a
+ladybird-zehos	lib/libz.a
+ladybird-zehos	lib/libzmij.a
 
 38 statische vcpkg-Archive aus 27 Ports
 angle	bf4da21bd20bcfb5b60b7ecc67fa864a79be049e21d6178076887f178dd6c71a
