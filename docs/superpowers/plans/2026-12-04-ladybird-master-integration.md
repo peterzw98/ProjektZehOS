@@ -190,6 +190,11 @@ Bau je `-p:ZehOSLinuxRun=true -p:ZehOSWasm=true` mit Testschlüssel, `-warnaserr
 | `--single-path` | `ZehOSRevokeProbe=nopoll` | `94729b93e516474d053aad49d3ee4b51e2432a82bdac6b1002c0ce583389a6e9` | PASS (281 s); Einzelnachweis: reboot und shutdown je über die Energieaktion, `disk unmount` über `BeforeUnmount`, keine Zeile der Hauptschleife |
 | `--expect leak` | `ZehOSRevokeProbe=nosave` | `9e00a75ec613fa507b2ecb7a0a275acc7262a35bd52d3f4d23cb369e3741f562` | PASS (280 s); Positivkontrolle: ohne Speicherweg las bob nach jedem Neustart den ersetzten Inhalt |
 
+Vorlauf auf dem Branch-Kopf `cc510911a` (vor dem Merge in die Story, Pin smp.19, KVM, MSI): 5/5 PASS, `nopoll` smp1 und smp4 mit
+Einzelnachweis je Weg (Energieaktion 3×, `BeforeUnmount` 1×, Hauptschleife 0×), `nosave` smp1 als Positivkontrolle, normal smp1 und smp4
+mit Rücknahme von 3 Einträgen; 5 Bauten `-warnaserror` ohne Warnung. Gegenbeleg auf `cd1e02913` (dieselben drei Läufe, HPz) fährt
+agent-laser-fable; Ergebnis steht noch aus und wird hier nachgetragen.
+
 Nicht geprüft: smp1 und TCG mit diesem Kopf, Abbruchpfad bei
 Speicherfehler (von der Probe nicht abgedeckt), VMware.
 
