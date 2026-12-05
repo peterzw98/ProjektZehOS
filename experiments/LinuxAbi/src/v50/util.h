@@ -14,4 +14,6 @@
 /* Bricht mit Exitcode 2 ab, wenn eine Voraussetzung des Programms selbst fehlt;
  * das ist dann auch im Vergleich ein Unterschied. */
 #define NEED(cond) do { if (!(cond)) { printf("NEED fehlgeschlagen: %s Zeile %d errno=%d\n", #cond, __LINE__, errno); exit(2); } } while (0)
+/* Selbstpruefung: Die Suite vergleicht bei Saetzen ohne Erwartungsdatei nur den Status; ein falscher Pruefwert endet deshalb mit Exit 1. */
+#define CHECKEXIT(ok) do { if (!(ok)) { printf("Pruefung fehlgeschlagen\n"); exit(1); } } while (0)
 #endif

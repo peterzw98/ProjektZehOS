@@ -14,7 +14,13 @@ int main(void)
     for (;;)
     {
         ssize_t w = write(fd, buf, sizeof buf);
-        if (w != (ssize_t)sizeof buf) { SHOWI("fehler", errno); SHOW("mehr als 32 MiB", total > (32UL << 20)); return 0; }
+        if (w != (ssize_t)sizeof buf) 
+        {
+            SHOWI("fehler", errno);
+            SHOW("mehr als 32 MiB", total > (32UL << 20));
+            CHECKEXIT(total > (32UL << 20));
+            return 0;
+        }
         total += sizeof buf;
         if ((total & ((32UL << 20) - 1)) == 0) printf("MiB=%lu\n", total >> 20);
     }
