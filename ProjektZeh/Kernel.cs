@@ -795,16 +795,6 @@ public sealed class Kernel : Sys.Kernel
             return ResultErr.CreateFailure(ResultCode.Failure,
                 "cause='PowerUnsupported' message='Cosmos unterstuetzt auf diesem System keine Energieaktionen.'");
         }
-#if ZEHOS_LINUX_RUN
-        // Vorgemerkte Ruecknahmen leben nur im Speicher: vor dem Ausschalten einmal ohne Drossel verarbeiten und speichern, sonst gaelte
-        // nach dem Neustart die alte Freigabe fuer den neuen Inhalt. Scheitert das Speichern, haelt es die Energieaktion nicht auf
-        // (eine volle oder defekte Platte darf das Ausschalten nicht verhindern); die Zeile im Protokoll nennt den Verlust.
-        if (accounts.Access.HasPendingRevocations && accounts.Access.IsReady && accounts.IsDataMounted())
-        {
-            var flushed = accounts.Access.ProcessPendingRevocations(out _);
-            if (!flushed.IsOK()) systemLog.Error("Storage", $"Freigaben ersetzter Downloads vor der Energieaktion nicht gespeichert; nach dem Neustart gelten die alten: {flushed.Message}");
-        }
-#endif
 #if ZEHOS_ROOT_MIGRATION
         // 4.5: StopAll wuerde eine laufende Migration still abbrechen; sie wird ausdruecklich mit system cancel beendet.
         bool stranded = CosmosMigrationService.StrandedReason != null;
@@ -822,6 +812,19 @@ public sealed class Kernel : Sys.Kernel
 #endif
             return ResultErr.CreateFailure(ResultCode.Failure, "Hintergrundaufgaben laufen noch; Energieaktion abgebrochen.");
         }
+#if ZEHOS_LINUX_RUN
+        // Vorgemerkte Ruecknahmen leben nur im Speicher: vor dem Ausschalten einmal ohne Drossel verarbeiten und speichern, sonst gaelte
+        // nach dem Neustart die alte Freigabe fuer den neuen Inhalt. Scheitert das Speichern, haelt es die Energieaktion nicht auf
+        // (eine volle oder defekte Platte darf das Ausschalten nicht verhindern); die Zeile im Protokoll nennt den Verlust.
+        // Erst nach StopAll und direkt vor dem Aushaengen: Was ein Programm bis hierher noch umbenennt, ist dabei. Ein Programm mit Home
+        // haelt /data, das Aushaengen scheitert dann und die Hauptschleife verarbeitet weiter; offen bleibt nur ein Programm, das zwischen
+        // dieser Stelle und dem Aushaengen einen Namen aendert und endet.
+        if (accounts.Access.HasPendingRevocations && accounts.Access.IsReady && accounts.IsDataMounted())
+        {
+            var flushed = accounts.Access.ProcessPendingRevocations(out _);
+            if (!flushed.IsOK()) systemLog.Error("Storage", $"Freigaben ersetzter Downloads vor der Energieaktion nicht gespeichert; nach dem Neustart gelten die alten: {flushed.Message}");
+        }
+#endif
         ResultErr unmounted;
 #if ZEHOS_ROOT_MIGRATION
         // Nach gescheitertem Zurueckhaengen haengt /data hoechstens ueber den Lese-Wrapper; dort ist nichts zu schreiben, und

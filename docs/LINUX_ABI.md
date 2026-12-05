@@ -801,7 +801,9 @@ Plattformunabhängig in `ProjektZeh/Processes/Syscalls/LinuxFileLocks.cs` (Tabel
   auf dem Pfad und darunter nur der Eigentümer; die Freigaben des alten Inhalts gelten nicht für den Ersatz. Die Verarbeitung ersetzt den Eintrag durch einen nur für den
   Eigentümer (oder entfernt ihn, wenn der Pfad fehlt) und speichert einmal; scheitert das, bleibt es gesperrt und wird wiederholt. Die Menge ist je Ordner auf 4096 Pfade
   begrenzt (darüber gilt der ganze Ordner) und überlebt Abmelden, Aushängen und Neuladen der Rechte; nur ein Neustart verliert sie, bis zum nächsten erfolgreichen
-  Speichern (etwa eine Sekunde bei gesunder Platte). Grenze: Überschreibt ein Programm eine vorhandene, freigegebene Datei an Ort und Stelle (öffnen, kürzen, schreiben),
+  Speichern (etwa eine Sekunde bei gesunder Platte). `shutdown` und `reboot` verarbeiten und speichern die Menge nach dem Stopp der Hintergrundaufgaben und direkt vor
+  dem Aushängen; verloren geht sie dann nur noch, wenn dieses Speichern scheitert (Zeile im Protokoll), bei einem Ausfall ohne Energieaktion (Reset, Stromausfall, Panik)
+  oder wenn ein Programm zwischen dem Speichern und dem Aushängen noch einen Namen ändert und endet. Nach dem Neustart gilt in diesen Fällen die alte Freigabe. Grenze: Überschreibt ein Programm eine vorhandene, freigegebene Datei an Ort und Stelle (öffnen, kürzen, schreiben),
   bleibt die Freigabe; der Benutzer hat diesen Namen freigegeben, und das Programm handelt mit seinen Rechten.
 
 ## Dateiseiten erst beim Zugriff (V30)
