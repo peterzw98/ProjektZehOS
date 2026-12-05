@@ -48,4 +48,8 @@ else
     cp -R /tmp/stage/usr/lib/cmake/SDL2 "$out/usr/lib/cmake/"
     cp /tmp/stage/usr/share/aclocal/sdl2.m4 "$out/usr/share/aclocal/"
     cp /tmp/stage/usr/lib/libSDL2main.a /tmp/stage/usr/lib/libSDL2_test.a "$out/usr/lib/"
+    # libSDL2_test.a enthaelt src/test/SDL_test_md5.c (RSA-MD5-Referenzcode); dessen Hinweis muss in Kopien und Binaerdateien
+    # erhalten bleiben und steht nicht in LICENSE.txt, deshalb als eigene Datei (Kommentarblock Z. 30-52).
+    sed -n '30,52p' sdl2-compat-2.32.74/src/test/SDL_test_md5.c > "$out/usr/share/licenses/$id/md5-NOTICE"
+    grep -q 'These notices must be retained' "$out/usr/share/licenses/$id/md5-NOTICE" || { echo 'Baufehler: MD5-Hinweis fehlt.' >&2; exit 1; }
 fi

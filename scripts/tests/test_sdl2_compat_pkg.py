@@ -34,7 +34,7 @@ class Sdl2CompatRecipeTests(unittest.TestCase):
         self.assertEqual((lib["id"], dev["id"]), ("sdl2-compat", "sdl2-compat-dev"))
         self.assertEqual((lib["version"], dev["version"]), ("2.32.74", "2.32.74"))
         self.assertEqual(lib["license"], "Zlib")
-        self.assertEqual(dev["license"], "Zlib")
+        self.assertEqual(dev["license"], "Zlib AND RSA-MD")
         # libSDL3.so.0 laedt sdl2-compat per dlopen; ohne das Paket sdl3 startet kein SDL2-Programm.
         self.assertIn("sdl3>=3.4.22-r1", lib["depends"])
         self.assertIn("sdl2-compat>=2.32.74-r1", dev["depends"])
@@ -48,6 +48,14 @@ class Sdl2CompatRecipeTests(unittest.TestCase):
         self.assertIn("-DSDL2COMPAT_X11=OFF", build)
         self.assertIn('[ "$needed" = "libc.musl-x86_64.so.1 " ]', build)
         self.assertIn('LICENSE.txt "$out/usr/share/licenses/$id/LICENSE.txt"', build)
+
+    def test_dev_ships_md5_notice(self):
+        # libSDL2_test.a enthaelt SDL_test_md5.c (RSA Data Security); der Hinweis muss mitgeliefert werden.
+        build = (LIB / "build.sh").read_text(encoding="utf-8")
+        self.assertIn("libSDL2_test.a", build)
+        self.assertIn("sdl2-compat-2.32.74/src/test/SDL_test_md5.c", build)
+        self.assertIn('"$out/usr/share/licenses/$id/md5-NOTICE"', build)
+        self.assertIn("These notices must be retained", build)
 
 
 if __name__ == "__main__":
