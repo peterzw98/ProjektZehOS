@@ -94,9 +94,13 @@ internal sealed class FileAccessControl
         return ResultErr.CreateSuccess();
     }
 
-    // Unter einer offenen Rücknahme (siehe Revoke) zählt nur der Eigentümer: Freigaben und "*" gehören zum alten Inhalt des Namens.
+    // Unter einer offenen Rücknahme (siehe Revoke) gehört der Eintrag zum alten Inhalt des Namens: Freigaben und "*" zählen nicht, und
+    // auch sein Eigentümer nur, wenn ihm der Ordner gehört, in dem das Programm schreibt. Ein fremder Eigentümereintrag (Start durch
+    // einen Administrator) gäbe sonst dem früheren Eigentümer den Ersatz frei, bis die Verarbeitung den Eintrag entfernt.
     private bool Passes(FilePermissions rights, string userId, string path, FilePermission permission) =>
-        IsRevocationPending(path) ? rights.OwnerId == userId : rights.Allows(userId, permission) || rights.Allows("*", permission);
+        IsRevocationPending(path, out string? root)
+            ? rights.OwnerId == userId && entries.TryGetValue(root!, out var rootRights) && rootRights.OwnerId == userId
+            : rights.Allows(userId, permission) || rights.Allows("*", permission);
 
     public bool IsManagedPath(string path)
     {
@@ -234,8 +238,9 @@ internal sealed class FileAccessControl
         }
     }
 
-    private bool IsRevocationPending(string path)
+    private bool IsRevocationPending(string path, out string? pendingRoot)
     {
+        pendingRoot = null;
         if (!HasPendingRevocations) return false;
         lock (pendingGate)
         {
@@ -243,12 +248,32 @@ internal sealed class FileAccessControl
             {
                 string prefix = Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar;
                 if (!path.StartsWith(prefix, comparison)) continue;
+                pendingRoot = root;
                 if (entry.AllStamp != 0) return true;
                 for (string? current = path; current != null && !string.Equals(current, root, comparison); current = Path.GetDirectoryName(current))
                     if (entry.Paths.ContainsKey(current)) return true;
             }
         }
+        pendingRoot = null;
         return false;
+    }
+
+    /// <summary>
+    /// Vor dem Aushängen und vor einer Energieaktion: verarbeitet und speichert offene Rücknahmen sofort. Die Menge lebt nur im Speicher;
+    /// ein Neustart mit ungesicherter Menge lüde die alte Freigabe für den neuen Inhalt. <paramref name="required"/> (Energieaktion):
+    /// Lässt sich gerade nicht speichern, weil das Laufwerk fehlt oder die Verwaltung gesperrt ist, ist das ein Fehler. Ohne
+    /// <paramref name="required"/> (Aushängen) darf es dann weitergehen: Die Menge bleibt im Speicher, und ein gesperrter Stand lässt sich
+    /// nur über Aus- und Einhängen neu laden. Ein gescheitertes Speichern ist immer ein Fehler.
+    /// </summary>
+    internal ResultErr SavePendingRevocations(bool dataMounted, bool required)
+    {
+        if (!HasPendingRevocations) return ResultErr.CreateSuccess();
+        if (!IsReady || !dataMounted)
+            return !required ? ResultErr.CreateSuccess() : ResultErr.CreateFailure(ResultCode.Failure,
+                "cause='RevocationsUnsaved' message='Zurueckgenommene Freigaben in Downloads sind noch nicht gespeichert; Datenlaufwerk einhaengen, anmelden und erneut versuchen.'");
+        var saved = ProcessPendingRevocations(out _);
+        return saved.IsOK() ? saved : ResultErr.CreateFailure(ResultCode.Failure,
+            $"Zurueckgenommene Freigaben in Downloads liessen sich nicht speichern; Platz auf dem Datenlaufwerk schaffen oder eine laufende Migration abwarten und erneut versuchen. Ursache: {saved.Message}");
     }
 
     /// <summary>
@@ -335,7 +360,7 @@ internal sealed class FileAccessControl
         if (!IsReady || !entries.TryGetValue(source, out var rights) || !IsManagedPath(target) || entries.ContainsKey(target)) return Denied();
         // Sind die Freigaben der Quelle schon zurückgenommen, aber noch nicht verarbeitet, wandern sie nicht an den neuen Namen mit
         // (dort wäre nichts vorgemerkt, und die alte Freigabe gälte wieder).
-        entries.Add(target, IsRevocationPending(source) ? new FilePermissions(rights.OwnerId) : rights);
+        entries.Add(target, IsRevocationPending(source, out _) ? new FilePermissions(rights.OwnerId) : rights);
         var result = Persist?.Invoke() ?? Denied();
         if (IsFull(result)) entries.Remove(target);
         else if (!result.IsOK()) Lock();

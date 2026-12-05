@@ -23,7 +23,7 @@ public sealed class ProcessRootRevocationTests
         public string Home, Downloads, Shared, Outside;
         public FileAccessControl Access;
         public FileService Alice, Bob, Admin;
-        public DirectoryFileStore Store;
+        public DirectoryFileStore? Store; // nur auf Unix-Hosts: DirectoryFileStore.Open verlangt eine Wurzel mit '/'
         public int Saves;
         public string Saved = "";
         public ResultErr SaveResult = ResultErr.CreateSuccess();
@@ -68,19 +68,94 @@ public sealed class ProcessRootRevocationTests
             Bob = new FileService(Root, access: Access, session: BobSession);
             Admin = new FileService(Root, access: Access, session: new UserSession("0", "admin", true, Root));
             // Verdrahtung wie im Kernel (CosmosLinuxRun.MountHome, Kernel): jeder gemeldete Name geht als absoluter Pfad an Revoke.
-            Store = DirectoryFileStore.Open(Downloads, new HostLinuxDiskLinks(), StringComparison.OrdinalIgnoreCase).Value!;
-            Store.NameChanged = name => Access.Revoke(Downloads, Downloads + Path.DirectorySeparatorChar + name.Replace('/', Path.DirectorySeparatorChar));
+            if (!OperatingSystem.IsWindows())
+            {
+                var opened = DirectoryFileStore.Open(Downloads, new HostLinuxDiskLinks(), StringComparison.OrdinalIgnoreCase);
+                Assert.IsTrue(opened.IsOK(), "DirectoryFileStore.Open");
+                Store = opened.Value!;
+                Store.NameChanged = Report;
+            }
+
             Saves = 0;
         }
 
         public bool BobReads(string path) => Bob.ReadBytes(path, 100).IsOK();
         public bool AliceReads(string path) => Alice.ReadBytes(path, 100).IsOK();
 
+        // Meldeweg des Stores (NameChanged): jeder Name relativ zu Downloads mit '/' geht als absoluter Pfad an Revoke.
+        private void Report(string name) =>
+            Access.Revoke(Downloads, Downloads + Path.DirectorySeparatorChar + name.Replace('/', Path.DirectorySeparatorChar));
+
+        private string Host(string name) => Path.Combine(Downloads, name.Replace('/', Path.DirectorySeparatorChar));
+
+        // Änderungen des Programms: auf Unix über den echten Store (er meldet unter StorageLock), auf Windows mit System.IO
+        // und derselben Meldung von Hand, damit die Rechtelogik auch dort läuft.
+        public void Create(string name)
+        {
+            if (Store != null)
+            {
+                Assert.AreEqual(0L, Store.CreateFile(name, 0x180, out var file));
+                file!.Close();
+                return;
+            }
+
+            File.WriteAllBytes(Host(name), Array.Empty<byte>());
+            Report(name);
+        }
+
         public void Replace(string name, string content)
         {
-            Assert.AreEqual(0L, Store.CreateFile(name, 0x180, out var file));
-            file!.Close();
-            File.WriteAllText(Path.Combine(Downloads, name), content);
+            Create(name);
+            File.WriteAllText(Host(name), content);
+        }
+
+        public void Delete(string name)
+        {
+            if (Store != null)
+            {
+                Assert.AreEqual(0L, Store.DeleteFile(name));
+                return;
+            }
+
+            File.Delete(Host(name));
+            Report(name);
+        }
+
+        public void Rename(string from, string to)
+        {
+            if (Store != null)
+            {
+                Assert.AreEqual(0L, Store.Rename(from, to));
+                return;
+            }
+
+            File.Move(Host(from), Host(to), true);
+            Report(from);
+            Report(to);
+        }
+
+        public void MakeDirectory(string name)
+        {
+            if (Store != null)
+            {
+                Assert.AreEqual(0L, Store.CreateDirectory(name, 0x1ED));
+                return;
+            }
+
+            Directory.CreateDirectory(Host(name));
+            Report(name);
+        }
+
+        public void RemoveDirectory(string name)
+        {
+            if (Store != null)
+            {
+                Assert.AreEqual(0L, Store.DeleteDirectory(name));
+                return;
+            }
+
+            Directory.Delete(Host(name));
+            Report(name);
         }
 
         // Zweiter Zustand aus dem Gespeicherten: so sähe ein neuer Start oder ein Wiedereinhängen die Rechte.
@@ -104,7 +179,7 @@ public sealed class ProcessRootRevocationTests
     {
         using var s = new Setup();
         Assert.IsTrue(s.BobReads(s.Shared), "Vorbedingung: die Freigabe gilt");
-        Assert.AreEqual(0L, s.Store.DeleteFile("shared.txt"));
+        s.Delete("shared.txt");
         s.Replace("shared.txt", "privat");
 
         Assert.IsFalse(s.BobReads(s.Shared), "Bob darf den Ersatz nicht lesen, obwohl nichts verarbeitet wurde");
@@ -120,7 +195,7 @@ public sealed class ProcessRootRevocationTests
     {
         using var s = new Setup();
         string old = s.Access.Serialize(); // enthält Bobs Freigabe
-        Assert.AreEqual(0L, s.Store.DeleteFile("shared.txt"));
+        s.Delete("shared.txt");
         s.Replace("shared.txt", "privat");
 
         // Kein AdoptLinuxHome (abgemeldet, /data fehlte): nur der nächste Start läuft die Zuordnung.
@@ -144,7 +219,7 @@ public sealed class ProcessRootRevocationTests
     public void FailedSaveKeepsPathsPendingAndDeniedAndRetriesWithoutNewChange()
     {
         using var s = new Setup();
-        Assert.AreEqual(0L, s.Store.DeleteFile("shared.txt"));
+        s.Delete("shared.txt");
         s.Replace("shared.txt", "privat");
         s.SaveResult = ResultErr.CreateFailure(ResultCode.Failure, "Platte voll");
 
@@ -169,7 +244,7 @@ public sealed class ProcessRootRevocationTests
     public void ProcessingWaitsWhileTheDriveIsBlockedOrTheRegistryNotReady()
     {
         using var s = new Setup();
-        Assert.AreEqual(0L, s.Store.DeleteFile("shared.txt"));
+        s.Delete("shared.txt");
         s.Replace("shared.txt", "privat");
 
         s.WriteBlocked = true;
@@ -191,11 +266,11 @@ public sealed class ProcessRootRevocationTests
     {
         using var s = new Setup();
         File.WriteAllText(Path.Combine(s.Downloads, "fremd.txt"), "ohne Eintrag");
-        Assert.AreEqual(0L, s.Store.Rename("fremd.txt", "shared.txt")); // ersetzt das Ziel durch Umbenennen
+        s.Rename("fremd.txt", "shared.txt"); // ersetzt das Ziel durch Umbenennen
         Assert.IsFalse(s.BobReads(s.Shared));
 
         using var t = new Setup();
-        Assert.AreEqual(0L, t.Store.Rename("shared.txt", "weg.txt"));
+        t.Rename("shared.txt", "weg.txt");
         t.Replace("shared.txt", "neu");
         Assert.IsFalse(t.BobReads(t.Shared), "neuer Inhalt unter dem alten Namen");
         Assert.IsFalse(t.BobReads(Path.Combine(t.Downloads, "weg.txt")), "der umbenannte Inhalt hat keinen Eintrag mehr");
@@ -219,11 +294,10 @@ public sealed class ProcessRootRevocationTests
         }
 
         Assert.IsTrue(s.BobReads(inner));
-        Assert.AreEqual(0L, s.Store.DeleteFile("sub/f.txt"));
-        Assert.AreEqual(0L, s.Store.DeleteDirectory("sub"));
-        Assert.AreEqual(0L, s.Store.CreateDirectory("sub", 0x1ED));
-        Assert.AreEqual(0L, s.Store.CreateFile("sub/f.txt", 0x180, out var file));
-        file!.Close();
+        s.Delete("sub/f.txt");
+        s.RemoveDirectory("sub");
+        s.MakeDirectory("sub");
+        s.Create("sub/f.txt");
         Assert.IsFalse(s.BobReads(inner), "der Oberordner ist vorgemerkt");
 
         Assert.IsTrue(s.Access.ProcessPendingRevocations(out int changed).IsOK());
@@ -290,8 +364,8 @@ public sealed class ProcessRootRevocationTests
     {
         using var s = new Setup();
         s.Replace("neu.txt", "x");
-        Assert.AreEqual(0L, s.Store.CreateDirectory("ordner", 0x1ED));
-        Assert.AreEqual(0L, s.Store.DeleteFile("neu.txt"));
+        s.MakeDirectory("ordner");
+        s.Delete("neu.txt");
         Assert.IsTrue(s.BobReads(s.Shared), "ein unberührter Name bleibt freigegeben");
 
         Assert.IsTrue(s.Access.ProcessPendingRevocations(out int changed).IsOK());
@@ -320,7 +394,7 @@ public sealed class ProcessRootRevocationTests
     public void MovingAPendingPathDoesNotCarryTheRevokedGrantAlong()
     {
         using var s = new Setup();
-        Assert.AreEqual(0L, s.Store.DeleteFile("shared.txt"));
+        s.Delete("shared.txt");
         s.Replace("shared.txt", "privat");
         string moved = Path.Combine(s.Downloads, "verschoben.txt");
 

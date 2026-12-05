@@ -172,6 +172,8 @@ public sealed class Kernel : Sys.Kernel
         Processes.LinuxHome.Revoke = (folder, name) =>
             accounts.Access.Revoke(folder, folder + System.IO.Path.DirectorySeparatorChar + name.Replace('/', System.IO.Path.DirectorySeparatorChar));
         Processes.LinuxHome.PollRevocations = ProcessLinuxRevocations;
+        // disk unmount: erst speichern, was noch vorgemerkt ist; scheitert das, bleibt /data eingehaengt und laesst sich aufraeumen.
+        storage.BeforeUnmount = () => accounts.Access.SavePendingRevocations(accounts.IsDataMounted(), required: false);
 #endif
         interactive = new InteractiveSession(CreateShell(desktopIdentity), () => CreateTerminalShell(desktopIdentity),
             () => new FileService(desktopIdentity.HomeDirectory ?? systemPaths.StartDirectory, access: accounts.Access, session: desktopIdentity,
@@ -795,16 +797,6 @@ public sealed class Kernel : Sys.Kernel
             return ResultErr.CreateFailure(ResultCode.Failure,
                 "cause='PowerUnsupported' message='Cosmos unterstuetzt auf diesem System keine Energieaktionen.'");
         }
-#if ZEHOS_LINUX_RUN
-        // Vorgemerkte Ruecknahmen leben nur im Speicher: vor dem Ausschalten einmal ohne Drossel verarbeiten und speichern, sonst gaelte
-        // nach dem Neustart die alte Freigabe fuer den neuen Inhalt. Scheitert das Speichern, haelt es die Energieaktion nicht auf
-        // (eine volle oder defekte Platte darf das Ausschalten nicht verhindern); die Zeile im Protokoll nennt den Verlust.
-        if (accounts.Access.HasPendingRevocations && accounts.Access.IsReady && accounts.IsDataMounted())
-        {
-            var flushed = accounts.Access.ProcessPendingRevocations(out _);
-            if (!flushed.IsOK()) systemLog.Error("Storage", $"Freigaben ersetzter Downloads vor der Energieaktion nicht gespeichert; nach dem Neustart gelten die alten: {flushed.Message}");
-        }
-#endif
 #if ZEHOS_ROOT_MIGRATION
         // 4.5: StopAll wuerde eine laufende Migration still abbrechen; sie wird ausdruecklich mit system cancel beendet.
         bool stranded = CosmosMigrationService.StrandedReason != null;
@@ -822,6 +814,31 @@ public sealed class Kernel : Sys.Kernel
 #endif
             return ResultErr.CreateFailure(ResultCode.Failure, "Hintergrundaufgaben laufen noch; Energieaktion abgebrochen.");
         }
+#if ZEHOS_LINUX_RUN
+        // Vorgemerkte Ruecknahmen leben nur im Speicher: vor dem Ausschalten einmal ohne Drossel verarbeiten und speichern, sonst gaelte
+        // nach dem Neustart die alte Freigabe fuer den neuen Inhalt. Solange sie ungesichert sind (Speichern scheitert, /data fehlt,
+        // Verwaltung gesperrt), bricht die Energieaktion ab und die Shell nennt den Grund (Review #862, Nachreview d0251df64).
+        // Erst nach StopAll und direkt vor dem Aushaengen: Was ein Programm bis hierher noch umbenennt, ist dabei. Ein Programm mit Home
+        // haelt /data, das Aushaengen scheitert dann und die Hauptschleife verarbeitet weiter; offen bleibt nur ein Programm, das zwischen
+        // dieser Stelle und dem Aushaengen einen Namen aendert und endet.
+        var revocations = accounts.Access.SavePendingRevocations(accounts.IsDataMounted(), required: true);
+#if ZEHOS_ROOT_MIGRATION
+        // Gestrandete Migration: /data haengt hoechstens lesend, Speichern kann nie gelingen, und der Neustart ist der einzige Ausweg.
+        if (!revocations.IsOK() && stranded)
+        {
+            systemLog.Error("Storage", $"Neustart trotz ungesicherter Ruecknahmen (Migration gestrandet); danach gelten die alten Freigaben: {revocations.Message}");
+            revocations = ResultErr.CreateSuccess();
+        }
+#endif
+        if (!revocations.IsOK())
+        {
+            systemLog.Error("Storage", $"Energieaktion abgebrochen: {revocations.Message}");
+#if !ZEHOS_INSTALLER
+            StartAutomaticNetwork();
+#endif
+            return revocations;
+        }
+#endif
         ResultErr unmounted;
 #if ZEHOS_ROOT_MIGRATION
         // Nach gescheitertem Zurueckhaengen haengt /data hoechstens ueber den Lese-Wrapper; dort ist nichts zu schreiben, und

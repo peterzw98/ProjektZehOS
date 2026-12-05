@@ -800,8 +800,11 @@ Plattformunabhängig in `ProjektZeh/Processes/Syscalls/LinuxFileLocks.cs` (Tabel
   (`ProcessPendingRevocations`, Hauptschleife, höchstens zweimal je Sekunde, auch während des Laufs und unabhängig von der Anmeldung), zählt für Nicht-Administratoren
   auf dem Pfad und darunter nur der Eigentümer; die Freigaben des alten Inhalts gelten nicht für den Ersatz. Die Verarbeitung ersetzt den Eintrag durch einen nur für den
   Eigentümer (oder entfernt ihn, wenn der Pfad fehlt) und speichert einmal; scheitert das, bleibt es gesperrt und wird wiederholt. Die Menge ist je Ordner auf 4096 Pfade
-  begrenzt (darüber gilt der ganze Ordner) und überlebt Abmelden, Aushängen und Neuladen der Rechte; nur ein Neustart verliert sie, bis zum nächsten erfolgreichen
-  Speichern (etwa eine Sekunde bei gesunder Platte). Grenze: Überschreibt ein Programm eine vorhandene, freigegebene Datei an Ort und Stelle (öffnen, kürzen, schreiben),
+  begrenzt (darüber gilt der ganze Ordner) und überlebt Abmelden, Aushängen und Neuladen der Rechte. `shutdown`, `reboot` und `disk unmount` verarbeiten und speichern die Menge zuerst und brechen mit einer
+  Meldung ab, solange das nicht gelingt: Speichern scheitert (Platz auf dem Datenlaufwerk schaffen), Rechteverwaltung gesperrt oder /data nicht eingehängt (`shutdown` und `reboot`;
+  `disk unmount` darf dann weitergehen, die Menge bleibt im Speicher und hält jede spätere Energieaktion auf, bis /data oder ein anderes Laufwerk eingehängt ist). Die Energieaktion läuft
+  nach dem Stopp der Hintergrundaufgaben und direkt vor dem Aushängen; ein Programm mit Home hält /data, sodass das Aushängen dann scheitert. Verloren geht die Menge nur noch
+  bei einem Ausfall ohne Energieaktion (Reset, Stromausfall, Panik); nach dem Neustart gilt dann die alte Freigabe. Grenze: Überschreibt ein Programm eine vorhandene, freigegebene Datei an Ort und Stelle (öffnen, kürzen, schreiben),
   bleibt die Freigabe; der Benutzer hat diesen Namen freigegeben, und das Programm handelt mit seinen Rechten.
 
 ## Dateiseiten erst beim Zugriff (V30)
