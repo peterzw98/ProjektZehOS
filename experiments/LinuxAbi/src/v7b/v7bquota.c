@@ -22,6 +22,8 @@ int main(void)
     ERR("write at 65 MiB", write(fd, "x", 1), ENOSPC);
     EQ("size", size_of(fd), 0);
     lseek(fd, 0, SEEK_SET);
+    int sfd = open("small", O_CREAT | O_RDWR | O_TRUNC, 0644);
+    TRUE("open small", sfd >= 0);
     long total = 0, r;
     int err = 0;
     for (;;) {
@@ -37,7 +39,7 @@ int main(void)
     EQ("pread last", pread(fd, &c, 1, total - 1), 1);
     TRUE("last byte q", c == 'q');
     EQ("close", close(fd), 0);
-    fd = open("small", O_CREAT | O_RDWR | O_TRUNC, 0644);
+    fd = sfd;
     ERR("write small (Kontingent voll)", write(fd, chunk, 1), ENOSPC);
     EQ("unlink big", unlink("big"), 0);
     EQ("write small (nach unlink)", write(fd, chunk, MiB), MiB);
