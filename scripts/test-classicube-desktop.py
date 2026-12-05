@@ -58,7 +58,8 @@ def quota_fillers(used: int, rest: int = QUOTA_REST) -> list[int]:
 
 def inject(raw: Path, folder: str, sizes: list[int], work: Path) -> None:
     """Kopiert Fuelldateien (Nullen) per mcopy in einen Ordner der FAT-Partition der Rohplatte."""
-    offset = struct.unpack_from("<I", raw.read_bytes()[:512], 446 + 8)[0] * 512
+    with raw.open("rb") as image:
+        offset = struct.unpack_from("<I", image.read(512), 446 + 8)[0] * 512
     for index, size in enumerate(sizes):
         source = work / f"quota-{index}.bin"
         with source.open("wb") as filler:
@@ -129,18 +130,20 @@ def fat16(raw: Path):
         return current
 
     def usage(path):
-        """Belegung eines Ordners wie AppSaveStore.Usage: (Bytes, Eintraege), Dateigroessen plus 32 KiB je Ordner,
-        ohne .zehos-Namen (Sicherungen des Dateidienstes)."""
+        """Belegung eines Ordners wie AppSaveStore.Usage: (Bytes, Eintraege), Dateigroessen plus 32 KiB je Ordner.
+        Ein .zehos-Name (Sicherung des Dateidienstes) zaehlt selbst nicht, sein Inhalt aber wie im Kernel schon."""
         total, count = 0, 0
         for name, attributes, _, size in entries(read(path)):
-            if name in (".", "..") or name.startswith(".zehos-") or attributes & 0x08:
+            if name in (".", "..") or attributes & 0x08:
                 continue
-            count += 1
+            hidden = name.startswith(".zehos-")
             if attributes & 0x10:
                 inner = usage(f"{path}/{name}")
-                total, count = total + QUOTA_DIRECTORY_BYTES + inner[0], count + inner[1]
-            else:
-                total += size
+                total, count = total + inner[0], count + inner[1]
+            if hidden:
+                continue
+            count += 1
+            total += QUOTA_DIRECTORY_BYTES if attributes & 0x10 else size
         return total, count
 
     def names(path):

@@ -14,6 +14,17 @@ spec.loader.exec_module(desktop)
 MiB = 1024 * 1024
 
 
+class QuotaLimitTests(unittest.TestCase):
+    def test_limits_match_app_save_store(self):
+        # Die Grenzen sind im Skript abgeschrieben; aendert AppSaveStore sie, soll dieser Test scheitern statt die Gastprobe.
+        source = (ROOT / "ProjektZeh/Storage/AppSave/AppSaveStore.cs").read_text(encoding="utf-8")
+        self.assertIn("TotalBytes = 64L * 1024 * 1024", source)
+        self.assertIn("FileBytes = 16 * 1024 * 1024", source)
+        self.assertIn("DirectoryBytes = 32 * 1024", source)
+        self.assertEqual((desktop.QUOTA_BYTES, desktop.QUOTA_FILE_BYTES, desktop.QUOTA_DIRECTORY_BYTES),
+                         (64 * MiB, 16 * MiB, 32 * 1024))
+
+
 class QuotaFillerTests(unittest.TestCase):
     def test_fillers_leave_rest_and_respect_file_limit(self):
         for used in (0, 1, 40 * 1024, 16 * MiB, 64 * MiB - desktop.QUOTA_REST - 1):
