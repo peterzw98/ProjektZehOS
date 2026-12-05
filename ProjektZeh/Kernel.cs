@@ -840,6 +840,7 @@ public sealed class Kernel : Sys.Kernel
             return ResultErr.CreateFailure(ResultCode.Failure, "Hintergrundaufgaben laufen noch; Energieaktion abgebrochen.");
         }
         bool forcedLoss = false; // --force hat ungesicherte Ruecknahmen uebergangen: das Aushaengen darf nicht noch einmal daran scheitern
+        string? lostRevocations = null; // Ursache des Verlusts; gemeldet erst, wenn die Energieaktion danach wirklich vorbereitet ist
 #if ZEHOS_LINUX_RUN
         // Vorgemerkte Ruecknahmen leben nur im Speicher: vor dem Ausschalten einmal ohne Drossel verarbeiten und speichern, sonst gaelte
         // nach dem Neustart die alte Freigabe fuer den neuen Inhalt. Solange sie ungesichert sind (Speichern scheitert, /data fehlt,
@@ -850,20 +851,14 @@ public sealed class Kernel : Sys.Kernel
 #if ZEHOS_REVOKE_PROBE_NOSAVE
         // Positivkontrolle: nichts speichern und das Aushaengen nicht daran scheitern lassen; die Gastprobe muss dann scheitern.
         var revocations = ResultErr.CreateSuccess();
-        string? lostRevocations = null;
         forcedLoss = true;
 #else
         bool revocationsPending = accounts.Access.HasPendingRevocations;
-        var revocations = accounts.Access.SavePendingRevocationsForPower(accounts.IsDataMounted(), force, out string? lostRevocations);
+        var revocations = accounts.Access.SavePendingRevocationsForPower(accounts.IsDataMounted(), force, out lostRevocations);
         if (revocationsPending && revocations.IsOK() && lostRevocations == null && !accounts.Access.HasPendingRevocations)
             systemLog.Information("Storage", "Ruecknahmen in Downloads vor der Energieaktion gespeichert.");
 #endif
-        if (lostRevocations != null)
-        {
-            forcedLoss = true;
-            systemLog.Error("Storage", $"Energieaktion mit --force trotz ungesicherter Ruecknahmen; danach gelten die alten Freigaben: {lostRevocations}");
-            reportLoss?.Invoke($"Achtung: Zurueckgenommene Freigaben in Downloads liessen sich nicht speichern ({lostRevocations}). Die Vormerkung geht verloren, die alte Freigabe gilt nach dem Neustart.");
-        }
+        if (lostRevocations != null) forcedLoss = true;
 #if ZEHOS_ROOT_MIGRATION
         // Gestrandete Migration: /data haengt hoechstens lesend, Speichern kann nie gelingen, und der Neustart ist der einzige Ausweg.
         if (!revocations.IsOK() && stranded)
@@ -902,6 +897,13 @@ public sealed class Kernel : Sys.Kernel
 #if !ZEHOS_INSTALLER
         if (!unmounted.IsOK()) StartAutomaticNetwork();
 #endif
+        // Erst hier (Review 6e, P3): Scheitert das Aushaengen (ein Programm haelt /data), laeuft das System weiter, die Vormerkung
+        // bleibt im Speicher und nichts ist verloren; eine Fehlerzeile vorher waere irrefuehrend.
+        if (unmounted.IsOK() && lostRevocations != null)
+        {
+            systemLog.Error("Storage", $"Energieaktion mit --force trotz ungesicherter Ruecknahmen; danach gelten die alten Freigaben: {lostRevocations}");
+            reportLoss?.Invoke($"Achtung: Zurueckgenommene Freigaben in Downloads liessen sich nicht speichern ({lostRevocations}). Die Vormerkung geht verloren, die alte Freigabe gilt nach dem Neustart.");
+        }
         return unmounted;
     }
 
