@@ -38,7 +38,7 @@ Hosttests: `ProjektZeh.Tests/Processes/LinuxSyscallsTests.cs`.
 | 13, 14 | `rt_sigaction`, `rt_sigprocmask` | Verwaltung je Prozess, Zustellung an Handler seit V18 (unten); sigsetsize 8, SIGKILL/SIGSTOP nicht abfangbar und nicht blockierbar |
 | 127 | `rt_sigpending` | V23: schreibt anhängige und blockierte Signale (Maske je Prozess); `sigsetsize` > 128 `-EINVAL`, kleiner schneidet ab, Zeiger ungültig `-EFAULT` |
 | 131 | `sigaltstack` | setzen/abfragen/abschalten; Größe < 2048 `-ENOMEM`; ohne Zustellung wirkungslos; SS_AUTODISARM wird nicht gemerkt (Abweichung) |
-| 24 | `sched_yield` | `0` |
+| 24 | `sched_yield` | `0`, ruft vorher `Thread.Yield()` auf (gibt die CPU ab) |
 | 7 | `poll` | höchstens 1024 Einträge; offene fd melden POLLOUT, POLLIN nur eine Eingabe mit Bytes, Eingabeende oder Abbruch (sonst nie POLLIN), unbekannte fd POLLNVAL; wartet ein Eintrag auf Eingabe, wartet poll darauf in 50-ms-Scheiben (auch mit Frist -1, Abbruch beendet), warten mehrere (Pipe-Enden, V13), reihum in 10-ms-Scheiben; ohne bereite Einträge und mit Frist > 0 schläft sie die Frist über `ILinuxHost.SleepNanos` ab (ohne Host nicht); Frist -1 (unendlich) schläft nie, Ergebnis 0 |
 | 28 | `madvise` | Hinweise 0-3, 10-17 und 19-21 liefern 0 (ohne Wirkung; Abweichung: nach `MADV_DONTFORK` kopiert `fork` den Bereich trotzdem ins Kind); `MADV_WIPEONFORK` (18) `-EINVAL` wie vor Linux 4.14, weil `fork` den Speicher kopiert und ein Erfolg Bibliotheken ihren eigenen Schutz für Zufallszustand und Schlüssel abschalten ließe; `MADV_DONTNEED`/`MADV_FREE` verwerfen den Inhalt, der Bereich liest sich danach als Nullen (V2c; bei memfd nur der Verweis, V17); Unbekanntes und unausgerichtete Adresse `-EINVAL` |
 | 202 | `futex` | mit Threads siehe V10; ohne Thread-Fähigkeit (Hosttests) wie S1, Einzelthread: WAIT/WAIT_BITSET mit abweichendem Wert `-EAGAIN`, mit Frist `-ETIMEDOUT` (ohne zu schlafen), ohne Frist `-EDEADLK` (Linux hängt; glibc bricht bei diesem unbekannten Fehler ab, musl dreht in einer Schleife); Wert wird vor der Frist gelesen: kaputte Frist bei abweichendem Wert liefert `-EAGAIN` statt `-EFAULT`/`-EINVAL` (Abweichung); WAKE* 0; CMP_REQUEUE prüft den Wert; WAKE_OP `-ENOSYS` |
@@ -964,7 +964,7 @@ Schreibvorgang die betroffenen Seiten mit `mprotect` auf RW und danach zurück a
 - **Ausführen ohne Recht:** Ein Sprung in eine Seite ohne Ausführrecht (NX) endet als `SIGSEGV` mit `si_code=SEGV_ACCERR` und der Adresse des Sprungziels. Ohne
   Handler beendet das Signal nur diesen Prozess.
 - **Nicht vorhanden:** `pkey_alloc` (330), `pkey_mprotect` (329) und `sched_setaffinity` (203) liefern `-ENOSYS`. Der LibJS-JIT nimmt ohne `pkey_alloc` den
-  `mprotect`-Weg. `sched_yield` (24) liefert `0`, gibt die CPU aber nicht ab: Eine Spinwarte mit `sched_yield` läuft auf einer CPU bis zum nächsten Tick.
+  `mprotect`-Weg. `sched_yield` (24) liefert `0` und gibt die CPU über `Thread.Yield()` ab (vorher nicht: Eine Spinwarte lief bis zum nächsten Tick).
 
 Gastprobe `scripts/jit-probe.c` mit `scripts/test-jit-probe-guest.py` (Testbau `-p:ZehOSLinuxRun=true`, Start im Desktop-Terminal). Je Lauf acht Fälle:
 - `rx-flip`: RX abbilden, auf RW, `mov eax, imm32; ret` schreiben, auf RX, aufrufen.

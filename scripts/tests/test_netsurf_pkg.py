@@ -7,7 +7,8 @@ ROOT = Path(__file__).resolve().parents[2]
 RECIPE = ROOT / "pkgs/netsurf"
 WASM = ROOT / "experiments/NetSurf.Wasi"
 # Patches der Wasm-Fassung, die auch das native Paket braucht; die HTTP-Patches entfallen mit dem curl-Fetcher,
-# netsurf-zehos-mixed-content.patch gibt es nativ in eigener Fassung (Sperre in fetch_start statt im HTTP-Fetcher).
+# netsurf-zehos-mixed-content.patch gibt es nativ in eigener Fassung (Sperre in fetch_start statt im HTTP-Fetcher);
+# netsurf-zehos-https-warnung.patch bringt die Warnseiten des Wasm-HTTP-Fetchers in den curl-Fetcher (#836).
 SHARED_PATCHES = ["libnsfb-zehos-surface", "netsurf-fbtk-text", "netsurf-js-toggle", "netsurf-pointer-cancel",
                   "netsurf-testament-reproducible", "netsurf-zehos-js-limits", "netsurf-zehos-js-navigation",
                   "netsurf-zehos-js-schemes", "netsurf-zehos-resize-redraw", "netsurf-zehos-secure-cookie",
@@ -20,13 +21,14 @@ class NetsurfRecipeTests(unittest.TestCase):
                  ("COPYING", ROOT / "pkgs/libzehos/COPYING"), ("MPL-2.0.txt", WASM / "licenses/MPL-2.0.txt")]
         pairs += [(f"{name}.html", WASM / "pages" / f"{name}.html") for name in ("index", "ziel", "formular", "lang")]
         pairs += [(f"patches/{name}.patch", WASM / "patches" / f"{name}.patch") for name in SHARED_PATCHES]
+        pairs.append(("warned_targets.h", WASM / "frontend/warned_targets.h"))
         for name, original in pairs:
             # Zeilenenden ignorieren: die Quellen sind text=auto (Windows-Checkout CRLF), pkgs/** immer LF.
             self.assertEqual((RECIPE / name).read_bytes(), original.read_bytes().replace(b"\r\n", b"\n"), name)
 
     def test_patch_set_is_complete(self):
         names = sorted(path.stem for path in (RECIPE / "patches").glob("*.patch"))
-        self.assertEqual(names, sorted(SHARED_PATCHES + ["netsurf-zehos-mixed-content"]))
+        self.assertEqual(names, sorted(SHARED_PATCHES + ["netsurf-zehos-mixed-content", "netsurf-zehos-https-warnung"]))
 
     def test_local_list_and_sources(self):
         recipe = tomllib.loads((RECIPE / "package.toml").read_text())

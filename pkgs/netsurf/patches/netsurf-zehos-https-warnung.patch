@@ -1,0 +1,318 @@
+--- a/netsurf/content/fetchers/curl.c
++++ b/netsurf/content/fetchers/curl.c
+@@ -60,6 +60,13 @@
+ #include "content/fetchers.h"
+ #include "content/fetchers/curl.h"
+ #include "content/urldb.h"
++#include <nsutils/base64.h>
++#include <unistd.h>
++#include "zehos_warn.h"
++
++/* ZehOS: aus netsurf-zehos-https-warnung.patch (content/fetch.c kennt die privaten Felder von struct fetch). */
++bool fetch_zehos_verifiable(const struct fetch *fetch);
++bool fetch_zehos_referer_is_https(const struct fetch *fetch);
+ 
+ /**
+  * maximum number of progress notifications per second
+@@ -259,6 +266,11 @@
+ 	unsigned long content_length;	/**< Response Content-Length, or 0. */
+ 	char *cookie_string;	/**< Cookie string for this fetch */
+ 	char *realm;		/**< HTTP Auth Realm */
++	char *warn_redirect;	/**< ZehOS: data:-URL der Warnseite statt Netzabruf, oder NULL */
++	const char *warn_error;	/**< ZehOS: Fehler statt Netzabruf (nur ohne warn_redirect), oder NULL */
++	struct curl_fetch_info *warn_next; /**< ZehOS: nächster Abruf in zehos_warn_queue */
++	bool warn_queued;	/**< ZehOS: steht in zehos_warn_queue */
++	bool warn_sending;	/**< ZehOS: Rückruf läuft, ein Abbruch darf den Abruf noch nicht freigeben */
+ 	struct fetch_postdata *postdata; /**< POST data */
+ 	NSCURL_POSTDATA_T *curl_postdata; /**< POST data in curl representation */
+ 
+@@ -424,6 +436,89 @@
+ 	}
+ }
+ 
++/* ZehOS: Abrufe, die statt eines Netzabrufs eine Warnseite (Weiterleitung auf data:) oder einen Fehler melden;
++ * fetch_curl_poll liefert sie aus, weil fetch_curl_start nicht selbst zurückrufen darf. */
++static struct curl_fetch_info *zehos_warn_queue;
++
++/* Ziel eines GET-Formulars vor dem Abruf (von html/form.c gesetzt), damit der Abruf von einem Link unterscheidbar ist. */
++static nsurl *zehos_form_get_target;
++
++void fetch_zehos_http_mark_form(nsurl *url);
++
++void fetch_zehos_http_mark_form(nsurl *url)
++{
++	if (zehos_form_get_target != NULL) nsurl_unref(zehos_form_get_target);
++	/* llcache ruft ohne Fragment ab; mit Fragment fände der Abruf die Marke nie und der GET ginge ungewarnt raus. */
++	if (nsurl_defragment(url, &zehos_form_get_target) != NSERROR_OK) zehos_form_get_target = nsurl_ref(url);
++}
++
++/* Weiterleitung auf die Warnseite als data:-URL, damit History und Cache nie die http://-Ziel-URL samt Formularfeldern
++ * tragen; llcache verwirft die Cache-Daten des umgeleiteten Objekts. Rückgabe NULL bei Speichermangel. */
++static char *zehos_page_url(const char *page, size_t len)
++{
++	static const char prefix[] = "data:text/html;charset=utf-8;base64,";
++	uint8_t *encoded = NULL;
++	size_t encoded_len = 0;
++	char *url = NULL;
++	if (nsu_base64_encode_alloc((const uint8_t *)page, len, &encoded, &encoded_len) == NSUERROR_OK && encoded != NULL)
++		url = malloc(sizeof(prefix) + encoded_len);
++	if (url != NULL) {
++		memcpy(url, prefix, sizeof(prefix) - 1);
++		memcpy(url + sizeof(prefix) - 1, encoded, encoded_len);
++		url[sizeof(prefix) - 1 + encoded_len] = '\0';
++	}
++	free(encoded);
++	return url;
++}
++
++/* Wandelt die Warnseite in die Weiterleitung f->warn_redirect um; sonst steht der Grund in f->warn_error. */
++static void zehos_set_page(struct curl_fetch_info *f, char *page, size_t len)
++{
++	if (page != NULL) f->warn_redirect = zehos_page_url(page, len);
++	free(page);
++	if (f->warn_redirect == NULL && f->warn_error == NULL) f->warn_error = "Zu wenig Speicher.";
++}
++
++/* Formular von einer HTTPS-Seite an ein http://-Ziel: erst nach Bestätigung auf der Warnseite senden. Nur vom Benutzer
++ * ausgelöste Abrufe (verifiable) werden gewarnt; Unterressourcen blockiert fetch_start als Mixed Content. *post wird
++ * bei gültiger Bestätigung durch den zurückgehaltenen Rumpf ersetzt (*confirmed, vom Aufrufer freizugeben). */
++static void zehos_guard_form(struct curl_fetch_info *f, const char **post, bool multipart, char **confirmed)
++{
++	char *url_s = NULL;
++	size_t url_len = 0, len = 0;
++	bool verifiable = fetch_zehos_verifiable(f->fetch_handle);
++	bool form_get = verifiable && zehos_form_get_target != NULL
++		&& nsurl_compare(f->url, zehos_form_get_target, NSURL_COMPLETE);
++	pending_expire();
++	if (verifiable && zehos_form_get_target != NULL) {
++		nsurl_unref(zehos_form_get_target);
++		zehos_form_get_target = NULL;
++	}
++	if (nsurl_get(f->url, NSURL_COMPLETE, &url_s, &url_len) != NSERROR_OK) {
++		f->warn_error = "Ungültige Adresse.";
++		return;
++	}
++	if (*post != NULL && nsurl_get_scheme_type(f->url) == NSURL_SCHEME_HTTP
++		&& strncmp(*post, CONFIRM_FIELD "=", sizeof(CONFIRM_FIELD)) == 0) {
++		/* Nur an http://-Ziele (nur dort entstehen Warnseiten): Ein HTTPS-Formular mit diesem Feldnamen bleibt
++		 * unberührt und kann keine Bestätigung verwerfen. Der POST geht nie ins Netz, außer Token, Ziel und Alter
++		 * passen und der Abruf vom Benutzer ausgelöst wurde. */
++		*confirmed = warn_confirm_take(*post, url_s, verifiable, &f->warn_error);
++		if (*confirmed != NULL) *post = *confirmed;
++	} else if (nsurl_get_scheme_type(f->url) == NSURL_SCHEME_HTTP && verifiable
++		&& fetch_zehos_referer_is_https(f->fetch_handle)
++		&& (*post != NULL || multipart || form_get || warned_contains(url_s))) {
++		if (multipart) {
++			f->warn_error = "Formulare mit Dateiupload an http://-Adressen werden nicht unterstützt.";
++			warned_add(url_s);
++		} else {
++			char *page = warn_form_page(url_s, *post, &len, &f->warn_error);
++			zehos_set_page(f, page, len);
++		}
++	}
++	free(url_s);
++}
++
+ /**
+  *construct a new fetch structure
+  */
+@@ -452,6 +547,11 @@
+ 	fetch->last_progress_update = 0;
+ 	fetch->postdata = NULL;
+ 	fetch->curl_postdata = NULL;
++	fetch->warn_redirect = NULL;
++	fetch->warn_error = NULL;
++	fetch->warn_next = NULL;
++	fetch->warn_queued = false;
++	fetch->warn_sending = false;
+ 
+ 	/* Clear certificate chain data */
+ 	memset(fetch->cert_data, 0, sizeof(fetch->cert_data));
+@@ -493,6 +593,7 @@
+ 	struct curl_fetch_info *fetch;
+ 	struct curl_slist *slist;
+ 	int i;
++	char *confirmed = NULL; /* ZehOS: übernommener POST nach gültiger Bestätigung */
+ 
+ 	fetch = fetch_alloc();
+ 	if (fetch == NULL)
+@@ -508,7 +609,12 @@
+ 	if (fetch->host == NULL) {
+ 		goto failed;
+ 	}
++	zehos_guard_form(fetch, &post_urlenc, post_multipart != NULL, &confirmed);
+ 	fetch->postdata = fetch_curl_alloc_postdata(post_urlenc, post_multipart);
++	if (confirmed != NULL) {
++		memset(confirmed, 0, strlen(confirmed));
++		free(confirmed);
++	}
+ 	if (fetch->postdata == NULL) {
+ 		goto failed;
+ 	}
+@@ -558,6 +664,7 @@
+ #undef APPEND
+ 
+ failed:
++	free(fetch->warn_redirect);
+ 	if (fetch->host != NULL)
+ 		lwc_string_unref(fetch->host);
+ 
+@@ -1331,6 +1438,14 @@
+ 		NSLOG(netsurf, DEBUG, "Deferring fetch because we're inside cURL");
+ 		return false;
+ 	}
++	if (fetch->warn_redirect != NULL || fetch->warn_error != NULL) {
++		/* ZehOS: kein Netzabruf; fetch_curl_poll liefert Warnseite oder Fehler. */
++		struct curl_fetch_info **tail = &zehos_warn_queue;
++		while (*tail != NULL) tail = &(*tail)->warn_next;
++		*tail = fetch;
++		fetch->warn_queued = true;
++		return true;
++	}
+ 	return fetch_curl_initiate_fetch(fetch,
+ 			fetch_curl_get_handle(fetch->host));
+ }
+@@ -1420,6 +1535,11 @@
+ 	struct curl_fetch_info *f = (struct curl_fetch_info *)vf;
+ 	assert(f);
+ 	NSLOG(netsurf, INFO, "fetch %p, url '%s'", f, nsurl_access(f->url));
++	if (f->warn_sending) {
++		/* ZehOS: llcache bricht beim Weiterleiten im Rückruf ab; fetch_curl_poll gibt danach frei. */
++		f->abort = true;
++		return;
++	}
+ 	if (f->curl_handle) {
+ 		if (inside_curl) {
+ 			NSLOG(netsurf, DEBUG, "Deferring cleanup");
+@@ -1447,6 +1567,12 @@
+ 	if (f->curl_handle) {
+ 		curl_easy_cleanup(f->curl_handle);
+ 	}
++	if (f->warn_queued) {
++		struct curl_fetch_info **link = &zehos_warn_queue;
++		while (*link != f) link = &(*link)->warn_next;
++		*link = f->warn_next;
++	}
++	free(f->warn_redirect);
+ 	nsurl_unref(f->url);
+ 	lwc_string_unref(f->host);
+ 	free(f->location);
+@@ -1500,6 +1626,46 @@
+ 
+ 	/* handle HTTP redirects (3xx response codes) */
+ 	if (300 <= http_code && http_code < 400 && f->location != 0) {
++		/* ZehOS: Weiterleitung von HTTPS auf http:// (außer HSTS, das llcache selbst auf HTTPS hebt): nur ein vom
++		 * Benutzer ausgelöster Abruf bekommt die Warnseite, Unterressourcen scheitern still. */
++		nsurl *target = NULL;
++		char *page_url = NULL;
++		if (nsurl_get_scheme_type(f->url) == NSURL_SCHEME_HTTPS &&
++		    nsurl_join(f->url, f->location, &target) != NSERROR_OK) {
++			/* Fail-closed: llcache würde dieselbe Adresse nochmals auflösen und könnte so ungewarnt auf http://
++			 * umleiten. */
++			msg.type = FETCH_ERROR;
++			msg.data.error = "Ungültiges Weiterleitungsziel.";
++			fetch_send_callback(&msg, f->fetch_handle);
++			return true;
++		}
++		if (target != NULL) {
++			if (nsurl_get_scheme_type(target) == NSURL_SCHEME_HTTP && !urldb_get_hsts_enabled(target)) {
++				char *url_s = NULL, *page = NULL;
++				size_t url_len = 0, len = 0;
++				msg.type = FETCH_ERROR;
++				msg.data.error = "Unsichere Weiterleitung einer Unterressource blockiert.";
++				if (fetch_zehos_verifiable(f->fetch_handle)) {
++					msg.data.error = "Zu wenig Speicher.";
++					if (nsurl_get(target, NSURL_COMPLETE, &url_s, &url_len) == NSERROR_OK) {
++						page = warn_downgrade_page(url_s, &len);
++						free(url_s);
++					}
++					if (page != NULL) page_url = zehos_page_url(page, len);
++					free(page);
++				}
++				if (page_url != NULL) {
++					fetch_set_http_code(f->fetch_handle, 303);
++					msg.type = FETCH_REDIRECT;
++					msg.data.redirect = page_url;
++				}
++				nsurl_unref(target);
++				fetch_send_callback(&msg, f->fetch_handle);
++				free(page_url);
++				return true;
++			}
++			nsurl_unref(target);
++		}
+ 		NSLOG(netsurf, INFO, "FETCH_REDIRECT, '%s'", f->location);
+ 		msg.type = FETCH_REDIRECT;
+ 		msg.data.redirect = f->location;
+@@ -1691,6 +1857,28 @@
+ 		}
+ 	}
+ 
++	/* ZehOS: Warnseiten und Fehler ohne Netzabruf; je Durchgang einer, weil der Rückruf weitere Abrufe ändern kann. */
++	while (zehos_warn_queue != NULL) {
++		struct curl_fetch_info *w = zehos_warn_queue;
++		fetch_msg wmsg;
++		zehos_warn_queue = w->warn_next;
++		w->warn_next = NULL;
++		w->warn_queued = false;
++		if (w->warn_redirect != NULL) {
++			/* 303, weil llcache nur 301/302/303 ohne POST-Daten folgt; der zurückgehaltene POST bleibt im Speicher. */
++			fetch_set_http_code(w->fetch_handle, 303);
++			wmsg.type = FETCH_REDIRECT;
++			wmsg.data.redirect = w->warn_redirect;
++		} else {
++			wmsg.type = FETCH_ERROR;
++			wmsg.data.error = w->warn_error;
++		}
++		fetch_remove_from_queues(w->fetch_handle);
++		w->warn_sending = true;
++		fetch_send_callback(&wmsg, w->fetch_handle);
++		fetch_free(w->fetch_handle);
++	}
++
+ 	/* do any possible work on the current fetches */
+ 	inside_curl = true;
+ 	do {
+--- a/netsurf/content/fetch.c
++++ b/netsurf/content/fetch.c
+@@ -823,3 +823,19 @@
+ 		urldb_set_cookie(data, fetch->url, fetch->referer);
+ 	}
+ }
++
++/* ZehOS: Der curl-Fetcher braucht für Warnseiten bei Weiterleitungen und Formularen, ob ein Abruf vom Benutzer
++ * ausgelöst wurde (verifizierbar) und ob er von einer HTTPS-Seite stammt. */
++bool fetch_zehos_verifiable(const struct fetch *fetch);
++bool fetch_zehos_referer_is_https(const struct fetch *fetch);
++
++bool fetch_zehos_verifiable(const struct fetch *fetch)
++{
++	return fetch->verifiable;
++}
++
++bool fetch_zehos_referer_is_https(const struct fetch *fetch)
++{
++	return fetch->referer != NULL &&
++		nsurl_get_scheme_type(fetch->referer) == NSURL_SCHEME_HTTPS;
++}
+--- a/netsurf/content/handlers/html/form.c
++++ b/netsurf/content/handlers/html/form.c
+@@ -60,6 +60,10 @@
+ #include "html/font.h"
+ #include "html/form_internal.h"
+ 
++/* ZehOS: im curl-Fetcher (content/fetchers/curl.c); markiert das Ziel eines
++ * GET-Formulars, damit der Fetcher es von einem Link unterscheiden kann. */
++void fetch_zehos_http_mark_form(nsurl *url);
++
+ #define MAX_SELECT_HEIGHT 210
+ #define SELECT_LINE_SPACING 0.2
+ #define SELECT_BORDER_WIDTH 1
+@@ -2059,6 +2063,7 @@
+ 			/* Replace query segment */
+ 			res = nsurl_replace_query(action_url, data, &query_url);
+ 			if (res == NSERROR_OK) {
++				fetch_zehos_http_mark_form(query_url);
+ 				res = browser_window_navigate(target,
+ 							      query_url,
+ 							      page_url,

@@ -89,7 +89,7 @@ internal static partial class LinuxSyscalls
             case RtSigpending: return DoSigpending(p, a.A0, a.A1);
             case RtSigprocmask: return DoSigprocmask(p, (int)a.A0, a.A1, a.A2, a.A3);
             case Sigaltstack: return DoSigaltstack(p, a.A0, a.A1);
-            case SchedYield: return 0;
+            case SchedYield: System.Threading.Thread.Yield(); return 0; // gibt die CPU ab (Cosmos-Patch yield-now): der Thread kommt hinten in die Laufschlange
             case Poll: return DoPoll(p, a.A0, a.A1, (int)a.A2);
             case Ppoll: return DoPpoll(p, a.A0, a.A1, a.A2, a.A3, a.A4); // V19
             // V22: epoll_wait wartet und läuft deshalb wie poll ohne die Dateisperre; epoll_create und epoll_ctl darunter (DispatchSoft).
