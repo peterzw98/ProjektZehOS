@@ -1,0 +1,10 @@
+id = "sdl3-demo"
+version = "1.0.0"
+release = 1
+runtime = "linux-x64-v1"
+license = "Zlib"
+name = "SDL3 Beispiel"
+entry = "usr/bin/sdl3-demo"
+memory-mib = 16
+depends = ["sdl3>=3.4.22-r1"]
+exec = ["usr/bin/sdl3-demo"]

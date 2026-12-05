@@ -1,0 +1,10 @@
+id = "sdl2-demo"
+version = "1.0.0"
+release = 1
+runtime = "linux-x64-v1"
+license = "Zlib"
+name = "SDL2 Beispiel"
+entry = "usr/bin/sdl2-demo"
+memory-mib = 16
+depends = ["sdl2-compat>=2.32.74-r1"]
+exec = ["usr/bin/sdl2-demo"]
