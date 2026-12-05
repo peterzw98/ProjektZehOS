@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using ProjektZeh.Processes.Vfs;
 using ProjektZeh.Security;
 using ProjektZeh.Shared;
 
@@ -168,8 +167,21 @@ internal static class LinuxHome
     /// Vom Kernel gesetzt (Review #862, Befund 21): ordnet nach einem Lauf die neuen Einträge in den Ordnern aus
     /// <paramref name="folders"/> dem Konto zu, damit der Dateimanager Downloads zeigt. Auf der Hauptschleife rufen (dort schreiben Login
     /// und Logout das Konto); ist die Sitzung des Starts nicht mehr als dasselbe Konto angemeldet (<see cref="StillLoggedIn"/>), geschieht nichts, und der nächste Start desselben Kontos
-    /// holt es über <see cref="Prepare"/> nach. <paramref name="journals"/> hat je Ordner das Namensjournal des Laufs oder null (Befund 6:
-    /// Der Kernel setzt vor der Zuordnung die Rechte der Namen zurück, die das Programm angelegt, entfernt oder umbenannt hat).
+    /// holt die Zuordnung über <see cref="Prepare"/> nach. Die Rücknahme von Freigaben ersetzter Namen hängt nicht daran (<see cref="Revoke"/>).
     /// </summary>
-    public static Action<LinuxHomeAccount, string[], NameJournal?[]>? Adopt { get; set; }
+    public static Action<LinuxHomeAccount, string[]>? Adopt { get; set; }
+
+    /// <summary>
+    /// Vom Kernel gesetzt (Review #862, Befund 6, Nachreview): Ein Programm hat in <c>~/Downloads</c> (Ordner mit
+    /// <see cref="AdoptsEntries"/>) einen Namen angelegt, entfernt oder umbenannt. Argumente: der Ordner (absolut) und der Name darin (mit '/').
+    /// Läuft auf dem Programmthread unter <c>StorageLock</c>, vor jedem Leser des Dateidienstes, und merkt nur vor; die Hauptschleife
+    /// verarbeitet (<see cref="PollRevocations"/>).
+    /// </summary>
+    public static Action<string, string>? Revoke { get; set; }
+
+    /// <summary>
+    /// Vom Kernel gesetzt: verarbeitet vorgemerkte Rücknahmen, unabhängig davon, wer angemeldet ist und ob das Programm noch läuft.
+    /// Jede Schleifenrunde aufrufen; der Kernel drosselt selbst.
+    /// </summary>
+    public static Action? PollRevocations { get; set; }
 }
