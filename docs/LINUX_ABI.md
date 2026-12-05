@@ -806,6 +806,9 @@ Plattformunabhängig in `ProjektZeh/Processes/Syscalls/LinuxFileLocks.cs` (Tabel
   nach dem Stopp der Hintergrundaufgaben und direkt vor dem Aushängen; ein Programm mit Home hält /data, sodass das Aushängen dann scheitert. Verloren geht die Menge nur noch
   bei einem Ausfall ohne Energieaktion (Reset, Stromausfall, Panik); nach dem Neustart gilt dann die alte Freigabe. Grenze: Überschreibt ein Programm eine vorhandene, freigegebene Datei an Ort und Stelle (öffnen, kürzen, schreiben),
   bleibt die Freigabe; der Benutzer hat diesen Namen freigegeben, und das Programm handelt mit seinen Rechten.
+  Gastprobe der Verdrahtung (Review #862, Befund 3): `scripts/test-linux-home-revoke-guest.py` (ein zweites Konto liest die freigegebene Datei, das Programm
+  `home_revoke` ersetzt sie, danach `reboot` beziehungsweise `disk unmount` und `reboot`; das zweite Konto darf sie danach nicht mehr lesen, der Eigentümer sieht den neuen Inhalt).
+  Nicht abgedeckt: der Abbruchpfad bei Speicherfehler, der Netzneustart nach Abbruch, die gestrandete Migration, TCG und VMware; ob die Hauptschleife oder der Energiepfad speichert, entscheidet die Tippzeit.
 
 ## Dateiseiten erst beim Zugriff (V30)
 
