@@ -1,0 +1,12 @@
+wt-cosmos-tlabgap head=da152dc04 exit=0 48 s
+wt-cosmos-tlabgap-gegen head=89c5a0bb5 exit=0 57 s
+652a4f4576d5ad61aeaa4084e7e89f0b360c45579d1fee793702426829f39175  /home/peter/zehos-team/agent-peter-senior/results/sle-m18d/m18diag.iso
+r1 exit=0 49 s repfail=0 reps=24 diag=0 sle=0 final=SMP_PROBE locks PASS
+r2 exit=0 47 s repfail=0 reps=24 diag=0 sle=0 final=SMP_PROBE locks PASS
+r3 exit=0 47 s repfail=0 reps=24 diag=0 sle=0 final=SMP_PROBE locks PASS
+r4 exit=0 48 s repfail=0 reps=24 diag=0 sle=0 final=SMP_PROBE locks PASS
+r5 exit=0 47 s repfail=0 reps=24 diag=0 sle=0 final=SMP_PROBE locks PASS
+r6 exit=0 49 s repfail=0 reps=24 diag=0 sle=0 final=SMP_PROBE locks PASS
+r7 exit=0 51 s repfail=0 reps=24 diag=0 sle=0 final=SMP_PROBE locks PASS
+r8 exit=0 49 s repfail=0 reps=24 diag=0 sle=0 final=SMP_PROBE locks PASS
+DONE
