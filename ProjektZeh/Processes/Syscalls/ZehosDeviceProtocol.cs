@@ -32,6 +32,14 @@ internal static class ZehosDeviceProtocol
     public const uint IocPresent = (1u << 30) | ((uint)FrameSize << 16) | ('Z' << 8) | 2;
     public const uint IocPointerCapture = (1u << 30) | ((uint)CaptureSize << 16) | ('Z' << 8) | 3;
 
+    /// <summary>
+    /// SDL-K: wie <see cref="IocPresent"/> (gleiches Argument), wartet aber nie: -EAGAIN, solange PRESENT warten würde (Fenster verdeckt,
+    /// inaktiv, noch nicht gezeigt oder ein anderes PRESENT läuft); das Bild wird dann nicht übernommen. Eine eigene Nummer statt
+    /// <c>O_NONBLOCK</c>, weil libzehos das Gerät immer mit <c>O_NONBLOCK</c> öffnet und schon gebaute Programme ein wartendes PRESENT erwarten.
+    /// Bereitschaft meldet poll mit POLLOUT.
+    /// </summary>
+    public const uint IocPresentNoWait = (1u << 30) | ((uint)FrameSize << 16) | ('Z' << 8) | 4;
+
     private const long EINVAL = 22, EFAULT = 14, EMFILE = 24;
 
     /// <summary>Prüft das Argument von <c>ZEHOS_IOC_CREATE</c>; 0 oder -EINVAL. Der Titel endet am ersten NUL und muss eines enthalten.</summary>

@@ -42,7 +42,8 @@ internal sealed class NativeWindowHost : IZehosWindowHost
 
 /// <summary>
 /// N3-F: ein Fenster eines nativen Programms. Das Programm liefert Bilder über <see cref="Present"/> (blockiert wie <c>present</c>
-/// der Wasm-Spiele, solange das Fenster verdeckt oder inaktiv ist) und liest Eingaben über das Gerät (<see cref="IZehosWindowSink"/>).
+/// der Wasm-Spiele, solange das Fenster verdeckt oder inaktiv ist, oder liefert dann -EAGAIN, SDL-K) und liest Eingaben über das Gerät
+/// (<see cref="IZehosWindowSink"/>).
 /// <para>
 /// Sperren: <see cref="gate"/> schützt Bild und Eingabe. Das Gerät ruft <see cref="Dispose"/> auch unter seiner eigenen Sperre;
 /// deshalb ruft dieses Fenster den <see cref="sink"/> nie unter <see cref="gate"/> (Reihenfolge Gerät vor Fenster).
@@ -117,7 +118,17 @@ internal sealed class NativeWindowApp : IApplication, IZehosWindow
 
     public void Start() { }
 
-    public long Present(uint[] pixels, int width, int height, ILinuxAbort? abort)
+    public bool CanPresent
+    {
+        get { lock (gate) return ReadyLocked(); }
+    }
+
+    // Present wartet nicht: gezeigt, aktiv und vor kurzem gezeichnet (sonst ist das Fenster verdeckt, minimiert oder die Textshell aktiv).
+    // Nach dem Schließen ebenfalls false; Present liefert dann -EPIPE ohne zu warten, das Gerät meldet POLLHUP.
+    private bool ReadyLocked() => Volatile.Read(ref userClosed) == 0 && !released && shown && active
+        && clock.ElapsedMilliseconds - lastDrawMilliseconds <= VisibleTimeoutMilliseconds;
+
+    public long Present(uint[] pixels, int width, int height, bool wait, ILinuxAbort? abort)
     {
         bool show = false;
         lock (gate)
@@ -137,6 +148,9 @@ internal sealed class NativeWindowApp : IApplication, IZehosWindow
             while (Volatile.Read(ref userClosed) == 0 && !released
                 && (!active || clock.ElapsedMilliseconds - lastDrawMilliseconds > VisibleTimeoutMilliseconds))
             {
+                // SDL-K: ohne Warten fällt das Bild weg; das erste hat das Fenster oben schon zum Aufstellen angemeldet.
+                if (!wait) return -11; // EAGAIN
+
                 if (abort is not null && abort.IsAborted || abort is ILinuxSignalWake { SignalWaiting: true })
                 {
                     presentWaiting = false;
@@ -192,14 +206,20 @@ internal sealed class NativeWindowApp : IApplication, IZehosWindow
 
     public void Draw(PixelSurface surface, int x, int y, int width, int height, bool isActive)
     {
+        bool becameReady;
         lock (gate)
         {
+            bool wasReady = ReadyLocked();
             // Reset und Deaktivierung unter derselben Sperre: sonst könnte pointer_capture dazwischen noch einfangen.
             if (active && !isActive) input.Reset();
             active = isActive;
             lastDrawMilliseconds = clock.ElapsedMilliseconds;
+            becameReady = !wasReady && ReadyLocked();
             Monitor.PulseAll(gate);
         }
+
+        // SDL-K: nur beim Wechsel nach bereit, außerhalb der Sperre (Reihenfolge Gerät vor Fenster); weckt poll auf POLLOUT.
+        if (becameReady) sink.PresentReady();
 
         surface.FillRectangle(x, y, width, height, unchecked((int)0xff000000));
         lock (gate)
