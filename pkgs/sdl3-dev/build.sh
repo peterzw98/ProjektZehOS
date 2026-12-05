@@ -12,31 +12,46 @@ case $id in
     *) echo "Baufehler: unbekannte Paket-id '$id'." >&2; exit 1 ;;
 esac
 
+# libzehos fuer den Treiber zehos (SDL-1): Header und libzehos.so.1 aus den Kopien im Rezept, gebaut wie pkgs/libzehos.
+# libSDL3 linkt dynamisch dagegen (NEEDED libzehos.so.1, Paket libzehos); ins Paket kommt davon nichts.
+mkdir -p /tmp/zehos/include/zehos /tmp/zehos/lib /tmp/zehos/b
+cp /recipe/zehos.h /tmp/zehos/include/zehos/zehos.h
+cp /recipe/zehos.h /recipe/libzehos.c /tmp/zehos/b/
+gcc -std=gnu11 -O2 -g0 -Wall -Wextra -Werror -fPIC -fvisibility=hidden -I/tmp/zehos/b -c /tmp/zehos/b/libzehos.c -o /tmp/zehos/b/libzehos.o
+gcc -shared -Wl,-soname,libzehos.so.1 -o /tmp/zehos/lib/libzehos.so.1 /tmp/zehos/b/libzehos.o
+ln -s libzehos.so.1 /tmp/zehos/lib/libzehos.so
+
 cd /tmp
 tar -xzf /sources/SDL3-3.4.22.tar.gz
+# Patches in Namensreihenfolge (0001 Treiber zehos, SDL-1).
+for p in /recipe/patches/*.patch; do patch -d SDL3-3.4.22 -p1 --no-backup-if-mismatch < "$p"; done
 # Alles, was X11, Wayland, Audio, OpenGL, Vulkan, GPU, Joystick, Haptik, Kamera, D-Bus oder udev braeuchte, ist ausdruecklich
 # aus: Das Image hat diese Bibliotheken nicht, und ausdruecklich aus heisst, ein spaeteres Image schaltet nichts still ein.
-# Video bleibt an mit den Treibern dummy und offscreen; der Treiber zehos kommt in SDL-1 als Patch. SDL_UNIX_CONSOLE_BUILD
+# Video bleibt an mit dem Treiber zehos (Patch 0001, vor dummy und offscreen, die nur auf Hinweis laufen); SDL_ZEHOS=ON
+# ausdruecklich, damit ein fehlender Header den Bau abbricht. SDL_UNIX_CONSOLE_BUILD
 # bestaetigt SDL, dass ohne X11 und Wayland gebaut werden soll (sonst bricht CMake ab).
 # SDL_DEPS_SHARED=OFF: die abgeschalteten Backends laden nichts per dlopen nach. Tray (libappindicator) und die Dialoge
 # (GTK) bleiben auf dem SDL-Standard und versuchen dlopen nur, wenn ein Programm sie aufruft (Entscheidung offen, Lead).
 # SDL_STATIC=ON liefert libSDL3.a fuer sdl3-dev.
 cmake -G Ninja -S SDL3-3.4.22 -B /tmp/b -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib \
-    "-DCMAKE_C_FLAGS=-g0 -ffile-prefix-map=/tmp/SDL3-3.4.22=/sdl3-src" \
+    "-DCMAKE_C_FLAGS=-g0 -ffile-prefix-map=/tmp/SDL3-3.4.22=/sdl3-src -I/tmp/zehos/include" -DCMAKE_SHARED_LINKER_FLAGS=-L/tmp/zehos/lib \
     -DSDL_SHARED=ON -DSDL_STATIC=ON -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DSDL_INSTALL_DOCS=OFF \
     -DSDL_DEPS_SHARED=OFF -DSDL_RPATH=OFF \
     -DSDL_AUDIO=OFF -DSDL_GPU=OFF -DSDL_CAMERA=OFF -DSDL_JOYSTICK=OFF -DSDL_HAPTIC=OFF -DSDL_HIDAPI=OFF \
     -DSDL_X11=OFF -DSDL_WAYLAND=OFF -DSDL_KMSDRM=OFF -DSDL_OPENGL=OFF -DSDL_OPENGLES=OFF -DSDL_VULKAN=OFF \
     -DSDL_PIPEWIRE=OFF -DSDL_DBUS=OFF -DSDL_IBUS=OFF -DSDL_LIBUDEV=OFF -DSDL_LIBURING=OFF \
-    -DSDL_DUMMYVIDEO=ON -DSDL_OFFSCREEN=ON -DSDL_UNIX_CONSOLE_BUILD=ON
+    -DSDL_ZEHOS=ON -DSDL_DUMMYVIDEO=ON -DSDL_OFFSCREEN=ON -DSDL_UNIX_CONSOLE_BUILD=ON
 cmake --build /tmp/b
 DESTDIR=/tmp/stage cmake --install /tmp/b >/dev/null
 
 lib=/tmp/stage/usr/lib/libSDL3.so.0.4.22
 readelf -d "$lib" | grep -q 'SONAME.*\[libSDL3.so.0\]' || { echo 'Baufehler: SONAME libSDL3.so.0 fehlt.' >&2; exit 1; }
-# Nur musl als Abhaengigkeit: sonst fehlte dem Gast eine Bibliothek, die kein Paket liefert.
+# Nur musl und libzehos als Abhaengigkeit (Pakete musl und libzehos): sonst fehlte dem Gast eine Bibliothek, die kein Paket
+# liefert. libzehos.so.1 belegt zugleich, dass der Treiber zehos eingebaut ist.
 needed=$(readelf -d "$lib" | awk '/NEEDED/ { print $NF }' | tr -d '[]' | sort | tr '\n' ' ')
-[ "$needed" = "libc.musl-x86_64.so.1 " ] || { echo "Baufehler: NEEDED '$needed', erwartet nur musl." >&2; exit 1; }
+[ "$needed" = "libc.musl-x86_64.so.1 libzehos.so.1 " ] || { echo "Baufehler: NEEDED '$needed', erwartet musl und libzehos." >&2; exit 1; }
+grep -q '^#define SDL_VIDEO_DRIVER_ZEHOS 1' /tmp/b/include-config-release/build_config/SDL_build_config.h ||
+    { echo 'Baufehler: Treiber zehos nicht eingeschaltet.' >&2; exit 1; }
 
 out=/output/files
 mkdir -p "$out/usr/lib" "$out/usr/share/licenses/$id"
