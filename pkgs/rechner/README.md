@@ -5,7 +5,7 @@ Katalog v1 (1.0.0); die Kataloge sind getrennt. Oberfläche und Rechenlogik sind
 (`/dev/zehos`) statt `zehos_v1`. `libzehos.c` ist in das Programm eingebunden (statisch); zur Laufzeit wird nur musl dynamisch geladen (`depends musl`).
 `memory-mib=8` ist geschätzt (Bild 1,6 MiB, zweimal durch `libzehos`-memfd), nicht gemessen.
 
-Lizenz: Rechner-Code GPL-3.0-or-later; `libzehos` (eingebunden) GPL-2.0-or-later, das Programm steht damit insgesamt unter GPL-3.0-or-later.
+Lizenz: Rechner-Code GPL-3.0-or-later; `libzehos` (eingebunden) LGPL-2.1-or-later, das Programm steht damit insgesamt unter GPL-3.0-or-later.
 
 Quellen sind Kopien (`scripts/tests/test_rechner_pkg.py` prüft Gleichheit mit `experiments/Rechner.Wasi/src`, `tests/calc_test.c` und `pkgs/libzehos`).
 Der Bau führt `calc_test.c` im Builder aus. Bauen wie in `pkgs/README.md` (Builder-Image, Digest in `package.toml` eintragen, zweimal bauen und vergleichen); Gastprobe:

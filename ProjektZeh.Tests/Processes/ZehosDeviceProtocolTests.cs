@@ -50,6 +50,7 @@ public sealed class ZehosDeviceProtocolTests
         Assert.AreEqual(0x40485A01u, ZehosDeviceProtocol.IocCreate);
         Assert.AreEqual(0x40205A02u, ZehosDeviceProtocol.IocPresent);
         Assert.AreEqual(0x40045A03u, ZehosDeviceProtocol.IocPointerCapture);
+        Assert.AreEqual(0x40205A04u, ZehosDeviceProtocol.IocPresentNoWait);
     }
 
     [TestMethod]

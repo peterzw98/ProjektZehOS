@@ -28,6 +28,8 @@ public sealed class DesktopTests
         }
 
         public void Closed() { }
+
+        public void PresentReady() { }
     }
 
     [TestMethod]
