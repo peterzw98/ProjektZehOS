@@ -102,6 +102,43 @@ public sealed class RevocationSaveGateTests
     }
 
     [TestMethod]
+    public void PowerSaveWithoutForceRefusesAndNamesTheWayOut()
+    {
+        using var s = new Setup();
+        s.SaveFails = true;
+        var result = s.Access.SavePendingRevocationsForPower(mounted(), force: false, out string? lost);
+        Assert.IsFalse(result.IsOK());
+        Assert.IsNull(lost);
+        StringAssert.Contains(result.Message, "--force", StringComparison.Ordinal);
+        Assert.IsTrue(s.Access.HasPendingRevocations);
+    }
+
+    [TestMethod]
+    public void PowerSaveWithForceContinuesAndReportsTheLossForFailingSaveAndMissingData()
+    {
+        using var s = new Setup();
+        s.SaveFails = true;
+        Assert.IsTrue(s.Access.SavePendingRevocationsForPower(mounted(), force: true, out string? lost).IsOK());
+        StringAssert.Contains(lost, "Platte voll", StringComparison.Ordinal);
+        Assert.IsFalse(s.BobPasses(s.Access), "bis zum Ausschalten bleibt es gesperrt");
+        Assert.IsTrue(s.BobPasses(s.Reload(s.Saved)), "nach dem Neustart gilt die alte Freigabe");
+
+        s.SaveFails = false;
+        Assert.IsTrue(s.Access.SavePendingRevocationsForPower(dataMounted: false, force: true, out lost).IsOK());
+        Assert.IsNotNull(lost, "/data fehlt: ebenfalls ein Verlust");
+    }
+
+    [TestMethod]
+    public void PowerSaveWithForceReportsNoLossWhenNothingIsPendingOrTheSaveWorks()
+    {
+        using var s = new Setup();
+        Assert.IsTrue(s.Access.SavePendingRevocationsForPower(mounted(), force: true, out string? lost).IsOK());
+        Assert.IsNull(lost);
+        Assert.IsTrue(s.Access.SavePendingRevocationsForPower(dataMounted: false, force: true, out lost).IsOK());
+        Assert.IsNull(lost, "nichts vorgemerkt");
+    }
+
+    [TestMethod]
     public void NothingPendingSucceedsWithoutSaving()
     {
         using var s = new Setup();
