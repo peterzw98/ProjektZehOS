@@ -50,7 +50,9 @@ def main() -> int:
     vcpkg = build / "vcpkg_installed/x64-linux"
     replacements = {}
     seen = set()
-    for target in TARGETS:
+    # Das Fenster-Frontend entsteht nur mit N6_WITH_ZEHOS_FRONTEND=1 und linkt dieselben LGPL-Archive mit.
+    frontend = ("ladybird-zehos",) if (build / "bin/ladybird-zehos").exists() else ()
+    for target in TARGETS + frontend:
         command = link_command(build, target)
         used = set()
         markers = set()
