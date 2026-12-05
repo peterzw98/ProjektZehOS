@@ -807,8 +807,11 @@ Plattformunabhängig in `ProjektZeh/Processes/Syscalls/LinuxFileLocks.cs` (Tabel
   bei einem Ausfall ohne Energieaktion (Reset, Stromausfall, Panik); nach dem Neustart gilt dann die alte Freigabe. Ausweg bei dauerhaft scheiternder Speicherung: `shutdown --force` und `reboot --force` fahren trotzdem fort, schreiben eine Fehlerzeile ins Systemprotokoll, nennen in der Shell vor der Aktion den Verlust (die Vormerkung geht verloren, die alte Freigabe gilt nach dem Neustart) und hängen /data wie gewohnt aus (der Speichern-Haken von `disk unmount` blockiert diesen einen Aushängevorgang nicht). `--force` übergeht nur ungesicherte Rücknahmen; jede andere Verweigerung (laufendes Programm mit /data, Kennwortoperation, Hintergrundaufgaben, Migration, Root-Profil) bleibt. `disk unmount` hat keine solche Option. Grenze: Überschreibt ein Programm eine vorhandene, freigegebene Datei an Ort und Stelle (öffnen, kürzen, schreiben),
   bleibt die Freigabe; der Benutzer hat diesen Namen freigegeben, und das Programm handelt mit seinen Rechten.
   Gastprobe der Verdrahtung (Review #862, Befund 3): `scripts/test-linux-home-revoke-guest.py` (ein zweites Konto liest die freigegebene Datei, das Programm
-  `home_revoke` ersetzt sie, danach `reboot` beziehungsweise `disk unmount` und `reboot`; das zweite Konto darf sie danach nicht mehr lesen, der Eigentümer sieht den neuen Inhalt).
-  Nicht abgedeckt: der Abbruchpfad bei Speicherfehler, der Netzneustart nach Abbruch, die gestrandete Migration, TCG und VMware; ob die Hauptschleife oder der Energiepfad speichert, entscheidet die Tippzeit.
+  `home_revoke` ersetzt sie, danach `reboot`, `disk unmount` und `reboot` beziehungsweise `shutdown` mit neuem QEMU-Start; das zweite Konto darf sie danach nicht mehr lesen,
+  der Eigentümer sieht den neuen Inhalt). Im Normalbau entscheidet die Tippzeit, ob die Hauptschleife oder der Energie-/Aushängepfad speichert; deshalb zwei Nachweisbauten
+  (nur Testbau): `-p:ZehOSRevokeProbe=nopoll` (Hauptschleife speichert nie, `--single-path` verlangt je Szenario genau die Zeile seines Weges) und
+  `-p:ZehOSRevokeProbe=nosave` (kein Weg speichert, `--expect leak`: Positivkontrolle, das zweite Konto muss nach jedem Neustart lesen).
+  Nicht abgedeckt: der Abbruchpfad bei Speicherfehler, der Netzneustart nach Abbruch, die gestrandete Migration, TCG und VMware.
 
 ## Dateiseiten erst beim Zugriff (V30)
 

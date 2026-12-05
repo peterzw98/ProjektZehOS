@@ -173,7 +173,7 @@ public sealed class Kernel : Sys.Kernel
             accounts.Access.Revoke(folder, folder + System.IO.Path.DirectorySeparatorChar + name.Replace('/', System.IO.Path.DirectorySeparatorChar));
         Processes.LinuxHome.PollRevocations = ProcessLinuxRevocations;
         // disk unmount: erst speichern, was noch vorgemerkt ist; scheitert das, bleibt /data eingehaengt und laesst sich aufraeumen.
-        storage.BeforeUnmount = () => accounts.Access.SavePendingRevocations(accounts.IsDataMounted(), required: false);
+        storage.BeforeUnmount = SaveRevocationsBeforeUnmount;
 #endif
         interactive = new InteractiveSession(CreateShell(desktopIdentity), () => CreateTerminalShell(desktopIdentity),
             () => new FileService(desktopIdentity.HomeDirectory ?? systemPaths.StartDirectory, access: accounts.Access, session: desktopIdentity,
@@ -366,8 +366,10 @@ public sealed class Kernel : Sys.Kernel
 
     // Befund 6 (Nachreview): frühestens alle 500 ms, nach einem Fehler erst nach 5 s wieder; die Hauptschleife soll nicht von
     // Plattenarbeit leben. revocationFailureLogged hält die Fehlerzeile auf eine je Störung.
+#if !ZEHOS_REVOKE_PROBE_NOPOLL
     private long revocationNextMs;
     private bool revocationFailureLogged;
+#endif
 
     /// <summary>
     /// Befund 6 (Nachreview): Verarbeitet die Rücknahmen, die Programmthreads vorgemerkt haben (<c>FileAccessControl.Revoke</c>): auch
@@ -377,6 +379,9 @@ public sealed class Kernel : Sys.Kernel
     /// </summary>
     private void ProcessLinuxRevocations()
     {
+#if ZEHOS_REVOKE_PROBE_NOPOLL
+        return; // Nachweisbau: nur Energieaktion und disk unmount speichern (scripts/test-linux-home-revoke-guest.py)
+#else
         var access = accounts.Access;
         if (!access.HasPendingRevocations) return;
         long now = GetElapsedMilliseconds();
@@ -394,6 +399,24 @@ public sealed class Kernel : Sys.Kernel
 
         revocationFailureLogged = false;
         if (changed > 0) systemLog.Information("Storage", $"{changed} Rechteeintraege in Downloads zurueckgenommen (vom Programm entfernt oder ersetzt).");
+#endif
+    }
+
+    /// <summary>
+    /// disk unmount: erst speichern, was noch vorgemerkt ist; scheitert das, bleibt /data eingehaengt und laesst sich aufraeumen. Die
+    /// Protokollzeile belegt in der Gastprobe, dass dieser Weg gespeichert hat (Review #862, Befund 3).
+    /// </summary>
+    private ResultErr SaveRevocationsBeforeUnmount()
+    {
+#if ZEHOS_REVOKE_PROBE_NOSAVE
+        return ResultErr.CreateSuccess(); // Positivkontrolle: Vormerkung geht beim Neustart verloren, die Gastprobe muss scheitern
+#else
+        bool pending = accounts.Access.HasPendingRevocations;
+        var saved = accounts.Access.SavePendingRevocations(accounts.IsDataMounted(), required: false);
+        if (pending && saved.IsOK() && !accounts.Access.HasPendingRevocations)
+            systemLog.Information("Storage", "Ruecknahmen in Downloads vor dem Aushaengen gespeichert.");
+        return saved;
+#endif
     }
 
     /// <summary>
@@ -824,7 +847,17 @@ public sealed class Kernel : Sys.Kernel
         // Erst nach StopAll und direkt vor dem Aushaengen: Was ein Programm bis hierher noch umbenennt, ist dabei. Ein Programm mit Home
         // haelt /data, das Aushaengen scheitert dann und die Hauptschleife verarbeitet weiter; offen bleibt nur ein Programm, das zwischen
         // dieser Stelle und dem Aushaengen einen Namen aendert und endet.
+#if ZEHOS_REVOKE_PROBE_NOSAVE
+        // Positivkontrolle: nichts speichern und das Aushaengen nicht daran scheitern lassen; die Gastprobe muss dann scheitern.
+        var revocations = ResultErr.CreateSuccess();
+        string? lostRevocations = null;
+        forcedLoss = true;
+#else
+        bool revocationsPending = accounts.Access.HasPendingRevocations;
         var revocations = accounts.Access.SavePendingRevocationsForPower(accounts.IsDataMounted(), force, out string? lostRevocations);
+        if (revocationsPending && revocations.IsOK() && lostRevocations == null && !accounts.Access.HasPendingRevocations)
+            systemLog.Information("Storage", "Ruecknahmen in Downloads vor der Energieaktion gespeichert.");
+#endif
         if (lostRevocations != null)
         {
             forcedLoss = true;
