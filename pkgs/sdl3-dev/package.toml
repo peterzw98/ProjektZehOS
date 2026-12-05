@@ -1,0 +1,9 @@
+# Builder-Image aus deploy/native-builder/Containerfile; Platzhalter bis zum ersten Bau, dann lokalen Digest eintragen (alle Rezepte gemeinsam).
+image = "localhost/zehos-native-builder@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+
+[[source]]
+# Release-Tarball von release-3.4.22 (1.12.2026); Pruefsumme am 5.12. gegen SDL3-3.4.22.tar.gz.sig geprueft
+# (Sam Lantinga, Schluessel 1528 635D 8053 A57F 77D1 E086 30A5 9377 A776 3BE6 und 0900 1043 63B4 C9D4 223D E149 D913 FE7D 4B61 D39B).
+name = "SDL3-3.4.22.tar.gz"
+url = "https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz"
+sha256 = "60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427"
