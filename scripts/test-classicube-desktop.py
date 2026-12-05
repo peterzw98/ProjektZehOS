@@ -5,6 +5,7 @@ Das ISO muss mit dem oeffentlichen Gegenstueck von --key (ausschliesslich Testsc
 --package bezeichnet die unsignierten Paketdateien des Ports (Wasm und Ressourcen).
 Das Paket mit build.py --world-seed 1 bauen: Die Schritte sind fuer diese feste Welt abgestimmt (offene Wiese am
 Spawnpunkt); mit Zufallswelt stand der Spieler etwa in einer Baumkrone oder Wasser trieb die Schwelle hoch.
+Fuer das veroeffentlichte Paket (Zufallswelt) wiederholt das Skript nur das Blocksetzen mit gedrehtem Blick.
 Vorhandene VM-Images werden nicht gelesen. Bilder/Protokolle bleiben unter .tools/classicube-guest/ erhalten.
 Ablauf: lokal installieren, Start aus dem Menue, Launcher "Singleplayer", Welt sichtbar, Bewegung (W), Blick per Maus,
 Block entfernen (links) und setzen (rechts), "Save level" im Pausenmenue, Schliessen ueber das Fenster, drei Starts
@@ -54,6 +55,24 @@ def quota_fillers(used: int, rest: int = QUOTA_REST) -> list[int]:
         raise ValueError(f"App-Speicher belegt schon {used} Bytes; Quote {QUOTA_BYTES}, Rest {rest}")
     sizes = [QUOTA_FILE_BYTES] * (total // QUOTA_FILE_BYTES)
     return sizes + ([total % QUOTA_FILE_BYTES] if total % QUOTA_FILE_BYTES else [])
+
+
+# Das veroeffentlichte Paket erzeugt eine Zufallswelt; steht der Spieler etwa vor einer Steinwand, aendert ein gesetzter
+# Steinblock das Bild kaum. Vor jedem weiteren Versuch dreht der Blick waagrecht (Mauspixel, rund 0,15 Grad je Pixel):
+# erst weit nach rechts, dann zurueck auf etwa die halbe Strecke. Mehr Versuche verdecken eher einen echten Fehler.
+BLOCK_TURNS = (1200, -600)
+
+
+def place_block(place, turn, turns=BLOCK_TURNS):
+    """Ruft place(versuch) bis zu len(turns)+1 mal, davor ab dem zweiten Versuch turn(pixel). place liefert die Ansicht
+    nach dem Rechtsklick, wenn sie sich ueber die Schwelle geaendert hat, sonst None. Ergebnis: (Ansicht, Versuche)."""
+    for attempt in range(1, len(turns) + 2):
+        if attempt > 1:
+            turn(turns[attempt - 2])
+        after = place(attempt)
+        if after is not None:
+            return after, attempt
+    raise AssertionError(f"Rechtsklick setzt keinen Block, auch nicht nach {len(turns)} Blickwechseln")
 
 
 def inject(raw: Path, folder: str, sizes: list[int], work: Path) -> None:
@@ -249,15 +268,18 @@ def main():
         threshold = max(2 * change, 500)
         return idle
 
-    def changed(before, name, message):
+    def changed(before, name, message, seconds=30):
         # Unter TCG dauert ein Bild bis zu einigen Sekunden (unter Wasser mehr); auf das naechste Bild warten.
-        deadline = time.monotonic() + 30
+        # Ohne message liefert ein Ablauf None statt eines Fehlers (Wiederholung beim Blocksetzen).
+        deadline = time.monotonic() + seconds
         while True:
             time.sleep(1)
             after = view(capture(name))
             if difference(before, after) > threshold:
                 return after
-            assert time.monotonic() < deadline, f"{message} (Schwelle {threshold} Pixel)"
+            if time.monotonic() >= deadline:
+                assert message is None, f"{message} (Schwelle {threshold} Pixel)"
+                return None
 
     def start():
         # Menuesuche nach dem Menueeintrag; die serielle Marke nennt die Paket-ID.
@@ -466,8 +488,30 @@ def main():
         state = changed(state, "blick-boden", "Blick nach unten veraendert die Ansicht nicht")
         # Erst setzen, dann denselben Block entfernen: Ein entfernter Block direkt vor dem Spieler laesst sich nicht
         # wieder setzen (ClassiCube verbietet Bloecke im Spielerkoerper).
-        button("right")
-        state = changed(state, "block-gesetzt", "Rechtsklick setzt keinen Block")
+        pointer = [33+399+160, 120+259+55*8]
+        base = [state]
+
+        def place(attempt):
+            button("right")
+            after = changed(base[0], f"block-gesetzt-{attempt}", None)
+            print(f"Block setzen, Versuch {attempt}: {'gesetzt' if after else 'keine Aenderung'}", flush=True)
+            return after
+
+        def turn(pixels):
+            # Der Blickwechsel muss selbst sichtbar sein; danach ruhen lassen, damit spaetes Nachzeichnen der Drehung
+            # nicht als gesetzter Block zaehlt. Ein nur unerkannt gesetzter Block bleibt in der Welt; das vergroessert
+            # hoechstens den Unterschied der gespeicherten Welt.
+            step = 40 if pixels > 0 else -40
+            for _ in range(abs(pixels) // 40):
+                pointer[0] += step
+                guest.qmp.move(*pointer, width, height)
+                time.sleep(.1)
+            changed(base[0], "blick-wechsel", "Blickwechsel fuer neuen Blockversuch veraendert die Ansicht nicht")
+            time.sleep(3)
+            base[0] = view(capture("blick-wechsel-ruhig"))
+
+        state, attempts = place_block(place, turn)
+        print(f"Block nach {attempts} Versuch(en) gesetzt", flush=True)
         button("left")
         state = changed(state, "block-entfernt", "Linksklick entfernt keinen Block")
         if args.storage:
