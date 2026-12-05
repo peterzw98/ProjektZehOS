@@ -1,0 +1,359 @@
+ZehOS: Ereignisse fuer den Videotreiber zehos (SDL3-Plan, SDL-2)
+
+Tasten mit Scancode-Tabelle, Text, Maus, Rad, relativer Modus ueber zehos_pointer_capture, Fenstergroesse.
+
+diff --git a/src/video/zehos/SDL_zehosevents.c b/src/video/zehos/SDL_zehosevents.c
+new file mode 100644
+index 0000000..e92f73f
+--- /dev/null
++++ b/src/video/zehos/SDL_zehosevents.c
+@@ -0,0 +1,182 @@
++/*
++  Simple DirectMedia Layer
++  Copyright (C) 2026 ZehOS-Projekt (Treiber zehos)
++
++  This software is provided 'as-is', without any express or implied
++  warranty.  In no event will the authors be held liable for any damages
++  arising from the use of this software.
++
++  Permission is granted to anyone to use this software for any purpose,
++  including commercial applications, and to alter it and redistribute it
++  freely, subject to the following restrictions:
++
++  1. The origin of this software must not be misrepresented; you must not
++     claim that you wrote the original software. If you use this software
++     in a product, an acknowledgment in the product documentation would be
++     appreciated but is not required.
++  2. Altered source versions must be plainly marked as such, and must not be
++     misrepresented as being the original software.
++  3. This notice may not be removed or altered from any source distribution.
++*/
++#include "SDL_internal.h"
++
++#ifdef SDL_VIDEO_DRIVER_ZEHOS
++
++/* Ereignisse 1-10 von /dev/zehos (docs/PAKETE_ERSTELLEN.md) als SDL3-Ereignisse (SDL3-Plan, SDL-2). Das Geraet meldet keinen
++ * Fokuswechsel; SDL setzt Tastatur- und Mausfokus beim Zeigen des Fensters selbst (SDL_ShowWindow ohne ShowWindow-Treiber). */
++
++#include <zehos/zehos.h>
++
++#include "../SDL_sysvideo.h"
++#include "../../events/SDL_events_c.h"
++#include "SDL_zehosvideo.h"
++#include "SDL_zehosevents_c.h"
++
++// Maustasten im Geraet: 1 links, 2 rechts, 4 Mitte (Bitwerte wie im Kernel).
++static Uint8 ZEHOS_TranslateButton(int code)
++{
++    switch (code) {
++    case 1:
++        return SDL_BUTTON_LEFT;
++    case 2:
++        return SDL_BUTTON_RIGHT;
++    case 4:
++        return SDL_BUTTON_MIDDLE;
++    default:
++        return 0;
++    }
++}
++
++/* SDL ruft das nur fuer das Fenster mit Tastaturfokus auf (SDL_UpdateRelativeMouseMode). Der Kernel faengt den Zeiger nur
++ * fuer das aktive Fenster (-EAGAIN sonst); Freigeben scheitert nur an einem geschlossenen Fenster und gilt dann als erledigt. */
++static bool ZEHOS_SetRelativeMouseMode(bool enabled)
++{
++    SDL_Window *window = SDL_GetKeyboardFocus();
++    SDL_WindowData *data = window ? window->internal : NULL;
++    int result;
++
++    if (!data) {
++        return enabled ? SDL_SetError("zehos: kein Fenster mit Fokus fuer den relativen Modus") : true;
++    }
++    result = zehos_pointer_capture(data->fd, enabled ? 1 : 0);
++    if (result < 0 && enabled) {
++        return SDL_SetError("zehos_pointer_capture: Fehler %d", -result);
++    }
++    return true;
++}
++
++/* Der Kernel gibt den Zeiger selbst frei: bei Esc (die Taste kommt trotzdem an) und mit Reset (Fokusverlust, Fensterwechsel,
++ * F4). Danach kommen wieder absolute Bewegungen; SDL soll den relativen Modus dann ebenfalls verlassen, sonst verwirft es sie.
++ * Absolute Bewegungen (4) selbst taugen nicht als Zeichen: Vor dem Einfangen eingereihte stehen noch in der Warteschlange. */
++static void ZEHOS_CaptureEnded(SDL_Window *window)
++{
++    if (SDL_GetWindowRelativeMouseMode(window)) {
++        SDL_SetWindowRelativeMouseMode(window, false);
++    }
++}
++
++// Knopf und Rad tragen die Zeigerposition; SDL nimmt die Position aus seinem Zustand, deshalb zuerst dorthin bewegen.
++static void ZEHOS_MoveTo(SDL_Window *window, const zehos_event *ev)
++{
++    // Eingefangen sind die Koordinaten nur auf das Bild begrenzt und gehoeren nicht zur relativen Bewegung.
++    if (!SDL_GetWindowRelativeMouseMode(window)) {
++        SDL_SendMouseMotion(0, window, SDL_DEFAULT_MOUSE_ID, false, (float)ev->x, (float)ev->y);
++    }
++}
++
++static void ZEHOS_ReleaseAll(SDL_Window *window)
++{
++    const SDL_MouseButtonFlags held = SDL_GetMouseState(NULL, NULL);
++    Uint8 button;
++
++    SDL_ResetKeyboard();
++    for (button = 1; button <= 32; ++button) {
++        if (held & SDL_BUTTON_MASK(button)) {
++            SDL_SendMouseButton(0, window, SDL_DEFAULT_MOUSE_ID, button, false);
++        }
++    }
++}
++
++static void ZEHOS_HandleEvent(SDL_Window *window, const zehos_event *ev)
++{
++    char text[5];
++    Uint8 button;
++
++    switch (ev->type) {
++    case ZEHOS_EV_KEY_DOWN:
++    case ZEHOS_EV_KEY_UP:
++        // Wiederholung kommt als erneutes Druecken; SDL setzt dafuer selbst repeat.
++        SDL_SendKeyboardKey(0, SDL_DEFAULT_KEYBOARD_ID, ev->code, ZEHOS_TranslateKey(ev->code), ev->type == ZEHOS_EV_KEY_DOWN);
++        if (ev->type == ZEHOS_EV_KEY_DOWN && ev->code == 1) { // Esc
++            ZEHOS_CaptureEnded(window);
++        }
++        break;
++    case ZEHOS_EV_TEXT:
++        // Unicode-Skalar (der Kernel ersetzt ungueltige Folgen durch U+FFFD); SDL meldet ihn nur bei aktiver Texteingabe.
++        if (ev->code > 0 && ev->code <= 0x10FFFF && (ev->code < 0xD800 || ev->code > 0xDFFF)) {
++            *SDL_UCS4ToUTF8((Uint32)ev->code, text) = '\0';
++            SDL_SendKeyboardText(text);
++        }
++        break;
++    case ZEHOS_EV_POINTER_MOVE:
++        SDL_SendMouseMotion(0, window, SDL_DEFAULT_MOUSE_ID, false, (float)ev->x, (float)ev->y);
++        break;
++    case ZEHOS_EV_BUTTON_DOWN:
++    case ZEHOS_EV_BUTTON_UP:
++        button = ZEHOS_TranslateButton(ev->code);
++        if (button) {
++            ZEHOS_MoveTo(window, ev);
++            SDL_SendMouseButton(0, window, SDL_DEFAULT_MOUSE_ID, button, ev->type == ZEHOS_EV_BUTTON_DOWN);
++        }
++        break;
++    case ZEHOS_EV_WHEEL:
++        // Schritte, positiv aufwaerts: wie SDL (y > 0 vom Benutzer weg).
++        ZEHOS_MoveTo(window, ev);
++        SDL_SendMouseWheel(0, window, SDL_DEFAULT_MOUSE_ID, 0.0f, (float)ev->code, SDL_MOUSEWHEEL_NORMAL);
++        break;
++    case ZEHOS_EV_RESET:
++        ZEHOS_ReleaseAll(window);
++        ZEHOS_CaptureEnded(window);
++        break;
++    case ZEHOS_EV_POINTER_DELTA:
++        SDL_SendMouseMotion(0, window, SDL_DEFAULT_MOUSE_ID, true, (float)ev->x, (float)ev->y);
++        break;
++    case ZEHOS_EV_RESIZE:
++        /* Groesse des Fensterinhalts (beim ersten Bild und nach jeder Aenderung). SDL legt danach die Fenster-Surface in
++         * dieser Groesse neu an (SDL_OnWindowResized), der Desktop zeichnet das naechste Bild dann 1:1. */
++        if (ev->x > 0 && ev->y > 0) {
++            SDL_SendWindowEvent(window, SDL_EVENT_WINDOW_RESIZED, ev->x, ev->y);
++        }
++        break;
++    default:
++        // ZEHOS_EV_FRAME (Bild gezeigt) und kuenftige Typen braucht SDL nicht.
++        break;
++    }
++}
++
++void ZEHOS_PumpEvents(SDL_VideoDevice *_this)
++{
++    for (SDL_Window *window = _this->windows; window; window = window->next) {
++        SDL_WindowData *data = window->internal;
++        zehos_event ev;
++        if (!data || data->close_sent) {
++            continue;
++        }
++        while (zehos_poll_event(data->fd, &ev) > 0) {
++            ZEHOS_HandleEvent(window, &ev);
++        }
++        if (zehos_should_exit(data->fd)) {
++            ZEHOS_RequestClose(window);
++        }
++    }
++}
++
++void ZEHOS_InitEvents(SDL_VideoDevice *_this)
++{
++    // Das Geraet hat genau eine Tastatur und einen Zeiger, beide immer da (wie RISC OS und QNX).
++    SDL_AddKeyboard(SDL_DEFAULT_KEYBOARD_ID, "ZehOS Tastatur");
++    SDL_AddMouse(SDL_DEFAULT_MOUSE_ID, "ZehOS Zeiger");
++    SDL_GetMouse()->SetRelativeMouseMode = ZEHOS_SetRelativeMouseMode;
++}
++
++#endif // SDL_VIDEO_DRIVER_ZEHOS
+diff --git a/src/video/zehos/SDL_zehosevents_c.h b/src/video/zehos/SDL_zehosevents_c.h
+new file mode 100644
+index 0000000..78a71e8
+--- /dev/null
++++ b/src/video/zehos/SDL_zehosevents_c.h
+@@ -0,0 +1,34 @@
++/*
++  Simple DirectMedia Layer
++  Copyright (C) 2026 ZehOS-Projekt (Treiber zehos)
++
++  This software is provided 'as-is', without any express or implied
++  warranty.  In no event will the authors be held liable for any damages
++  arising from the use of this software.
++
++  Permission is granted to anyone to use this software for any purpose,
++  including commercial applications, and to alter it and redistribute it
++  freely, subject to the following restrictions:
++
++  1. The origin of this software must not be misrepresented; you must not
++     claim that you wrote the original software. If you use this software
++     in a product, an acknowledgment in the product documentation would be
++     appreciated but is not required.
++  2. Altered source versions must be plainly marked as such, and must not be
++     misrepresented as being the original software.
++  3. This notice may not be removed or altered from any source distribution.
++*/
++#include "SDL_internal.h"
++
++#ifndef SDL_zehosevents_c_h_
++#define SDL_zehosevents_c_h_
++
++#include "../SDL_sysvideo.h"
++
++// Ereignisse von /dev/zehos (zehos_poll_event) als SDL-Ereignisse; Tabelle im SDL3-Plan, Abschnitt Schnittstelle.
++extern void ZEHOS_InitEvents(SDL_VideoDevice *_this);
++extern void ZEHOS_PumpEvents(SDL_VideoDevice *_this);
++// Normalisierter ZehOS-Tastencode (Ereignis 1/2) -> SDL_Scancode, SDL_SCANCODE_UNKNOWN fuer unbekannte Codes.
++extern SDL_Scancode ZEHOS_TranslateKey(int code);
++
++#endif // SDL_zehosevents_c_h_
+diff --git a/src/video/zehos/SDL_zehoskeys.c b/src/video/zehos/SDL_zehoskeys.c
+new file mode 100644
+index 0000000..ef49fc6
+--- /dev/null
++++ b/src/video/zehos/SDL_zehoskeys.c
+@@ -0,0 +1,68 @@
++/*
++  Simple DirectMedia Layer
++  Copyright (C) 2026 ZehOS-Projekt (Treiber zehos)
++
++  This software is provided 'as-is', without any express or implied
++  warranty.  In no event will the authors be held liable for any damages
++  arising from the use of this software.
++
++  Permission is granted to anyone to use this software for any purpose,
++  including commercial applications, and to alter it and redistribute it
++  freely, subject to the following restrictions:
++
++  1. The origin of this software must not be misrepresented; you must not
++     claim that you wrote the original software. If you use this software
++     in a product, an acknowledgment in the product documentation would be
++     appreciated but is not required.
++  2. Altered source versions must be plainly marked as such, and must not be
++     misrepresented as being the original software.
++  3. This notice may not be removed or altered from any source distribution.
++*/
++#include "SDL_internal.h"
++
++#ifdef SDL_VIDEO_DRIVER_ZEHOS
++
++#include "SDL_zehosevents_c.h"
++
++/* Normalisierte ZehOS-Tastencodes (docs/PAKETE_ERSTELLEN.md) sind PS/2-Set-1-Make-Codes ohne E0-Merkmal; nur die rechte
++ * Alt-Taste (AltGr) kommt als 96. Ohne E0 teilen sich Navigation und Ziffernblock einen Code (72 ist Pfeil hoch und
++ * Ziffernblock 8, 28 ist Enter und Ziffernblock-Enter, 29 beide Strg). Die Tabelle nimmt jeweils die Taste ausserhalb des
++ * Ziffernblocks: Pfeile und Navigation braucht fast jedes Programm, Ziffern kommen ohnehin als Text (Ereignis 3). */
++static const SDL_Scancode zehos_scancodes[] = {
++    [1] = SDL_SCANCODE_ESCAPE,
++    [2] = SDL_SCANCODE_1, [3] = SDL_SCANCODE_2, [4] = SDL_SCANCODE_3, [5] = SDL_SCANCODE_4, [6] = SDL_SCANCODE_5,
++    [7] = SDL_SCANCODE_6, [8] = SDL_SCANCODE_7, [9] = SDL_SCANCODE_8, [10] = SDL_SCANCODE_9, [11] = SDL_SCANCODE_0,
++    [12] = SDL_SCANCODE_MINUS, [13] = SDL_SCANCODE_EQUALS, [14] = SDL_SCANCODE_BACKSPACE, [15] = SDL_SCANCODE_TAB,
++    [16] = SDL_SCANCODE_Q, [17] = SDL_SCANCODE_W, [18] = SDL_SCANCODE_E, [19] = SDL_SCANCODE_R, [20] = SDL_SCANCODE_T,
++    [21] = SDL_SCANCODE_Y, [22] = SDL_SCANCODE_U, [23] = SDL_SCANCODE_I, [24] = SDL_SCANCODE_O, [25] = SDL_SCANCODE_P,
++    [26] = SDL_SCANCODE_LEFTBRACKET, [27] = SDL_SCANCODE_RIGHTBRACKET, [28] = SDL_SCANCODE_RETURN, [29] = SDL_SCANCODE_LCTRL,
++    [30] = SDL_SCANCODE_A, [31] = SDL_SCANCODE_S, [32] = SDL_SCANCODE_D, [33] = SDL_SCANCODE_F, [34] = SDL_SCANCODE_G,
++    [35] = SDL_SCANCODE_H, [36] = SDL_SCANCODE_J, [37] = SDL_SCANCODE_K, [38] = SDL_SCANCODE_L,
++    [39] = SDL_SCANCODE_SEMICOLON, [40] = SDL_SCANCODE_APOSTROPHE, [41] = SDL_SCANCODE_GRAVE, [42] = SDL_SCANCODE_LSHIFT,
++    [43] = SDL_SCANCODE_BACKSLASH,
++    [44] = SDL_SCANCODE_Z, [45] = SDL_SCANCODE_X, [46] = SDL_SCANCODE_C, [47] = SDL_SCANCODE_V, [48] = SDL_SCANCODE_B,
++    [49] = SDL_SCANCODE_N, [50] = SDL_SCANCODE_M,
++    [51] = SDL_SCANCODE_COMMA, [52] = SDL_SCANCODE_PERIOD, [53] = SDL_SCANCODE_SLASH, [54] = SDL_SCANCODE_RSHIFT,
++    [55] = SDL_SCANCODE_KP_MULTIPLY, [56] = SDL_SCANCODE_LALT, [57] = SDL_SCANCODE_SPACE, [58] = SDL_SCANCODE_CAPSLOCK,
++    [59] = SDL_SCANCODE_F1, [60] = SDL_SCANCODE_F2, [61] = SDL_SCANCODE_F3, [62] = SDL_SCANCODE_F4, [63] = SDL_SCANCODE_F5,
++    [64] = SDL_SCANCODE_F6, [65] = SDL_SCANCODE_F7, [66] = SDL_SCANCODE_F8, [67] = SDL_SCANCODE_F9, [68] = SDL_SCANCODE_F10,
++    [69] = SDL_SCANCODE_NUMLOCKCLEAR, [70] = SDL_SCANCODE_SCROLLLOCK,
++    [71] = SDL_SCANCODE_HOME, [72] = SDL_SCANCODE_UP, [73] = SDL_SCANCODE_PAGEUP, [74] = SDL_SCANCODE_KP_MINUS,
++    [75] = SDL_SCANCODE_LEFT, [76] = SDL_SCANCODE_KP_5, [77] = SDL_SCANCODE_RIGHT, [78] = SDL_SCANCODE_KP_PLUS,
++    [79] = SDL_SCANCODE_END, [80] = SDL_SCANCODE_DOWN, [81] = SDL_SCANCODE_PAGEDOWN, [82] = SDL_SCANCODE_INSERT,
++    [83] = SDL_SCANCODE_DELETE,
++    [86] = SDL_SCANCODE_NONUSBACKSLASH, // ISO-Taste < > | links neben Y (deutsche Tastatur)
++    [87] = SDL_SCANCODE_F11, [88] = SDL_SCANCODE_F12,
++    [91] = SDL_SCANCODE_LGUI, [92] = SDL_SCANCODE_RGUI, [93] = SDL_SCANCODE_APPLICATION,
++    [96] = SDL_SCANCODE_RALT // AltGr; Cosmos meldet E0 38 als 0x60
++};
++
++SDL_Scancode ZEHOS_TranslateKey(int code)
++{
++    if (code < 0 || code >= (int)SDL_arraysize(zehos_scancodes)) {
++        return SDL_SCANCODE_UNKNOWN;
++    }
++    return zehos_scancodes[code];
++}
++
++#endif // SDL_VIDEO_DRIVER_ZEHOS
+diff --git a/src/video/zehos/SDL_zehosvideo.c b/src/video/zehos/SDL_zehosvideo.c
+index 64b0a47..66d97f8 100644
+--- a/src/video/zehos/SDL_zehosvideo.c
++++ b/src/video/zehos/SDL_zehosvideo.c
+@@ -24,7 +24,7 @@
+ 
+ /* Videotreiber fuer ZehOS: jedes SDL-Fenster ist ein Fenster von /dev/zehos ueber libzehos (zehos/zehos.h).
+  * Ohne GPU: nur die Fenster-Surface (SDL_GetWindowSurface, Software-Renderer). Bild, Fenster und Schliessen (SDL3-Plan, SDL-1);
+- * Tasten, Text, Maus und Groessenaenderung bildet SDL_zehosevents.c ab (SDL-2), bis dahin verwirft PumpEvents die Eingabe. */
++ * Tasten, Text, Maus und Groessenaenderung bildet SDL_zehosevents.c ab (SDL-2). */
+ 
+ #include <errno.h>
+ #include <unistd.h>
+@@ -34,6 +34,7 @@
+ #include "../../events/SDL_events_c.h"
+ #include "SDL_zehosvideo.h"
+ #include "SDL_zehosframebuffer_c.h"
++#include "SDL_zehosevents_c.h"
+ 
+ #define ZEHOSVID_DRIVER_NAME "zehos"
+ 
+@@ -118,23 +119,6 @@ static void ZEHOS_SetWindowSize(SDL_VideoDevice *_this, SDL_Window *window)
+     SDL_SendWindowEvent(window, SDL_EVENT_WINDOW_RESIZED, w, h);
+ }
+ 
+-static void ZEHOS_PumpEvents(SDL_VideoDevice *_this)
+-{
+-    for (SDL_Window *window = _this->windows; window; window = window->next) {
+-        SDL_WindowData *data = window->internal;
+-        zehos_event ev;
+-        if (!data || data->close_sent) {
+-            continue;
+-        }
+-        // Warteschlange leeren; die Abbildung auf SDL-Ereignisse folgt mit SDL-2.
+-        while (zehos_poll_event(data->fd, &ev) > 0) {
+-        }
+-        if (zehos_should_exit(data->fd)) {
+-            ZEHOS_RequestClose(window);
+-        }
+-    }
+-}
+-
+ static bool ZEHOS_VideoInit(SDL_VideoDevice *_this)
+ {
+     SDL_DisplayMode mode;
+@@ -147,6 +131,7 @@ static bool ZEHOS_VideoInit(SDL_VideoDevice *_this)
+     if (SDL_AddBasicVideoDisplay(&mode) == 0) {
+         return false;
+     }
++    ZEHOS_InitEvents(_this);
+     return true;
+ }
+ 
