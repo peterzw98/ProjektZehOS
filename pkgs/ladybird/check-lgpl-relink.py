@@ -50,7 +50,10 @@ def main() -> int:
     vcpkg = build / "vcpkg_installed/x64-linux"
     replacements = {}
     seen = set()
-    for target in TARGETS:
+    # Das Fenster-Frontend entsteht nur mit N6_WITH_ZEHOS_FRONTEND=1 und linkt dieselben LGPL-Archive mit.
+    cache = (build / "CMakeCache.txt").read_text(encoding="utf-8")
+    frontend = ("ladybird-zehos",) if re.search(r"^ENABLE_ZEHOS_FRONTEND:[A-Z]+=ON$", cache, re.M) else ()
+    for target in TARGETS + frontend:
         command = link_command(build, target)
         used = set()
         markers = set()

@@ -13,6 +13,10 @@ vcpkg="$build/vcpkg_installed/x64-linux"
 loader="$sysroot/lib/ld-musl-x86_64.so.1"
 targets=(AudioServer Compositor Hub ImageDecoder MediaServer RequestServer SystemProbe
     VideoDecoderServer WebContent WebDriver WebRTCClient js)
+# Das Fenster-Frontend entsteht nur mit N6_WITH_ZEHOS_FRONTEND=1 und linkt dieselben statischen Archive mit.
+if grep -Eq '^ENABLE_ZEHOS_FRONTEND:[A-Z]+=ON$' "$build/CMakeCache.txt"; then
+    targets+=(ladybird-zehos)
+fi
 tmp=$(mktemp -d)
 trap 'rm -f -- "$tmp/archives" "$tmp/deps" "$tmp/ffmpeg" "$tmp/ffmpeg.o"; rmdir -- "$tmp"' EXIT
 # musl zeigt für seine eigene libc den ELF-Interpreterpfad an. Beide Loader müssen bytegleich sein.

@@ -29,6 +29,8 @@ Die Ausgabe des ELF-Skripts ordnete 38 statische Archive 27 vcpkg-Ports mit Lize
 
 `check-lgpl-relink.py` fand die Markersymbole aus den Ersatzarchiven in zehn Programmen. FFmpeg-Archive wurden in Compositor, Hub, MediaServer, VideoDecoderServer und WebContent ersetzt. Die libidn2- und libunistring-Archive wurden für diese fünf sowie AudioServer, ImageDecoder, RequestServer, SystemProbe und WebDriver ersetzt. WebRTCClient und js haben diese Archive in ihrer letzten Linkzeile nicht.
 
+Mit Fenster-Frontend (`N6_WITH_ZEHOS_FRONTEND=1`, Paket `ladybird 0.0.0-r2` aus #866) ist `ladybird-zehos` das dreizehnte Programm. Es linkt FFmpeg (avcodec, avutil, swresample), libidn2 und libunistring ebenfalls statisch. Beide Prüfskripte erfassen es, wenn `ENABLE_ZEHOS_FRONTEND=ON` im CMake-Cache steht. Im netzlosen Builder `n7a3-gold` endeten `check-headless.sh` und `check-lgpl-relink.py` am 5. Dezember 2026 mit rc=0; die Relink-Probe ersetzte die Archive in elf Programmen, einschließlich `ladybird-zehos`.
+
 ## Lokaler signierter Paketsatz
 
 | Paket | Dateien | Nutzdaten in Byte |
