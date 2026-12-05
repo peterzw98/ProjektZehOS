@@ -22,16 +22,26 @@ internal interface IZehosWindowSink
 
     /// <summary>Der Benutzer hat das Fenster geschlossen; danach kommen keine Ereignisse mehr.</summary>
     void Closed();
+
+    /// <summary>SDL-K: <see cref="IZehosWindow.CanPresent"/> ist eben true geworden (Fenster gezeichnet und aktiv); weckt poll auf POLLOUT.</summary>
+    void PresentReady();
 }
 
 /// <summary>Ein Fenster des Desktops für ein natives Programm (Umsetzung in Cosmos-Code, Hosttests mit Ersatz).</summary>
 internal interface IZehosWindow
 {
     /// <summary>
-    /// Zeigt ein Bild (0x00RRGGBB, dicht). Blockiert wie <c>present</c> der Wasm-Spiele, solange das Fenster verdeckt oder inaktiv ist.
-    /// 0, -EINTR beim Abbruch des Aufrufers, -EPIPE nach dem Schließen.
+    /// Zeigt ein Bild (0x00RRGGBB, dicht). Mit <paramref name="wait"/> blockiert es wie <c>present</c> der Wasm-Spiele, solange das Fenster
+    /// verdeckt oder inaktiv ist; ohne liefert es dann -EAGAIN und übernimmt das Bild nicht. Das erste Bild macht das Fenster in beiden
+    /// Fällen sichtbar. 0, -EAGAIN, -EINTR beim Abbruch des Aufrufers, -EPIPE nach dem Schließen.
     /// </summary>
-    long Present(uint[] pixels, int width, int height, ILinuxAbort? abort);
+    long Present(uint[] pixels, int width, int height, bool wait, ILinuxAbort? abort);
+
+    /// <summary>
+    /// SDL-K: true, wenn <see cref="Present"/> jetzt nicht warten würde (gezeigt, aktiv, kürzlich gezeichnet). Das Gerät fragt es unter seiner
+    /// Sperre ab; das Fenster nimmt darin nur seine eigene (Reihenfolge Gerät vor Fenster).
+    /// </summary>
+    bool CanPresent { get; }
 
     /// <summary>Zeigerfang ein/aus; false ohne Fokus (dann -EAGAIN).</summary>
     bool SetPointerCapture(bool on);
@@ -138,8 +148,12 @@ internal sealed class ZehosDeviceHub
 /// schließt das Fenster. Die Fenstergrenze zählt beim Öffner.
 /// </para>
 /// <para>
-/// Sperre: <see cref="_gate"/> ist eine Blattsperre wie bei <see cref="LinuxEventFd"/>. PRESENT wartet außerhalb davon im Fenster, damit
-/// Ereignisse und Schließen das Gerät weiter erreichen.
+/// Sperre: <see cref="_gate"/> wie bei <see cref="LinuxEventFd"/>; darunter nimmt nur das Fenster seine eigene Sperre (Anlegen, Freigeben,
+/// <see cref="IZehosWindow.CanPresent"/> für POLLOUT), nie umgekehrt. PRESENT wartet außerhalb davon im Fenster, damit Ereignisse und Schließen
+/// das Gerät weiter erreichen.
+/// </para>
+/// <para>
+/// SDL-K: <c>ZEHOS_IOC_PRESENT_NOWAIT</c> liefert -EAGAIN statt zu warten; POLLOUT meldet, wann ein Bild ohne Warten übernommen würde.
 /// </para>
 /// </summary>
 internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILinuxInput, ILinuxAnonFile, ILinuxEdgeSource, IZehosWindowSink
@@ -155,6 +169,9 @@ internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILin
     private readonly Queue<(int Type, int Code, int X, int Y)> _events = new();
     private IZehosWindow? _window;
     private bool _created, _presented, _hangup;
+    // SDL-K: _presenting, solange ein PRESENT _presentGate hält (kein POLLOUT); _outWanted, wenn ein NOWAIT seither -EAGAIN bekam
+    // (das Ende des PRESENT erhöht dann _seq für epoll mit EPOLLET). _windowShown, sobald ein PRESENT das Fenster erreicht hat.
+    private bool _presenting, _outWanted, _windowShown;
     private int _closed;
     private long _seq;
 
@@ -209,7 +226,8 @@ internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILin
 
     /// <summary>Bekannte ioctl-Nummern; alle anderen -ENOTTY, bevor der Aufrufer ein Argument liest (Linux prüft die Nummer zuerst).</summary>
     public static bool KnownRequest(ulong request) =>
-        request is ZehosDeviceProtocol.IocCreate or ZehosDeviceProtocol.IocPresent or ZehosDeviceProtocol.IocPointerCapture;
+        request is ZehosDeviceProtocol.IocCreate or ZehosDeviceProtocol.IocPresent or ZehosDeviceProtocol.IocPresentNoWait
+            or ZehosDeviceProtocol.IocPointerCapture;
 
     /// <summary>
     /// ioctl auf dem Gerät. <paramref name="arg"/> enthält die Bytes des Arguments (Größe aus der ioctl-Nummer), <paramref name="resolveMemFd"/>
@@ -222,6 +240,7 @@ internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILin
             case ZehosDeviceProtocol.IocCreate:
                 return Create(arg);
             case ZehosDeviceProtocol.IocPresent:
+            case ZehosDeviceProtocol.IocPresentNoWait:
             {
                 long r = ZehosDeviceProtocol.ReadFrame(arg, out ZehosFrame frame);
                 if (r != 0)
@@ -230,7 +249,7 @@ internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILin
                 }
 
                 IZehosPixelSource? source = resolveMemFd(frame.MemFd);
-                return source is null ? -EBADF : Present(frame, source, abort);
+                return source is null ? -EBADF : Present(frame, source, request == ZehosDeviceProtocol.IocPresent, abort);
             }
 
             case ZehosDeviceProtocol.IocPointerCapture:
@@ -283,7 +302,7 @@ internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILin
         return 0;
     }
 
-    private long Present(in ZehosFrame frame, IZehosPixelSource source, ILinuxAbort? abort)
+    private long Present(in ZehosFrame frame, IZehosPixelSource source, bool wait, ILinuxAbort? abort)
     {
         IZehosWindow? window;
         lock (_gate)
@@ -301,6 +320,11 @@ internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILin
 
             window = _window;
             _presented = true;
+        }
+
+        if (!wait)
+        {
+            return PresentNoWait(frame, source, window, abort);
         }
 
         // Ein zweiter PRESENT wartet auf den ersten, der im Fenster blockieren kann (verdeckt). In Scheiben warten, damit Signal, Abbruch und
@@ -321,6 +345,34 @@ internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILin
             }
         }
 
+        return PresentHeld(frame, source, window, true, abort);
+    }
+
+    // ZEHOS_IOC_PRESENT_NOWAIT: weder auf _presentGate noch im Fenster warten. Ist das Fenster schon gezeigt und nicht bereit, entfällt auch das
+    // Umrechnen; das erste Bild geht dagegen bis ins Fenster, damit es sichtbar wird (Vertrag: dann -EAGAIN, Bild nicht übernommen).
+    private long PresentNoWait(in ZehosFrame frame, IZehosPixelSource source, IZehosWindow window, ILinuxAbort? abort)
+    {
+        bool busy = !Monitor.TryEnter(_presentGate);
+        lock (_gate)
+        {
+            if (busy || (_windowShown && !window.CanPresent))
+            {
+                _outWanted = true;
+                if (!busy)
+                {
+                    Monitor.Exit(_presentGate);
+                }
+
+                return -EAGAIN;
+            }
+        }
+
+        return PresentHeld(frame, source, window, false, abort);
+    }
+
+    // Läuft mit gehaltenem _presentGate und gibt ihn frei.
+    private long PresentHeld(in ZehosFrame frame, IZehosPixelSource source, IZehosWindow window, bool wait, ILinuxAbort? abort)
+    {
         try
         {
             lock (_gate)
@@ -330,6 +382,8 @@ internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILin
                 {
                     return -EPIPE;
                 }
+
+                _presenting = true;
             }
 
             long r = ZehosDeviceProtocol.CheckFrame(frame, source.Length);
@@ -344,11 +398,33 @@ internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILin
                 return r;
             }
 
-            // Wartet bei verdecktem oder inaktivem Fenster (wie present der Wasm-Spiele); ohne Gerätesperre.
-            return window.Present(_pixels, frame.Width, frame.Height, abort);
+            // Wartet mit wait bei verdecktem oder inaktivem Fenster (wie present der Wasm-Spiele); ohne Gerätesperre.
+            r = window.Present(_pixels, frame.Width, frame.Height, wait, abort);
+            lock (_gate)
+            {
+                _windowShown = true;
+                if (r == -EAGAIN)
+                {
+                    _outWanted = true;
+                }
+            }
+
+            return r;
         }
         finally
         {
+            lock (_gate)
+            {
+                _presenting = false;
+                if (_outWanted)
+                {
+                    // Ein NOWAIT wurde abgewiesen, während dieses PRESENT lief: POLLOUT kann jetzt gelten, Flanke für epoll.
+                    _outWanted = false;
+                    _seq++;
+                    Monitor.PulseAll(_gate);
+                }
+            }
+
             Monitor.Exit(_presentGate);
         }
     }
@@ -501,6 +577,27 @@ internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILin
         }
     }
 
+    /// <summary>Vom Fenster: es ist eben bereit geworden (gezeichnet und aktiv); poll und epoll auf POLLOUT wecken.</summary>
+    public void PresentReady()
+    {
+        lock (_gate)
+        {
+            if (_hangup || _closed != 0)
+            {
+                return;
+            }
+
+            // Hält ein PRESENT den Puffer, gilt POLLOUT erst an seinem Ende: _outWanted bleibt, damit dessen finally die Flanke für epoll liefert.
+            if (!_presenting)
+            {
+                _outWanted = false;
+            }
+
+            _seq++;
+            Monitor.PulseAll(_gate);
+        }
+    }
+
     /// <summary>Kein Schreiben auf dem Gerät (Bilder kommen per ioctl): -EINVAL wie ein Zeichengerät ohne write.</summary>
     public long Write(ReadOnlySpan<byte> data) => -EINVAL;
 
@@ -586,12 +683,19 @@ internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILin
 
     // POLLIN bei wartendem Ereignis, POLLHUP nach dem Schließen immer (wie Linux, auch ungefragt; Vertrag). Ein Leser bekommt nach POLLHUP
     // noch die restlichen Ereignisse und dann 0; POLLIN bleibt deshalb nach dem Schließen gesetzt, damit read das Ende abholt.
+    // POLLOUT (SDL-K), wenn ein PRESENT jetzt nicht warten würde: Fenster angelegt, bereit (CanPresent, unter der Fenstersperre) und kein
+    // anderes PRESENT im Gang; vor dem ersten Bild nie (erst NOWAIT macht das Fenster sichtbar), nach dem Schließen nie (POLLHUP genügt).
     private short Ready(short events)
     {
         short r = 0;
         if (_events.Count > 0 || _hangup)
         {
             r |= (short)(events & LinuxPipe.PollIn);
+        }
+
+        if ((events & LinuxPipe.PollOut) != 0 && !_hangup && _closed == 0 && !_presenting && _window is { CanPresent: true })
+        {
+            r |= LinuxPipe.PollOut;
         }
 
         if (_hangup)

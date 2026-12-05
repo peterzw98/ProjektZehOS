@@ -491,7 +491,8 @@ public sealed class LinuxReviewWaitTests
 
     private sealed class FakeWindow : IZehosWindow
     {
-        public long Present(uint[] pixels, int width, int height, ILinuxAbort? abort) => 0;
+        public long Present(uint[] pixels, int width, int height, bool wait, ILinuxAbort? abort) => 0;
+        public bool CanPresent => true;
         public bool SetPointerCapture(bool on) => true;
         public void Dispose() { }
     }

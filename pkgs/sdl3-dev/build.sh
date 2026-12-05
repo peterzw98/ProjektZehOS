@@ -23,7 +23,7 @@ ln -s libzehos.so.1 /tmp/zehos/lib/libzehos.so
 
 cd /tmp
 tar -xzf /sources/SDL3-3.4.22.tar.gz
-# Patches in Namensreihenfolge (0001 Treiber zehos, SDL-1).
+# Patches in Namensreihenfolge (0001 Treiber zehos, SDL-1; 0002 Ereignisse, SDL-2).
 for p in /recipe/patches/*.patch; do patch -d SDL3-3.4.22 -p1 --no-backup-if-mismatch < "$p"; done
 # Alles, was X11, Wayland, Audio, OpenGL, Vulkan, GPU, Joystick, Haptik, Kamera, D-Bus oder udev braeuchte, ist ausdruecklich
 # aus: Das Image hat diese Bibliotheken nicht, und ausdruecklich aus heisst, ein spaeteres Image schaltet nichts still ein.

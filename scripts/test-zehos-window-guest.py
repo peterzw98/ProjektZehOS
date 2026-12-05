@@ -6,13 +6,15 @@ scripts/test-package2-all.py) und dem oeffentlichen Gegenstueck von --key (aussc
 -p:ZehOSPackageKeyPath gebaut sein. Das Skript baut scripts/zehos-window-probe.c mit musl-gcc statisch zusammen mit
 libzehos.c aus --libzehos (Standard pkgs/libzehos, Vertrag im N5-Plan) und legt zwei signierte v2-Pakete mit entry auf
 eine frische Datenplatte (qcow2 aus vvfat; vorhandene Images werden nicht gelesen):
-  zprobe 1.0.0-r1  usr/bin/zprobe  endet nach dem Schliessen des Fensters selbst (should_exit)
-  zstur  1.0.0-r1  usr/bin/zstur   ignoriert should_exit und SIGTERM und startet dann einen Kindprozess
+  zprobe  1.0.0-r1  usr/bin/zprobe   endet nach dem Schliessen des Fensters selbst (should_exit)
+  zstur   1.0.0-r1  usr/bin/zstur    ignoriert should_exit und SIGTERM und startet dann einen Kindprozess
+  znowait 1.0.0-r1  usr/bin/znowait  SDL-K: zwei Fenster ueber ZEHOS_IOC_PRESENT_NOWAIT und POLLOUT
 Ablauf: pkg native update/install, Desktop, Startmenue "zprobe": erstes Bild (Farbe in der Fenstermitte), Taste und Mausklick
 kommen als Ereignis an; Bildbestaetigung (ZEHOS_EV_FRAME) 1000x700 vor dem ersten Klick, nach dem Klick zeigt die App Bilder 500x350,
 die Bestaetigung dafuer kommt und ein zweiter Klick in die Mitte hat Koordinaten im halben Bild, Schliessen ueber X -> Programm endet mit exit 0 ohne Signal. Startmenue "zstur": Schliessen ueber X
 -> nach 5 s SIGTERM an beide Prozesse des Laufs, nach weiteren 2 s SIGKILL, Lauf endet mit signal 9. Zuletzt startet
-"zprobe" erneut (der Lauf ist wieder frei) und endet ueber X. Marken im seriellen Protokoll: "LINUXRUN BEGIN/OUT/END",
+"zprobe" erneut (der Lauf ist wieder frei) und endet ueber X. Dann "znowait": A erstes Bild -EAGAIN, POLLOUT, 0; B ebenso und nimmt
+A den Fokus, A dann -EAGAIN ohne POLLOUT; X schliesst B, A meldet wieder POLLOUT und nimmt Bilder, X beendet mit exit 0. Marken im seriellen Protokoll: "LINUXRUN BEGIN/OUT/END",
 "LINUXRUN WINDOW CLOSED/SIGTERM/SIGKILL"; die Ausgaben der App ("ZPROBE ...") stehen hexkodiert in "LINUXRUN OUT".
 Protokolle und Bildschirmfotos unter .tools/zehos-window-guest/. CPU-Zahl ueber ZEHOS_QEMU_SMP (etwa 1 und 4).
 """
@@ -42,12 +44,12 @@ def load(name: str, file: str):
 
 
 def compile_probe(cc: str, libzehos: Path, out: Path) -> dict:
-    """Baut zprobe und zstur statisch (musl) mit libzehos.c; Header als <zehos/zehos.h> wie aus libzehos-dev."""
+    """Baut zprobe, zstur und znowait statisch (musl) mit libzehos.c; Header als <zehos/zehos.h> wie aus libzehos-dev."""
     include = out / "include" / "zehos"
     include.mkdir(parents=True)
     include.joinpath("zehos.h").write_bytes((libzehos / "zehos.h").read_bytes())
     built = {}
-    for name, defines in (("zprobe", []), ("zstur", ["-DSTUR"])):
+    for name, defines in (("zprobe", []), ("zstur", ["-DSTUR"]), ("znowait", ["-DNOWAIT"])):
         target = out / name
         subprocess.run([cc, "-static", "-O2", "-Wall", "-Wextra", "-Werror", *defines, "-I", str(out / "include"),
                         "-I", str(libzehos), "-o", str(target), str(ROOT / "scripts/zehos-window-probe.c"),
@@ -157,6 +159,18 @@ def close_normal(guest, name: str, mark: int) -> None:
     guest.log(f"{name} ueber X beendet (exit 0, kein Signal)")
 
 
+def expect_values(guest, mark: int, expected: dict) -> None:
+    """Prueft Zeilen "ZPROBE <was> <zahl>" der App gegen expected (genau dieser Name, letzte Zeile gilt)."""
+    seen = {}
+    for line in output_since(guest, mark).splitlines():
+        if line.startswith("ZPROBE "):
+            name, _, value = line[len("ZPROBE "):].rpartition(" ")
+            seen[name] = value
+    wrong = {k: seen.get(k) for k, v in expected.items() if seen.get(k) != str(v)}
+    if wrong:
+        raise RuntimeError(f"znowait: erwartet {expected}, abweichend {wrong}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--iso", type=Path, required=True)
@@ -170,7 +184,7 @@ def main() -> int:
     key = args.key.resolve()
     built = compile_probe(args.cc, args.libzehos.resolve(), work / "build")
     repo = work / "seed" / "repo1"
-    for name in ("zprobe", "zstur"):
+    for name in ("zprobe", "zstur", "znowait"):
         package(key, repo, work / "scratch", name, built[name])
     subprocess.run([sys.executable, str(ROOT / "scripts/package2.py"), "catalog", "--key", str(key), "--repo", str(repo),
                     "--generation", "1"], check=True, stdout=subprocess.DEVNULL)
@@ -186,9 +200,10 @@ def main() -> int:
         guest.connect()
         guest.login(first=True)
         guest.shell()
-        guest.pkg("native update --from /data/repo1", "Katalog v2 geladen (Generation 1, 2 Pakete).", 300)
+        guest.pkg("native update --from /data/repo1", "Katalog v2 geladen (Generation 1, 3 Pakete).", 300)
         guest.pkg("native install --from /data/repo1 zprobe", "v2 installiert: zprobe 1.0.0-r1.", 300)
         guest.pkg("native install --from /data/repo1 zstur", "v2 installiert: zstur 1.0.0-r1.", 300)
+        guest.pkg("native install --from /data/repo1 znowait", "v2 installiert: znowait 1.0.0-r1.", 300)
         guest.desktop()
 
         # 1. Bild, Taste, Maus, Schliessen ueber X mit eigenem Ende.
@@ -239,7 +254,20 @@ def main() -> int:
         # 3. Der Lauf ist wieder frei: zprobe startet erneut und endet ueber X.
         mark = start(guest, "zprobe")
         close_normal(guest, "zprobe", mark)
-        print(f"ZEHOS_WINDOW_GUEST PASS 3 Starts; Protokolle: {work}", flush=True)
+
+        # 4. SDL-K: PRESENT_NOWAIT und POLLOUT mit zwei Fenstern; das inaktive Fenster haelt das Programm nicht an.
+        mark = start(guest, "znowait")
+        wait_output(guest, "ZPROBE a inactive pollout ", 30, mark)
+        expect_values(guest, mark, {"a first": -11, "a pollout": 4, "a ok": 0, "b first": -11, "b pollout": 4, "b ok": 0,
+                                    "a inactive": -11, "a inactive pollout": 0})
+        closed = guest.mark()
+        guest.qmp.click(*CLOSE_X, *guest.size)
+        guest.wait("LINUXRUN WINDOW CLOSED", 30, closed)
+        wait_output(guest, "ZPROBE a ok again ", 30, mark)
+        expect_values(guest, mark, {"a pollout again": 4, "a ok again": 0})
+        guest.log("znowait: " + " | ".join(line for line in output_since(guest, mark).splitlines() if line.startswith("ZPROBE")))
+        close_normal(guest, "znowait", mark)
+        print(f"ZEHOS_WINDOW_GUEST PASS 4 Starts; Protokolle: {work}", flush=True)
         return 0
     except (RuntimeError, TimeoutError, StopIteration) as error:
         if guest.qmp:
