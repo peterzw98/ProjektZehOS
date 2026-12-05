@@ -71,7 +71,8 @@ def main() -> int:
             continue
         elf = output / target
         command[command.index("-o") + 1] = str(elf)
-        command[1:1] = [f"-Wl,--require-defined={name}" for name in sorted(markers)]
+        # --undefined statt --require-defined: gold kennt nur --undefined; ob der Marker definiert ist, prüft nm unten.
+        command[1:1] = [f"-Wl,--undefined={name}" for name in sorted(markers)]
         subprocess.run(command, cwd=build, check=True)
         symbols = subprocess.check_output(["nm", "--defined-only", str(elf)], text=True)
         found = {line.split()[-1] for line in symbols.splitlines() if line}
