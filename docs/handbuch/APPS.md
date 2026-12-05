@@ -59,7 +59,7 @@ Eigene Apps baut man als wasm32-WASIp1-Modul, etwa mit wasi-sdk für C/C++. Was 
 
 ## Ladybird (native Pakete, Testbau)
 
-Stand des Branches `story/ladybird`. Ladybird (Upstream-Commit `6fba5b78`, ohne Qt) läuft als natives Linux-Programm im Kernel und zeichnet in ein ZehOS-Fenster. Es ist **nicht im öffentlichen Paketkatalog** und nicht Teil des Standardbaus: Alle Aussagen unten sind nur mit einem lokalen, mit Testschlüssel signierten Testrepo belegt ([Abnahme](../../pkgs/ladybird/ABNAHME.md), [Bau und Proben](../../pkgs/ladybird/README.md)). Was geplant oder offen ist, steht am Ende.
+Die Integration aus `story/ladybird` ist auf `master` übernommen. Ladybird (Upstream-Commit `6fba5b78`, ohne Qt) läuft als natives Linux-Programm im entsprechend gebauten Kernel und zeichnet in ein ZehOS-Fenster. Es ist **nicht im öffentlichen Paketkatalog** und nicht Teil des Standardbaus: Alle Aussagen unten sind nur mit einem lokalen, mit Testschlüssel signierten Testrepo belegt ([Abnahme](../../pkgs/ladybird/ABNAHME.md), [Bau und Proben](../../pkgs/ladybird/README.md)). Was geplant oder offen ist, steht am Ende.
 
 ### Voraussetzungen und Installation
 

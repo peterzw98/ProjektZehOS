@@ -4,6 +4,8 @@
 
 ProjektZeh ist ein Cosmos-Gen3-Kernel für x64 mit einem grafischen Desktop und einer kleinen Shell in unabhängigen Terminalfenstern. Der Taskmanager zeigt die CPU-Topologie.
 
+Die Ladybird-Integration ist auf `master`: In einem gesonderten LinuxRun-Bau läuft der Browser als natives Linux-Programm in einem ZehOS-Fenster. Der Standardkernel aktiviert diesen Ausführungspfad nicht; Voraussetzungen, Bedienung und belegte Grenzen stehen im [App-Handbuch](docs/handbuch/APPS.md#ladybird-native-pakete-testbau).
+
 ## Handbuch
 
 | Teil | Inhalt |
