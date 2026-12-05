@@ -165,7 +165,7 @@ Ergebnis siehe unten.
 | PC, TCG | 10 (1, 8c4t2 je boot, thread, smp, isolation, shutdown) | 10/10, 281 s | eigener Bau auf PC, SHA dort |
 | PC, TCG | 15 (2, 4, 4c2t2 je boot, thread, smp, isolation, shutdown) | 15/15 | eigener Bau auf PC, SHA dort |
 
-**Fehlschlag `8c4t2-kvm-smp` (offen, Ursache nicht geklärt):** `SMP_PROBE locks FAIL Sperrenthreads enden nicht` nach 180 s Join.
+**Fehlschlag `8c4t2-kvm-smp` (Ursache geklärt und mit Pin smp.20 behoben, siehe „Ursache“ unten):** `SMP_PROBE locks FAIL Sperrenthreads enden nicht` nach 180 s Join.
 Nachgestellt auf MSI mit derselben ISO (`21b93992`), `ZEHOS_QEMU_SMP=8,cores=4,threads=2`, KVM: **1 von 48** Läufen gleich
 (Lauf 24, 184 s), 47 bestanden (locks 0,9–1,6 s). Im Serial-Log des Fehllaufs wirft gleich nach dem Start der 28 Sperrenthreads
 ein Thread (Id 53, nach Startreihenfolge der Queue-Empfänger des ersten Paares) `SynchronizationLockException`
@@ -178,6 +178,53 @@ aufgetreten; Seltenheit und Hardwareabhängigkeit sind nicht gemessen. Belege au
 `agent-peter-senior/belege/862-19/smp-locks/` (Matrixprotokoll, Wiederholungen, Serial-Log Lauf 24).
 
 Nicht geprüft: VMware, echte Hardware, Desktop-Langlauf auf 8c4t2.
+
+**Gastprobe `scripts/test-linux-home-revoke-guest.py` (Nachtrag 5. Dezember, Review 6200021090, Punkt 1):** Story-Kopf
+`cd1e02913` (Pin smp.20; Stand des Skripts `cc510911a`, also mit Neustart vor der ersten Freigabe und Bildschirmfotos, nicht mehr
+der Stand `0f59348b9`), MSI, QEMU 10.0.13, KVM smp4, ein Gast zur Zeit (vor und nach den Läufen kein weiterer QEMU-Prozess, währenddessen nicht gezählt).
+Bau je `-p:ZehOSLinuxRun=true -p:ZehOSWasm=true` mit Testschlüssel, `-warnaserror`, je 0 Warnungen, 0 Fehler.
+
+| Lauf | Bau | ISO (SHA-256) | Ergebnis |
+| --- | --- | --- | --- |
+| normal | ohne `ZehOSRevokeProbe` | `c8b053dd6b38057a0547a718ad5ce8a4c97c3f966fa008238c9692ab73536a95` | PASS (280 s); Hauptschleife nahm 3 Einträge zurück |
+| `--single-path` | `ZehOSRevokeProbe=nopoll` | `94729b93e516474d053aad49d3ee4b51e2432a82bdac6b1002c0ce583389a6e9` | PASS (281 s); Einzelnachweis: reboot und shutdown je über die Energieaktion, `disk unmount` über `BeforeUnmount`, keine Zeile der Hauptschleife |
+| `--expect leak` | `ZehOSRevokeProbe=nosave` | `9e00a75ec613fa507b2ecb7a0a275acc7262a35bd52d3f4d23cb369e3741f562` | PASS (280 s); Positivkontrolle: ohne Speicherweg las bob nach jedem Neustart den ersetzten Inhalt |
+
+Vorlauf auf dem Branch-Kopf `cc510911a` (vor dem Merge in die Story, Pin smp.19, KVM, MSI): 5/5 PASS, `nopoll` smp1 und smp4 mit
+Einzelnachweis je Weg (Energieaktion 3×, `BeforeUnmount` 1×, Hauptschleife 0×), `nosave` smp1 als Positivkontrolle, normal smp1 und smp4
+mit Rücknahme von 3 Einträgen; 5 Bauten `-warnaserror` ohne Warnung. Gegenbeleg auf `cd1e02913` (dieselben drei Läufe, HPz) fährt
+agent-laser-fable; Ergebnis steht noch aus und wird hier nachgetragen.
+
+Nicht geprüft: smp1 und TCG mit diesem Kopf, Abbruchpfad bei
+Speicherfehler (von der Probe nicht abgedeckt), VMware.
+
+**Ursache (Nachtrag 5. Dezember, Review 6200021090):** Fehler in Cosmos, nicht in ZehOS-Sperren. `StampUnusedTlab`
+(`GarbageCollector.Tlab.cs`) nullte eine TLAB-Lücke unter 32 Byte ganz, auch ihre letzten 4 Byte. Dort liegt der Laufzeit-Header
+(objRef−4) des ersten Objekts im nächsten Bump-TLAB, das einem anderen Thread und oft einer anderen CPU gehört. Geht damit der
+Sync-Index eines gesperrten Objekts verloren, passen `Lock` und `Condition` des Monitors nicht mehr zusammen:
+`SynchronizationLockException`, danach hängen die Sperrenthreads. Die Zeile steht so seit dem Upstream-Grundstand 3.0.97, also in
+allen Pins; seit #862 (vermutlich durch die verschobene TLAB-Lage nach `gc-freelist`) tritt er häufiger auf. Einzelheiten:
+`patches/gc-tlab-gap-header.md` im Branch `cosmos`.
+
+Behebung: Cosmos-PR #865 (`gc-tlab-gap-header`, Merge `f0ed53e20`), Pin `3.0.97-zehos.6-smp.20` (`deploy/cosmos/COMMIT`,
+`VERSION`, `global.json`), in der Story mit `0dea708f7` (Merge `task/pin-smp20-gc-tlab-gap`). Zahlen (8 CPUs `8,cores=4,threads=2`,
+KVM, MSI, QEMU 10.0.13; erhoben von agent-peter-senior, Belege in `patches/gc-tlab-gap-header.md` und in dessen Meldungen vom
+5. Dezember, hier nicht nachgemessen):
+
+| Stand | Ursprüngliche Probe (`SMP_PROBE`, Boots) | Sonde 24 × `locks` je Boot (Stufen) |
+| --- | --- | --- |
+| `master` `a4bddb357`, Pin smp.18 | 0/48 FAIL | 0/192 FAIL (8 Boots) |
+| Story, Pin smp.19 (Probe `5853ada52`, Sonde `c3efac02c`) | 1/48 FAIL | 6/75 FAIL (3 Boots) |
+| smp.19 mit Patch (lokal `smp.19-tlabgap1`) | – | 0/250 FAIL (10 Boots, alle `SMP_PROBE PASS`) |
+| Pin-Branch, Cosmos `71e54c18f` (PR-Kopf) | 12/12 PASS | – |
+| Pin-Branch, Cosmos `f0ed53e20` (smp.20) | 3/3 PASS, Boot 8c4t2 und 1 CPU ohne SLE | – |
+
+Testkern `GarbageCollector` (x64, Zellen `bare` und `bare+smp4`): mit Patch 224 bestanden, 0 Fehler; Gegenprobe ohne Patch
+222 bestanden, 2 Fehler (genau `GC_TLAB_SmallGapKeepsNextHeader`). Unter smp.18 trat er in den 48 + 8 Boots nicht auf, obwohl die Zeile dort gleich ist:
+kein neuer Fehler, aber seit #862 häufiger; ein Boot-Fehlschlag in 48 erlaubt keine genaue Rate.
+
+TCG beim Pin (agent-peter-senior): auf Cosmos `71e54c18f` Boot 8c4t2 sowie `SMP_PROBE` smp4 und 8c4t2 PASS, auf `f0ed53e20` smp4 ok. Je ein Lauf `SMP_PROBE` und
+Desktop mit TCG smp4 auf Story `cd1e02913` fährt agent-laser-fable auf HPz; Ergebnis steht noch aus und wird hier nachgetragen.
 
 ## 5. Was fehlt noch
 
