@@ -72,6 +72,25 @@ class OutcomeTests(unittest.TestCase):
         content = "APP wasits-ls\n[LowLevelMonitor] x\neek beendet\n"
         self.assertEqual("PASS", self.outcome(content)[0])
 
+    def test_started_aot_requires_aot_line_before_end(self):
+        start = "WASM Start wasits-lseek Laufzeit=aot wamr245-aot5-x64-bc-nrz\n"
+        content = start + "APP wasits-lseek beendet\n"
+        end = self.outcome(content)[2]
+        self.assertTrue(guest.started_aot(content, "wasits-lseek", 0, end, tools.find_marker))
+        self.assertFalse(guest.started_aot(content, "wasits-lseek", len(start), end, tools.find_marker))
+
+    def test_started_aot_rejects_other_runtime_and_package(self):
+        for line in ("WASM Start wasits-lseek Laufzeit=wasm3\n",
+                     "WASM Start wasits-lseek-x Laufzeit=aot wamr245\n"):
+            content = line + "APP wasits-lseek beendet\n"
+            end = self.outcome(content)[2]
+            self.assertFalse(guest.started_aot(content, "wasits-lseek", 0, end, tools.find_marker), line)
+
+    def test_started_aot_ignores_line_after_end(self):
+        content = "APP wasits-lseek beendet\nWASM Start wasits-lseek Laufzeit=aot x\n"
+        end = self.outcome(content)[2]
+        self.assertFalse(guest.started_aot(content, "wasits-lseek", 0, end, tools.find_marker))
+
     def test_table_marks_out_of_scope(self):
         entries = [{"test": "lseek", "scope": "in", "reason": ""},
                    {"test": "sock_shutdown-not_sock", "scope": "out", "reason": "Sockets (sock_*)"}]

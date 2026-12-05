@@ -9,6 +9,7 @@ Kernel seit N5-K Stufe 1 nur noch das .aot startet, signiert jedes Paket samt .a
   "APP <id> beendet"      -> Exitcode 0 -> PASS
   "APP <id> Ende: <text>" -> Exitcode ungleich 0 oder Abbruch (Trap, fehlender Import) -> FAIL mit <text>
   nichts innerhalb --timeout -> FAIL (Zeitgrenze); die VM wird verworfen und die uebrigen Tests laufen in einer neuen.
+  fehlt vor der Ende-Zeile "WASM Start <id> Laufzeit=aot" -> FAIL (NOT_AOT), auch ausserhalb des Umfangs; der Lauf endet mit 1.
 Tests ausserhalb des Umfangs von Plan 12.8 laufen mit und erscheinen als AUSSERHALB mit Ergebnis und Grund.
 Vorhandene VM-Images werden nicht gelesen. Protokolle bleiben unter .tools/wasi-testsuite-guest/ erhalten.
 """
@@ -23,6 +24,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = "1.0.0"
+NOT_AOT = "nicht unter AOT gestartet (keine Zeile WASM Start ... Laufzeit=aot)"
 
 
 def load_tools():
@@ -46,6 +48,12 @@ def outcome(content: str, package: str, start: int, find_marker) -> tuple[str, s
     if passed >= 0:
         return "PASS", "", passed
     return None
+
+
+def started_aot(content: str, package: str, start: int, end: int, find_marker) -> bool:
+    """True, wenn zwischen start und end die Startzeile von package mit Laufzeit=aot steht (WasmRuntime.cs)."""
+    found = find_marker(content, f"WASM Start {package} Laufzeit=aot ", start)
+    return 0 <= found <= end
 
 
 def verdict(entry: dict, result: str) -> str:
@@ -109,6 +117,8 @@ def run_vm(tools, iso: Path, accel: str, work: Path, entries: list[dict], timeou
                 print(f"{entry['test']}: Zeitgrenze", flush=True)
                 return entries[index + 1:]
             results[entry["test"]] = found[:2]
+            if not started_aot(content, entry["id"], mark, found[2], tools.find_marker):
+                results[entry["test"]] = ("FAIL", NOT_AOT)
             print(f"{entry['test']}: {found[0]} {found[1]}", flush=True)
             # Der naechste Start braucht den freien Wasm-Worker; die Speicherzeile folgt dem Aufraeumen.
             guest.wait("WASM Speicher", 60, found[2])
@@ -147,7 +157,10 @@ def main() -> int:
     failed = [entry["test"] for entry in entries if entry["scope"] == "in" and results[entry["test"]][0] != "PASS"]
     passed = sum(1 for entry in entries if entry["scope"] == "in") - len(failed)
     print(f"WASI_TESTSUITE im Umfang PASS {passed}/{passed + len(failed)}; Protokolle: {work}", flush=True)
-    return 1 if failed else 0
+    not_aot = [entry["test"] for entry in entries if results[entry["test"]][1] == NOT_AOT]
+    if not_aot:
+        print(f"WASI_TESTSUITE nicht unter AOT: {', '.join(not_aot)}", flush=True)
+    return 1 if failed or not_aot else 0
 
 
 if __name__ == "__main__":
