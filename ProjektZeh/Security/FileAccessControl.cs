@@ -199,8 +199,10 @@ internal sealed class FileAccessControl
     // entfernt oder umbenannt hat. Eine eigene Menge mit eigener Sperre, unabhängig von entries: Programmthreads tragen ein (Revoke,
     // unter StorageLock im selben Abschnitt wie die Plattenoperation, also bevor ein Leser den Ersatz sehen kann), die Hauptschleife
     // verarbeitet (ProcessPendingRevocations). Die Menge überlebt Lock, Initialize und Restore: Ein neu geladener, älterer Stand mit den
-    // alten Freigaben öffnet sie nicht wieder. Nur ein Neustart verliert sie; das Fenster reicht bis zum nächsten erfolgreichen Speichern
-    // (bei gesunder Platte etwa eine Sekunde, der Kernel verarbeitet gedrosselt).
+    // alten Freigaben öffnet sie nicht wieder. shutdown, reboot und disk unmount speichern sie vorher und brechen ab, solange das
+    // nicht gelingt (SavePendingRevocations); verloren geht sie nur bei Reset, Stromausfall oder Panik vor dem nächsten erfolgreichen
+    // Speichern (bei gesunder Platte etwa eine Sekunde, der Kernel verarbeitet gedrosselt). Die Menge ist nicht an ein Laufwerk
+    // gebunden: Wird bei gesperrter Verwaltung ein anderes Datenlaufwerk eingehängt, trifft sie dort gleichnamige Pfade.
     internal const int MaximumPendingPathsPerRoot = 4096;
     private readonly object pendingGate = new();
     private readonly Dictionary<string, PendingRoot> pending = new();
