@@ -17,8 +17,8 @@ Native Fassung von ClassiCube (`classicube` 2.0.0-r1, `runtime=linux-x64-v1`, `e
   Plattformschicht wie die Wasm-Fassung auf `/save` ab, sofern `/save` ein Ordner ist (N5-B hängt dort denselben App-Speicher
   ein wie bei Wasm). Ohne `/save` scheitert Speichern mit einer Meldung im Chat.
 - `default.zip` baut `mkzip.c` im Builder (ungepackte Einträge, feste Zeitstempel), weil der Builder weder `zip` noch Python hat.
-- Lizenz: ClassiCube BSD-3-Clause, Texturpaket CC BY-SA 3.0 (Herkunft in `TEXTURES.txt`), `libzehos` GPL-2.0-or-later; das
-  gebundene Programm steht unter GPL-2.0-or-later. Texte unter `/usr/share/licenses/classicube/`.
+- Lizenz: ClassiCube BSD-3-Clause, Texturpaket CC BY-SA 3.0 (Herkunft in `TEXTURES.txt`), `libzehos` seit 5.12. LGPL-2.1-or-later; das
+  veröffentlichte Paket 2.0.0-r1 trägt noch GPL-2.0-or-later (Manifest, `COPYING`), bis zum nächsten Release des Pakets. Texte unter `/usr/share/licenses/classicube/`.
 - `memory-mib=64`: bewusst großzügig. Gemessen sind nur kleine Welten: Die Testfassung meldete im Gast (KVM, 1 und 4 CPUs,
   Einzelspieler, Laden der Wasm-Welt, Mehrspieler mit 64x32x64-Testserver) höchstens 19 428 kB VmRSS und rund 28 MiB VmSize
   (Abtastung einmal je Sekunde). Große Serverwelten (bis 256x256x256, 16 MiB Blockdaten) sind nicht gemessen; 64 deckt
