@@ -70,6 +70,9 @@ internal static partial class LinuxSyscalls
 
     private static long DoIoctl(ILinuxProcess p, int fd, ulong request, ulong arg)
     {
+        // Linux nimmt unsigned int cmd: Die oberen 32 Bit zählen nicht. musl deklariert ioctl(int, int, ...), _IOR/_IOWR-Nummern (Bit 31)
+        // kommen deshalb vorzeichenerweitert an und wären sonst unbekannt (-ENOTTY).
+        request = (uint)request;
         ILinuxDescriptor? d = p.GetDescriptor(fd);
         if (d is null)
         {
@@ -180,8 +183,8 @@ internal static partial class LinuxSyscalls
     /// Deskriptoren mit Statusflags (Pipe, Socket, eventfd, timerfd, inotify); auf den übrigen wird es wie F_SETFL still angenommen.
     /// </summary>
     /// <summary>
-    /// N3-F: ioctl auf <c>/dev/zehos</c>. Die Größe des Arguments steht in der Nummer (<c>_IOW</c>); Nummern außerhalb von 32 Bit sind
-    /// unbekannt (-ENOTTY), ebenso jede Nummer außer den sieben des Vertrags (API 2), geprüft vor dem Lesen des Arguments. Der memfd aus <c>ZEHOS_IOC_PRESENT</c> wird in der Tabelle des Aufrufers aufgelöst.
+    /// N3-F: ioctl auf <c>/dev/zehos</c>. Die Größe des Arguments steht in der Nummer (<c>_IOW</c>); die oberen 32 Bit hat
+    /// <see cref="DoIoctl"/> schon abgeschnitten (wie Linux); unbekannt (-ENOTTY) ist jede Nummer außer den sieben des Vertrags (API 2), geprüft vor dem Lesen des Arguments. Der memfd aus <c>ZEHOS_IOC_PRESENT</c> wird in der Tabelle des Aufrufers aufgelöst.
     /// </summary>
     private static long DoZehosIoctl(ILinuxProcess p, LinuxZehosDevice device, ulong request, ulong arg)
     {

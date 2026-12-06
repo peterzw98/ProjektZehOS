@@ -69,10 +69,11 @@ static int pump(int fd, const char *who, uint32_t color)
             say(who, "fs", ev.code);
         } else if (ev.type == ZEHOS_EV_RESIZE) {
             char what[32];
-            snprintf(what, sizeof what, "resize %d", (int)ev.code);
-            say(who, what, (int)ev.x);
+            /* RESIZE: x = Breite, y = Hoehe (code ist 0). */
+            snprintf(what, sizeof what, "resize %d", (int)ev.x);
+            say(who, what, (int)ev.y);
             if (color != 0)
-                fill(fd, color, ev.code, ev.x);
+                fill(fd, color, ev.x, ev.y);
         } else if (ev.type == ZEHOS_EV_KEY_DOWN) {
             key = ev.code;
         }
