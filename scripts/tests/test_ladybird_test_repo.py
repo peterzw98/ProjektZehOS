@@ -153,6 +153,7 @@ class LadybirdTestRepoTests(unittest.TestCase):
                 self.assertEqual(page.name, f"fehler-{kind}.html")
                 self.assertTrue(page.is_file())
             text = resources[f"{destination}/about-pages/newtab.html"].read_text(encoding="utf-8")
+        self.assertEqual(resources[f"{destination}/about-pages/einstellungen.html"].name, "einstellungen.html")
         self.assertIn("Ladybird 6fba5b78 auf ZehOS", text)
         self.assertNotIn("@LADYBIRD_COMMIT@", text)
         self.assertNotIn("upstream", text)

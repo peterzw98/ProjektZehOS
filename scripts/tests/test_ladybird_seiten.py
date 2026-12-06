@@ -118,6 +118,22 @@ class SeitenTests(unittest.TestCase):
             self.assertEqual([], s.skripte, name)
             self.assertEqual([], s.extern, name)
 
+    def test_einstellungen_ist_deutsch_ohne_fremdquellen_und_spricht_mit_dem_frontend(self):
+        text = self.lies('einstellungen.html')
+        self.assertIn('lang="de"', text)
+        self.assertIn('charset="utf-8"', text)
+        s = Sammler()
+        s.feed(text)
+        self.assertEqual([], s.extern)
+        self.assertEqual([], re.findall(r'%[a-z_]+%', text))
+        # Nachrichten und Schluessel wie in main.cpp (ui-zehos-12-einstellungen.patch).
+        for wort in ('ladybird.sendMessage', '"laden"', '"setzen"', 'WebUILoaded', 'WebUIMessage', '"einstellungen"',
+                     'schluessel', 'startseite', 'suchmaschinen'):
+            self.assertIn(wort, text, wort)
+        for fam in re.findall(r'font(?:-family)?:[^;}]*', text):
+            if 'DejaVu' not in fam and 'inherit' not in fam:
+                self.assertNotRegex(fam, r'(Arial|Helvetica|Segoe|Roboto)')
+
     def test_deutsch_und_utf8(self):
         for name in SEITEN_ALLE:
             text = self.lies(name)

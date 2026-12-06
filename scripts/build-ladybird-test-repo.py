@@ -91,6 +91,8 @@ def zehos_pages(pages: Path, temporary: Path) -> dict[str, Path]:
     newtab = temporary / "newtab.html"
     newtab.write_text(text.replace("@LADYBIRD_COMMIT@", LADYBIRD_COMMIT[:8]), encoding="utf-8", newline="")
     result[f"{lagom}/about-pages/newtab.html"] = newtab
+    # N7-B Paket 3: eigene Einstellungsseite, als about:einstellungen vom Frontend (ApplicationWebUI) beantwortet.
+    result[f"{lagom}/about-pages/einstellungen.html"] = pages / "einstellungen.html"
     return result
 
 
