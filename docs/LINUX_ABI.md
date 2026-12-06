@@ -937,7 +937,8 @@ Hosttests `ZehosDeviceProtocolTests`, `LinuxZehosDeviceTests`, `LinuxZehosOpenTe
   dieses Fensters über den ganzen Bildschirm (auch über der Taskleiste, ohne Rahmen und Titel); jeder Zeiger geht an das Fenster. Das Vollbild endet, wenn das
   Programm 0 meldet, ein anderes Fenster aktiv wird (neues Fenster, Alt+Tab, anderer Desktop), das Fenster minimiert oder geschlossen wird, das Startmenü
   öffnet (Alt+F1), sich die Auflösung ändert, die Sitzung gesperrt oder gewechselt wird, und wenn **Esc oder F4** zur Textshell führen: Esc geht im Vollbild
-  nicht an das Programm. Zurück im Desktop steht das Fenster wieder in seinem alten Rahmen. Höchstens ein Fenster ist im Vollbild.
+  nur an das Programm, wenn es den Zeiger eingefangen hat (das erste Esc gibt ihn frei, das nächste führt zur Textshell) oder Esc selbst einfängt
+  (`CapturesEscape`, etwa das Terminal mit laufendem Vordergrundprogramm); sonst führt es direkt zur Textshell. F4 führt immer zur Textshell. Zurück im Desktop steht das Fenster wieder in seinem alten Rahmen. Höchstens ein Fenster ist im Vollbild.
 - **Kernel ohne API 2:** Die neuen ioctls liefern dort `-ENOTTY`; Programme fallen dann auf eine prozessinterne Ablage zurück und bieten kein Vollbild an.
 - **Start aus dem Startmenü:** Pakete v2 mit `entry` (und optional `name`) erscheinen im Startmenü, wenn der Kernel den Linux-Lauf enthält (seit #932 Standard).
   Der Start nimmt denselben Weg wie `run --pkg` (gebundener Paketindex, Umgebung, Prozesse des Laufs), aber ohne Terminal: Ausgaben gehen als `LINUXRUN OUT`
