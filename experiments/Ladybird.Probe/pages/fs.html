@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>fs</title>
+<style>
+html, body { margin: 0; height: 100%; }
+body { background: #d00000; }
+body.vollbild { background: #00a000; }
+#knopf { position: absolute; left: 20px; top: 20px; width: 200px; height: 80px; font-size: 24px; }
+</style>
+</head>
+<body>
+<button id="knopf">Vollbild</button>
+<script>
+// Rot: kein Element im Vollbild, Gruen: document.fullscreenElement gesetzt (Probe N7-B 6b).
+function zeige() { document.body.className = document.fullscreenElement ? "vollbild" : ""; }
+document.addEventListener("fullscreenchange", zeige);
+document.getElementById("knopf").addEventListener("click", function () { document.documentElement.requestFullscreen(); });
+zeige();
+</script>
+</body>
+</html>
