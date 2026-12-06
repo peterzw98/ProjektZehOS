@@ -287,6 +287,13 @@ internal sealed class PackageShellCommands(PackageStore store, Func<string, IPac
     {
         if (id == "--unused") return Start(output, token => DescribeChange(native!.RemoveUnused(token), "entfernt", []));
         var installed2 = native?.IsInstalled(id);
+        if (installed2 != null && !installed2.IsOK())
+        {
+            // Bestand nativ nicht lesbar: nicht still auf Wasm ausweichen. Ohne Wasm-Version gilt der Fehler, sonst wird er vorher gemeldet.
+            var active1 = store.ReadActive(id);
+            if (!active1.IsOK() || active1.Value == null) return installed2.Status;
+            output.WriteLine(installed2.Status.Message + " Nur die Wasm-Version wird entfernt.");
+        }
         if (installed2 == null || !installed2.IsOK() || !installed2.Value)
         {
             var removed = store.Remove(id);
