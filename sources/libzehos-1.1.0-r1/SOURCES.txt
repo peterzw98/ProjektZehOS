@@ -1,0 +1,8 @@
+Quellen zu libzehos 1.1.0-r1 und libzehos-dev 1.1.0-r1 (catalog2 Generation 3), Bau-Kopf ZehOS 08ecae0d2e89e52566cae4bab197e7e7ca93be7a
+
+libzehos 1.1.0-r1          LGPL-2.1-or-later; eigene Quelle: pkgs/libzehos (zehos.h, libzehos.c, COPYING, Bauskript) in rezept/pkgs-08ecae0d2.tar.gz.
+libzehos-dev 1.1.0-r1      LGPL-2.1-or-later; dieselbe Quelle (pkgs/libzehos-dev), enthaelt libzehos.a (PIC), zehos.h und den Link libzehos.so.
+
+Bauwerkzeuge, Builder-Containerfile und Paketformat: rezept/zehos-werkzeuge-08ecae0d2.tar.gz. Fremder Quellcode ist nicht enthalten.
+Der Lizenztext liegt in jedem Paket unter usr/share/licenses/<id>/. Pruefsummen dieses Ordners: SHA256SUMS. Neubau: REBUILD.md.
+Alle uebrigen Pakete behalten ihre Quellsaetze sources/ladybird-0.0.0-r2/ und sources/sdl3-3.4.22-r1/.
