@@ -193,6 +193,9 @@ def fat16(raw: Path):
 
 
 def main():
+    # N5-K Stufe 2 (#867): Wasm-Pakete lassen sich nicht mehr installieren (pkg install-local entfaellt); das Skript
+    # bleibt nur fuer die Hilfsfunktionen und Skripttests, die es laden.
+    sys.exit("test-classicube-desktop.py: entfaellt mit N5-K Stufe 2 (#867), Wasm-Pakete lassen sich nicht mehr installieren")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--iso", type=Path, required=True)
     parser.add_argument("--package", type=Path, required=True)

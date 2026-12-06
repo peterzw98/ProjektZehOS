@@ -179,7 +179,7 @@ def inside(args) -> int:
         guest.login(first=True)
         guest.shell()
         guest.dhcp()
-        guest.pkg("update --from /data/repo1", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, 2 Pakete).", 300)
+        guest.pkg("update --from /data/repo1", "Katalog geladen (Generation 1, 2 Pakete).", 300)
         guest.pkg("install --from /data/repo1 inetr", "inetr 1.0.0-r1 installiert (nativ).", 300)
         guest.pkg("install --from /data/repo1 inetn", "inetn 1.0.0-r1 installiert (nativ).", 300)
         for start in range(1, args.starts + 1):

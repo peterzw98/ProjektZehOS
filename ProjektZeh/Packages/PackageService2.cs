@@ -17,7 +17,7 @@ internal sealed record PackageChange2(CatalogEntry2[] Staged, string[] Removed, 
 /// zuerst die vollstaendige Zielmenge, prueft den Platz, stuft alle neuen Versionen und wechselt dann genau einmal mit
 /// <see cref="PackageStore2.Activate"/>. Scheitert oder endet ein Auftrag vorher, gilt der bisherige Bestand unveraendert; gestufte
 /// Reste entfernt <see cref="Reconcile"/> beim naechsten Einbinden. Die Shell erreicht den Dienst ueber die gemeinsamen
-/// <c>pkg</c>-Befehle (PKG-B; die Wahl des Formats trifft <see cref="PackageChoice"/>); der Bestand v1 bleibt davon unberuehrt.
+/// <c>pkg</c>-Befehle (PKG-B, seit N5-K Stufe 2 nur noch dieses Format); der Bestand v1 bleibt davon unberuehrt.
 /// </summary>
 /// <remarks>
 /// Nutzungszaehlung (N3-B3): Jeder lebende Indexstand (der veroeffentlichte und jeder noch von Prozessen gebundene) haelt in

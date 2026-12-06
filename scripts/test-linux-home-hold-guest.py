@@ -96,7 +96,7 @@ def main() -> int:
         guest.connect()
         guest.login(first=True)
         guest.shell()
-        guest.pkg("update --from /data/repo1", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, 1 Pakete).", 300)
+        guest.pkg("update --from /data/repo1", "Katalog geladen (Generation 1, 1 Pakete).", 300)
         guest.pkg(f"install --from /data/repo1 {pid}", f"{pid} 1.0.0-r1 installiert (nativ).", 300)
 
         mark = guest.mark()

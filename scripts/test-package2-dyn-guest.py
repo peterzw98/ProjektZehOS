@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Gastprobe N3-E (Vorarbeit): dynamisch gelinktes Paketprogramm mit gemeinsamer Bibliothek ueber "run --pkg".
 
-Wie scripts/test-package2-guest.py (ISO mit -p:ZehOSWasm=true -p:ZehOSLinuxRun=true und dem oeffentlichen Gegenstueck von --key
+Wie scripts/test-package2-guest.py (ISO mit -p:ZehOSLinuxRun=true und dem oeffentlichen Gegenstueck von --key
 in -p:ZehOSPackageKeyPath), aber mit einem echten musl als Testpaket, bis N3-D den Sysroot liefert. Das Skript baut mit musl-gcc
 (oder --cc) und legt die Programme in signierte v2-Pakete auf einer frischen Datenplatte; ein Gast-Dateibuendel gibt es nicht,
 Interpreter und Bibliotheken kommen nur aus dem Paketbestand:
@@ -136,14 +136,14 @@ def main() -> int:
         guest.connect()
         guest.login(first=True)
         guest.shell()
-        guest.pkg("update --from /data/repo1", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, 3 Pakete).", 300)
+        guest.pkg("update --from /data/repo1", "Katalog geladen (Generation 1, 3 Pakete).", 300)
         guest.pkg("install --from /data/repo1 dyn", "dyn 1.0.0-r1 installiert (nativ, mit musl 1.2.5-r1, libgreet 1.0.0-r1).", 300)
         ran(guest, "run --pkg /usr/bin/dynhello", "dyn r1\n", "exit 0")
         load_failed(guest, "run --pkg /usr/bin/ohne-interp", "Interpreter /lib/ld-fehlt.so.1 nicht lesbar (errno 2)")
         load_failed(guest, "run --pkg /usr/bin/kaputt", "Die Programmk")  # "Die Programmkoepfe liegen ausserhalb der Datei." (Umlaute seriell unsicher)
         # Fehlende Bibliothek merkt erst ld-musl im Ring 3: Meldung auf stderr, Ende mit 127.
         ran(guest, "run --pkg /usr/bin/ohne-lib", "libfehlt.so.1", "exit 127")
-        guest.pkg("update --from /data/repo2", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 2, 3 Pakete).", 300)
+        guest.pkg("update --from /data/repo2", "Katalog geladen (Generation 2, 3 Pakete).", 300)
         guest.pkg("upgrade --from /data/repo2", "libgreet 1.0.0-r2 ", 300)
         ran(guest, "run --pkg /usr/bin/dynhello", "dyn r2\n", "exit 0")
         print(f"PACKAGE2_DYN_GUEST PASS 6 Starts; Protokolle: {work}", flush=True)

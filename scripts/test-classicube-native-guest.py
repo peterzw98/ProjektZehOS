@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Gastprobe N5-F: ClassiCube nativ (pkgs/classicube, Paket v2 mit entry) ueber das Startmenue des ZehOS-Desktops unter QEMU.
 
-Das ISO muss mit -p:ZehOSWasm=true -p:ZehOSLinuxRun=true und dem oeffentlichen Gegenstueck von --key (ausschliesslich
+Das ISO muss mit -p:ZehOSLinuxRun=true und dem oeffentlichen Gegenstueck von --key (ausschliesslich
 Testschluessel) in -p:ZehOSPackageKeyPath gebaut sein. --build ist der Ordner mit den Bauausgaben von
 scripts/build-native-package.py: Unterordner "classicube" und "musl" (pkgs/classicube/README.md). Die Schritte sind fuer
 die feste Welt der Testfassung abgestimmt (Rezeptkopie mit TEST=1: Seed 1 und Messanzeige im Chat).
@@ -84,6 +84,9 @@ def main() -> int:
     parser.add_argument("--messen", type=int, default=0, metavar="SEKUNDEN",
                         help="nur Messung: ein Start, ohne Eingabe am Spawnpunkt, Messzeilen ausgeben (mindestens 70, 130 wie measure-wasm-frametimes.py)")
     args = parser.parse_args()
+    if args.wasm_package:
+        # N5-K Stufe 2 (#867): pkg installiert keine Wasm-Pakete mehr (install-local entfaellt); der v1-Teil ist nicht mehr pruefbar.
+        parser.error("--wasm-package entfaellt mit N5-K Stufe 2 (#867): Wasm-Pakete lassen sich nicht mehr installieren")
     if 0 < args.messen < 70:
         # 12 Berichte zu je 5 s plus der letzte (Pausenmenue) brauchen mehr als 60 s Laufzeit.
         parser.error("--messen braucht mindestens 70 Sekunden")
@@ -509,7 +512,7 @@ def main() -> int:
             wasm_save(0)
             guest.shell()
             base = 1
-        guest.pkg("update --from /data/repo1", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, 2 Pakete).", 300)
+        guest.pkg("update --from /data/repo1", "Katalog geladen (Generation 1, 2 Pakete).", 300)
         guest.pkg("install --from /data/repo1 classicube", "classicube 2.0.0-r1 installiert (nativ, mit musl 1.2.6-r3).", 300)
         guest.desktop()
 

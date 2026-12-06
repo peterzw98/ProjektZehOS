@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Gastprobe N3-Z Punkt 2 (b): ein laufender Rechner (v2-Paket, Release r1) rechnet nach der Aktivierung von r2 weiter.
 
-Aufbau wie test-rechner-native-guest.py (ISO mit -p:ZehOSWasm=true -p:ZehOSLinuxRun=true, Testschluessel, --build mit den
+Aufbau wie test-rechner-native-guest.py (ISO mit -p:ZehOSLinuxRun=true, Testschluessel, --build mit den
 Bauausgaben rechner/ und musl/). Das Skript erzeugt aus der Bauausgabe zusaetzlich einen Release r2 (nur manifest.toml: release = 2,
 gleiche Dateien) und legt zwei Testrepositories an: repo1 (Katalog Generation 1, rechner r1) und repo2 (Generation 2, rechner r2).
 Im Gast:
@@ -80,7 +80,7 @@ def main() -> int:
         guest.connect()
         guest.login(first=True)
         guest.shell()
-        guest.pkg("update --from /data/repo1", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, 2 Pakete).", 300)
+        guest.pkg("update --from /data/repo1", "Katalog geladen (Generation 1, 2 Pakete).", 300)
         guest.pkg("install --from /data/repo1 rechner", "rechner 2.0.0-r1 installiert (nativ, mit musl 1.2.6-r3).", 300)
         guest.desktop()
 
@@ -100,7 +100,7 @@ def main() -> int:
 
         # Upgrade bei offenem Fenster.
         guest.shell()
-        guest.pkg("update --from /data/repo2", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 2, 2 Pakete).", 300)
+        guest.pkg("update --from /data/repo2", "Katalog geladen (Generation 2, 2 Pakete).", 300)
         guest.pkg("upgrade --from /data/repo2", "rechner 2.0.0-r2 aktualisiert (nativ).", 300)
         guest.log("r2 aktiviert")
         guest.desktop()

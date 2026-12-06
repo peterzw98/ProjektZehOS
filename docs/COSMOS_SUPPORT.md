@@ -2,6 +2,8 @@
 
 Stand: 12. November 2026. Diese Datei dokumentiert die Prüfungen für Roadmap-Etappen 3 bis 6, keine vollständige Erledigung der Grundlagenetappe 0. Die Diagnoseetappe 2 wurde aus `master` (`d81d24a`) integriert; der Desktop baut auf `f0dc4b1` einschließlich Eingabe/Grafik und QEMU-Energiekorrektur auf. Protokoll, `uptime` und interaktive Anzeige verwenden dieselbe monotone Uhr.
 
+> **Hinweis (N5-K Stufe 2, #867, 6. Dezember 2026):** Die Wasm-Laufzeit (wasm3 bis N5-K Stufe 1, danach WAMR-AOT) ist aus ZehOS entfernt; Apps sind native Linux-Pakete (siehe [PAKETE_ERSTELLEN.md](PAKETE_ERSTELLEN.md)). Abschnitte unten, die Wasm, WAMR, `zehos_v1`, AOT, `WasmRuntime` oder die Skripte `test-wasm-doom-desktop.py` und `measure-wasm-frametimes.py` behandeln, sind Messungen und Befunde über **Cosmos 3.0.97** zu ihrer Zeit und bleiben als Beleg stehen; der ZehOS-Code, den sie beschreiben, existiert nicht mehr. Die Cosmos-Erkenntnisse darin (Scheduler, Ausnahmen, Heap, Dateisysteme, Netz, Zeit) gelten unabhängig davon weiter.
+
 ## Linux-Lauf im Standardbau: Kosten (#932, 6. Dezember 2026)
 
 Seit #932 baut der Standardkernel mit `ZehOSLinuxRun` (aus mit `-p:ZehOSLinuxRun=false`; Recovery, Sicherheits-Recovery und Installer bauen ohne). Gemessen
@@ -168,6 +170,8 @@ Unter Dauerlast eines Threads bekommt die Hauptschleife damit einen Tick je Rund
 
 ## CPU-Ausnahmen im Wasm-Worker (Roadmap 12.4-I1, 18. November 2026)
 
+> **Historie (N5-K Stufe 2, #867):** Der Wasm-Worker ist entfernt. Ring-3-Programme melden CPU-Ausnahmen über `UserMode.FaultHandler`; `CosmosFaultIsolation` kennt nur noch den aktuellen Scheduler-Thread. Der Cosmos-Befund zu `AbandonThread` und `TryReapAbandoned` gilt weiter.
+
 **Befund in Cosmos 3.0.97** (Assembler `CPU/Interrupts.s` und IL von `Cosmos.Kernel`, `Cosmos.Kernel.Core`,
 `Cosmos.Kernel.Core.X64` gelesen):
 
@@ -312,17 +316,23 @@ ZehOS greift seitdem über `StorageLock` (`ProjektZeh/Storage/StorageLock.cs`) a
 
 ## Wasm-Hostrückrufe: Ausnahmeschutz (17. November 2026, #204)
 
+> **Historie (N5-K Stufe 2, #867):** Code entfernt.
+
 `present`, `present_indexed`, `open`, `file_size`, `file_read` und `close` fangen verwaltete Ausnahmen vor der nativen Rückkehr ab. `open`, `file_size` und `file_read` liefern bei Fehlern `-1`; `close` entfernt das Handle auch bei einem Schließfehler. Eine fehlgeschlagene Bildausgabe verwirft das Bild und meldet höchstens einmal je Lauf den Ausnahmetyp, die App läuft weiter. Auch die Diagnose darf keine Ausnahme weitergeben. Scheitert nach dem Öffnen die Handle-Registrierung, wird der noch nicht übernommene Stream geschützt freigegeben. Gastzeiger und Bildmaße prüft weiterhin die gemeinsame C-Brücke.
 
 Der gemeinsame Partial-Teil `WasmRuntime.HostCallbacks.cs` und die unveränderte Schnittstelle `IWasmSession` werden in Kernel und Hosttest eingebunden; Worker und Wasm-Fenster bleiben im Kernelbuild. Die Rückrufdatei erreicht im gezielten Hostlauf 42 von 43 ausführbaren Zeilen (97,67 %); die CI-Grenzen bleiben unverändert. Sieben Hosttests rufen die produktiven `UnmanagedCallersOnly`-Methoden über Funktionszeiger mit werfender Sitzung beziehungsweise Dateistreams auf. Die Gegenprobe der ungeschützten master-Fassung schlägt mit `InvalidOperationException` aus `HostFileSize` fehl. Der vollständige Windows-Hostlauf nach der Stream-Korrektur auf `da366f8` besteht mit 1305 erfolgreichen und vier plattformbedingt übersprungenen Tests. Nach Integration von master `34752d0` bestehen zusätzlich die 25 betroffenen Ext2-/Wasm-Tests; der normale native Build bindet alle acht ZehOS-Plugs. Normaler nativer Release-Build: 0 Warnungen/Fehler; QEMU/WHPX prüft Boot, Anmeldung, Fenster, Textshell-Wechsel und Shutdown. Im vorhandenen Wasm-Probekernel bestehen zusätzlich zwei Läufe mit je zwei absichtlich werfenden Bildrückrufen (`Ok`, Ergebnis 42, je eine Diagnose); das belegt die Fortsetzung durch die native C-/C#-Grenze. Geprüft wurde dieser gezielte Probeabschnitt, nicht die vollständige C#-App-Probe. Ein Cosmos-Allokatorfehler mit Nullzeiger, allgemeine Speichererschöpfung, VMware und echte Hardware sind damit nicht geprüft.
 
 ## WAMR-AOT-Laufzeit im Kernel (Etappe D) am 17. November 2026
 
+> **Historie (N5-K Stufe 2, #867):** WAMR und der AOT-Lader sind entfernt; die Befunde zum Cosmos-Heap und zu RIP-relativen Sprüngen bleiben als Hintergrund.
+
 `zehos_wasm_run_aot` (`Native/Wasm/host/zehos_host_wamr.c`) führt ein `.aot` über dieselbe Hostfunktionstabelle wie damals wasm3 aus; `WasmRuntime` wählte es nur mit `.aot`-Bytes und ohne Gasbudget (`WasmEngineSelection`). Seit N5-K Stufe 1 sind wasm3, Gasbudget und Motorwahl entfernt; WAMR-AOT ist die einzige Wasm-Laufzeit. WAMR gehört seit #423 zum normalen Kernel (`-p:ZehOSWasmAot=false` baut ohne; Recovery und Installer enthalten ihn nicht) (Kernelabbild mit WAMR: ELF +220 248 Byte, ISO +219 136 Byte). Geprüft mit der AOT-Gastprobe (`scripts/test-wasm-loader.py --probe aot`), QEMU 10.2.2 q35, 512 MiB, unter TCG und WHPX: Rückgabewert, Speicherverletzung, Überlauf von Wasm- und nativem Stack, nicht gebundener Import (Trap erst beim Aufruf), fehlender Einstieg, ungültige Datei, Formatversion 4, abgeschnittene Datei und `.wasm` statt `.aot` mit denselben Statuscodes wie wasm3; WASI- und `zehos_v1`-Aufrufe, `proc_exit` als Exitcode, Trap einer Hostfunktion, `memory.grow` über 256 MiB (−1), Anfangsspeicher über 256 MiB (`LoadFailed`), je 20-mal offene Datei nach Trap und nach `proc_exit` (alle wieder geschlossen) und 20 Starts ohne Verlust an freiem Speicher (466 960 KiB nach dem ersten und dem letzten Lauf). Doom 1.1.0 als von Hand eingebundenes `.aot` (`--probe aot --doom-aot`, 20 s) lief auf Stand 11c42c7 bei right-tester unter Linux, QEMU 10.2.2: TCG `status=Ok exit=0`, erstes Bild nach 555 ms, 1167 Bilder (60,0 Bilder/s), KVM erstes Bild nach 639 ms, 1267 Bilder (65,4 Bilder/s), jeweils mit richtigem Prüfbild `ff0000/00ff00/0000ff/ffffff`. Nicht geprüft: VMware, echte Hardware.
 
 Befunde: AOT-Code ruft gebundene Importe direkt über seine Funktionszeigertabelle mit der System-V-Konvention `(exec_env, Argumente …)` auf, nicht über WAMRs Brücke für Rohfunktionen; eine als Rohfunktion registrierte Hostfunktion erhielt so das erste Wasm-Argument als Zeiger und löste einen Seitenfehler aus. Für Importe, die `wamrc` aus WAMRs eigener WASI-Bibliothek kennt, hat der erzeugte Code Gastadressen außerdem schon in Hostzeiger gewandelt und nur ein Byte geprüft (`fd_write` erhielt `iovs` und `written` als Hostzeiger). Die Bindung registriert deshalb gewöhnliche Natives mit `*` an denselben Stellen wie die Tabelle, wandelt jeden Hostzeiger mit Bereichsprüfung zurück in einen Offset und lässt die Kernfunktionen wie bei wasm3 Adresse und volle Länge prüfen. `max_memory_pages` begrenzt in WAMR 2.4.5 nur das Wachsen; einen größeren Anfangsspeicher übernimmt WAMR mit einer Warnung, die Bindung lehnt ihn wie wasm3 ab. Die WAMR-Laufzeit startet je Lauf neu (`wasm_runtime_full_init`/`destroy`); die native Stackgrenze liegt wie bei wasm3 7 MiB unter dem Einstieg auf dem 8-MiB-Worker und kommt über `os_thread_get_stack_boundary` der Plattformschicht. `test-wasm-loader.py` lässt unter WHPX `-cpu max` weg (sonst `Unexpected VP exit code 4`, siehe unten).
 
 ## Ausführbarer Heap für AOT-Code am 17. November 2026
+
+> **Historie (N5-K Stufe 2, #867):** Der AOT-Code ist entfernt; für ausführbaren Speicher der Linux-Programme gilt [LINUX_ABI.md](LINUX_ABI.md) (W^X, N7-A1).
 
 Gastprobe für Etappe B des [AOT-Plans](superpowers/plans/2026-11-17-aot-kernel.md) mit `-p:ZehOSAotProbe=true` (`CosmosAotProbe`, `Native/AotProbe/aot_probe.c`), Cosmos 3.0.97, QEMU 10.2.2 q35 mit 512 MiB, ohne Datenplatte, je einmal mit KVM und TCG. Ein mit `malloc` aus der freistehenden C-Laufzeit belegter Block mit `mov eax, 42; ret` lässt sich aufrufen und liefert 42; beide Beschleuniger zeigen dieselben Werte. Obwohl `EFER.NXE` gesetzt ist, tragen die Heap-Seiten kein NX-Bit; ein Eingriff in Cosmos ist für ausführbaren Speicher nicht nötig. `CR0.WP` ist gesetzt, SMEP aus.
 
@@ -414,6 +424,8 @@ Der dekompilierte installierte `DhcpClient` aus Cosmos 3.0.94 wartet in `Receive
 
 ## TLS für Wasm-Apps am 15. November 2026
 
+> **Historie (N5-K Stufe 2, #867):** Der Weg für Wasm-Apps ist entfernt; der App-Netzwerkworker bedient jetzt Linux-Programme, die TLS-Prüfung ist unverändert (`TlsTransport`).
+
 - **Nicht blockierendes BouncyCastle:** `TlsClientProtocol()` ohne Stream mit `OfferInput`/`ReadOutput`/`ReadInput`/`WriteApplicationData` läuft im Cosmos-Gast. Die Netzwerkprobe hat gegen die TLS-Fixtures einen Handshake in rund 1,2 s (QEMU TCG) abgeschlossen, falscher Name, fremde CA, abgelaufenes und künftiges Zertifikat abgelehnt und die 10-s-Frist gegen einen stummen Server eingehalten.
 - **Ausnahmen:** Im Gast kam die Ablehnung aus der eigenen Zertifikatsprüfung nicht als oberste Ausnahme an, auf dem Host schon. Der Worker durchsucht deshalb die ganze `InnerException`-Kette; die Shell prüft schon bisher so.
 - **Ein Worker für alle Verbindungen:** Hängt der Worker in einem blockierenden Cosmos-Connect (unerreichbares Ziel), starten auch TLS-Verbindungen erst danach; ihre Frist kann in dieser Zeit ablaufen.
@@ -475,6 +487,8 @@ Geprüft in QEMU TCG mit 512 MiB, e1000e und vvfat-Datenlaufwerk mit `snapshot=o
 - **Prüfskripte unter Linux (15. November 2026):** Die Cosmos CLI (`cosmos` aus `~/.dotnet/tools`) legt QEMU unter `~/.cosmos/tools/qemu/` ab, ohne `bin/`. Dort liegen Shell-Wrapper, die `LD_LIBRARY_PATH` auf `lib/` setzen und `<werkzeug>.real -L share/qemu` aufrufen. `qemu-img` kennt `-L` nicht und bricht über den Wrapper mit `invalid option -- 'L'` ab. `scripts/test-wasm-doom-desktop.py` sucht QEMU zuerst im `PATH`, dann unter `~/.cosmos/tools/qemu/` (Linux) und `~/AppData/Local/Cosmos/Tools/qemu/bin/` (Windows). Fehlt das Werkzeug überall, meldet das Skript die durchsuchten Orte. Für `qemu-img` aus der Cosmos-Installation ruft es `qemu-img.real` mit `LD_LIBRARY_PATH` direkt auf; ein eigener Ersatz-Wrapper ist nicht mehr nötig. Ein `qemu-img` ohne daneben liegendes `qemu-img.real`, etwa vom Systempaket, wird unverändert verwendet. Unter Linux braucht das Skript außerdem Python 3.10 oder neuer und die übrigen Voraussetzungen aus dem Skriptkopf (Wasm-ISO mit Testschlüssel und Test-CA, `--key`, `--repo`, `--tls`, wasi-sdk 25). Der Standardpfad für `--wasi-sdk` zeigt auf die Windows-Ausgabe unter `.tools/`; unter Linux deshalb `--wasi-sdk` oder `WASI_SDK_PATH` setzen. Geprüft: `qemu-img convert` (vvfat nach qcow2) und `qemu-system-x86_64 --version` über die Cosmos-Installation ohne Ersatz-Wrapper. Ein vollständiger Szenariolauf mit diesem Stand steht noch aus.
 
 ## WebAssembly-Interpreter (wasm3) am 14. November 2026
+
+> **Historie (N5-K Stufe 2, #867):** wasm3 ist seit N5-K Stufe 1 entfernt, die Wasm-Laufzeit seit #867 ganz.
 
 Historie (der Schalter `-p:ZehOSWasmProbe=true` ist seit N5-K Stufe 1 entfernt, siehe oben, Stufe 1): Probe mit `-p:ZehOSWasmProbe=true`, QEMU 512 MiB, CPU `max`; Details in [WASM_FEASIBILITY.md](WASM_FEASIBILITY.md).
 

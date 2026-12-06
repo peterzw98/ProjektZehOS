@@ -402,7 +402,7 @@ def main() -> int:
         guest.shell()
         guest.dhcp()
         packages = package_guest["PACKAGES"] + ("libzehos",)
-        guest.pkg("update --from /data/testrepo", f"keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, {len(packages)} Pakete).")
+        guest.pkg("update --from /data/testrepo", f"Katalog geladen (Generation 1, {len(packages)} Pakete).")
         package_guest["check_packages"](guest, "install --from /data/testrepo ladybird", ("ladybird",), packages)
         guest.desktop()
         origin = None

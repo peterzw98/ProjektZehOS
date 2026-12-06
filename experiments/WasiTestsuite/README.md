@@ -1,5 +1,7 @@
 # wasi-testsuite als ZehOS-Pakete (Roadmap 12.8, Paket P4-F)
 
+> **Historisch (seit #867, 6. Dezember 2026):** ZehOS startet keine Wasm-Pakete mehr; WAMR, `-p:ZehOSWasm`, `build-package.py aot` und `--aot-file` sind entfernt. Bau- und Prüfanleitung unten laufen auf dem heutigen Kernel nicht mehr und bleiben als Beleg der damaligen Ergebnisse stehen.
+
 Die C-Tests aus [WebAssembly/wasi-testsuite](https://github.com/WebAssembly/wasi-testsuite) (Apache-2.0, Ordner `tests/c/src`) werden **unverändert**
 mit wasi-sdk 25 übersetzt und als je ein ZehOS-Paket im Gast ausgeführt. Plan: [2026-11-19-wasi-posix-12-8.md](../../docs/superpowers/plans/2026-11-19-wasi-posix-12-8.md), Abschnitt P4-F.
 

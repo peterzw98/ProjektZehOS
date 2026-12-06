@@ -2,6 +2,8 @@
 
 Stand: 3. Dezember 2026. **Die Festlegungen 1 bis 6 gelten als beschlossen** (Beschluss vom 3. Dezember 2026, Quelle und Grenzen im Abschnitt „Beschluss“); die Abweichung von Festlegung 1 steht im eigenen Abschnitt „Abweichung“. Es ist Punkt 1 aus Issue #749 und setzt Abschnitt 5, Punkt 1 der [Sicherheitsbewertung](superpowers/specs/2026-11-17-aot-sicherheit.md) um. Die Seite enthält kein Schlüsselmaterial und nennt keine Pfade zu privaten Schlüsseln; `<…>` sind Platzhalter.
 
+> **Seit #867 (6. Dezember 2026)** gibt es in ZehOS keine Wasm-Pakete und kein `.aot` mehr; `build-package.py aot` und `package --aot-file` sind entfernt. Die Festlegungen zum Schlüssel gelten für Format 2 weiter; die Schritte und Prüfungen zu `.aot`, Beleg, `wamrc` und Red Zone unten sind historisch.
+
 ## Ausgangslage
 
 - Mit AOT führt der Kernel native Pakete im Ring 0 aus. Der Paketschlüssel hat damit dieselbe Wirkung wie der Kernelupdate-Schlüssel: Wer ihn besitzt, kann Code im Kernel ausführen lassen.

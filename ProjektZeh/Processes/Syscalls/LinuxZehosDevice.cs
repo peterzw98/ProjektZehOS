@@ -31,7 +31,7 @@ internal interface IZehosWindowSink
 internal interface IZehosWindow
 {
     /// <summary>
-    /// Zeigt ein Bild (0x00RRGGBB, dicht). Mit <paramref name="wait"/> blockiert es wie <c>present</c> der Wasm-Spiele, solange das Fenster
+    /// Zeigt ein Bild (0x00RRGGBB, dicht). Mit <paramref name="wait"/> blockiert es, solange das Fenster
     /// verdeckt oder inaktiv ist; ohne liefert es dann -EAGAIN und übernimmt das Bild nicht. Das erste Bild macht das Fenster in beiden
     /// Fällen sichtbar. 0, -EAGAIN, -EINTR beim Abbruch des Aufrufers, -EPIPE nach dem Schließen.
     /// </summary>
@@ -398,7 +398,7 @@ internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILin
                 return r;
             }
 
-            // Wartet mit wait bei verdecktem oder inaktivem Fenster (wie present der Wasm-Spiele); ohne Gerätesperre.
+            // Wartet mit wait bei verdecktem oder inaktivem Fenster; ohne Gerätesperre.
             r = window.Present(_pixels, frame.Width, frame.Height, wait, abort);
             lock (_gate)
             {

@@ -44,7 +44,6 @@ internal static class CosmosSmpProbe
             ok &= Step("placement", StepPlacement);
             ok &= Step("smt", StepSmt);
             ok &= Step("timedwait", StepTimedWait);
-            Write("isolation INFO test-isolation-probe.py laeuft getrennt");
 #endif
         }
         catch (Exception exception)
@@ -589,7 +588,7 @@ internal static class CosmosSmpProbe
         var faulter = Pinned(faultCpu, () =>
         {
             Write($"panic fault cpu={KernelCpus.Current} tick_cpu={tickCpu}");
-            // Unter Cosmos/NativeAOT ein echter #PF wie in CosmosIsolationProbe (negativer Fall).
+            // Unter Cosmos/NativeAOT ein echter #PF (Lesen an Adresse 0, negativer Fall).
             Volatile.Write(ref panicSink, *(int*)0);
             Write("panic FAIL nach dem #PF weitergelaufen");
         });

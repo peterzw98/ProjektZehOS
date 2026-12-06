@@ -1,147 +1,70 @@
 # Paketformat und Paketverwaltung
 
-Stand: 15. November 2026. Version 1 des Formats für installierbare Wasm-Apps (Laufzeitprofil `zehos-wasm32-v1`). Implementierung in `ProjektZeh/Packages/`, Shellbefehle in `ProjektZeh/Shell/PackageShellCommands.cs`, Hostwerkzeug `scripts/build-package.py`.
+Stand: 6. Dezember 2026 (N5-K Stufe 2, #867). **Format 2** (native Linux-Pakete, Laufzeit `linux-x64-v1`, Abschnitt „Format 2“ unten) ist das einzige Format, das ZehOS installiert und startet. **Format 1** (Wasm-Pakete, Laufzeitprofil `zehos-wasm32-v1`) ist mit der Wasm-Laufzeit entfernt und nur noch lesbar. Implementierung in `ProjektZeh/Packages/`, Shellbefehle in `ProjektZeh/Shell/PackageShellCommands.cs`, Hostwerkzeuge `scripts/package2.py` (Pakete und Katalog) und `scripts/build-package.py` (daraus nutzt `package2.py` Schlüssel und Signatur; `keygen` erzeugt den Schlüssel).
 
 ## Repository
 
-Ein Repository ist ein HTTPS-Verzeichnis (oder für `pkg install-local` ein lokaler Paketordner) ohne Archive:
+Ein Repository ist ein HTTPS-Verzeichnis (oder, mit `--from`, ein lokaler Ordner) ohne Archive:
 
 ```text
-catalog                       signierter Katalog
-catalog.sig                   64-Byte-Ed25519-Signatur über catalog
-<id>/<version>/manifest       signiertes Manifest
-<id>/<version>/manifest.sig   64-Byte-Ed25519-Signatur über manifest
-<id>/<version>/files/<pfad>   Paketdateien, genau wie im Manifest gelistet
+catalog2                                 signierter Katalog (Format 2)
+catalog2.sig                             64-Byte-Ed25519-Signatur über catalog2
+<id>/<version>-r<release>/manifest       signiertes Manifest
+<id>/<version>-r<release>/manifest.sig   64-Byte-Ed25519-Signatur über manifest
+<id>/<version>-r<release>/files/<pfad>   Paketdateien, genau wie im Manifest gelistet
 ```
 
-Jede Datei wird mit einem eigenen `GET` ohne Umleitungen, ohne Transfer-/Inhaltscodierung und mit `Content-Length` geladen. Die Zertifikatsprüfung ist dieselbe wie bei `fetch`.
+Jede Datei wird mit einem eigenen `GET` ohne Umleitungen, ohne Transfer-/Inhaltscodierung und mit `Content-Length` geladen. Die Zertifikatsprüfung ist dieselbe wie bei `fetch`. Ein `catalog` (Format 1) daneben wird nicht mehr gelesen.
 
-## Manifest
+## Format 1 (Wasm, nur noch lesend)
 
-UTF-8, nur LF, Felder in genau dieser Reihenfolge, höchstens 16 KiB:
+Seit #867 kann ZehOS keine Wasm-Pakete mehr installieren, aktualisieren oder starten; der Wasm-Lader, WAMR, `zehos_v1` und das AOT-Format (`.aot`, `wamrc`) sind entfernt. Der Bestand früher installierter Pakete bleibt lesbar, damit der Benutzer ihn aufräumen kann:
 
-```text
-zehos-package 1
-id=doom
-version=1.0.0
-runtime=zehos-wasm32-v1
-name=Doom
-entry=doom.wasm
-min-kernel=0.3.0
-file=<sha256 klein> <bytes> <pfad>
-...
-end
-```
-
-- `id`: `[a-z0-9][a-z0-9-]{0,47}`.
-- `version`: drei Dezimalzahlen ohne führende Nullen, wie bei Kernelupdates.
-- `name`: Anzeigename im Startmenü, 1–32 druckbare ASCII-Zeichen, ohne Leerzeichen am Rand.
-- `file`: höchstens 128 Zeilen, ordinal nach Pfad sortiert, zusammen höchstens 128 MiB. Pfadkomponenten bestehen nur aus `A–Z a–z 0–9 . _ -`, Trenner ist `/`. Abgelehnt werden leere Komponenten, `.`, `..`, abschließende Punkte und Pfade, die sich nur in Groß-/Kleinschreibung unterscheiden (FAT32).
-- `entry`: eine der gelisteten Dateien, Endung `.wasm`.
-- `capability=net`: optionale einzelne Zeile direkt nach `entry`; sie erlaubt Netzwerkzugriff über `zehos_v1`. Ohne diese Zeile ist der Zugriff gesperrt. Unbekannte oder wiederholte Fähigkeiten werden abgelehnt. Die Berechtigung umfasst auch localhost und private LAN-Ziele, schließt TLS über `ZEHOS_NET_TLS` ein und ist von der Paketsignatur gedeckt. Das Paketwerkzeug setzt sie mit `--network`.
-- `capability=storage`: optionale einzelne Zeile nach `entry` beziehungsweise nach `capability=net` (feste Reihenfolge: erst `net`, dann `storage`). Sie gibt der App einen eigenen, schreibbaren App-Speicher `/save` (Etappe 13.4, Vertrag in [PAKETE_ERSTELLEN.md](PAKETE_ERSTELLEN.md)). Das Paketwerkzeug setzt sie mit `--storage`. Kernel ohne App-Speicher halten die Zeile für eine ungültige Dateizeile und installieren das Paket nicht; ein `min-kernel` ist dafür nicht nötig.
-- `min-kernel`: optionale einzelne Zeile nach `entry` beziehungsweise nach den Fähigkeiten, mit der niedrigsten ZehOS-Version (drei Dezimalzahlen), deren Hostfunktionen das Paket braucht. Als Wert dient die Version, die den neuesten verwendeten Import eingeführt hat (etwa 0.2.22 für `pointer_capture`). Das Paketwerkzeug setzt die Zeile mit `--min-kernel X.Y.Z`. Ab ZehOS 0.3.0 gilt: Ist der laufende Kernel älter als der Wert, lehnt `pkg install`/`pkg upgrade` die Version mit „… braucht ZehOS X.Y.Z oder neuer“ ab, bevor eine Datei geladen wird; die installierte Version bleibt unverändert. Auch der Start einer installierten Version wird mit dieser Meldung verweigert.
-
-  Kernel vor 0.3.0 kennen das Feld nicht und verwerfen **jedes** Manifest mit dieser Zeile als ungültig („Ungueltige Dateizeile“), unabhängig vom Wert. Der Katalog bleibt für sie lesbar. Folgen auf solchen Kerneln:
-
-  - Sie installieren und aktualisieren das Paket nicht; `pkg list` zeigt dauerhaft das Update an.
-  - Führt der Katalog nur noch diese Version, lässt sich das Paket dort auch nicht mehr neu installieren.
-  - Nach einer Rückstufung auf einen solchen Kernel (etwa über den Starteintrag der vorherigen Version) gilt eine schon installierte Version als beschädigt. Sie verschwindet aus Startmenü und `pkg list` und lässt sich nur mit `pkg remove <id>` entfernen.
-
-Die Signatur deckt genau die gespeicherten Bytes ab; ZehOS serialisiert Manifeste nie neu.
-
-## AOT-Datei (optional, AOT-Plan Etappe E)
-
-Ein Paket kann neben `entry` eine vom Herausgeber mit `wamrc` übersetzte Fassung derselben App enthalten. Es gibt dafür kein eigenes Manifestfeld: Die Datei steht als gewöhnliche `file`-Zeile im Manifest (ordinal sortiert) und ist damit von Hash und Signatur gedeckt.
-
-- **Namensregel:** `<entry ohne .wasm>.<aot-abi>.aot` im selben Ordner wie `entry`, etwa `doom.wamr245-aot5-x64-bc-nrz.aot` zu `doom.wasm`.
-- **`<aot-abi>`** ist eine Kernelkonstante (`WasmEngineSelection.AotAbi`), derzeit `wamr245-aot5-x64-bc-nrz`: WAMR 2.4.5, AOT-Formatversion 5, Ziel x86-64, Speicher- und Stackprüfung (`--bounds-checks=1 --stack-bounds-checks=1`, Schalter in `ProjektZeh/Native/AotProbe/fixture/compile-aot.sh`), `nrz`: übersetzt mit dem wamrc-Patch `fixture/wamrc-noredzone.patch` ohne Red Zone; `scripts/build-package.py` prüft das zusätzlich am Ergebnis (`scripts/check-aot-redzone.py`, kein Zugriff unter RSP). Kernel vor diesem Wechsel nutzten die Kennung `wamr245-aot5-x64-bc` (wamrc ohne Patch); solche Dateien lädt ein neuer Kernel nicht mehr. Ein Kernel lädt nur ein `.aot` mit genau seiner Kennung; jede andere Datei mit Endung `.aot` ist für ihn gewöhnliche Paketdatei. Ändert sich WAMR-Version, Format oder Prüfschalter, ändert sich die Kennung, und ältere `.aot` werden ignoriert.
-- **Pflicht zum Start (seit N5-K Stufe 1):** wasm3 ist entfernt; ein v1-Paket startet nur, wenn der Kernel WAMR enthält (Standard; nicht in Recovery, Sicherheits-Recovery und Installer, die ohne Wasm bauen) und die passende Datei im Manifest steht. Fehlt sie, ist sie laut Manifest leer oder größer als 64 MiB, lehnt der Start ab; das Paket bleibt installiert. Die Meldung lautet im Standardbau „<id>: Paket ohne voruebersetzte AOT-Datei (.aot) fuer diesen Kernel; ohne Wasm-Interpreter startet die App nicht. Eine Paketversion mit .aot installiert pkg upgrade <id>, sobald sie veroeffentlicht ist.“; nur ein Kernel mit `-p:ZehOSLinuxRun=true`, der native Pakete startet, nennt statt des letzten Satzes „Native Version: pkg install <id>“ (`pkg install` wählt in diesem Kernel die native Version, siehe „Befehle“). Sonst liest der Kernel sie mit einem einzigen Dateizugriff vollständig in den Speicher und prüft genau diese Bytes gegen den SHA-256 des Manifests, bei jedem Start. Nur dieser Puffer geht an WAMR. Passen Größe oder Hash nicht, ist der Start wie bei jeder veränderten Paketdatei gesperrt („Paketdatei … wurde veraendert; Start gesperrt.“).
-- **Kein Rückfall:** Scheitert das `.aot` (Format, Laden, Speicherobergrenze, Instanziieren, Einstieg) oder trappt es, endet dieser Start mit dem Fehler im Fenster; einen zweiten Versuch gibt es nicht (bis N5-K Stufe 1 lief eine vor dem Instanziieren gescheiterte App unter wasm3). Das serielle Protokoll zeigt jeden Lauf als `WASM Start <id> Laufzeit=aot wamr245-aot5-x64-bc-nrz`.
-- **Nach einem CPU-Fehler unter AOT:** Beendet eine isolierte CPU-Ausnahme im AOT-Code des Moduls einen AOT-Lauf, baut die Hauptschleife WAMR ab (Instanz, Modul, linearer Speicher, Laufzeit; #582), und der nächste Start läuft wieder nativ. Liegt die Ausnahme dagegen außerhalb des AOT-Codes (in WAMR selbst, etwa im Lader oder einem Laufzeithelfer), bleibt WAMRs Laufzeitzustand halb benutzt zurück. Jeder weitere Start endet dann bis zum Neustart vor dem Instanziieren mit `AOT nach CPU-Fehler bis zum Neustart gesperrt` (`zehos_host_aot_guard.h`). Gasttests: `scripts/test-isolation-probe.py` (#DE und #PF im AOT-Code, danach saubere AOT-Läufe) und Szenario `aotfault` in `scripts/test-wasm-doom-desktop.py`.
-- **Ältere Kernel** (vor Etappe E) behandeln das `.aot` als Daten: Das Manifest nimmt beliebige zusätzliche `file`-Zeilen an (`PackageManifest.Parse`), `pkg install` lädt und prüft die Datei wie jede andere, und der Start nutzt nur `entry`. `min-kernel` ist dafür nicht nötig. Die Datei zählt aber gegen die 128 MiB Paketinhalt und vergrößert den Download auch dort.
-- **Grenzen:** Es gibt kein Gasbudget. Eine App, die `should_exit` nie abfragt, beendet der Kernel 5 s nach dem Schließen am nächsten Prüfpunkt: an Hostaufrufen und, in einer Schleife ohne Hostaufruf, beim nächsten Scheduler-Tick im übersetzten Code (Cosmos ab smp.13). Das `.wasm` wird seit N5-K Stufe 1 nicht mehr ausgeführt, nur noch mit dem Paket geprüft (`VerifyOnce`). NetSurf lädt unter WAMR 2.4.5 nicht (Ausnahmen im exnref-Format) und erhält kein `.aot`. Der Kernel kann nicht prüfen, ob das `.aot` wirklich mit Speicherprüfung übersetzt wurde; das sichern Herausgeberwerkzeug und Signatur ([Sicherheitsbewertung](superpowers/specs/2026-11-17-aot-sicherheit.md)).
-
-## Katalog
-
-UTF-8, LF, höchstens 256 KiB und 128 Einträge, je Paket genau eine Version:
-
-```text
-zehos-catalog 1
-generation=<n ≥ 1>
-package=<id> <version> <sha256 des manifest>
-end
-```
-
-ZehOS nimmt einen Katalog nur an, wenn seine Generation nicht kleiner ist als die des gespeicherten. `pkg install` lädt das Manifest und prüft, dass sein SHA-256 dem Katalogeintrag entspricht und die Signatur gültig ist. Erst dann wird jede Datei mit Größen- und SHA-256-Prüfung geladen.
+- **Bestand:** `/data/.zehos-packages/apps/<id>/{active,<version>/{manifest,manifest.sig,files/...}}` (unverändert). `PackageManifest.Parse` und `PackageStore` lesen ihn weiter (Manifest `zehos-package 1`, `runtime=zehos-wasm32-v1`, `entry` mit Endung `.wasm`, `capability=net|storage`, `min-kernel`, `file`-Zeilen). Das Manifest ist wie bei Format 2 signiert; `PackageStore.ReadActive` prüft Signatur und Marker.
+- **Anzeige:** `pkg list` zeigt ein altes Wasm-Paket als `<id> <version> installiert (Wasm, startet nicht mehr; pkg remove <id>)`.
+- **Entfernen:** `pkg remove <id>` entfernt den Wasm-Bestand (und eine native Version derselben `id`, nativ zuerst). `pkg upgrade <id>` für ein nur als Wasm installiertes Paket meldet „nur als Wasm-Paket installiert“ und ändert nichts.
+- **Katalog:** Ein `catalog` (v1) wird nicht mehr geladen; `pkg update` und `install` arbeiten nur mit `catalog2`.
+- **Entfallen:** `pkg install-local` (Wasm-Ordner), `run --pkg <id> --wasm`, `.aot`-Dateien, neue Pakete in Format 1, die Hostdienste für Wasm-Apps (`poll_event`, `pointer_capture`, `raster_*`) und der Unterbefehl `aot` von `build-package.py` (samt `package --aot-file`, `wamrc`-Zulassung und `check-aot-redzone.py`). `build-package.py package` und `catalog` für Format 1 bleiben vorerst im Skript, haben aber keinen Installationsweg mehr (die Gastproben lehnen `--wasm-package` ab); `build-package.py` selbst bleibt, weil `scripts/package2.py` Signatur und Schlüssel daraus lädt. Neue Pakete baut `scripts/package2.py`. Die Geschichte steht in den früheren Fassungen dieser Datei (Git) und in [WASM_FEASIBILITY.md](WASM_FEASIBILITY.md).
 
 ## Vertrauensschlüssel
 
-Pakete verwenden einen eigenen Ed25519-Schlüssel, nicht den Kernelupdate-Schlüssel. Der öffentliche Schlüssel kommt nur über `-p:ZehOSPackageKeyPath=<Datei mit Base64 der 32 Bytes>` in einen Build. Ohne ihn sind alle ändernden `pkg`-Befehle gesperrt und es erscheinen keine Paket-Apps. Der bisherige Schlüssel (`ProjektZeh/Packages/package-key.pub`) ist als produktiver Herausgeberschlüssel beschlossen (3. Dezember 2026, laut Meldung des Leads; Schutz und Signierablauf in [PAKETSCHLUESSEL.md](PAKETSCHLUESSEL.md)). Ein eigener AOT-Schlüssel ist eine spätere Folgeaufgabe.
+Pakete verwenden einen eigenen Ed25519-Schlüssel, nicht den Kernelupdate-Schlüssel. Der öffentliche Schlüssel kommt nur über `-p:ZehOSPackageKeyPath=<Datei mit Base64 der 32 Bytes>` in einen Build. Ohne ihn sind alle ändernden `pkg`-Befehle gesperrt.
 
 Für Tests mit lokalem HTTPS-Repository ergänzt `-p:ZehOSPackageTestCaPath=<PEM>` die TLS-Wurzeln, aber nur für Paketdownloads.
-
-## Paketbestand im Gast
-
-```text
-/data/.zehos-packages/source            Repository-URL
-/data/.zehos-packages/catalog.signed    Signatur + zuletzt angenommener Katalog
-/data/.zehos-packages/apps/<id>/active  aktive Version
-/data/.zehos-packages/apps/<id>/<version>/{manifest,manifest.sig,files/...}
-```
-
-- **Zugriff:** Der normale Dateidienst und die Dateirechte geben `.zehos-`-Pfade nicht frei. Nur der Paketdienst schreibt dort. Apps lesen ausschließlich ihr eigenes `files/`-Verzeichnis, schreibgeschützt über die WASI-Brücke.
-- **Installation:** Dateien werden in das Versionsverzeichnis kopiert und dabei gehasht. Danach werden Manifest und Signatur abgelegt. Zuletzt wird der Marker `active` über eine Ersatzdatei (`active.new`) veröffentlicht. Ein Versionsverzeichnis ohne Marker ist nie startbar. Die alte Version wird erst nach dem neuen Marker gelöscht.
-- **Aufräumen beim Einbinden:** Ein halb ersetzter Marker wird abgeschlossen. Pakete ohne Marker und nicht aktive Versionen werden gelöscht. Hinter einem unlesbaren Marker oder einem fehlenden Versionsordner wird nichts gelöscht; das Paket bleibt gesperrt.
-- **Start:** Marker und Manifestsignatur werden geprüft, beim ersten Start nach jedem Neustart werden zusätzlich alle Dateien erneut gehasht. Eine veränderte Datei sperrt den Start. Bei Doom dauert das unter QEMU bis zu etwa 30 s; im Fenster steht „Pruefe Paket …“. Danach merkt sich der Kernel die geprüfte Version bis zum Neustart, weil im laufenden System nur der Paketdienst diese Dateien ändern kann.
-- **Sperren:** Eine laufende App hält ihre Version. `pkg remove` und `pkg upgrade` lehnen laufende Pakete ab. Zwei Änderungen am selben Paket schließen sich aus.
-- **Kein Stromausfallschutz:** FAT32 garantiert keine atomaren Schritte. Unklare Zustände werden beim nächsten Einbinden aufgeräumt oder bleiben gesperrt, bis das Paket neu installiert oder entfernt wird.
 
 ## Befehle
 
 ```text
-pkg list                                   installierte und verfügbare Pakete beider Formate, eine Zeile je id und Bestand
+pkg list                                   installierte und verfügbare Pakete, eine Zeile je id (alte Wasm-Pakete als „startet nicht mehr“)
 pkg source [<https-URL>/]                  Quelle anzeigen oder setzen (Admin)
-pkg update  [--from <Verzeichnis>]         beide signierten Kataloge laden, catalog und catalog2 (Admin, Hintergrundauftrag)
-pkg install [--from <Verzeichnis>] <id>... aus dem Katalog installieren, Format wählt pkg (Admin, Hintergrundauftrag)
-pkg install-local <Ordner>                 Wasm-Paketordner <id>/<version> lokal installieren (Admin)
-pkg upgrade [--from <Verzeichnis>] [<id>]  auf Katalogversionen aktualisieren, ohne Formatwechsel (Admin)
-pkg remove <id>                            Paket aus jedem Bestand entfernen, in dem es liegt (Admin)
-pkg remove --unused                        automatisch installierte native Pakete ohne Nutzer entfernen (Admin)
-pkg resolve <pfad>                         Pfad im nativen Paketindex nachschlagen (Diagnose)
+pkg update  [--from <Verzeichnis>]         signierten Katalog catalog2 laden (Admin, Hintergrundauftrag)
+pkg install [--from <Verzeichnis>] <id>... aus dem Katalog installieren, samt Abhängigkeiten (Admin, Hintergrundauftrag)
+pkg upgrade [--from <Verzeichnis>] [<id>]  auf Katalogversionen aktualisieren (Admin)
+pkg remove <id>                            Paket aus jedem Bestand entfernen, in dem es liegt, auch ein altes Wasm-Paket (Admin)
+pkg remove --unused                        automatisch installierte Pakete ohne Nutzer entfernen (Admin)
+pkg resolve <pfad>                         Pfad im Paketindex nachschlagen (Diagnose)
 pkg cancel                                 Abbruch des laufenden Auftrags dieser Sitzung anfordern
 ```
 
-IPv4 wird beim Boot automatisch per DHCP konfiguriert; ohne DHCP-Server ist `net static` nötig. `install` und `upgrade` laden zuerst den signierten Katalog und brechen bei einem Abruffehler ab. Während des Auftrags erscheint in der aufrufenden Shell eine ersetzbare Statuszeile mit Phase, Paket/Datei, Balken, Prozent und Bytes. Das Ergebnis folgt nach Abschluss automatisch und zusätzlich seriell als `PKG …`. Standardquelle ist `https://packages.pjoter.de/`; `pkg source` setzt bei Bedarf eine eigene HTTPS-Quelle. Gespeicherte eigene Quellen bleiben erhalten. Eine vorherige manuelle Katalogaktualisierung ist nicht erforderlich.
-
-**Welches Format (seit PKG-B):** `pkg` kennt Wasm-Pakete (Format 1, `catalog`) und native Pakete (Format 2, `catalog2`, Abschnitt „Format 2“) unter einer Oberfläche; einen eigenen Befehl `pkg native` gibt es nicht mehr. `pkg install <id>` wählt nativ, wenn der Kernel native Pakete startet (Standardbau seit #932; nicht mit `-p:ZehOSLinuxRun=false`, Recovery, Installer) und `catalog2` die id führt, sonst die Wasm-Version; steht die id nur in `catalog2` und der Kernel startet keine nativen Pakete, meldet `install` das, statt zu installieren ([Entwurf, Abschnitt 4 und 8](superpowers/specs/2026-12-06-pkg-vereinheitlichen.md)). Mehrere ids gehen nativ in einen Wechsel, danach jede Wasm-id einzeln; eine id, die in keinem Katalog steht, bricht den Auftrag vor jeder Änderung ab. `upgrade` wechselt nie das Format, `remove <id>` entfernt aus beiden Beständen (nativ zuerst). Fehlt auf einer Quelle eine Katalogart (HTTP 404, Datei fehlt), meldet `update` „keine Wasm-Pakete“ bzw. „keine nativen Pakete auf dieser Quelle“ statt eines Fehlers; jeder andere Ladefehler bricht `install` und `upgrade` ab. Ergebniszeilen nennen das Format, etwa `doom 2.0.0-r1 installiert (nativ, mit musl 1.2.6-r3).` oder `tetris 0.4.0 installiert.`
+IPv4 wird beim Boot automatisch per DHCP konfiguriert; ohne DHCP-Server ist `net static` nötig. `install` und `upgrade` laden zuerst den signierten Katalog und brechen bei einem Abruffehler ab. Während des Auftrags erscheint in der aufrufenden Shell eine laufend ersetzte Statuszeile; `pkg cancel` bricht ab. `pkg install` und `pkg upgrade` laden den Katalog selbst. Native Pakete startet der Standardkernel (seit #932); ein Bau mit `-p:ZehOSLinuxRun=false` zeigt `pkg list` verfügbare Pakete mit „startet in diesem Kernel nicht“, installiert aber keine. Ergebniszeilen nennen die Version samt Revision, etwa `doom 2.0.0-r1 installiert (mit musl 1.2.6-r3).` Recovery, Sicherheits-Recovery und Installer bieten keinen `pkg`-Befehl. Ein laufendes Paket lässt sich weder entfernen noch aktualisieren. Die Standardquelle ist `https://packages.pjoter.de/`.
 
 ## Paket bauen
 
+Schlüssel erzeugen, Paket und Katalog signieren (Einzelheiten im Abschnitt „Werkzeug“ unter Format 2 und in [PAKETE_ERSTELLEN.md](PAKETE_ERSTELLEN.md)):
+
 ```bash
-python scripts/build-package.py keygen <Schlüsselordner>
-python scripts/build-package.py package --key <Schlüsselordner>/private.pem --repo <repo> --id doom --version 1.1.0 --name Doom --entry doom.wasm --min-kernel 0.2.22 <doom.wasm>=doom.wasm <freedoom1.wad>=freedoom1.wad
-python scripts/build-package.py catalog --key <Schlüsselordner>/private.pem --repo <repo> --generation 1
+python3 scripts/build-package.py keygen <Schlüsselordner>
+python3 scripts/package2.py package --key <Schlüsselordner>/private.pem --repo <repo> --spec <paket>.toml <datei>=<pfad> ...
+python3 scripts/package2.py catalog --key <Schlüsselordner>/private.pem --repo <repo> --generation 1
 ```
 
-Den privaten Schlüssel nicht ins Repository legen. Veröffentlichte Versionen sind unveränderlich; eine Änderung braucht eine neue Version und eine höhere Katalog-Generation. Der Katalog führt je Paket nur die höchste Version; ältere Versionsordner bleiben im Repository liegen, werden aber nicht mehr angeboten. Bricht `package` ab, entfernt das Werkzeug den angefangenen Versionsordner; `catalog` berücksichtigt nur Versionen mit `manifest.sig`.
+Den privaten Schlüssel nicht ins Repository legen. Veröffentlichte Versionen sind unveränderlich; eine Änderung braucht eine neue Version oder Revision und eine höhere Katalog-Generation. Der Katalog führt je Paket nur die höchste Version; ältere Versionsordner bleiben auf dem Server liegen.
 
 ## Server und Prüfstand
 
 Das öffentliche Repository liegt unter `https://packages.pjoter.de/`. Ausgeliefert wird es von `deploy/package-repo` (Docker-Compose mit nginx und einem `updater`, der den Branch `packages` alle 5 Minuten nachzieht). Neue Pakete werden mit dem privaten Herausgeberschlüssel gebaut und per Pull Request in den Branch `packages` gebracht; nach dem Merge übernimmt der Server sie von selbst.
 
-Geprüft am 15. November 2026 in QEMU mit `scripts/test-wasm-doom-desktop.py`. VMware und echte Hardware sind nicht geprüft.
-
-Das Skript baut aus dem Doom-Testrepository (`--repo`) ein eigenes Repository mit der kleinen App `scripts/guest-testapp` (1.0.0, im Upgrade-Repository 1.1.0) und signiert es mit dem Testschlüssel (`--key`). Die Paketlogik (`remove`, `reboot`, `upgrade`, `corrupt`, `minkernel`) läuft mit dieser App in Sekunden statt mit dem 28-MB-Doom. Doom wird einmal über HTTPS installiert und im Szenario `full` gespielt. Unter TCG richtet eine Vorbereitungs-VM Konto, Netz und Katalog ein, installiert Doom und speichert den Zustand (`savevm`). Alle Szenarien starten dann parallel aus Kopien dieses Snapshots. Er liegt je ISO und Repository unter `.tools/guest-snapshots` und wird wiederverwendet.
-
-```powershell
-# Schneller Satz für jede Änderung (remove, upgrade, corrupt, minkernel)
-py -3 scripts/test-wasm-doom-desktop.py --iso <Test-ISO> --repo <doom-repo> --key <private.pem> --tls <tls>
-# Vollständig vor dem Pull Request, mit Speicherprüfung über zehn Doom-Starts
-py -3 scripts/test-wasm-doom-desktop.py --iso <Test-ISO> --repo <doom-repo> --key <private.pem> --tls <tls> --scenario all --starts 10
-```
-
-Für einen automatisierten Langlauf ergänzt `--scenario full --starts 10 --long-seconds 300` nach den Neustarts eine mindestens fünfminütige Sitzung mit Bewegungs-, Dreh-, Schuss- und Benutzungsereignissen. Die Benutzungstaste startet nach einem Tod erneut. Die Bildschirmfotos und Taskmanagerwerte müssen ausgewertet werden; der bloße Skripterfolg belegt weder menschliches Spielen noch die Bildrate von Doom.
+Gastproben der Paketverwaltung (QEMU/KVM, lokales Testrepo mit Testschlüssel): `scripts/test-package2-guest.py` (Installation, Entfernen, Neustart), `scripts/test-package2-dyn-guest.py` (dynamisch gelinktes Programm mit musl, kaputtes ELF), `scripts/test-package2-upgrade-live-guest.py` (Upgrade bei laufendem Programm), `scripts/test-package2-all.py` (alle drei als Matrix); Einzelheiten im Abschnitt „Werkzeug“ unten. Der Kernel dafür braucht `-p:ZehOSLinuxRun=true`. VMware und echte Hardware sind nicht geprüft.
 
 Mehrere Gastläufe (auch mit verschiedenen `ZEHOS_QEMU_SMP`) arbeitet `scripts/run-guest-suite.py` im Hintergrund und parallel ab, statt sie nacheinander im Vordergrund abzuwarten. Die Suite ist eine JSON-Liste (Beispiel `scripts/guest-suites/e5j.json`, Platzhalter `{iso}` usw. kommen aus `--var`; die dortigen `note`-Felder nennen ungeprüfte Annahmen):
 
@@ -159,67 +82,6 @@ python3 scripts/run-guest-suite.py scripts/guest-suites/e4-0.json --out .tools/s
 Jeder Lauf schreibt `<name>-<i>/log.txt` unter `--out`; `summary.json` und `summary.md` werden nach jedem Lauf neu geschrieben. `--parallel N` begrenzt die gleichzeitigen Läufe (Standard `min(4, CPUs/2)`), ein Lauf über seinem `timeout` wird samt Kindprozessen beendet.
 
 `--accel whpx` läuft ohne Snapshot, weil QEMU unter WHPX kein `savevm` erlaubt; jede VM richtet sich dann selbst ein. `--accel kvm` läuft ebenfalls ohne Snapshot, weil `savevm` unter KVM nicht geprüft ist; die VM startet mit `-cpu qemu64,+rdrand,+rdseed` (siehe `COSMOS_SUPPORT.md`). Dasselbe gilt für `--no-snapshot` und für `--source` (nur Szenario `full`). Voraussetzungen sind wasi-sdk 25 (`--wasi-sdk`, sonst `WASI_SDK_PATH` oder `.tools/wasi-sdk-25.0-x86_64-windows`), OpenSSL für `build-package.py` und `qemu-img` neben QEMU. Ändern sich ISO, Repository, QEMU-Version oder Geräte, legt das Skript einen neuen Snapshot an; ändert sich der Vorbereitungsablauf im Skript, ist `SNAPSHOT_FORMAT` zu erhöhen.
-
-Laufzeiten am 15. November 2026 (Windows, QEMU 10.2.2, alle Szenarien bestanden):
-
-| Lauf | Dauer |
-| --- | --- |
-| TCG, `--scenario all`, mit Erstellung des Snapshots (Vorbereitung 121 s) | 226 s |
-| TCG, `--scenario all`, Snapshot wiederverwendet | 104 s |
-| TCG, `--scenario all --starts 10`, Snapshot wiederverwendet | 164 s |
-| WHPX, `--scenario all`, ohne Snapshot | 198 s |
-
-Historie: Die Zeilen `aot` und `aotold` stammen aus der Zeit vor N5-K Stufe 1; `Laufzeit=wasm3`, `wasmaot` und der Rückfall auf wasm3 gibt es seitdem nicht mehr.
-
-| Prüfung (Stand dieses Skripts) | Ergebnis |
-| --- | --- |
-| Vorbereitung: `pkg install doom` (28 MB über HTTPS, lokales Testrepository) | installiert in 68 s (TCG) |
-| `full`: F4/Esc, Schließen über X, Starts mit Beenden über das Doom-Menü | alle Starts laufen. Freier Speicher nach jedem Lauf (`WASM Speicher`, nach dem Aufräumen) mit `--starts 10`: TCG 415,3 → 414,2 MiB, WHPX 415,5 → 414,6 MiB. Das Skript lässt den Test scheitern, wenn er um mehr als 8 MiB sinkt. Ein früherer Wert von 392 → 353 MiB stammte von einem Taskmanager-Foto direkt nach `APP doom beendet`, also bevor der Worker gesammelt hatte. Eine gesonderte Messreihe (je sechs Läufe, Doom 2 s bzw. 30 s nach dem ersten Bild beendet, danach 60 s Ruhe) blieb in beiden Fällen bei 393 MiB ± 0,3: kurze und lange Läufe geben ihren Speicher gleich vollständig frei |
-| `remove`: Entfernen, während testapp läuft | abgelehnt: „Paket testapp laeuft gerade; zuerst die App schliessen.“ |
-| `remove`: Entfernen, Startmenü, `pkg install-local /data/pkgs/testapp/1.0.0` | entfernt, „Keine Programme gefunden“, lokal wieder installiert und gestartet |
-| `reboot`: Neustart mit Anmeldung | testapp bleibt installiert und startet |
-| `upgrade`: Katalog-Generation G+1, `pkg upgrade` | `testapp 1.1.0 aktualisiert`, startet in der Farbe von 1.1.0 |
-| `corrupt`: Server liefert veränderte `testapp.wasm` | „Pruefsumme falsch: testapp.wasm“, nichts installiert |
-| `minkernel`: testapp 1.1.0 mit `min-kernel=99.0.0`, `pkg upgrade` (16. November 2026, TCG, Kernel 0.3.0) | „testapp 1.1.0 braucht ZehOS 99.0.0 oder neuer; laufender Kernel ist 0.3.0.“, 1.0.0 bleibt installiert und startet. `pkg list` zeigt weiter „Update 1.1.0“, weil der Katalog keine Mindestversion enthält |
-| `aot`: Pakete mit `.aot` (Fixture-Bytes aus `ProjektZeh/Native/AotProbe`), Kernel mit `-p:ZehOSWasmAot=true` (17. November 2026, WHPX und TCG) | AOT aus: `Laufzeit=wasm3`, erstes Bild. Nach `wasmaot on`: `Laufzeit=aot wamr245-aot5-x64-bc`, Exitcode 7 der Fixture. Fremde Kennung: `Laufzeit=wasm3`. `.aot` mit falscher Formatversion: `AOT-Rueckfall: InvalidModule`, danach erstes Bild unter wasm3. `.aot` ohne `_start`: „App abgebrochen: EntryMissing“, kein wasm3-Neustart. Die Startsperre bei einem nachträglich veränderten `.aot` ist nur hostgetestet: Die Shell darf nicht in den Paketbestand schreiben (`write` meldet „Zugriff verweigert“). (Lauf mit der damaligen Kennung `wamr245-aot5-x64-bc`; mit `-nrz` nicht erneut im Gast geprüft) |
-| `aotold`: dasselbe Paket auf master ed92c7a (0.5.38, ohne AOT-Auswahl, WHPX) | installiert, startet unter wasm3 |
-| `aotcorrupt`: Server liefert ein verändertes `.aot` (WHPX) | „Pruefsumme falsch: testapp.wamr245-aot5-x64-bc.aot“, nichts installiert (Lauf mit der damaligen Kennung `wamr245-aot5-x64-bc`; mit `-nrz` nicht erneut im Gast geprüft) |
-
-Seit der Umstellung auf testapp prüft das Skript nicht mehr: das Upgrade eines großen Pakets (28 MB neben der alten Version), einen Prüfsummenfehler in einer großen gestreamten Datei und die Neuinstallation von Doom über das Netz nach dem Entfernen. Diese Pfade nutzen denselben Code wie bei testapp. Frühere Doom-Ergebnisse (ebenfalls 15. November 2026, TCG): Installation von packages.pjoter.de mit normal gebautem Kernel in 120 s; zehn Starts mit je 30 s Laufzeit, frei 416 → 414 MiB; `doom 1.1.0 aktualisiert`; „Pruefsumme falsch: freedoom1.wad“.
-
-## Hostdienste für grafische Paket-Apps
-
-Zusätzlich zu `poll_key()` bietet `zehos_v1.poll_event(ptr) -> i32` eine unabhängige, begrenzte
-Ereigniswarteschlange für Tasten, Unicode-Text, Zeiger, alle drei Maustasten und Rad.
-Der Import schreibt genau vier Little-Endian-`i32` (`type, code, x, y`, 16 Byte) und liefert
-1 bei einem Ereignis, 0 ohne Ereignis, -1 bei Hostfehler. Ein ungültiger Gastbereich trappt vor
-Entnahme. Fokusverlust/Überlauf melden Reset; Skalierung und Zentrierung werden zurückgerechnet.
-Seit 0.2.22 fängt `zehos_v1.pointer_capture(on) -> i32` den Zeiger ein; dann kommen Bewegungen als
-relativer Typ 9. Ab 0.5.2 bleiben PS/2-Rohbewegungen am Gastbildschirmrand erhalten; absolute Tablets bleiben auf ihre Positionsgrenzen beschränkt. Ab 0.5.128 zeichnet der Desktop bei Zeigerfang keinen Zeiger. Esc, Fokusverlust und Schließen geben ihn frei. Das erste Esc bei Zeigerfang erreicht die App; ein weiteres Esc führt zur Textshell. F4 wechselt jederzeit zur Textshell.
-Seit 0.5.1 meldet Typ 10 die Größe des Fensterinhalts.
-Seit 0.5.13 zeichnen `zehos_v1.raster_draw` und `raster_fill` Quads nativ in Puffer im Speicher der App; die Umgebung meldet das mit `ZEHOS_FEATURES=raster_v1` (Einzelheiten in [PAKETE_ERSTELLEN.md](PAKETE_ERSTELLEN.md#was-eine-app-vom-kernel-bekommt)). Ein Paket kann die Imports nutzen, ohne `min-kernel` zu erhöhen, wenn es sie nur bei gemeldeter Fähigkeit aufruft.
-Die vollständige Typentabelle und die Grenze normalisierter Tastencodes stehen in
-[PAKETE_ERSTELLEN.md](PAKETE_ERSTELLEN.md#was-eine-app-vom-kernel-bekommt).
-Zusätzlich fragt `path_filestat_get` Dateityp und Größe unter derselben schreibgeschützten Paketgrenze ab;
-`path_readlink` liefert für bestehende Nicht-Links `EINVAL`. Verzeichnislisten bleiben gesperrt.
-Diese Ergänzungen ändern weder das Paketformat noch die Laufzeitkennung `zehos-wasm32-v1`.
-
-Die native Grenze lässt sich mit `python scripts/tests/test_wasm_input_native.py` prüfen
-(vorhandener GCC erforderlich). Der Test baut die echte WAMR-Bindung (`zehos_host_wamr.c`) auf dem Host;
-er ersetzt keinen Kernel-/Gasttest.
-
-## Bewusste Grenzen von Version 1
-
-- Nur grafische `zehos_v1`-Apps im Desktopfenster; Konsolen-Apps und ein Shellbefehl `run` fehlen.
-- Eine Paket-App zur Zeit (gemeinsamer Wasm-Worker).
-- Keine Benutzerdaten-/Speicherstandsverzeichnisse; Apps lesen nur ihr Paket.
-- `install-local` liest den Ordner direkt (nur Administratoren), weil von außen auf das Laufwerk kopierte Dateien keine Rechteeinträge haben.
-- Kein Speicherplatztest vorab; ein voller Datenträger bricht die Installation mit Dateifehler ab und entfernt das unvollständige Versionsverzeichnis.
-- Wasm-Lader und `pkg` sind im normalen Kernelbuild standardmäßig enthalten. Mit `-p:ZehOSWasm=false` gebaute Kernel, also auch Recovery, Sicherheits-Recovery und Installer, bieten keinen `pkg`-Befehl.
-- Eine App, die `should_exit` nie abfragt, beendet der Kernel 5 s nach dem Schließen am nächsten Prüfpunkt (Hostaufruf). Der Scheduler-Tick beendet auch eine Schleife ohne Hostaufruf, solange der Lauf im übersetzten Code steht ([Grenzen](PAKETE_ERSTELLEN.md#grenzen)).
-- Downloads haben nur ein Zeitlimit je Datenpaket, kein Gesamtlimit. Ein sehr langsamer Server hält die Netzwerksperre, bis `pkg cancel` den Auftrag abbricht.
-- Das Startmenü erkennt ein bereits offenes Fenster am Anzeigenamen; Paketnamen sollten deshalb eindeutig sein.
-- Veränderte Paketdateien sperren den Start; `pkg install <id>` derselben Version repariert sie.
 
 ## Format 2 (native Pakete)
 
@@ -320,7 +182,7 @@ end
 `PackageService2` (N3-A) verbindet Katalog, Auflösung und Bestand; `PackageIndex2` (N3-B1) ist der Pfadindex der aktiven Menge. Shell (Administratoren für ändernde Befehle, die laufen im Hintergrund wie `pkg install`):
 
 ```text
-pkg list                                   aktive Menge (angefordert/automatisch, Update) neben dem Wasm-Bestand, Katalog v2
+pkg list                                   aktive Menge (angefordert/automatisch, Update) neben alten Wasm-Paketen („startet nicht mehr“)
 pkg resolve <pfad>                         Pfad im Index: Paket, Version, Größe, ausführbar
 pkg update  [--from <Verzeichnis>]         catalog2 + catalog2.sig laden (neben catalog)
 pkg install [--from <Verzeichnis>] <id>... native ids: Zielmenge samt Abhängigkeiten, ein Wechsel von active2

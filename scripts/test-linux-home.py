@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Gastprobe N7-home: dauerhaftes ~/.<paket> und ~/Downloads eines nativen Programms (Paket v2 mit capability=files) unter QEMU.
 
-ISO wie scripts/test-linux-save.py (-p:ZehOSLinuxRun=true -p:ZehOSWasm=true, oeffentlicher Testschluessel in -p:ZehOSPackageKeyPath).
+ISO wie scripts/test-linux-save.py (-p:ZehOSLinuxRun=true, oeffentlicher Testschluessel in -p:ZehOSPackageKeyPath).
 Das Programm kommt aus experiments/LinuxAbi (Satz n7home, build.sh mit musl-gcc). Frische Datenplatte (qcow2 aus vvfat, vorhandene Images
 werden nicht gelesen) mit Paket "homer" (capability=files) und "nohomer" (dasselbe Programm ohne die Faehigkeit).
 Ablauf nach der Anmeldung des Testkontos:
@@ -131,7 +131,7 @@ def main() -> int:
         guest.connect()
         guest.login(first=True)
         guest.shell()
-        guest.pkg("update --from /data/repo1", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, 2 Pakete).", 300)
+        guest.pkg("update --from /data/repo1", "Katalog geladen (Generation 1, 2 Pakete).", 300)
         guest.pkg("install --from /data/repo1 homer", "homer 1.0.0-r1 installiert (nativ).", 300)
         guest.pkg("install --from /data/repo1 nohomer", "nohomer 1.0.0-r1 installiert (nativ).", 300)
         for lauf in (1, 2):

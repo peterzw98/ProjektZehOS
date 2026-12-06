@@ -16,7 +16,7 @@ Die Ladybird-Integration ist auf `master`: Der Browser läuft als natives Linux-
 | [Installation, Updates und Releases](docs/handbuch/INSTALLATION.md) | UEFI-Installation und signierte Kernelupdates, Releases und Updates |
 | [Roadmap](ROADMAP.md) | Ziele, Etappen, Abnahme |
 | [Cosmos-Unterstützung](docs/COSMOS_SUPPORT.md) | geprüfte Cosmos-Schnittstellen und Grenzen |
-| [Pakete erstellen](docs/PAKETE_ERSTELLEN.md) | Wasm-Apps bauen und veröffentlichen |
+| [Pakete erstellen](docs/PAKETE_ERSTELLEN.md) | Native Apps bauen und veröffentlichen |
 
 ## Voraussetzungen
 
@@ -93,8 +93,6 @@ Erwartet werden mindestens fünf `tick`-Zeilen vor dem Fehler, danach `System ha
 
 ZehOS steht unter der GNU General Public License Version 3 ([LICENSE](LICENSE)). Eingebundene Fremdbestandteile behalten ihre eigenen Lizenzen:
 
-- WAMR 2.4.5 (Apache-2.0 WITH LLVM-exception), im normalen Kernel enthalten, seit N5-K Stufe 1 die einzige Wasm-Laufzeit (nicht in Recovery und Installer): `ProjektZeh/ThirdParty/wamr/LICENSE`, Herkunft in `ORIGIN.txt`
-- Rasterizer für Wasm-Apps, übertragen aus ClassiCubes SoftGPU (BSD-3-Clause): `ProjektZeh/Graphics/Raster/LICENSE-ClassiCube.txt`
 - BouncyCastle (MIT) als NuGet-Paket
 - Cosmos (BSD-3-Clause) als NuGet-Pakete; übernommene Teile aus Cosmos.Network.Http in `ProjektZeh/ThirdParty/CosmosHttp` mit `LICENSE.txt` und `THIRD-PARTY-NOTICES.txt` (darin auch die Mozilla-Zertifikatsliste `cacert.pem`, MPL-2.0)
 - Die Doom-Plattformschicht in `experiments/Wasm.DoomProbe` steht wie doomgeneric unter GPL-2.0-or-later ([LICENSE](experiments/Wasm.DoomProbe/LICENSE)).

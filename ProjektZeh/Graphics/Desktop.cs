@@ -277,7 +277,6 @@ internal sealed class Desktop
     {
         display?.Revert();
         Handle(new(InputEventType.Reset));
-        WasmLaunchRequests.MarkDesktopInactive();
     }
 
     private void ToggleMenu()
@@ -301,7 +300,6 @@ internal sealed class Desktop
         var entries = new List<ApplicationEntry>(apps.Length);
         foreach (var app in apps)
         {
-            if (app.Shadowed) continue;
             var shown = app;
             entries.Add(new(shown.Name, AppIcon.Pong, () => OpenExternal(shown)));
         }
@@ -689,29 +687,9 @@ internal sealed class Desktop
         }
     }
 
-    // N5-H: run --pkg <id> --wasm; öffnet immer die v1-Version, auch wenn das Menü für die id den nativen Eintrag zeigt.
-    private void OpenRequestedWasm()
-    {
-        WasmLaunchRequests.MarkDesktopActive();
-        while (WasmLaunchRequests.TryTake(out string id))
-        {
-            ExternalApplication? target = null;
-            foreach (var app in listExternal?.Invoke() ?? []) if (app.Launch == null && app.Id == id) target = app;
-            if (target == null) menuStatus = "Keine Wasm-App " + id + " installiert.";
-            else
-            {
-                // Review #792 P3(1): Das Terminal hat nur die Anforderung gemeldet; jeder Fehlschlag steht im Startmenü.
-                menuStatus = "";
-                if (!OpenExternal(target) && menuStatus.Length == 0) menuStatus = "Kein Platz fuer ein weiteres Fenster (Wasm-App " + id + ").";
-            }
-            sceneDirty = true;
-        }
-    }
-
     public void Update(long milliseconds)
     {
         ShowNativeWindows();
-        OpenRequestedWasm();
         if (getNetwork != null && milliseconds / 500 != networkSample)
         {
             networkSample = milliseconds / 500;

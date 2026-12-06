@@ -5,7 +5,7 @@ using ProjektZeh.Security;
 using ProjektZeh.Scheduling;
 using ProjektZeh.Shared;
 using ProjektZeh.SystemServices;
-using ProjektZeh.Runtime.Wasm;
+using ProjektZeh.Graphics;
 
 namespace ProjektZeh.Shell;
 
@@ -227,7 +227,7 @@ internal sealed partial class ShellService
 
     private static ResultErr ExecuteFrametimes(string[] arguments, ITextOutput output)
     {
-        var profile = WasmFrameProfile.Shared;
+        var profile = FrameProfile.Shared;
         bool on = arguments.Length == 1 && string.Equals(arguments[0], "on", StringComparison.OrdinalIgnoreCase);
         if (on || arguments.Length == 1 && string.Equals(arguments[0], "off", StringComparison.OrdinalIgnoreCase)) profile.SetEnabled(on);
         else if (arguments.Length != 0) return ResultErr.CreateFailure(ResultCode.InvalidArgument, "Verwendung: frametimes [on|off]");

@@ -47,7 +47,6 @@ public sealed class StorageLockCoverageTests
         ["Storage/CosmosExt2RootProbe.cs"] = "Probe",
         ["Storage/CosmosExt2GuestProbe.cs"] = "Probe",
         ["Runtime/CosmosThreadProbe.cs"] = "Probe",
-        ["Runtime/CosmosAotProbe.cs"] = "Probe",
         ["Runtime/CosmosSimdProbe.cs"] = "Probe",
         ["Messaging/MessageGuestProbe.cs"] = "Probe",
         ["Network/CosmosNetworkProbe.cs"] = "Probe",

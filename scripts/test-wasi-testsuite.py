@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Fuehrt die wasi-testsuite-Pakete aus experiments/WasiTestsuite im ZehOS-Desktop unter QEMU aus.
+"""Entfaellt mit N5-K Stufe 2 (#867): main() bricht ab, weil Wasm-Pakete sich nicht mehr installieren lassen. Historisch:
+Fuehrt die wasi-testsuite-Pakete aus experiments/WasiTestsuite im ZehOS-Desktop unter QEMU aus.
 
-Das ISO muss mit -p:ZehOSWasm=true und dem oeffentlichen Gegenstueck von --key (ausschliesslich Testschluessel) in
+Das ISO musste mit -p:ZehOSWasm=true (entfernt) und dem oeffentlichen Gegenstueck von --key (ausschliesslich Testschluessel) in
 -p:ZehOSPackageKeyPath gebaut sein. --packages ist bin/packages aus experiments/WasiTestsuite/build.py. Das Skript
 uebersetzt den Einstieg jedes Tests mit --wamrc (scripts/build-package.py aot, zugelassenes wamrc 2.4.5) zu .aot, weil der
 Kernel seit N5-K Stufe 1 nur noch das .aot startet, signiert jedes Paket samt .aot (--aot-file) mit --key in ein lokales Repository auf einer frischen Datenplatte (qcow2), installiert es mit
@@ -130,6 +131,9 @@ def run_vm(tools, iso: Path, accel: str, work: Path, entries: list[dict], timeou
 
 
 def main() -> int:
+    # N5-K Stufe 2 (#867): Wasm-Pakete lassen sich nicht mehr installieren (pkg install-local entfaellt); das Skript
+    # bleibt nur fuer die Hilfsfunktionen und Skripttests, die es laden.
+    sys.exit("test-wasi-testsuite.py: entfaellt mit N5-K Stufe 2 (#867), Wasm-Pakete lassen sich nicht mehr installieren")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--iso", type=Path, required=True)
     parser.add_argument("--packages", type=Path, default=ROOT / "experiments/WasiTestsuite/bin/packages")

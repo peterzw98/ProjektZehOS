@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Gesamtpruefung der Paketdienst-v2-Gastproben (N3-B1/B2/B3/E) mit einem Befehl.
 
-Baut einmal das gemeinsame Test-ISO (-p:ZehOSWasm=true -p:ZehOSLinuxRun=true, oeffentlicher Testschluessel in
+Baut einmal das gemeinsame Test-ISO (-p:ZehOSLinuxRun=true, oeffentlicher Testschluessel in
 -p:ZehOSPackageKeyPath, -warnaserror) oder nimmt --iso und laesst je Beschleuniger/SMP-Stufe nacheinander laufen:
   guest  scripts/test-package2-guest.py          (update/install/resolve/upgrade/Neustart/remove, run --pkg)
   dyn    scripts/test-package2-dyn-guest.py      (dynamisch gelinkt mit musl aus dem Paketbestand; braucht --ld-musl)
@@ -225,7 +225,7 @@ def _main(argv) -> int:
         if tools:
             env["PATH"] = f"{tools}{os.pathsep}{env.get('PATH', '')}"
         build = ["dotnet", "build", ROOT / "ProjektZeh/ProjektZeh.csproj", "--configuration", "Release", "-warnaserror",
-                 "-p:ZehOSWasm=true", "-p:ZehOSLinuxRun=true", f"-p:ZehOSPackageKeyPath={public.resolve()}"]
+                 "-p:ZehOSLinuxRun=true", f"-p:ZehOSPackageKeyPath={public.resolve()}"]
         ISO.unlink(missing_ok=True)  # kein Alt-ISO, falls der Bau still nichts erzeugt
         if run(build, work / "build.log", env=env, timeout=BUILD_TIMEOUT) != 0 or not ISO.exists():
             print(f"Kernelbau fehlgeschlagen, siehe {rel(work / 'build.log')}", file=sys.stderr)
