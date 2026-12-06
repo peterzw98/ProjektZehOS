@@ -39,3 +39,7 @@ git -C "$tmp" apply --include='UI/ZehOS/ChromeBar.h' "$here/../../patches/ui-zeh
 git -C "$tmp" apply --include='UI/ZehOS/ChromeBar.h' "$here/../../patches/ui-zehos-11-zwischenablage-vollbild.patch"
 "$cxx" -std=c++20 -O2 -Wall -Wextra -Werror -I"$tmp/UI/ZehOS" "$here/test-clipboard.cpp" -o "$tmp/test-clipboard"
 "$tmp/test-clipboard"
+# N7-B Paket 3: Einstellungen (ChromeSettings.h) und Menue-Knopf (ChromeBar.h nach Patch 12).
+git -C "$tmp" apply --include='UI/ZehOS/ChromeBar.h' --include='UI/ZehOS/ChromeSettings.h' "$here/../../patches/ui-zehos-12-einstellungen.patch"
+"$cxx" -std=c++20 -O2 -Wall -Wextra -Werror -I"$tmp/UI/ZehOS" "$here/test-settings.cpp" -o "$tmp/test-settings"
+"$tmp/test-settings"

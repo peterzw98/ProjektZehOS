@@ -100,7 +100,7 @@ class LadybirdTestRepoTests(unittest.TestCase):
         self.assertIn("libzehos>=1.1.0-r1", fields["depends"])
         self.assertEqual(fields["link"]["usr/bin/ladybird"], "../lib/ladybird/bin/ladybird-zehos")
         self.assertEqual(fields["memory-mib"], self.builder.MEMORY_MIB)
-        self.assertEqual(self.builder.MEMORY_MIB, 450)
+        self.assertEqual(self.builder.MEMORY_MIB, 1536)
 
     def test_input_fixture_installs_form_and_link_target_together(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -153,6 +153,7 @@ class LadybirdTestRepoTests(unittest.TestCase):
                 self.assertEqual(page.name, f"fehler-{kind}.html")
                 self.assertTrue(page.is_file())
             text = resources[f"{destination}/about-pages/newtab.html"].read_text(encoding="utf-8")
+        self.assertEqual(resources[f"{destination}/about-pages/einstellungen.html"].name, "einstellungen.html")
         self.assertIn("Ladybird 6fba5b78 auf ZehOS", text)
         self.assertNotIn("@LADYBIRD_COMMIT@", text)
         self.assertNotIn("upstream", text)
