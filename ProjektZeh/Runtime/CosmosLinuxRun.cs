@@ -1199,9 +1199,14 @@ internal static unsafe class CosmosLinuxRun
         return 0;
     }
 
-    /// <summary>#966: Warnung, wenn der freie Speicher (Quelle wie die Zeile "[linux-run] Kernel-Reserve … frei") unter <c>memory-mib</c> des Pakets liegt; Hauptschleife, vor dem Start.</summary>
+    /// <summary>#966: Warnung, wenn der freie Speicher ohne die Kernel-Reserve unter <c>memory-mib</c> des Pakets liegt; Hauptschleife, vor dem Start.</summary>
     private static string? MemoryNotice(ProjektZeh.Packages.PackageIndexLease lease, string exePath)
-        => LinuxMemoryNotice.Low(UserPageTable.FreePages * AddressSpaceMap.PageSize >> 20, PackageOf(exePath, lease)?.MemoryMiB);
+    {
+        ulong free = UserPageTable.FreePages, reserved = KernelReservePages;
+        return LinuxMemoryNotice.Low((free > reserved ? free - reserved : 0) * AddressSpaceMap.PageSize >> 20, PackageOf(exePath, lease)?.MemoryMiB);
+    }
+
+    private static ulong KernelReservePages => Math.Clamp(UserPageTable.TotalPages / 8, ReserveMinPages, ReserveMaxPages);
 
     private static string? JoinNotices(string? first, string? second) => first == null ? second : second == null ? first : first + " " + second;
 
@@ -1213,7 +1218,7 @@ internal static unsafe class CosmosLinuxRun
             return;
         }
 
-        ulong pages = Math.Clamp(UserPageTable.TotalPages / 8, ReserveMinPages, ReserveMaxPages);
+        ulong pages = KernelReservePages;
         UserPageTable.ReservedPages = pages;
         Serial("[linux-run] Kernel-Reserve " + (pages * AddressSpaceMap.PageSize >> 20).ToString() + " MiB, frei "
             + (UserPageTable.FreePages * AddressSpaceMap.PageSize >> 20).ToString() + " von "

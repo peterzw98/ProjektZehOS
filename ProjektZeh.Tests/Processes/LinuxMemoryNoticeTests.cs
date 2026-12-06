@@ -8,7 +8,7 @@ namespace ProjektZeh.Tests.Processes;
 public sealed class LinuxMemoryNoticeTests
 {
     [TestMethod]
-    public void Low_BelowRequirement_NamesBothValues()
+    public void LowBelowRequirementNamesBothValues()
     {
         string? notice = LinuxMemoryNotice.Low(421, 450);
         Assert.IsNotNull(notice);
@@ -17,14 +17,14 @@ public sealed class LinuxMemoryNoticeTests
     }
 
     [TestMethod]
-    public void Low_ExactlyAtRequirement_NoNotice() => Assert.IsNull(LinuxMemoryNotice.Low(450, 450));
+    public void LowExactlyAtRequirementNoNotice() => Assert.IsNull(LinuxMemoryNotice.Low(450, 450));
 
     [TestMethod]
-    public void Low_OneBelowRequirement_Notice() => Assert.IsNotNull(LinuxMemoryNotice.Low(449, 450));
+    public void LowOneBelowRequirementNotice() => Assert.IsNotNull(LinuxMemoryNotice.Low(449, 450));
 
     [TestMethod]
-    public void Low_AboveRequirement_NoNotice() => Assert.IsNull(LinuxMemoryNotice.Low(3900, 450));
+    public void LowAboveRequirementNoNotice() => Assert.IsNull(LinuxMemoryNotice.Low(3900, 450));
 
     [TestMethod]
-    public void Low_ManifestWithoutValue_NoNotice() => Assert.IsNull(LinuxMemoryNotice.Low(0, null));
+    public void LowManifestWithoutValueNoNotice() => Assert.IsNull(LinuxMemoryNotice.Low(0, null));
 }
