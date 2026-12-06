@@ -4,7 +4,7 @@ Teil des Handbuchs zu ZehOS; Überblick und Schnellstart in der [README](../../R
 
 ## Apps als Pakete installieren (Doom)
 
-Der normale Kernelbuild enthält standardmäßig den WebAssembly-AOT-Lader (WAMR) und den Paketmanager `pkg`. Apps werden nicht mehr in den Kernel gebaut, sondern als signierte Pakete installiert. Sie erscheinen danach im Startmenü. Doom ist das erste Paket: doomgeneric als Wasm plus Freedoom.
+Der normale Kernelbuild enthält den Paketmanager `pkg`. Apps werden nicht in den Kernel gebaut, sondern als signierte native Pakete (Format 2) installiert und laufen als Linux-Programme im Ring 3; sie erscheinen danach im Startmenü. Starten lassen sie sich nur in einem Kernel mit `-p:ZehOSLinuxRun=true`. Eine Wasm-Laufzeit gibt es seit N5-K Stufe 2 (#867) nicht mehr.
 
 Für QEMU-Start- und Testskripte setzt `ZEHOS_QEMU_SMP` optional die CPU-Topologie, z. B. `4,cores=2,threads=2`; leer bleibt die QEMU-Vorgabe. `start-qemu.ps1 -Smp` überschreibt die Umgebungsvariable. Für VMware setzt `start-vmware.ps1 -Cpus 2` die Anzahl virtueller CPUs (Standard 1).
 
@@ -23,7 +23,7 @@ pkg install doom
 
 Ändernde `pkg`-Befehle sind Administratoren vorbehalten und laufen im Hintergrund; das Ergebnis erscheint automatisch im aufrufenden Terminal. `pkg list` und `pkg remove doom` zeigen beziehungsweise entfernen Pakete. Ein laufendes Paket lässt sich weder entfernen noch aktualisieren. Beim ersten Start nach jedem Neustart werden alle Paketdateien erneut gegen das signierte Manifest geprüft.
 
-Native Pakete (Format 2) verwalten dieselben Befehle; ein eigenes `pkg native` gibt es nicht mehr. `pkg install <id>` wählt das Format selbst: nativ, wenn der Kernel native Pakete startet und der native Katalog die id führt, sonst die Wasm-Version. `pkg list` nennt das Format in jeder Zeile, `pkg upgrade` wechselt es nie, `pkg remove <id>` entfernt die id aus jedem Bestand. Dazu kommen `pkg remove --unused` (automatisch nachgezogene native Pakete ohne Nutzer) und `pkg resolve <pfad>` (Diagnose). Starten lassen sie sich nur in einem Kernel, der mit `-p:ZehOSLinuxRun=true` gebaut ist (Beispiel: [Ladybird](#ladybird-native-pakete-testbau)); der Standardbau startet sie nicht. Befehle und Regeln: [Paketformat](../PACKAGE_FORMAT.md#befehle).
+`pkg` installiert nur native Pakete (Format 2); ein Kernel ohne LinuxRun installiert keine und zeigt verfügbare mit „startet in diesem Kernel nicht“. Früher installierte Wasm-Pakete (Format 1) zeigt `pkg list` als „startet nicht mehr“; `pkg remove <id>` entfernt sie (und eine native Version derselben id). `pkg upgrade` erneuert nur native Pakete. Dazu kommen `pkg remove --unused` (automatisch nachgezogene native Pakete ohne Nutzer) und `pkg resolve <pfad>` (Diagnose). Starten lassen sie sich nur in einem Kernel, der mit `-p:ZehOSLinuxRun=true` gebaut ist (Beispiel: [Ladybird](#ladybird-native-pakete-testbau)); der Standardbau startet sie nicht. Befehle und Regeln: [Paketformat](../PACKAGE_FORMAT.md#befehle).
 
 Standardquelle ist `https://packages.pjoter.de/`; eine mit `pkg source <https-URL>` gespeicherte eigene Quelle bleibt erhalten. `pkg install` und `pkg upgrade` laden die signierte Paketliste automatisch vor dem Auftrag. `pkg update` bleibt als freiwilliger Katalogabruf verfügbar. Installierte Apps werden nur mit `pkg upgrade` aktualisiert.
 
@@ -46,16 +46,9 @@ und bei 2 GiB rund 1660 MB. Empfohlen ist 1 GiB, mindestens 768 MiB. Mit 512 MiB
 vor jedem App-Start Speicher ein; das mildert diesen Fall, garantiert aber keinen sicheren Betrieb mit 512 MiB.
 Längere Spielzeit, größere Welten und VMware sind nicht gemessen.
 
-Eigene Apps baut man als wasm32-WASIp1-Modul, etwa mit wasi-sdk für C/C++. Was eine App darf, erklärt [docs/PAKETE_ERSTELLEN.md](../../docs/PAKETE_ERSTELLEN.md), ebenso den Weg bis zur Veröffentlichung. Die wichtigsten Grenzen:
-- Nur grafische Fensterapps; eine App zur Zeit.
-- Dateien nur lesend und nur aus dem eigenen Paket.
-- Kein Netzwerk, keine Threads, keine Speicherstände.
-- Höchstens 256 MiB Speicher; die App muss `should_exit` abfragen.
-- Der Interpreter ist unter QEMU deutlich langsamer als nativer Code.
+Eigene Apps sind native Pakete: Format und Werkzeug `scripts/package2.py` beschreibt [docs/PACKAGE_FORMAT.md](../../docs/PACKAGE_FORMAT.md), die unterstützten Systemaufrufe [docs/LINUX_ABI.md](../../docs/LINUX_ABI.md); Beispiele liegen unter `pkgs/`.
 
-**Native Ausführung (AOT):** Der normale Kernel enthält WAMR 2.4.5 als reinen AOT-Lader ([AOT-Plan](../../docs/superpowers/plans/2026-11-17-aot-kernel.md)). Seit N5-K Stufe 1 ist das die einzige Wasm-Laufzeit (wasm3 ist entfernt): Enthält ein Paket ein `.aot` mit der Kennung des Kernels, startet die App nativ; sonst lehnt der Start ab mit „<id>: Paket ohne voruebersetzte AOT-Datei (.aot) fuer diesen Kernel; ohne Wasm-Interpreter startet die App nicht. Eine Paketversion mit .aot installiert pkg upgrade <id>, sobald sie veroeffentlicht ist.“, das Paket bleibt installiert. Den Weg `pkg install <id>` (wählt dort die native Version) nennt die Meldung nur in einem Kernel mit `-p:ZehOSLinuxRun=true`, weil nur er native Pakete startet. Scheitert das `.aot`, beendet das nur diesen Start. Im Branch `packages` enthält bisher nur Doom 1.1.1 (Katalog Generation 8, #861) ein `.aot`; ClassiCube 1.1.0, NetSurf 1.2.0 und Rechner 1.0.0 haben keins und starten auf diesem Kernel nicht. Weitere `.aot`-Pakete brauchen eine eigene Freigabe und den Schutz des Herausgeberschlüssels ([Sicherheitsbewertung](../../docs/superpowers/specs/2026-11-17-aot-sicherheit.md), Abschnitt 5). VMware ist nicht geprüft (#610). Recovery, Sicherheits-Recovery und Installer bauen ohne Wasm. Namensregel und Hashprüfung: [docs/PACKAGE_FORMAT.md](../../docs/PACKAGE_FORMAT.md#aot-datei-optional-aot-plan-etappe-e). Probe und Fixtures: [ProjektZeh/Native/AotProbe/fixture/README.md](../../ProjektZeh/Native/AotProbe/fixture/README.md).
-
-`help` zeigt `pkg` mit seinen Unterbefehlen. Mit `-p:ZehOSWasm=false` gebaute Kernel, also auch Recovery, Sicherheits-Recovery und Installer, bieten keinen `pkg`-Befehl.
+`help` zeigt `pkg` mit seinen Unterbefehlen. Recovery, Sicherheits-Recovery und Installer bieten keinen `pkg`-Befehl (`ZehOSPackages` ist dort aus).
 
 ## Ladybird (native Pakete, Testbau)
 

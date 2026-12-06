@@ -8,7 +8,7 @@ deshalb steht hier nur der Kern. Ausführliche Regeln stehen in `docs/regeln/` u
 | IRC, Nachrichtentypen, Agententeam | `docs/regeln/IRC_UND_TEAM.md`, Werkzeuge in `deploy/agent-team/TEAM.md` |
 | Kanban-Board: Aufgabenblöcke übernehmen | `docs/regeln/BOARD.md` |
 | Code: Architektur, Fehlerwege, Namen, Tests | `docs/regeln/CODE.md` |
-| Wasm-Apps und Pakete | `docs/regeln/WASM_PAKETE.md` |
+| Apps und Pakete | `docs/regeln/PAKETE.md` |
 | Cosmos-Patches (Branch `cosmos`) | `docs/regeln/COSMOS_PATCHES.md`; Update auf neue Cosmos-Version: `docs/regeln/COSMOS_UPDATE.md` |
 | ZehOS-Version und Releases | `docs/regeln/VERSION.md` |
 | Technik, Bauen, Prüfen und PR ausführlich (QEMU-Optionen, Debugger, VMware, Images) | `docs/regeln/PRUEFEN.md` |
@@ -70,7 +70,7 @@ tatsächlich Geprüftes auseinanderhalten. Quellen: `README.md` (Bedienung, Baue
 | `ProjektZeh/Kernel.cs`, `Runtime/` | Boot, Dienste, Ereignisschleife, Wechsel Textshell/Desktop |
 | `ProjektZeh/Input/`, `Graphics/`, `Apps/`, `Shell/` | Eingabe, Anzeige und Fenster, Apps, Shell über `ShellService` und `ITextOutput` |
 | `ProjektZeh/Storage/` | Dateien und Laufwerke |
-| `ProjektZeh/Runtime/Wasm/`, `Native/Wasm/`, `ThirdParty/wamr/`, `Packages/` | Wasm-AOT-Lader (WAMR, `-p:ZehOSWasm=true`), Hostfunktionen, signierte Pakete |
+| `ProjektZeh/Packages/`, `Processes/`, `Runtime/CosmosLinuxRun.cs` | Signierte Pakete (Format 2), Ring-3-Prozesse und Linux-ABI (`-p:ZehOSLinuxRun=true`) |
 | `deploy/cosmos/` (Branch `cosmos`), `deploy/package-repo/` (Branch `packages`), `deploy/agent-team/` | Cosmos-Bau, Paketserver, Agententeam |
 | `ProjektZeh.Tests/`, `scripts/`, `.github/workflows/` | Hosttests, VM-Helfer und Proben, CI |
 
