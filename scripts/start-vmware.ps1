@@ -29,6 +29,8 @@ $hostType = $vmrunInstallation.HostType
 New-Item -ItemType Directory -Path $vmDirectory -Force | Out-Null
 
 # A separate diskless UEFI VM avoids changing the old Cosmos Gen2 machine.
+# xHCI und die absolute VMware-USB-Maus: nur so kommt ein per VNC gesteuerter Zeiger samt Klicks in ZehOS an
+# (#879, docs/COSMOS_SUPPORT.md, Zeile USB-Tablet). Ohne die pciBridge-Zeilen startet die VM mit xHCI nicht.
 # rtc.diffFromUTC = 0: ZehOS liest die RTC als UTC; VMware reicht sonst die Ortszeit des Hosts durch (#763).
 $escapedIso = $resolvedIso.Replace('"', '\"')
 $escapedSerial = $serialPath.Replace('"', '\"')
@@ -50,6 +52,14 @@ floppy0.present = "FALSE"
 ethernet0.present = "TRUE"
 ethernet0.connectionType = "nat"
 usb.present = "TRUE"
+pciBridge0.present = "TRUE"
+pciBridge4.present = "TRUE"
+pciBridge4.virtualDev = "pcieRootPort"
+pciBridge4.functions = "8"
+usb_xhci.present = "TRUE"
+mouse.vusb.enable = "TRUE"
+mouse.vusb.useBasicMouse = "FALSE"
+mouse.vusb.alwaysSendButtonsThroughRel = "FALSE"
 sound.present = "FALSE"
 serial0.present = "TRUE"
 serial0.fileType = "file"
