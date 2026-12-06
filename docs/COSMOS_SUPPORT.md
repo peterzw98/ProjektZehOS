@@ -2,6 +2,27 @@
 
 Stand: 12. November 2026. Diese Datei dokumentiert die Prüfungen für Roadmap-Etappen 3 bis 6, keine vollständige Erledigung der Grundlagenetappe 0. Die Diagnoseetappe 2 wurde aus `master` (`d81d24a`) integriert; der Desktop baut auf `f0dc4b1` einschließlich Eingabe/Grafik und QEMU-Energiekorrektur auf. Protokoll, `uptime` und interaktive Anzeige verwenden dieselbe monotone Uhr.
 
+## Linux-Lauf im Standardbau: Kosten (#932, 6. Dezember 2026)
+
+Seit #932 baut der Standardkernel mit `ZehOSLinuxRun` (aus mit `-p:ZehOSLinuxRun=false`; Recovery, Sicherheits-Recovery und Installer bauen ohne). Gemessen
+mit zwei ISOs desselben Quellstands (`-p:ZehOSLinuxRun=false` gegen Standard), im Wechsel, je fünf Läufe je Seite und Beschleuniger; QEMU 10.2.2, q35, 512 MiB,
+eine vCPU, leere Datenplatte, MSI (i5-10500H, 12 Threads, Last ≈1–4 durch andere Agenten, daher keine saubere Zeitmessung):
+
+| | ohne Linux-Lauf | Standard (mit) |
+| --- | --- | --- |
+| ISO | 26 460 160 Byte | 29 521 920 Byte (+2,9 MiB) |
+| Kernel-ELF | 22 506 640 Byte | 25 568 080 Byte (+2,9 MiB) |
+| Freie Seiten 20 s nach „Desktop ist bereit." | 114 222 (446,2 MiB) | 113 249–113 265 (442,4 MiB) |
+| Belegte Seiten (gesamt − frei) | 33,41 MiB | 33,41–33,47 MiB |
+| KVM: „Desktop ist bereit." (Gastuhr, Median, min–max) | 3128 ms (3052–3209) | 3018 ms (2989–3193) |
+| TCG: dasselbe, Wanduhr ab QEMU-Start (Median, min–max) | 3,91 s (3,81–4,01) | 4,31 s (4,11–5,33) |
+
+Der Linux-Lauf belegt im Leerlauf keinen zusätzlichen Heap; der Mehrbedarf von rund 3,7 MiB RAM ist das größere Kernelabbild, das dem Seitenverwalter fehlt
+(`TotalPageCount` 122 774 gegen 121 817). Die Bootzeit unter KVM liegt im Rauschen; unter TCG im Median etwa 0,4 s länger. Gelesen wurden die Seitenzähler per QMP
+(`x`) aus dem Statikblock von `PageAllocator` (`FreePageCount` +0x10, `TotalPageCount` +0x08, Offsets aus `AllocPages` des gebauten ELF), ohne Probe-Build.
+Nicht geprüft: VMware und echte Hardware. Dort gilt zusätzlich der serielle Spiegel `LINUXRUN OUT` ([Linux-ABI](LINUX_ABI.md)): An einer echten seriellen Schnittstelle
+kostet jede Programmausgabe Zeit mit gesperrten Interrupts; er ist jetzt auch im Release-Bau aktiv.
+
 ## Stride gegen Klassenscheduler auf dem SMP-Stand (E5-I, #385)
 
 **Ergebnis (20.11.2026): Doom bestanden mit Vorbehalt, ClassiCube nicht entscheidbar.** Verglichen wurden die Klassenpolicy und der Upstream-Stride (`-p:ZehOSStrideScheduler=true`, `InstallScheduler()` entfaellt; gebaut ueber die Umgebungsvariable `ZehOSStrideScheduler=true`, weil `cosmos build` kein `-p:` kennt) vom selben ZehOS-Commit `a147823d` auf Cosmos-Pin `5f367e3d` (`3.0.97-zehos.6-smp.3`). ISO-Pruefsummen sha256: Klasse `25adf3fe594ac743e119b564cbbca7eec411278d3f2f0449b3fc6672a971e3be`, Stride `6580cd3fceba2fa097b756fcb6a08e604ff9a1ed26cb8d3778a147f909eb6d07`. Beleg, dass der Stride-Bau die Klassenpolicy nicht enthaelt: `strings -el` auf `stride.iso` findet "Stride (Diagnose ZEHOS_STRIDE_SCHEDULER, ZehOS-Klassen inaktiv)" und die `DescribeScheduler`-Zeile "Stride (Diagnose ZEHOS_STRIDE_SCHEDULER); Klassenzaehler nicht erfasst", aber weder "ZehOS Klassen" noch "Auswahl CPU 0"; `klasse.iso` enthaelt umgekehrt "ZehOS Klassen" und "Auswahl CPU 0" und keine Stride-Zeile. Die Umgebungsvariable kommt als MSBuild-Property an (`ProjektZeh.csproj` Z. 29), das `#if` greift. Das Bootlog des Stride-Gastes selbst wurde nicht ausgewertet. Der Stride-Diagnosebau uebersetzt mit `-warnaserror` ohne Warnung (0 Warnungen, 0 Fehler).
