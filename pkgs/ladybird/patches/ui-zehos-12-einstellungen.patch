@@ -554,7 +554,7 @@ index 37d983ab..22f00a51 100755
  #include <LibWebCommon/Page/InputEvent.h>
  #include <algorithm>
  #include <array>
-@@ -725,6 +732,105 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+@@ -725,6 +732,76 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
      size_t active = 0;
      bool repaint = true;
      bool closing = false;
@@ -628,35 +628,6 @@ index 37d983ab..22f00a51 100755
 +        .on_close = [&](u64 id) { open_pages.remove(id); },
 +    });
 +
-+            if (name == "setzen"sv && data.is_object()) {
-+                auto key = data.as_object().get_string("schluessel"sv);
-+                auto value = data.as_object().get_string("wert"sv);
-+                if (!key.has_value() || !value.has_value()) {
-+                    notice = "Ungültige Anfrage."sv;
-+                } else {
-+                    auto text_of = [](String const& text) { return std::string_view(text.bytes_as_string_view().characters_without_null_termination(), text.bytes_as_string_view().length()); };
-+                    switch (chrome.set_setting(text_of(*key), text_of(*value))) {
-+                    case ZehOS::Settings::Result::Ok:
-+                        break;
-+                    case ZehOS::Settings::Result::ReadOnly:
-+                        notice = "Ohne schreibbares Profil gilt die Einstellung nur bis zum Ende dieser Sitzung."sv;
-+                        break;
-+                    case ZehOS::Settings::Result::Invalid:
-+                        notice = "Dieser Wert ist nicht erlaubt."sv;
-+                        break;
-+                    case ZehOS::Settings::Result::IoError:
-+                        notice = "Speichern fehlgeschlagen; die Einstellung gilt nur bis zum Ende dieser Sitzung."sv;
-+                        break;
-+                    }
-+                }
-+            } else if (name != "laden"sv) {
-+                return;
-+            }
-+            send_settings(id, notice);
-+            repaint = true;
-+        },
-+        .on_close = [&](u64 id) { settings_pages.remove(id); },
-+    });
      auto sync_size = [&](Hub::View& view) {
          view.set_window_size(size);
          view.set_viewport(page_size(size, chrome).to_type<Web::DevicePixels>(), 1.0);
