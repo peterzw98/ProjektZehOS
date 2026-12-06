@@ -975,7 +975,7 @@ Schreibvorgang die betroffenen Seiten mit `mprotect` auf RW und danach zurück a
 - **Nicht vorhanden:** `pkey_alloc` (330), `pkey_mprotect` (329) und `sched_setaffinity` (203) liefern `-ENOSYS`. Der LibJS-JIT nimmt ohne `pkey_alloc` den
   `mprotect`-Weg. `sched_yield` (24) liefert `0` und gibt die CPU über `Thread.Yield()` ab (vorher nicht: Eine Spinwarte lief bis zum nächsten Tick).
 
-Gastprobe `scripts/jit-probe.c` mit `scripts/test-jit-probe-guest.py` (Testbau `-p:ZehOSLinuxRun=true`, Start im Desktop-Terminal). Je Lauf acht Fälle:
+Gastprobe `scripts/jit-probe.c` mit `scripts/test-jit-probe-guest.py` (Prüfbau `-p:ZehOSLinuxRun=true` mit seriellem Spiegel, Start im Desktop-Terminal). Je Lauf acht Fälle:
 - `rx-flip`: RX abbilden, auf RW, `mov eax, imm32; ret` schreiben, auf RX, aufrufen.
 - `repatch`: 10.000-mal neu patchen und aufrufen, ein Thread; gemessen wird die Zeit je `mprotect`-Paar.
 - `cross-cpu`: zwei Threads, 10.000 Runden unter einem Mutex in vier Schritten. B schaltet auf RW und schreibt, A liest die Seite (damit hat A's CPU

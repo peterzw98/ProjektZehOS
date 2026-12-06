@@ -803,9 +803,19 @@ def no_wasm3(guest: Guest) -> None:
 
 
 def without_aot(name: str) -> str:
-    # Wie WasmEngineSelection.WithoutAotMessage im Standardbau (ohne -p:ZehOSLinuxRun=true).
-    return (f"Ende: {name}: Paket ohne voruebersetzte AOT-Datei (.aot) fuer diesen Kernel; ohne Wasm-Interpreter startet die App nicht. "
-            f"Eine Paketversion mit .aot installiert pkg upgrade {name}, sobald sie veroeffentlicht ist.")
+    # Gemeinsamer Anfang von WasmEngineSelection.WithoutAotMessage; den Schluss prueft check_without_aot je Kernelvariante.
+    return f"Ende: {name}: Paket ohne voruebersetzte AOT-Datei (.aot) fuer diesen Kernel; ohne Wasm-Interpreter startet die App nicht."
+
+
+def check_without_aot(guest: Guest, name: str) -> None:
+    """Der Schluss der Meldung haengt vom Bau ab: mit Linux-Lauf (Standard seit #932) der Hinweis auf die native Version,
+    ohne (-p:ZehOSLinuxRun=false) der Hinweis auf pkg upgrade. Beide sind gueltig; eine andere Fortsetzung nicht."""
+    log = (guest.work / "serial.log").read_text(encoding="utf-8", errors="replace")
+    prefix = f"APP {name} {without_aot(name)} "
+    endings = (f"Native Version: pkg install {name}",
+               f"Eine Paketversion mit .aot installiert pkg upgrade {name}, sobald sie veroeffentlicht ist.")
+    if not any(prefix + ending in log for ending in endings):
+        raise RuntimeError(f"{name}: Meldung ohne AOT-Datei hat keinen erwarteten Schluss.")
 
 
 def scenario_aot(guest: Guest, args: argparse.Namespace, fixtures: Path, repository: Repository) -> None:
@@ -815,6 +825,7 @@ def scenario_aot(guest: Guest, args: argparse.Namespace, fixtures: Path, reposit
     guest.wait("WASM Speicher", 60, end)
     # Fremde Kennung: kein passendes .aot, der Start wird vor dem Worker-Lauf abgelehnt (keine WASM-Start-Zeile).
     start_engine(guest, "aotfremd", without_aot("aotfremd"))
+    check_without_aot(guest, "aotfremd")
     log = (guest.work / "serial.log").read_text(encoding="utf-8", errors="replace")
     if "WASM Start aotfremd" in log:
         raise RuntimeError("aotfremd startete trotz fremder AOT-Kennung.")
@@ -834,6 +845,7 @@ def scenario_aot(guest: Guest, args: argparse.Namespace, fixtures: Path, reposit
 def scenario_aotold(guest: Guest, args: argparse.Namespace, fixtures: Path, repository: Repository) -> None:
     install_aot_apps(guest, fixtures, repository, "aotapp")
     start_engine(guest, "aotapp", without_aot("aotapp"))
+    check_without_aot(guest, "aotapp")
     no_wasm3(guest)
 
 
