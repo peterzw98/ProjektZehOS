@@ -121,11 +121,14 @@ Grenzen (Review V2, bewusst offen):
   Gemessen mit Ladybird 0.0.0-r2 (6. Dezember 2026, QEMU/KVM, 4 vCPUs, 1 GiB, bis sechs Tabs, maximiert), private Seiten: WebContent mit Seite 150 bis 250 MiB, ohne
   Seite etwa 40 MiB; Compositor höchstens 53, `ladybird-zehos` 60 (erster Prozess), RequestServer 19, ImageDecoder 7 MiB. Alle Dienste sind Kinder des ersten
   Prozesses, die Größe allein unterscheidet also. Eine Zusage ist das nicht: Sind nur leere Tabs offen, kann der Compositor der größte sein.
-  Grenzen: `/proc/<pid>/oom_score_adj` gibt es nicht; Ladybird setzt es nicht. Von den Systemaufrufen wählt nur `clone` für einen
-  Thread ein Opfer (Platz für den Kernelstapel; nie den eigenen Prozess). Ein Aufruf, der beginnt, während das Opfer
-  endet, wartet vorher auf dessen Speicher; einer, der schon läuft, bekommt beim Schreiben in eine neue Seite weiter `-EFAULT`, und `fork` und `execve`
-  scheitern nahe der Reserve weiter mit `-EAGAIN` oder `-ENOMEM`. Mit 512 MiB
-  bleibt Ladybird offen, aber ohne Nutzen: Es startet beendete WebContent-Prozesse neu, und sie werden wieder Opfer (37 bis 56 je Lauf, alle Tabs leer).
+  Grenzen: `/proc/<pid>/oom_score_adj` gibt es nicht; Ladybird setzt es nicht. Ein Systemaufruf macht nur an seinem Anfang Platz,
+  wenn weniger als 1 MiB über der Reserve frei ist (`MakeRoomForCall`), und `clone` für den Kernelstapel eines Threads (bis zu dreimal). Beide wählen nie
+  den eigenen Prozess; `munmap`, `madvise` und `exit` kosten kein Opfer, und findet sich keines, versucht es der
+  Prozess frühestens nach einer Sekunde wieder. Ein Aufruf, der beginnt, während das Opfer endet, wartet vorher auf dessen Speicher.
+  `-EFAULT` beim Schreiben in eine neue Seite bleibt möglich, wenn der Speicher erst während des Aufrufs ausgeht,
+  der Aufruf mehr als den Abstand braucht oder es kein Opfer gibt; `fork` und `execve` können nahe der Reserve weiter mit `-EAGAIN` oder `-ENOMEM` scheitern.
+  Mit 512 MiB bleibt Ladybird offen, aber ohne Nutzen: Es startet beendete WebContent-Prozesse neu, und sie werden wieder Opfer, solange der Browser offen
+  ist. Die Zahl wächst deshalb mit der Laufzeit (37 bis 89 Opfer in den ersten Minuten); alle Tabs blieben leer.
 - Deskriptoren 0–2: `TerminalDescriptor` schreibt zeilenweise ins Terminal (UTF-8 erst am Zeilenende, Zeilen über 4096 Bytes werden geteilt); weitere Nummern sind Dateien (V8).
   Lesen (fd 0) über `LinuxTerminalSession`: Enter-Zeilen des Fensters mit `\n`, Strg+D Eingabeende; ohne Sitzung (Gastprobe) leer wie `/dev/null`.
   Wartet das Programm auf Eingabe, wird die angefangene Zeile (`> `) zur Eingabeaufforderung im Fenster. Ausgabe: ANSI-Folgen fallen weg (auch ESC mit
