@@ -10,7 +10,7 @@ namespace ProjektZeh.Network;
 /// Cosmos' DnsClient, dessen Receive NXDOMAIN und Serverfehler nicht vom Ausbleiben der Antwort unterscheidet (3.0.97-zehos.6): ein nicht
 /// existierender Name (test.de fragt images1.test.de) hielt die Auflösung bis zum Zeitlimit von 5 s auf und mit ihr alle folgenden Namen.
 /// Ergebnis: Erfolg mit der Adresse in Rechnerreihenfolge; <see cref="ResultCode.NotFound"/> (NXDOMAIN oder keine A-Adresse am Ende der
-/// CNAME-Kette) und <see cref="ResultCode.Failure"/> (anderer RCODE) sind endgültige Antworten; <see cref="ResultCode.InvalidArgument"/>
+/// CNAME-Kette) und <see cref="ResultCode.Failure"/> (anderer RCODE, oder abgeschnittene Antwort ohne Adresse: kein TCP-Fallback) sind endgültige Antworten; <see cref="ResultCode.InvalidArgument"/>
 /// heißt fremdes oder unbrauchbares Paket, der Aufrufer wartet weiter.
 /// </summary>
 internal static class DnsMessage
@@ -93,6 +93,7 @@ internal static class DnsMessage
             }
         }
 
+        if ((response[2] & 0x02) != 0) return Final(ResultCode.Failure, "DnsTruncated", "DNS-Antwort abgeschnitten (TC), kein TCP-Fallback.");
         return Final(ResultCode.NotFound, "DnsNoAddress", "Keine IPv4-Adresse für den Namen.");
     }
 

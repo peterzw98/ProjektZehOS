@@ -145,15 +145,18 @@ internal sealed class CosmosNetworkService : INetworkService
         if (IPAddress.TryParse(host, out var ip) && ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork) return ParseAddress(host);
         if (host.Length is < 1 or > 253 || DnsConfig.Nameservers.Count == 0) throw new IOException("Kein DNS-Server konfiguriert oder Name ungueltig.");
         // #948: eigene Anfrage statt DnsClient, damit NXDOMAIN und Serverfehler sofort enden statt erst am Zeitlimit (DnsMessage).
-        // Lokaler Port 53 wie bisher bei DnsClient; die Kennung ist zufaellig, fremde Antworten verwirft DnsMessage.
-        byte[] idBytes = new byte[2];
+        // Kennung und lokaler Quellport sind zufaellig (Port > 0 noetig, Port 0 empfaengt nichts, 3.0.97); fremde Antworten verwirft DnsMessage,
+        // fremde Absender die Schleife unten. Grenze: kein TCP-Fallback, eine abgeschnittene Antwort ohne Adresse endet als Fehler.
+        byte[] idBytes = new byte[4];
         CosmosSaltSource.Fill(idBytes);
         ushort id = (ushort)(idBytes[0] << 8 | idBytes[1]);
+        int localPort = 49152 + (idBytes[2] << 8 | idBytes[3]) % 16384;
+        var nameserver = DnsConfig.Nameservers[0];
         byte[] query = DnsMessage.CreateQuery(id, host);
-        var client = new Cosmos.Kernel.System.Network.UdpClient(DnsMessage.Port); Address? address = null; Exception? failure = null;
+        var client = new Cosmos.Kernel.System.Network.UdpClient(localPort); Address? address = null; Exception? failure = null;
         try
         {
-            client.Connect(DnsConfig.Nameservers[0], DnsMessage.Port); client.Send(query);
+            client.Connect(nameserver, DnsMessage.Port); client.Send(query);
             var clock = deadline ?? NetworkDeadline.StartNew(TimeoutMilliseconds);
             // Ein verlorenes UDP-Paket kann sonst den ganzen Abruf abbrechen (pkg install im Gast scheiterte mit DNS-Zeitlimit);
             // die Frage geht deshalb ohne Antwort einmal erneut hinaus, innerhalb derselben Frist.
@@ -162,7 +165,7 @@ internal sealed class CosmosNetworkService : INetworkService
             {
                 token.ThrowIfCancellationRequested();
                 var sender = new Cosmos.Kernel.System.Network.EndPoint(Address4.Zero, 0);
-                if (client.Receive(ref sender, 0) is { } reply)
+                if (client.Receive(ref sender, 0) is { } reply && sender.Address == nameserver && sender.Port == DnsMessage.Port)
                 {
                     var parsed = DnsMessage.ParseResponse(reply, id, host);
                     if (parsed.IsOK()) address = new Address4((byte)(parsed.Value >> 24), (byte)(parsed.Value >> 16), (byte)(parsed.Value >> 8), (byte)parsed.Value);

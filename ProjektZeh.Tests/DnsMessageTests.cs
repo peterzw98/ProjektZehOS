@@ -87,15 +87,73 @@ public sealed class DnsMessageTests
     }
 
     [TestMethod]
+    public void TruncatedAnswerFailsWithoutAddressButYieldsOne()
+    {
+        byte[] withAddress = Bytes(TestDe);
+        withAddress[2] |= 0x02;
+        AssertAddressOf(withAddress, "test.de", 0x141f65a9u);
+        byte[] noData = Bytes(TestDe)[..25];
+        noData[2] |= 0x02;
+        noData[7] = 0;
+        ResultObject<uint> result = DnsMessage.ParseResponse(noData, Id, "test.de");
+        Assert.AreEqual(ResultCode.Failure, result.Status.Code);
+        StringAssert.Contains(result.Status.Message, "DnsTruncated");
+    }
+
+    [TestMethod]
+    public void CnameLoopOverSeveralRecordsEndsWithoutAddress()
+    {
+        // a.de -> b.de -> a.de (Namen unkomprimiert), kein A-Satz.
+        byte[] a = { 1, (byte)'a', 2, (byte)'d', (byte)'e', 0 }, b = { 1, (byte)'b', 2, (byte)'d', (byte)'e', 0 };
+        var message = new System.Collections.Generic.List<byte> { 0x4a, 0x7b, 0x81, 0x80, 0, 1, 0, 2, 0, 0, 0, 0 };
+        message.AddRange(a);
+        message.AddRange(new byte[] { 0, 1, 0, 1 });
+        foreach (var (owner, target) in new[] { (a, b), (b, a) })
+        {
+            message.AddRange(owner);
+            message.AddRange(new byte[] { 0, 5, 0, 1, 0, 0, 0, 60, 0, (byte)target.Length });
+            message.AddRange(target);
+        }
+
+        Assert.AreEqual(ResultCode.NotFound, DnsMessage.ParseResponse(message.ToArray(), Id, "a.de").Status.Code);
+    }
+
+    [TestMethod]
+    public void RdlengthBeyondPacketEndIsIgnored()
+    {
+        byte[] bad = Bytes(TestDe);
+        bad[36] = 0x10; // RDLENGTH 4 -> 16, Paket endet früher
+        Assert.AreEqual(ResultCode.InvalidArgument, DnsMessage.ParseResponse(bad, Id, "test.de").Status.Code);
+    }
+
+    [TestMethod]
+    public void NamesOver253CharactersAreIgnored()
+    {
+        // Frage aus 5 Labels zu 62 Zeichen (> 253), sonst wohlgeformte Antwort ohne Sätze.
+        var message = new System.Collections.Generic.List<byte> { 0x4a, 0x7b, 0x81, 0x80, 0, 1, 0, 0, 0, 0, 0, 0 };
+        for (int i = 0; i < 5; i++)
+        {
+            message.Add(62);
+            message.AddRange(System.Linq.Enumerable.Repeat((byte)'a', 62));
+        }
+
+        message.AddRange(new byte[] { 0, 0, 1, 0, 1 });
+        string host = string.Join(".", System.Linq.Enumerable.Repeat(new string('a', 62), 5));
+        Assert.AreEqual(ResultCode.InvalidArgument, DnsMessage.ParseResponse(message.ToArray(), Id, host).Status.Code);
+    }
+
+    [TestMethod]
     public void QueryIsExactlyHeaderAndOneQuestion()
     {
         byte[] query = DnsMessage.CreateQuery(Id, "web.cmp.usercentrics.eu");
         CollectionAssert.AreEqual(Bytes("4a7b010000010000000000000377656203636d700c7573657263656e74726963730265750000010001"), query);
     }
 
-    private static void AssertAddress(string hex, string host, uint expected)
+    private static void AssertAddress(string hex, string host, uint expected) => AssertAddressOf(Bytes(hex), host, expected);
+
+    private static void AssertAddressOf(byte[] packet, string host, uint expected)
     {
-        ResultObject<uint> result = DnsMessage.ParseResponse(Bytes(hex), Id, host);
+        ResultObject<uint> result = DnsMessage.ParseResponse(packet, Id, host);
         Assert.IsTrue(result.IsOK(), result.Status.Message);
         Assert.AreEqual(expected, result.Value);
     }
