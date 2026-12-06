@@ -90,6 +90,8 @@ Kann Ladybird die Eingabe nicht als Adresse aufbereiten, wird das Feld rot, und 
 
 Höchstens **acht Tabs**; ein neunter wird abgewiesen (belegt unter KVM mit 2 GiB und mit 6 GiB Gast-RAM). Links mit `target=_blank` öffnen einen Tab; `window.close()` schließt ihn und kehrt zum Opener zurück. Jeder Tab zählt mit: Der Prozessverbund brauchte im Gast rund 167 bis 170 MiB (PSS) mit einem Tab und rund 272 bis 278 MiB mit drei Tabs (lokale Testseiten, hängt vom Inhalt ab).
 
+Jeder Tab braucht außerdem rund 35 Kernelthreads (Seitenprozess, Netz- und Bilddienst, IPC). Ein Programm mit allen seinen Prozessen darf höchstens 416 Kernelthreads belegen. Geprüft (KVM): sechs Tabs mit echten Webseiten über zehn Runden mit einer und vier vCPUs, acht Tabs über zwei Runden mit vier vCPUs, jeweils ohne abgewiesenen Thread; dass acht Tabs mit beliebigen Seiten immer passen, ist hochgerechnet, nicht gemessen. Wird die Grenze erreicht, bricht ein Seitenprozess ab, und sein Tab bleibt weiß, bis er eine Adresse neu lädt (#945).
+
 **Lesezeichen**
 
 - Strg+D oder der Stern in der Adresse setzen beziehungsweise entfernen das Lesezeichen der geöffneten Seite. Ein Klick auf einen Eintrag der Lesezeichenleiste öffnet ihn; bei Platzmangel zeigt „»“ die Liste (mit dem Mausrad scrollbar).

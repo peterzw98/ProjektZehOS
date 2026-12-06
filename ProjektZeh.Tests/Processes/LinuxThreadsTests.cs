@@ -186,6 +186,40 @@ public sealed class LinuxThreadsTests
     }
 
     [TestMethod]
+    public void LaufgrenzeLaesstDemKernelEineReserveImThreadregister()
+    {
+        Assert.AreEqual(LinuxRunLimits.ThreadRegisterSize - LinuxRunLimits.KernelReserve, LinuxRunLimits.MaxRunThreads);
+        Assert.IsTrue(LinuxRunLimits.KernelReserve >= 15 + LinuxUserProcess.MaxThreads, "gemessen 11 bis 15 Kerneleinträge, dazu ein Prozess");
+        Assert.IsTrue(LinuxRunLimits.MaxRunThreads >= 8 * 35 + 31, "Ladybird mit acht Tabs (#945: 241 Plätze bei sechs Tabs)");
+    }
+
+    /// <summary>
+    /// #945: clone scheitert mit -EAGAIN, wenn der Lauf voll ist, auch wenn der Prozess selbst unter <see cref="LinuxUserProcess.MaxThreads"/>
+    /// liegt. StartThread belegt die Plätze wie CosmosLinuxRun.TakeSlot über <see cref="LinuxRunLimits.TryTake"/>.
+    /// </summary>
+    [TestMethod]
+    public void CloneScheitertMitEagainWennDieLaufgrenzeErreichtIst()
+    {
+        var f = new Fixture();
+        var slots = new LinuxThread?[LinuxRunLimits.MaxRunThreads];
+        var andere = new LinuxThread(1);
+        for (int i = 0; i < slots.Length - 1; i++)
+        {
+            Assert.AreEqual(i, LinuxRunLimits.TryTake(slots, andere));
+        }
+
+        f.P.StartThread = t => LinuxRunLimits.TryTake(slots, t) >= 0;
+        Assert.IsTrue(f.Call(LinuxSyscalls.Clone, Musl, f.Mem, 0, 0, 0) > 0, "letzter Platz");
+        Assert.AreEqual(-LinuxSyscalls.EAGAIN, f.Call(LinuxSyscalls.Clone, Musl, f.Mem, 0, 0, 0), "Lauf voll");
+        Assert.AreEqual(2, f.P.LiveThreads, "abgewiesener Thread zählt nicht");
+
+        slots[3] = null;
+        long tid = f.Call(LinuxSyscalls.Clone, Musl, f.Mem, 0, 0, 0);
+        Assert.IsTrue(tid > 0, "freier Platz wird wieder vergeben");
+        Assert.AreEqual(tid, slots[3]!.Tid);
+    }
+
+    [TestMethod]
     public void FutexWaitSchlaeftBisEinAndererThreadWeckt()
     {
         var f = new Fixture();
