@@ -4,7 +4,7 @@ libzehos steht ab 1.0.0-r2 unter LGPL-2.1-or-later. libSDL3.so.0.4.22 linkt dyna
 ersetzt nur die Bibliothek. `libSDL3.a` aus sdl3-dev enthaelt SDL ohne libzehos und wird mit `-lzehos` gelinkt, laesst sich also
 ebenfalls mit einer eigenen libzehos neu linken. Dieser Ordner enthaelt dafuer die Quellarchive (`quellen/`), alle sieben Rezepte
 samt Patches (`rezept/pkgs-453d38dd6.tar.gz`) und die Bauwerkzeuge samt Builder-Containerfile (`rezept/zehos-werkzeuge-453d38dd6.tar.gz`).
-Anwendungscode (die Quelle von SDL und der Rezepte) liegt in Quellform bei, nicht als Objektdateien.
+Der Quellcode von SDL3, sdl2-compat, musl und der Rezepte liegt in Quellform bei, nicht als Objektdateien.
 
 Bau-Kopf: ZehOS `453d38dd69d6cad5bc49b7c70c4b241b9959e3c1` (https://github.com/peterzw98/ProjektZehOS).
 
@@ -51,7 +51,7 @@ Alle Befehle aus diesem Ordner; `zehos-453d38dd6` entsteht beim Auspacken.
    `libSDL3.so.0.4.22` in `out/sdl3/files/usr/lib/` ist dagegen gelinkt und braucht zur Laufzeit genau diese `libzehos.so.1`
    (`NEEDED libzehos.so.1`, der Bau prueft das).
 
-4. Nur die Bibliothek austauschen: die neue `libzehos.so.1` an die Stelle der installierten legen (oder das eigene Paket libzehos
+4. Nur die Bibliothek austauschen: die neue `libzehos.so.1` an die Stelle der installierten legen (im Gast `/usr/lib/libzehos.so.1`) (oder das eigene Paket libzehos
    installieren); libSDL3 muss dafuer nicht neu gebaut werden, solange die sieben `zehos_*`-Funktionen ihre Signaturen behalten.
    Ein eigenes Repo und ein passender Kernel: `scripts/build-package.py keygen <ordner>` erzeugt einen Schluessel; `scripts/package2.py`
    (`package`, `catalog`) baut daraus ein Format-2-Repo (`--help`, `PACKAGE_FORMAT.md` im Werkzeugarchiv); ein Kernel mit

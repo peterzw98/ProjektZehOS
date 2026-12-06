@@ -1,7 +1,7 @@
 d585fd3b613c66151fc3249e8ed44f77020cb5e6c1e635a616d3f9f82460512a  ./quellen/musl-1.2.6.tar.gz
 ec68abde77e2e459c8abc4f9587b8976b5d2a657b2bfda2fb3a079b0f8924588  ./quellen/sdl2-compat-2.32.74.tar.gz
 60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427  ./quellen/SDL3-3.4.22.tar.gz
-3ea2114895f282f9aae425b0dc3c9f6dec548eb42a0ee880c0b58ba17eccb486  ./REBUILD.md
+be9eefa5e47561c9cd0bafcab6cb7683cc125f01d6bccf22dd0b4c822060e723  ./REBUILD.md
 6126e068423babf1aa1af7af2b5e25ccf960cf90a7b3ddcdade69b53780a7518  ./rezept/pkgs-453d38dd6.tar.gz
 d08247b5174b946a42074bad33ce540b4d395671167e46d5383c18b349bea3ec  ./rezept/zehos-werkzeuge-453d38dd6.tar.gz
 145a7c92209b3fbe32f371ce22a31685d9fb2281b535d57bf0491729ad896f8e  ./SOURCES.txt
