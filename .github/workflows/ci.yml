@@ -263,8 +263,8 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  # Reiner Compilerlauf ohne Image und Gastlauf: die Pflichtbau-Varianten Wasm und Linux-Lauf (ZehOSLinuxRun) sollen warnungsfrei
-  # kompilieren, auch wenn der Standardbau sie nicht einschaltet. Der Bau ruft ILC und cosmos.patcher auf (lokal: ohne Patcher
+  # Reiner Compilerlauf ohne Image und Gastlauf: Seit #932 enthaelt der Standardbau (Job "kernel") Wasm und Linux-Lauf; hier soll
+  # die Opt-out-Variante ohne Linux-Lauf (-p:ZehOSLinuxRun=false, wie die Hosttests) warnungsfrei kompilieren. Der Bau ruft ILC und cosmos.patcher auf (lokal: ohne Patcher
   # Exit 127), braucht also Feed, Tools und Toolchain wie "kernel"; laeuft parallel dazu und teilt dessen Feed-Cache.
   build-variants:
     name: Build variants (Wasm and Linux run)
@@ -299,8 +299,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: cosmos install --auto --tools
 
-      - name: Compile with Wasm and Linux run, warnings as errors
-        run: dotnet build ProjektZeh --configuration Release -warnaserror -p:ZehOSWasm=true -p:ZehOSLinuxRun=true
+      - name: Compile without Linux run, warnings as errors
+        run: dotnet build ProjektZeh --configuration Release -warnaserror -p:ZehOSLinuxRun=false
 
   # Eigener Job statt Schritte im Kernel-Job: der Gastlauf haengt nur am ISO und soll nicht auf den vollstaendigen Neubau der
   # Release-Images (Live- und Installer-ISO, rund eine Minute) warten. Der Job baut die Toolchain selbst und laeuft parallel.

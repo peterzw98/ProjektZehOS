@@ -33,7 +33,7 @@ internal static class WasmEngineSelection
     internal static bool AotBuiltIn => false;
 #endif
 
-// Native Pakete (Format 2) startet nur ein Bau mit -p:ZehOSLinuxRun=true; nur dort fuehrt der Hinweis darauf weiter.
+// Native Pakete (Format 2) startet nur ein Bau mit Linux-Lauf (seit #932 Standard, aus mit -p:ZehOSLinuxRun=false); nur dort fuehrt der Hinweis darauf weiter.
 #if ZEHOS_LINUX_RUN
     internal static bool NativeRunBuiltIn => true;
 #else
@@ -43,7 +43,7 @@ internal static class WasmEngineSelection
     /// <summary>
     /// Meldung im Fenster und im Log, wenn ein v1-Paket kein passendes .aot hat (oder der Kernel kein WAMR enthaelt): Das
     /// Paket bleibt installiert, nur der Start wird abgelehnt. Den Weg ueber <c>pkg install</c> (waehlt mit LinuxRun die native Version, PKG-B) nennt sie nur in
-    /// einem Kernel, der native Pakete startet (PR #862, Befund 13); im Standardbau fuehrte er ins Leere.
+    /// einem Kernel, der native Pakete startet (PR #862, Befund 13); im Bau ohne Linux-Lauf fuehrte er ins Leere.
     /// </summary>
     public static string WithoutAotMessage(string packageId) => WithoutAotMessage(packageId, NativeRunBuiltIn);
 

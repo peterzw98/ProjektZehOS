@@ -21,7 +21,7 @@ internal sealed class PackageShellCommands(PackageStore store, Func<string, IPac
     private const string Usage = "pkg list|source [<https-URL>]|update [--from <Verzeichnis>]|install [--from <Verzeichnis>] <id>...|install-local <Verzeichnis>"
         + "|upgrade [--from <Verzeichnis>] [<id>]|remove <id>|cancel";
     private const string NativeUsage = Usage + "|remove --unused|resolve <pfad>";
-    // Testnaht wie WasmEngineSelection.WithoutAotMessage: Der Hostbuild hat kein ZEHOS_LINUX_RUN, die Tests pruefen beide Kernelvarianten.
+    // Testnaht wie WasmEngineSelection.WithoutAotMessage: Der Hostbuild hat kein ZEHOS_LINUX_RUN (wie -p:ZehOSLinuxRun=false), die Tests pruefen beide Kernelvarianten.
     private readonly bool nativeRun = nativeRunBuiltIn ?? Runtime.Wasm.WasmEngineSelection.NativeRunBuiltIn;
     private readonly ShellJob job = new(tasks, "pkg", "Paketauftrag", log, getSessionGeneration);
     private readonly object progressGate = new();

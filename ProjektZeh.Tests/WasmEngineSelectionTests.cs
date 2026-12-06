@@ -35,7 +35,7 @@ public sealed class WasmEngineSelectionTests
     [TestMethod]
     public void WithoutAotMessageFollowsBuild()
     {
-        // Der Hostbuild der Tests setzt ZEHOS_LINUX_RUN nicht und entspricht damit dem Standardbau.
+        // Der Hostbuild der Tests setzt ZEHOS_LINUX_RUN nicht und entspricht damit dem Bau mit -p:ZehOSLinuxRun=false (Standard seit #932: an).
         Assert.IsFalse(WasmEngineSelection.NativeRunBuiltIn);
         Assert.AreEqual(WasmEngineSelection.WithoutAotMessage("doom", nativeRunBuiltIn: false), WasmEngineSelection.WithoutAotMessage("doom"));
     }

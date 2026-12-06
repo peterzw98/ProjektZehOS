@@ -40,8 +40,12 @@
     <DefineConstants Condition="'$(ZehOSUserModeProbeNegative)' == 'true'">$(DefineConstants);ZEHOS_USER_MODE_PROBE_NEGATIVE</DefineConstants>
     <!-- Ladybird N1-A (#733): rechengebundene Lasten fuer den Vergleich mit und ohne Ring-3-Patches; nur Messbau. -->
     <DefineConstants Condition="'$(ZehOSLoadProbe)' == 'true'">$(DefineConstants);ZEHOS_LOAD_PROBE</DefineConstants>
-    <!-- Ladybird V3: Befehl run fuer statische Linux-Programme, nur Testbau. Die Probe startet beim Boot ein eingebettetes Buendel und haelt an. -->
+    <!-- Ladybird V3: Linux-Lauf (Befehl run, native Pakete, Startmenue). Seit #932 im Standardbau an (Opt-out -p:ZehOSLinuxRun=false); aus,
+         wo Wasm aus ist (ZehOSRecovery, ZehOSSecurityRecovery, ZehOSInstaller, ZehOSWasm=false), denn pkg und /save haengen an ZEHOS_WASM
+         (Ziel ZehOSCheckLinuxRunNeedsWasm). Die Probe startet beim Boot ein eingebettetes Buendel und haelt an. -->
     <ZehOSLinuxRun Condition="'$(ZehOSLinuxRunProbe)' == 'true'">true</ZehOSLinuxRun>
+    <ZehOSLinuxRun Condition="'$(ZehOSLinuxRun)' == '' and ('$(ZehOSRecovery)' == 'true' or '$(ZehOSSecurityRecovery)' == 'true' or '$(ZehOSInstaller)' == 'true' or '$(ZehOSWasm)' == 'false')">false</ZehOSLinuxRun>
+    <ZehOSLinuxRun Condition="'$(ZehOSLinuxRun)' == ''">true</ZehOSLinuxRun>
     <DefineConstants Condition="'$(ZehOSLinuxRun)' == 'true'">$(DefineConstants);ZEHOS_LINUX_RUN</DefineConstants>
     <DefineConstants Condition="'$(ZehOSLinuxRunProbe)' == 'true'">$(DefineConstants);ZEHOS_LINUX_RUN_PROBE</DefineConstants>
     <!-- Review #862 Befund 3 (Gastprobe test-linux-home-revoke-guest.py): ZehOSRevokeProbe=nopoll laesst die Hauptschleife keine Ruecknahmen speichern
@@ -271,9 +275,9 @@
   </UsingTask>
 
   <!-- Der Shellbefehl pkg (Wasm und nativ) und der /save-Ordner (AppSaveEnvironment.RootFor) stehen in Kernel.cs unter ZEHOS_WASM.
-       Ohne Wasm liefe der Paketlauf (run, Option pkg) ohne native Pakete (pkg install) und ohne /save; kein Skript baut so (alle Linux-Laeufe mit ZehOSWasm=true). -->
+       Ohne Wasm liefe der Paketlauf (run, Option pkg) ohne native Pakete (pkg install) und ohne /save; kein Skript baut so (alle Linux-Laeufe mit ZehOSWasm=true). Seit #932 schalten dieselben Schalter den Linux-Lauf ohne Angabe mit ab. -->
   <Target Name="ZehOSCheckLinuxRunNeedsWasm" BeforeTargets="PrepareForBuild" Condition="'$(ZehOSLinuxRun)' == 'true' And '$(ZehOSWasm)' != 'true'">
-    <Error Text="ZehOSLinuxRun (auch ZehOSLinuxRunProbe) braucht ZehOSWasm=true: native Pakete (pkg install) und /save gibt es nur mit Wasm. ZehOSWasm=false, ZehOSRecovery, ZehOSSecurityRecovery und ZehOSInstaller schalten Wasm ab." />
+    <Error Text="ZehOSLinuxRun (auch ZehOSLinuxRunProbe) braucht ZehOSWasm=true: native Pakete (pkg install) und /save gibt es nur mit Wasm. ZehOSWasm=false, ZehOSRecovery, ZehOSSecurityRecovery und ZehOSInstaller schalten Wasm ab; ohne ausdrueckliches ZehOSLinuxRun=true schalten sie auch den Linux-Lauf ab." />
   </Target>
   <Target Name="ValidateInstallerPayload" BeforeTargets="PrepareForBuild" Condition="'$(ZehOSInstaller)' == 'true'">
     <Error Condition="'$(ZehOSPayloadDir)' == ''" Text="ZehOSInstaller benoetigt -p:ZehOSPayloadDir mit normalem ProjektZeh.elf und BOOTX64.EFI." />

@@ -138,15 +138,15 @@ Grenzen (Review V2, bewusst offen):
   UTF-16-Einheiten, nicht Zeichenbreiten; Zeichen außerhalb der BMP (Emoji) oder breite CJK-Zeichen verschieben Cursor und `ESC [ 6 n`-Spalte.
   Nicht umgesetzt: VMIN/VTIME (immer wie VMIN 1), mehrzeilige Bearbeitung, Echo im Rohmodus.
   Ohne Sitzung (Gastprobe über die serielle Schnittstelle) bleibt `-ENOTTY`: stdout voll gepuffert wie bei einer Umleitung, die erwarteten Ausgaben bleiben gleich.
-- Brücke im Kernel: `ProjektZeh/Runtime/CosmosLinuxRun.cs`, nur mit `-p:ZehOSLinuxRun=true`; dann gibt es `run [NAME=WERT...] <datei> [argumente...]` (ladbarer Teil des ELF bis 128 MiB,
+- Brücke im Kernel: `ProjektZeh/Runtime/CosmosLinuxRun.cs`, seit #932 im Standardbau (aus mit `-p:ZehOSLinuxRun=false`, Recovery, Installer); dann gibt es `run [NAME=WERT...] <datei> [argumente...]` (ladbarer Teil des ELF bis 128 MiB,
   ein Programm zugleich, eigener Kernelthread mit eigener `UserPageTable`). Aus der Shell läuft es neben der Ereignisschleife (V3 stdin): der Befehl kehrt
   sofort zurück, die Shell holt die Ausgabe je Bild ab, Enter-Zeilen gehen an fd 0, Strg+C oder Esc bricht ab (`signal 2`), ein zweites Strg+C gibt das
   Fenster frei, falls das Programm nicht endet; ohne Zeitgrenze. Jeder Schreibaufruf auf fd 1/2 geht zusätzlich hexadezimal ins serielle Protokoll
   (`LINUXRUN OUT <hex>`, ein Stück zu höchstens 4 KiB je Zeile, auch im Fenster); die Gastskripte vergleichen darüber Bytes. Grenze (#735 P3-5): Der
   Spiegel ist nicht begrenzt und kostet an einer echten seriellen Schnittstelle Zeit (115200 Baud: etwa 0,7 s je 4 KiB), aber keinen bleibenden Speicher
   (je Zeile kurzlebige Zeichenketten). Cosmos `Serial.WriteString` sperrt dabei die Interrupts der CPU und den Port für die ganze Zeile, an einer echten
-  Schnittstelle also bis etwa 0,7 s. Es gibt ihn nur
-  im Testbau mit `ZehOSLinuxRun`, das Produkt ohne diesen Schalter hat weder `run` noch Spiegel. Die Gastprobe läuft weiter synchron mit Zeitgrenze (120 s, danach `signal 9`). AT_RANDOM aus `HardwareRandom` (ohne Ersatz),
+  Schnittstelle also bis etwa 0,7 s. Es gibt ihn in jedem
+  Bau mit `ZehOSLinuxRun`, seit #932 also auch im Standard- und Release-Bau; ohne den Schalter gibt es weder `run` noch Spiegel. Die Gastprobe läuft weiter synchron mit Zeitgrenze (120 s, danach `signal 9`). AT_RANDOM aus `HardwareRandom` (ohne Ersatz),
   AT_HWCAP aus CPUID. Ein Fehler im Ring 3, den der Prozess nicht als Seitenfehler bedient, beendet nur das Programm (Status `signal <n>` wie Linux: #PF/#GP 11,
   #UD 4, #DE 8, #SS/#NP/#AC 7), seit V24 nur noch, wenn kein Handler ihn nimmt (Abschnitt „Ausnahmen als Signal (V24)“); eine Ausnahme in der Brücke ebenso (`signal 9`).
 - Gastprobe: `-p:ZehOSLinuxRunProbe=true -p:ZehOSLinuxRunBundle=<bündel>` startet beim Boot die Programme eines Bündels (`scripts/test-linux-run.py`).
@@ -929,7 +929,7 @@ Hosttests `ZehosDeviceProtocolTests`, `LinuxZehosDeviceTests`, `LinuxZehosOpenTe
   über (1024 ungelesene Ereignisse), fällt das älteste weg, eine Bestätigung aber nur, wenn direkt eine neuere folgt; sonst fällt das Ereignis
   dahinter weg und die Bestätigung bleibt vorn. Verlorene Ereignisse selbst bleiben unerkannt.
 
-- **Start aus dem Startmenü:** Pakete v2 mit `entry` (und optional `name`) erscheinen im Startmenü, wenn der Kernel mit `-p:ZehOSLinuxRun=true` gebaut ist.
+- **Start aus dem Startmenü:** Pakete v2 mit `entry` (und optional `name`) erscheinen im Startmenü, wenn der Kernel den Linux-Lauf enthält (seit #932 Standard).
   Der Start nimmt denselben Weg wie `run --pkg` (gebundener Paketindex, Umgebung, Prozesse des Laufs), aber ohne Terminal: Ausgaben gehen als `LINUXRUN OUT`
   ins serielle Protokoll, das Ende als `LINUXRUN END`. Wie bei `run` läuft höchstens ein Programm zugleich; ein zweiter Start meldet „Es laeuft schon ein Programm“
   in der Statuszeile des Menüs. Nur Programme aus dem Menüstart haben ein Gerät (`run` im Terminal: `-ENODEV`).

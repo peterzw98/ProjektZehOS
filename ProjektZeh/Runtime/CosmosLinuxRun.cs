@@ -23,7 +23,7 @@ namespace ProjektZeh.Runtime;
 #pragma warning disable COSMOS0001 // UserMode und UserPageTable gelten als Vorschau.
 
 /// <summary>
-/// Ladybird V3 (nur Testbau, <c>-p:ZehOSLinuxRun=true</c>): startet ein statisches Linux-Programm (x86-64, musl) im Ring 3 auf
+/// Ladybird V3 (seit #932 im Standardbau, aus mit <c>-p:ZehOSLinuxRun=false</c>): startet ein statisches Linux-Programm (x86-64, musl) im Ring 3 auf
 /// einem eigenen Kernelthread mit eigener <see cref="UserPageTable"/>. Die Brücke leitet <c>syscall</c> an
 /// <see cref="LinuxSyscalls.Dispatch"/> (V2) und Seitenfehler an <see cref="LinuxUserProcess.HandlePageFault"/>; jeder andere
 /// Fehler im Ring 3 bricht das Programm ab, nie den Kernel. Ein Programm zur Zeit.
