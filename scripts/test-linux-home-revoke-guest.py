@@ -230,8 +230,8 @@ def main() -> int:
         guest.connect()
         guest.login(first=True)
         guest.shell()
-        guest.pkg("native update --from /data/repo1", "Katalog v2 geladen (Generation 1, 1 Pakete).", 300)
-        guest.pkg("native install --from /data/repo1 homer", "v2 installiert: homer 1.0.0-r1.", 300)
+        guest.pkg("update --from /data/repo1", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, 1 Pakete).", 300)
+        guest.pkg("install --from /data/repo1 homer", "homer 1.0.0-r1 installiert (nativ).", 300)
         # Zweites Konto (Nicht-Administrator, dasselbe Testkennwort); "user add" fragt das Kennwort verdeckt ab.
         command(guest, f"user add {OTHER} user", 1)
         command(guest, tools.TEST_PASSWORD, 3)

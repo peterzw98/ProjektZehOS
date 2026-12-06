@@ -7,7 +7,7 @@ scripts/build-native-package.py: Unterordner "classicube" und "musl" (pkgs/class
 die feste Welt der Testfassung abgestimmt (Rezeptkopie mit TEST=1: Seed 1 und Messanzeige im Chat).
 Das Skript legt beide Pakete signiert in ein Testrepository auf eine frische Datenplatte (qcow2; vorhandene Images werden
 nicht gelesen) und prueft im Gast:
-  1. pkg native update/install classicube (zieht musl nach), Startmenue "ClassiCube": Launcher, Enter startet Singleplayer,
+  1. pkg update/install classicube (zieht musl nach), Startmenue "ClassiCube": Launcher, Enter startet Singleplayer,
      Welt sichtbar (viele Farben im Ausschnitt um das Fadenkreuz).
   2. Zeigerfang per Klick, Bewegung (W), Mausblick, Block setzen (rechts) und entfernen (links); jede Eingabe muss deutlich
      mehr Pixel aendern als ein Kontrollfenster ohne Eingabe.
@@ -20,7 +20,7 @@ nicht gelesen) und prueft im Gast:
      (Launcher zeigt einen Fehler, kein Client am Server, Fenster schliesst sauber).
   6. Speicherstand (mit --wasm-package, Ordner mit den Dateien der Wasm-Fassung v1, etwa classicube/1.1.0/files aus dem
      Branch packages): Vor dem nativen Paket installiert das Skript die Wasm-Fassung (mit /save, neu signiert mit --key),
-     startet sie und speichert die Welt "wasmalt". Nach pkg native install (gleiche id, der native Eintrag gewinnt) laedt
+     startet sie und speichert die Welt "wasmalt". Nach pkg install (gleiche id; die Wasm-Fassung kam ueber install-local, die Quelle hat keinen Wasm-Katalog, also waehlt pkg install nativ) laedt
      die native Fassung "wasmalt" ueber "Load level", speichert sie als "nativ" (LINUXRUN SAVE classicube), laedt "nativ"
      nach einem Neustart. Zuletzt "shutdown" und Pruefung der Platte auf dem Host: beide Welten als ClassicWorld im
      App-Ordner des Kontos, options.txt vorhanden.
@@ -509,8 +509,8 @@ def main() -> int:
             wasm_save(0)
             guest.shell()
             base = 1
-        guest.pkg("native update --from /data/repo1", "Katalog v2 geladen (Generation 1, 2 Pakete).", 300)
-        guest.pkg("native install --from /data/repo1 classicube", "v2 installiert: musl 1.2.6-r3, classicube 2.0.0-r1.", 300)
+        guest.pkg("update --from /data/repo1", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, 2 Pakete).", 300)
+        guest.pkg("install --from /data/repo1 classicube", "classicube 2.0.0-r1 installiert (nativ, mit musl 1.2.6-r3).", 300)
         guest.desktop()
 
         if args.messen:
