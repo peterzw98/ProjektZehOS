@@ -696,7 +696,7 @@ internal sealed class LinuxDnsService
     private static Thread? worker;
 
     // Die Anfrage, die der Worker gerade beantwortet (unter Gate). Ein Name, den der Kernel nicht auflösen kann, hält ihn bis zum Zeitlimit
-    // der Kernel-Auflösung auf (Cosmos 5f4a517 unterscheidet NXDOMAIN nicht vom Ausbleiben, 5 s); musl wiederholt dieselbe Anfrage in der
+    // der Kernel-Auflösung auf (bei ausbleibender Antwort 5 s; NXDOMAIN endet seit #948 sofort); musl wiederholt dieselbe Anfrage in der
     // Zeit. Ohne Abgleich stauten sich die Wiederholungen und auch Anfragen schon beendeter Programme vor allen späteren (Gast N5-A, smp4:
     // der nächste Lauf bekam EAI_AGAIN).
     private static Request? current;
