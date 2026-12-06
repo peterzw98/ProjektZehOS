@@ -11,6 +11,8 @@ internal sealed class WindowManager
     private readonly List<Window> zOrder = [];
     private int width;
     private int height;
+    // Volle Bildschirmhöhe einschließlich der Taskleiste; nur das Vollbild nutzt sie.
+    private int screenHeight;
     private Window? moving;
     private Window? pointerCapture;
     private Window? nativeAltOwner;
@@ -28,6 +30,11 @@ internal sealed class WindowManager
     public bool HasPointerCapture => moving != null || pointerCapture != null || AppCapture != null;
     public bool HasAppPointerCapture => AppCapture != null;
     public bool HasNativeAlt => nativeAltOwner != null && nativeAltOwner == ActiveWindow;
+    /// <summary>
+    /// #831 Paket 6: Fenster im Vollbild (höchstens eines). Es ist immer das aktive, sichtbare Fenster; jeder Wechsel des aktiven Fensters,
+    /// Schließen, Minimieren und ein Auflösungswechsel beenden das Vollbild.
+    /// </summary>
+    public Window? FullscreenWindow { get; private set; }
 
     // Eine App mit eingefangenem Zeiger bekommt jede Bewegung und jeden Klick, auch ausserhalb ihres Inhalts.
     private Window? AppCapture => ActiveWindow is { } window && IsShown(window) && window.Application.CapturesPointer ? window : null;
@@ -44,13 +51,18 @@ internal sealed class WindowManager
         else CurrentWorkspace = window.Workspace;
     }
 
-    public void Resize(int width, int height)
+    public void Resize(int width, int height, int screenHeight = 0)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(width, 800);
         ArgumentOutOfRangeException.ThrowIfLessThan(height, 544);
+        if (screenHeight == 0) screenHeight = height;
+        ArgumentOutOfRangeException.ThrowIfLessThan(screenHeight, height);
+        // Das Vollbild endet vor der neuen Größe; sonst bekäme die App zweimal hintereinander eine Größe.
+        ExitFullscreen();
         Reset();
         this.width = width;
         this.height = height;
+        this.screenHeight = screenHeight;
         foreach (Window window in windows)
         {
             if (window.IsMaximized)
@@ -69,12 +81,43 @@ internal sealed class WindowManager
         }
     }
 
-    public WindowManager(int width, int height)
+    /// <param name="screenHeight">Volle Bildschirmhöhe für das Vollbild; 0 heißt gleich <paramref name="height"/> (keine Taskleiste).</param>
+    public WindowManager(int width, int height, int screenHeight = 0)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(width, 96);
         ArgumentOutOfRangeException.ThrowIfLessThan(height, 64);
+        if (screenHeight == 0) screenHeight = height;
+        ArgumentOutOfRangeException.ThrowIfLessThan(screenHeight, height);
         this.width = width;
         this.height = height;
+        this.screenHeight = screenHeight;
+    }
+
+    /// <summary>
+    /// Schaltet das Vollbild für das aktive, sichtbare Fenster ein. Liefert <see langword="false"/>, wenn das Fenster dafür nicht in Frage kommt.
+    /// </summary>
+    public bool EnterFullscreen(Window window)
+    {
+        if (window != ActiveWindow || !IsShown(window)) return false;
+        if (FullscreenWindow == window) return true;
+        Reset();
+        window.FullscreenSize = (width, screenHeight);
+        FullscreenWindow = window;
+        window.Application.Resize(window.ContentWidth, window.ContentHeight);
+        if (window.Application is NativeWindowApp native) native.FullscreenChanged(true);
+        return true;
+    }
+
+    /// <summary>Beendet das Vollbild; das Fenster steht danach wieder in seinem alten Rahmen.</summary>
+    public void ExitFullscreen()
+    {
+        if (FullscreenWindow is not { } window) return;
+        FullscreenWindow = null;
+        window.FullscreenSize = null;
+        // Laufende Ziehvorgänge beziehen sich auf die Vollbildkoordinaten.
+        Reset();
+        window.Application.Resize(window.ContentWidth, window.ContentHeight);
+        if (window.Application is NativeWindowApp native) native.FullscreenChanged(false);
     }
 
     public void Add(Window window)
@@ -178,6 +221,12 @@ internal sealed class WindowManager
         if (value.Type is InputEventType.KeyDown or InputEventType.KeyUp or InputEventType.Text)
         {
             ActiveWindow?.Application.Handle(value);
+            return;
+        }
+        if (FullscreenWindow is { } full)
+        {
+            // Ohne Titel und Rand: jeder Zeiger geht an den Inhalt, der bei (0, 0) beginnt.
+            Deliver(full, value);
             return;
         }
         if (moving != null)
@@ -292,7 +341,13 @@ internal sealed class WindowManager
         {
             Window window = windows[index];
             window.Application.Update(milliseconds);
-            if (window.Application.IsCloseRequested) CloseWindow(window);
+            if (window.Application.IsCloseRequested) { CloseWindow(window); continue; }
+            if (window.Application is NativeWindowApp native && native.TakeFullscreenRequest(out bool on))
+            {
+                if (!on) { if (FullscreenWindow == window) ExitFullscreen(); }
+                // Abgelehnt (Fenster inzwischen nicht mehr aktiv): das Programm erfährt, dass es nicht im Vollbild ist.
+                else if (!EnterFullscreen(window)) native.FullscreenChanged(false);
+            }
         }
     }
 
@@ -300,6 +355,12 @@ internal sealed class WindowManager
     {
         if (moving == window) moving = null;
         if (pointerCapture == window) { pointerCapture = null; capturedButtons = PointerButtons.None; }
+        if (FullscreenWindow == window)
+        {
+            // Ohne Ereignis und Größenwechsel: die App wird gleich geschlossen.
+            FullscreenWindow = null;
+            window.FullscreenSize = null;
+        }
         ResetInput(window);
         window.Application.Close();
         windows.Remove(window);
@@ -324,12 +385,19 @@ internal sealed class WindowManager
 
     public void Render(PixelSurface surface, byte[] font, int glyphWidth, int glyphHeight, bool applicationsActive = true)
     {
+        if (FullscreenWindow is { } full)
+        {
+            // Deckt den ganzen Bildschirm; andere Fenster würden nur überzeichnet.
+            full.Render(surface, font, glyphWidth, glyphHeight, applicationsActive);
+            return;
+        }
         foreach (Window window in zOrder)
             if (IsShown(window)) window.Render(surface, font, glyphWidth, glyphHeight, applicationsActive && window == ActiveWindow);
     }
 
     private void Activate(Window? window)
     {
+        if (FullscreenWindow != null && FullscreenWindow != window) ExitFullscreen();
         if (ActiveWindow is { } previous && previous != window) ResetInput(previous);
         ActiveWindow = window;
         if (window == null) return;

@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Prüft Ladybird-Menüstart, Leiste, Eingabe, Fensterinhalt und Schließen im ZehOS-Gast."""
+"""Prüft Ladybird-Menüstart, Leiste, Eingabe, Fensterinhalt und Schließen im ZehOS-Gast.
+
+Braucht eine ISO mit -p:ZehOSLinuxRun=true (explizit): Erst dann ist der serielle Spiegel LINUXRUN OUT an, den der Test liest;
+im Standardbau ist der Linux-Lauf an, der Spiegel aber aus.
+"""
 
 import argparse
 import hashlib
@@ -564,7 +568,7 @@ def main() -> int:
         guest.login(first=True)
         guest.shell()
         packages = package_guest["PACKAGES"] + ("libzehos",)
-        guest.pkg("update --from /data/testrepo", f"keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, {len(packages)} Pakete).")
+        guest.pkg("update --from /data/testrepo", f"Katalog geladen (Generation 1, {len(packages)} Pakete).")
         package_guest["check_packages"](guest, "install --from /data/testrepo ladybird", ("ladybird",), packages)
         guest.desktop()
         for index in range(1, args.runs + 1):

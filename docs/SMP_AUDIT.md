@@ -8,6 +8,8 @@ Nachtrag (Stichprobe zu #325) @ `8013e07`: zwei Zeilenangaben korrigiert (Netzwe
 
 Nachtrag E6-C (#390) @ `a2fa2f5`: Die Zeilen mit Kontext WW/WN und „nein/unklar“ sind Pakete zugeordnet (Liste im Kommentar an #390): Übergabe nach Isolation E6-C.9, `FaultIsolationPolicy.Decide` (Ausnahme im IRQ über Gastcode) E6-C.10, Netzstatus und Netzstapel E6-C.11, serielle Ausgabe und RTC E6-C.12. Fünf Zeilen hat #464 (E6-C.4/.5/.7) erledigt. Die `Monitor`-Zeilen bleiben bei E5-G/E6-D, `Stopwatch` bei E5.
 
+Nachtrag N5-K Stufe 2 (#867, 6. Dezember 2026): Die Wasm-Laufzeit ist entfernt (`Runtime/Wasm/**`, `Apps/Wasm/**`, `Native/Wasm/**`, `ThirdParty/wamr`, `Native/AotProbe`). Die Kontexte WW (Wasm-Worker) und die Zeilen zu `WasmRuntime`, `WasmGameApp`, den Hostfunktionen und dem C-Code sind **Historie**: Sie beschreiben den Stand `master` bis zum Merge von #867 und gelten nicht mehr. Der Netzwerk-Worker WN lebt in `Network/CosmosAppNetworkConnector.cs` weiter und bedient jetzt die Linux-Programme (LinuxRun); `CosmosFaultIsolation` kennt nur noch den aktuellen Scheduler-Thread (kein `workerThreadId`, kein `EnterNativeRun`/`LeaveNativeRun`). Die Befundtabellen bleiben stehen, weil Kommentare und Pakete (E6-C, E6-G) auf sie verweisen; ein neues Audit der Linux-Prozesse ersetzt sie nicht und steht noch aus.
+
 Drei Abschnitte, je Paket einer: E0-A (Interrupt gegen Thread) legt die Datei an, E0-B und E0-C füllen danach nur ihren
 Abschnitt.
 
@@ -124,6 +126,8 @@ Alle Urteile „ja“ bei `lock`-Schutz gelten unter dieser Annahme; sie wird in
 
 ### Bereich A: Wasm-Laufzeit und Wasm-Apps (HS gegen WW und WN)
 
+> **Historie (N5-K Stufe 2, #867):** Der Code dieses Bereichs ist mit #867 entfernt; die Tabelle dokumentiert den früheren Stand.
+
 Grundmuster des Bereichs: `WasmRuntime` ist statisch und führt immer nur EINEN Lauf aus (ein Worker, `pending`). Der Zustand des Laufs (`current`, `network`, `save`, `files`, `indexedFrame`) gehört allein dem WW; die HS fasst ihn nur an, wenn der WW durch eine CPU-Ausnahme aufgegeben wurde (`PollFaultIsolation`, `Runtime/Wasm/WasmRuntime.cs:179`). Die Fenstersitzung (`WasmGameApp`) ist der eigentliche Austausch zwischen HS und WW und ist durchgehend mit `lock (gate)` geschützt.
 
 | Zustand (Datei:Zeile) | Kontexte | Schutz heute | Reicht auf mehreren CPUs? | Nötige Änderung | Etappe |
@@ -160,6 +164,8 @@ Grundmuster des Bereichs: `WasmRuntime` ist statisch und führt immer nur EINEN 
 | `Native/Wasm/libc/libc.c:39-41` `memory_*`, `Native/Wasm/host/zehos_host_wamr.c:157` `signatures`, `Native/Wasm/wamr-platform/zehos_platform.c:117` `stack_boundary` (nur Hinweis, außerhalb meiner Dateien) | WW; HS nur indirekt über `FaultIsolation` | keiner (kein Lock im C-Code gesehen, Aufrufer nur `NativeRun`/`NativeRunAot` `Runtime/Wasm/WasmRuntime.cs:394`, `:419` aus dem WW) | ja unter der Annahme: nur ein Lauf auf dem WW; nicht Zeile für Zeile im C-Code geprüft, daher Hinweis | Bereich Native prüfen; bei zwei gleichzeitigen Läufen (Mehrfach-Worker) je Lauf eigener Zustand nötig | offen |
 
 ### Hostfunktionen (Wasm-Worker gegen Hauptschleife)
+
+> **Historie (N5-K Stufe 2, #867):** Die Hostfunktionen (`zehos_v1`) sind mit #867 entfernt.
 
 Alle Rückrufe laufen im WW. Die Daten der HS erreichen sie nur über die Sitzung (`current`, Sperre `gate` der Sitzung `Apps/Wasm/WasmGameApp.cs:35`), das Dateisystem (StorageLock/AppStorageGate), die Verbindungs-Sperre des Netzes oder die atomare Systemuhr. Nicht-Sitzungs-Zustand der Rückrufe (`files`, `network`, `save`, `current`, `indexedFrame`) gehört dem WW allein; siehe Haupttabelle für die Übergabe bei Isolation.
 
@@ -273,6 +279,7 @@ Voraussetzung für alle `lock (...)`-Zeilen: `lock`/`Monitor` kommen aus der Cos
 | `Kernel.cs:93,143` `desktopIdentity` und `Security/UserSession.cs:5-10,17-24` `UserId`, `UserName`, `IsAdministrator`, `HomeDirectory`, `Generation` | HS schreibt (`Login` `:17`, `Logout` `:32`, nach DW-Rechnung); WW liest `UserId` in `SaveRootFor` (`Kernel.cs:222`); HS liest `Generation` (`InteractiveSession.cs:23,207`) | keiner (Sitzung nur HS, `UserId` zusätzlich WW) | erledigt mit #464 (`672214090`, `207971b4a`): `UserId` wird beim App-Start auf der HS gelesen (`Apps/Wasm/WasmGameApp.cs:105`), nicht mehr im WW; vorher: unklar: `Login` schreibt fünf Felder nacheinander; das Lesen der einen Referenz `UserId` auf WW ist atomar, kann aber veraltet sein (Abmelden während des App-Starts); ob das fachlich folgenlos ist, ist nicht geprüft | `SaveRootFor` die `UserId` zu Beginn des Apps-Starts auf der HS ermitteln und an `Enqueue` übergeben statt aus WW zu lesen | E6-C (#464) |
 | `Kernel.cs:129,140,526,540,549,551,579,586,628,629` `VfsManager` (Cosmos-VFS, statische Mounts) unter `StorageLock.Run`/`EnsureNotHeld` | HS (Boot, `disk mount`, Energieaktion), BG (Update-Ziel `:129`, `PersistUpdateRoot` `:579`), WW (`SaveRootFor` über `FileService`) | `StorageLock` | ja: jeder gelesene Zugriff im Kernel läuft über `StorageLock.Run` (`:129,140,540,549,551,579,628,629`; `:586` liegt in `PersistUpdateRootStorageLocked`, das nur unter `:579` läuft); `:526` und `BackgroundTaskService.cs:209` prüfen nur, dass die Sperre nicht gehalten wird. Vollständigkeit für Code außerhalb von `Kernel.cs` gehört in den Speicherbereich | – | – |
 | `Kernel.cs:609` `SchedulerManager.SetScheduler(scheduler)` in `InstallScheduler` | Boot/HS in `Run` (`:432`), danach SCH aller CPUs | keiner (Cosmos-intern) | unklar: Cosmos ruft `InitializeCpu` für den neuen Scheduler; ob dabei alle schon laufenden CPUs erneut initialisiert werden und der Timer-IRQ währenddessen den alten Scheduler hält, ist im Quelltext von `SetScheduler` zu prüfen (nicht in dieser Arbeitskopie) | Reihenfolge in E5 festlegen: Scheduler vor dem Hochfahren der APs setzen | E5 |
+| `Apps/DesktopClipboard.cs` `text` (#831 Paket 6, ersetzt `TerminalClipboard`) | HS (Terminal kopiert/fügt ein, Sitzungswechsel leert), Syscall-Threads der Linux-Programme (`ZEHOS_IOC_CLIP_SET/GET` in `Processes/Syscalls/LinuxZehosDevice.cs`) | `lock (gate)`, Blattsperre: darin nur Verweistausch, keine zweite Sperre, kein Protokoll; das Gerät nimmt sie außerhalb seiner Sperre | ja (unter der Monitor-Annahme): ein Verweis auf eine unveränderliche Zeichenkette | – | – |
 
 ### Geprüft, nur ein Kontext (Hauptschleife gegen Worker)
 
@@ -368,6 +375,8 @@ Voraussetzung für alle `lock (...)`-Zeilen: `lock`/`Monitor` kommen aus der Cos
 
 ## C-Code
 
+> **Historie (N5-K Stufe 2, #867):** `Native/Wasm/**`, `ThirdParty/wamr` und `Native/AotProbe` sind mit #867 entfernt; der Abschnitt dokumentiert den früheren Stand. Der verbleibende C-Code (Cosmos-eigene Objekte) war und ist nicht Gegenstand dieses Pakets.
+
 Paket E0-C. Stand `master` @ `4742a87`. Gelesen: `ProjektZeh/Native/Wasm/host/**`, `Native/Wasm/libc/**`,
 `Native/Wasm/wamr-platform/**`, `Native/AotProbe/**`; in `ThirdParty/wamr/core/` (damals auch `ThirdParty/wasm3/source/`, entfernt mit N5-K Stufe 1) die zur
 Laufzeit geschriebenen Dateiebenen-Variablen. Kandidaten nicht nur per Suche, sondern vollständig aus den Objektdateien
@@ -410,6 +419,8 @@ CPU-Ausnahmepfad (EXC) hinzu (`zehos_host_depth`, siehe oben `CosmosFaultIsolati
   der jeweiligen Instanz, nicht im Kernel.
 
 ### Mehrere gleichzeitige Wasm-Läufe (12.7, 12.9)
+
+> **Historie (N5-K Stufe 2, #867):** Hinfällig: Es gibt keine Wasm-Läufe mehr.
 
 Für mehrere CPUs mit weiterhin genau einem Wasm-Worker (Etappen 5 bis 7) braucht der C-Code keine Änderung: Jeder
 beschreibbare Zustand hat diesen Worker als einzigen Schreiber, und der einzige fremde Leser ist der Ausnahmepfad des

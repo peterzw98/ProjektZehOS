@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Gastprobe N5-G: NetSurf nativ (pkgs/netsurf, Paket v2 mit entry) ueber das Startmenue des ZehOS-Desktops unter QEMU.
 
-Das ISO muss mit -p:ZehOSWasm=true -p:ZehOSLinuxRun=true und dem oeffentlichen Gegenstueck von --key (ausschliesslich
+Das ISO muss mit -p:ZehOSLinuxRun=true und dem oeffentlichen Gegenstueck von --key (ausschliesslich
 Testschluessel) in -p:ZehOSPackageKeyPath gebaut sein (wie bei scripts/test-rechner-native-guest.py). --build ist der Ordner
 mit den Bauausgaben von scripts/build-native-package.py: Unterordner netsurf, musl, libcurl, ca-certificates.
 Das Skript erzeugt eine Test-CA (openssl), haengt sie an das Zertifikatspaket des Testrepositorys (nur dort, nie ins echte Paket),
@@ -180,6 +180,9 @@ def main() -> int:
     parser.add_argument("--accel", choices=["tcg", "whpx", "kvm"], default="tcg")
     parser.add_argument("--wasm-package", type=Path, help="Ordner des Wasm-Pakets (netsurf.wasm, pages/ ...) fuer Schritt 7")
     args = parser.parse_args()
+    if args.wasm_package:
+        # N5-K Stufe 2 (#867): pkg installiert keine Wasm-Pakete mehr (install-local entfaellt); der v1-Teil ist nicht mehr pruefbar.
+        parser.error("--wasm-package entfaellt mit N5-K Stufe 2 (#867): Wasm-Pakete lassen sich nicht mehr installieren")
     tools = load("package_guest_tools", "test-wasm-doom-desktop.py")
     rechner = load("rechner_guest", "test-rechner-native-guest.py")
     work = ROOT / ".tools/netsurf-native-guest" / uuid.uuid4().hex[:12]
@@ -344,7 +347,7 @@ def main() -> int:
         guest.login(first=True)
         guest.shell()
         guest.dhcp()
-        guest.pkg("update --from /data/repo1", f"keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, {len(PACKAGES)} Pakete).", 300)
+        guest.pkg("update --from /data/repo1", f"Katalog geladen (Generation 1, {len(PACKAGES)} Pakete).", 300)
         guest.pkg("install --from /data/repo1 netsurf", "netsurf ", 600)
         if args.wasm_package:
             guest.pkg("install-local /data/pkgs/netsurf/1.0.0", "netsurf 1.0.0 installiert.", 600)

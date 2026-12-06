@@ -40,7 +40,37 @@ internal static class ZehosDeviceProtocol
     /// </summary>
     public const uint IocPresentNoWait = (1u << 30) | ((uint)FrameSize << 16) | ('Z' << 8) | 4;
 
-    private const long EINVAL = 22, EFAULT = 14, EMFILE = 24;
+    /// <summary>
+    /// #831 Paket 6 (libzehos API 2): systemweite Zwischenablage (<c>struct zehos_clip</c>: u64 Zeiger, u32 Länge, u32 reserviert = 0) und
+    /// Vollbild (u32 an/aus). CLIP_GET ist <c>_IOWR</c> (Richtung 3), weil es in den Puffer des Programms schreibt.
+    /// </summary>
+    public const int ClipSize = 16, FullscreenSize = 4, ClipMax = 65536;
+
+    public const uint IocClipSet = (1u << 30) | ((uint)ClipSize << 16) | ('Z' << 8) | 5;
+    public const uint IocClipGet = (3u << 30) | ((uint)ClipSize << 16) | ('Z' << 8) | 6;
+    public const uint IocFullscreen = (1u << 30) | ((uint)FullscreenSize << 16) | ('Z' << 8) | 7;
+
+    /// <summary>Ereignistyp Vollbild (<c>ZEHOS_EV_FULLSCREEN</c>): code 1 an, 0 aus; kommt bei jeder Änderung, auch wenn ZehOS es beendet.</summary>
+    public const int EventFullscreen = 12;
+
+    private const long EINVAL = 22, EFAULT = 14, EMFILE = 24, E2BIG = 7;
+
+    /// <summary>Liest <c>struct zehos_clip</c>; -EFAULT bei zu kurzem Argument, -EINVAL bei reserved ≠ 0, für SET (<paramref name="set"/>) -E2BIG über <see cref="ClipMax"/>.</summary>
+    public static long ReadClip(ReadOnlySpan<byte> arg, bool set, out ulong data, out uint length)
+    {
+        data = 0;
+        length = 0;
+        if (arg.Length < ClipSize)
+            return -EFAULT;
+        if (BinaryPrimitives.ReadUInt32LittleEndian(arg[12..]) != 0)
+            return -EINVAL;
+        data = BinaryPrimitives.ReadUInt64LittleEndian(arg);
+        length = BinaryPrimitives.ReadUInt32LittleEndian(arg[8..]);
+        // GET: ein größerer Puffer schadet nicht, der Kernel schreibt nie mehr als ClipMax.
+        if (set && length > ClipMax)
+            return -E2BIG;
+        return 0;
+    }
 
     /// <summary>Prüft das Argument von <c>ZEHOS_IOC_CREATE</c>; 0 oder -EINVAL. Der Titel endet am ersten NUL und muss eines enthalten.</summary>
     public static long ParseCreate(ReadOnlySpan<byte> arg, out ZehosCreate create)

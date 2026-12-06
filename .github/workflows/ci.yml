@@ -86,17 +86,6 @@ jobs:
       - name: Run Python script tests
         run: python3 -m unittest discover -s scripts/tests -v
 
-      # Die committeten AOT-Fixtures duerfen keinen Code unter RSP enthalten (Cosmos-Interrupts ohne Stackwechsel,
-      # WASM_FEASIBILITY.md). Die Python-Tests ueberspringen die Pruefung ohne objdump; hier wird das sichtbar.
-      - name: Check AOT fixtures for red zone
-        run: |
-          if command -v objdump >/dev/null; then
-            python3 scripts/check-aot-redzone.py ProjektZeh/Native/AotProbe/aot_fixture_data.c \
-              ProjektZeh/Native/AotProbe/aot_runtime_fixture_data.c
-          else
-            echo "::warning::objdump fehlt; Red-Zone-Pruefung der AOT-Fixtures uebersprungen."
-          fi
-
       - name: Check coverage
         # Alle gefundenen Berichte werden zusammengefuehrt (die Hang-Erkennung legt eine zweite Kopie ab). Ohne Treffer
         # bricht das Skript mit einem Eingabefehler ab, statt 0 % durchzuwinken.
@@ -263,8 +252,9 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  # Reiner Compilerlauf ohne Image und Gastlauf: die Pflichtbau-Varianten Wasm und Linux-Lauf (ZehOSLinuxRun) sollen warnungsfrei
-  # kompilieren, auch wenn der Standardbau sie nicht einschaltet. Der Bau ruft ILC und cosmos.patcher auf (lokal: ohne Patcher
+  # Reiner Compilerlauf ohne Image und Gastlauf: Seit #932 enthaelt der Standardbau (Job "kernel") den Linux-Lauf; hier soll
+  # die Opt-out-Variante ohne Linux-Lauf (-p:ZehOSLinuxRun=false, wie die Hosttests) warnungsfrei kompilieren. Wasm gibt es seit
+  # N5-K Stufe 2 nicht mehr; der Jobname bleibt, weil Pruefregeln ihn nennen koennen. Der Bau ruft ILC und cosmos.patcher auf (lokal: ohne Patcher
   # Exit 127), braucht also Feed, Tools und Toolchain wie "kernel"; laeuft parallel dazu und teilt dessen Feed-Cache.
   build-variants:
     name: Build variants (Wasm and Linux run)
@@ -299,8 +289,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: cosmos install --auto --tools
 
-      - name: Compile with Wasm and Linux run, warnings as errors
-        run: dotnet build ProjektZeh --configuration Release -warnaserror -p:ZehOSWasm=true -p:ZehOSLinuxRun=true
+      - name: Compile without Linux run, warnings as errors
+        run: dotnet build ProjektZeh --configuration Release -warnaserror -p:ZehOSLinuxRun=false
 
   # Eigener Job statt Schritte im Kernel-Job: der Gastlauf haengt nur am ISO und soll nicht auf den vollstaendigen Neubau der
   # Release-Images (Live- und Installer-ISO, rund eine Minute) warten. Der Job baut die Toolchain selbst und laeuft parallel.

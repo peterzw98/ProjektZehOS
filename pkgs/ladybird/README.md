@@ -4,7 +4,7 @@ Der Qt-freie Vollbau und die ELF-Prüfung aller zwölf Ziele liefen in WSL ohne 
 
 ## Bedienung, Installation und Grenzen (Stand `master`)
 
-Die Bedienung des Fensters (Adressleiste, Tabs, Lesezeichen), die Installation aus einem lokalen Testrepo und die Grenzen stehen im [Handbuch](../../docs/handbuch/APPS.md#ladybird-native-pakete-testbau). Kurz, mit dem Beleg je Punkt in dieser Datei und in der [Abnahme](ABNAHME.md):
+Die Bedienung des Fensters (Adressleiste, Tabs, Lesezeichen), die Installation aus einem lokalen Testrepo und die Grenzen stehen im [Handbuch](../../docs/handbuch/APPS.md#ladybird-native-pakete). Kurz, mit dem Beleg je Punkt in dieser Datei und in der [Abnahme](ABNAHME.md):
 
 | Aussage | Stand |
 | --- | --- |
@@ -120,7 +120,7 @@ ZEHOS_QEMU_SMP=4 python3 scripts/test-ladybird-package-guest.py \
     --iso "$iso" --repo "$repo" --work "$run4" --accel kvm
 ```
 
-Baue das Test-ISO mit `-p:ZehOSWasm=true`, `-p:ZehOSLinuxRun=true` und `-p:ZehOSPackageKeyPath=<Testschlüsselordner>/public.b64`. Im Gast lädt `pkg install --from /data/testrepo ladybird` die signierten Kataloge und installiert dann die Kette. Die Probe prüft die Installation und Entfernung auf jeweils einer neu erzeugten Datenplatte. Sie startet keinen Browser.
+Baue das Test-ISO mit `-p:ZehOSPackageKeyPath=<Testschlüsselordner>/public.b64` (LinuxRun ist seit #932 Standard). Im Gast lädt `pkg install --from /data/testrepo ladybird` die signierten Kataloge und installiert dann die Kette. Die Probe prüft die Installation und Entfernung auf jeweils einer neu erzeugten Datenplatte. Sie startet keinen Browser.
 
 ### Gestrippte Pakete
 

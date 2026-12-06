@@ -67,7 +67,7 @@ class CommandTests(unittest.TestCase):
         self.assertEqual([s[0] for s in schritte], ["update --from /data/testrepo",
                                                     "install --from /data/testrepo ladybird",
                                                     "resolve /usr/lib/ladybird/bin/js"])
-        self.assertEqual(schritte[0][1], "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, 10 Pakete).")
+        self.assertEqual(schritte[0][1], "Katalog geladen (Generation 1, 10 Pakete).")
         self.assertEqual(schritte[2][1], "resolve usr/lib/ladybird/bin/js: ladybird ")
 
     def test_paketweg_passt_zu_n6b(self):

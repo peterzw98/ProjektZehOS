@@ -8,7 +8,6 @@ using ProjektZeh.Apps.TaskManager;
 using ProjektZeh.Input;
 using ProjektZeh.Network;
 using ProjektZeh.Runtime;
-using ProjektZeh.Runtime.Wasm;
 using ProjektZeh.Scheduling;
 using ProjektZeh.Shared;
 using ProjektZeh.Shell;
@@ -86,11 +85,11 @@ internal sealed class DisplayService
         // Canvas.Display() kopiert immer das ganze Bild (Full HD rund 8 MB); bei reiner Zeigerbewegung genuegen beide Zeigerflaechen.
         if (previous is not { } old || !TryPresentPointers(old.X, old.Y, pointerX, pointerY)) canvas.Display();
         long elapsed = ElapsedMicroseconds(started);
-        var profile = WasmFrameProfile.Shared;
+        var profile = FrameProfile.Shared;
         if (profile.Enabled)
         {
-            profile.Record(WasmFramePhase.Desktop, composed);
-            profile.Record(WasmFramePhase.Display, elapsed - composed);
+            profile.Record(FramePhase.Desktop, composed);
+            profile.Record(FramePhase.Display, elapsed - composed);
         }
         desktop.Metrics.RecordFrame(elapsed);
         desktop.System.RecordWork(elapsed);

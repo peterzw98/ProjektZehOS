@@ -5,7 +5,6 @@ using System.Threading;
 using ProjektZeh.Graphics;
 using ProjektZeh.Input;
 using ProjektZeh.Processes.Syscalls;
-using ProjektZeh.Runtime.Wasm;
 using ProjektZeh.UI;
 
 namespace ProjektZeh.Apps.Native;
@@ -51,7 +50,7 @@ internal sealed class NativeWindowHost : IZehosWindowHost
 /// </summary>
 internal sealed class NativeWindowApp : IApplication, IZehosWindow
 {
-    // Ohne Zeichnen in dieser Zeit ist das Fenster nicht sichtbar (Textshell, minimiert): Present wartet wie bei WasmGameApp.
+    // Ohne Zeichnen in dieser Zeit ist das Fenster nicht sichtbar (Textshell, minimiert): Present wartet dann.
     private const long VisibleTimeoutMilliseconds = 250;
     private const long KeepAliveMilliseconds = 100;
     private const int WaitSliceMilliseconds = 50;
@@ -66,8 +65,8 @@ internal sealed class NativeWindowApp : IApplication, IZehosWindow
     private readonly IZehosWindowSink sink;
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private readonly object gate = new();
-    private readonly WasmInputBuffer input = new();
-    private readonly List<WasmInputEvent> drained = new();
+    private readonly AppInputBuffer input = new();
+    private readonly List<AppInputEvent> drained = new();
     private uint[] frame = [];
     private int frameWidth, frameHeight, frameRevision, drawnRevision = -1;
     private int[] scaled = [];
@@ -77,6 +76,8 @@ internal sealed class NativeWindowApp : IApplication, IZehosWindow
     // Größe des Bildes, auf das die Eingabe zuletzt abgebildet wurde (gemeldet mit FrameShownEvent); nur unter gate.
     private int shownFrameWidth, shownFrameHeight;
     private bool active, shown, presentWaiting, released;
+    // #831 Paket 6: Vollbildwunsch des Programms (Syscall-Thread), vom Desktopthread in WindowManager.Update übernommen; nur unter gate.
+    private bool fullscreenRequested, fullscreenPending;
     private int userClosed;
 
     internal NativeWindowApp(NativeWindowHost host, string title, int width, int height, IZehosWindowSink sink)
@@ -173,6 +174,46 @@ internal sealed class NativeWindowApp : IApplication, IZehosWindow
         }
     }
 
+    /// <summary>#831 Paket 6: Fokus für die Zwischenablage, wie <see cref="CanPresent"/> (gezeigt, aktiv, Desktop sichtbar).</summary>
+    public bool HasFocus
+    {
+        get { lock (gate) return ReadyLocked(); }
+    }
+
+    /// <summary>
+    /// #831 Paket 6: merkt den Wunsch nur vor; der Desktopthread übernimmt ihn über <see cref="TakeFullscreenRequest"/>, damit der Fensterzustand
+    /// nie vom Syscall-Thread aus geändert wird. Einschalten nur mit Fokus nach dem ersten Bild.
+    /// </summary>
+    public bool SetFullscreen(bool on)
+    {
+        lock (gate)
+        {
+            if (on && !ReadyLocked()) return false;
+            fullscreenRequested = on;
+            fullscreenPending = true;
+            return true;
+        }
+    }
+
+    /// <summary>Desktopthread: liefert einen offenen Vollbildwunsch einmal.</summary>
+    internal bool TakeFullscreenRequest(out bool on)
+    {
+        lock (gate)
+        {
+            on = fullscreenRequested;
+            if (!fullscreenPending) return false;
+            fullscreenPending = false;
+            return true;
+        }
+    }
+
+    /// <summary>Desktopthread: das Vollbild hat sich geändert (auch durch ZehOS); meldet <c>ZEHOS_EV_FULLSCREEN</c> an das Programm.</summary>
+    internal void FullscreenChanged(bool on)
+    {
+        // Außerhalb von gate (Reihenfolge Gerät vor Fenster), wie Forward.
+        if (Volatile.Read(ref userClosed) == 0) sink.Event(ZehosDeviceProtocol.EventFullscreen, on ? 1 : 0, 0, 0);
+    }
+
     public bool SetPointerCapture(bool on)
     {
         lock (gate)
@@ -228,14 +269,14 @@ internal sealed class NativeWindowApp : IApplication, IZehosWindow
             // nach dem alten Bild abgebildet wurde (das Programm hat das neue Bild schon bei PRESENT abgegeben und kann sonst nicht trennen).
             if (frameWidth > 0 && (frameWidth != shownFrameWidth || frameHeight != shownFrameHeight))
             {
-                while (input.TryRead(out WasmInputEvent value)) drained.Add(value);
-                drained.Add(new((WasmInputEventType)FrameShownEvent, frameRevision & int.MaxValue, frameWidth, frameHeight));
+                while (input.TryRead(out AppInputEvent value)) drained.Add(value);
+                drained.Add(new((AppInputEventType)FrameShownEvent, frameRevision & int.MaxValue, frameWidth, frameHeight));
                 shownFrameWidth = frameWidth;
                 shownFrameHeight = frameHeight;
             }
 
             input.SetViewport(width, height, frameWidth, frameHeight);
-            var (targetWidth, targetHeight) = WasmImageFit.Fit(width, height, frameWidth, frameHeight);
+            var (targetWidth, targetHeight) = ImageFit.Fit(width, height, frameWidth, frameHeight);
             if (targetWidth > 0)
             {
                 if (sourceColumns.Length != targetWidth || sourceRows.Length != targetHeight
@@ -244,8 +285,8 @@ internal sealed class NativeWindowApp : IApplication, IZehosWindow
                     if (scaled.Length < targetWidth * targetHeight) scaled = new int[targetWidth * targetHeight];
                     sourceColumns = new int[targetWidth];
                     sourceRows = new int[targetHeight];
-                    WasmImageFit.FillSourceIndices(sourceColumns, frameWidth);
-                    WasmImageFit.FillSourceIndices(sourceRows, frameHeight);
+                    ImageFit.FillSourceIndices(sourceColumns, frameWidth);
+                    ImageFit.FillSourceIndices(sourceRows, frameHeight);
                     scaledFrameWidth = frameWidth;
                     scaledFrameHeight = frameHeight;
                     drawnRevision = -1;
@@ -260,7 +301,7 @@ internal sealed class NativeWindowApp : IApplication, IZehosWindow
         Forward();
     }
 
-    // Nächster Nachbar wie WasmGameApp; wiederholte Quellzeilen als ganze Zeile kopiert.
+    // Nächster Nachbar; wiederholte Quellzeilen als ganze Zeile kopiert.
     private void Scale(int targetWidth)
     {
         for (int row = 0; row < sourceRows.Length; row++)
@@ -289,13 +330,13 @@ internal sealed class NativeWindowApp : IApplication, IZehosWindow
 
         lock (gate)
         {
-            while (input.TryRead(out WasmInputEvent value)) drained.Add(value);
+            while (input.TryRead(out AppInputEvent value)) drained.Add(value);
             if (drained.Count == 0) return;
         }
 
         // drained kann schon vor dem Sperrbereich eine Bildbestätigung aus Draw enthalten (dieselbe Reihenfolge wie die Abbildung).
         // Nur der Desktopthread ruft Forward; drained gehört ihm zwischen den beiden Sperrbereichen.
-        foreach (WasmInputEvent value in drained) sink.Event((int)value.Type, value.Code, value.X, value.Y);
+        foreach (AppInputEvent value in drained) sink.Event((int)value.Type, value.Code, value.X, value.Y);
         drained.Clear();
     }
 

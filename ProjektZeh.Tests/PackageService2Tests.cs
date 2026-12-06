@@ -644,15 +644,9 @@ public sealed class PackageService2Tests
         Assert.IsTrue(installed.IsOK(), installed.Status.Message);
     }
 
-    // Menüliste wie Kernel.ListPackageApplications: v1-Einträge, dann die ids des aktiven Bestands v2.
-    private static string Menu(PackageStore v1, PackageStore2 v2)
-    {
-        var wasm = v1.ReadInstalled().Value!.Select(package => new ProjektZeh.Apps.ExternalApplication(package.Manifest.Id, "wasm", _ => null)).ToArray();
-        var native = v2.ReadActive().Value!.Where(package => package.Manifest.Id == "app")
-            .Select(package => new ProjektZeh.Apps.ExternalApplication(package.Manifest.Id, "nativ", _ => null, _ => null)).ToArray();
-        var merged = ProjektZeh.Apps.ExternalApplicationList.Merge(wasm, native, native.Select(app => app.Id).ToHashSet());
-        return string.Join(",", merged.Where(app => !app.Shadowed).Select(app => app.Id + " " + app.Name));
-    }
+    // Menüliste wie Kernel.ListNativeApplications (seit N5-K Stufe 2 nur der aktive Bestand v2; v1-Pakete erscheinen nicht mehr).
+    private static string Menu(PackageStore2 v2) =>
+        string.Join(",", v2.ReadActive().Value!.Where(package => package.Manifest.Id == "app").Select(package => package.Manifest.Id + " nativ"));
 
     [TestMethod]
     public void UpgradeToNativeKeepsWasmAndRemovePerFormLeavesTheOther()
@@ -660,20 +654,20 @@ public sealed class PackageService2Tests
         var v1 = new PackageStore(Root, Trust, Kernel);
         InstallWasm(v1, "app");
         var store = Store();
-        Assert.AreEqual("app wasm", Menu(v1, store));
+        Assert.AreEqual("", Menu(store));
 
-        // Wechsel v1 -> v2 (pkg install mit LinuxRun): v1 bleibt installiert, das Menü zeigt nur noch die native Version.
+        // Wechsel v1 -> v2 (pkg install mit LinuxRun): v1 bleibt installiert, das Menü zeigt die native Version.
         var service = InstallChain(store);
         Assert.AreEqual("app", v1.ReadInstalled().Value!.Single().Manifest.Id);
-        Assert.AreEqual("app nativ", Menu(v1, store));
+        Assert.AreEqual("app nativ", Menu(store));
 
-        // Nur v2 entfernen (der Dienst allein; pkg remove nimmt beide, siehe PackageIndex2Tests): v2 weg, v1 unverändert und wieder im Menü; die Abhängigkeiten räumt erst --unused weg.
+        // Nur v2 entfernen (der Dienst allein; pkg remove nimmt beide, siehe PackageIndex2Tests): v2 weg, v1 unverändert (nicht im Menü, startet nicht mehr); die Abhängigkeiten räumt erst --unused weg.
         var removed = service.Remove("app", CancellationToken.None);
         Assert.IsTrue(removed.IsOK(), removed.Status.Message);
         Assert.AreEqual("libfoo 1.0.0-r1 auto,musl 1.2.5-r1 auto", Describe(store));
         Assert.AreEqual("app", v1.ReadInstalled().Value!.Single().Manifest.Id);
         Assert.IsTrue(PackageStore.VerifyFiles(v1.ReadActive("app").Value!, CancellationToken.None).IsOK());
-        Assert.AreEqual("app wasm", Menu(v1, store));
+        Assert.AreEqual("", Menu(store));
 
         // Erneut nativ, dann pkg remove (v1): der Bestand v2 bleibt, wie er war.
         var again = service.Install(Source(), ["app"], CancellationToken.None);
@@ -681,7 +675,7 @@ public sealed class PackageService2Tests
         Assert.IsTrue(v1.Remove("app").IsOK());
         Assert.AreEqual(0, v1.ReadInstalled().Value!.Length);
         Assert.AreEqual(ChainR1, Describe(store));
-        Assert.AreEqual("app nativ", Menu(v1, store));
+        Assert.AreEqual("app nativ", Menu(store));
         Assert.IsTrue(store.Reconcile().IsOK());
         Assert.IsTrue(v1.Reconcile().IsOK());
         Assert.AreEqual(ChainR1, Describe(store));

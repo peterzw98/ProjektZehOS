@@ -85,7 +85,7 @@ def ran(guest, command: str, status: str = "exit 0") -> str:
 def main(kind: str) -> int:
     project = PROJECTS[kind]
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--iso", type=Path, required=True, help="ISO mit -p:ZehOSWasm=true -p:ZehOSLinuxRun=true und oeffentlichem Schluessel")
+    parser.add_argument("--iso", type=Path, required=True, help="ISO mit -p:ZehOSLinuxRun=true und oeffentlichem Schluessel")
     parser.add_argument("--key", type=Path, required=True, help="privater Testschluessel (PEM)")
     parser.add_argument("--out", type=Path, required=True, help="Bauausgaben: Ordner mit musl, libcxx und sysroot (assemble-sysroot)")
     parser.add_argument("--image", required=True, help="Builder-Image (name:tag oder name@sha256:...)")
@@ -120,7 +120,7 @@ def main(kind: str) -> int:
         guest.connect()
         guest.login(first=True)
         guest.shell()
-        guest.pkg("update --from /data/repo1", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, 3 Pakete).", 300)
+        guest.pkg("update --from /data/repo1", "Katalog geladen (Generation 1, 3 Pakete).", 300)
         guest.pkg(f"install --from /data/repo1 {project['package']}", f"{project['package']} ", 600)
         listing = ran(guest, f"run --pkg {LD} --list /usr/bin/{binary.name}")
         for lib in project["libs"] + ("libc.musl-x86_64.so.1",):

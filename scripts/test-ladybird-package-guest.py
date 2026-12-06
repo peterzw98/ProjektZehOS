@@ -109,7 +109,7 @@ def main() -> int:
         guest.connect()
         guest.login(first=True)
         guest.shell()
-        guest.pkg("update --from /data/testrepo", f"keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, {len(PACKAGES)} Pakete).")
+        guest.pkg("update --from /data/testrepo", f"Katalog geladen (Generation 1, {len(PACKAGES)} Pakete).")
         check_packages(guest, "install --from /data/testrepo ladybird", ("ladybird",), PACKAGES)
         for path, package in PACKAGE_PATHS.items():
             guest.pkg(f"resolve {path}", f"resolve {path[1:]}: {package} ")

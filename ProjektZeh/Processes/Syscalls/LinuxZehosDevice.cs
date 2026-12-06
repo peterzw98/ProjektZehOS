@@ -31,7 +31,7 @@ internal interface IZehosWindowSink
 internal interface IZehosWindow
 {
     /// <summary>
-    /// Zeigt ein Bild (0x00RRGGBB, dicht). Mit <paramref name="wait"/> blockiert es wie <c>present</c> der Wasm-Spiele, solange das Fenster
+    /// Zeigt ein Bild (0x00RRGGBB, dicht). Mit <paramref name="wait"/> blockiert es, solange das Fenster
     /// verdeckt oder inaktiv ist; ohne liefert es dann -EAGAIN und übernimmt das Bild nicht. Das erste Bild macht das Fenster in beiden
     /// Fällen sichtbar. 0, -EAGAIN, -EINTR beim Abbruch des Aufrufers, -EPIPE nach dem Schließen.
     /// </summary>
@@ -45,6 +45,15 @@ internal interface IZehosWindow
 
     /// <summary>Zeigerfang ein/aus; false ohne Fokus (dann -EAGAIN).</summary>
     bool SetPointerCapture(bool on);
+
+    /// <summary>#831 Paket 6: true, solange das Fenster gezeigt, aktiv und der Desktop sichtbar ist (Zwischenablage nur dann, sonst -EAGAIN).</summary>
+    bool HasFocus { get; }
+
+    /// <summary>
+    /// #831 Paket 6: Vollbild anfordern (asynchron, der Desktop übernimmt es in seiner Schleife und meldet <c>ZEHOS_EV_FULLSCREEN</c>).
+    /// Einschalten false ohne Fokus oder vor dem ersten Bild (dann -EAGAIN); Ausschalten gelingt immer.
+    /// </summary>
+    bool SetFullscreen(bool on);
 
     /// <summary>Das Programm gibt das Fenster frei (letztes close des Geräts); ein zweiter Aufruf ändert nichts.</summary>
     void Dispose();
@@ -227,13 +236,15 @@ internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILin
     /// <summary>Bekannte ioctl-Nummern; alle anderen -ENOTTY, bevor der Aufrufer ein Argument liest (Linux prüft die Nummer zuerst).</summary>
     public static bool KnownRequest(ulong request) =>
         request is ZehosDeviceProtocol.IocCreate or ZehosDeviceProtocol.IocPresent or ZehosDeviceProtocol.IocPresentNoWait
-            or ZehosDeviceProtocol.IocPointerCapture;
+            or ZehosDeviceProtocol.IocPointerCapture or ZehosDeviceProtocol.IocClipSet or ZehosDeviceProtocol.IocClipGet
+            or ZehosDeviceProtocol.IocFullscreen;
 
     /// <summary>
     /// ioctl auf dem Gerät. <paramref name="arg"/> enthält die Bytes des Arguments (Größe aus der ioctl-Nummer), <paramref name="resolveMemFd"/>
     /// löst den fd aus <c>struct zehos_frame</c> im Aufrufer auf (null: -EBADF). Unbekannte Nummern -ENOTTY wie Linux.
+    /// <paramref name="memory"/> ist der Speicher des Aufrufers für den Text der Zwischenablage (null: -EFAULT, sobald Bytes zu kopieren sind).
     /// </summary>
-    public long Ioctl(uint request, ReadOnlySpan<byte> arg, Func<int, IZehosPixelSource?> resolveMemFd, ILinuxAbort? abort)
+    public long Ioctl(uint request, ReadOnlySpan<byte> arg, Func<int, IZehosPixelSource?> resolveMemFd, ILinuxAbort? abort, IUserMemory? memory = null)
     {
         switch (request)
         {
@@ -254,6 +265,12 @@ internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILin
 
             case ZehosDeviceProtocol.IocPointerCapture:
                 return arg.Length < ZehosDeviceProtocol.CaptureSize ? -EFAULT : PointerCapture(BitConverter.ToUInt32(arg[..4]) != 0);
+            case ZehosDeviceProtocol.IocClipSet:
+                return ClipboardSet(arg, memory);
+            case ZehosDeviceProtocol.IocClipGet:
+                return ClipboardGet(arg, memory);
+            case ZehosDeviceProtocol.IocFullscreen:
+                return arg.Length < ZehosDeviceProtocol.FullscreenSize ? -EFAULT : Fullscreen(BitConverter.ToUInt32(arg[..4]) != 0);
             default:
                 return -ENOTTY;
         }
@@ -398,7 +415,7 @@ internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILin
                 return r;
             }
 
-            // Wartet mit wait bei verdecktem oder inaktivem Fenster (wie present der Wasm-Spiele); ohne Gerätesperre.
+            // Wartet mit wait bei verdecktem oder inaktivem Fenster; ohne Gerätesperre.
             r = window.Present(_pixels, frame.Width, frame.Height, wait, abort);
             lock (_gate)
             {
@@ -512,6 +529,83 @@ internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILin
 
         // Ausschalten gelingt immer; Einschalten nur mit Fokus (Vertrag: -EAGAIN).
         return window.SetPointerCapture(on) || !on ? 0 : -EAGAIN;
+    }
+
+    // Fenster für Zwischenablage und Vollbild: -EPIPE nach dem Schließen, -EINVAL ohne CREATE.
+    private long CurrentWindow(out IZehosWindow? window)
+    {
+        lock (_gate)
+        {
+            window = _window;
+            if (_hangup)
+            {
+                return -EPIPE;
+            }
+        }
+
+        return window is null ? -EINVAL : 0;
+    }
+
+    // #831 Paket 6: Text aus dem Programm in die gemeinsame Ablage. Nur das aktive Fenster (-EAGAIN), damit ein Programm im Hintergrund die
+    // Ablage weder liest noch überschreibt. Der Text wird außerhalb jeder Sperre gelesen; DesktopClipboard nimmt nur seine Blattsperre.
+    private long ClipboardSet(ReadOnlySpan<byte> arg, IUserMemory? memory)
+    {
+        long r = ZehosDeviceProtocol.ReadClip(arg, true, out ulong data, out uint length);
+        if (r != 0 || (r = CurrentWindow(out IZehosWindow? window)) != 0)
+        {
+            return r;
+        }
+
+        if (!window!.HasFocus)
+        {
+            return -EAGAIN;
+        }
+
+        var bytes = new byte[length];
+        if (length > 0 && (memory is null || !memory.TryRead(data, bytes)))
+        {
+            return -EFAULT;
+        }
+
+        // Ungültiges UTF-8 wird ersetzt wie beim Titel (Anzeige- und Eingabetext, kein Binärinhalt).
+        ProjektZeh.Apps.DesktopClipboard.Text = System.Text.Encoding.UTF8.GetString(bytes);
+        return 0;
+    }
+
+    // Schreibt höchstens length Bytes und liefert die volle Länge; libzehos ruft mit größerem Puffer erneut, wenn sie größer ist.
+    private long ClipboardGet(ReadOnlySpan<byte> arg, IUserMemory? memory)
+    {
+        long r = ZehosDeviceProtocol.ReadClip(arg, false, out ulong data, out uint length);
+        if (r != 0 || (r = CurrentWindow(out IZehosWindow? window)) != 0)
+        {
+            return r;
+        }
+
+        if (!window!.HasFocus)
+        {
+            return -EAGAIN;
+        }
+
+        byte[] text = System.Text.Encoding.UTF8.GetBytes(ProjektZeh.Apps.DesktopClipboard.Text);
+        int n = (int)Math.Min(length, (uint)text.Length);
+        if (n > 0 && (memory is null || !memory.TryWrite(data, text.AsSpan(0, n))))
+        {
+            return -EFAULT;
+        }
+
+        return text.Length;
+    }
+
+    private long Fullscreen(bool on)
+    {
+        long r = CurrentWindow(out IZehosWindow? window);
+        if (r != 0)
+        {
+            return r;
+        }
+
+        // Wie Zeigerfang: Ausschalten gelingt immer, Einschalten nur mit Fokus nach dem ersten Bild.
+        return window!.SetFullscreen(on) || !on ? 0 : -EAGAIN;
     }
 
     /// <summary>Vom Fenster: neues Ereignis anhängen und Leser wecken.</summary>

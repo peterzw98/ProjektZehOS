@@ -196,15 +196,27 @@ internal sealed partial class ShellService
         return false;
     }
 
-    private sealed class BoundedOutput(ITextOutput? forward = null) : ITextOutput
+    private sealed class BoundedOutput(ITextOutput? forward = null) : IRawTextOutput
     {
         public List<string> Lines { get; } = [];
         public bool Overflow { get; private set; }
         public bool Cleared { get; private set; }
         private int length;
-        public string Text => Lines.Count == 0 ? "" : string.Join("\n", Lines) + "\n";
+        private bool unterminated;
+        public string Text => Lines.Count == 0 ? "" : string.Join("\n", Lines) + (unterminated ? "" : "\n");
+        // Roher Inhalt: ein vorhandener Schlussumbruch bleibt erhalten, ein fehlender wird nicht ergaenzt.
+        public void WriteRaw(string text)
+        {
+            // Direkte Anzeige bleibt zeilenweise: der Terminal-Prompt steht danach auf einer eigenen Zeile.
+            if (forward != null) { WriteLine(text); return; }
+            if (text.Length == 0) return;
+            bool terminated = text.EndsWith('\n');
+            WriteLine(terminated ? text[..^1] : text);
+            unterminated = !terminated && !Overflow;
+        }
         public void WriteLine(string text)
         {
+            unterminated = false;
             if (Overflow) return;
             if (text.Length + 1 > MaximumOutputLength - length) { Overflow = true; return; }
             length += text.Length + 1;

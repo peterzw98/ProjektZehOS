@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Gastprobe N7-A1: ausführbarer Benutzerspeicher (Plan docs/superpowers/plans/2026-12-02-ladybird-n7a-jit.md, Abschnitt N7-A1).
 
-Das ISO muss mit -p:ZehOSLinuxRun=true gebaut sein (Terminalbefehl "run"; üblich mit -p:ZehOSWasm=true). Das Skript baut
+Das ISO muss mit -p:ZehOSLinuxRun=true gebaut sein (Terminalbefehl "run"; Vorgabe im Standardbau). Das Skript baut
 scripts/jit-probe.c statisch gegen musl (--cc, Standard scripts/musl-gcc-container.sh; der Wrapper hängt nur das Arbeitsverzeichnis
 ein, deshalb läuft der Übersetzer im Repository-Stamm mit relativen Pfaden), legt das Programm auf eine frische Datenplatte (qcow2
 aus vvfat; vorhandene Images werden nicht gelesen) und startet es im Desktop-Terminal --runs-mal in einem Gast.

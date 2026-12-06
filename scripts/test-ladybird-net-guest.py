@@ -13,6 +13,8 @@ bestimmt der Testlauf per 302, was geladen wird. Drei Stufen je Gast:
   unreachable  N7-B2b: /go leitet auf einen geschlossenen Port (18081). Erwartet die Fehlerseite "Server nicht erreichbar";
            danach oeffnet der Host den Port, Tab + Enter loest "Erneut versuchen" aus, und die Seite meldet sich wie in http.
 Bildschirmfotos und Protokolle liegen im Arbeitsordner. Ein Gast je Aufruf; --runs wiederholt die drei Stufen im selben Gast.
+Braucht eine ISO mit -p:ZehOSLinuxRun=true (explizit): Erst dann ist der serielle Spiegel LINUXRUN OUT an, den der Test liest;
+im Standardbau ist der Linux-Lauf an, der Spiegel aber aus.
 """
 
 import argparse
@@ -400,7 +402,7 @@ def main() -> int:
         guest.shell()
         guest.dhcp()
         packages = package_guest["PACKAGES"] + ("libzehos",)
-        guest.pkg("update --from /data/testrepo", f"keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, {len(packages)} Pakete).")
+        guest.pkg("update --from /data/testrepo", f"Katalog geladen (Generation 1, {len(packages)} Pakete).")
         package_guest["check_packages"](guest, "install --from /data/testrepo ladybird", ("ladybird",), packages)
         guest.desktop()
         origin = None

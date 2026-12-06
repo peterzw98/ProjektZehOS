@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """N6-G: beendet Ladybird-Dienste im ZehOS-Gast mit SIGKILL und hält fest, wie Hub, Seite, Desktop und Shell reagieren.
 
-Braucht eine ISO mit -p:ZehOSWasm=true -p:ZehOSLinuxRun=true -p:ZehOSLinuxKillProbe=true (Shellbefehl lbprobe) und das signierte
+Braucht eine ISO mit -p:ZehOSLinuxRun=true -p:ZehOSLinuxKillProbe=true (Shellbefehl lbprobe) und das signierte
 Ladybird-Testrepo samt Linux-Referenz wie scripts/test-ladybird-window-guest.py. Je Dienst und Lauf ein eigener Ladybird-Start:
 Bild prüfen, Dienst über die Textshell beenden, Neustart an einer neuen PID desselben Programms erkennen, F5 im Fenster, Bild erneut
 vergleichen, Fenster über X schließen. Ein fehlender Neustart ist ein Messergebnis, kein Abbruch; ein nicht mehr bedienbarer Desktop
@@ -290,7 +290,7 @@ def main() -> int:
         guest.login(first=True)
         guest.shell()
         packages = package_guest["PACKAGES"] + ("libzehos",)
-        guest.pkg("update --from /data/testrepo", f"keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, {len(packages)} Pakete).")
+        guest.pkg("update --from /data/testrepo", f"Katalog geladen (Generation 1, {len(packages)} Pakete).")
         package_guest["check_packages"](guest, "install --from /data/testrepo ladybird", ("ladybird",), packages)
         guest.desktop()
         for run in range(1, args.runs + 1):

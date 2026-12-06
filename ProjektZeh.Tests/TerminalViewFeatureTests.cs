@@ -105,16 +105,16 @@ public sealed class TerminalViewFeatureTests
         var terminal = Create();
         terminal.Buffer.WriteLine("public");
         terminal.SelectAll();
-        TerminalClipboard.Text = "safe";
+        ProjektZeh.Apps.DesktopClipboard.Text = "safe";
         terminal.Shell.BeginSecretInput(_ => () => () => ProjektZeh.Shared.ResultErr.CreateSuccess());
         Assert.AreEqual("", terminal.CopySelection());
         terminal.PasteClipboard();
         Assert.AreEqual("", terminal.Editor.Text);
-        Assert.AreEqual("safe", TerminalClipboard.Text);
+        Assert.AreEqual("safe", ProjektZeh.Apps.DesktopClipboard.Text);
         terminal.Shell.CancelSecretInput();
         for (int i = 0; i < 260; i++) terminal.Buffer.WriteLine("different");
         Assert.AreEqual("", terminal.CopySelection());
-        Assert.AreEqual("safe", TerminalClipboard.Text);
+        Assert.AreEqual("safe", ProjektZeh.Apps.DesktopClipboard.Text);
     }
 
     [TestMethod]
@@ -152,12 +152,12 @@ public sealed class TerminalViewFeatureTests
         TerminalTests.Type(terminal, "echo previous");
         terminal.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Enter));
         TerminalTests.Type(terminal, "private draft");
-        TerminalClipboard.Text = "previous user";
+        ProjektZeh.Apps.DesktopClipboard.Text = "previous user";
         generation++;
         terminal.Update(0);
         Assert.AreEqual("", terminal.Editor.Text);
         Assert.AreEqual(0, terminal.Buffer.Count);
-        Assert.AreEqual("", TerminalClipboard.Text);
+        Assert.AreEqual("", ProjektZeh.Apps.DesktopClipboard.Text);
         terminal.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Up));
         Assert.AreEqual("", terminal.Editor.Text);
         TerminalTests.Type(terminal, "closing draft");

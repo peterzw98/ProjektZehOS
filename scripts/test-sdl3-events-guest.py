@@ -22,7 +22,7 @@ Umschalt+A in Fenster 1 halten, waehrend das Programm 5 s nicht pumpt, Klick in 
 frei, SDL haelt danach nichts mehr. Zeigerfang in Fenster 2 (der Kernel faengt nur fuer das aktive Fenster). Schliessen beider
 Fenster ueber X. AltGr (Ein-Fenster-Lauf): SDL_GetKeyFromScancode mit SDL_GetModState() liefert @, Euro und {.
 
-ISO und Argumente wie test-sdl3-native-guest.py (-p:ZehOSWasm=true -p:ZehOSLinuxRun=true, oeffentlicher Testschluessel in
+ISO und Argumente wie test-sdl3-native-guest.py (-p:ZehOSLinuxRun=true, oeffentlicher Testschluessel in
 -p:ZehOSPackageKeyPath). CPU-Zahl ueber ZEHOS_QEMU_SMP. Protokolle und Bildschirmfotos unter .tools/sdl3-guest/.
 """
 import argparse
@@ -487,7 +487,7 @@ def main() -> int:
         guest.connect()
         guest.login(first=True)
         guest.shell()
-        guest.pkg("update --from /data/repo1", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, 5 Pakete).", 300)
+        guest.pkg("update --from /data/repo1", "Katalog geladen (Generation 1, 5 Pakete).", 300)
         guest.pkg("install --from /data/repo1 sdl3-events", "sdl3-events ", 600)
         guest.pkg("install --from /data/repo1 sdl3-events2", "sdl3-events2 ", 600)
         guest.desktop()

@@ -116,7 +116,7 @@ internal sealed class Desktop
         this.systemSections = systemSections ?? [];
         Preferences = new DesktopPreferences(createFiles());
         painter = new(font, glyphWidth, glyphHeight);
-        Windows = new WindowManager(width, height - BarHeight);
+        Windows = new WindowManager(width, height - BarHeight, height);
         applications =
         [
             new("Terminal", AppIcon.Terminal, OpenTerminal),
@@ -160,7 +160,7 @@ internal sealed class Desktop
         CloseMenu();
         width = newWidth;
         height = newHeight;
-        Windows.Resize(width, height - BarHeight);
+        Windows.Resize(width, height - BarHeight, height);
         login?.Resize(width, height);
         LayoutMenu();
         LayoutIcons();
@@ -275,15 +275,18 @@ internal sealed class Desktop
 
     public void Suspend()
     {
+        // #831 Paket 6: Esc und F4 führen über die Textshell aus dem Vollbild; zurück im Desktop steht das Fenster wieder im Rahmen.
+        Windows.ExitFullscreen();
         display?.Revert();
         Handle(new(InputEventType.Reset));
-        WasmLaunchRequests.MarkDesktopInactive();
     }
 
     private void ToggleMenu()
     {
         CloseNetworkFlyout();
         if (CloseMenu()) return;
+        // Das Menü läge unter dem Vollbild verborgen.
+        Windows.ExitFullscreen();
         Windows.Reset();
         menu.Handle(new(InputEventType.Reset));
         menu.Focus(search);
@@ -301,7 +304,6 @@ internal sealed class Desktop
         var entries = new List<ApplicationEntry>(apps.Length);
         foreach (var app in apps)
         {
-            if (app.Shadowed) continue;
             var shown = app;
             entries.Add(new(shown.Name, AppIcon.Pong, () => OpenExternal(shown)));
         }
@@ -478,6 +480,8 @@ internal sealed class Desktop
             }
         }
         if (alt && value.Type is InputEventType.KeyDown or InputEventType.Text) return;
+        // #831 Paket 6: Im Vollbild gibt es keine Taskleiste, kein Menü und keine Symbole; alles geht an das Fenster.
+        if (Windows.FullscreenWindow != null) { Windows.Handle(value); return; }
         if (Windows.HasPointerCapture && value.Type is InputEventType.PointerMove or InputEventType.PointerDown or InputEventType.PointerUp or InputEventType.PointerScroll)
         {
             Windows.Handle(value);
@@ -689,29 +693,9 @@ internal sealed class Desktop
         }
     }
 
-    // N5-H: run --pkg <id> --wasm; öffnet immer die v1-Version, auch wenn das Menü für die id den nativen Eintrag zeigt.
-    private void OpenRequestedWasm()
-    {
-        WasmLaunchRequests.MarkDesktopActive();
-        while (WasmLaunchRequests.TryTake(out string id))
-        {
-            ExternalApplication? target = null;
-            foreach (var app in listExternal?.Invoke() ?? []) if (app.Launch == null && app.Id == id) target = app;
-            if (target == null) menuStatus = "Keine Wasm-App " + id + " installiert.";
-            else
-            {
-                // Review #792 P3(1): Das Terminal hat nur die Anforderung gemeldet; jeder Fehlschlag steht im Startmenü.
-                menuStatus = "";
-                if (!OpenExternal(target) && menuStatus.Length == 0) menuStatus = "Kein Platz fuer ein weiteres Fenster (Wasm-App " + id + ").";
-            }
-            sceneDirty = true;
-        }
-    }
-
     public void Update(long milliseconds)
     {
         ShowNativeWindows();
-        OpenRequestedWasm();
         if (getNetwork != null && milliseconds / 500 != networkSample)
         {
             networkSample = milliseconds / 500;
@@ -745,8 +729,18 @@ internal sealed class Desktop
         if (milliseconds / 500 != now / 500 || NeedsAnimation) sceneDirty = true;
         now = milliseconds;
         int count = Windows.Count;
+        // Eine gesperrte Sitzung zeigt die Anmeldung; ein Vollbild dahinter endet (#831 Paket 6).
+        if (IsLocked) Windows.ExitFullscreen();
+        Window? fullscreen = Windows.FullscreenWindow;
         Windows.Update(milliseconds);
-        if (count != Windows.Count) sceneDirty = true;
+        if (count != Windows.Count || fullscreen != Windows.FullscreenWindow) sceneDirty = true;
+        if (Windows.FullscreenWindow != null && fullscreen == null)
+        {
+            // Menü und Ausklapper lägen sonst unsichtbar unter dem Vollbild und fingen Esc ab.
+            CloseNetworkFlyout();
+            CloseMenu();
+            desktopIcons.Focused = false;
+        }
     }
 
     private bool IsLocked => session != null && session.Identity.UserId == null;
@@ -760,7 +754,7 @@ internal sealed class Desktop
         CloseMenu();
         Windows.CloseAll();
         desktopIcons.Focused = false;
-        TerminalClipboard.Clear();
+        ProjektZeh.Apps.DesktopClipboard.Clear();
         login!.Reset();
         display?.Revert();
         Preferences = new DesktopPreferences(createFiles());
@@ -788,13 +782,19 @@ internal sealed class Desktop
             }
             else
             {
-                PrepareWallpaper();
-                surface.DrawPixels(wallpaper, 0, 0, width, height);
-                desktopIcons.Draw(surface, painter, 0, 0, Windows.ActiveWindow == null);
-                Windows.Render(surface, font, glyphWidth, glyphHeight, !menuOpen);
-                RenderTaskbar(surface, milliseconds);
-                if (menuOpen) RenderMenu(surface);
-                if (networkFlyoutOpen) RenderNetworkFlyout(surface);
+                if (Windows.FullscreenWindow != null)
+                    // #831 Paket 6: nur der Fensterinhalt über den ganzen Bildschirm, ohne Hintergrund, Symbole und Taskleiste.
+                    Windows.Render(surface, font, glyphWidth, glyphHeight);
+                else
+                {
+                    PrepareWallpaper();
+                    surface.DrawPixels(wallpaper, 0, 0, width, height);
+                    desktopIcons.Draw(surface, painter, 0, 0, Windows.ActiveWindow == null);
+                    Windows.Render(surface, font, glyphWidth, glyphHeight, !menuOpen);
+                    RenderTaskbar(surface, milliseconds);
+                    if (menuOpen) RenderMenu(surface);
+                    if (networkFlyoutOpen) RenderNetworkFlyout(surface);
+                }
             }
             if (scene.Length != width * height) scene = new int[width * height];
             surface.CopyTo(scene);
