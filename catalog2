@@ -1,5 +1,5 @@
 zehos-catalog 2
-generation=2
+generation=3
 package=ca-certificates 2026.10.20-r1 8be9d35f1cdde278d6edcce530a6be8e533d49354aa206449ad6c1b2f419856b 195517
 package=fonts-dejavu 2.37.0-r1 7b3776ea0115037ba7611e25025e88dc222c3f0adf6ce7c9f2b6510c4d630265 10226469
 package=icu-data 78.3.0-r1 fa0d56c2ca5a430f83e46593c446641c2f4fac28f33c09c17f61f9cd608599ac 33134950
@@ -22,10 +22,10 @@ package=libcxx 15.2.0-r5 013db262858a6a33ec6333e41ddaa430c977fb5cc5f53f290ce0a39
 depends=musl>=1.2.6-r3
 provides=so:libgcc_s.so.1
 provides=so:libstdc++.so.6
-package=libzehos 1.0.0-r2 37d47267c975bb8d796a17bfd2b51d5ada1edc8a00c2accc161aae1b9285ffa5 40955
+package=libzehos 1.1.0-r1 a76a09b2dd6fab145dcb0c5dd5fbde7379ca2630cd426811376448ca7b88b870 45051
 depends=musl>=1.2.6-r3
-package=libzehos-dev 1.0.0-r2 4f62890b3a7c5ba10f252663f662c2ad9c015644dabee65095e76ce79198a2b8 39949
-depends=libzehos>=1.0.0-r1
+package=libzehos-dev 1.1.0-r1 0efbfb9ca1f279f422f770330e051d5f1c08b222b713dc18895bf08795acb12e 43645
+depends=libzehos>=1.1.0-r1
 depends=musl-dev>=1.2.6-r3
 package=musl 1.2.6-r3 aaa4244fe828a2d1e09e5ca0d34040b1af371d54af11859ebd57fa8be8aaeb4e 676508
 provides=so:libc.musl-x86_64.so.1
