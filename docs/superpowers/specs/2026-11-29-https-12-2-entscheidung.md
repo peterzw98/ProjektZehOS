@@ -87,7 +87,7 @@ Ein folgender `fetch` gegen `packages.pjoter.de` gelang jeweils. Im Produktions-
 ### 3.4 Nicht geprüft
 
 - **VMware: offen, in diesem Block kein Lauf.** Vorhandene Nachweise aus [#719](https://github.com/peterzw98/ProjektZehOS/issues/719) vom 26.11. (andere Agenten und Lars, nicht hier wiederholt): VMware Workstation unter Linux, UEFI, 4 vCPUs, `e1000e`, NAT, Stand 5e3c29c0 (0.6.150): `pkg update` lädt den Katalog, `doom` installiert. Seitdem hat sich in `Network/`, `ThirdParty/CosmosHttp/`, `Security/`, `Packages/` und am Cosmos-Pin nur der Ping geändert. Nicht belegt: Dauer des ersten Abrufs, 1 und 2 vCPUs, Ablehnungsfälle, aktueller `master`.
-- **Uhr unter VMware:** Dieselben Kommentare berichten wiederholt, dass die Netzwerkzeit 1 h hinter der Gastuhr liegt und der Abgleich deshalb abgelehnt wird (mehr als 5 Minuten zurück). Vermutlich liefert die RTC Ortszeit; nicht untersucht.
+- **Uhr unter VMware:** Dieselben Kommentare berichten wiederholt, dass die Netzwerkzeit 1 h hinter der Gastuhr liegt und der Abgleich deshalb abgelehnt wird (mehr als 5 Minuten zurück). Vermutlich liefert die RTC Ortszeit; nicht untersucht. **Nachtrag (#763, 6. Dezember):** untersucht und belegt: VMware reicht die Ortszeit des Hosts als RTC durch; `rtc.diffFromUTC = "0"` behebt es. Messung, Tabelle und Grenzen: [COSMOS_SUPPORT.md](../../COSMOS_SUPPORT.md#vmware-workstation-rtc-zeitzone-und-erster-https-abruf-763-6-dezember-2026).
 - Echte Hardware.
 - Ein öffentliches Serverzertifikat mit ECDSA-Schlüssel (nur die lokale Probe, siehe 3.1).
 - NetSurf mit HTTPS wurde in diesem Block nicht gestartet.
