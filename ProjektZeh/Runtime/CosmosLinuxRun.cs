@@ -430,7 +430,8 @@ internal static unsafe class CosmosLinuxRun
                 // Review 862 Punkt 16: Lesen und Hashen (bis 128 MiB) und Laden macht der Thread des Laufs, nicht die Shell auf der
                 // Ereignisschleife; Fehler dort erscheinen als Statuszeile der Sitzung.
                 HomeGrant? shellHome = PrepareHome(lease, exe, caller, out string? shellNotice);
-                ResultErr started = StartPackageForeground(lease, resolved.Value.Path, argv, envp, shellHome, PrepareSave(lease, exe, caller), shell, packages, shellNotice);
+                ResultErr started = StartPackageForeground(lease, resolved.Value.Path, argv, envp, shellHome, PrepareSave(lease, exe, caller), shell, packages,
+                    JoinNotices(shellNotice, MemoryNotice(lease, exe)));
                 if (started.IsOK())
                 {
                     lease = null; // gehoert jetzt dem Lauf
@@ -447,9 +448,9 @@ internal static unsafe class CosmosLinuxRun
             }
 
             HomeGrant? home = PrepareHome(lease, exe, caller, out string? notice);
-            if (notice != null)
+            if (JoinNotices(notice, MemoryNotice(lease, exe)) is string shown)
             {
-                output.WriteLine(notice);
+                output.WriteLine(shown);
             }
 
             ILinuxFileStore store = MountHome(packageRoot, home, ref envp);
@@ -851,7 +852,7 @@ internal static unsafe class CosmosLinuxRun
             new Thread(() => LoadAndRun(owned, path, windows, home, save, packages)).Start();
             started = true;
             // Das Programm läuft ohne Home trotzdem; ein Text lässt das Menü offen und zeigt ihn in der Statuszeile (Befund 24).
-            return notice;
+            return JoinNotices(notice, MemoryNotice(owned, "/" + path));
         }
         finally
         {
@@ -1195,6 +1196,12 @@ internal static unsafe class CosmosLinuxRun
         content = bytes;
         return 0;
     }
+
+    /// <summary>#966: Warnung, wenn der freie Speicher (Quelle wie die Zeile "[linux-run] Kernel-Reserve … frei") unter <c>memory-mib</c> des Pakets liegt; Hauptschleife, vor dem Start.</summary>
+    private static string? MemoryNotice(ProjektZeh.Packages.PackageIndexLease lease, string exePath)
+        => LinuxMemoryNotice.Low(UserPageTable.FreePages * AddressSpaceMap.PageSize >> 20, PackageOf(exePath, lease)?.MemoryMiB);
+
+    private static string? JoinNotices(string? first, string? second) => first == null ? second : second == null ? first : first + " " + second;
 
     /// <summary>Setzt die Kernel-Reserve (<see cref="ReserveMinPages"/>) beim ersten Programm; Threadkontext, vor jedem Prozess.</summary>
     private static void ReserveKernelPages()

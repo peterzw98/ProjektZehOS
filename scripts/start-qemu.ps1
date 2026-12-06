@@ -67,7 +67,7 @@ if ([string]::IsNullOrWhiteSpace($IsoPath)) {
 }
 $resolvedIso = (Resolve-Path -LiteralPath $IsoPath -ErrorAction Stop).Path
 $cosmos = Get-Command cosmos -ErrorAction Stop
-$runArguments = @('run', '--iso', $resolvedIso, '--arch', 'x64', '--disk', "$diskPath,ahci")
+$runArguments = @('run', '--iso', $resolvedIso, '--arch', 'x64', '--memory', '4096', '--disk', "$diskPath,ahci")
 if ($WaitForDebugger) {
     $runArguments += '--debug'
 }

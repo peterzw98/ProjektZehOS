@@ -43,7 +43,7 @@ Nativer Release-Build und Start ohne Datenlaufwerk:
 
 ```powershell
 cosmos build --project ProjektZeh/ProjektZeh.csproj --arch x64 --config Release
-cosmos run --iso ProjektZeh/output-x64/ProjektZeh.iso --arch x64 -- -action shutdown=poweroff,reboot=reset
+cosmos run --iso ProjektZeh/output-x64/ProjektZeh.iso --arch x64 --memory 4096 -- -action shutdown=poweroff,reboot=reset
 ```
 
 - Hosttests ersetzen keinen Kernelstart. Bei Kerneländerungen den nativen Build und den betroffenen Ablauf in QEMU prüfen. Zum Abschluss einer Funktion Boot, Shell, Eingabe und die betroffenen Desktop-/Dateifunktionen kurz prüfen.
