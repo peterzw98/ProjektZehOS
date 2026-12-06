@@ -6,7 +6,7 @@ Testschluessel) in -p:ZehOSPackageKeyPath gebaut sein (wie bei scripts/test-zeho
 den Bauausgaben von scripts/build-native-package.py: Unterordner "rechner" und "musl" (Beschreibung: pkgs/rechner/README.md).
 Das Skript legt beide Pakete signiert in ein Testrepository auf eine frische Datenplatte (qcow2; vorhandene Images werden nicht
 gelesen) und prueft im Gast:
-  1. pkg native update/install rechner (zieht musl nach), Startmenue "Rechner": erstes Bild (Panel- und Tastenfarben).
+  1. pkg update/install rechner (zieht musl nach), Startmenue "Rechner": erstes Bild (Panel- und Tastenfarben).
   2. Eingabe: 4 und 2 per Maus ergibt dieselbe Ergebniszeile wie 7 * 6 = per Maus (42), danach 6 * 7 per Tastatur ebenso;
      Gegenprobe: ein anderes Ergebnis (7 * 7 =) liefert eine andere Zeile (Bildvergleich der Anzeigefelder).
   3. Schliessen ueber X: Marke "LINUXRUN WINDOW CLOSED", "LINUXRUN END exit 0" innerhalb 5 s nach dem Klick, kein SIGTERM.
@@ -234,8 +234,8 @@ def main() -> int:
             close_wasm(guest, wasm_window(guest, mark, "v1-menue"))
             guest.log("v1: Menue startet Wasm-Rechner, ueber X beendet")
             guest.shell()
-        guest.pkg("native update --from /data/repo1", "Katalog v2 geladen (Generation 1, 2 Pakete).", 300)
-        guest.pkg("native install --from /data/repo1 rechner", "v2 installiert: musl 1.2.6-r3, rechner 2.0.0-r1.", 300)
+        guest.pkg("update --from /data/repo1", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, 2 Pakete).", 300)
+        guest.pkg("install --from /data/repo1 rechner", "rechner 2.0.0-r1 installiert (nativ, mit musl 1.2.6-r3).", 300)
         guest.desktop()
 
         mark, layout = start(guest, "Rechner")

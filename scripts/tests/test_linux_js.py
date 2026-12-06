@@ -64,11 +64,11 @@ class CommandTests(unittest.TestCase):
 
     def test_paketschritte(self):
         schritte = js.package_steps()
-        self.assertEqual([s[0] for s in schritte], ["native update --from /data/testrepo",
-                                                    "native install --from /data/testrepo ladybird",
-                                                    "native resolve /usr/lib/ladybird/bin/js"])
-        self.assertEqual(schritte[0][1], "Katalog v2 geladen (Generation 1, 10 Pakete).")
-        self.assertEqual(schritte[2][1], "v2 resolve usr/lib/ladybird/bin/js: ladybird ")
+        self.assertEqual([s[0] for s in schritte], ["update --from /data/testrepo",
+                                                    "install --from /data/testrepo ladybird",
+                                                    "resolve /usr/lib/ladybird/bin/js"])
+        self.assertEqual(schritte[0][1], "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, 10 Pakete).")
+        self.assertEqual(schritte[2][1], "resolve usr/lib/ladybird/bin/js: ladybird ")
 
     def test_paketweg_passt_zu_n6b(self):
         # Pfad, Paket, Paketzahl und Repo-Ordner muessen zum N6-B-Paketsatz und seiner Gastprobe passen.

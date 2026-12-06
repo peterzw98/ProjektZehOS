@@ -56,7 +56,7 @@ Ein Paket kann neben `entry` eine vom Herausgeber mit `wamrc` übersetzte Fassun
 
 - **Namensregel:** `<entry ohne .wasm>.<aot-abi>.aot` im selben Ordner wie `entry`, etwa `doom.wamr245-aot5-x64-bc-nrz.aot` zu `doom.wasm`.
 - **`<aot-abi>`** ist eine Kernelkonstante (`WasmEngineSelection.AotAbi`), derzeit `wamr245-aot5-x64-bc-nrz`: WAMR 2.4.5, AOT-Formatversion 5, Ziel x86-64, Speicher- und Stackprüfung (`--bounds-checks=1 --stack-bounds-checks=1`, Schalter in `ProjektZeh/Native/AotProbe/fixture/compile-aot.sh`), `nrz`: übersetzt mit dem wamrc-Patch `fixture/wamrc-noredzone.patch` ohne Red Zone; `scripts/build-package.py` prüft das zusätzlich am Ergebnis (`scripts/check-aot-redzone.py`, kein Zugriff unter RSP). Kernel vor diesem Wechsel nutzten die Kennung `wamr245-aot5-x64-bc` (wamrc ohne Patch); solche Dateien lädt ein neuer Kernel nicht mehr. Ein Kernel lädt nur ein `.aot` mit genau seiner Kennung; jede andere Datei mit Endung `.aot` ist für ihn gewöhnliche Paketdatei. Ändert sich WAMR-Version, Format oder Prüfschalter, ändert sich die Kennung, und ältere `.aot` werden ignoriert.
-- **Pflicht zum Start (seit N5-K Stufe 1):** wasm3 ist entfernt; ein v1-Paket startet nur, wenn der Kernel WAMR enthält (Standard; nicht in Recovery, Sicherheits-Recovery und Installer, die ohne Wasm bauen) und die passende Datei im Manifest steht. Fehlt sie, ist sie laut Manifest leer oder größer als 64 MiB, lehnt der Start ab; das Paket bleibt installiert. Die Meldung lautet im Standardbau „<id>: Paket ohne voruebersetzte AOT-Datei (.aot) fuer diesen Kernel; ohne Wasm-Interpreter startet die App nicht. Eine Paketversion mit .aot installiert pkg upgrade <id>, sobald sie veroeffentlicht ist.“; nur ein Kernel mit `-p:ZehOSLinuxRun=true`, der native Pakete startet, nennt statt des letzten Satzes „Native Version: pkg native install <id>“. Sonst liest der Kernel sie mit einem einzigen Dateizugriff vollständig in den Speicher und prüft genau diese Bytes gegen den SHA-256 des Manifests, bei jedem Start. Nur dieser Puffer geht an WAMR. Passen Größe oder Hash nicht, ist der Start wie bei jeder veränderten Paketdatei gesperrt („Paketdatei … wurde veraendert; Start gesperrt.“).
+- **Pflicht zum Start (seit N5-K Stufe 1):** wasm3 ist entfernt; ein v1-Paket startet nur, wenn der Kernel WAMR enthält (Standard; nicht in Recovery, Sicherheits-Recovery und Installer, die ohne Wasm bauen) und die passende Datei im Manifest steht. Fehlt sie, ist sie laut Manifest leer oder größer als 64 MiB, lehnt der Start ab; das Paket bleibt installiert. Die Meldung lautet im Standardbau „<id>: Paket ohne voruebersetzte AOT-Datei (.aot) fuer diesen Kernel; ohne Wasm-Interpreter startet die App nicht. Eine Paketversion mit .aot installiert pkg upgrade <id>, sobald sie veroeffentlicht ist.“; nur ein Kernel mit `-p:ZehOSLinuxRun=true`, der native Pakete startet, nennt statt des letzten Satzes „Native Version: pkg install <id>“ (`pkg install` wählt in diesem Kernel die native Version, siehe „Befehle“). Sonst liest der Kernel sie mit einem einzigen Dateizugriff vollständig in den Speicher und prüft genau diese Bytes gegen den SHA-256 des Manifests, bei jedem Start. Nur dieser Puffer geht an WAMR. Passen Größe oder Hash nicht, ist der Start wie bei jeder veränderten Paketdatei gesperrt („Paketdatei … wurde veraendert; Start gesperrt.“).
 - **Kein Rückfall:** Scheitert das `.aot` (Format, Laden, Speicherobergrenze, Instanziieren, Einstieg) oder trappt es, endet dieser Start mit dem Fehler im Fenster; einen zweiten Versuch gibt es nicht (bis N5-K Stufe 1 lief eine vor dem Instanziieren gescheiterte App unter wasm3). Das serielle Protokoll zeigt jeden Lauf als `WASM Start <id> Laufzeit=aot wamr245-aot5-x64-bc-nrz`.
 - **Nach einem CPU-Fehler unter AOT:** Beendet eine isolierte CPU-Ausnahme im AOT-Code des Moduls einen AOT-Lauf, baut die Hauptschleife WAMR ab (Instanz, Modul, linearer Speicher, Laufzeit; #582), und der nächste Start läuft wieder nativ. Liegt die Ausnahme dagegen außerhalb des AOT-Codes (in WAMR selbst, etwa im Lader oder einem Laufzeithelfer), bleibt WAMRs Laufzeitzustand halb benutzt zurück. Jeder weitere Start endet dann bis zum Neustart vor dem Instanziieren mit `AOT nach CPU-Fehler bis zum Neustart gesperrt` (`zehos_host_aot_guard.h`). Gasttests: `scripts/test-isolation-probe.py` (#DE und #PF im AOT-Code, danach saubere AOT-Läufe) und Szenario `aotfault` in `scripts/test-wasm-doom-desktop.py`.
 - **Ältere Kernel** (vor Etappe E) behandeln das `.aot` als Daten: Das Manifest nimmt beliebige zusätzliche `file`-Zeilen an (`PackageManifest.Parse`), `pkg install` lädt und prüft die Datei wie jede andere, und der Start nutzt nur `entry`. `min-kernel` ist dafür nicht nötig. Die Datei zählt aber gegen die 128 MiB Paketinhalt und vergrößert den Download auch dort.
@@ -100,17 +100,21 @@ Für Tests mit lokalem HTTPS-Repository ergänzt `-p:ZehOSPackageTestCaPath=<PEM
 ## Befehle
 
 ```text
-pkg list                       installierte und im Katalog verfügbare Pakete
-pkg source [<https-URL>/]      Quelle anzeigen oder setzen (Admin)
-pkg update                     signierten Katalog laden (Admin, Hintergrundauftrag)
-pkg install <id>               aus dem Katalog installieren (Admin, Hintergrundauftrag)
-pkg install-local <Ordner>     Paketordner <id>/<version> lokal installieren (Admin)
-pkg upgrade [<id>]             auf Katalogversionen aktualisieren, je Paket einzeln (Admin)
-pkg remove <id>                Paket entfernen (Admin)
-pkg cancel                     Abbruch des laufenden Auftrags dieser Sitzung anfordern
+pkg list                                   installierte und verfügbare Pakete beider Formate, eine Zeile je id und Bestand
+pkg source [<https-URL>/]                  Quelle anzeigen oder setzen (Admin)
+pkg update  [--from <Verzeichnis>]         beide signierten Kataloge laden, catalog und catalog2 (Admin, Hintergrundauftrag)
+pkg install [--from <Verzeichnis>] <id>... aus dem Katalog installieren, Format wählt pkg (Admin, Hintergrundauftrag)
+pkg install-local <Ordner>                 Wasm-Paketordner <id>/<version> lokal installieren (Admin)
+pkg upgrade [--from <Verzeichnis>] [<id>]  auf Katalogversionen aktualisieren, ohne Formatwechsel (Admin)
+pkg remove <id>                            Paket aus jedem Bestand entfernen, in dem es liegt (Admin)
+pkg remove --unused                        automatisch installierte native Pakete ohne Nutzer entfernen (Admin)
+pkg resolve <pfad>                         Pfad im nativen Paketindex nachschlagen (Diagnose)
+pkg cancel                                 Abbruch des laufenden Auftrags dieser Sitzung anfordern
 ```
 
 IPv4 wird beim Boot automatisch per DHCP konfiguriert; ohne DHCP-Server ist `net static` nötig. `install` und `upgrade` laden zuerst den signierten Katalog und brechen bei einem Abruffehler ab. Während des Auftrags erscheint in der aufrufenden Shell eine ersetzbare Statuszeile mit Phase, Paket/Datei, Balken, Prozent und Bytes. Das Ergebnis folgt nach Abschluss automatisch und zusätzlich seriell als `PKG …`. Standardquelle ist `https://packages.pjoter.de/`; `pkg source` setzt bei Bedarf eine eigene HTTPS-Quelle. Gespeicherte eigene Quellen bleiben erhalten. Eine vorherige manuelle Katalogaktualisierung ist nicht erforderlich.
+
+**Welches Format (seit PKG-B):** `pkg` kennt Wasm-Pakete (Format 1, `catalog`) und native Pakete (Format 2, `catalog2`, Abschnitt „Format 2“) unter einer Oberfläche; einen eigenen Befehl `pkg native` gibt es nicht mehr. `pkg install <id>` wählt nativ, wenn der Kernel native Pakete startet (`-p:ZehOSLinuxRun=true`) und `catalog2` die id führt, sonst die Wasm-Version; steht die id nur in `catalog2` und der Kernel startet keine nativen Pakete, meldet `install` das, statt zu installieren ([Entwurf, Abschnitt 4 und 8](superpowers/specs/2026-12-06-pkg-vereinheitlichen.md)). Mehrere ids gehen nativ in einen Wechsel, danach jede Wasm-id einzeln; eine id, die in keinem Katalog steht, bricht den Auftrag vor jeder Änderung ab. `upgrade` wechselt nie das Format, `remove <id>` entfernt aus beiden Beständen (nativ zuerst). Fehlt auf einer Quelle eine Katalogart (HTTP 404, Datei fehlt), meldet `update` „keine Wasm-Pakete“ bzw. „keine nativen Pakete auf dieser Quelle“ statt eines Fehlers; jeder andere Ladefehler bricht `install` und `upgrade` ab. Ergebniszeilen nennen das Format, etwa `doom 2.0.0-r1 installiert (nativ, mit musl 1.2.6-r3).` oder `tetris 0.4.0 installiert.`
 
 ## Paket bauen
 
@@ -217,9 +221,9 @@ er ersetzt keinen Kernel-/Gasttest.
 - Das Startmenü erkennt ein bereits offenes Fenster am Anzeigenamen; Paketnamen sollten deshalb eindeutig sein.
 - Veränderte Paketdateien sperren den Start; `pkg install <id>` derselben Version repariert sie.
 
-## Format 2 (über `pkg native`, noch ohne Programmstart)
+## Format 2 (native Pakete)
 
-Vorarbeit für native Pakete (Laufzeit `linux-x64-v1`, [Plan](superpowers/plans/2026-11-24-ladybird-p-paketdienst-vorarbeit.md), [Entwurf, Abschnitt 7](superpowers/specs/2026-11-24-native-pakete-design.md#7-paketdienst-v2)). Seit N3-B1 erreicht die Shell den Dienst über `pkg native` (Abschnitt „Dienst und Index“); Programmstart (N3-E) und Server (N3-G) sind noch nicht angeschlossen. Alle übrigen `pkg`-Befehle lesen und schreiben weiter nur Version 1. Vertrauen und Signatur sind dieselben wie bei Version 1 (`PackageTrust`).
+Vorarbeit für native Pakete (Laufzeit `linux-x64-v1`, [Plan](superpowers/plans/2026-11-24-ladybird-p-paketdienst-vorarbeit.md), [Entwurf, Abschnitt 7](superpowers/specs/2026-11-24-native-pakete-design.md#7-paketdienst-v2)). Die Shell erreicht den Dienst über die gemeinsamen `pkg`-Befehle (seit PKG-B; vorher `pkg native`, Abschnitt „Dienst und Index“); gestartet werden die Pakete nur in einem Kernel mit `-p:ZehOSLinuxRun=true` (`run --pkg`, Startmenü). Vertrauen und Signatur sind dieselben wie bei Version 1 (`PackageTrust`).
 
 ### Manifest
 
@@ -316,12 +320,12 @@ end
 `PackageService2` (N3-A) verbindet Katalog, Auflösung und Bestand; `PackageIndex2` (N3-B1) ist der Pfadindex der aktiven Menge. Shell (Administratoren für ändernde Befehle, die laufen im Hintergrund wie `pkg install`):
 
 ```text
-pkg native list                                      aktive Menge (angefordert/automatisch, Update), Katalog v2
-pkg native resolve <pfad>                            Pfad im Index: Paket, Version, Größe, ausführbar
-pkg native update  [--from <Verzeichnis>]            catalog2 + catalog2.sig laden
-pkg native install [--from <Verzeichnis>] <id>...    Zielmenge samt Abhängigkeiten, ein Wechsel von active2
-pkg native upgrade [--from <Verzeichnis>]            alle neueren Katalogversionen in einem Wechsel
-pkg native remove <id> | --unused                    Entfernen, Abhängigkeiten geschützt
+pkg list                                   aktive Menge (angefordert/automatisch, Update) neben dem Wasm-Bestand, Katalog v2
+pkg resolve <pfad>                         Pfad im Index: Paket, Version, Größe, ausführbar
+pkg update  [--from <Verzeichnis>]         catalog2 + catalog2.sig laden (neben catalog)
+pkg install [--from <Verzeichnis>] <id>... native ids: Zielmenge samt Abhängigkeiten, ein Wechsel von active2
+pkg upgrade [--from <Verzeichnis>] [<id>]  alle neueren Katalogversionen in einem Wechsel (mit id: nur diese, ohne sie zu „angefordert“ zu machen)
+pkg remove <id> | --unused                 Entfernen, Abhängigkeiten geschützt
 ```
 
 Ohne `--from` gilt die HTTPS-Quelle von Version 1 (`pkg source`), `catalog2` liegt dort neben `catalog`. Mit `--from` ist die Quelle ein lokales Verzeichnis im Layout von `scripts/package2.py`. Vertraut wird in beiden Fällen nur die Signatur.

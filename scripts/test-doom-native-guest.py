@@ -3,7 +3,7 @@
 
 ISO und --key wie bei scripts/test-rechner-native-guest.py (-p:ZehOSWasm=true -p:ZehOSLinuxRun=true, Testschluessel in
 -p:ZehOSPackageKeyPath). --build ist der Ordner mit den Bauausgaben "doom" und "musl". Pruefungen im Gast:
-  1. pkg native update/install doom (zieht musl nach), Startmenue "Doom": Marke "LINUXRUN BEGIN /usr/bin/doom", erstes Bild
+  1. pkg update/install doom (zieht musl nach), Startmenue "Doom": Marke "LINUXRUN BEGIN /usr/bin/doom", erstes Bild
      (Fenster erscheint, viele Farben, Bild aendert sich von selbst: Titel/Demo laeuft).
   2. Eingabe: Menue (Rueckschritt), dreimal Enter startet E1M1; Vorwaertslaufen aendert die 3D-Ansicht.
   3. Zeigerfang: erster Klick ins Bild faengt ein, Bewegung nach rechts dreht die Ansicht; Esc gibt frei (Bewegung ohne Klick
@@ -149,8 +149,8 @@ def main() -> int:
         guest.connect()
         guest.login(first=True)
         guest.shell()
-        guest.pkg("native update --from /data/repo1", "Katalog v2 geladen (Generation 1, 2 Pakete).", 300)
-        guest.pkg("native install --from /data/repo1 doom", "v2 installiert: musl 1.2.6-r3, doom 2.0.0-r1.", 600)
+        guest.pkg("update --from /data/repo1", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, 2 Pakete).", 300)
+        guest.pkg("install --from /data/repo1 doom", "doom 2.0.0-r1 installiert (nativ, mit musl 1.2.6-r3).", 600)
         guest.desktop()
         base = Picture(guest.shot("desktop-leer"))
 
