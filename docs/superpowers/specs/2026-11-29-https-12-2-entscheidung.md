@@ -182,7 +182,7 @@ Aufwände sind Schätzungen eines Agenten, keine Messungen.
 
 - **Beleg:** `Network/Sntp.cs` (nicht authentifiziert, Schutz nur über den zufälligen Originate-Wert), `SystemClock`/`ClockCorrection`: plausibel von Bundle-Stand bis 15 Jahre danach, höchstens 5 Minuten zurück bei plausibler Uhr; Server `pool.ntp.org`, bis zu drei Versuche je Lauf der Netzautomatik.
 - **Risiko:** Mit plausibler RTC kann ein Angreifer auf dem Pfad die Uhr vorstellen (Ausfall) oder höchstens 5 Minuten zurücknehmen. Mit unplausibler RTC kann er jede Zeit ab dem Bundle-Stand setzen und seitdem abgelaufene Zertifikate wiederbeleben. Eine RTC, die plausibel nachgeht (Monate, aber nach dem 25.09.2026), akzeptiert abgelaufene Zertifikate, bis ein Abgleich sie vorstellt.
-- **VMware:** Geht die Uhr dort wie berichtet 1 h vor (3.4), bleibt sie falsch, weil der Abgleich den Rückschritt ablehnt. Zertifikate gelten damit eine Stunde früher als abgelaufen oder gültig. Kandidat: die VM mit UTC-RTC starten (VMX-Einstellung in `scripts/start-vmware.ps1`, ungeprüft); eigener Block.
+- **VMware:** Geht die Uhr dort wie berichtet 1 h vor (3.4), bleibt sie falsch, weil der Abgleich den Rückschritt ablehnt. Zertifikate gelten damit eine Stunde früher als abgelaufen oder gültig. Die VM mit UTC-RTC zu starten (`rtc.diffFromUTC = "0"` in `scripts/start-vmware.ps1`) ist seit #763 unter Linux gemessen (siehe `docs/COSMOS_SUPPORT.md`), unter Windows nicht.
 - **Möglichkeiten:** Untergrenze auf das Baudatum anheben (klein, verengt das Fenster); Roughtime (signierte Antworten, Serverangebot klein); NTS (TLS-Exporter und AEAD-Verfahren, deren Verfügbarkeit in BouncyCastle erst zu prüfen wäre).
 
 ### 5.4 Public-Suffix-Liste
