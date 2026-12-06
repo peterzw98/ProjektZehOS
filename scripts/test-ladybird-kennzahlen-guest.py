@@ -12,7 +12,7 @@ Zwei Schritte, damit die Paketinstallation (Minuten) nicht in jeder Messung stec
 PSS zählt nur die Seiten der Prozesse; Seitentabellen, Kernelstacks und Kernelpuffer des Laufs fehlen darin. frames_mib (freie
 Benutzerframes vorher minus nachher, beide mit offenem Terminal) enthält sie, dazu alles, was der Desktop in der Zeit belegt.
 
-Braucht eine ISO mit -p:ZehOSWasm=true -p:ZehOSLinuxRun=true -p:ZehOSLinuxKillProbe=true (Shellbefehl lbprobe mit "pss") und dem
+Braucht eine ISO mit -p:ZehOSLinuxRun=true -p:ZehOSLinuxKillProbe=true (Shellbefehl lbprobe mit "pss") und dem
 Herausgeberschlüssel des Testrepos. Die Fenstergeometrie folgt Chrome P1 (Fenster 798x519, darunter Leiste 44 Zeilen, Seite 798x475; Seitenursprung aus
 test-ladybird-window-guest.py, Link bei 120,55 auf der Seite); Referenz static.html 798x475 oder 798x519 (dann wird auf die Seite geschnitten). Ergebnisse als JSON-Zeilen in <work>/ergebnisse.jsonl.
 Die Startzeit läuft vom Enter im Startmenü bis zur ersten ZEHOS_FRAME-Ausgabe in den dekodierten LINUXRUN-OUT-Zeilen (Abfrage alle

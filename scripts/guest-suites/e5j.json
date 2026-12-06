@@ -90,46 +90,6 @@
     "timeout": 1800
   },
   {
-    "name": "isolation-leer",
-    "cmd": [
-      "{python}",
-      "scripts/test-isolation-probe.py",
-      "--iso",
-      "{isoiso}",
-      "--accel",
-      "kvm",
-      "--runs",
-      "5"
-    ],
-    "timeout": 1800
-  },
-  {
-    "name": "isolation-neg-leer",
-    "cmd": [
-      "{python}",
-      "scripts/test-isolation-probe.py",
-      "--iso",
-      "{isoneg}",
-      "--accel",
-      "kvm",
-      "--negative"
-    ],
-    "timeout": 1800
-  },
-  {
-    "name": "isolation-nmi-leer",
-    "cmd": [
-      "{python}",
-      "scripts/test-isolation-probe.py",
-      "--iso",
-      "{isonmi}",
-      "--accel",
-      "kvm",
-      "--nmi"
-    ],
-    "timeout": 1800
-  },
-  {
     "name": "classicube-leer",
     "cmd": [
       "{python}",
@@ -182,55 +142,6 @@
       "{isomain}",
       "--accel",
       "kvm"
-    ],
-    "env": {
-      "ZEHOS_QEMU_SMP": "4"
-    },
-    "timeout": 1800
-  },
-  {
-    "name": "isolation-smp4",
-    "cmd": [
-      "{python}",
-      "scripts/test-isolation-probe.py",
-      "--iso",
-      "{isoiso}",
-      "--accel",
-      "kvm",
-      "--runs",
-      "5"
-    ],
-    "env": {
-      "ZEHOS_QEMU_SMP": "4"
-    },
-    "timeout": 1800
-  },
-  {
-    "name": "isolation-neg-smp4",
-    "cmd": [
-      "{python}",
-      "scripts/test-isolation-probe.py",
-      "--iso",
-      "{isoneg}",
-      "--accel",
-      "kvm",
-      "--negative"
-    ],
-    "env": {
-      "ZEHOS_QEMU_SMP": "4"
-    },
-    "timeout": 1800
-  },
-  {
-    "name": "isolation-nmi-smp4",
-    "cmd": [
-      "{python}",
-      "scripts/test-isolation-probe.py",
-      "--iso",
-      "{isonmi}",
-      "--accel",
-      "kvm",
-      "--nmi"
     ],
     "env": {
       "ZEHOS_QEMU_SMP": "4"

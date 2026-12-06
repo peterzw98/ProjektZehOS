@@ -48,24 +48,6 @@
     "note": "SMP_PROBE (alle Schritte, ISO mit ZehOSSmpProbe=true)"
   },
   {
-    "name": "1-kvm-isolation",
-    "cmd": [
-      "{python}",
-      "scripts/test-isolation-probe.py",
-      "--iso",
-      "{isoisol}",
-      "--accel",
-      "kvm",
-      "--runs",
-      "2"
-    ],
-    "env": {
-      "ZEHOS_QEMU_SMP": "1"
-    },
-    "timeout": 1800,
-    "note": "Isolation positiv, 2 Laeufe"
-  },
-  {
     "name": "1-kvm-shutdown",
     "cmd": [
       "{python}",
@@ -242,24 +224,6 @@
     },
     "timeout": 1800,
     "note": "SMP_PROBE (alle Schritte, ISO mit ZehOSSmpProbe=true)"
-  },
-  {
-    "name": "2-kvm-isolation",
-    "cmd": [
-      "{python}",
-      "scripts/test-isolation-probe.py",
-      "--iso",
-      "{isoisol}",
-      "--accel",
-      "kvm",
-      "--runs",
-      "2"
-    ],
-    "env": {
-      "ZEHOS_QEMU_SMP": "2"
-    },
-    "timeout": 1800,
-    "note": "Isolation positiv, 2 Laeufe"
   },
   {
     "name": "2-kvm-shutdown",
@@ -440,24 +404,6 @@
     "note": "SMP_PROBE (alle Schritte, ISO mit ZehOSSmpProbe=true)"
   },
   {
-    "name": "4-kvm-isolation",
-    "cmd": [
-      "{python}",
-      "scripts/test-isolation-probe.py",
-      "--iso",
-      "{isoisol}",
-      "--accel",
-      "kvm",
-      "--runs",
-      "2"
-    ],
-    "env": {
-      "ZEHOS_QEMU_SMP": "4"
-    },
-    "timeout": 1800,
-    "note": "Isolation positiv, 2 Laeufe"
-  },
-  {
     "name": "4-kvm-shutdown",
     "cmd": [
       "{python}",
@@ -634,24 +580,6 @@
     },
     "timeout": 1800,
     "note": "SMP_PROBE (alle Schritte, ISO mit ZehOSSmpProbe=true)"
-  },
-  {
-    "name": "4c2t2-kvm-isolation",
-    "cmd": [
-      "{python}",
-      "scripts/test-isolation-probe.py",
-      "--iso",
-      "{isoisol}",
-      "--accel",
-      "kvm",
-      "--runs",
-      "2"
-    ],
-    "env": {
-      "ZEHOS_QEMU_SMP": "4,cores=2,threads=2"
-    },
-    "timeout": 1800,
-    "note": "Isolation positiv, 2 Laeufe"
   },
   {
     "name": "4c2t2-kvm-shutdown",
@@ -832,24 +760,6 @@
     "note": "SMP_PROBE (alle Schritte, ISO mit ZehOSSmpProbe=true)"
   },
   {
-    "name": "8c4t2-kvm-isolation",
-    "cmd": [
-      "{python}",
-      "scripts/test-isolation-probe.py",
-      "--iso",
-      "{isoisol}",
-      "--accel",
-      "kvm",
-      "--runs",
-      "2"
-    ],
-    "env": {
-      "ZEHOS_QEMU_SMP": "8,cores=4,threads=2"
-    },
-    "timeout": 1800,
-    "note": "Isolation positiv, 2 Laeufe"
-  },
-  {
     "name": "8c4t2-kvm-shutdown",
     "cmd": [
       "{python}",
@@ -1026,24 +936,6 @@
     },
     "timeout": 3600,
     "note": "SMP_PROBE (alle Schritte, ISO mit ZehOSSmpProbe=true)"
-  },
-  {
-    "name": "1-tcg-isolation",
-    "cmd": [
-      "{python}",
-      "scripts/test-isolation-probe.py",
-      "--iso",
-      "{isoisol}",
-      "--accel",
-      "tcg",
-      "--runs",
-      "2"
-    ],
-    "env": {
-      "ZEHOS_QEMU_SMP": "1"
-    },
-    "timeout": 3600,
-    "note": "Isolation positiv, 2 Laeufe"
   },
   {
     "name": "1-tcg-shutdown",
@@ -1228,24 +1120,6 @@
     "note": "SMP_PROBE (alle Schritte, ISO mit ZehOSSmpProbe=true)"
   },
   {
-    "name": "2-tcg-isolation",
-    "cmd": [
-      "{python}",
-      "scripts/test-isolation-probe.py",
-      "--iso",
-      "{isoisol}",
-      "--accel",
-      "tcg",
-      "--runs",
-      "2"
-    ],
-    "env": {
-      "ZEHOS_QEMU_SMP": "2"
-    },
-    "timeout": 3600,
-    "note": "Isolation positiv, 2 Laeufe"
-  },
-  {
     "name": "2-tcg-shutdown",
     "cmd": [
       "{python}",
@@ -1426,24 +1300,6 @@
     },
     "timeout": 3600,
     "note": "SMP_PROBE (alle Schritte, ISO mit ZehOSSmpProbe=true)"
-  },
-  {
-    "name": "4-tcg-isolation",
-    "cmd": [
-      "{python}",
-      "scripts/test-isolation-probe.py",
-      "--iso",
-      "{isoisol}",
-      "--accel",
-      "tcg",
-      "--runs",
-      "2"
-    ],
-    "env": {
-      "ZEHOS_QEMU_SMP": "4"
-    },
-    "timeout": 3600,
-    "note": "Isolation positiv, 2 Laeufe"
   },
   {
     "name": "4-tcg-shutdown",
@@ -1628,24 +1484,6 @@
     "note": "SMP_PROBE (alle Schritte, ISO mit ZehOSSmpProbe=true)"
   },
   {
-    "name": "4c2t2-tcg-isolation",
-    "cmd": [
-      "{python}",
-      "scripts/test-isolation-probe.py",
-      "--iso",
-      "{isoisol}",
-      "--accel",
-      "tcg",
-      "--runs",
-      "2"
-    ],
-    "env": {
-      "ZEHOS_QEMU_SMP": "4,cores=2,threads=2"
-    },
-    "timeout": 3600,
-    "note": "Isolation positiv, 2 Laeufe"
-  },
-  {
     "name": "4c2t2-tcg-shutdown",
     "cmd": [
       "{python}",
@@ -1826,24 +1664,6 @@
     },
     "timeout": 3600,
     "note": "SMP_PROBE (alle Schritte, ISO mit ZehOSSmpProbe=true)"
-  },
-  {
-    "name": "8c4t2-tcg-isolation",
-    "cmd": [
-      "{python}",
-      "scripts/test-isolation-probe.py",
-      "--iso",
-      "{isoisol}",
-      "--accel",
-      "tcg",
-      "--runs",
-      "2"
-    ],
-    "env": {
-      "ZEHOS_QEMU_SMP": "8,cores=4,threads=2"
-    },
-    "timeout": 3600,
-    "note": "Isolation positiv, 2 Laeufe"
   },
   {
     "name": "8c4t2-tcg-shutdown",

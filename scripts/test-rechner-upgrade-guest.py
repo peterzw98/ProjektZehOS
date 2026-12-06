@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Gastprobe N3-Z Punkt 2 (b): ein laufender Rechner (v2-Paket, Release r1) rechnet nach der Aktivierung von r2 weiter.
 
-Aufbau wie test-rechner-native-guest.py (ISO mit -p:ZehOSWasm=true -p:ZehOSLinuxRun=true, Testschluessel, --build mit den
+Aufbau wie test-rechner-native-guest.py (ISO mit -p:ZehOSLinuxRun=true, Testschluessel, --build mit den
 Bauausgaben rechner/ und musl/). Das Skript erzeugt aus der Bauausgabe zusaetzlich einen Release r2 (nur manifest.toml: release = 2,
 gleiche Dateien) und legt zwei Testrepositories an: repo1 (Katalog Generation 1, rechner r1) und repo2 (Generation 2, rechner r2).
 Im Gast:

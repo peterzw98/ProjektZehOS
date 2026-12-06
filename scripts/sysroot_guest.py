@@ -85,7 +85,7 @@ def ran(guest, command: str, status: str = "exit 0") -> str:
 def main(kind: str) -> int:
     project = PROJECTS[kind]
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--iso", type=Path, required=True, help="ISO mit -p:ZehOSWasm=true -p:ZehOSLinuxRun=true und oeffentlichem Schluessel")
+    parser.add_argument("--iso", type=Path, required=True, help="ISO mit -p:ZehOSLinuxRun=true und oeffentlichem Schluessel")
     parser.add_argument("--key", type=Path, required=True, help="privater Testschluessel (PEM)")
     parser.add_argument("--out", type=Path, required=True, help="Bauausgaben: Ordner mit musl, libcxx und sysroot (assemble-sysroot)")
     parser.add_argument("--image", required=True, help="Builder-Image (name:tag oder name@sha256:...)")

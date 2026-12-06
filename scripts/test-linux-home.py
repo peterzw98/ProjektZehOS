@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Gastprobe N7-home: dauerhaftes ~/.<paket> und ~/Downloads eines nativen Programms (Paket v2 mit capability=files) unter QEMU.
 
-ISO wie scripts/test-linux-save.py (-p:ZehOSLinuxRun=true -p:ZehOSWasm=true, oeffentlicher Testschluessel in -p:ZehOSPackageKeyPath).
+ISO wie scripts/test-linux-save.py (-p:ZehOSLinuxRun=true, oeffentlicher Testschluessel in -p:ZehOSPackageKeyPath).
 Das Programm kommt aus experiments/LinuxAbi (Satz n7home, build.sh mit musl-gcc). Frische Datenplatte (qcow2 aus vvfat, vorhandene Images
 werden nicht gelesen) mit Paket "homer" (capability=files) und "nohomer" (dasselbe Programm ohne die Faehigkeit).
 Ablauf nach der Anmeldung des Testkontos:

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Gastprobe N5-E: Doom nativ (pkgs/doom, Paket v2 mit entry) ueber das Startmenue des ZehOS-Desktops unter QEMU.
 
-ISO und --key wie bei scripts/test-rechner-native-guest.py (-p:ZehOSWasm=true -p:ZehOSLinuxRun=true, Testschluessel in
+ISO und --key wie bei scripts/test-rechner-native-guest.py (-p:ZehOSLinuxRun=true, Testschluessel in
 -p:ZehOSPackageKeyPath). --build ist der Ordner mit den Bauausgaben "doom" und "musl". Pruefungen im Gast:
   1. pkg native update/install doom (zieht musl nach), Startmenue "Doom": Marke "LINUXRUN BEGIN /usr/bin/doom", erstes Bild
      (Fenster erscheint, viele Farben, Bild aendert sich von selbst: Titel/Demo laeuft).

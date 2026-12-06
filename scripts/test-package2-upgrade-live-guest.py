@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Gastprobe N3-B2/B3: Upgrade eines Pakets, waehrend ein Programm aus diesem Paket laeuft.
 
-ISO wie fuer scripts/test-package2-guest.py (-p:ZehOSWasm=true, -p:ZehOSLinuxRun=true, oeffentlicher Teil von --key in
+ISO wie fuer scripts/test-package2-guest.py (-p:ZehOSLinuxRun=true, oeffentlicher Teil von --key in
 -p:ZehOSPackageKeyPath, ausschliesslich Testschluessel). Frische Datenplatte (qcow2 aus vvfat), vorhandene Images werden nicht gelesen:
   /data/repo1  lang 1.0.0-r1, Katalog Generation 1
   /data/repo2  dasselbe plus lang 1.0.0-r2, Katalog Generation 2

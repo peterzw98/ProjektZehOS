@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Gastprobe N5-D: Rechner nativ (pkgs/rechner, Paket v2 mit entry) ueber das Startmenue des ZehOS-Desktops unter QEMU.
 
-Das ISO muss mit -p:ZehOSWasm=true -p:ZehOSLinuxRun=true und dem oeffentlichen Gegenstueck von --key (ausschliesslich
+Das ISO muss mit -p:ZehOSLinuxRun=true und dem oeffentlichen Gegenstueck von --key (ausschliesslich
 Testschluessel) in -p:ZehOSPackageKeyPath gebaut sein (wie bei scripts/test-zehos-window-guest.py). --build ist der Ordner mit
 den Bauausgaben von scripts/build-native-package.py: Unterordner "rechner" und "musl" (Beschreibung: pkgs/rechner/README.md).
 Das Skript legt beide Pakete signiert in ein Testrepository auf eine frische Datenplatte (qcow2; vorhandene Images werden nicht

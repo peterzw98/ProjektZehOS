@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Gastprobe N3-E (Vorarbeit): dynamisch gelinktes Paketprogramm mit gemeinsamer Bibliothek ueber "run --pkg".
 
-Wie scripts/test-package2-guest.py (ISO mit -p:ZehOSWasm=true -p:ZehOSLinuxRun=true und dem oeffentlichen Gegenstueck von --key
+Wie scripts/test-package2-guest.py (ISO mit -p:ZehOSLinuxRun=true und dem oeffentlichen Gegenstueck von --key
 in -p:ZehOSPackageKeyPath), aber mit einem echten musl als Testpaket, bis N3-D den Sysroot liefert. Das Skript baut mit musl-gcc
 (oder --cc) und legt die Programme in signierte v2-Pakete auf einer frischen Datenplatte; ein Gast-Dateibuendel gibt es nicht,
 Interpreter und Bibliotheken kommen nur aus dem Paketbestand:

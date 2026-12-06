@@ -9,7 +9,7 @@ Paket kommen), dann das Programm: SDL_Init(SDL_INIT_VIDEO) mit dem Hint SDL_VIDE
 Tastatur- und Mausereignisse gibt es mit dem Treiber dummy nicht. Das Programm nennt nach SDL_Init alle geladenen
 Bibliotheken (dl_iterate_phdr): libSDL3.so.0 steht dort nur, wenn sdl2-compat sie per dlopen gefunden hat.
 
-Das ISO muss mit -p:ZehOSWasm=true -p:ZehOSLinuxRun=true und dem oeffentlichen Gegenstueck von --key (nur Testschluessel)
+Das ISO muss mit -p:ZehOSLinuxRun=true und dem oeffentlichen Gegenstueck von --key (nur Testschluessel)
 in -p:ZehOSPackageKeyPath gebaut sein. --out: Ordner mit den Bauausgaben von build-native-package.py. CPU-Zahl ueber
 ZEHOS_QEMU_SMP. Protokolle unter .tools/sdl2compat-guest/.
 """

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Gastprobe N5-F: ClassiCube nativ (pkgs/classicube, Paket v2 mit entry) ueber das Startmenue des ZehOS-Desktops unter QEMU.
 
-Das ISO muss mit -p:ZehOSWasm=true -p:ZehOSLinuxRun=true und dem oeffentlichen Gegenstueck von --key (ausschliesslich
+Das ISO muss mit -p:ZehOSLinuxRun=true und dem oeffentlichen Gegenstueck von --key (ausschliesslich
 Testschluessel) in -p:ZehOSPackageKeyPath gebaut sein. --build ist der Ordner mit den Bauausgaben von
 scripts/build-native-package.py: Unterordner "classicube" und "musl" (pkgs/classicube/README.md). Die Schritte sind fuer
 die feste Welt der Testfassung abgestimmt (Rezeptkopie mit TEST=1: Seed 1 und Messanzeige im Chat).

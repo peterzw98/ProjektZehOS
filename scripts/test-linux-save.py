@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Gastprobe N5-B: App-Speicher /save eines nativen Programms (Paket v2 mit capability=storage) im ZehOS-Desktop unter QEMU.
 
-Das ISO muss mit -p:ZehOSLinuxRun=true -p:ZehOSWasm=true und dem oeffentlichen Gegenstueck von --key (ausschliesslich Testschluessel)
+Das ISO muss mit -p:ZehOSLinuxRun=true und dem oeffentlichen Gegenstueck von --key (ausschliesslich Testschluessel)
 in -p:ZehOSPackageKeyPath (Rohschluessel, Base64 der 32 Byte, nicht PEM) gebaut sein. Das Programm kommt aus experiments/LinuxAbi (Satz n5save, build.sh mit musl-gcc).
 Das Skript baut mit scripts/package2.py ein lokales Repository auf einer frischen Datenplatte (qcow2 aus vvfat, vorhandene Images
 werden nicht gelesen): Paket "saver" mit capability=storage und Paket "nosaver" (dasselbe Programm unter anderem Namen ohne die Faehigkeit).

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Gastprobe N5-G: NetSurf nativ (pkgs/netsurf, Paket v2 mit entry) ueber das Startmenue des ZehOS-Desktops unter QEMU.
 
-Das ISO muss mit -p:ZehOSWasm=true -p:ZehOSLinuxRun=true und dem oeffentlichen Gegenstueck von --key (ausschliesslich
+Das ISO muss mit -p:ZehOSLinuxRun=true und dem oeffentlichen Gegenstueck von --key (ausschliesslich
 Testschluessel) in -p:ZehOSPackageKeyPath gebaut sein (wie bei scripts/test-rechner-native-guest.py). --build ist der Ordner
 mit den Bauausgaben von scripts/build-native-package.py: Unterordner netsurf, musl, libcurl, ca-certificates.
 Das Skript erzeugt eine Test-CA (openssl), haengt sie an das Zertifikatspaket des Testrepositorys (nur dort, nie ins echte Paket),

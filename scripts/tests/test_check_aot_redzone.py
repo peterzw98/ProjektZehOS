@@ -8,7 +8,6 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / 'scripts' / 'check-aot-redzone.py'
-FIXTURES = ROOT / 'ProjektZeh' / 'Native' / 'AotProbe'
 spec = importlib.util.spec_from_file_location('check_aot_redzone', SCRIPT)
 tool = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tool)
@@ -65,13 +64,6 @@ class ObjdumpTests(unittest.TestCase):
         code, out, _ = self.run_main(self.write(ABOVE + RET))
         self.assertEqual(code, 0)
         self.assertIn('0 Zugriffe unter RSP', out)
-
-    def test_committed_probe_fixtures_have_no_red_zone(self):
-        # Die Probe-Fixtures stammen vom zugelassenen wamrc (fixture/README.md); ein Rueckfall auf ein wamrc ohne Patch
-        # oder ein falsch erzeugtes Fixture faellt hier auf.
-        code, out, error = self.run_main(FIXTURES / 'aot_fixture_data.c', FIXTURES / 'aot_runtime_fixture_data.c')
-        self.assertEqual(code, 0, out + error)
-        self.assertEqual(out.count(': 0 Zugriffe unter RSP'), 3, out)
 
     def test_missing_file_is_an_input_error(self):
         code, _, error = self.run_main(Path(tempfile.gettempdir()) / 'gibt-es-nicht.aot')

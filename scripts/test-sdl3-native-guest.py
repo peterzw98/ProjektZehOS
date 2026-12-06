@@ -8,7 +8,7 @@ frischen Datenplatte. Im Gast: native install, "ld-musl --list" (libSDL3.so.0 mu
 Programm: SDL_Init(SDL_INIT_VIDEO) mit dem Hint SDL_VIDEO_DRIVER=dummy, SDL_GetCurrentVideoDriver() muss "dummy" melden,
 ein Fenster mit Framebuffer wird angelegt und einmal gezeigt.
 
-Das ISO muss mit -p:ZehOSWasm=true -p:ZehOSLinuxRun=true und dem oeffentlichen Gegenstueck von --key (nur Testschluessel)
+Das ISO muss mit -p:ZehOSLinuxRun=true und dem oeffentlichen Gegenstueck von --key (nur Testschluessel)
 in -p:ZehOSPackageKeyPath gebaut sein. --out: Ordner mit den Bauausgaben von build-native-package.py (musl, musl-dev,
 libzehos, libzehos-dev, sdl3, sdl3-dev). CPU-Zahl ueber ZEHOS_QEMU_SMP. Protokolle unter .tools/sdl3-guest/.
 """

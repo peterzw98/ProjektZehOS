@@ -15,7 +15,7 @@ libzehos und sdl3 auf eine frische Datenplatte. Im Gast:
      "LINUXRUN WINDOW CLOSED", kein Signal.
   4. Wiederstart aus dem Menue: wieder Bild und Schliessen wie in 2 und 3.
 
-ISO und Argumente wie test-sdl3-native-guest.py (-p:ZehOSWasm=true -p:ZehOSLinuxRun=true, oeffentlicher Testschluessel in
+ISO und Argumente wie test-sdl3-native-guest.py (-p:ZehOSLinuxRun=true, oeffentlicher Testschluessel in
 -p:ZehOSPackageKeyPath). CPU-Zahl ueber ZEHOS_QEMU_SMP. Protokolle und Bildschirmfotos unter .tools/sdl3-guest/.
 """
 import argparse
