@@ -87,7 +87,7 @@ Ein folgender `fetch` gegen `packages.pjoter.de` gelang jeweils. Im Produktions-
 ### 3.4 Nicht geprüft
 
 - **VMware: offen, in diesem Block kein Lauf.** Vorhandene Nachweise aus [#719](https://github.com/peterzw98/ProjektZehOS/issues/719) vom 26.11. (andere Agenten und Lars, nicht hier wiederholt): VMware Workstation unter Linux, UEFI, 4 vCPUs, `e1000e`, NAT, Stand 5e3c29c0 (0.6.150): `pkg update` lädt den Katalog, `doom` installiert. Seitdem hat sich in `Network/`, `ThirdParty/CosmosHttp/`, `Security/`, `Packages/` und am Cosmos-Pin nur der Ping geändert. Nicht belegt: Dauer des ersten Abrufs, 1 und 2 vCPUs, Ablehnungsfälle, aktueller `master`.
-- **Uhr unter VMware:** Dieselben Kommentare berichten wiederholt, dass die Netzwerkzeit 1 h hinter der Gastuhr liegt und der Abgleich deshalb abgelehnt wird (mehr als 5 Minuten zurück). Vermutlich liefert die RTC Ortszeit; nicht untersucht.
+- **Uhr unter VMware:** Dieselben Kommentare berichten wiederholt, dass die Netzwerkzeit 1 h hinter der Gastuhr liegt und der Abgleich deshalb abgelehnt wird (mehr als 5 Minuten zurück). Vermutlich liefert die RTC Ortszeit; nicht untersucht. **Nachtrag (#763, 6. Dezember):** untersucht und belegt: VMware reicht die Ortszeit des Hosts als RTC durch; `rtc.diffFromUTC = "0"` behebt es. Messung, Tabelle und Grenzen: [COSMOS_SUPPORT.md](../../COSMOS_SUPPORT.md#vmware-workstation-rtc-zeitzone-und-erster-https-abruf-763-6-dezember-2026).
 - Echte Hardware.
 - Ein öffentliches Serverzertifikat mit ECDSA-Schlüssel (nur die lokale Probe, siehe 3.1).
 - NetSurf mit HTTPS wurde in diesem Block nicht gestartet.
@@ -182,7 +182,7 @@ Aufwände sind Schätzungen eines Agenten, keine Messungen.
 
 - **Beleg:** `Network/Sntp.cs` (nicht authentifiziert, Schutz nur über den zufälligen Originate-Wert), `SystemClock`/`ClockCorrection`: plausibel von Bundle-Stand bis 15 Jahre danach, höchstens 5 Minuten zurück bei plausibler Uhr; Server `pool.ntp.org`, bis zu drei Versuche je Lauf der Netzautomatik.
 - **Risiko:** Mit plausibler RTC kann ein Angreifer auf dem Pfad die Uhr vorstellen (Ausfall) oder höchstens 5 Minuten zurücknehmen. Mit unplausibler RTC kann er jede Zeit ab dem Bundle-Stand setzen und seitdem abgelaufene Zertifikate wiederbeleben. Eine RTC, die plausibel nachgeht (Monate, aber nach dem 25.09.2026), akzeptiert abgelaufene Zertifikate, bis ein Abgleich sie vorstellt.
-- **VMware:** Geht die Uhr dort wie berichtet 1 h vor (3.4), bleibt sie falsch, weil der Abgleich den Rückschritt ablehnt. Zertifikate gelten damit eine Stunde früher als abgelaufen oder gültig. Kandidat: die VM mit UTC-RTC starten (VMX-Einstellung in `scripts/start-vmware.ps1`, ungeprüft); eigener Block.
+- **VMware:** Geht die Uhr dort wie berichtet 1 h vor (3.4), bleibt sie falsch, weil der Abgleich den Rückschritt ablehnt. Zertifikate gelten damit eine Stunde früher als abgelaufen oder gültig. Die VM mit UTC-RTC zu starten (`rtc.diffFromUTC = "0"` in `scripts/start-vmware.ps1`) ist seit #763 unter Linux gemessen (siehe `docs/COSMOS_SUPPORT.md`), unter Windows nicht.
 - **Möglichkeiten:** Untergrenze auf das Baudatum anheben (klein, verengt das Fenster); Roughtime (signierte Antworten, Serverangebot klein); NTS (TLS-Exporter und AEAD-Verfahren, deren Verfügbarkeit in BouncyCastle erst zu prüfen wäre).
 
 ### 5.4 Public-Suffix-Liste
