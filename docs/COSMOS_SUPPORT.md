@@ -21,7 +21,7 @@ Der Linux-Lauf belegt im Leerlauf keinen zusätzlichen Heap; der Mehrbedarf von 
 (`TotalPageCount` 122 774 gegen 121 817). Die Bootzeit unter KVM liegt im Rauschen; unter TCG im Median etwa 0,4 s länger. Gelesen wurden die Seitenzähler per QMP
 (`x`) aus dem Statikblock von `PageAllocator` (`FreePageCount` +0x10, `TotalPageCount` +0x08, Offsets aus `AllocPages` des gebauten ELF), ohne Probe-Build.
 Nicht geprüft: VMware und echte Hardware. Dort gilt zusätzlich der serielle Spiegel `LINUXRUN OUT` ([Linux-ABI](LINUX_ABI.md)): An einer echten seriellen Schnittstelle
-kostet jede Programmausgabe Zeit mit gesperrten Interrupts; er ist jetzt auch im Release-Bau aktiv.
+kostet jede Programmausgabe Zeit mit gesperrten Interrupts; er ist deshalb nur in Prüfbauten an (explizit `-p:ZehOSLinuxRun=true` oder Probe), Standard- und Release-Bau ohne.
 
 ## Stride gegen Klassenscheduler auf dem SMP-Stand (E5-I, #385)
 
