@@ -1,0 +1,14 @@
+zehos-package 2
+id=sdl3
+version=3.4.22
+release=1
+runtime=linux-x64-v1
+license=Zlib AND BSD-3-Clause
+depends=libzehos>=1.0.0-r1
+depends=musl>=1.2.6-r3
+provides=so:libSDL3.so.0
+file=f0d339581c0b9af1856fdf0bffb030a7d6a44fc1a0751f2da90d1bded7ecf037 2871520 usr/lib/libSDL3.so.0.4.22
+file=1c040b8271b37e5076359f8fd54240e371114112924d2df81ef87c7d6a1dfdfd 884 usr/share/licenses/sdl3/LICENSE.txt
+file=f7d74004cc75778cae46c5f0139f244d67c07ef64cf51937e8272352197dcb18 1480 usr/share/licenses/sdl3/yuv2rgb-LICENSE
+link=usr/lib/libSDL3.so.0 libSDL3.so.0.4.22
+end

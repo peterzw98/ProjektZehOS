@@ -1,0 +1,14 @@
+# sdl2_compat pkg-config source file
+
+prefix=/usr
+exec_prefix=${prefix}
+libdir=/usr/lib
+includedir=/usr/include
+
+Name: sdl2_compat
+Description: An SDL2 compatibility layer that uses SDL3 behind the scenes.
+Version: 2.32.74
+Provides: sdl2 = 2.32.74
+Libs: -L${libdir}  -lSDL2
+#Libs.private: 
+Cflags: -I${includedir} -I${includedir}/SDL2 -D_GNU_SOURCE=1 -D_REENTRANT
