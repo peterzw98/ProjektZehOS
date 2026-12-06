@@ -2243,7 +2243,7 @@ internal static unsafe class CosmosLinuxRun
             // für SIGPIPE und den Neustart. Kopie, weil Dispatch die Argumente ändern darf.
             SyscallArgs call = ToRegs(frame).ToSyscallArgs();
             var args = call;
-            me.Process.WaitForOomVictim(); // #967
+            me.Process.WaitForOomVictim(call.Number); // #967
             if (!CallFits())
             {
                 me.Process.MakeRoomForCall(call.Number, CallFits);

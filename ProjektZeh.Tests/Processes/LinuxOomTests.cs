@@ -255,8 +255,9 @@ public sealed class LinuxOomTests
         Assert.AreEqual((int?)SigKill, big.TerminatedBySignal);
         Assert.IsNull(other.ExitCode, "nur ein Opfer");
 
-        // Aufrufe warten ebenfalls höchstens einmal die Frist, das Opfer selbst gar nicht.
+        // Aufrufe warten ebenfalls höchstens einmal die Frist, das Opfer selbst und wer Speicher freigibt gar nicht.
         big.WaitForOomVictim();
+        other.WaitForOomVictim(LinuxSyscalls.Munmap);
         Assert.AreEqual(slices, _host.Sleeps);
         other.WaitForOomVictim();
         Assert.AreEqual(2 * slices, _host.Sleeps);
@@ -348,6 +349,92 @@ public sealed class LinuxOomTests
         _host.MonotonicNanos = 2_000_000_000;
         big.MakeRoomForCall(LinuxSyscalls.Read, Never);
         Assert.IsTrue(asked > first);
+        Assert.AreEqual(0, _reported.Count);
+    }
+
+    [TestMethod]
+    public void OneCallEndsAtMostOneProcess()
+    {
+        LinuxUserProcess root = Root();
+        for (int i = 0; i < 6; i++)
+        {
+            _ = Child(root, 20);
+        }
+
+        _host.Work = FinishKilled;
+        int full = _store.Count;
+        bool Enough() => _store.Count <= full - 256;
+
+        root.MakeRoomForCall(3, Enough);
+        Assert.AreEqual(0, _reported.Count, "close schreibt nicht in Benutzerspeicher");
+        root.MakeRoomForCall(LinuxSyscalls.Read, Enough);
+        Assert.AreEqual(1, _reported.Count);
+    }
+
+    [TestMethod]
+    public void CallsInARowEndOneProcessPerPause()
+    {
+        LinuxUserProcess root = Root();
+        var kids = new List<LinuxUserProcess>();
+        for (int i = 0; i < 6; i++)
+        {
+            kids.Add(Child(root, 20 + i));
+        }
+
+        _host.Work = FinishKilled;
+        for (int round = 1; round <= 3; round++)
+        {
+            // Auch Aufrufe verschiedener Prozesse zählen zusammen; kids[0] ist der kleinste und lebt am längsten.
+            for (int i = 0; i < 10; i++)
+            {
+                root.MakeRoomForCall(LinuxSyscalls.Read, static () => false);
+                kids[0].MakeRoomForCall(LinuxSyscalls.Recvmsg, static () => false);
+            }
+
+            Assert.AreEqual(round, _reported.Count);
+            _host.MonotonicNanos += 2_000_000_000;
+        }
+    }
+
+    [TestMethod]
+    public void CollectionThatJustHelpedIsNotRepeatedByTheNextCall()
+    {
+        LinuxUserProcess root = Root();
+        LinuxUserProcess other = Child(root, 10);
+        int asked = 0;
+        bool AfterCollection() => ++asked > 1;
+
+        root.MakeRoomForCall(LinuxSyscalls.Read, AfterCollection);
+        Assert.AreEqual(2, asked);
+        asked = 0;
+        other.MakeRoomForCall(LinuxSyscalls.Read, AfterCollection);
+        Assert.AreEqual(0, asked);
+        Assert.IsNull(other.ExitCode);
+    }
+
+    [TestMethod]
+    public void ProcessThatNeverFreesItsMemoryHoldsCallsUpOnlyOnce()
+    {
+        LinuxUserProcess root = Root();
+        LinuxUserProcess ending = Child(root, 20), other = Child(root, 10);
+        ending.Exit(0);
+
+        other.WaitForOomVictim();
+        other.MakeRoomForCall(LinuxSyscalls.Read, static () => false);
+        int once = _host.Sleeps;
+        Assert.IsTrue(once > 100, "einmal die Frist");
+        for (int i = 0; i < 3; i++)
+        {
+            _host.MonotonicNanos += 2_000_000_000;
+            foreach (LinuxUserProcess p in new[] { other, root })
+            {
+                p.WaitForOomVictim();
+                p.MakeRoomForCall(LinuxSyscalls.Read, static () => false);
+                Assert.IsFalse(p.ReclaimForThread(static () => false), "auch clone wartet nicht noch einmal");
+            }
+        }
+
+        Assert.AreEqual(once, _host.Sleeps);
         Assert.AreEqual(0, _reported.Count);
     }
 

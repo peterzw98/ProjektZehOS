@@ -23,7 +23,7 @@ internal sealed partial class LinuxUserProcess
     /// <summary>Zahl der ganz freigegebenen Adressräume; ändert sie sich nach einem erfolglosen Versuch, lohnt erst ein neuer.</summary>
     private static long memoryReleases;
 
-    // Das zuletzt gewählte Opfer, bis sein Speicher frei ist; für Aufrufe anderer Prozesse (WaitForOomVictim). Ein Lauf zur Zeit.
+    // Das zuletzt gewählte Opfer oder ein Prozess, der von selbst endet, bis sein Speicher frei ist; für Aufrufe anderer Prozesse (WaitForOomVictim). Ein Lauf zur Zeit.
     private static LinuxUserProcess? dyingVictim;
 
     /// <summary>
@@ -46,53 +46,77 @@ internal sealed partial class LinuxUserProcess
     /// <summary>Beendet, aber der Speicher ist noch belegt: Seine Frames kommen bald, ein weiteres Opfer wäre zu viel.</summary>
     private bool EndsWithMemory => (_oomVictim || ExitCode != null || IsAborted) && !_memoryReleased;
 
+    // Die Frist für diesen endenden Prozess ist um (WaitForOomVictim): Kein Aufruf wartet noch einmal auf ihn.
+    private volatile bool _oomWaitExpired;
+
     /// <summary>
     /// Vor einem Aufruf, ohne Sperre: wartet höchstens die Frist, bis das Opfer seinen Speicher abgegeben hat. Bis dahin bekäme ein Aufruf, der
     /// in eine neue Seite schreibt, -EFAULT; warten kann er dort nicht mehr, denn er hält Sperren, die das Opfer zum Enden braucht.
+    /// <paramref name="number"/>: Aufrufe, die selbst Speicher freigeben, warten nicht.
     /// </summary>
-    public void WaitForOomVictim()
+    public void WaitForOomVictim(long number = -1)
     {
         LinuxUserProcess? victim = Volatile.Read(ref dyingVictim);
-        if (victim == null || EndsWithMemory)
+        if (victim == null || EndsWithMemory
+            || number is LinuxSyscalls.Munmap or LinuxSyscalls.Madvise or LinuxSyscalls.Exit or LinuxSyscalls.ExitGroup)
         {
             return;
         }
 
-        for (int i = 0; i < OomSlices && !victim._memoryReleased && !IsAborted; i++)
+        int i = 0;
+        while (i < OomSlices && !victim._memoryReleased && !victim._oomWaitExpired && !IsAborted)
         {
             SleepNanos(OomSliceNanos);
+            i++;
         }
 
-        // Auch nach Ablauf der Frist: Ein Opfer, das nicht endet, darf nicht jeden weiteren Aufruf aufhalten.
-        _ = Interlocked.CompareExchange(ref dyingVictim, null, victim);
+        if (victim._memoryReleased || victim._oomWaitExpired || i == OomSlices)
+        {
+            // Auch nach Ablauf der Frist: Ein Opfer, das nicht endet, darf nicht jeden weiteren Aufruf aufhalten.
+            victim._oomWaitExpired = true;
+            _ = Interlocked.CompareExchange(ref dyingVictim, null, victim);
+        }
     }
 
-    // Nach einem Versuch ohne Opfer: bis dahin kein neuer, sonst sammelte fast jeder Aufruf des Prozesses umsonst.
-    private long _noRoomUntilNanos;
-    private const long NoRoomPauseNanos = 1_000_000_000;
+    // Bis dahin macht kein Aufruf mehr Platz: im ersten Prozess für den ganzen Lauf (es half eine Sammlung oder ein Opfer), sonst nur für
+    // diesen (niemand kam in Frage, ein anderer Prozess findet vielleicht ein Opfer). Nahe der Grenze sammelte sonst fast jeder Aufruf.
+    private long _callPauseUntilNanos;
+    private const long RunPauseNanos = 250_000_000;
+    private const long OwnPauseNanos = 1_000_000_000;
 
     /// <summary>
     /// Am Anfang eines Aufrufs, ohne Sperre, wenn <paramref name="enough"/> nicht gilt: macht Platz für die Seiten, in die er schreibt, denn mitten
-    /// im Aufruf bliebe nur -EFAULT. Nie der eigene Prozess, und nicht für Aufrufe, die selbst Speicher freigeben.
+    /// im Aufruf bliebe nur -EFAULT. Nur für Aufrufe, die Benutzerpuffer füllen; höchstens ein Opfer, nie der eigene Prozess.
     /// </summary>
     public void MakeRoomForCall(long number, Func<bool> enough)
     {
-        if (number is LinuxSyscalls.Munmap or LinuxSyscalls.Madvise or LinuxSyscalls.Exit or LinuxSyscalls.ExitGroup
-            || EndsWithMemory || MonotonicNanos < Volatile.Read(ref _noRoomUntilNanos))
+        if (!LinuxSyscalls.FillsUserBuffer(number) || EndsWithMemory)
         {
             return;
         }
 
-        if (!ReclaimForThread(enough))
+        LinuxUserProcess root = RunRoot();
+        long now = MonotonicNanos;
+        if (now < Volatile.Read(ref _callPauseUntilNanos) || now < Volatile.Read(ref root._callPauseUntilNanos))
         {
-            Volatile.Write(ref _noRoomUntilNanos, MonotonicNanos + NoRoomPauseNanos);
+            return;
+        }
+
+        if (ReclaimForThread(enough))
+        {
+            Volatile.Write(ref root._callPauseUntilNanos, MonotonicNanos + RunPauseNanos);
+        }
+        else
+        {
+            Volatile.Write(ref _callPauseUntilNanos, MonotonicNanos + OwnPauseNanos);
         }
     }
 
     /// <summary>
-    /// clone eines Threads und <see cref="MakeRoomForCall"/>, ohne Sperre: macht Platz, bis <paramref name="enough"/> gilt (bei clone: Kernelstapel
-    /// über der Reserve). Vorher meldete clone gleich -EAGAIN, und Ladybirds erster Prozess bricht daran ab. false: wie bisher -EAGAIN, auch
-    /// wenn der Aufrufer selbst der größte wäre.
+    /// clone eines Threads und <see cref="MakeRoomForCall"/>, ohne Sperre: macht einmal Platz, wenn <paramref name="enough"/> auch nach einer
+    /// Sammlung nicht gilt (bei clone: Kernelstapel über der Reserve), mit höchstens einem Opfer. Vorher meldete clone gleich -EAGAIN, und Ladybirds
+    /// erster Prozess bricht daran ab. true: Speicher ist da oder wurde frei, der Aufrufer prüft selbst noch einmal. false: niemand kommt in
+    /// Frage, auch nicht der Aufrufer als größter.
     /// </summary>
     public bool ReclaimForThread(Func<bool> enough)
     {
@@ -101,23 +125,19 @@ internal sealed partial class LinuxUserProcess
             return true;
         }
 
-        for (int i = 0; i < OomSlices; i++)
+        long releases = Volatile.Read(ref memoryReleases);
+        if (enough())
         {
-            long releases = Volatile.Read(ref memoryReleases);
-            if (enough())
-            {
-                return true;
-            }
-
-            if (!ReclaimFromRun(releases, mayEndSelf: false))
-            {
-                return false;
-            }
-
-            SleepNanos(OomSliceNanos);
+            return true;
         }
 
-        return false;
+        if (!ReclaimFromRun(releases, mayEndSelf: false))
+        {
+            return false;
+        }
+
+        WaitForOomVictim();
+        return true;
     }
 
     /// <summary>
@@ -149,6 +169,12 @@ internal sealed partial class LinuxUserProcess
 
                 if (p.EndsWithMemory)
                 {
+                    if (p._oomWaitExpired)
+                    {
+                        return mayEndSelf; // Aufrufe haben schon eine Frist gewartet; ein Seitenfehler wartet seine eigene, denn sonst endet er
+                    }
+
+                    Volatile.Write(ref dyingVictim, p); // auch ein Prozess, der von selbst endet: Aufrufe warten auf seinen Speicher
                     return true;
                 }
 
@@ -176,14 +202,15 @@ internal sealed partial class LinuxUserProcess
         }
 
         // Ohne OomGate: SIGKILL nimmt Sperren des Opfers. Andere warten seit _oomVictim befristet auf dessen Speicher, nicht hier auf die Sperre.
-        OnOomVictim?.Invoke(victim, frames);
-        if (ReferenceEquals(victim, this))
+        // Erst SIGKILL, dann die langsame serielle Zeile: Bis dahin könnte das Opfer noch Kinder starten.
+        bool self = ReferenceEquals(victim, this);
+        if (!self)
         {
-            return false; // sein Seitenfehler beendet ihn wie bisher mit SIGKILL
+            _ = SignalProcess(victim, 9);
         }
 
-        _ = SignalProcess(victim, 9);
-        return true;
+        OnOomVictim?.Invoke(victim, frames);
+        return !self; // den eigenen Prozess beendet sein Seitenfehler wie bisher mit SIGKILL
     }
 
     private static bool HasLiveChild(LinuxUserProcess p)
