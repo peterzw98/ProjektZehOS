@@ -193,6 +193,29 @@ public sealed class LinuxThreadsTests
         Assert.IsTrue(LinuxRunLimits.MaxRunThreads >= 8 * 35 + 31, "Ladybird mit acht Tabs (#945: 241 Plätze bei sechs Tabs)");
     }
 
+    /// <summary>#973: Speichergrenze je Prozess aus dem Speicher der VM; Reserve wie im Kernel ein Achtel, 64 bis 128 MiB.</summary>
+    [TestMethod]
+    [DataRow(512UL, 64UL, 512UL, DisplayName = "klein: wie bisher, auch über dem nutzbaren Speicher")]
+    [DataRow(1024UL, 128UL, 512UL, DisplayName = "1 GiB: wie bisher")]
+    [DataRow(1152UL, 128UL, 512UL, DisplayName = "genau an der Untergrenze")]
+    [DataRow(1154UL, 128UL, 513UL, DisplayName = "erster Wert darüber")]
+    [DataRow(2521UL, 128UL, 1196UL, DisplayName = "VM mit 2560 MiB")]
+    [DataRow(4096UL, 128UL, 1984UL, DisplayName = "VM mit 6144 MiB, 4096 nutzbar")]
+    [DataRow(65536UL, 128UL, 32704UL, DisplayName = "64 GiB")]
+    [DataRow(0UL, 0UL, 512UL, DisplayName = "kein Speicher gemeldet")]
+    [DataRow(64UL, 64UL, 512UL, DisplayName = "nur Reserve")]
+    [DataRow(32UL, 64UL, 512UL, DisplayName = "weniger als die Reserve: kein Unterlauf")]
+    public void ProzessgrenzeFolgtDemSpeicherDerVm(ulong totalMiB, ulong reservedMiB, ulong expectedMiB) =>
+        Assert.AreEqual(expectedMiB, LinuxRunLimits.ProcessMaxBytes(totalMiB << 20, reservedMiB << 20) >> 20);
+
+    [TestMethod]
+    public void ProzessgrenzePasstImmerInLong()
+    {
+        // LinuxMemFile führt die Grenze als long.
+        Assert.AreEqual((ulong)long.MaxValue, LinuxRunLimits.ProcessMaxBytes(ulong.MaxValue, 0));
+        Assert.AreEqual(LinuxRunLimits.MinProcessBytes, LinuxRunLimits.ProcessMaxBytes(0, ulong.MaxValue));
+    }
+
     /// <summary>
     /// #945: clone scheitert mit -EAGAIN, wenn der Lauf voll ist, auch wenn der Prozess selbst unter <see cref="LinuxUserProcess.MaxThreads"/>
     /// liegt. StartThread belegt die Plätze wie CosmosLinuxRun.TakeSlot über <see cref="LinuxRunLimits.TryTake"/>.

@@ -30,6 +30,18 @@ internal static class LinuxRunLimits
     /// </summary>
     public const int MaxRunThreads = ThreadRegisterSize - KernelReserve;
 
+    /// <summary>Kleinste Speichergrenze je Prozess; bis #973 galt sie unabhängig vom Speicher der VM.</summary>
+    public const ulong MinProcessBytes = 512UL << 20;
+
+    /// <summary>
+    /// #973: Speichergrenze je Prozess (private Seiten und seine memfds): die Hälfte des Speichers ohne Kernel-Reserve, mindestens
+    /// <see cref="MinProcessBytes"/>. Reserve und Opferauswahl (LinuxOom.cs) ersetzen sie nicht: Die Auswahl zählt keine memfds und nimmt
+    /// nie den ersten Prozess, beide könnten also erst alle anderen Prozesse des Laufs verdrängen. Außerdem führt der Kernel je Seite
+    /// Einträge auf seinem Heap. Unter etwa 1,1 GiB ist die Grenze dieselbe wie vorher.
+    /// </summary>
+    public static ulong ProcessMaxBytes(ulong totalBytes, ulong reservedBytes) =>
+        Math.Max(MinProcessBytes, totalBytes > reservedBytes ? (totalBytes - reservedBytes) / 2 : 0);
+
     /// <summary>
     /// Trägt <paramref name="item"/> in den ersten freien Platz ein; -1, wenn alle belegt sind (clone, fork und posix_spawn melden dann
     /// <c>-EAGAIN</c>). Der Aufrufer hält die Sperre über <paramref name="slots"/>.

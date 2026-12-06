@@ -153,6 +153,40 @@ public sealed class LinuxOomTests
     private static bool Fault(LinuxUserProcess p, out bool outOfMemory) =>
         p.HandlePageFault(p.MapAnonymous(Page, ProtRw), NotPresentWrite, out _, out outOfMemory);
 
+    /// <summary>#973: An der Grenze je Prozess endet der Anforderer selbst, mit einer Meldung; freier Speicher und andere Prozesse ändern daran nichts.</summary>
+    [TestMethod]
+    public void ProcessLimitEndsOnlyTheRequesterAndReportsOnce()
+    {
+        LinuxUserProcess root = Root(32 * Page);
+        LinuxUserProcess other = Child(root, 20), self = Child(root, 4);
+        var limits = new List<(long Frames, long Files)>();
+        self.OnMemoryLimit = (frames, files) => limits.Add((frames, files));
+        Fill(self, 28);
+        Assert.AreEqual(0, limits.Count, "genau an der Grenze, noch kein Fehler");
+
+        Assert.IsFalse(Fault(self, out bool outOfMemory));
+        Assert.IsFalse(Fault(self, out _), "zweiter Thread");
+
+        Assert.IsTrue(outOfMemory, "SIGKILL wie bisher");
+        CollectionAssert.AreEqual(new[] { (32L, 0L) }, limits);
+        Assert.AreEqual(0, _reported.Count, "kein Opfer");
+        Assert.IsNull(other.ExitCode);
+    }
+
+    [TestMethod]
+    public void FrameShortageIsNotReportedAsProcessLimit()
+    {
+        LinuxUserProcess root = Root();
+        int limits = 0;
+        root.OnMemoryLimit = (_, _) => limits++;
+        _store.Limit = _store.Count;
+
+        Assert.IsFalse(Fault(root, out bool outOfMemory));
+
+        Assert.IsTrue(outOfMemory);
+        Assert.AreEqual(0, limits);
+    }
+
     [TestMethod]
     public void LargestLeafEndsAndTheFaultIsRetried()
     {

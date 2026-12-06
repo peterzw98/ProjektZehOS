@@ -181,6 +181,14 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
     /// <summary>Wird beim Exit gerufen; im Kernel verlässt das den Ring 3 (<c>UserMode.LeaveCurrent</c>).</summary>
     public Action<int>? OnExit { get; set; }
 
+    /// <summary>
+    /// #973: Kernel: meldet private Seiten und memfd-Frames, wenn ein Seitenfehler an der Grenze je Prozess scheitert (serielle Zeile); höchstens
+    /// einmal je Prozess, gerufen ohne Sperre.
+    /// </summary>
+    public Action<long, long>? OnMemoryLimit { get; set; }
+
+    private int _limitReported;
+
     /// <summary>Wird beim Setzen der FS-Basis gerufen; im Kernel <c>UserMode.SetFsBase</c>.</summary>
     public Action<ulong>? OnFsBase { get; set; }
 
@@ -1051,6 +1059,11 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
 
                 SleepNanos(OomSliceNanos);
             }
+        }
+
+        if (oom && !shortFrames && System.Threading.Interlocked.Exchange(ref _limitReported, 1) == 0)
+        {
+            OnMemoryLimit?.Invoke(PrivateFrames, _budget.FileFrames);
         }
 
         busError = bus;

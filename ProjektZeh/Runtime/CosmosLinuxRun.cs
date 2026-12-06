@@ -30,13 +30,10 @@ namespace ProjektZeh.Runtime;
 /// </summary>
 internal static unsafe class CosmosLinuxRun
 {
-    /// <summary>Speicher je Programm (Frames), danach endet ein Seitenfehler mit Abbruch.</summary>
-    private const ulong MaxBytes = 512UL << 20;
-
     /// <summary>
     /// V43: Seiten, die Nutzer-Frames dem Kernel lassen (<see cref="UserPageTable.ReservedPages"/>): ein Achtel des Speichers,
     /// mindestens 64 MiB, höchstens 128 MiB. Ohne Reserve nahmen die Frames aller Programme (Ladybird: mehrere Prozesse je bis
-    /// <see cref="MaxBytes"/>) dem Kernel-Heap die letzte Seite, und der Kernel hielt mit OutOfMemoryException an; mit ihr
+    /// <see cref="LinuxRunLimits.ProcessMaxBytes"/>) dem Kernel-Heap die letzte Seite, und der Kernel hielt mit OutOfMemoryException an; mit ihr
     /// scheitert der Seitenfehler oder mmap des Programms.
     /// </summary>
     private const ulong ReserveMinPages = (64UL << 20) / AddressSpaceMap.PageSize;
@@ -1208,6 +1205,10 @@ internal static unsafe class CosmosLinuxRun
 
     private static ulong KernelReservePages => Math.Clamp(UserPageTable.TotalPages / 8, ReserveMinPages, ReserveMaxPages);
 
+    // Kinder erben den Wert (fork, vfork, execve).
+    private static ulong ProcessMaxBytes =>
+        LinuxRunLimits.ProcessMaxBytes(UserPageTable.TotalPages * AddressSpaceMap.PageSize, KernelReservePages * AddressSpaceMap.PageSize);
+
     private static string? JoinNotices(string? first, string? second) => first == null ? second : second == null ? first : first + " " + second;
 
     /// <summary>Setzt die Kernel-Reserve (<see cref="ReserveMinPages"/>) beim ersten Programm; Threadkontext, vor jedem Prozess.</summary>
@@ -1222,7 +1223,7 @@ internal static unsafe class CosmosLinuxRun
         UserPageTable.ReservedPages = pages;
         Serial("[linux-run] Kernel-Reserve " + (pages * AddressSpaceMap.PageSize >> 20).ToString() + " MiB, frei "
             + (UserPageTable.FreePages * AddressSpaceMap.PageSize >> 20).ToString() + " von "
-            + (UserPageTable.TotalPages * AddressSpaceMap.PageSize >> 20).ToString() + " MiB");
+            + (UserPageTable.TotalPages * AddressSpaceMap.PageSize >> 20).ToString() + " MiB, Grenze je Prozess " + (ProcessMaxBytes >> 20).ToString() + " MiB");
     }
 
     /// <summary>Entfernt freigewordene Paketversionen. Ein Fehler oder eine Ausnahme laesst sie liegen und wird nur protokolliert: Der Start (auch im finally) darf daran nicht scheitern. Bekannte Grenze: Die Bereinigung ist nicht unterbrechbar; ein Strg+C waehrend sie laeuft, wird erst danach sichtbar (Pruefung von <c>Cancelled</c> nach dem Lesen).</summary>
@@ -1810,7 +1811,7 @@ internal static unsafe class CosmosLinuxRun
             return;
         }
 
-        var process = new LinuxUserProcess(new CosmosUserPages(table), run.Terminal, Pid, MaxBytes, Host, fileSystem)
+        var process = new LinuxUserProcess(new CosmosUserPages(table), run.Terminal, Pid, ProcessMaxBytes, Host, fileSystem)
         {
             ExePath = run.ExePath,
             StartPath = run.StartPath,
@@ -2466,6 +2467,10 @@ internal static unsafe class CosmosLinuxRun
             + (frames * (long)AddressSpaceMap.PageSize >> 20) + " MiB privat, angefordert von pid " + process.Pid + " " + process.ExePath + ", frei "
             + (UserPageTable.FreePages * AddressSpaceMap.PageSize >> 20) + " MiB, Reserve "
             + (UserPageTable.ReservedPages * AddressSpaceMap.PageSize >> 20) + " MiB");
+        process.OnMemoryLimit = (frames, files) => Serial("LINUXRUN LIMIT pid " + process.Pid + " " + process.ExePath + " "
+            + (frames * (long)AddressSpaceMap.PageSize >> 20) + " MiB privat, " + (files * (long)AddressSpaceMap.PageSize >> 20)
+            + " MiB memfd, Grenze " + (process.MaxBytes >> 20) + " MiB je Prozess (bei einer memfd die ihres Erzeugers), frei "
+            + (UserPageTable.FreePages * AddressSpaceMap.PageSize >> 20) + " MiB");
         process.StartVfork = (child, stack) => StartVfork(run, child, stack);
         process.CreatePages = () =>
         {
