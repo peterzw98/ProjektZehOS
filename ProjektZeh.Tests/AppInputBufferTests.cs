@@ -2,12 +2,11 @@ using System.Collections.Generic;
 using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ProjektZeh.Input;
-using ProjektZeh.Runtime.Wasm;
 
 namespace ProjektZeh.Tests;
 
 [TestClass]
-public sealed class WasmInputTests
+public sealed class AppInputBufferTests
 {
     [TestMethod]
     public void LegacyKeysAndNewEventsHaveIndependentConsumers()

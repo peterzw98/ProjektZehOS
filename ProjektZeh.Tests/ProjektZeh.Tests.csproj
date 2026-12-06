@@ -26,21 +26,9 @@
     <!-- Dieselben Shellquellen ohne den Bare-Metal-Kernel auf dem Host testen. -->
     <Compile Include="..\ProjektZeh\Network\CosmosAppNetworkConnector.cs" Link="Network\CosmosAppNetworkConnector.cs" />
     <Compile Include="..\ProjektZeh\Storage\AppSave\AppSaveEnvironment.cs" Link="Storage\AppSave\AppSaveEnvironment.cs" />
-    <Compile Include="..\ProjektZeh\Runtime\Wasm\WasmNetwork.cs" Link="Runtime\Wasm\WasmNetwork.cs" />
-    <Compile Include="..\ProjektZeh\Runtime\Wasm\WasmFrameTimes.cs" Link="Runtime\Wasm\WasmFrameTimes.cs" />
     <Compile Include="..\ProjektZeh\Graphics\FrameProfile.cs" Link="Graphics\FrameProfile.cs" />
-    <Compile Include="..\ProjektZeh\Runtime\Wasm\WasmEngineSelection.cs" Link="Runtime\Wasm\WasmEngineSelection.cs" />
     <Compile Include="..\ProjektZeh\Graphics\ImageFit.cs" Link="Graphics\ImageFit.cs" />
     <Compile Include="..\ProjektZeh\Storage\AppSave\AppSaveStore.cs" Link="Storage\AppSave\AppSaveStore.cs" />
-    <Compile Include="..\ProjektZeh\Runtime\Wasm\WasiDirectoryEntries.cs" Link="Runtime\Wasm\WasiDirectoryEntries.cs" />
-    <Compile Include="..\ProjektZeh\Runtime\Wasm\WasmPackagePaths.cs" Link="Runtime\Wasm\WasmPackagePaths.cs" />
-    <Compile Include="..\ProjektZeh\Runtime\Wasm\IWasmSession.cs" Link="Runtime\Wasm\IWasmSession.cs" />
-    <Compile Include="..\ProjektZeh\Runtime\Wasm\WasmJobQueue.cs" Link="Runtime\Wasm\WasmJobQueue.cs" />
-    <Compile Include="..\ProjektZeh\Runtime\Wasm\WasmStatus.cs" Link="Runtime\Wasm\WasmStatus.cs" />
-    <Compile Include="..\ProjektZeh\Runtime\Wasm\AbortWatchdog.cs" Link="Runtime\Wasm\AbortWatchdog.cs" />
-    <Compile Include="..\ProjektZeh\Runtime\Wasm\WasmRuntime.HostCallbacks.cs" Link="Runtime\Wasm\WasmRuntime.HostCallbacks.cs" />
-    <Compile Include="..\ProjektZeh\Runtime\Wasm\WasmRandom.cs" Link="Runtime\Wasm\WasmRandom.cs" />
-    <Compile Include="..\ProjektZeh\Graphics\Raster\*.cs" Link="Graphics\Raster\%(Filename)%(Extension)" />
     <Compile Include="..\ProjektZeh\Runtime\VmwareClock.cs" Link="Runtime\VmwareClock.cs" />
     <Compile Include="..\ProjektZeh\Runtime\BootOptions.cs" Link="Runtime\BootOptions.cs" />
     <Compile Include="..\ProjektZeh\Installer\IInstallService.cs" Link="Installer\IInstallService.cs" />
@@ -138,8 +126,6 @@
     <Compile Include="..\ProjektZeh\Apps\**\*.cs" Link="Apps\%(RecursiveDir)%(Filename)%(Extension)" />
     <Compile Include="..\ProjektZeh\Runtime\ConsoleLineView.cs" Link="Runtime\ConsoleLineView.cs" />
     <Compile Include="..\ProjektZeh\Runtime\FrameTiming.cs" Link="Runtime\FrameTiming.cs" />
-    <Compile Include="..\ProjektZeh\Runtime\Wasm\AotLoopExitPolicy.cs" Link="Runtime\Wasm\AotLoopExitPolicy.cs" />
-    <Compile Include="..\ProjektZeh\Runtime\FaultIsolationPolicy.cs" Link="Runtime\FaultIsolationPolicy.cs" />
     <Compile Include="..\ProjektZeh\Runtime\LoginFlow.cs" Link="Runtime\LoginFlow.cs" />
     <Compile Include="..\ProjektZeh\Graphics\LoginScreen.cs" Link="Graphics\LoginScreen.cs" />
     <Compile Include="..\ProjektZeh\Storage\FileEntry.cs" Link="Storage\FileEntry.cs" />
