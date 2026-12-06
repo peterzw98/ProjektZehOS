@@ -20,6 +20,10 @@ static unsigned char frame_copy[1920 * 1200 * 4 + 4096];
 static struct zehos_frame last_frame;
 static uint32_t last_capture = 99;
 static int present_errno;         /* != 0: naechstes PRESENT scheitert damit */
+static char clip_store[ZEHOS_CLIP_MAX];  /* nachgebildete Ablage des Kernels */
+static uint32_t clip_length;
+static struct zehos_clip last_clip;
+static uint32_t last_fullscreen = 99;
 
 int __real_open(const char *path, int flags, ...);
 int __wrap_open(const char *path, int flags, ...)
@@ -73,6 +77,23 @@ int __wrap_ioctl(int fd, unsigned long req, ...)
         last_capture = *(uint32_t *)arg;
         return 0;
     }
+    if (req == ZEHOS_IOC_CLIP_SET) {
+        memcpy(&last_clip, arg, sizeof last_clip);
+        memcpy(clip_store, (const void *)(uintptr_t)last_clip.data, last_clip.length);
+        clip_length = last_clip.length;
+        return 0;
+    }
+    if (req == ZEHOS_IOC_CLIP_GET) {
+        memcpy(&last_clip, arg, sizeof last_clip);
+        uint32_t n = last_clip.length < clip_length ? last_clip.length : clip_length;
+        if (n)
+            memcpy((void *)(uintptr_t)last_clip.data, clip_store, n);
+        return (int)clip_length;
+    }
+    if (req == ZEHOS_IOC_FULLSCREEN) {
+        last_fullscreen = *(uint32_t *)arg;
+        return 0;
+    }
     errno = ENOTTY;
     return -1;
 }
@@ -85,6 +106,12 @@ int main(void)
     CHECK(ZEHOS_IOC_CREATE == 0x40485a01ul);
     CHECK(ZEHOS_IOC_PRESENT == 0x40205a02ul);
     CHECK(ZEHOS_IOC_POINTER_CAPTURE == 0x40045a03ul);
+    /* API 2: _IOW/_IOWR('Z', 5..7); _IOWR hat Richtung 3 in Bit 30/31. */
+    CHECK(ZEHOS_API_VERSION == 2);
+    CHECK(ZEHOS_IOC_CLIP_SET == 0x40105a05ul);
+    CHECK(ZEHOS_IOC_CLIP_GET == 0xc0105a06ul);
+    CHECK(ZEHOS_IOC_FULLSCREEN == 0x40045a07ul);
+    CHECK(offsetof(struct zehos_clip, length) == 8 && offsetof(struct zehos_clip, reserved) == 12);
     CHECK(offsetof(struct zehos_frame, offset) == 8 && offsetof(struct zehos_frame, palette_offset) == 28);
 
     CHECK(zehos_open("x", 0, 10) == -EINVAL);
@@ -165,6 +192,27 @@ int main(void)
     present_errno = EPIPE;
     CHECK(zehos_present(fd, px, 1, 1, 1) == -EPIPE);
     CHECK(zehos_should_exit(fd) == 1);
+    zehos_close(fd);
+
+    /* API 2: Ablage und Vollbild reichen Zeiger, Laenge und Wert unveraendert durch; Grenzen vor dem Kernel. */
+    CHECK(zehos_clipboard_set(42, "x", 1) == -EBADF);
+    CHECK(zehos_clipboard_get(42, NULL, 0) == -EBADF);
+    CHECK(zehos_fullscreen(42, 1) == -EBADF);
+    fd = zehos_open("clip", 10, 10);
+    CHECK(fd >= 0);
+    CHECK(zehos_clipboard_set(fd, "x", ZEHOS_CLIP_MAX + 1) == -E2BIG);
+    CHECK(zehos_clipboard_set(fd, NULL, 1) == -EFAULT);
+    CHECK(zehos_clipboard_set(fd, "Gr\xc3\xbc\xc3\x9f" "e", 7) == 0);
+    CHECK(last_clip.length == 7 && last_clip.reserved == 0);
+    CHECK(zehos_clipboard_get(fd, NULL, 0) == 7);
+    char small[3];
+    CHECK(zehos_clipboard_get(fd, small, sizeof small) == 7);
+    CHECK(last_clip.length == 3 && memcmp(small, "Gr\xc3", 3) == 0);
+    char whole[16];
+    CHECK(zehos_clipboard_get(fd, whole, sizeof whole) == 7 && memcmp(whole, "Gr\xc3\xbc\xc3\x9f" "e", 7) == 0);
+    CHECK(zehos_clipboard_get(fd, NULL, 4) == -EFAULT);
+    CHECK(zehos_fullscreen(fd, 5) == 0 && last_fullscreen == 1);
+    CHECK(zehos_fullscreen(fd, 0) == 0 && last_fullscreen == 0);
     zehos_close(fd);
 
     /* Tabelle: 16 Fenster in der Bibliothek, das 17. -EMFILE (die 4er-Grenze setzt der Kernel). */

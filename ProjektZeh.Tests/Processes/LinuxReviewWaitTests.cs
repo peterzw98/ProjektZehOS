@@ -494,6 +494,8 @@ public sealed class LinuxReviewWaitTests
         public long Present(uint[] pixels, int width, int height, bool wait, ILinuxAbort? abort) => 0;
         public bool CanPresent => true;
         public bool SetPointerCapture(bool on) => true;
+        public bool HasFocus => true;
+        public bool SetFullscreen(bool on) => true;
         public void Dispose() { }
     }
 

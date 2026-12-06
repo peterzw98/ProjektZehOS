@@ -76,6 +76,8 @@ internal sealed class NativeWindowApp : IApplication, IZehosWindow
     // Größe des Bildes, auf das die Eingabe zuletzt abgebildet wurde (gemeldet mit FrameShownEvent); nur unter gate.
     private int shownFrameWidth, shownFrameHeight;
     private bool active, shown, presentWaiting, released;
+    // #831 Paket 6: Vollbildwunsch des Programms (Syscall-Thread), vom Desktopthread in WindowManager.Update übernommen; nur unter gate.
+    private bool fullscreenRequested, fullscreenPending;
     private int userClosed;
 
     internal NativeWindowApp(NativeWindowHost host, string title, int width, int height, IZehosWindowSink sink)
@@ -170,6 +172,46 @@ internal sealed class NativeWindowApp : IApplication, IZehosWindow
             frameRevision++;
             return 0;
         }
+    }
+
+    /// <summary>#831 Paket 6: Fokus für die Zwischenablage, wie <see cref="CanPresent"/> (gezeigt, aktiv, Desktop sichtbar).</summary>
+    public bool HasFocus
+    {
+        get { lock (gate) return ReadyLocked(); }
+    }
+
+    /// <summary>
+    /// #831 Paket 6: merkt den Wunsch nur vor; der Desktopthread übernimmt ihn über <see cref="TakeFullscreenRequest"/>, damit der Fensterzustand
+    /// nie vom Syscall-Thread aus geändert wird. Einschalten nur mit Fokus nach dem ersten Bild.
+    /// </summary>
+    public bool SetFullscreen(bool on)
+    {
+        lock (gate)
+        {
+            if (on && !ReadyLocked()) return false;
+            fullscreenRequested = on;
+            fullscreenPending = true;
+            return true;
+        }
+    }
+
+    /// <summary>Desktopthread: liefert einen offenen Vollbildwunsch einmal.</summary>
+    internal bool TakeFullscreenRequest(out bool on)
+    {
+        lock (gate)
+        {
+            on = fullscreenRequested;
+            if (!fullscreenPending) return false;
+            fullscreenPending = false;
+            return true;
+        }
+    }
+
+    /// <summary>Desktopthread: das Vollbild hat sich geändert (auch durch ZehOS); meldet <c>ZEHOS_EV_FULLSCREEN</c> an das Programm.</summary>
+    internal void FullscreenChanged(bool on)
+    {
+        // Außerhalb von gate (Reihenfolge Gerät vor Fenster), wie Forward.
+        if (Volatile.Read(ref userClosed) == 0) sink.Event(ZehosDeviceProtocol.EventFullscreen, on ? 1 : 0, 0, 0);
     }
 
     public bool SetPointerCapture(bool on)

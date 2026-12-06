@@ -54,6 +54,18 @@ public sealed class LinuxZehosDeviceTests
             return true;
         }
 
+        public bool? Fullscreen;
+
+        public bool HasFocus => Focus;
+
+        public bool SetFullscreen(bool on)
+        {
+            if (on && !Focus)
+                return false;
+            Fullscreen = on;
+            return true;
+        }
+
         public void Dispose() => Disposed++;
     }
 
