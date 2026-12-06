@@ -49,7 +49,7 @@ Im Wurzelverzeichnis des Repositories:
 
 ```powershell
 cosmos build --project ProjektZeh\ProjektZeh.csproj --arch x64
-cosmos run --iso ProjektZeh\output-x64\ProjektZeh.iso --arch x64 -- -action shutdown=poweroff,reboot=reset -device qemu-xhci,id=tabletbus -device usb-tablet,bus=tabletbus.0
+cosmos run --iso ProjektZeh\output-x64\ProjektZeh.iso --arch x64 --memory 6144 -- -action shutdown=poweroff,reboot=reset -device qemu-xhci,id=tabletbus -device usb-tablet,bus=tabletbus.0
 ```
 
 Die ZehOS-Version entsteht beim Bau aus Git: `<ZehOSVersionPrefix>.<ZehOSPatchBase + first-parent-Commits seit der letzten Änderung dieser beiden Zeilen in ProjektZeh.csproj>`. Ein Bau braucht deshalb einen Git-Arbeitsbaum mit vollständiger Historie; ein flacher Klon bricht mit einer Meldung ab (`git fetch --unshallow`), ohne Git hilft `-p:Version=X.Y.Z`. Die Version eines Stands zeigt `dotnet msbuild ProjektZeh/ProjektZeh.csproj -t:GetAssemblyVersion -getProperty:Version`.

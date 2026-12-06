@@ -224,10 +224,17 @@ public sealed class DesktopAppTests
         editor.Start();
         for (int index = 0; index < 20; index++)
         { editor.Draw(surface, 0, 0, 796, 526, true); pong.Draw(surface, 0, 0, 796, 526, true); }
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int index = 0; index < 100; index++)
-        { editor.Draw(surface, 0, 0, 796, 526, true); pong.Draw(surface, 0, 0, 796, 526, true); }
-        Assert.AreEqual(0L, GC.GetAllocatedBytesForCurrentThread() - before,
+        // Mehrere Messrunden: eine echte Allokation je Bild trifft jede Runde, einmalige Laufzeitaktivitaet (gestufte JIT,
+        // Hintergrund-Compiler auf dem CI-Runner) nur einzelne. Die kleinste Runde muss daher 0 Byte brauchen.
+        long smallest = long.MaxValue;
+        for (int round = 0; round < 5 && smallest != 0; round++)
+        {
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int index = 0; index < 100; index++)
+            { editor.Draw(surface, 0, 0, 796, 526, true); pong.Draw(surface, 0, 0, 796, 526, true); }
+            smallest = Math.Min(smallest, GC.GetAllocatedBytesForCurrentThread() - before);
+        }
+        Assert.AreEqual(0L, smallest,
             "Unveraenderte Editor-/Pong-Bilder benoetigen keine neuen Puffer oder Strings.");
     }
 
