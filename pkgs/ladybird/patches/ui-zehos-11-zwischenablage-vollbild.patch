@@ -43,7 +43,7 @@ index 5c6f34dd..37ae68c2 100644
      auto* ui = ConnectionFromUI::the();
      if (!ui) {
 +        if (m_host) {
-+            if (auto text = m_host->clipboard_text(); text.has_value()) {
++            if (auto text = m_host->clipboard_text(); text.has_value() && !text->is_empty()) {
 +                on_read(Utf16String::from_utf8(text->view()));
 +                return;
 +            }
@@ -56,8 +56,8 @@ index 5c6f34dd..37ae68c2 100644
      auto* ui = ConnectionFromUI::the();
      if (!ui) {
 +        if (m_host) {
-+            // Die Ablage des Systems gilt nur fuer Text. Hat die prozessinterne Ablage denselben Text, behaelt sie ihre weiteren Darstellungen.
-+            if (auto text = m_host->clipboard_text(); text.has_value()) {
++            // Die Ablage des Systems gilt nur fuer nichtleeren Text (leer: prozessinterne Ablage mit Bild/HTML bleibt). Hat die prozessinterne Ablage denselben Text, behaelt sie ihre weiteren Darstellungen.
++            if (auto text = m_host->clipboard_text(); text.has_value() && !text->is_empty()) {
 +                auto item = WebView::Application::clipboard_item();
 +                bool same = false;
 +                for (auto const& representation : item.system_clipboard_representations) {

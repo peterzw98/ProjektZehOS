@@ -146,7 +146,7 @@ def package_set(work: Path, dejavu: Path, temporary: Path, *, with_frontend: boo
     if with_frontend:
         entry = f"{APP}/bin/ladybird-zehos"
         programs[entry] = work / "build/bin/ladybird-zehos"
-        dependencies.append("libzehos>=1.0.0-r1")
+        dependencies.append("libzehos>=1.1.0-r1")
         links["usr/bin/ladybird"] = "../lib/ladybird/bin/ladybird-zehos"
     if strip:
         programs = strip_programs(programs, temporary / "stripped", debug)
