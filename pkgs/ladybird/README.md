@@ -13,7 +13,7 @@ Die Bedienung des Fensters (Adressleiste, Tabs, Lesezeichen), die Installation a
 | Tabs (höchstens acht), Strg+T/W/Bild↑↓, Überlaufliste | belegt (N7-B4, `ui-zehos-7-tabs.patch`); Abnahme siehe [N7-B4-Bericht](../../docs/superpowers/plans/2026-12-04-ladybird-n7b4-abnahme.md) |
 | Lesezeichen (Strg+D, Stern, Leiste), dauerhaft nur mit `capability=files`, Konto und Datenplatte | belegt (N7-B5, `ui-zehos-8-lesezeichen.patch`); Abnahme siehe [N7-B5-Bericht](../../docs/superpowers/plans/2026-12-04-ladybird-n7b5-persistenz.md) |
 | Rezeptstandard ohne JIT (`ZEHOS_JS_JIT=0`); das veröffentlichte Paket `0.0.0-r2` ist der JIT-Bau, JIT ab Werk an, `LIBJS_JIT=off` schaltet ab | JIT-Bau mit Fenster belegt (#866: Fensterprobe pixelgleich, `js` 12/12, `LIBJS_JIT=help` meldet `on`, KVM 1 und 4 vCPUs); Abweichung von Tor N6-Z „JIT aus“ von Peter freigegeben (#885) |
-| Gast-RAM: geprüft mit 2 GiB; Startseite ab 450 MiB, 384 MiB nicht | belegt ([N6-H2-Kennzahlen](../../docs/superpowers/plans/2026-12-02-ladybird-n6-h2-kennzahlen.md)); `memory-mib=2048` (Manifest, seit Paket 3c) wertet der Kernel noch nicht aus |
+| Gast-RAM: geprüft mit 2 GiB; Startseite ab 450 MiB, 384 MiB nicht | belegt ([N6-H2-Kennzahlen](../../docs/superpowers/plans/2026-12-02-ladybird-n6-h2-kennzahlen.md)); `memory-mib=1536` (Manifest, seit Paket 3c) wertet der Kernel noch nicht aus |
 | Schreiben nur in `~/.ladybird` und `~/Downloads`, je 64 MiB Nettowachstum je Start | Kernel belegt ([Linux-ABI](../../docs/LINUX_ABI.md), `LinuxHome`); Downloads im Browser (N7-B6, `ui-zehos-9-downloads.patch`): drei KVM-Läufe, Dateien bis etwa 32 MiB je Download (Teil- und Zieldatei teilen das Kontingent); TCG und VMware offen |
 | VMware, echte Hardware, Plattformmatrix, TCG-Zeiten für Tabs und Lesezeichen, WHPX für Tabs und Lesezeichen | **offen** |
 
@@ -272,4 +272,4 @@ ZEHOS_QEMU_SMP=4 python3 scripts/test-ladybird-tabs-guest.py --iso "$iso" --disk
 
 ## Absturzseite (Paket 3c)
 
-`ui-zehos-13-absturzseite.patch` setzt `ui-zehos-1` bis `ui-zehos-12` voraus. Stürzt der WebContent-Prozess eines Tabs ab, lädt das Frontend `about:absturz#<Adresse>` (`zehos-seiten/absturz.html`, im Paket als `about-pages/absturz.html`): deutsche Meldung und „Neu laden“ auf die abgestürzte Adresse, statt weißer Fläche. Nicht im Gast geprüft.
+`ui-zehos-13-absturzseite.patch` setzt `ui-zehos-1` bis `ui-zehos-12` voraus. Stürzt der WebContent-Prozess eines Tabs ab, lädt das Frontend `about:absturz#<Adresse>` (`zehos-seiten/absturz.html`, im Paket als `about-pages/absturz.html`): deutsche Meldung und „Neu laden“ auf die abgestürzte Adresse, statt weißer Fläche. Gastprobe KVM 1 und 4 vCPUs bestanden. Bekannte Grenze: „Neu laden“ lädt die Adresse im aktiven Tab, nicht im abgestürzten; nach einem Tabwechsel landet sie im falschen Tab (die ID der Nachricht wird nicht ausgewertet).
