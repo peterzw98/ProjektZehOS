@@ -40,7 +40,7 @@
  
  void ViewImplementation::handle_resize()
  {
-+    warnln("ZDIAG handle_resize: vp={}x{} dpr={} fs={} fit={}", viewport_size().width(), viewport_size().height(), m_device_pixel_ratio, m_is_fullscreen, m_scales_frames_to_fit);
++    warnln("ZDIAG handle_resize: vp={}x{} dpr={} fs={} fit={}", viewport_size().width().value(), viewport_size().height().value(), m_device_pixel_ratio, m_is_fullscreen == Web::ViewportIsFullscreen::Yes, m_scales_frames_to_fit);
      page().async_set_viewport(viewport_size(), m_device_pixel_ratio, m_is_fullscreen);
      update_remote_layer_fit();
  
