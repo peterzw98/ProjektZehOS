@@ -738,7 +738,7 @@ internal sealed class Desktop
         CloseMenu();
         Windows.CloseAll();
         desktopIcons.Focused = false;
-        TerminalClipboard.Clear();
+        ProjektZeh.Apps.DesktopClipboard.Clear();
         login!.Reset();
         display?.Revert();
         Preferences = new DesktopPreferences(createFiles());

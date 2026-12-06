@@ -228,7 +228,7 @@ internal sealed class TerminalApp(ShellService shell, byte[] font, int glyphWidt
             text.Append(line.AsSpan(from, Math.Min(to - from, remaining)));
         }
         string result = text.ToString();
-        if (result.Length > 0) TerminalClipboard.Text = result;
+        if (result.Length > 0) DesktopClipboard.Text = result;
         return result;
     }
 
@@ -236,14 +236,17 @@ internal sealed class TerminalApp(ShellService shell, byte[] font, int glyphWidt
     {
         SyncSession();
         if (IsClosed || shell.IsSecretInput || shell.IsBusy || pager != null) return;
+        // #831 Paket 6: die gemeinsame Ablage fasst bis 64 KiB (Ladybird); das Terminal fügt wie bisher höchstens eine Eingabezeile ein.
+        string clip = DesktopClipboard.Text;
+        if (clip.Length > LineEditor.MaximumLength) clip = clip[..LineEditor.MaximumLength];
         if (shell.ForegroundRawInput)
         {
             // Rohmodus: wie Tippen, Zeilenenden als Enter (CR); das Programm entscheidet, was es damit macht.
-            shell.SendForegroundInput(Encoding.UTF8.GetBytes(TerminalClipboard.Text.Replace("\r\n", "\r", StringComparison.Ordinal).Replace('\n', '\r')));
+            shell.SendForegroundInput(Encoding.UTF8.GetBytes(clip.Replace("\r\n", "\r", StringComparison.Ordinal).Replace('\n', '\r')));
             ScrollOffset = 0;
             return;
         }
-        string text = TerminalClipboard.Text.Replace("\r\n", " ", StringComparison.Ordinal).Replace('\r', ' ').Replace('\n', ' ').Replace('\t', ' ');
+        string text = clip.Replace("\r\n", " ", StringComparison.Ordinal).Replace('\r', ' ').Replace('\n', ' ').Replace('\t', ' ');
         int available = LineEditor.MaximumLength - Editor.Text.Length;
         text = text[..Math.Min(text.Length, available)];
         foreach (char character in text)
@@ -455,7 +458,7 @@ internal sealed class TerminalApp(ShellService shell, byte[] font, int glyphWidt
         sessionGeneration = current;
         Buffer.Clear();
         Editor.ResetHistory();
-        TerminalClipboard.Clear();
+        DesktopClipboard.Clear();
         search = "";
         pagerText = null;
         pager = null;

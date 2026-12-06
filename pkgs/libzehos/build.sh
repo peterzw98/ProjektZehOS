@@ -6,7 +6,7 @@ cp /recipe/zehos.h /tmp/b/zehos/zehos.h
 # libzehos.c bindet "zehos.h" neben sich ein (wie im Rezept), Programme <zehos/zehos.h>.
 cp /recipe/zehos.h /recipe/libzehos.c /tmp/b/
 cd /tmp/b
-# Nur die sieben zehos_*-Funktionen sind sichtbar (-fvisibility=hidden, API-Makro in libzehos.c).
+# Nur die zehn zehos_*-Funktionen (API 2) sind sichtbar (-fvisibility=hidden, API-Makro in libzehos.c).
 gcc -std=gnu11 -O2 -g0 -Wall -Wextra -Werror -fPIC -fvisibility=hidden -I. -c libzehos.c -o libzehos.o
 gcc -shared -Wl,-soname,libzehos.so.1 -Wl,--as-needed -Wl,-z,relro,-z,now -o libzehos.so.1 libzehos.o
 strip --strip-unneeded libzehos.so.1
@@ -16,7 +16,7 @@ needed=$(readelf -d libzehos.so.1 | awk '/NEEDED/ { print $NF }' | tr -d '[]' | 
 [ "$needed" = "libc.musl-x86_64.so.1 " ] || { echo "Baufehler: NEEDED '$needed', erwartet nur musl." >&2; exit 1; }
 # _init/_fini kommen aus crti.o von musl.
 symbols=$(nm -D --defined-only libzehos.so.1 | awk '$3 != "_init" && $3 != "_fini" { print $3 }' | sort | tr '\n' ' ')
-[ "$symbols" = "zehos_close zehos_open zehos_pointer_capture zehos_poll_event zehos_present zehos_present_indexed zehos_should_exit " ] ||
+[ "$symbols" = "zehos_clipboard_get zehos_clipboard_set zehos_close zehos_fullscreen zehos_open zehos_pointer_capture zehos_poll_event zehos_present zehos_present_indexed zehos_should_exit " ] ||
     { echo "Baufehler: exportierte Symbole '$symbols'." >&2; exit 1; }
 
 mkdir -p /output/files/usr/lib

@@ -240,6 +240,44 @@ API int zehos_pointer_capture(int fd, int on)
     return 0;
 }
 
+/* API 2: Zwischenablage. Laenge und Zeiger gehen unveraendert an den Kernel; er prueft Grenzen, Fokus und den Speicher (-EFAULT). */
+API int zehos_clipboard_set(int fd, const char *utf8, size_t length)
+{
+    if (!find(fd))
+        return -EBADF;
+    if (length > ZEHOS_CLIP_MAX)
+        return -E2BIG;
+    if (length > 0 && !utf8)
+        return -EFAULT;
+    struct zehos_clip clip = { .data = (uint64_t)(uintptr_t)utf8, .length = (uint32_t)length, .reserved = 0 };
+    if (ioctl(fd, ZEHOS_IOC_CLIP_SET, &clip) != 0)
+        return -errno;
+    return 0;
+}
+
+API int zehos_clipboard_get(int fd, char *buf, size_t capacity)
+{
+    if (!find(fd))
+        return -EBADF;
+    if (capacity > 0 && !buf)
+        return -EFAULT;
+    /* Mehr als ZEHOS_CLIP_MAX liefert der Kernel nie; ein groesserer Puffer wird nur bis dahin angeboten. */
+    struct zehos_clip clip = { .data = (uint64_t)(uintptr_t)buf,
+                               .length = (uint32_t)(capacity > ZEHOS_CLIP_MAX ? ZEHOS_CLIP_MAX : capacity), .reserved = 0 };
+    int r = ioctl(fd, ZEHOS_IOC_CLIP_GET, &clip);
+    return r < 0 ? -errno : r;
+}
+
+API int zehos_fullscreen(int fd, int on)
+{
+    if (!find(fd))
+        return -EBADF;
+    uint32_t value = on ? 1u : 0u;
+    if (ioctl(fd, ZEHOS_IOC_FULLSCREEN, &value) != 0)
+        return -errno;
+    return 0;
+}
+
 API int zehos_should_exit(int fd)
 {
     struct window *win = find(fd);

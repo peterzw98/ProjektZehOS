@@ -181,7 +181,7 @@ internal static partial class LinuxSyscalls
     /// </summary>
     /// <summary>
     /// N3-F: ioctl auf <c>/dev/zehos</c>. Die Größe des Arguments steht in der Nummer (<c>_IOW</c>); Nummern außerhalb von 32 Bit sind
-    /// unbekannt (-ENOTTY), ebenso jede Nummer außer den vier des Vertrags, geprüft vor dem Lesen des Arguments. Der memfd aus <c>ZEHOS_IOC_PRESENT</c> wird in der Tabelle des Aufrufers aufgelöst.
+    /// unbekannt (-ENOTTY), ebenso jede Nummer außer den sieben des Vertrags (API 2), geprüft vor dem Lesen des Arguments. Der memfd aus <c>ZEHOS_IOC_PRESENT</c> wird in der Tabelle des Aufrufers aufgelöst.
     /// </summary>
     private static long DoZehosIoctl(ILinuxProcess p, LinuxZehosDevice device, ulong request, ulong arg)
     {
@@ -203,7 +203,7 @@ internal static partial class LinuxSyscalls
             return -EFAULT;
         }
 
-        return device.Ioctl((uint)request, bytes, fd => p.GetDescriptor(fd) as IZehosPixelSource, p as ILinuxAbort);
+        return device.Ioctl((uint)request, bytes, fd => p.GetDescriptor(fd) as IZehosPixelSource, p as ILinuxAbort, p.Memory);
     }
 
     private static long DoIoctlNonBlocking(ILinuxProcess p, ILinuxDescriptor d, ulong arg)
