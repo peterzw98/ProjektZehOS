@@ -712,8 +712,8 @@ internal sealed class LinuxDnsService
         _allowed = allowed;
     }
 
-    /// <summary>Nimmt eine Anfrage von <paramref name="from"/> an (aus sendto, ohne Socketsperre); false, wenn sie verfällt.</summary>
-    public bool Submit(byte[] query, LinuxUnixSocket from)
+    /// <summary>Nimmt eine Anfrage von <paramref name="from"/> an (an <paramref name="serverAddress"/>, 127.0.0.53 oder eine andere Loopback-Adresse, Port 53) (aus sendto, ohne Socketsperre); false, wenn sie verfällt.</summary>
+    public bool Submit(byte[] query, LinuxUnixSocket from, uint serverAddress = Address)
     {
         lock (Gate)
         {
@@ -753,7 +753,7 @@ internal sealed class LinuxDnsService
                 }
             }
 
-            Pending.Enqueue(new Request(this, query, from));
+            Pending.Enqueue(new Request(this, query, from, serverAddress));
             Monitor.Pulse(Gate);
             return true;
         }
@@ -793,7 +793,7 @@ internal sealed class LinuxDnsService
 
             if (reply != null)
             {
-                next.From.DeliverDnsReply(reply);
+                next.From.DeliverDnsReply(reply, next.ServerAddress);
             }
         }
     }
@@ -959,8 +959,9 @@ internal sealed class LinuxDnsService
 
     private sealed class Request
     {
-        public Request(LinuxDnsService service, byte[] query, LinuxUnixSocket from)
+        public Request(LinuxDnsService service, byte[] query, LinuxUnixSocket from, uint serverAddress)
         {
+            ServerAddress = serverAddress;
             Service = service;
             Query = query;
             From = from;
@@ -971,5 +972,8 @@ internal sealed class LinuxDnsService
         public byte[] Query { get; }
 
         public LinuxUnixSocket From { get; }
+
+        /// <summary>Adresse, an die die Anfrage ging; die Antwort kommt von ihr (ein verbundenes UDP-Socket nimmt nur Antworten des Partners an).</summary>
+        public uint ServerAddress { get; }
     }
 }

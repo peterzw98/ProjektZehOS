@@ -175,7 +175,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-vmware.ps1 -
 
 Alternativ unter **Extras → Optionen → Cosmos OS** die Option **Handle F5 and Ctrl+F5** ausschalten, das Startprofil **VMware Player** wählen und mit `Strg+F5` starten. Zum QEMU-Debuggen die Option wieder aktivieren.
 
-Die VMware-VM liegt im ignorierten Ordner `.tools\vmware`; die frühere Cosmos-Gen2-VM wird nicht verändert. Bei einem weiteren Start die laufende VM vorher in VMware ausschalten. Die VM hat derzeit keine Festplatte, daher bleiben Dateien im Gastsystem nicht erhalten. Der serielle Bootlog liegt unter `.tools\vmware\serial.log`.
+Die VMware-VM liegt im ignorierten Ordner `.tools\vmware`; die frühere Cosmos-Gen2-VM wird nicht verändert. Bei einem weiteren Start die laufende VM vorher in VMware ausschalten. Die VM hat derzeit keine Festplatte, daher bleiben Dateien im Gastsystem nicht erhalten. Der serielle Bootlog liegt unter `.tools\vmware\serial.log`. Das Profil setzt `rtc.diffFromUTC = "0"`: ZehOS liest die RTC als UTC, VMware reicht ohne die Zeile die Ortszeit des Hosts durch, und der Zeitabgleich per SNTP wird dann als Rückschritt abgelehnt ([Messung #763](../COSMOS_SUPPORT.md#vmware-workstation-rtc-zeitzone-und-erster-https-abruf-763-6-dezember-2026)). Eigene VMware-VMs für ZehOS brauchen dieselbe Zeile.
 
 VMware hat in Gen3 über dieses Startprofil keine Visual-Studio-Debugger-Anbindung. Für Breakpoints QEMU mit `F5` verwenden.
 

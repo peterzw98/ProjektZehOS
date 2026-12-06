@@ -89,7 +89,7 @@ internal sealed partial class LinuxUnixSocket
     public void DetachRemote() => Interlocked.Exchange(ref _remote, null)?.Close();
 
     /// <summary>N5-A: Antwort des DNS-Dienstes als Datagramm von 127.0.0.53:53.</summary>
-    internal void DeliverDnsReply(byte[] reply) => DeliverDatagram(reply, LinuxDnsService.Address, LinuxDnsService.Port);
+    internal void DeliverDnsReply(byte[] reply, uint serverAddress = LinuxDnsService.Address) => DeliverDatagram(reply, serverAddress, LinuxDnsService.Port);
 
     /// <summary>N5-A: Das letzte close ist gelaufen; der DNS-Dienst verwirft dann wartende Anfragen dieses Sockets.</summary>
     internal bool IsClosedForDns => Volatile.Read(ref _closed) != 0;
@@ -354,10 +354,14 @@ internal sealed partial class LinuxUnixSocket
             return -EDESTADDRREQ;
         }
 
-        if (toAddr == LinuxDnsService.Address && toPort == LinuxDnsService.Port && names.Net?.Dns is { } dns)
+        // Ladybird (RequestServer) fragt 127.0.0.1:53 statt der Adresse aus /etc/resolv.conf: Jede Loopback-Adresse mit Port 53 geht an den
+        // DNS-Dienst, solange kein Programm des Laufs selbst Port 53 gebunden hat (dessen Vorrang bleibt).
+        bool dnsTarget = toPort == LinuxDnsService.Port && ((toAddr >> 24) == 0x7f)
+            && (toAddr == LinuxDnsService.Address || names.Ports.Find(true, toPort) is null);
+        if (dnsTarget && names.Net?.Dns is { } dns)
         {
             // N5-A: Anfrage an den DNS-Dienst des Laufs; die Antwort kommt später aus seinem Worker (volle Warteschlange: verfällt wie UDP).
-            _ = dns.Submit(data.ToArray(), this);
+            _ = dns.Submit(data.ToArray(), this, toAddr);
             return data.Length;
         }
 

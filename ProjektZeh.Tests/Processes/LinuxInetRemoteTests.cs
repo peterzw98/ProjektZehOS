@@ -414,18 +414,19 @@ public sealed class LinuxInetRemoteTests
         return q.ToArray();
     }
 
-    /// <summary>Schickt die Anfrage an 127.0.0.53:53 und wartet höchstens 5 s auf die Antwort.</summary>
-    private byte[] Ask(int u, byte[] query)
+    /// <summary>Schickt die Anfrage an <paramref name="server"/>:53 (Standard 127.0.0.53) und wartet höchstens 5 s auf die Antwort.</summary>
+    private byte[] Ask(int u, byte[] query, uint server = LinuxDnsService.Address)
     {
         Assert.IsTrue(_p.TryWrite(Buf, query));
-        Assert.AreEqual(query.Length, Call(LinuxSyscalls.Sendto, (ulong)u, Buf, (ulong)query.Length, 0, Addr, PutIn(Addr, LinuxDnsService.Address, 53)));
+        Assert.AreEqual(query.Length, Call(LinuxSyscalls.Sendto, (ulong)u, Buf, (ulong)query.Length, 0, Addr, PutIn(Addr, server, 53)));
         Assert.AreEqual(PollIn, PollEvents(u, PollIn, 5000), "Antwort des DNS-Dienstes");
         Assert.IsTrue(_p.TryWrite(Len, BitConverter.GetBytes(16)));
         long r = Call(LinuxSyscalls.Recvfrom, (ulong)u, Buf2, 512, 0, Name, Len);
         Assert.IsTrue(r >= 12, "Antwortlänge " + r);
         var from = new byte[8];
         Assert.IsTrue(_p.TryRead(Name, from));
-        Assert.AreEqual((0, 53, 127, 0, 0, 53), (from[2], from[3], from[4], from[5], from[6], from[7]), "Absender 127.0.0.53:53");
+        Assert.AreEqual((0, 53, (int)(server >> 24), (int)((server >> 16) & 0xff), (int)((server >> 8) & 0xff), (int)(server & 0xff)),
+            (from[2], from[3], from[4], from[5], from[6], from[7]), "Absender ist die angefragte Adresse, Port 53");
         var reply = new byte[r];
         Assert.IsTrue(_p.TryRead(Buf2, reply));
         return reply;
@@ -455,6 +456,45 @@ public sealed class LinuxInetRemoteTests
         Assert.AreEqual((1, 0), (a6[5], a6[7]), "AAAA ohne Eintrag");
         Assert.AreEqual(q6.Length, a6.Length);
         Assert.AreEqual(1, asked.Count, "AAAA fragt den Kernel nicht");
+    }
+
+    [TestMethod]
+    public void DnsAnLoopbackAdresseBekommtAntwortVonDieserAdresse()
+    {
+        // Ladybird (RequestServer) fragt 127.0.0.1:53 statt der Adresse aus /etc/resolv.conf (Gast 6. Dezember 2026: "Unable to resolve host").
+        var asked = new List<string>();
+        Net(true, name => { lock (asked) asked.Add(name); return Remote; });
+        int u = Sock(Dgram);
+
+        byte[] q = Query(0x2222, "example.org", 1);
+        byte[] a = Ask(u, q, LinuxUnixSocket.Loopback);
+        CollectionAssert.AreEqual(AnswerRecord, a[q.Length..]);
+        Assert.AreEqual("example.org", string.Join(",", asked));
+    }
+
+    [TestMethod]
+    public void EigenesProgrammAufPort53HatVorrang()
+    {
+        var asked = new List<string>();
+        Net(true, name => { lock (asked) asked.Add(name); return Remote; });
+        int server = Sock(Dgram);
+        Assert.AreEqual(0, Call(LinuxSyscalls.Bind, (ulong)server, Name, PutIn(Name, LinuxUnixSocket.Loopback, 53)));
+        int u = Sock(Dgram);
+
+        byte[] q = Query(0x3333, "example.org", 1);
+        Assert.IsTrue(_p.TryWrite(Buf, q));
+        Assert.AreEqual(q.Length, Call(LinuxSyscalls.Sendto, (ulong)u, Buf, (ulong)q.Length, 0, Addr, PutIn(Addr, LinuxUnixSocket.Loopback, 53)));
+        Assert.AreEqual(PollIn, PollEvents(server, PollIn, 5000), "Anfrage kommt beim Programm an");
+        Assert.AreEqual(0, asked.Count, "der DNS-Dienst bekommt sie nicht");
+    }
+
+    [TestMethod]
+    public void DnsAnWeitereLoopbackAdresseOhneProgrammGehtAnDenDienst()
+    {
+        var asked = new List<string>();
+        Net(true, name => { lock (asked) asked.Add(name); return Remote; });
+        Ask(Sock(Dgram), Query(0x4444, "example.org", 1), 0x7f000002);
+        Assert.AreEqual("example.org", string.Join(",", asked));
     }
 
     [TestMethod]
