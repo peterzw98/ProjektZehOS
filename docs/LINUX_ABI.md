@@ -915,7 +915,10 @@ Hosttests `ZehosDeviceProtocolTests`, `LinuxZehosDeviceTests`, `LinuxZehosOpenTe
 | 16 | `ioctl` `ZEHOS_IOC_PRESENT` `_IOW('Z', 2, 32)` | `{i32 memfd; u32 format; u64 offset; u32 width, height, stride_px, palette_offset}`; Format 1 = `0x00RRGGBB`, 2 = 8 Bit mit 256 × u32 Palette im selben memfd. `width` ≤ `stride_px` ≤ 4096, Bereich muss im memfd liegen (`-EFAULT`/`-EINVAL`), fd kein memfd `-EBADF`, PRESENT ohne CREATE `-EINVAL`. Der Kernel kopiert das Bild; das erste Bild macht das Fenster sichtbar. Bei verdecktem oder inaktivem Fenster wartet der Aufruf wie `present` der Wasm-Apps; ein Signal bricht mit `-EINTR` ab, nach dem Schließen `-EPIPE`. `O_NONBLOCK` ändert daran nichts (libzehos öffnet immer damit, gebaute Programme erwarten das Warten) |
 | 16 | `ioctl` `ZEHOS_IOC_PRESENT_NOWAIT` `_IOW('Z', 4, 32)` | SDL-K: Argument wie PRESENT, wartet aber nie: `-EAGAIN`, solange PRESENT warten würde (Fenster verdeckt, inaktiv oder länger als 250 ms nicht gezeichnet, noch nicht gezeigt, oder ein anderes PRESENT auf demselben Gerät läuft); das Bild wird dann nicht übernommen. Auch das erste Bild liefert `-EAGAIN`, macht das Fenster aber sichtbar; danach meldet `POLLOUT`, wann ein Bild übernommen würde. Fehler wie PRESENT, aber `-EAGAIN` hat Vorrang vor der Prüfung des Bildes: Ist das Fenster schon gezeigt und nicht bereit oder läuft ein anderes PRESENT, liefert auch ein ungültiges Bild `-EAGAIN` (`-EINVAL` erst, wenn NOWAIT annehmen würde) |
 | 16 | `ioctl` `ZEHOS_IOC_POINTER_CAPTURE` `_IOW('Z', 3, 4)` | `u32` an/aus; `-EAGAIN` ohne Fokus. Unbekannte Nummern `-ENOTTY` |
-| 0 | `read` | ganze Ereignisse `{i32 type, code, x, y}` (Typen 1-10 wie `poll_event`, `docs/PAKETE_ERSTELLEN.md`; dazu Typ 11 `ZEHOS_EV_FRAME`, siehe unten), so viele in den Puffer passen; Puffer unter 16 Bytes `-EINVAL`; ohne Ereignis `-EAGAIN` bei `O_NONBLOCK`, sonst blockierend (`-EINTR` bei Signal); nach dem Schließen erst die restlichen Ereignisse, dann 0 |
+| 16 | `ioctl` `ZEHOS_IOC_CLIP_SET` `_IOW('Z', 5, 16)` | API 2 (#831 Paket 6): `struct zehos_clip {u64 data; u32 length; u32 reserved}`, Text UTF-8 ohne NUL in die systemweite Zwischenablage (dieselbe wie im Terminal); `length` über 65536 (`ZEHOS_CLIP_MAX`) `-E2BIG`, `reserved` ≠ 0 `-EINVAL`, Text nicht lesbar `-EFAULT`, ohne Fokus `-EAGAIN`, ohne CREATE `-EINVAL`. Ungültiges UTF-8 ersetzt der Kernel |
+| 16 | `ioctl` `ZEHOS_IOC_CLIP_GET` `_IOWR('Z', 6, 16)` | API 2: schreibt höchstens `length` Bytes der Ablage nach `data` (ohne NUL) und liefert die **volle** Länge in Bytes (größer als `length` heißt gekürzt; `length` 0 fragt nur die Länge ab). Fehler wie SET (ohne `-E2BIG`); ohne Fokus `-EAGAIN`, damit ein Programm im Hintergrund die Ablage nicht mitliest |
+| 16 | `ioctl` `ZEHOS_IOC_FULLSCREEN` `_IOW('Z', 7, 4)` | API 2: `u32` an/aus. Einschalten nur mit Fokus nach dem ersten Bild (`-EAGAIN`), Ausschalten gelingt immer. Wirkt asynchron: maßgeblich ist das Ereignis `ZEHOS_EV_FULLSCREEN` (unten), die neue Größe kommt als Typ 10 |
+| 0 | `read` | ganze Ereignisse `{i32 type, code, x, y}` (Typen 1-10 wie `poll_event`, `docs/PAKETE_ERSTELLEN.md`; dazu Typ 11 `ZEHOS_EV_FRAME` und Typ 12 `ZEHOS_EV_FULLSCREEN`, siehe unten), so viele in den Puffer passen; Puffer unter 16 Bytes `-EINVAL`; ohne Ereignis `-EAGAIN` bei `O_NONBLOCK`, sonst blockierend (`-EINTR` bei Signal); nach dem Schließen erst die restlichen Ereignisse, dann 0 |
 | 1 | `write` | `-EINVAL` (Bilder nur per ioctl) |
 | 7, 271, 232 | `poll`, `ppoll`, `epoll_wait` | `POLLIN` bei wartendem Ereignis, `POLLHUP` nach dem Schließen des Fensters (auch ungefragt); `POLLOUT` (SDL-K), wenn PRESENT nicht warten würde: Fenster gezeigt, aktiv und gezeichnet, kein PRESENT im Gang; vor dem ersten Bild und nach dem Schließen nie. Für `EPOLLET` gibt es eine Flanke, wenn das Fenster bereit wird und wenn ein PRESENT endet, während ein NOWAIT abgewiesen wurde |
 | 3 | `close` | das letzte `close` des Geräts schließt das Fenster |
@@ -929,6 +932,13 @@ Hosttests `ZehosDeviceProtocolTests`, `LinuxZehosDeviceTests`, `LinuxZehosOpenTe
   über (1024 ungelesene Ereignisse), fällt das älteste weg, eine Bestätigung aber nur, wenn direkt eine neuere folgt; sonst fällt das Ereignis
   dahinter weg und die Bestätigung bleibt vorn. Verlorene Ereignisse selbst bleiben unerkannt.
 
+- **Vollbild (`ZEHOS_EV_FULLSCREEN`, Typ 12, API 2):** `{12, an, 0, 0}` bei jeder Änderung, auch wenn ZehOS das Vollbild beendet, und mit 0, wenn ein
+  Wunsch nicht mehr erfüllt werden kann (das Fenster hat den Fokus verloren, bevor der Desktop ihn übernahm). Im Vollbild zeigt der Desktop nur den Inhalt
+  dieses Fensters über den ganzen Bildschirm (auch über der Taskleiste, ohne Rahmen und Titel); jeder Zeiger geht an das Fenster. Das Vollbild endet, wenn das
+  Programm 0 meldet, ein anderes Fenster aktiv wird (neues Fenster, Alt+Tab, anderer Desktop), das Fenster minimiert oder geschlossen wird, das Startmenü
+  öffnet (Alt+F1), sich die Auflösung ändert, die Sitzung gesperrt oder gewechselt wird, und wenn **Esc oder F4** zur Textshell führen: Esc geht im Vollbild
+  nicht an das Programm. Zurück im Desktop steht das Fenster wieder in seinem alten Rahmen. Höchstens ein Fenster ist im Vollbild.
+- **Kernel ohne API 2:** Die neuen ioctls liefern dort `-ENOTTY`; Programme fallen dann auf eine prozessinterne Ablage zurück und bieten kein Vollbild an.
 - **Start aus dem Startmenü:** Pakete v2 mit `entry` (und optional `name`) erscheinen im Startmenü, wenn der Kernel den Linux-Lauf enthält (seit #932 Standard).
   Der Start nimmt denselben Weg wie `run --pkg` (gebundener Paketindex, Umgebung, Prozesse des Laufs), aber ohne Terminal: Ausgaben gehen als `LINUXRUN OUT`
   ins serielle Protokoll, das Ende als `LINUXRUN END`. Wie bei `run` läuft höchstens ein Programm zugleich; ein zweiter Start meldet „Es laeuft schon ein Programm“
@@ -940,7 +950,9 @@ Hosttests `ZehosDeviceProtocolTests`, `LinuxZehosDeviceTests`, `LinuxZehosOpenTe
   `-EPIPE`, `zehos_should_exit` 1. Lebt der Prozess mit diesem Fenster nach 5 s noch, bekommen **alle Prozesse des Laufs** `SIGTERM` (`LINUXRUN WINDOW SIGTERM <Anzahl>`),
   nach weiteren 2 s `SIGKILL` (`LINUXRUN WINDOW SIGKILL <Anzahl>`). Endet der Lauf vorher, kommt kein Signal. Die Frist läuft in einem eigenen Kernelthread,
   nicht im Desktopthread.
-- **Sperren:** Gerätesperre vor Fenstersperre (auch `POLLOUT` fragt das Fenster unter der Gerätesperre); das Fenster ruft das Gerät nie unter seiner
+- **Sperren:** Die Zwischenablage (`DesktopClipboard`) hat eine Blattsperre; das Gerät nimmt sie außerhalb seiner Sperre. Den Vollbildwunsch merkt sich das
+  Fenster unter seiner Sperre; der Desktopthread übernimmt ihn beim nächsten Durchlauf (der Fensterzustand ändert sich nie im Syscall-Thread).
+  Gerätesperre vor Fenstersperre (auch `POLLOUT` fragt das Fenster unter der Gerätesperre); das Fenster ruft das Gerät nie unter seiner
   eigenen Sperre zurück (auch den Weckruf für `POLLOUT` nicht), der Fensterhost hält nur seine Warteliste (Blattsperre). PRESENT wartet ohne Gerätesperre.
 - **Grenzen:** Das Bild wird kopiert (kein geteilter Puffer). Ein Fenster, für das der Desktop keinen Platz hat (Fenstergrenze), gilt sofort als geschlossen.
   Die Fenstergröße folgt den Regeln des Desktops (mindestens 800 × 560, größere mittig); das Bild wird bei anderer Größe eingepasst.

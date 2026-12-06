@@ -109,6 +109,15 @@ Native Programme (Format 2) können SDL3 oder, über `sdl2-compat`, die SDL2-API
   oder `SDL_CreateWindowAndRenderer`). Das Bild geht als XRGB8888 an `/dev/zehos`. Das Programm muss aus dem Startmenü laufen (`run` im Terminal: kein Gerät,
   `SDL_CreateWindow` scheitert); höchstens 4 Fenster je Prozess.
 
+### Zwischenablage und Vollbild (`libzehos` API 2)
+
+Seit `libzehos` 1.1.0 (`ZEHOS_API_VERSION` 2, #831 Paket 6, soname bleibt `libzehos.so.1`) gibt es `zehos_clipboard_set`/`zehos_clipboard_get` für die
+systemweite Zwischenablage (nur Text, UTF-8, höchstens `ZEHOS_CLIP_MAX` = 64 KiB; dieselbe Ablage wie im Terminal) und `zehos_fullscreen` für Vollbild.
+Beides gilt nur für das aktive Fenster (sonst `-EAGAIN`). Vollbild wirkt asynchron: Das Ereignis `ZEHOS_EV_FULLSCREEN` (Typ 12, `code` 1 an, 0 aus) zeigt den
+tatsächlichen Zustand, danach kommt die neue Größe als `ZEHOS_EV_RESIZE`. ZehOS beendet das Vollbild auch selbst (Fensterwechsel, Esc oder F4 zur Textshell,
+Auflösung); das Programm erfährt es über dasselbe Ereignis. Bauzeitprüfung mit `#if ZEHOS_API_VERSION >= 2`; liefert ein älterer Kernel `-ENOTTY`, bleibt
+die Ablage prozessintern und das Vollbild aus. Einzelheiten in [LINUX_ABI.md](LINUX_ABI.md), Abschnitt „Fenster über /dev/zehos“.
+
 ### Lizenzen
 
 `libzehos` (Paket `libzehos`, Header `zehos.h`) steht seit #888 unter **LGPL-2.1-or-later** (vorher GPL-2.0-or-later). `libSDL3` linkt dagegen dynamisch; SDL3 und
