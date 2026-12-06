@@ -308,6 +308,36 @@ public sealed class DesktopTests
         Assert.AreEqual("Probe", desktop.Windows.ActiveWindow!.Title);
     }
 
+    // #966: Vom Desktopsymbol aus ist das Menü geschlossen; eine Meldung des Starts öffnet es, ein Start ohne Meldung nicht.
+    [TestMethod]
+    [DataRow("Wenig RAM: frei 377 MiB, Paket braucht 450.", true)]
+    [DataRow(null, false)]
+    public void DesktopIcon_NativeApp_ShowsLaunchNoticeInMenu(string? notice, bool opened)
+    {
+        int launched = 0;
+        var app = new ExternalApplication("probe", "Probe", _ => null, _ => { launched++; return notice; });
+        var desktop = new Desktop(1024, 768, new byte[4096], 8, 16, () => new ShellService(), () => new FileService("/data"),
+            listExternal: () => [app]);
+        desktop.Preferences.Apply(desktop.Preferences.Settings with { Shortcuts = ["Probe"] });
+        // Menü einmal öffnen und schließen: liest Paket-Apps und Verknüpfungen neu ein.
+        LaunchFromMenu(desktop, "gibtesnicht");
+        Assert.IsTrue(desktop.CloseMenu());
+
+        for (int click = 0; click < 2; click++)
+        {
+            desktop.Update(1000 + click * 200);
+            desktop.Handle(new(InputEventType.PointerDown, X: 60, Y: 58, Button: PointerButtons.Left));
+            desktop.Handle(new(InputEventType.PointerUp, X: 60, Y: 58, Button: PointerButtons.Left));
+        }
+
+        Assert.AreEqual(1, launched);
+        Assert.AreEqual(notice ?? "", desktop.MenuStatus);
+        // Gehaltenes Enter vom Start des Symbols darf im gerade geöffneten Menü nichts starten.
+        if (opened) desktop.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Enter, IsRepeat: true));
+        Assert.AreEqual(0, desktop.Windows.Count);
+        Assert.AreEqual(opened, desktop.CloseMenu());
+    }
+
     [TestMethod]
     public void Menu_PackageAppWhileWorkerIsBusy_OpensNoWindowUntilWorkerIsFree()
     {

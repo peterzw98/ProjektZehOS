@@ -430,7 +430,8 @@ internal static unsafe class CosmosLinuxRun
                 // Review 862 Punkt 16: Lesen und Hashen (bis 128 MiB) und Laden macht der Thread des Laufs, nicht die Shell auf der
                 // Ereignisschleife; Fehler dort erscheinen als Statuszeile der Sitzung.
                 HomeGrant? shellHome = PrepareHome(lease, exe, caller, out string? shellNotice);
-                ResultErr started = StartPackageForeground(lease, resolved.Value.Path, argv, envp, shellHome, PrepareSave(lease, exe, caller), shell, packages, shellNotice);
+                ResultErr started = StartPackageForeground(lease, resolved.Value.Path, argv, envp, shellHome, PrepareSave(lease, exe, caller), shell, packages,
+                    JoinNotices(MemoryNotice(lease, exe), shellNotice));
                 if (started.IsOK())
                 {
                     lease = null; // gehoert jetzt dem Lauf
@@ -447,9 +448,9 @@ internal static unsafe class CosmosLinuxRun
             }
 
             HomeGrant? home = PrepareHome(lease, exe, caller, out string? notice);
-            if (notice != null)
+            if (JoinNotices(MemoryNotice(lease, exe), notice) is string shown)
             {
-                output.WriteLine(notice);
+                output.WriteLine(shown);
             }
 
             ILinuxFileStore store = MountHome(packageRoot, home, ref envp);
@@ -848,6 +849,8 @@ internal static unsafe class CosmosLinuxRun
             // Auch der /save-Pfad des Aufrufers hier auf der Hauptschleife: Konto und Einhängezustand ändern sich nur dort. Im Lambda
             // liefe PrepareSave erst im Thread des Laufs, und eine Ausnahme dort ließe busy und die Bindung belegt.
             SavePlan? save = PrepareSave(owned, "/" + path, caller);
+            // Vor dem Start: danach gehört die Lease dem Lauf, und er belegt schon Speicher.
+            notice = JoinNotices(MemoryNotice(owned, "/" + path), notice);
             new Thread(() => LoadAndRun(owned, path, windows, home, save, packages)).Start();
             started = true;
             // Das Programm läuft ohne Home trotzdem; ein Text lässt das Menü offen und zeigt ihn in der Statuszeile (Befund 24).
@@ -1196,6 +1199,17 @@ internal static unsafe class CosmosLinuxRun
         return 0;
     }
 
+    /// <summary>#966: Warnung, wenn der freie Speicher ohne die Kernel-Reserve unter <c>memory-mib</c> des Pakets liegt; Hauptschleife, vor dem Start.</summary>
+    private static string? MemoryNotice(ProjektZeh.Packages.PackageIndexLease lease, string exePath)
+    {
+        ulong free = UserPageTable.FreePages, reserved = KernelReservePages;
+        return LinuxMemoryNotice.Low((free > reserved ? free - reserved : 0) * AddressSpaceMap.PageSize >> 20, PackageOf(exePath, lease)?.MemoryMiB);
+    }
+
+    private static ulong KernelReservePages => Math.Clamp(UserPageTable.TotalPages / 8, ReserveMinPages, ReserveMaxPages);
+
+    private static string? JoinNotices(string? first, string? second) => first == null ? second : second == null ? first : first + " " + second;
+
     /// <summary>Setzt die Kernel-Reserve (<see cref="ReserveMinPages"/>) beim ersten Programm; Threadkontext, vor jedem Prozess.</summary>
     private static void ReserveKernelPages()
     {
@@ -1204,7 +1218,7 @@ internal static unsafe class CosmosLinuxRun
             return;
         }
 
-        ulong pages = Math.Clamp(UserPageTable.TotalPages / 8, ReserveMinPages, ReserveMaxPages);
+        ulong pages = KernelReservePages;
         UserPageTable.ReservedPages = pages;
         Serial("[linux-run] Kernel-Reserve " + (pages * AddressSpaceMap.PageSize >> 20).ToString() + " MiB, frei "
             + (UserPageTable.FreePages * AddressSpaceMap.PageSize >> 20).ToString() + " von "

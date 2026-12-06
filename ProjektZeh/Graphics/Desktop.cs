@@ -196,7 +196,9 @@ internal sealed class Desktop
         {
             // N3-F: natives Programm; seine Fenster stellt Update auf, sobald es ein Bild zeigt (NativeWindows).
             string? error = app.Launch(NativeWindows);
-            menuStatus = error ?? "";
+            // Vom Desktopsymbol aus ist das Menü zu und die Meldung bliebe unsichtbar (#966).
+            if (error != null && !menuOpen) ToggleMenu();
+            SetMenuStatus(error ?? "");
             return error == null;
         }
         for (int index = 0; index < Windows.Count; index++)
@@ -623,6 +625,7 @@ internal sealed class Desktop
     }
 
     internal UiRect MenuListBounds => appList.Bounds;
+    internal string MenuStatus => menuStatus;
     internal int MenuHintTop => HintTop;
     internal int MenuSelectedIndex => appList.SelectedIndex;
     internal int MenuTileAt(int x, int y) => appList.IndexAt(x, y);

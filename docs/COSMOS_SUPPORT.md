@@ -700,7 +700,7 @@ Diese Zellen kann kein Agent fahren; sie brauchen Peter oder Lars mit VMware bez
 | B: Thread-Probe | dieselbe Zeile mit gesetzter Umgebungsvariable `ZehOSThreadProbe=true` (PowerShell: `$env:ZehOSThreadProbe='true'`) | dieselbe Datei, als `thread.iso` sichern |
 | C: Recovery | `ZehOSRecovery=true` | als `recovery.iso` sichern |
 
-**Startparameter VMware** (`scripts/start-vmware.ps1`, Windows mit Player oder Workstation; die `.vmx` entsteht daraus): `-Cpus 1`, `-Cpus 2`, `-Cpus 4` setzen `numvcpus` (UEFI, 1024 MiB, plattenlos, NAT, serielle Ausgabe nach `.tools\vmware\serial.log`):
+**Startparameter VMware** (`scripts/start-vmware.ps1`, Windows mit Player oder Workstation; die `.vmx` entsteht daraus): `-Cpus 1`, `-Cpus 2`, `-Cpus 4` setzen `numvcpus` (UEFI, 4096 MiB seit #966 (vorher 1024), plattenlos, NAT, serielle Ausgabe nach `.tools\vmware\serial.log`):
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-vmware.ps1 -IsoPath <ISO> -Cpus <1|2|4>
