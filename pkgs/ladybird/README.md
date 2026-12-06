@@ -231,7 +231,9 @@ Während der Aktualisierung verhindern `.ladybird/lesezeichen.guard` und das Ver
 
 ## Tabs und offene Seiten (#945)
 
-`scripts/test-ladybird-tabs-guest.py` startet Ladybird auf einem neuen qcow2-Overlay über einer Datenplatte mit installiertem Ladybird und Konto `tester` (die Platte bleibt unverändert). Die Probe lässt google.com und test.de je 60 Sekunden in eigenen Tabs offen und prüft alle 2 Sekunden, ob der Seitenbereich weiß wird. Danach öffnet sie in jeder Runde Tabs bis `--tabs`, wechselt durch alle und schließt sie bis auf zwei. Fehlschläge sind ein Ende von Ladybird, „thread registry is full“, ein Absturz eines Ladybird-Prozesses und ein weißer Tab. Die Seiten kommen aus dem Netz.
+`scripts/test-ladybird-tabs-guest.py` startet Ladybird auf einem neuen qcow2-Overlay über einer Datenplatte mit installiertem Ladybird und Konto `tester` (die Platte bleibt unverändert). Die Probe lässt google.com und test.de je 60 Sekunden in eigenen Tabs offen und prüft alle 2 Sekunden, ob der Seitenbereich weiß wird. Danach öffnet sie in jeder Runde Tabs bis `--tabs`, wechselt durch alle und schließt sie bis auf zwei. Fehlschläge sind ein Ende von Ladybird, „thread registry is full“, ein Absturz eines Ladybird-Prozesses und ein weißer Tab. Grenzen: Die Probe prüft den Seitenbereich an festen Koordinaten des ersten Fensters auf 1920x1080 und wartet feste Zeiten; die Seiten kommen aus dem Netz und ändern sich. Einen Fehlschlag deshalb einmal wiederholen, bevor er als Befund gilt.
+
+Seit Pin `3.0.97-zehos.6-smp.22` hat das Cosmos-Threadregister 512 Einträge; ein Linux-Lauf belegt höchstens 416 davon, der Rest bleibt dem Kernel und anderen Apps (`LinuxRunLimits`). Ladybird braucht rund 35 Threads je Tab; die acht Tabs, die das Frontend zulässt, passen damit (mit sechs Tabs gemessen 241 Threads).
 
 ```sh
 ZEHOS_QEMU_SMP=4 python3 scripts/test-ladybird-tabs-guest.py --iso "$iso" --disk "$platte" --work "$work" --tabs 8 --rounds 3

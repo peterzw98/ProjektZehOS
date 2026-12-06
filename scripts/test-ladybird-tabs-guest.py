@@ -10,6 +10,11 @@ Ablauf: Ladybird über das Startmenü, dann je Seite aus --idle-urls (Standard g
 und bis auf zwei schließen. Fehlschlag sind ein Ende von Ladybird vor dem Schließen, ein abgewiesener Thread ("thread registry
 is full"), ein Absturz eines Ladybird-Prozesses (CRASH/panicked im Ausgabestrom) und ein einfarbig weißer Seitenbereich nach dem
 Laden. Ergebnis: <work>/ergebnis.json, Fotos und serial.log im selben Ordner.
+
+Grenzen: Der weiße Seitenbereich (PAGE_BOX) und die Tasten gelten für das erste Ladybird-Fenster auf 1920x1080; andere
+Auflösungen oder ein verschobenes Fenster prüfen die falsche Stelle. Die Wartezeiten (--load-seconds, 2 s je Tabwechsel, 3 s je
+Schließen) sind fest; ein langsamer Gast oder ein verlorener Tastendruck kann einen Fehlschlag oder ein falsches Bestehen ergeben.
+Die Seiten kommen aus dem Netz und ändern sich; ein Fehlschlag ist deshalb erst nach einer Wiederholung ein Befund.
 """
 
 import argparse

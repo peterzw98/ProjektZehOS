@@ -138,11 +138,15 @@ internal static unsafe class CosmosLinuxRun
     /// Grenze eines Prozesses (<see cref="LinuxUserProcess.MaxThreads"/>, 64); Ladybird headless braucht über alle Prozesse mehr
     /// (Host-strace V31: Hub 16, Compositor 11, RequestServer 6+4, SystemProbe 1, je WebContent 19-21), und der 65. scheiterte mit
     /// <c>-EAGAIN</c> in <c>pthread_create</c>. Je Platz läuft ein Kernelthread mit eigenem Kernelstack.
-    /// #945: Jeder Platz belegt auch einen Eintrag im Cosmos-Threadregister; mehr Plätze als Einträge nützen nichts. Ladybird füllte
-    /// mit sechs Tabs (241 Laufthreads, etwa 35 je Tab) das Register von 256 Einträgen; acht Tabs liefen im Gast mit 512 (Cosmos-Patch).
-    /// Die Grenze folgt deshalb dem Register. Grenze: ein voller Lauf lässt dem Kernel keinen Thread (schon mit 256 so).
+    /// #945: Jeder Platz belegt auch einen Eintrag im Cosmos-Threadregister. Ladybird füllte mit sechs Tabs (241 Laufthreads, etwa 35
+    /// je Tab) das Register von 256 Einträgen; seit Pin <c>smp.22</c> hat es 512, und ein Lauf lässt dem Kernel eine Reserve
+    /// (<see cref="LinuxRunLimits"/>).
     /// </summary>
-    public const int MaxRunThreads = SchedulerThread.MaxThreadCount;
+    public const int MaxRunThreads = LinuxRunLimits.MaxRunThreads;
+
+    // Bricht den Bau ab ((byte)256 ist keine Konstante), wenn LinuxRunLimits ein anderes Register annimmt als die gepinnte Cosmos-Version.
+    private const byte ThreadRegisterMatchesCosmos =
+        (byte)(LinuxRunLimits.ThreadRegisterSize == SchedulerThread.MaxThreadCount ? 0 : 256);
 
     private sealed class Running
     {
@@ -1990,14 +1994,13 @@ internal static unsafe class CosmosLinuxRun
 
         lock (run.Threads)
         {
-            int slot = Array.IndexOf(run.Threads, null);
-            if (slot < 0 || run.Cancelled)
+            int slot = run.Cancelled ? -1 : LinuxRunLimits.TryTake(run.Threads, b);
+            if (slot < 0)
             {
                 return false;
             }
 
             b.Slot = slot;
-            Volatile.Write(ref run.Threads[slot], b);
             if (slot >= run.ThreadsUsed)
             {
                 Volatile.Write(ref run.ThreadsUsed, slot + 1);
