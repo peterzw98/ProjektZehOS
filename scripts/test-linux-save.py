@@ -88,9 +88,9 @@ def main() -> int:
         guest.connect()
         guest.login(first=True)
         guest.shell()
-        guest.pkg("native update --from /data/repo1", "Katalog v2 geladen (Generation 1, 2 Pakete).", 300)
-        guest.pkg("native install --from /data/repo1 saver", "v2 installiert: saver 1.0.0-r1.", 300)
-        guest.pkg("native install --from /data/repo1 nosaver", "v2 installiert: nosaver 1.0.0-r1.", 300)
+        guest.pkg("update --from /data/repo1", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, 2 Pakete).", 300)
+        guest.pkg("install --from /data/repo1 saver", "saver 1.0.0-r1 installiert (nativ).", 300)
+        guest.pkg("install --from /data/repo1 nosaver", "nosaver 1.0.0-r1 installiert (nativ).", 300)
         for lauf in (1, 2, 3):
             start(guest, "run --pkg /usr/bin/save_roundtrip", f"save ok lauf {lauf}\n", "exit 0")
         mark = guest.mark()

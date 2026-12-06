@@ -131,9 +131,9 @@ def main() -> int:
         guest.connect()
         guest.login(first=True)
         guest.shell()
-        guest.pkg("native update --from /data/repo1", "Katalog v2 geladen (Generation 1, 2 Pakete).", 300)
-        guest.pkg("native install --from /data/repo1 homer", "v2 installiert: homer 1.0.0-r1.", 300)
-        guest.pkg("native install --from /data/repo1 nohomer", "v2 installiert: nohomer 1.0.0-r1.", 300)
+        guest.pkg("update --from /data/repo1", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, 2 Pakete).", 300)
+        guest.pkg("install --from /data/repo1 homer", "homer 1.0.0-r1 installiert (nativ).", 300)
+        guest.pkg("install --from /data/repo1 nohomer", "nohomer 1.0.0-r1 installiert (nativ).", 300)
         for lauf in (1, 2):
             mark = guest.mark()
             start(guest, "run --pkg /usr/bin/home_roundtrip .homer", f"home ok lauf {lauf}\n", "exit 0")

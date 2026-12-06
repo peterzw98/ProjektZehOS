@@ -13,7 +13,7 @@ und Netz-Namensraum (unshare -rmn, ohne Root): Dort zeigt /etc/resolv.conf (bind
 nur NAME -> 10.0.2.2 beantwortet (AAAA leer, sonst NXDOMAIN). QEMU (slirp) leitet die DNS-Anfragen des Gastes (10.0.2.3) dorthin
 und 10.0.2.2:<port> an den HTTP-Server auf 127.0.0.1 im Namensraum. Nach aussen geht nichts.
 
-Ablauf: Anmeldung, net dhcp, pkg native update/install, dann je Start "run --pkg /usr/bin/inetr NAME PORT /big GESCHLOSSEN"
+Ablauf: Anmeldung, net dhcp, pkg update/install, dann je Start "run --pkg /usr/bin/inetr NAME PORT /big GESCHLOSSEN"
 (erwartet "inet-remote ok", SO_ERROR 111 beim geschlossenen Port, unbekannter Name scheitert), danach die Gegenprobe
 "run --pkg /usr/bin/inetn 10.0.2.2 PORT /big" (connect ohne net: SO_ERROR 13 = EACCES). CPU-Zahl ueber ZEHOS_QEMU_SMP.
 Protokolle unter .tools/linux-inet-guest/.
@@ -179,9 +179,9 @@ def inside(args) -> int:
         guest.login(first=True)
         guest.shell()
         guest.dhcp()
-        guest.pkg("native update --from /data/repo1", "Katalog v2 geladen (Generation 1, 2 Pakete).", 300)
-        guest.pkg("native install --from /data/repo1 inetr", "v2 installiert: inetr 1.0.0-r1.", 300)
-        guest.pkg("native install --from /data/repo1 inetn", "v2 installiert: inetn 1.0.0-r1.", 300)
+        guest.pkg("update --from /data/repo1", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, 2 Pakete).", 300)
+        guest.pkg("install --from /data/repo1 inetr", "inetr 1.0.0-r1 installiert (nativ).", 300)
+        guest.pkg("install --from /data/repo1 inetn", "inetn 1.0.0-r1 installiert (nativ).", 300)
         for start in range(1, args.starts + 1):
             begun = time.monotonic()
             out, end = run_pkg(guest, f"/usr/bin/inetr {NAME} {port} /big {closed}", 180 * slow)

@@ -4,7 +4,7 @@
 Ein kleines C-Programm (unten, PROBE) wird im Builder-Container netzlos gegen ein Sysroot aus den Bauausgaben musl,
 musl-dev, libzehos, libzehos-dev, sdl3 und sdl3-dev gebaut; CMake findet SDL3 ueber die SDL3Config.cmake aus sdl3-dev (prueft damit auch das
 Paket sdl3-dev). Das Programm kommt als signiertes v2-Paket zusammen mit musl, libzehos und sdl3 in ein Testrepository auf einer
-frischen Datenplatte. Im Gast: native install, "ld-musl --list" (libSDL3.so.0 muss aus dem Paket kommen), dann das
+frischen Datenplatte. Im Gast: pkg install, "ld-musl --list" (libSDL3.so.0 muss aus dem Paket kommen), dann das
 Programm: SDL_Init(SDL_INIT_VIDEO) mit dem Hint SDL_VIDEO_DRIVER=dummy, SDL_GetCurrentVideoDriver() muss "dummy" melden,
 ein Fenster mit Framebuffer wird angelegt und einmal gezeigt.
 
@@ -129,8 +129,8 @@ def main() -> int:
         guest.connect()
         guest.login(first=True)
         guest.shell()
-        guest.pkg("native update --from /data/repo1", "Katalog v2 geladen (Generation 1, 4 Pakete).", 300)
-        guest.pkg("native install --from /data/repo1 sdl3-probe", "v2 installiert: ", 600)
+        guest.pkg("update --from /data/repo1", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, 4 Pakete).", 300)
+        guest.pkg("install --from /data/repo1 sdl3-probe", "sdl3-probe ", 600)
         listing = sysroot_guest.ran(guest, f"run --pkg {sysroot_guest.LD} --list /usr/bin/sdl3-probe")
         if "libSDL3.so.0 => /usr/lib/libSDL3.so.0" not in listing:
             raise RuntimeError(f"libSDL3.so.0 nicht aus dem Paket geladen: {listing!r}")

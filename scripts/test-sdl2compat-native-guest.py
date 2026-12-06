@@ -4,7 +4,7 @@
 Ein kleines C-Programm (unten, PROBE, reine SDL2-API) wird im Builder-Container netzlos gegen ein Sysroot aus den
 Bauausgaben musl, musl-dev, libzehos, libzehos-dev, sdl3, sdl3-dev, sdl2-compat und sdl2-compat-dev gebaut; CMake findet SDL2 ueber die
 SDL2Config.cmake aus sdl2-compat-dev. Das Programm kommt als signiertes v2-Paket zusammen mit musl, libzehos, sdl3 und sdl2-compat in
-ein Testrepository auf einer frischen Datenplatte. Im Gast: native install, "ld-musl --list" (libSDL2-2.0.so.0 muss aus dem
+ein Testrepository auf einer frischen Datenplatte. Im Gast: pkg install, "ld-musl --list" (libSDL2-2.0.so.0 muss aus dem
 Paket kommen), dann das Programm: SDL_Init(SDL_INIT_VIDEO) mit dem Hint SDL_VIDEO_DRIVER=dummy, Fenster mit Framebuffer,
 Tastatur- und Mausereignisse gibt es mit dem Treiber dummy nicht. Das Programm nennt nach SDL_Init alle geladenen
 Bibliotheken (dl_iterate_phdr): libSDL3.so.0 steht dort nur, wenn sdl2-compat sie per dlopen gefunden hat.
@@ -140,8 +140,8 @@ def main() -> int:
         guest.connect()
         guest.login(first=True)
         guest.shell()
-        guest.pkg("native update --from /data/repo1", "Katalog v2 geladen (Generation 1, 5 Pakete).", 300)
-        guest.pkg("native install --from /data/repo1 sdl2-probe", "v2 installiert: ", 600)
+        guest.pkg("update --from /data/repo1", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, 5 Pakete).", 300)
+        guest.pkg("install --from /data/repo1 sdl2-probe", "sdl2-probe ", 600)
         listing = sysroot_guest.ran(guest, f"run --pkg {sysroot_guest.LD} --list /usr/bin/sdl2-probe")
         if "libSDL2-2.0.so.0 => /usr/lib/libSDL2-2.0.so.0" not in listing:
             raise RuntimeError(f"libSDL2-2.0.so.0 nicht aus dem Paket geladen: {listing!r}")

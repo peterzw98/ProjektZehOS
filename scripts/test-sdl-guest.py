@@ -156,9 +156,9 @@ def main():
         guest.connect()
         guest.login(first=True)
         guest.shell()
-        guest.pkg("native update --from /data/repo1", "Katalog v2 geladen (Generation 1, 6 Pakete).", 300)
+        guest.pkg("update --from /data/repo1", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, 6 Pakete).", 300)
         for number in (3, 2):
-            guest.pkg(f"native install --from /data/repo1 sdl{number}-demo", "v2 installiert: ", 600)
+            guest.pkg(f"install --from /data/repo1 sdl{number}-demo", f"sdl{number}-demo ", 600)
         guest.desktop()
         for number in (3, 2):
             for run in range(args.runs):
