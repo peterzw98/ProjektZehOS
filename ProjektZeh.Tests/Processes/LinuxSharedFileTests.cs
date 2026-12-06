@@ -18,10 +18,10 @@ public sealed class LinuxSharedFileTests
 {
     private const ulong Page = 4096;
     private const long Read = 0, Write = 1, Close = 3, Lseek = 8, Mmap = 9, Mprotect = 10, Munmap = 11, Pread = 17, Pwrite = 18, Msync = 26,
-        Fsync = 74, Ftruncate = 77, Openat = 257, Unlinkat = 263;
+        Fsync = 74, Ftruncate = 77, Openat = 257, Unlinkat = 263, Renameat = 264;
     private const int ProtR = 1, ProtRw = 3, MapShared = 1, MapFixed = 0x10;
     private const int ORdOnly = 0, ORdWr = 2, OCreat = 0x40, OTrunc = 0x200;
-    private const long EACCES = 13, EINVAL = 22, ENOMEM = 12, ENODEV = 19;
+    private const long EACCES = 13, EINVAL = 22, ENOMEM = 12, ENODEV = 19, EIO = 5;
 
     private sealed class Frames
     {
@@ -51,9 +51,63 @@ public sealed class LinuxSharedFileTests
     private readonly LinuxIds _ids = new(1);
     private readonly MemoryFileStore _disk = new();
     private readonly TerminalDescriptor _term = new(new Lines());
+    private FailingStore? _store;
     private LinuxFileSystem? _fs;
 
-    private LinuxFileSystem Fs => _fs ??= new LinuxFileSystem(_disk, _term);
+    private FailingStore Store => _store ??= new FailingStore(_disk);
+
+    private LinuxFileSystem Fs => _fs ??= new LinuxFileSystem(Store, _term);
+
+    /// <summary>Speicher, dessen Dateien auf Wunsch beim Schreiben -EIO liefern (Fehlerpfad des Zurückschreibens).</summary>
+    private sealed class FailingStore(MemoryFileStore inner) : ILinuxFileStore
+    {
+        public bool FailWrites { get; set; }
+
+        public StringComparison NameComparison => inner.NameComparison;
+
+        public long Lookup(string path, out LinuxStoreNode node) => inner.Lookup(path, out node);
+
+        public long ReadLink(string path, out string target) => inner.ReadLink(path, out target);
+
+        public long List(string path, out string[] names) => inner.List(path, out names);
+
+        public long OpenFile(string path, bool write, out ILinuxStoreFile? file) => Wrap(inner.OpenFile(path, write, out file), ref file);
+
+        public long CreateFile(string path, uint mode, out ILinuxStoreFile? file) => Wrap(inner.CreateFile(path, mode, out file), ref file);
+
+        public long CreateDirectory(string path, uint mode) => inner.CreateDirectory(path, mode);
+
+        public long CreateSymlink(string path, string target) => inner.CreateSymlink(path, target);
+
+        public long DeleteFile(string path) => inner.DeleteFile(path);
+
+        public long DeleteDirectory(string path) => inner.DeleteDirectory(path);
+
+        public long Rename(string from, string to) => inner.Rename(from, to);
+
+        private long Wrap(long r, ref ILinuxStoreFile? file)
+        {
+            if (r >= 0 && file != null)
+            {
+                file = new FailingFile(this, file);
+            }
+
+            return r;
+        }
+    }
+
+    private sealed class FailingFile(FailingStore store, ILinuxStoreFile inner) : ILinuxStoreFile
+    {
+        public long Length() => inner.Length();
+
+        public long ReadAt(long offset, Span<byte> dst) => inner.ReadAt(offset, dst);
+
+        public long WriteAt(long offset, ReadOnlySpan<byte> src) => store.FailWrites ? -EIO : inner.WriteAt(offset, src);
+
+        public long SetLength(long length) => inner.SetLength(length);
+
+        public long Close() => inner.Close();
+    }
 
     // Alle Prozesse eines Laufs teilen Dateisystem und Dateisperre wie im Kernel (posix_spawn).
     private (LinuxUserProcess P, Pages Pages, ulong Mem) NewProcess(int pid)
@@ -94,6 +148,21 @@ public sealed class LinuxSharedFileTests
     }
 
     private static void Put(LinuxUserProcess p, ulong at, string text) => Assert.IsTrue(p.TryWrite(at, Encoding.ASCII.GetBytes(text)));
+
+    private static void Rename(LinuxUserProcess p, ulong mem, string from, string to)
+    {
+        Assert.IsTrue(p.TryWrite(mem + 0x800, Encoding.ASCII.GetBytes(from + "\0")));
+        Assert.IsTrue(p.TryWrite(mem + 0x900, Encoding.ASCII.GetBytes(to + "\0")));
+        Assert.AreEqual(0, Call(p, Renameat, unchecked((ulong)-100L), mem + 0x800, unchecked((ulong)-100L), mem + 0x900));
+    }
+
+    /// <summary>Schreibt am Dateisystem vorbei in den Speicher (wie ein Schreiber über einen Hartlink mit eigener Ablage).</summary>
+    private void PutOnDisk(string path, long at, string text)
+    {
+        Assert.AreEqual(0, _disk.OpenFile(path, true, out ILinuxStoreFile? f));
+        Assert.AreEqual(text.Length, f!.WriteAt(at, Encoding.ASCII.GetBytes(text)));
+        Assert.AreEqual(0, f.Close());
+    }
 
     /// <summary>Liest am Dateisystem vorbei direkt aus dem Speicher: zeigt, was zurückgeschrieben ist.</summary>
     private string OnDisk(string path, ulong at, int n)
@@ -298,6 +367,131 @@ public sealed class LinuxSharedFileTests
         CollectionAssert.AreEqual(new byte[6], Get(p, mem + 0x200, 6));
         Assert.AreEqual(0, Call(p, Munmap, at, Page));
         Assert.AreEqual("\0\0\0\0\0\0", OnDisk("t-shm", 0, 6), "kein alter Inhalt zurückgeschrieben");
+        p.Destroy();
+        Assert.AreEqual(0, _frames.Live.Count);
+    }
+
+    // V32-Review P2 (a): Nach rename findet der alte Deskriptor die Ablage weiter (gebunden ans Dateiobjekt, nicht an den Pfad); sein write
+    // landet in Datei und Frame, munmap schreibt es nicht mit altem Inhalt über.
+    [TestMethod]
+    public void RenameUndWriteUeberDenAltenDeskriptor()
+    {
+        var (p, _, mem) = NewProcess(1);
+        int fd = ShmFile(p, mem, "a-shm", 2);
+        ulong at = Map(p, fd, 2 * Page);
+        Put(p, at + 100, "abbild");
+        Rename(p, mem, "a-shm", "b-shm");
+        Put(p, mem + 0x300, "PW");
+        Assert.AreEqual(2, Call(p, Pwrite, (ulong)fd, mem + 0x300, 2, 102));
+        CollectionAssert.AreEqual(Encoding.ASCII.GetBytes("abPWld"), Get(p, at + 100, 6), "write sieht die Abbildung");
+
+        // Ein Deskriptor über den neuen Namen sieht dieselben Frames.
+        int named = Open(p, mem, "b-shm", ORdWr);
+        Assert.AreEqual(6, Call(p, Pread, (ulong)named, mem + 0x200, 6, 100));
+        CollectionAssert.AreEqual(Encoding.ASCII.GetBytes("abPWld"), Get(p, mem + 0x200, 6));
+        Assert.AreEqual(0, Call(p, Munmap, at, 2 * Page));
+        Assert.AreEqual(0, Call(p, Close, (ulong)fd));
+        Assert.AreEqual(6, Call(p, Pread, (ulong)named, mem + 0x200, 6, 100));
+        CollectionAssert.AreEqual(Encoding.ASCII.GetBytes("abPWld"), Get(p, mem + 0x200, 6), "read nach munmap");
+        Assert.AreEqual("abPWld", OnDisk("b-shm", 100, 6));
+        Assert.AreEqual(0, Call(p, Close, (ulong)named));
+        p.Destroy();
+        Assert.AreEqual(0, _frames.Live.Count);
+    }
+
+    // Rename eines Verzeichnisses zieht die Dateiobjekte darunter mit: Ein neuer Deskriptor über den neuen Pfad teilt die Ablage.
+    [TestMethod]
+    public void RenameDesVerzeichnissesBehaeltDieAblage()
+    {
+        var (p, _, mem) = NewProcess(1);
+        Assert.AreEqual(0, _disk.CreateDirectory("d", 0x1ed));
+        int fd = ShmFile(p, mem, "d/x-shm", 1);
+        ulong at = Map(p, fd, Page);
+        Put(p, at, "frame");
+        Rename(p, mem, "d", "e");
+        int named = Open(p, mem, "e/x-shm", ORdWr);
+        Put(p, mem + 0x300, "W");
+        Assert.AreEqual(1, Call(p, Pwrite, (ulong)named, mem + 0x300, 1, 0));
+        CollectionAssert.AreEqual(Encoding.ASCII.GetBytes("Wrame"), Get(p, at, 5));
+        p.Destroy();
+        Assert.AreEqual("Wrame", OnDisk("e/x-shm", 0, 5));
+        Assert.AreEqual(0, _frames.Live.Count);
+    }
+
+    // V32-Review P2 (b): unlink und neue Datei gleichen Namens: Der alte Deskriptor schreibt in seine (gelöschte) Datei, nicht in die
+    // Frames der neuen; deren Zurückschreiben bleibt unverfälscht.
+    [TestMethod]
+    public void UnlinkUndNeueDateiGleichenNamensMitAltemDeskriptor()
+    {
+        var (p, _, mem) = NewProcess(1);
+        int fd = ShmFile(p, mem, "u-shm", 1);
+        ulong old = Map(p, fd, Page);
+        Put(p, old, "alt");
+
+        Assert.IsTrue(p.TryWrite(mem + 0x800, Encoding.ASCII.GetBytes("u-shm\0")));
+        Assert.AreEqual(0, Call(p, Unlinkat, unchecked((ulong)-100L), mem + 0x800, 0));
+        int fresh = Open(p, mem, "u-shm", ORdWr | OCreat);
+        Assert.AreEqual(0, Call(p, Ftruncate, (ulong)fresh, Page));
+        ulong now = Map(p, fresh, Page);
+        Put(p, now, "neu");
+
+        Put(p, mem + 0x300, "XYZ");
+        Assert.AreEqual(3, Call(p, Pwrite, (ulong)fd, mem + 0x300, 3, 0));
+        CollectionAssert.AreEqual(Encoding.ASCII.GetBytes("XYZ"), Get(p, old, 3), "alter fd trifft seine Abbildung");
+        CollectionAssert.AreEqual(Encoding.ASCII.GetBytes("neu"), Get(p, now, 3), "nicht die der neuen Datei");
+        Assert.AreEqual(0, Call(p, Munmap, old, Page));
+        Assert.AreEqual(0, Call(p, Munmap, now, Page));
+        Assert.AreEqual("neu", OnDisk("u-shm", 0, 3));
+        Assert.AreEqual(3, Call(p, Pread, (ulong)fd, mem + 0x200, 3, 0));
+        CollectionAssert.AreEqual(Encoding.ASCII.GetBytes("XYZ"), Get(p, mem + 0x200, 3), "die gelöschte Datei hat das write");
+        p.Destroy();
+        Assert.AreEqual(0, _frames.Live.Count);
+    }
+
+    // V32-Review P2: Nur beschriebene Seiten gehen zurück. Eine nur gelesene Seite steht lesend in der Tabelle; der erste Schreibzugriff
+    // meldet sich als Schutzfehler und macht sie beschreibbar. Ein Schreiber ohne diese Ablage (Hartlink) wird nicht überschrieben.
+    [TestMethod]
+    public void NurBeschriebeneSeitenGehenZurueck()
+    {
+        var (p, _, mem) = NewProcess(1);
+        int fd = ShmFile(p, mem, "w-shm", 3);
+        ulong at = Map(p, fd, 3 * Page);
+        Assert.IsTrue(p.HandlePageFault(at, 0), "Lesefehler Seite 0");
+        Assert.IsTrue(p.HandlePageFault(at + Page, 0), "Lesefehler Seite 1");
+        Assert.IsTrue(p.HandlePageFault(at + Page, 3), "Schreibfehler auf die lesend eingetragene Seite 1");
+        Assert.IsTrue(p.HandlePageFault(at + 2 * Page, 2), "Schreibfehler Seite 2 ohne Frame");
+        PutOnDisk("w-shm", 0, "fremd0");
+        PutOnDisk("w-shm", (long)Page, "fremd1");
+        PutOnDisk("w-shm", 2 * (long)Page, "fremd2");
+        Assert.AreEqual(0, Call(p, Munmap, at, 3 * Page));
+        Assert.AreEqual("fremd0", OnDisk("w-shm", 0, 6), "nur gelesen: nicht zurückgeschrieben");
+        Assert.AreEqual("\0\0\0\0\0\0", OnDisk("w-shm", Page, 6), "beschrieben (Schutzfehler): zurückgeschrieben");
+        Assert.AreEqual("\0\0\0\0\0\0", OnDisk("w-shm", 2 * Page, 6), "beschrieben (Fehler ohne Frame): zurückgeschrieben");
+
+        // Ein Schutzfehler außerhalb geteilter Dateiseiten bleibt ein Fehler.
+        ulong ro = p.MapAnonymous(Page, ProtR);
+        Assert.IsTrue(p.HandlePageFault(ro, 0));
+        Assert.IsFalse(p.HandlePageFault(ro, 3));
+        Assert.IsFalse(p.HandlePageFault(mem, 1), "Lesefehler auf vorhandene Seite");
+        p.Destroy();
+        Assert.AreEqual(0, _frames.Live.Count);
+    }
+
+    // V32-Review P3-2: Schreibfehler beim Zurückschreiben: msync und fsync melden -EIO; munmap und close verlieren ihn wie bei Linux.
+    [TestMethod]
+    public void MsyncMeldetSchreibfehler()
+    {
+        var (p, _, mem) = NewProcess(1);
+        int fd = ShmFile(p, mem, "e-shm", 1);
+        ulong at = Map(p, fd, Page);
+        Put(p, at, "daten");
+        Store.FailWrites = true;
+        Assert.AreEqual(-EIO, Call(p, Msync, at, Page, 4));
+        Assert.AreEqual(-EIO, Call(p, Fsync, (ulong)fd));
+        Assert.AreEqual(0, Call(p, Munmap, at, Page));
+        Store.FailWrites = false;
+        Assert.AreEqual("\0\0\0\0\0", OnDisk("e-shm", 0, 5));
+        Assert.AreEqual(0, Call(p, Close, (ulong)fd));
         p.Destroy();
         Assert.AreEqual(0, _frames.Live.Count);
     }

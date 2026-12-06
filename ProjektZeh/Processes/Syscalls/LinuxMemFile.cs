@@ -64,6 +64,13 @@ internal sealed class LinuxSharedFrame
 
     /// <summary>Anzahl der Verweise; nur unter der Sperre von <see cref="Owner"/>.</summary>
     public int Refs { get; set; } = 1;
+
+    /// <summary>
+    /// V32-Review P2: Ein Prozess hat in die Seite geschrieben (Schreibfehler auf den lesend eingetragenen Frame oder Kernelzugriff); nur
+    /// solche Frames gehen beim Zurückschreiben in die Datei. Bleibt gesetzt: Danach steht die Seite beschreibbar in den Tabellen, ein
+    /// späterer Schreibzugriff meldet sich nicht mehr. Nur unter der Sperre von <see cref="Owner"/>.
+    /// </summary>
+    public bool Written { get; set; }
 }
 
 /// <summary>
@@ -452,8 +459,8 @@ internal sealed class LinuxMemFile : ILinuxFile
     }
 
     /// <summary>
-    /// V32: schreibt die Frames der Dateiseiten [<paramref name="firstIndex"/>, + <paramref name="count"/>) in die Datei zurück, nur bis zum
-    /// Dateiende. 0 oder der erste Fehler (-errno). Ohne Rückhaltdatei oder nach dem Tod: 0.
+    /// V32: schreibt die beschriebenen Frames der Dateiseiten [<paramref name="firstIndex"/>, + <paramref name="count"/>) in die Datei zurück,
+    /// nur bis zum Dateiende. 0 oder der erste Fehler (-errno). Ohne Rückhaltdatei oder nach dem Tod: 0.
     /// </summary>
     internal long Flush(long firstIndex, long count)
     {
@@ -476,7 +483,9 @@ internal sealed class LinuxMemFile : ILinuxFile
         foreach (KeyValuePair<long, LinuxSharedFrame> e in _table)
         {
             long pos = e.Key * Page;
-            if (e.Key < firstIndex || e.Key >= end || pos >= size)
+            // Nur beschriebene Frames (V32-Review P2): Ein nur gelesener Frame ist eine Kopie der Datei und könnte einen Stand
+            // überschreiben, den ein Schreiber ohne diese Ablage (Hartlink, P3-1) inzwischen geschrieben hat.
+            if (!e.Value.Written || e.Key < firstIndex || e.Key >= end || pos >= size)
             {
                 continue;
             }
@@ -626,7 +635,8 @@ internal sealed class LinuxMemFile : ILinuxFile
     /// Frame der Seite <paramref name="index"/> mit einem neuen Verweis für die abbildende Prozessseite; null hinter dem Dateiende (Linux:
     /// SIGBUS) oder ohne Speicher. Fehlt der Frame, kommt ein genullter neu in die Datei.
     /// </summary>
-    internal LinuxSharedFrame? Acquire(long index)
+    /// <param name="writable">V32: Die Prozessseite bekommt Schreibrecht; der Frame gilt dann als beschrieben (<see cref="LinuxSharedFrame.Written"/>).</param>
+    internal LinuxSharedFrame? Acquire(long index, bool writable = false)
     {
         lock (_gate)
         {
@@ -640,9 +650,28 @@ internal sealed class LinuxMemFile : ILinuxFile
             if (f != null)
             {
                 f.Refs++;
+                f.Written |= writable;
             }
 
             return f;
+        }
+    }
+
+    /// <summary>V32: Ein Prozess schreibt in den Frame (Schreibfehler oder Kernelzugriff); er gehört zum nächsten Zurückschreiben.</summary>
+    internal void MarkWritten(LinuxSharedFrame frame)
+    {
+        lock (_gate)
+        {
+            frame.Written = true;
+        }
+    }
+
+    /// <summary>V32: ob der Frame beschrieben wurde (<see cref="LinuxSharedFrame.Written"/>).</summary>
+    internal bool IsWritten(LinuxSharedFrame frame)
+    {
+        lock (_gate)
+        {
+            return frame.Written;
         }
     }
 

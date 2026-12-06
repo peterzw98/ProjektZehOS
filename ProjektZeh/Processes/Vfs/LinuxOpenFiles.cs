@@ -159,6 +159,10 @@ internal sealed class LinuxRegularFile : LinuxOpenFile, ILinuxPageSourceFile
     private readonly LinuxSharedStoreFile _shared;
     private readonly LinuxStoreNode _node;
     private readonly ulong _ino;
+
+    // V32-Review P2: Dateiobjekt, an das sich der Deskriptor beim open bindet; es trägt die Seitenablage bei MAP_SHARED und bleibt über
+    // unlink und rename dasselbe (eine Suche per Pfad fände danach keine oder die Ablage einer anderen Datei).
+    private readonly LinuxFileShare _fileShare;
     private readonly bool _append;
     private long _position;
 
@@ -171,6 +175,7 @@ internal sealed class LinuxRegularFile : LinuxOpenFile, ILinuxPageSourceFile
         _append = append;
         // Am Deskriptor festhalten: fstat nach unlink oder rename meldet weiter dieselbe Datei.
         _ino = fs.InodeOf(storePath);
+        _fileShare = fs.AttachShare(storePath);
     }
 
     /// <summary>V32: Zugriffsrechte des Deskriptors für mmap mit MAP_SHARED.</summary>
@@ -179,7 +184,7 @@ internal sealed class LinuxRegularFile : LinuxOpenFile, ILinuxPageSourceFile
     internal bool Writable => CanWrite;
 
     /// <summary>V32: lebende Seitenablage dieser Datei (MAP_SHARED in irgendeinem Prozess des Laufs) oder null.</summary>
-    private LinuxMemFile? SharedPages => FileSystem.FindSharedPages(_ino);
+    private LinuxMemFile? SharedPages => FileSystem.FindSharedPages(_fileShare);
 
     /// <summary>
     /// V32: Seitenablage für MAP_SHARED, gehalten (der Aufrufer gibt den Halt mit ReleaseHold zurück); entsteht, wenn keine lebt. Sie hält
@@ -193,11 +198,11 @@ internal sealed class LinuxRegularFile : LinuxOpenFile, ILinuxPageSourceFile
             return null;
         }
 
-        LinuxMemFile? pages = FileSystem.HoldSharedPages(_ino, shared, null, false, Path);
+        LinuxMemFile? pages = FileSystem.HoldSharedPages(_fileShare, shared, null, false, Path);
         if (pages == null)
         {
             _shared.AddRef();
-            return FileSystem.HoldSharedPages(_ino, shared, _shared, CanWrite, Path);
+            return FileSystem.HoldSharedPages(_fileShare, shared, _shared, CanWrite, Path);
         }
 
         if (CanWrite)
@@ -285,6 +290,7 @@ internal sealed class LinuxRegularFile : LinuxOpenFile, ILinuxPageSourceFile
     protected override long Release()
     {
         _ = SharedPages?.Flush(0, long.MaxValue);
+        FileSystem.DetachShare(_fileShare);
         return _shared.ReleaseChecked();
     }
 
@@ -532,4 +538,27 @@ internal sealed class LinuxDirectoryFile : LinuxOpenFile
         int slash = _storePath.LastIndexOf('/');
         return FileSystem.InodeOf(slash < 0 ? string.Empty : _storePath.Substring(0, slash));
     }
+}
+
+/// <summary>
+/// V32: Dateiobjekt einer regulären Datei, geteilt von allen Deskriptoren, die sie unter demselben Namen geöffnet haben (Register in
+/// <see cref="LinuxFileSystem"/>), mit der Seitenablage für MAP_SHARED. Es ersetzt den fehlenden Inode des Speichers: unlink und rename
+/// ändern den Namen, nicht die Bindung der Deskriptoren. Grenze: Hartlinks (V28b) haben je Name ein eigenes Objekt. Alle Felder nur unter
+/// der Registersperre.
+/// </summary>
+internal sealed class LinuxFileShare
+{
+    public LinuxFileShare(string storePath)
+    {
+        StorePath = storePath;
+    }
+
+    /// <summary>Aktueller Name im Speicher (rename zieht ihn nach); nach unlink der letzte Name.</summary>
+    public string StorePath { get; set; }
+
+    /// <summary>Offene Deskriptoren (Dateibeschreibungen), die an das Objekt gebunden sind.</summary>
+    public int Descriptors { get; set; }
+
+    /// <summary>Seitenablage bei MAP_SHARED oder null; eine tote ersetzt die nächste Abbildung.</summary>
+    public LinuxMemFile? Pages { get; set; }
 }

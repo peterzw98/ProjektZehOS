@@ -906,18 +906,25 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
     private bool HandlePageFaultLocked(ulong address, ulong error, out bool busError)
     {
         busError = false;
-        if ((error & FaultPresent) != 0 || address >= ElfLoader.UserEnd)
+        if (address >= ElfLoader.UserEnd)
         {
             return false;
         }
 
         ulong page = address & ~(Page - 1);
+        bool writeFault = (error & FaultWrite) != 0;
+        if ((error & FaultPresent) != 0)
+        {
+            // V32-Review P2: Schreibfehler auf eine abgebildete geteilte Dateiseite, die nur lesend in der Tabelle steht (Schreibmeldung).
+            return writeFault && _map.TryFind(page, out MapAccess mapped) && mapped == MapAccess.ReadWrite && UpgradeSharedLocked(page);
+        }
+
         if (!_map.TryFind(page, out MapAccess access) || access == MapAccess.None)
         {
             return false;
         }
 
-        if (((error & FaultWrite) != 0 && access != MapAccess.ReadWrite) || ((error & FaultFetch) != 0 && access != MapAccess.ReadExecute))
+        if ((writeFault && access != MapAccess.ReadWrite) || ((error & FaultFetch) != 0 && access != MapAccess.ReadExecute))
         {
             return false;
         }
@@ -926,10 +933,10 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
         // Jetzt mit dem Zugriff aus der Karte nachholen; Inhalt und Frame bleiben.
         if (_frames.TryGetValue(page, out ulong held))
         {
-            return _pages.Map(page, held, access);
+            return _pages.Map(page, held, SharedTableAccess(page, access, writeFault));
         }
 
-        return Populate(page, access, out busError) != 0;
+        return Populate(page, access, writeFault, out busError) != 0;
     }
 
     public bool TrySetBrk(ulong newBrk)
@@ -1135,7 +1142,8 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
 
             // Scheitert das neue Abbilden, bleibt der Frame beim Prozess und die Seite unabgebildet: Karte und Tabelle widersprechen
             // sich nicht, der nächste Zugriff des Programms bildet über HandlePageFault nach, der Kernel liest über den Frame.
-            if (access != MapAccess.None && !_pages.Map(page, _frames[page], access))
+            // V32: Eine noch nicht beschriebene geteilte Dateiseite bleibt in der Tabelle lesend; der erste Schreibzugriff meldet sich.
+            if (access != MapAccess.None && !_pages.Map(page, _frames[page], SharedTableAccess(page, access, false)))
             {
                 ok = false;
             }
@@ -1269,7 +1277,7 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
             if (!_frames.TryGetValue(page, out ulong frame))
             {
                 _map.TryFind(page, out MapAccess access);
-                frame = Populate(page, access, out _); // Kernelzugriff: Lesefehler einer Dateiseite ist -EFAULT wie bei Linux
+                frame = Populate(page, access, write, out _); // Kernelzugriff: Lesefehler einer Dateiseite ist -EFAULT wie bei Linux
                 if (frame == 0)
                 {
                     return false;
@@ -1279,6 +1287,7 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
             Span<byte> memory = _pages.Frame(frame).Slice(offset, chunk);
             if (write)
             {
+                MarkSharedWrittenLocked(page); // V32: Kernel schreibt am Seitentabelleneintrag vorbei in den Frame
                 src.Slice((int)done, chunk).CopyTo(memory);
             }
             else
@@ -1308,9 +1317,9 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
     }
 
     // busError (V30-P3): 0, weil sich eine Dateiseite nicht lesen ließ (Linux: SIGBUS); sonst false.
-    private ulong Populate(ulong page, MapAccess access, out bool busError)
+    private ulong Populate(ulong page, MapAccess access, bool write, out bool busError)
     {
-        ulong shared = PopulateShared(page, access, out bool isShared, out busError);
+        ulong shared = PopulateShared(page, access, write, out bool isShared, out busError);
         if (isShared)
         {
             return shared;

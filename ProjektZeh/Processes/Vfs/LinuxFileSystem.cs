@@ -59,11 +59,13 @@ internal sealed class LinuxFileSystem : ILinuxFileSystem, ILinuxFsStats
     private readonly List<string> _pending = new();
     private readonly List<(string Path, LinuxStoreNode Node)> _parents = new();
 
-    // V32: Seitenablagen regulärer Dateien mit MAP_SHARED, je Inode (Speicherpfad), für alle Prozesse des Laufs (sie teilen dieses Objekt).
-    // Tote Ablagen bleiben stehen, bis die nächste Abbildung derselben Datei sie ersetzt oder unlink/rename sie entfernt. Die Sperre steht
-    // unter FileGate und über der Sperre einer Ablage; sie wird nie unter der Speichersperre eines Prozesses genommen.
+    // V32: Dateiobjekte regulärer Dateien, je Name (Inode aus dem Speicherpfad), für alle Prozesse des Laufs (sie teilen dieses Objekt).
+    // Jeder Deskriptor bindet sich beim open an das Objekt seines Namens und behält es über unlink und rename (V32-Review P2): Die
+    // Seitenablage hängt am Objekt, nicht am Namen. Ein Eintrag bleibt, solange ein Deskriptor oder eine lebende Ablage ihn hält; unlink und
+    // rename lösen ihn vom Namen. Die Sperre steht unter FileGate und über der Sperre einer Ablage; sie wird nie unter der Speichersperre
+    // eines Prozesses genommen.
     private readonly object _sharedGate = new();
-    private readonly Dictionary<ulong, LinuxMemFile> _sharedPages = new();
+    private readonly Dictionary<ulong, LinuxFileShare> _shares = new();
 
     /// <param name="store">Speicher der Prozesswurzel.</param>
     /// <param name="terminal">Ziel von <c>/dev/tty</c>; sinnvoll derselbe <see cref="TerminalDescriptor"/> wie für fd 0 bis 2,
@@ -257,7 +259,7 @@ internal sealed class LinuxFileSystem : ILinuxFileSystem, ILinuxFsStats
         if (write && (flags & OTrunc) != 0)
         {
             // V32: Eine lebende Seitenablage verliert ihre Frames mit (sonst schriebe sie alten Inhalt zurück).
-            LinuxMemFile? pages = FindSharedPages(InodeOf(loc.Path));
+            LinuxMemFile? pages = FindSharedPages(loc.Path);
             r = pages != null ? pages.TruncateThrough(opened!, 0) : opened!.SetLength(0);
             if (r < 0)
             {
@@ -388,7 +390,7 @@ internal sealed class LinuxFileSystem : ILinuxFileSystem, ILinuxFsStats
         r = r < 0 ? r : _store.DeleteFile(loc.Path);
         if (r >= 0)
         {
-            ForgetSharedPages(loc.Path);
+            DetachName(loc.Path);
         }
 
         return r;
@@ -542,8 +544,7 @@ internal sealed class LinuxFileSystem : ILinuxFileSystem, ILinuxFsStats
         r = r < 0 ? r : _store.Rename(from.Path, to.Path);
         if (r >= 0)
         {
-            ForgetSharedPages(from.Path);
-            ForgetSharedPages(to.Path);
+            MoveShares(from.Path, to.Path, fromDir);
         }
 
         return r;
@@ -600,25 +601,66 @@ internal sealed class LinuxFileSystem : ILinuxFileSystem, ILinuxFsStats
 
     internal void Closed() => OpenFiles--;
 
-    /// <summary>V32: lebende Seitenablage der Datei <paramref name="ino"/> oder null.</summary>
-    internal LinuxMemFile? FindSharedPages(ulong ino)
+    /// <summary>
+    /// V32: Dateiobjekt des Namens <paramref name="storePath"/> mit einem Verweis für den Deskriptor, der es bis zum close hält
+    /// (<see cref="DetachShare"/>); entsteht, wenn der Name keines hat.
+    /// </summary>
+    internal LinuxFileShare AttachShare(string storePath)
+    {
+        ulong key = InodeOf(storePath);
+        lock (_sharedGate)
+        {
+            if (!_shares.TryGetValue(key, out LinuxFileShare? share))
+            {
+                share = new LinuxFileShare(storePath);
+                _shares[key] = share;
+            }
+
+            share.Descriptors++;
+            return share;
+        }
+    }
+
+    /// <summary>V32: close des Deskriptors; ohne Deskriptor und ohne lebende Ablage verlässt das Objekt das Register.</summary>
+    internal void DetachShare(LinuxFileShare share)
     {
         lock (_sharedGate)
         {
-            return _sharedPages.Count != 0 && _sharedPages.TryGetValue(ino, out LinuxMemFile? pages) && !pages.IsDead ? pages : null;
+            share.Descriptors--;
+            DropIfUnusedLocked(share);
+        }
+    }
+
+    /// <summary>V32: lebende Seitenablage des Dateiobjekts oder null.</summary>
+    internal LinuxMemFile? FindSharedPages(LinuxFileShare share)
+    {
+        lock (_sharedGate)
+        {
+            return share.Pages != null && !share.Pages.IsDead ? share.Pages : null;
+        }
+    }
+
+    /// <summary>V32: lebende Seitenablage der Datei, die jetzt den Namen <paramref name="storePath"/> trägt, oder null (open mit O_TRUNC).</summary>
+    private LinuxMemFile? FindSharedPages(string storePath)
+    {
+        lock (_sharedGate)
+        {
+            return _shares.Count != 0 && _shares.TryGetValue(InodeOf(storePath), out LinuxFileShare? share) && share.Pages != null
+                && !share.Pages.IsDead ? share.Pages : null;
         }
     }
 
     /// <summary>
-    /// V32: Seitenablage der Datei <paramref name="ino"/>, gehalten (<see cref="LinuxMemFile.TryHold"/>; der Aufrufer gibt den Halt mit
-    /// ReleaseHold zurück). Fehlt eine lebende und ist <paramref name="backing"/> gesetzt, entsteht eine neue über
-    /// <paramref name="shared"/> (sie übernimmt den Verweis auf <paramref name="backing"/>); sonst null und der Verweis bleibt beim Aufrufer.
+    /// V32: Seitenablage des Dateiobjekts, gehalten (<see cref="LinuxMemFile.TryHold"/>; der Aufrufer gibt den Halt mit ReleaseHold zurück).
+    /// Fehlt eine lebende und ist <paramref name="backing"/> gesetzt, entsteht eine neue über <paramref name="shared"/> (sie übernimmt den
+    /// Verweis auf <paramref name="backing"/>); sonst null und der Verweis bleibt beim Aufrufer.
     /// </summary>
-    internal LinuxMemFile? HoldSharedPages(ulong ino, ILinuxSharedMemory shared, LinuxSharedStoreFile? backing, bool backingWritable, string path)
+    internal LinuxMemFile? HoldSharedPages(LinuxFileShare share, ILinuxSharedMemory shared, LinuxSharedStoreFile? backing, bool backingWritable, string path)
     {
         lock (_sharedGate)
         {
-            if (_sharedPages.TryGetValue(ino, out LinuxMemFile? pages) && pages.TryHold())
+            LinuxMemFile? pages = share.Pages;
+            if (pages != null && pages.TryHold())
             {
                 backing?.Release(); // nicht gebraucht: Die lebende Ablage hält ihre eigene Datei
                 return pages;
@@ -629,19 +671,83 @@ internal sealed class LinuxFileSystem : ILinuxFileSystem, ILinuxFsStats
                 return null;
             }
 
-            pages = shared.CreateFilePages(backing, backingWritable, path, ino);
+            pages = shared.CreateFilePages(backing, backingWritable, path, InodeOf(share.StorePath));
             _ = pages.TryHold(); // neu, lebt sicher
-            _sharedPages[ino] = pages;
+            share.Pages = pages;
             return pages;
         }
     }
 
-    /// <summary>V32: Nach unlink oder rename gehört der Name einer anderen Datei; die alte Ablage lebt für ihre Abbildungen weiter.</summary>
-    private void ForgetSharedPages(string storePath)
+    /// <summary>
+    /// V32: Nach unlink gehört der Name einer anderen (späteren) Datei. Das Objekt bleibt bei seinen Deskriptoren und Abbildungen, ein neues
+    /// open desselben Namens bekommt ein neues (sonst verfälschte der alte Deskriptor die Frames der neuen Datei).
+    /// </summary>
+    private void DetachName(string storePath)
     {
         lock (_sharedGate)
         {
-            _ = _sharedPages.Remove(InodeOf(storePath));
+            _ = _shares.Remove(InodeOf(storePath));
+        }
+    }
+
+    /// <summary>
+    /// V32: rename. Das Objekt des Ziels verliert seinen Namen (die ersetzte Datei), das der Quelle wandert mit; bei einem Verzeichnis
+    /// wandern alle Objekte darunter. So finden Deskriptoren, die vorher oder nachher geöffnet wurden, dieselbe Ablage.
+    /// </summary>
+    private void MoveShares(string from, string to, bool directory)
+    {
+        lock (_sharedGate)
+        {
+            if (_shares.Count == 0)
+            {
+                return;
+            }
+
+            _ = _shares.Remove(InodeOf(to));
+            if (_shares.TryGetValue(InodeOf(from), out LinuxFileShare? moved))
+            {
+                _ = _shares.Remove(InodeOf(from));
+                moved.StorePath = to;
+                _shares[InodeOf(to)] = moved;
+            }
+
+            if (!directory)
+            {
+                return;
+            }
+
+            StringComparison cmp = _store.NameComparison;
+            string prefix = from + "/";
+            var inside = new List<KeyValuePair<ulong, LinuxFileShare>>();
+            foreach (KeyValuePair<ulong, LinuxFileShare> e in _shares)
+            {
+                if (e.Value.StorePath.StartsWith(prefix, cmp))
+                {
+                    inside.Add(e);
+                }
+            }
+
+            foreach (KeyValuePair<ulong, LinuxFileShare> e in inside)
+            {
+                _ = _shares.Remove(e.Key);
+                e.Value.StorePath = string.Concat(to, e.Value.StorePath.AsSpan(from.Length)); // ab dem "/"
+                _shares[InodeOf(e.Value.StorePath)] = e.Value;
+            }
+        }
+    }
+
+    private void DropIfUnusedLocked(LinuxFileShare share)
+    {
+        if (share.Descriptors > 0 || (share.Pages != null && !share.Pages.IsDead))
+        {
+            return;
+        }
+
+        share.Pages = null;
+        ulong key = InodeOf(share.StorePath);
+        if (_shares.TryGetValue(key, out LinuxFileShare? current) && current == share)
+        {
+            _ = _shares.Remove(key);
         }
     }
 

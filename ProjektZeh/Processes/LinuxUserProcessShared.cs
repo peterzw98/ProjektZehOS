@@ -117,8 +117,11 @@ internal sealed partial class LinuxUserProcess : ILinuxSharedMemory
         return false;
     }
 
-    /// <summary>Holt den geteilten Frame, wenn <paramref name="page"/> in einem geteilten Bereich liegt; 0 sonst oder ohne Frame.</summary>
-    private ulong PopulateShared(ulong page, MapAccess access, out bool isShared, out bool busError)
+    /// <summary>
+    /// Holt den geteilten Frame, wenn <paramref name="page"/> in einem geteilten Bereich liegt; 0 sonst oder ohne Frame. V32: Eine Dateiseite
+    /// kommt ohne <paramref name="write"/> nur lesend in die Tabelle (<see cref="SharedTableAccess"/>).
+    /// </summary>
+    private ulong PopulateShared(ulong page, MapAccess access, bool write, out bool isShared, out bool busError)
     {
         isShared = false;
         busError = false;
@@ -135,14 +138,16 @@ internal sealed partial class LinuxUserProcess : ILinuxSharedMemory
                 return 0;
             }
 
-            LinuxSharedFrame? f = r.Mem.Acquire(r.FirstIndex + (long)((page - r.Start) / Page));
+            bool written = write && access == MapAccess.ReadWrite;
+            LinuxSharedFrame? f = r.Mem.Acquire(r.FirstIndex + (long)((page - r.Start) / Page), written);
             if (f == null)
             {
                 busError = true; // hinter dem Dateiende: Linux gibt SIGBUS (V30-P3)
                 return 0;
             }
 
-            if (!_pages.Map(page, f.Frame, access))
+            MapAccess table = access == MapAccess.ReadWrite && r.Mem.IsBacked && !f.Owner.IsWritten(f) ? MapAccess.Read : access;
+            if (!_pages.Map(page, f.Frame, table))
             {
                 r.Mem.Release(f);
                 return 0;
@@ -154,6 +159,51 @@ internal sealed partial class LinuxUserProcess : ILinuxSharedMemory
         }
 
         return 0;
+    }
+
+    /// <summary>
+    /// V32-Review P2 (Schreibmeldung wie Linux page_mkwrite): Zugriff für den Tabelleneintrag einer Seite mit Frame. Eine geteilte Dateiseite
+    /// mit <see cref="MapAccess.ReadWrite"/> in der Karte steht nur lesend in der Tabelle, bis sie beschrieben ist; so weiß die Ablage, welche
+    /// Frames sie zurückschreiben muss. <paramref name="write"/>: Der Zugriff schreibt jetzt (markiert den Frame). Unter <c>_memGate</c>.
+    /// </summary>
+    private MapAccess SharedTableAccess(ulong page, MapAccess access, bool write)
+    {
+        if (access != MapAccess.ReadWrite || _shared.Count == 0 || !_shared.TryGetValue(page, out LinuxSharedFrame? f) || !f.Owner.IsBacked)
+        {
+            return access;
+        }
+
+        if (write)
+        {
+            f.Owner.MarkWritten(f);
+            return access;
+        }
+
+        return f.Owner.IsWritten(f) ? access : MapAccess.Read;
+    }
+
+    /// <summary>
+    /// V32: Schreibfehler auf eine lesend eingetragene geteilte Dateiseite (Karte erlaubt Schreiben): Frame markieren, Eintrag beschreibbar.
+    /// false, wenn die Seite keine solche ist (echter Schutzfehler). Unter <c>_memGate</c>.
+    /// </summary>
+    private bool UpgradeSharedLocked(ulong page)
+    {
+        if (_shared.Count == 0 || !_shared.TryGetValue(page, out LinuxSharedFrame? f) || !f.Owner.IsBacked)
+        {
+            return false;
+        }
+
+        f.Owner.MarkWritten(f);
+        return _pages.Unmap(page) && _pages.Map(page, f.Frame, MapAccess.ReadWrite);
+    }
+
+    /// <summary>V32: Der Kernel schreibt in den Frame einer geteilten Dateiseite (Kopie in den Benutzerspeicher); unter <c>_memGate</c>.</summary>
+    private void MarkSharedWrittenLocked(ulong page)
+    {
+        if (_shared.Count != 0 && _shared.TryGetValue(page, out LinuxSharedFrame? f) && f.Owner.IsBacked)
+        {
+            f.Owner.MarkWritten(f);
+        }
     }
 
     /// <summary>Gibt den Frame einer Seite frei, deren Abbildung schon aufgehoben ist: geteilt nur den Verweis, sonst den Frame.</summary>
