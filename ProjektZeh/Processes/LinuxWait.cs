@@ -324,8 +324,10 @@ internal sealed partial class LinuxUserProcess : ILinuxWait
             TerminatedBySignal = signal;
         }
 
-        Futexes.Abort();
+        // #967: Erst die Threads hinausschicken, dann wecken (wie LeaveProcess). Andersherum kehrt futex im Ring 3 sofort mit -EINTR zurück, das
+        // Programm ruft es gleich wieder auf, und die kreisenden Threads hielten im Speichermangel auch den auf, der hier beendet.
         OnKilled?.Invoke(128 + signal);
+        Futexes.Abort();
     }
 
     /// <summary>execve, Punkt ohne Rückweg: Spätere kill-Aufrufe treffen <paramref name="next"/>; ein Signal aus der vfork-Zeit bekommt es nach dem Start.</summary>

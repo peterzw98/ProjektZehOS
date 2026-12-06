@@ -1027,14 +1027,30 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
             bool b2 = false;
             bool o2 = false;
             bool h2 = false;
+            bool s2 = false;
             FrameReclaim.Retry(() =>
             {
-                h2 = AttemptFault(address, error, out b2, out o2, out bool s2);
-                return !(o2 && s2);
+                h2 = AttemptFault(address, error, out b2, out o2, out s2);
+                return !s2;
             }, static () => GC.Collect(), static () => System.Diagnostics.Stopwatch.GetTimestamp() * 1000 / System.Diagnostics.Stopwatch.Frequency);
             handled = h2;
             bus = b2;
             oom = o2;
+            shortFrames = s2;
+
+            // #967: Auch die Sammlung half nicht. Ein anderer Prozess des Laufs macht Platz (LinuxOom.cs); erst versuchen, dann wählen, damit
+            // gerade frei gewordener Speicher kein Opfer kostet. Die Zahl der Versuche ist die Frist, danach gilt das bisherige Verhalten.
+            for (int i = 0; shortFrames && i < OomSlices; i++)
+            {
+                long releases = System.Threading.Volatile.Read(ref memoryReleases);
+                handled = AttemptFault(address, error, out bus, out oom, out shortFrames);
+                if (!shortFrames || !ReclaimFromRun(releases))
+                {
+                    break;
+                }
+
+                SleepNanos(OomSliceNanos);
+            }
         }
 
         busError = bus;
@@ -1600,6 +1616,9 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
 
             DropAllRegions();
             _fileExtents.Clear();
+            System.Threading.Interlocked.Increment(ref memoryReleases);
+            _memoryReleased = true;
+            _ = System.Threading.Interlocked.CompareExchange(ref dyingVictim, null, this);
         }
     }
 

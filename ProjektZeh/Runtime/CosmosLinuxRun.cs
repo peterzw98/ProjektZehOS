@@ -1954,7 +1954,7 @@ internal static unsafe class CosmosLinuxRun
             b.Start.Rsp = child.StackPointer;
         }
 
-        if (!TakeSlot(run, b))
+        if (!process.ReclaimForThread(KernelStackFits) || !TakeSlot(run, b))
         {
             return false;
         }
@@ -1986,8 +1986,7 @@ internal static unsafe class CosmosLinuxRun
     /// </summary>
     private static bool TakeSlot(Running run, Bridge b)
     {
-        ulong reserved = UserPageTable.ReservedPages;
-        if (reserved != 0 && UserPageTable.FreePages < reserved + KernelStackPages)
+        if (!KernelStackFits())
         {
             return false;
         }
@@ -2008,6 +2007,12 @@ internal static unsafe class CosmosLinuxRun
             Interlocked.Increment(ref run.KernelThreads);
             return true;
         }
+    }
+
+    private static bool KernelStackFits()
+    {
+        ulong reserved = UserPageTable.ReservedPages;
+        return reserved == 0 || UserPageTable.FreePages >= reserved + KernelStackPages;
     }
 
     private static void ReleaseSlot(Running run, Bridge b)
@@ -2210,6 +2215,7 @@ internal static unsafe class CosmosLinuxRun
             // für SIGPIPE und den Neustart. Kopie, weil Dispatch die Argumente ändern darf.
             SyscallArgs call = ToRegs(frame).ToSyscallArgs();
             var args = call;
+            me.Process.WaitForOomVictim(); // #967
             long takenBefore = me.Process.SignalsTaken;
             long result = LinuxSyscalls.Dispatch(ref args, me.Process);
 #if ZEHOS_LINUX_RUN_PROBE
@@ -2423,6 +2429,10 @@ internal static unsafe class CosmosLinuxRun
         process.StartThread = child => StartChild(run, table, process, child);
         process.OnThreadExit = (_, code) => UserMode.LeaveCurrent((ulong)code);
         process.OnSignalPending = target => RequestSignalWork(run, process, target);
+        process.OnOomVictim = (victim, frames) => Serial("LINUXRUN OOM pid " + victim.Pid + " " + victim.ExePath + " "
+            + (frames * (long)AddressSpaceMap.PageSize >> 20) + " MiB privat, angefordert von pid " + process.Pid + " " + process.ExePath + ", frei "
+            + (UserPageTable.FreePages * AddressSpaceMap.PageSize >> 20) + " MiB, Reserve "
+            + (UserPageTable.ReservedPages * AddressSpaceMap.PageSize >> 20) + " MiB");
         process.StartVfork = (child, stack) => StartVfork(run, child, stack);
         process.CreatePages = () =>
         {
@@ -2754,7 +2764,8 @@ internal static unsafe class CosmosLinuxRun
 
         // Abbruch (Zeitlimit, Strg+C) während eines Fehlers: kein Handler mehr und keine Ausnahme melden, der Lauf endet als Abbruch (sonst
         // meldete Describe eine Ausnahme, etwa bei einem Handler, der den Befehl endlos wiederholt).
-        if (run.Cancelled)
+        // #967: Ebenso in einem Prozess, der schon beendet ist (etwa das Opfer des Speichermangels): sein Status steht fest.
+        if (run.Cancelled || (outOfMemory && me.Process.ExitCode != null))
         {
             return 0;
         }
