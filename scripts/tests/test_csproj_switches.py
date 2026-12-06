@@ -1,4 +1,4 @@
-"""Schalterkombinationen der ProjektZeh.csproj: ZehOSLinuxRun ohne Wasm ist ein Fehler (Review #862, Befund 25).
+"""Schalterkombinationen der ProjektZeh.csproj: ZehOSLinuxRun ohne Wasm ist ein Fehler (Review #862, Befund 25); Vorgabe seit #932 an.
 
 Ruft nur das Pruefziel auf (dotnet msbuild -t:...), ohne Kernelbau und ohne Netz; ohne dotnet wird uebersprungen.
 """
@@ -17,6 +17,12 @@ def msbuild(*arguments):
 
 def check(*props):
     return msbuild("-t:ZehOSCheckLinuxRunNeedsWasm", *props)
+
+
+def linux_run(*props, prop="ZehOSLinuxRun"):
+    r = msbuild(f"-getProperty:{prop}", *props)
+    assert r.returncode == 0, r.stdout + r.stderr
+    return r.stdout.strip()
 
 
 @unittest.skipUnless(shutil.which("dotnet"), "dotnet fehlt")
@@ -42,6 +48,25 @@ class LinuxRunNeedsWasm(unittest.TestCase):
     def test_with_wasm_passes(self):
         self.assertEqual(check("-p:ZehOSLinuxRun=true", "-p:ZehOSWasm=true").returncode, 0)
         self.assertEqual(check().returncode, 0)
+
+    def test_default_on_and_off_with_wasm(self):
+        # #932: Standardbau mit Linux-Lauf; ohne Wasm (Recovery, Sicherheits-Recovery, Installer, ZehOSWasm=false) aus, ohne Fehler.
+        self.assertEqual(linux_run(), "true")
+        self.assertEqual(linux_run("-p:ZehOSLinuxRun=false"), "false")
+        for extra in ("-p:ZehOSWasm=false", "-p:ZehOSRecovery=true", "-p:ZehOSSecurityRecovery=true", "-p:ZehOSInstaller=true"):
+            self.assertEqual(linux_run(extra), "false", extra)
+            self.assertEqual(check(extra).returncode, 0, extra)
+
+    def test_mirror_only_when_linux_run_explicit(self):
+        # #932: LINUXRUN OUT nur in Pruefbauten (ZehOSLinuxRun=true oder Probe ausdruecklich), nicht im Standard-/Releasebau.
+        mirror = lambda *p: linux_run(*p, prop="ZehOSLinuxRunMirror")
+        self.assertEqual(mirror(), "")
+        self.assertEqual(mirror("-p:ZehOSLinuxRun=true"), "true")
+        self.assertEqual(mirror("-p:ZehOSLinuxRunProbe=true"), "true")
+        self.assertEqual(mirror("-p:ZehOSLinuxRun=true", "-p:ZehOSLinuxRunMirror=false"), "false")
+        self.assertNotIn("ZEHOS_LINUX_RUN_MIRROR", linux_run(prop="DefineConstants"))
+        self.assertIn("ZEHOS_LINUX_RUN_MIRROR", linux_run("-p:ZehOSLinuxRun=true", prop="DefineConstants"))
+        self.assertIn("ZEHOS_LINUX_RUN_MIRROR", linux_run("-p:ZehOSLinuxRunMirror=true", prop="DefineConstants"))
 
 
 if __name__ == "__main__":

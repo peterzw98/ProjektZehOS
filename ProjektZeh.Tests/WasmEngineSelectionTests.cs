@@ -15,10 +15,10 @@ public sealed class WasmEngineSelectionTests
     private static readonly byte[] Aot = [0x00, 0x61, 0x6f, 0x74];
 
     [TestMethod]
-    public void WithoutAotMessageInStandardBuildPointsToUpgradeNotNativePackages()
+    public void WithoutAotMessageWithoutLinuxRunPointsToUpgradeNotNativePackages()
     {
-        // N5-K Stufe 1: ein v1-Paket ohne passendes .aot startet nicht mehr. Der Standardbau startet keine nativen Pakete
-        // (PR #862, Befund 13); die Meldung darf dort nicht auf die native Version verweisen.
+        // N5-K Stufe 1: ein v1-Paket ohne passendes .aot startet nicht mehr. Ein Bau ohne Linux-Lauf (-p:ZehOSLinuxRun=false,
+        // seit #932 nicht mehr der Standard) startet keine nativen Pakete (PR #862, Befund 13); die Meldung darf dort nicht auf die native Version verweisen.
         string message = WasmEngineSelection.WithoutAotMessage("doom", nativeRunBuiltIn: false);
         Assert.AreEqual("doom: Paket ohne voruebersetzte AOT-Datei (.aot) fuer diesen Kernel; ohne Wasm-Interpreter startet die App nicht. "
             + "Eine Paketversion mit .aot installiert pkg upgrade doom, sobald sie veroeffentlicht ist.", message);
@@ -35,7 +35,7 @@ public sealed class WasmEngineSelectionTests
     [TestMethod]
     public void WithoutAotMessageFollowsBuild()
     {
-        // Der Hostbuild der Tests setzt ZEHOS_LINUX_RUN nicht und entspricht damit dem Standardbau.
+        // Der Hostbuild der Tests setzt ZEHOS_LINUX_RUN nicht und entspricht damit dem Bau mit -p:ZehOSLinuxRun=false (Standard seit #932: an).
         Assert.IsFalse(WasmEngineSelection.NativeRunBuiltIn);
         Assert.AreEqual(WasmEngineSelection.WithoutAotMessage("doom", nativeRunBuiltIn: false), WasmEngineSelection.WithoutAotMessage("doom"));
     }

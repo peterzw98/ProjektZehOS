@@ -23,7 +23,7 @@ namespace ProjektZeh.Runtime;
 #pragma warning disable COSMOS0001 // UserMode und UserPageTable gelten als Vorschau.
 
 /// <summary>
-/// Ladybird V3 (nur Testbau, <c>-p:ZehOSLinuxRun=true</c>): startet ein statisches Linux-Programm (x86-64, musl) im Ring 3 auf
+/// Ladybird V3 (seit #932 im Standardbau, aus mit <c>-p:ZehOSLinuxRun=false</c>): startet ein statisches Linux-Programm (x86-64, musl) im Ring 3 auf
 /// einem eigenen Kernelthread mit eigener <see cref="UserPageTable"/>. Die Brücke leitet <c>syscall</c> an
 /// <see cref="LinuxSyscalls.Dispatch"/> (V2) und Seitenfehler an <see cref="LinuxUserProcess.HandlePageFault"/>; jeder andere
 /// Fehler im Ring 3 bricht das Programm ab, nie den Kernel. Ein Programm zur Zeit.
@@ -1221,8 +1221,15 @@ internal static unsafe class CosmosLinuxRun
 
     private static void Serial(string text) => Cosmos.Kernel.System.Diagnostics.Log.WriteString(text + "\n");
 
-    // In Stücken, damit eine lange Ausgabe den Port nicht länger hält, als andere CPUs warten (LinuxRunMirror).
-    private static void MirrorOut(ReadOnlySpan<byte> data) => LinuxRunMirror.Write(data, Serial);
+    // In Stücken, damit eine lange Ausgabe den Port nicht länger hält, als andere CPUs warten (LinuxRunMirror). Nur in Bauten mit
+    // ZEHOS_LINUX_RUN_MIRROR (Prüfbauten, ProjektZeh.csproj); im Standardbau leer, damit Programmausgabe an einer echten COM-Schnittstelle
+    // nicht je Zeile die Interrupts sperrt.
+    private static void MirrorOut(ReadOnlySpan<byte> data)
+    {
+#if ZEHOS_LINUX_RUN_MIRROR
+        LinuxRunMirror.Write(data, Serial);
+#endif
+    }
 
 #if ZEHOS_LINUX_KILL_PROBE
     /// <summary>

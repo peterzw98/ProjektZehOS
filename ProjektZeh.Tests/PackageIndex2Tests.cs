@@ -451,7 +451,7 @@ public sealed partial class PackageIndex2Tests
         var output = new Output();
         try
         {
-            // Standardbau (ohne LinuxRun): gleiche id wird Wasm, nur-native ids werden abgelehnt, unbekannte brechen den ganzen Auftrag ab.
+            // Bau ohne LinuxRun (-p:ZehOSLinuxRun=false; seit #932 nicht mehr Standard): gleiche id wird Wasm, nur-native ids werden abgelehnt, unbekannte brechen den ganzen Auftrag ab.
             var logged = new List<string>();
             var standard = Session(v1, service, tasks, logged, nativeRun: false);
             var pkg = standard.Commands.Single();
