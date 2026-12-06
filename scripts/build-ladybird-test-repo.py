@@ -27,7 +27,7 @@ MEMORY_MIB = 450
 LADYBIRD_COMMIT = "6fba5b78a1043fe93b3451204e04dcc0e3bd983a"  # pkgs/ladybird/README.md, Quelle und Patches
 # N7-B2b: deutsche Fehlerseiten; ui-zehos-6-seiten.patch waehlt sie in GeneratedPagesLoader.cpp nach Fehlerart.
 # Seiten und Bild der K5-Bildprobe; css.html lädt die Schriften aus fonts/, img.html das Bild probe.png.
-IMAGE_PAGES = ("css.html", "js.html", "img.html", "probe.png")
+IMAGE_PAGES = ("css.html", "js.html", "img.html", "probe.png", "link.html")
 ERROR_PAGES = ("fehler-ungueltig.html", "fehler-zertifikat.html", "fehler-nicht-erreichbar.html")
 RUNTIME_PACKAGES = ("musl", "libcxx", "openssl", "libcurl", "ca-certificates")
 
