@@ -129,7 +129,7 @@ def main() -> int:
         guest.connect()
         guest.login(first=True)
         guest.shell()
-        guest.pkg("update --from /data/repo1", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, 4 Pakete).", 300)
+        guest.pkg("update --from /data/repo1", "Katalog geladen (Generation 1, 4 Pakete).", 300)
         guest.pkg("install --from /data/repo1 sdl3-probe", "sdl3-probe ", 600)
         listing = sysroot_guest.ran(guest, f"run --pkg {sysroot_guest.LD} --list /usr/bin/sdl3-probe")
         if "libSDL3.so.0 => /usr/lib/libSDL3.so.0" not in listing:

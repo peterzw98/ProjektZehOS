@@ -142,7 +142,7 @@ def main() -> int:
         guest.connect()
         guest.login(first=True)
         guest.shell()
-        guest.pkg("update --from /data/repo1", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, 1 Pakete).", 300)
+        guest.pkg("update --from /data/repo1", "Katalog geladen (Generation 1, 1 Pakete).", 300)
         guest.pkg("install --from /data/repo1 lang", "lang 1.0.0-r1 installiert (nativ).", 300)
 
         # Altes Programm in der Textshell starten; die Shell dieser Sitzung gehoert ihm, bis es endet.
@@ -157,7 +157,7 @@ def main() -> int:
         guest.launch("Terminal")
         time.sleep(4)
         guest.qmp.tap("ret")
-        guest.pkg("update --from /data/repo2", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 2, 1 Pakete).", 300)
+        guest.pkg("update --from /data/repo2", "Katalog geladen (Generation 2, 1 Pakete).", 300)
         guest.pkg("upgrade --from /data/repo2", "lang 1.0.0-r2 aktualisiert (nativ).", 300)
         guest.pkg("resolve /usr/share/lang/text", "resolve usr/share/lang/text: lang 1.0.0-r2", 60)
         # Abweisung positiv belegen: Die Shellmeldung steht nur am Bildschirm, der Kernel meldet sie zusaetzlich seriell. "busy" (nicht

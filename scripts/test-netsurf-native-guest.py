@@ -344,7 +344,7 @@ def main() -> int:
         guest.login(first=True)
         guest.shell()
         guest.dhcp()
-        guest.pkg("update --from /data/repo1", f"keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, {len(PACKAGES)} Pakete).", 300)
+        guest.pkg("update --from /data/repo1", f"Katalog geladen (Generation 1, {len(PACKAGES)} Pakete).", 300)
         guest.pkg("install --from /data/repo1 netsurf", "netsurf ", 600)
         if args.wasm_package:
             guest.pkg("install-local /data/pkgs/netsurf/1.0.0", "netsurf 1.0.0 installiert.", 600)

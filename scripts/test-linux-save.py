@@ -88,7 +88,7 @@ def main() -> int:
         guest.connect()
         guest.login(first=True)
         guest.shell()
-        guest.pkg("update --from /data/repo1", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, 2 Pakete).", 300)
+        guest.pkg("update --from /data/repo1", "Katalog geladen (Generation 1, 2 Pakete).", 300)
         guest.pkg("install --from /data/repo1 saver", "saver 1.0.0-r1 installiert (nativ).", 300)
         guest.pkg("install --from /data/repo1 nosaver", "nosaver 1.0.0-r1 installiert (nativ).", 300)
         for lauf in (1, 2, 3):

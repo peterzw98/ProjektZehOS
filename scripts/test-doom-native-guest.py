@@ -149,7 +149,7 @@ def main() -> int:
         guest.connect()
         guest.login(first=True)
         guest.shell()
-        guest.pkg("update --from /data/repo1", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, 2 Pakete).", 300)
+        guest.pkg("update --from /data/repo1", "Katalog geladen (Generation 1, 2 Pakete).", 300)
         guest.pkg("install --from /data/repo1 doom", "doom 2.0.0-r1 installiert (nativ, mit musl 1.2.6-r3).", 600)
         guest.desktop()
         base = Picture(guest.shot("desktop-leer"))

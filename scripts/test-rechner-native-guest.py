@@ -208,6 +208,9 @@ def main() -> int:
         package(key, repo, args.build.resolve(), pid)
     subprocess.run([sys.executable, str(ROOT / "scripts/package2.py"), "catalog", "--key", str(key), "--repo", str(repo),
                     "--generation", "1"], check=True, stdout=subprocess.DEVNULL)
+    if args.wasm_package:
+        # N5-K Stufe 2 (#867): pkg installiert keine Wasm-Pakete mehr (install-local entfaellt); der v1-Teil ist nicht mehr pruefbar.
+        parser.error("--wasm-package entfaellt mit N5-K Stufe 2 (#867): Wasm-Pakete lassen sich nicht mehr installieren")
     v1_start = False
     if args.wasm_package:
         # Seit N5-K Stufe 1 startet ein v1-Paket nur mit .aot; ohne (kein wamrc zur Hand) prueft die Probe nur Installation
@@ -246,8 +249,7 @@ def main() -> int:
                 close_wasm(guest, wasm_window(guest, mark, "v1-menue"))
                 guest.log("v1: Menue startet Wasm-Rechner, ueber X beendet")
                 guest.shell()
-        wasm_catalog = "Katalog geladen (Generation 1, 1 Pakete)" if args.wasm_package else "keine Wasm-Pakete auf dieser Quelle"
-        guest.pkg("update --from /data/repo1", f"{wasm_catalog}; nativer Katalog geladen (Generation 1, 2 Pakete).", 300)
+        guest.pkg("update --from /data/repo1", "Katalog geladen (Generation 1, 2 Pakete).", 300)
         guest.pkg("install --from /data/repo1 rechner", "rechner 2.0.0-r1 installiert (nativ, mit musl 1.2.6-r3).", 300)
         guest.desktop()
 

@@ -93,7 +93,7 @@ def begin_marker(from_package):
 
 def package_steps():
     """pkg-Schritte in der Textshell vor den Pruefungen: (Befehl, erwartete PKG-Ausgabe, Zeitgrenze bei KVM in s)."""
-    return [("update --from " + PKG_REPO, f"keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, {PKG_COUNT} Pakete).", 300),
+    return [("update --from " + PKG_REPO, f"Katalog geladen (Generation 1, {PKG_COUNT} Pakete).", 300),
             ("install --from " + PKG_REPO + " " + PKG_NAME, PKG_NAME + " ", 900),
             ("resolve " + PKG_PATH, "resolve " + PKG_PATH[1:] + ": " + PKG_NAME + " ", 120)]
 

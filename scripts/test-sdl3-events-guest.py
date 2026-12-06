@@ -487,7 +487,7 @@ def main() -> int:
         guest.connect()
         guest.login(first=True)
         guest.shell()
-        guest.pkg("update --from /data/repo1", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, 5 Pakete).", 300)
+        guest.pkg("update --from /data/repo1", "Katalog geladen (Generation 1, 5 Pakete).", 300)
         guest.pkg("install --from /data/repo1 sdl3-events", "sdl3-events ", 600)
         guest.pkg("install --from /data/repo1 sdl3-events2", "sdl3-events2 ", 600)
         guest.desktop()

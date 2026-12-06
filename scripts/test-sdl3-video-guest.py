@@ -209,7 +209,7 @@ def main() -> int:
         guest.connect()
         guest.login(first=True)
         guest.shell()
-        guest.pkg("update --from /data/repo1", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, 4 Pakete).", 300)
+        guest.pkg("update --from /data/repo1", "Katalog geladen (Generation 1, 4 Pakete).", 300)
         guest.pkg("install --from /data/repo1 sdl3-farbe", "sdl3-farbe ", 600)
         listing = sysroot_guest.ran(guest, f"run --pkg {sysroot_guest.LD} --list /usr/bin/sdl3-farbe")
         for lib in ("libSDL3.so.0", "libzehos.so.1"):

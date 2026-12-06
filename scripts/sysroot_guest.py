@@ -120,7 +120,7 @@ def main(kind: str) -> int:
         guest.connect()
         guest.login(first=True)
         guest.shell()
-        guest.pkg("update --from /data/repo1", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, 3 Pakete).", 300)
+        guest.pkg("update --from /data/repo1", "Katalog geladen (Generation 1, 3 Pakete).", 300)
         guest.pkg(f"install --from /data/repo1 {project['package']}", f"{project['package']} ", 600)
         listing = ran(guest, f"run --pkg {LD} --list /usr/bin/{binary.name}")
         for lib in project["libs"] + ("libc.musl-x86_64.so.1",):

@@ -200,7 +200,7 @@ def main() -> int:
         guest.connect()
         guest.login(first=True)
         guest.shell()
-        guest.pkg("update --from /data/repo1", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, 3 Pakete).", 300)
+        guest.pkg("update --from /data/repo1", "Katalog geladen (Generation 1, 3 Pakete).", 300)
         guest.pkg("install --from /data/repo1 zprobe", "zprobe 1.0.0-r1 installiert (nativ).", 300)
         guest.pkg("install --from /data/repo1 zstur", "zstur 1.0.0-r1 installiert (nativ).", 300)
         guest.pkg("install --from /data/repo1 znowait", "znowait 1.0.0-r1 installiert (nativ).", 300)

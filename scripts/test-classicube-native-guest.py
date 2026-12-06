@@ -509,7 +509,7 @@ def main() -> int:
             wasm_save(0)
             guest.shell()
             base = 1
-        guest.pkg("update --from /data/repo1", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, 2 Pakete).", 300)
+        guest.pkg("update --from /data/repo1", "Katalog geladen (Generation 1, 2 Pakete).", 300)
         guest.pkg("install --from /data/repo1 classicube", "classicube 2.0.0-r1 installiert (nativ, mit musl 1.2.6-r3).", 300)
         guest.desktop()
 

@@ -107,7 +107,7 @@ def build_seed(key: Path, seed: Path, scratch: Path) -> None:
 
 
 STEPS_BEFORE_REBOOT = [
-    ("update --from /data/repo1", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, 4 Pakete)."),
+    ("update --from /data/repo1", "Katalog geladen (Generation 1, 4 Pakete)."),
     ("install --from /data/repo1 app", "app 1.0.0-r1 installiert (nativ, mit musl 1.2.5-r1, libfoo 1.0.0-r1)."),
     ("install --from /data/repo1 hello", "hello 1.0.0-r1 installiert (nativ)."),
     ("resolve /usr/bin/app", "resolve usr/bin/app: app 1.0.0-r1, 7 B, ausfuehrbar"),
@@ -118,7 +118,7 @@ STEPS_BEFORE_REBOOT = [
     ("resolve /usr/bin/fehlt", "resolve: Nicht im Paketbestand"),
     ("resolve /usr/lib64/../../data", "resolve: Kein kanonischer Pfad"),
     ("remove libfoo", "Paket "),
-    ("update --from /data/repo2", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 2, 4 Pakete)."),
+    ("update --from /data/repo2", "Katalog geladen (Generation 2, 4 Pakete)."),
     ("upgrade --from /data/repo2", "musl 1.2.5-r2, hello 1.0.0-r2 aktualisiert (nativ)."),
     ("resolve /usr/lib64/libc.so", "resolve lib/ld-musl-x86_64.so.1: musl 1.2.5-r2, 12 B, ausfuehrbar"),
 ]
