@@ -31,9 +31,9 @@ internal static class UsbTabletReport
         wheel = 0;
         if (report.Length < 7) return false;
 
-        int rawX = report[2] | (report[3] << 8);
-        int rawY = report[4] | (report[5] << 8);
-        if (rawX > 0x7FFF || rawY > 0x7FFF) return false;
+        // Klemmen statt verwerfen: eine Tastenaenderung (z. B. losgelassen) darf nie verloren gehen.
+        int rawX = Math.Min(report[2] | (report[3] << 8), 0x7FFF);
+        int rawY = Math.Min(report[4] | (report[5] << 8), 0x7FFF);
         x = (int)((long)rawX * width / 0x8000);
         y = (int)((long)rawY * height / 0x8000);
         buttons = (byte)(report[0] & 7);

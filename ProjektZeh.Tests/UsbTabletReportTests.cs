@@ -38,12 +38,10 @@ public sealed class UsbTabletReportTests
     }
 
     [TestMethod]
-    public void VmwareRejectsShortAndOutOfRangeReports()
+    public void VmwareRejectsShortReports()
     {
         for (int length = 0; length < 7; length++)
             Assert.IsFalse(UsbTabletReport.TryDecodeVmware(new byte[length], 1920, 1080, out _, out _, out _, out _));
-        Assert.IsFalse(UsbTabletReport.TryDecodeVmware([0, 0, 0, 0x80, 0, 0, 0, 0], 1920, 1080, out _, out _, out _, out _));
-        Assert.IsFalse(UsbTabletReport.TryDecodeVmware([0, 0, 0, 0, 0, 0x80, 0, 0], 1920, 1080, out _, out _, out _, out _));
     }
 
     [TestMethod]
@@ -72,5 +70,24 @@ public sealed class UsbTabletReportTests
         Assert.AreEqual(1079, y);
         Assert.AreEqual((byte)5, buttons);
         Assert.AreEqual(-1, wheel);
+    }
+
+    [TestMethod]
+    public void VmwareClampsOutOfRangeCoordinatesAndKeepsButtons()
+    {
+        Assert.IsTrue(UsbTabletReport.TryDecodeVmware([1, 0, 0, 0x80, 0xFF, 0xFF, 0, 0], 1920, 1080,
+            out int x, out int y, out byte buttons, out _));
+        Assert.AreEqual(1919, x);
+        Assert.AreEqual(1079, y);
+        Assert.AreEqual((byte)1, buttons);
+    }
+
+    [TestMethod]
+    public void VmwareMasksHighButtonBitsAndKeepsPositiveWheel()
+    {
+        Assert.IsTrue(UsbTabletReport.TryDecodeVmware([0xFA, 0, 0, 0, 0, 0, 3, 0], 1920, 1080,
+            out _, out _, out byte buttons, out int wheel));
+        Assert.AreEqual((byte)2, buttons);
+        Assert.AreEqual(3, wheel);
     }
 }
