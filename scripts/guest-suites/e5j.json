@@ -1,121 +1,11 @@
 [
   {
-    "name": "doom-full-leer",
-    "cmd": [
-      "{python}",
-      "scripts/test-wasm-doom-desktop.py",
-      "--iso",
-      "{isowasm}",
-      "--repo",
-      "{fx}/repo",
-      "--key",
-      "{fx}/key/private.pem",
-      "--tls",
-      "{fx}/tls",
-      "--wasi-sdk",
-      "{fx}/sdk/wasi-sdk-25.0-x86_64-linux",
-      "--scenario",
-      "full",
-      "--accel",
-      "kvm"
-    ],
-    "repeat": 3,
-    "timeout": 3600,
-    "note": "Doom full, KVM, ohne Snapshot (kvm); 3 Wiederholungen"
-  },
-  {
-    "name": "doom-full-smp4",
-    "cmd": [
-      "{python}",
-      "scripts/test-wasm-doom-desktop.py",
-      "--iso",
-      "{isowasm}",
-      "--repo",
-      "{fx}/repo",
-      "--key",
-      "{fx}/key/private.pem",
-      "--tls",
-      "{fx}/tls",
-      "--wasi-sdk",
-      "{fx}/sdk/wasi-sdk-25.0-x86_64-linux",
-      "--scenario",
-      "full",
-      "--accel",
-      "kvm"
-    ],
-    "env": {
-      "ZEHOS_QEMU_SMP": "4"
-    },
-    "repeat": 3,
-    "timeout": 3600,
-    "note": "Doom full, KVM, ohne Snapshot (kvm); 3 Wiederholungen"
-  },
-  {
-    "name": "doom-full-smp8",
-    "cmd": [
-      "{python}",
-      "scripts/test-wasm-doom-desktop.py",
-      "--iso",
-      "{isowasm}",
-      "--repo",
-      "{fx}/repo",
-      "--key",
-      "{fx}/key/private.pem",
-      "--tls",
-      "{fx}/tls",
-      "--wasi-sdk",
-      "{fx}/sdk/wasi-sdk-25.0-x86_64-linux",
-      "--scenario",
-      "full",
-      "--accel",
-      "kvm"
-    ],
-    "env": {
-      "ZEHOS_QEMU_SMP": "8,cores=4,threads=2"
-    },
-    "repeat": 3,
-    "timeout": 3600,
-    "note": "Doom full, KVM, ohne Snapshot (kvm); 3 Wiederholungen"
-  },
-  {
     "name": "desktop-leer",
     "cmd": [
       "{python}",
       "scripts/test-desktop-guest.py",
       "--iso",
       "{isomain}",
-      "--accel",
-      "kvm"
-    ],
-    "timeout": 1800
-  },
-  {
-    "name": "classicube-leer",
-    "cmd": [
-      "{python}",
-      "scripts/test-classicube-desktop.py",
-      "--iso",
-      "{isowasm}",
-      "--package",
-      "{ccpkg}",
-      "--key",
-      "{fx}/key/private.pem",
-      "--accel",
-      "kvm"
-    ],
-    "timeout": 1800
-  },
-  {
-    "name": "netsurf-leer",
-    "cmd": [
-      "{python}",
-      "scripts/test-netsurf-desktop.py",
-      "--iso",
-      "{isowasm}",
-      "--package",
-      "{nspkg}",
-      "--key",
-      "{fx}/key/private.pem",
       "--accel",
       "kvm"
     ],
@@ -140,44 +30,6 @@
       "scripts/test-desktop-guest.py",
       "--iso",
       "{isomain}",
-      "--accel",
-      "kvm"
-    ],
-    "env": {
-      "ZEHOS_QEMU_SMP": "4"
-    },
-    "timeout": 1800
-  },
-  {
-    "name": "classicube-smp4",
-    "cmd": [
-      "{python}",
-      "scripts/test-classicube-desktop.py",
-      "--iso",
-      "{isowasm}",
-      "--package",
-      "{ccpkg}",
-      "--key",
-      "{fx}/key/private.pem",
-      "--accel",
-      "kvm"
-    ],
-    "env": {
-      "ZEHOS_QEMU_SMP": "4"
-    },
-    "timeout": 1800
-  },
-  {
-    "name": "netsurf-smp4",
-    "cmd": [
-      "{python}",
-      "scripts/test-netsurf-desktop.py",
-      "--iso",
-      "{isowasm}",
-      "--package",
-      "{nspkg}",
-      "--key",
-      "{fx}/key/private.pem",
       "--accel",
       "kvm"
     ],

@@ -198,7 +198,7 @@ internal sealed class AppInputBuffer
         {
             // Echter Verlust (selten): nur dann eine Zeile, Mausbewegungen werden nicht gemeldet.
             int lost = CountKeysAndText();
-            if (lost > 0) Report?.Invoke("WASM input overflow: " + lost + " key/text events discarded");
+            if (lost > 0) Report?.Invoke("App input overflow: " + lost + " key/text events discarded");
             // Nach verlorenen Ereignissen darf die App keine Taste oder Maustaste als gehalten behalten.
             head = count = 0;
             events[count++] = new(AppInputEventType.Reset);

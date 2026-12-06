@@ -50,7 +50,7 @@ internal sealed class NativeWindowHost : IZehosWindowHost
 /// </summary>
 internal sealed class NativeWindowApp : IApplication, IZehosWindow
 {
-    // Ohne Zeichnen in dieser Zeit ist das Fenster nicht sichtbar (Textshell, minimiert): Present wartet wie bei WasmGameApp.
+    // Ohne Zeichnen in dieser Zeit ist das Fenster nicht sichtbar (Textshell, minimiert): Present wartet dann.
     private const long VisibleTimeoutMilliseconds = 250;
     private const long KeepAliveMilliseconds = 100;
     private const int WaitSliceMilliseconds = 50;
@@ -259,7 +259,7 @@ internal sealed class NativeWindowApp : IApplication, IZehosWindow
         Forward();
     }
 
-    // Nächster Nachbar wie WasmGameApp; wiederholte Quellzeilen als ganze Zeile kopiert.
+    // Nächster Nachbar; wiederholte Quellzeilen als ganze Zeile kopiert.
     private void Scale(int targetWidth)
     {
         for (int row = 0; row < sourceRows.Length; row++)

@@ -49,9 +49,6 @@ internal sealed class InteractiveSession(ShellService shell, Func<ShellService> 
             // Downloads nicht). Hier, weil Konto und Rechteverwaltung nur auf dieser Schleife geändert werden.
             CosmosLinuxRun.PollFinishedHome();
 #endif
-#if ZEHOS_ISOLATION_PROBE_NMI
-            CosmosIsolationProbe.ParkMainInNmiWindow();
-#endif
             if (!graphics && shell.Poll(output)) { BeginLine(); dirty = true; }
             SyncSession();
             editor.IsSecret = IsLocked ? login.IsSecret : shell.IsSecretInput;
@@ -138,10 +135,6 @@ internal sealed class InteractiveSession(ShellService shell, Func<ShellService> 
                     try
                     {
                         display!.Render(input, now);
-#if ZEHOS_ISOLATION_PROBE
-                        // Scene- und Hintergrundpuffer (je etwa 8 MiB) entstehen erst im ersten Bild, nicht beim Desktopstart.
-                        CosmosIsolationProbe.MarkFrameRendered();
-#endif
                     }
                     catch (Exception exception) { FailGraphics("Zeichnen", exception); }
                 }

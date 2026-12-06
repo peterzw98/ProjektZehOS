@@ -52,7 +52,7 @@ die HTTPS-Fehlerseite; diese drei Inhalte werden visuell geprüft. Drei Speicher
 
 - 445 Hosttests mit Warnungen als Fehler bestanden; native Release- und Recovery-Builds ohne Warnungen.
 - Acht native Tests verwendeten die damalige C-Brücke mit wasm3 (mit N5-K entfernt; Nachfolger
-  `scripts/tests/wamr-call-host.c`): Ereignislayout, unaligned Pointer,
+  `scripts/tests/wamr-call-host.c`, mit #867 ebenfalls entfernt): Ereignislayout, unaligned Pointer,
   Speicherende/Überlauf, lesende Dateiabfragen und Paketpfadgrenzen. Zwei Tests sichern wiederholte Builds
   mit neuen bzw. zuvor fehlgeschlagenen Patches ab. Der Browserbuild führt einen nativen Eingabetest aus.
 - Linux-CI-Lauf [43743357576](https://github.com/peterzw98/ProjektZehOS/actions/runs/43743357576):
