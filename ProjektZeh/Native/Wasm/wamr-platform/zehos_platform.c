@@ -6,6 +6,8 @@
 
 extern void __cosmos_serial_write(const char* text);
 
+static void zdiag(const char* what, size_t size, const void* result);
+
 int bh_platform_init(void) { return 0; }
 void bh_platform_destroy(void) {}
 
@@ -18,7 +20,7 @@ typedef struct { void* raw; size_t size; } zehos_aligned_header;
 void* os_malloc(unsigned size)
 {
     uint8_t* raw = (uint8_t*)malloc((size_t)size + sizeof(zehos_aligned_header) + ZEHOS_ALIGN);
-    if (raw == NULL) return NULL;
+    if (raw == NULL) { zdiag("malloc", size, raw); return NULL; }
     uintptr_t aligned = ((uintptr_t)raw + sizeof(zehos_aligned_header) + ZEHOS_ALIGN - 1) & ~(uintptr_t)(ZEHOS_ALIGN - 1);
     zehos_aligned_header* header = (zehos_aligned_header*)aligned - 1;
     header->raw = raw;
@@ -61,6 +63,13 @@ int os_printf(const char* format, ...)
 
 int os_dumps_proc_mem_info(char* out, unsigned int size) { (void)out; (void)size; return -1; }
 
+static void zdiag(const char* what, size_t size, const void* result)
+{
+    char line[96];
+    snprintf(line, sizeof(line), "ZDIAG %s size=%lu result=%lx\n", what, (unsigned long)size, (unsigned long)(uintptr_t)result);
+    __cosmos_serial_write(line);
+}
+
 // Vor dem ausgerichteten Block steht der Zeiger aus malloc, damit os_munmap ihn freigeben kann.
 #define ZEHOS_PAGE 4096u
 
@@ -71,6 +80,7 @@ void* os_mmap(void* hint, size_t size, int prot, int flags, os_file_handle file)
     if (flags & MMAP_MAP_32BIT) return NULL;
     if (size == 0 || size > SIZE_MAX - ZEHOS_PAGE - sizeof(void*)) return NULL;
     uint8_t* raw = (uint8_t*)malloc(size + ZEHOS_PAGE + sizeof(void*));
+    if (raw == NULL || size >= 1024 * 1024) zdiag("mmap", size, raw);
     if (raw == NULL) return NULL;
     uintptr_t aligned = ((uintptr_t)raw + sizeof(void*) + ZEHOS_PAGE - 1) & ~(uintptr_t)(ZEHOS_PAGE - 1);
     ((void**)aligned)[-1] = raw;
@@ -88,7 +98,12 @@ void os_munmap(void* addr, size_t size)
 // Der Heap ist ohne NX-Bit eingeblendet (Probe B1); Schutzwechsel gibt es unter Cosmos nicht.
 int os_mprotect(void* addr, size_t size, int prot) { (void)addr; (void)size; (void)prot; return 0; }
 
-void* os_mremap(void* old_addr, size_t old_size, size_t new_size) { return os_mremap_slow(old_addr, old_size, new_size); }
+void* os_mremap(void* old_addr, size_t old_size, size_t new_size)
+{
+    void* result = os_mremap_slow(old_addr, old_size, new_size);
+    zdiag("mremap", new_size, result);
+    return result;
+}
 
 // x86-64 haelt Daten- und Befehlscache kohaerent.
 void os_dcache_flush(void) {}
