@@ -1,0 +1,46 @@
+--- a/UI/ZehOS/main.cpp
++++ b/UI/ZehOS/main.cpp
+@@ -867,6 +867,7 @@
+         auto redraw = chrome.take_redraw();
+         if (exchange(repaint, false) || redraw) {
+             auto frame = views[active]->backing_stores().displayed_frame();
++            warnln("ZDIAG present: has={} fsize={}x{} dpr={} want={}x{} win={}x{} zoom={}", frame.has_value(), frame.has_value() ? frame->size.width() : -1, frame.has_value() ? frame->size.height() : -1, frame.has_value() ? frame->device_pixel_ratio : -1.0, page_size(size, chrome).width(), page_size(size, chrome).height(), size.width(), size.height(), views[active]->zoom_level());
+             if (frame.has_value() && frame->size == page_size(size, chrome))
+                 presentation.did_present_frame(*frame, chrome);
+             else
+--- a/Services/Hub/View.cpp
++++ b/Services/Hub/View.cpp
+@@ -149,6 +149,7 @@
+ {
+     m_viewport_size = size;
+     m_device_pixel_ratio = device_pixel_ratio;
++    warnln("ZDIAG set_viewport: {}x{} dpr={}", size.width(), size.height(), device_pixel_ratio);
+     handle_resize();
+ }
+ 
+@@ -758,6 +759,7 @@
+ {
+     ViewImplementation::update_zoom();
+     // Wie Qt (WebContentView::update_zoom): Viewport neu melden, sonst bleibt das Bild nach dem Zoom leer (N7-B Paket 1).
++    warnln("ZDIAG update_zoom: zoom={} vp={}x{} dpr={}", zoom_level(), m_viewport_size.width(), m_viewport_size.height(), m_device_pixel_ratio);
+     handle_resize();
+     push_state_to_ui();
+     if (auto* ui = ConnectionFromUI::the())
+--- a/Libraries/LibWebView/ViewImplementation.cpp
++++ b/Libraries/LibWebView/ViewImplementation.cpp
+@@ -431,6 +431,7 @@
+ void ViewImplementation::server_did_paint(Badge<WebContentPage>, i32 bitmap_id, Gfx::IntSize size, Gfx::IntRect damage_rect, double device_pixel_ratio)
+ {
+     auto [did_swap_bitmap, bitmap_id_to_release] = m_backing_stores->present(bitmap_id, size, device_pixel_ratio);
++    warnln("ZDIAG server_did_paint: id={} size={}x{} dpr={} swap={} ready_cb={}", bitmap_id, size.width(), size.height(), device_pixel_ratio, did_swap_bitmap, (bool)on_ready_to_paint);
+ 
+     dbgln_if(COMPOSITOR_DEBUG, "[Compositor] UI received presented bitmap {} for page {} size={}x{} did_swap={} front={}",
+         bitmap_id, page().id(), size.width(), size.height(), did_swap_bitmap, m_backing_stores->front_bitmap_id());
+@@ -3178,6 +3179,7 @@
+ 
+ void ViewImplementation::handle_resize()
+ {
++    warnln("ZDIAG handle_resize: vp={}x{} dpr={} fs={} fit={}", viewport_size().width(), viewport_size().height(), m_device_pixel_ratio, m_is_fullscreen, m_scales_frames_to_fit);
+     page().async_set_viewport(viewport_size(), m_device_pixel_ratio, m_is_fullscreen);
+     update_remote_layer_fit();
+ 
