@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using ProjektZeh.Processes.Syscalls;
 
 namespace ProjektZeh.Processes;
 
@@ -66,9 +67,32 @@ internal sealed partial class LinuxUserProcess
         _ = Interlocked.CompareExchange(ref dyingVictim, null, victim);
     }
 
+    // Nach einem Versuch ohne Opfer: bis dahin kein neuer, sonst sammelte fast jeder Aufruf des Prozesses umsonst.
+    private long _noRoomUntilNanos;
+    private const long NoRoomPauseNanos = 1_000_000_000;
+
     /// <summary>
-    /// clone eines Threads, ohne Sperre: macht Platz, bis <paramref name="enough"/> gilt (Kernelstapel über der Reserve). Vorher meldete clone
-    /// gleich -EAGAIN, und Ladybirds erster Prozess bricht daran ab. false: wie bisher -EAGAIN, auch wenn der Aufrufer selbst der größte wäre.
+    /// Am Anfang eines Aufrufs, ohne Sperre, wenn <paramref name="enough"/> nicht gilt: macht Platz für die Seiten, in die er schreibt, denn mitten
+    /// im Aufruf bliebe nur -EFAULT. Nie der eigene Prozess, und nicht für Aufrufe, die selbst Speicher freigeben.
+    /// </summary>
+    public void MakeRoomForCall(long number, Func<bool> enough)
+    {
+        if (number is LinuxSyscalls.Munmap or LinuxSyscalls.Madvise or LinuxSyscalls.Exit or LinuxSyscalls.ExitGroup
+            || EndsWithMemory || MonotonicNanos < Volatile.Read(ref _noRoomUntilNanos))
+        {
+            return;
+        }
+
+        if (!ReclaimForThread(enough))
+        {
+            Volatile.Write(ref _noRoomUntilNanos, MonotonicNanos + NoRoomPauseNanos);
+        }
+    }
+
+    /// <summary>
+    /// clone eines Threads und <see cref="MakeRoomForCall"/>, ohne Sperre: macht Platz, bis <paramref name="enough"/> gilt (bei clone: Kernelstapel
+    /// über der Reserve). Vorher meldete clone gleich -EAGAIN, und Ladybirds erster Prozess bricht daran ab. false: wie bisher -EAGAIN, auch
+    /// wenn der Aufrufer selbst der größte wäre.
     /// </summary>
     public bool ReclaimForThread(Func<bool> enough)
     {

@@ -81,7 +81,7 @@ public sealed class LinuxOomTests
         public Action? Work;
         public int Sleeps;
         public long RealtimeNanos => 0;
-        public long MonotonicNanos => 0;
+        public long MonotonicNanos { get; set; }
         public bool TryFillRandom(Span<byte> dst) => false;
 
         public void SleepNanos(long ns)
@@ -309,6 +309,60 @@ public sealed class LinuxOomTests
         Assert.IsTrue(root.ReclaimForThread(Enough));
         Assert.AreEqual((int?)SigKill, big.TerminatedBySignal);
         Assert.IsNull(other.ExitCode);
+    }
+
+    [TestMethod]
+    public void CallMakesRoomBeforeItWritesIntoANewPage()
+    {
+        LinuxUserProcess root = Root();
+        LinuxUserProcess big = Child(root, 20), other = Child(root, 10);
+        _store.Limit = _store.Count;
+        bool Enough() => _store.Count < _store.Limit;
+        ulong fresh = other.MapAnonymous(Page, ProtRw);
+        Assert.IsFalse(other.TryWrite(fresh, new byte[8]), "mitten im Aufruf gibt es kein Opfer, nur -EFAULT");
+
+        other.MakeRoomForCall(LinuxSyscalls.Munmap, Enough);
+        Assert.IsNull(big.ExitCode, "ein Aufruf, der selbst freigibt, kostet niemanden");
+
+        _host.Work = FinishKilled;
+        other.MakeRoomForCall(LinuxSyscalls.Read, Enough);
+        Assert.AreEqual((int?)SigKill, big.TerminatedBySignal);
+        Assert.IsTrue(other.TryWrite(fresh, new byte[8]));
+        Assert.IsNull(root.ExitCode);
+    }
+
+    [TestMethod]
+    public void CallWithoutVictimPausesInsteadOfCollectingEveryTime()
+    {
+        LinuxUserProcess root = Root();
+        LinuxUserProcess big = Child(root, 20);
+        int asked = 0;
+        bool Never() { asked++; return false; }
+
+        big.MakeRoomForCall(LinuxSyscalls.Read, Never);
+        Assert.IsTrue(asked > 0);
+        Assert.IsNull(big.ExitCode, "der Aufrufer endet nie selbst");
+        int first = asked;
+        big.MakeRoomForCall(LinuxSyscalls.Read, Never);
+        Assert.AreEqual(first, asked, "gleich danach kein neuer Versuch");
+        _host.MonotonicNanos = 2_000_000_000;
+        big.MakeRoomForCall(LinuxSyscalls.Read, Never);
+        Assert.IsTrue(asked > first);
+        Assert.AreEqual(0, _reported.Count);
+    }
+
+    [TestMethod]
+    public void KillSendsThreadsOutBeforeItWakesThem()
+    {
+        LinuxUserProcess root = Root();
+        LinuxUserProcess child = Child(root, 1);
+        bool? awake = null;
+        child.OnKilled = _ => awake = child.IsAborted;
+
+        var a = new SyscallArgs { Number = LinuxSyscalls.Kill, A0 = (ulong)child.Pid, A1 = SigKill };
+        Assert.AreEqual(0L, LinuxSyscalls.Dispatch(ref a, root));
+        Assert.AreEqual((bool?)false, awake, "geweckte Threads riefen futex im Ring 3 sonst gleich wieder auf");
+        Assert.IsTrue(child.IsAborted);
     }
 
     [TestMethod]

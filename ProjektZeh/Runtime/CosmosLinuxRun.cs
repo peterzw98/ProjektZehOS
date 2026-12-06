@@ -1954,7 +1954,14 @@ internal static unsafe class CosmosLinuxRun
             b.Start.Rsp = child.StackPointer;
         }
 
-        if (!process.ReclaimForThread(KernelStackFits) || !TakeSlot(run, b))
+        // #967: Zwischen beiden Prüfungen kann ein anderer Thread den eben frei gewordenen Speicher nehmen; dann noch einmal Platz machen.
+        bool taken = false;
+        for (int i = 0; i < 3 && !taken && process.ReclaimForThread(KernelStackFits); i++)
+        {
+            taken = TakeSlot(run, b);
+        }
+
+        if (!taken)
         {
             return false;
         }
@@ -2009,10 +2016,17 @@ internal static unsafe class CosmosLinuxRun
         }
     }
 
-    private static bool KernelStackFits()
+    private static bool KernelStackFits() => FreeAboveReserve(KernelStackPages);
+
+    /// <summary>#967: 1 MiB über der Reserve für die Seiten, in die ein Aufruf schreibt; die meisten brauchen höchstens ein paar.</summary>
+    private const ulong CallPages = (1UL << 20) / AddressSpaceMap.PageSize;
+
+    private static bool CallFits() => FreeAboveReserve(CallPages);
+
+    private static bool FreeAboveReserve(ulong pages)
     {
         ulong reserved = UserPageTable.ReservedPages;
-        return reserved == 0 || UserPageTable.FreePages >= reserved + KernelStackPages;
+        return reserved == 0 || UserPageTable.FreePages >= reserved + pages;
     }
 
     private static void ReleaseSlot(Running run, Bridge b)
@@ -2216,6 +2230,11 @@ internal static unsafe class CosmosLinuxRun
             SyscallArgs call = ToRegs(frame).ToSyscallArgs();
             var args = call;
             me.Process.WaitForOomVictim(); // #967
+            if (!CallFits())
+            {
+                me.Process.MakeRoomForCall(call.Number, CallFits);
+            }
+
             long takenBefore = me.Process.SignalsTaken;
             long result = LinuxSyscalls.Dispatch(ref args, me.Process);
 #if ZEHOS_LINUX_RUN_PROBE
