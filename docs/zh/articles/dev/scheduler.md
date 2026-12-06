@@ -91,7 +91,7 @@ source_hash: 50ffdcc4a3dfed2ca6dd6d6c7ef48241b4e26579
 `SchedulerManager` 拥有一个扁平的、固定大小的 `SchedulerThread?[512]` 数组（`SchedulerThread.MaxThreadCount`），在 `Initialize` 时一次性分配，并以 `SchedulerManager.Threads` 的形式公开。每个存活线程从 `CreateThread` 起占据一个槽，直到 `ExitThread` 将其清除；阻塞和睡眠的线程即使不在任何运行队列中，也仍然登记在册。
 
 <div style="overflow-x:auto">
-<img src="images/diagrams/sched-thread-registry.svg" alt="线程登记表：SchedulerManager.s_allThreads，一个在 Initialize 时一次性分配的 256 槽扁平数组。槽 0 到 3 向下指向线程方框：Thr 0（空闲，Running）、Thr 1（Ready）、Thr 2（Blocked）、Thr 3（Sleeping）。槽 4 为 null，空闲可用。省略的中间部分通向槽 255。GC 的标记阶段直接遍历这个数组。" style="width:100%;min-width:620px;max-width:760px">
+<img src="images/diagrams/sched-thread-registry.svg" alt="线程登记表：SchedulerManager.s_allThreads，一个在 Initialize 时一次性分配的 512 槽扁平数组。槽 0 到 3 向下指向线程方框：Thr 0（空闲，Running）、Thr 1（Ready）、Thr 2（Blocked）、Thr 3（Sleeping）。槽 4 为 null，空闲可用。省略的中间部分通向槽 511。GC 的标记阶段直接遍历这个数组。" style="width:100%;min-width:620px;max-width:760px">
 </div>
 
 登记表是为 GC 而存在的。回收期间，标记阶段直接遍历该数组，不经过接口分派（接口分派可能会分配内存，而回收过程中不允许任何分配），并扫描每个已登记线程的栈；一个不在登记表中的线程会继续运行，而 GC 会释放它的栈所指向的对象。这也是固定容量的危险之处：登记表满时，`RegisterThread` 记录一条警告并放弃这次登记，但该线程仍然会被加入队列并照常运行，只是不会被扫描（issue [#444](https://github.com/valentinbreiz/nativeaot-patcher/issues/444)）。
@@ -423,7 +423,7 @@ flowchart TD
 
 - **单 CPU**（[CPU 亲和性与负载均衡](sched-concepts/cpu-affinity.md)）。`GetCurrentCpuId()` 返回 0，切换暂存变量是单一的全局变量，而且从来没有任何代码调用 `SelectCpu` 或 `Balance`。这些结构是按每 CPU 设计的（`PerCpuState` 正是为此存在），但 SMP 需要每 CPU 的暂存、真正的 CPU id 来源，以及一个进行负载均衡的调用点。
 - **没有主动切换**。阻塞的线程会在自己的 CPU 上触发重新调度中断，并在该中断退出时切换，但 `Thread.Yield` 只设置 `_needReschedule` 并等待下一次中断，在空闲系统上最多要等一个时间片。解决办法是一条与 IRQ 桩代码对称的同步保存路径。
-- **登记表上限为 256 个线程，并且以失败放行的方式失效**。登记被丢弃，只留下一行日志，而线程仍在运行；此后 GC 永远不会扫描它的栈，这是释放后使用（use-after-free）问题的来源，而不是一种优雅的降级（issue [#444](https://github.com/valentinbreiz/nativeaot-patcher/issues/444)）。
+- **登记表上限为 512 个线程，并且以失败放行的方式失效**。登记被丢弃，只留下一行日志，而线程仍在运行；此后 GC 永远不会扫描它的栈，这是释放后使用（use-after-free）问题的来源，而不是一种优雅的降级（issue [#444](https://github.com/valentinbreiz/nativeaot-patcher/issues/444)）。
 - **没有栈保护**。没有保护页，而且保存的上下文就位于线程自身栈帧溢出时会覆盖到的路径上。
 - **没有优先级继承**。`Mutex` 按 FIFO 唤醒并直接移交，这很公平，却会[反转优先级](sched-concepts/priority-inversion.md)：当一个高票数的线程在等待时，低票数的持有者不会得到提升。`SetPriority` 钩子是实现继承协议的原材料；目前没有任何策略实现它。
 - **挂起的线程会钉住它们引用的对象**。对挂起线程栈的保守扫描，是在任意指令处抢占在 GC 一侧付出的代价；返回地址劫持（[#385](https://github.com/valentinbreiz/nativeaot-patcher/issues/385)）是出路。
