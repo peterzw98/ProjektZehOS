@@ -1,0 +1,711 @@
+diff --git a/UI/ZehOS/Chrome.cpp b/UI/ZehOS/Chrome.cpp
+index 6c5a913a..ea955078 100644
+--- a/UI/ZehOS/Chrome.cpp
++++ b/UI/ZehOS/Chrome.cpp
+@@ -64,6 +64,7 @@ Chrome::Chrome(ChromeLevel level)
+         return Utf8View(StringView(title.data(), title.size())).validate()
+             && URL::Parser::basic_parse({ url.data(), url.size() }).has_value();
+     })
++    , m_settings(bookmark_home())
+     , m_font([]() -> std::unique_ptr<Draw::Font> {
+         auto font = std::make_unique<Draw::FreeTypeFont>("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 13);
+         if (font->ok())
+@@ -75,6 +76,11 @@ Chrome::Chrome(ChromeLevel level)
+ {
+     if (level != ChromeLevel::P3)
+         return;
++    if (m_settings.load() == Settings::Result::IoError)
++        warnln("ZehOS: Einstellungen konnten nicht gelesen werden; es gelten die Vorgaben.");
++    m_dark = m_settings.values().dark;
++    m_bar.set_dark(m_dark);
++    m_bar.set_menu_button_visible(true);
+     update_download_button();
+     auto status = m_bookmarks.load();
+     if (status == Bookmarks::Result::Invalid || status == Bookmarks::Result::IoError)
+@@ -92,6 +98,19 @@ void Chrome::update(Hub::ViewState const& state)
+     m_bar.update(code_points(url.bytes_as_string_view()), state.is_loading, state.can_navigate_back, state.can_navigate_forward, now_ms());
+ }
+ 
++Settings::Result Chrome::set_setting(std::string_view key, std::string_view value)
++{
++    auto result = m_settings.set(key, value);
++    if (result == Settings::Result::Invalid)
++        return result;
++    if (m_dark != m_settings.values().dark) {
++        m_dark = m_settings.values().dark;
++        m_bar.set_dark(m_dark);
++        m_tabs_redraw = true;
++    }
++    return result;
++}
++
+ void Chrome::tick()
+ {
+     auto now = now_ms();
+@@ -145,6 +164,11 @@ bool Chrome::handle_key(Hub::View& view, Web::KeyEvent const& event)
+         }
+         return true;
+     }
++    if (m_bar.level() == ChromeLevel::P3 && key == Key_Comma && modifiers == Mod_Ctrl) {
++        if (!event.repeat)
++            m_open_settings = true;
++        return true;
++    }
+     if (m_bar.level() == ChromeLevel::P3 && key == Key_D && modifiers == Mod_Ctrl) {
+         if (!event.repeat)
+             toggle_bookmark(view);
+@@ -171,9 +195,7 @@ bool Chrome::handle_key(Hub::View& view, Web::KeyEvent const& event)
+     }
+     if (key == Key_D && modifiers == (Mod_Ctrl | Mod_Shift)) {
+         if (!event.repeat) {
+-            m_dark = !m_dark;
+-            m_bar.set_dark(m_dark);
+-            m_tabs_redraw = true;
++            (void)set_setting(std::string_view("design"), std::string_view(m_dark ? "hell" : "dunkel"));
+         }
+         return true;
+     }
+@@ -219,6 +241,8 @@ bool Chrome::handle_mouse(Hub::View& view, int x, int y, u8 zehos_event_type, u8
+     if (m_bar.hidden())
+         return false;
+     if (m_bar.level() == ChromeLevel::P3) {
++        if (handle_menu_mouse(x, y, zehos_event_type, buttons))
++            return true;
+         if (handle_download_mouse(x, y, zehos_event_type, buttons))
+             return true;
+         if (handle_bookmark_mouse(view, x, y, zehos_event_type, buttons))
+@@ -275,7 +299,7 @@ void Chrome::run(Hub::View& view, ChromeBar::Command command)
+         if (kind == InputKind::Empty)
+             break;
+         if (kind == InputKind::Search) {
+-            std::string_view query_template = default_search_template;
++            std::string_view query_template = Settings::find_engine(m_settings.values().engine)->url;
+ #ifdef ZEHOS_TESTBUILD
+             // Nur im Testbau: Gastlauf zeigt die Suche auf den Testserver.
+             if (char const* override_template = std::getenv("ZEHOS_SEARCH_URL"); override_template && *override_template)
+@@ -321,6 +345,7 @@ void Chrome::paint(u32* pixels, int width, int rows, int stride) const
+         paint_bookmarks(pixels, width, rows, stride);
+         paint_tabs(pixels, width, rows, stride);
+         paint_downloads(pixels, width, rows, stride);
++        paint_menu(pixels, width, rows, stride);
+         return;
+     }
+     if (!m_cache_valid || m_bar.redraw_pending() || m_cache_width != width) {
+@@ -334,6 +359,7 @@ void Chrome::paint(u32* pixels, int width, int rows, int stride) const
+     paint_bookmarks(pixels, width, rows, stride);
+     paint_tabs(pixels, width, rows, stride);
+     paint_downloads(pixels, width, rows, stride);
++    paint_menu(pixels, width, rows, stride);
+ }
+ 
+ void Chrome::update_tabs(std::vector<Tab> tabs, size_t active, bool can_add)
+@@ -368,6 +394,7 @@ void Chrome::dismiss()
+     close_tab_menu();
+     close_bookmark_menu();
+     close_download_panel();
++    close_menu();
+ }
+ 
+ bool Chrome::handle_tab_key(Web::KeyEvent const& event, TabCommand& command)
+@@ -822,9 +849,96 @@ void Chrome::close_download_panel()
+         m_tabs_redraw = true;
+ }
+ 
++void Chrome::close_menu()
++{
++    if (std::exchange(m_menu_open, false))
++        m_tabs_redraw = true;
++}
++
++Draw::Rect Chrome::menu_button(int width) const
++{
++    return m_bar.menu_button_visible() && width >= 80 ? Draw::Rect { width - 40, m_bar.bar_top() + 6, 32, 32 } : Draw::Rect {};
++}
++
++Draw::Rect Chrome::menu_panel(int width) const
++{
++    auto panel_width = std::max(0, std::min(220, width - 16));
++    return { width - panel_width - 8, 88, panel_width, 44 };
++}
++
++bool Chrome::handle_menu_mouse(int x, int y, u8 type, u8 button)
++{
++    auto over_button = menu_button(m_tab_width).contains(x, y);
++    auto panel = menu_panel(m_tab_width);
++    auto over_panel = m_menu_open && panel.contains(x, y);
++    if (type == ZEHOS_EV_POINTER_MOVE && (over_button || over_panel || m_menu_y >= 0)) {
++        m_menu_x = x;
++        m_menu_y = over_button || over_panel ? y : -1;
++        m_tabs_redraw = true;
++    }
++    auto consumed = over_button || over_panel;
++    if (type == ZEHOS_EV_BUTTON_UP && consumed)
++        (void)m_bar.handle_pointer(ChromeBar::Pointer::Up, x, -1, button);
++    if (type != ZEHOS_EV_BUTTON_DOWN || button != 1)
++        return consumed;
++    if (over_button) {
++        m_bar.close();
++        close_tab_menu();
++        close_bookmark_menu();
++        close_download_panel();
++        m_menu_open = !m_menu_open;
++        m_tabs_redraw = true;
++        return true;
++    }
++    if (!over_panel) {
++        close_menu();
++        return false;
++    }
++    close_menu();
++    m_open_settings = true;
++    return true;
++}
++
++void Chrome::paint_menu(u32* pixels, int width, int rows, int stride) const
++{
++    if (m_bar.level() != ChromeLevel::P3)
++        return;
++    Draw::Canvas canvas(pixels, width, rows, stride);
++    auto const& theme = chrome_theme(m_dark);
++    auto button = menu_button(width);
++    if (!button.w)
++        return;
++    if (m_menu_open || button.contains(m_menu_x, m_menu_y))
++        canvas.fill_rounded_rect(button, 6, theme.hover);
++    Icons::draw(canvas, Icons::Icon::Menu, button.x + 8, button.y + 8, theme.text);
++    if (!m_menu_open)
++        return;
++    auto panel = menu_panel(width);
++    canvas.shadow(panel, 12, 4, 5, theme.shadow, 96);
++    canvas.fill_rounded_rect(panel, 12, theme.bar);
++    Draw::Rect item { panel.x + 6, panel.y + 6, panel.w - 12, 32 };
++    if (item.contains(m_menu_x, m_menu_y))
++        canvas.fill_rounded_rect(item, 6, theme.hover);
++    auto draw_text = [&](int x, int clip_width, StringView text, u32 color) {
++        if (clip_width <= 0)
++            return;
++        auto points = code_points(text);
++        Draw::Rect box { x, item.y, clip_width, item.h };
++        canvas.set_clip(box);
++        auto baseline = item.y + (item.h - m_font->line_height()) / 2 + m_font->ascent();
++        m_font->draw(canvas, x, baseline, points.data(), points.size(), color, clip_width);
++        canvas.set_clip({ 0, 0, width, rows });
++    };
++    draw_text(item.x + 8, item.w - 16, "Einstellungen"sv, theme.text);
++    auto hint = code_points("Strg+,"sv);
++    auto hint_width = m_font->measure(hint.data(), hint.size());
++    draw_text(item.right() - 8 - hint_width, hint_width + 1, "Strg+,"sv, theme.muted);
++}
++
+ Draw::Rect Chrome::download_button(int width) const
+ {
+-    return width >= 80 ? Draw::Rect { width - 40, m_bar.bar_top() + 6, 32, 32 } : Draw::Rect {};
++    auto x = width - 40 - (m_bar.menu_button_visible() ? 40 : 0);
++    return x >= 40 ? Draw::Rect { x, m_bar.bar_top() + 6, 32, 32 } : Draw::Rect {};
+ }
+ 
+ Draw::Rect Chrome::download_panel(size_t count, int width, int rows) const
+diff --git a/UI/ZehOS/Chrome.h b/UI/ZehOS/Chrome.h
+index e846d684..6da34c62 100644
+--- a/UI/ZehOS/Chrome.h
++++ b/UI/ZehOS/Chrome.h
+@@ -6,6 +6,7 @@
+ 
+ #include "ChromeBar.h"
+ #include "ChromeBookmarks.h"
++#include "ChromeSettings.h"
+ #include "ChromeTabs.h"
+ #include <functional>
+ #include <memory>
+@@ -34,6 +35,11 @@ public:
+     bool take_fullscreen_toggle() { return std::exchange(m_fullscreen_toggle, false); }
+     std::function<void(std::string_view)> on_copy;                         // UTF-8, nie leer
+     std::function<void(std::function<void(std::string_view)>)> on_paste;   // liefert UTF-8 (ggf. synchron) an den Aufrufer
++    // N7-B Paket 3: Einstellungen (about:einstellungen). set_setting uebernimmt Design und Suchmaschine sofort; die Startseite liest main.cpp.
++    Settings::Values const& settings() const { return m_settings.values(); }
++    bool settings_writable() const { return m_settings.writable(); }
++    Settings::Result set_setting(std::string_view key, std::string_view value);
++    bool take_open_settings() { return std::exchange(m_open_settings, false); }  // Menue "Einstellungen" oder Strg+Komma
+     void paint(u32* pixels, int width, int rows, int stride) const;                // Zeilen 0 .. height()-1, Sprechblase darunter
+ 
+     // Ergaenzungen zum Plan: Ladebalken weiterschalten (16-ms-Takt des Frontends) und Zeile schliessen (ZEHOS_EV_RESET).
+@@ -67,6 +73,11 @@ private:
+     void load_bookmark(Hub::View&, size_t index);
+     void close_bookmark_menu();
+     void close_download_panel();
++    void close_menu();
++    bool handle_menu_mouse(int x, int y, u8 type, u8 button);
++    void paint_menu(u32*, int width, int rows, int stride) const;
++    Draw::Rect menu_button(int width) const;
++    Draw::Rect menu_panel(int width) const;
+     void update_download_button();
+     void download_added(WebView::FileDownloader::Download const&) override;
+     void download_updated(WebView::FileDownloader::Download const&) override;
+@@ -78,7 +89,11 @@ private:
+     Draw::Rect download_row(Draw::Rect panel, size_t index) const;
+ 
+     bool m_fullscreen_toggle { false };
+-    bool m_dark { false };  // Strg+Umschalt+D; Paket 3 (Einstellungsseite) uebernimmt den Schalter
++    bool m_dark { false };  // Einstellung "design"; Strg+Umschalt+D schaltet um und speichert
++    bool m_open_settings { false };
++    bool m_menu_open { false };
++    int m_menu_x { -1 };
++    int m_menu_y { -1 };
+     bool m_download_panel_open { false };
+     int m_download_directory_error { 0 };
+     size_t m_download_first { 0 };
+@@ -91,6 +106,7 @@ private:
+     std::vector<Draw::Rect> bookmark_rects(int width) const;
+ 
+     Bookmarks::Store m_bookmarks;
++    Settings::Store m_settings;
+     bool m_bookmarked_page { false };
+     bool m_bookmark_menu_open { false };
+     size_t m_bookmark_first { 0 };
+diff --git a/UI/ZehOS/ChromeBar.h b/UI/ZehOS/ChromeBar.h
+index d0855ce5..4e709b5d 100644
+--- a/UI/ZehOS/ChromeBar.h
++++ b/UI/ZehOS/ChromeBar.h
+@@ -127,6 +127,15 @@ public:
+             m_redraw = true;
+         }
+     }
++    // N7-B Paket 3: Menue-Knopf (drei Punkte) ganz rechts; der Download-Knopf rueckt links daneben.
++    void set_menu_button_visible(bool visible)
++    {
++        if (m_menu_button_visible != visible) {
++            m_menu_button_visible = visible;
++            m_redraw = true;
++        }
++    }
++    bool menu_button_visible() const { return m_menu_button_visible; }
+     Draw::Rect bookmark_star(int width) const
+     {
+         return m_level == ChromeLevel::P3 && field_right(width) >= 208 ? Draw::Rect { field_right(width) - 30, bar_top() + 10, 24, 24 } : Draw::Rect {};
+@@ -451,7 +460,7 @@ private:
+         return Part::None;
+     }
+ 
+-    int field_right(int width) const { return width - 8 - (m_download_button_visible ? 40 : 0); }
++    int field_right(int width) const { return width - 8 - (m_menu_button_visible ? 40 : 0) - (m_download_button_visible ? 40 : 0); }
+ 
+     int text_x() const { return part_rect(Part::Field).x + 12 + 16 + 8; }
+     int text_width() const
+@@ -611,6 +620,7 @@ private:
+     }
+ 
+     bool m_download_button_visible { false };
++    bool m_menu_button_visible { false };
+     ChromeLevel m_level;
+     Draw::Font& m_font;
+     ChromeTheme const* m_theme;
+diff --git a/UI/ZehOS/ChromeIcons.h b/UI/ZehOS/ChromeIcons.h
+index da686535..f8540d1a 100644
+--- a/UI/ZehOS/ChromeIcons.h
++++ b/UI/ZehOS/ChromeIcons.h
+@@ -9,7 +9,7 @@
+ 
+ namespace ZehOS::Icons {
+ 
+-enum class Icon : uint8_t { Back, Forward, Reload, Stop, Close, Plus, Lock, Warn, Info, Star, StarOn, Down, Search, Chevron, File };
++enum class Icon : uint8_t { Back, Forward, Reload, Stop, Close, Plus, Lock, Warn, Info, Star, StarOn, Down, Search, Chevron, File, Menu };
+ 
+ namespace Detail {
+ 
+@@ -121,6 +121,11 @@ inline void draw(Draw::Canvas& c, Icon icon, int x, int y, uint32_t color)
+     case Icon::Chevron:
+         line(c, x, y, { 4, 6, 8, 10, 12, 6 }, color);
+         break;
++    case Icon::Menu:
++        // Drei Punkte senkrecht (wie die Warn-Marke: kurze Striche).
++        for (float dot : { 3.5f, 8.0f, 12.5f })
++            line(c, x, y, { 8, dot, 8, dot + 0.1f }, color);
++        break;
+     case Icon::File:
+         line(c, x, y, { 4, 2.5f, 9, 2.5f, 12, 5.5f, 12, 13.5f, 4, 13.5f, 4, 2.5f }, color);
+         line(c, x, y, { 9, 2.5f, 9, 5.5f, 12, 5.5f }, color);
+diff --git a/UI/ZehOS/ChromeSettings.h b/UI/ZehOS/ChromeSettings.h
+new file mode 100644
+index 00000000..ebbcd3b9
+--- /dev/null
++++ b/UI/ZehOS/ChromeSettings.h
+@@ -0,0 +1,196 @@
++/* SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++
++// Einstellungen des ZehOS-Frontends (N7-B Paket 3, about:einstellungen): Design, Startseite, Suchmaschine.
++// Ohne AK und ohne Ladybird-Typen, damit der Hosttest (pkgs/ladybird/tests/chrome-draw) sie ohne Ladybird-Bau prueft.
++// Ablage: ~/.ladybird/einstellungen.tsv, je Zeile "schluessel<TAB>wert", atomar per Temp-Datei und rename.
++// shortcut: keine Sperre zwischen zwei Browserprozessen (Lesezeichen haben eine), die letzte Schreibung gilt; bei mehreren Instanzen nachziehen.
++
++#include <cerrno>
++#include <cstdlib>
++#include <fcntl.h>
++#include <string>
++#include <string_view>
++#include <sys/stat.h>
++#include <unistd.h>
++#include <utility>
++
++namespace ZehOS::Settings {
++
++struct Engine {
++    std::string_view id;
++    std::string_view name;
++    std::string_view url; // "{}" nimmt die Anfrage auf (wie search_url in ChromeSearch.h)
++};
++
++// Anbieter aus LibWebView/SearchEngine.cpp (ohne Kagi und Yandex); Vorgabe Google (Entscheidung Peter, N7-B3).
++inline constexpr Engine engines[] = {
++    { "google", "Google", "https://www.google.com/search?q={}" },
++    { "duckduckgo", "DuckDuckGo", "https://duckduckgo.com/?q={}" },
++    { "bing", "Bing", "https://www.bing.com/search?q={}" },
++    { "brave", "Brave", "https://search.brave.com/search?q={}" },
++    { "ecosia", "Ecosia", "https://ecosia.org/search?q={}" },
++    { "startpage", "Startpage", "https://startpage.com/search?q={}" },
++    { "mojeek", "Mojeek", "https://www.mojeek.com/search?q={}" },
++    { "yahoo", "Yahoo", "https://search.yahoo.com/search?p={}" },
++};
++
++inline Engine const* find_engine(std::string_view id)
++{
++    for (auto const& engine : engines) {
++        if (engine.id == id)
++            return &engine;
++    }
++    return nullptr;
++}
++
++struct Values {
++    bool dark { false };
++    std::string homepage;               // leer: about:newtab (Startseite des Pakets)
++    std::string engine { "google" };    // Kennung aus engines
++};
++
++enum class Result { Ok, Invalid, ReadOnly, IoError };
++
++inline bool valid_homepage(std::string_view url)
++{
++    if (url.empty())
++        return true;
++    for (unsigned char ch : url) {
++        if (ch < 0x20 || ch == 0x7f)
++            return false;
++    }
++    return url.size() <= 2048 && (url.starts_with("https://") || url.starts_with("http://") || url.starts_with("file://") || url.starts_with("about:"));
++}
++
++// Schluessel: "design" (hell|dunkel), "startseite", "suche". Setzt nur bei gueltigem Wert.
++inline bool apply(Values& values, std::string_view key, std::string_view value)
++{
++    if (key == "design") {
++        if (value != "hell" && value != "dunkel")
++            return false;
++        values.dark = value == "dunkel";
++        return true;
++    }
++    if (key == "startseite") {
++        if (!valid_homepage(value))
++            return false;
++        values.homepage = std::string(value);
++        return true;
++    }
++    if (key == "suche") {
++        if (!find_engine(value))
++            return false;
++        values.engine = std::string(value);
++        return true;
++    }
++    return false;
++}
++
++class Store {
++public:
++    // home leer oder nicht absolut: nur Speicher dieser Sitzung.
++    explicit Store(std::string home)
++    {
++        if (!home.empty() && home.front() == '/') {
++            m_directory = std::move(home) + "/.ladybird";
++            m_file = m_directory + "/einstellungen.tsv";
++        }
++    }
++
++    // Fehlende oder kaputte Datei: Vorgaben (ungueltige Zeilen werden einzeln ueberlesen).
++    Result load()
++    {
++        m_values = {};
++        struct stat directory {};
++        m_writable = !m_directory.empty() && (mkdir(m_directory.c_str(), 0700) == 0 || errno == EEXIST)
++            && lstat(m_directory.c_str(), &directory) == 0 && S_ISDIR(directory.st_mode)
++            && access(m_directory.c_str(), W_OK | X_OK) == 0;
++        if (m_file.empty())
++            return Result::ReadOnly;
++        int fd = open(m_file.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
++        if (fd < 0)
++            return errno == ENOENT && m_writable ? Result::Ok : (m_writable ? Result::IoError : Result::ReadOnly);
++        struct stat status {};
++        std::string contents;
++        bool ok = fstat(fd, &status) == 0 && S_ISREG(status.st_mode);
++        char buffer[1024];
++        while (ok) {
++            auto size = read(fd, buffer, sizeof(buffer));
++            if (size < 0 && errno == EINTR)
++                continue;
++            if (size <= 0) {
++                ok = size == 0;
++                break;
++            }
++            contents.append(buffer, static_cast<size_t>(size));
++            if (contents.size() > max_file_size) {
++                ok = false;
++                break;
++            }
++        }
++        close(fd);
++        if (!ok)
++            return Result::IoError;
++        std::string_view remaining(contents);
++        while (!remaining.empty()) {
++            auto end = remaining.find('\n');
++            auto line = remaining.substr(0, end);
++            if (line.ends_with('\r'))
++                line.remove_suffix(1);
++            if (auto tab = line.find('\t'); tab != std::string_view::npos)
++                apply(m_values, line.substr(0, tab), line.substr(tab + 1));
++            remaining.remove_prefix(end == std::string_view::npos ? remaining.size() : end + 1);
++        }
++        return Result::Ok;
++    }
++
++    Values const& values() const { return m_values; }
++    bool writable() const { return m_writable; }
++
++    // Ungueltig: Invalid, nichts geaendert. Nicht schreibbar: Wert gilt nur fuer diese Sitzung (ReadOnly).
++    Result set(std::string_view key, std::string_view value)
++    {
++        auto next = m_values;
++        if (!apply(next, key, value))
++            return Result::Invalid;
++        m_values = std::move(next);
++        if (!m_writable)
++            return Result::ReadOnly;
++        std::string contents;
++        contents += std::string("design\t") + (m_values.dark ? "dunkel" : "hell") + '\n';
++        contents += "startseite\t" + m_values.homepage + '\n';
++        contents += "suche\t" + m_values.engine + '\n';
++        auto temporary = m_file + ".XXXXXX";
++        int fd = mkstemp(temporary.data());
++        if (fd < 0)
++            return Result::IoError;
++        std::string_view pending(contents);
++        while (!pending.empty()) {
++            auto written = write(fd, pending.data(), pending.size());
++            if (written < 0 && errno == EINTR)
++                continue;
++            if (written <= 0)
++                break;
++            pending.remove_prefix(static_cast<size_t>(written));
++        }
++        bool ok = pending.empty() && fsync(fd) == 0;
++        if (close(fd) != 0)
++            ok = false;
++        if (!ok || rename(temporary.c_str(), m_file.c_str()) != 0) {
++            unlink(temporary.c_str());
++            return Result::IoError;
++        }
++        return Result::Ok;
++    }
++
++private:
++    static constexpr size_t max_file_size = 16 * 1024;
++
++    std::string m_directory;
++    std::string m_file;
++    Values m_values;
++    bool m_writable { false };
++};
++
++}
+diff --git a/UI/ZehOS/main.cpp b/UI/ZehOS/main.cpp
+index 37d983ab..22f00a51 100755
+--- a/UI/ZehOS/main.cpp
++++ b/UI/ZehOS/main.cpp
+@@ -3,8 +3,11 @@
+  */
+ #include "Chrome.h"
+ #include "ChromeDownloads.h"
++#include <AK/Function.h>
+ #include <AK/HashMap.h>
+ #include <AK/HashTable.h>
++#include <AK/JsonArray.h>
++#include <AK/JsonObject.h>
+ #include <AK/LexicalPath.h>
+ #include <AK/Utf8View.h>
+ #include <AK/Vector.h>
+@@ -14,7 +17,11 @@
+ #include <LibGfx/Bitmap.h>
+ #include <LibGfx/SystemTheme.h>
+ #include <LibMain/Main.h>
++#include <LibURL/Parser.h>
+ #include <LibURL/URL.h>
++#include <LibWebView/URL.h>
++#include <LibWebView/WebUI.h>
++#include <LibWebView/WebUI/ApplicationWebUI.h>
+ #include <LibWebCommon/Page/InputEvent.h>
+ #include <algorithm>
+ #include <array>
+@@ -725,6 +732,76 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+     size_t active = 0;
+     bool repaint = true;
+     bool closing = false;
++    // N7-B Paket 3: about:einstellungen. Die Seite sendet "laden" und "setzen" (schluessel, wert) und bekommt jedes Mal den ganzen Stand
++    // ("einstellungen"); der Hub ruft diese Rueckrufe sonst nur fuer einen UI-Prozess (ConnectionFromUI), den es hier nicht gibt.
++    // Verteiler: Tabelle Seite (Host) -> Handler, damit weitere Seiten (Paket 4: about:history) nur einen Eintrag in `web_pages` brauchen.
++    HashMap<String, Function<void(u64, String const&, JsonValue const&)>> web_pages;
++    HashMap<u64, String> open_pages;
++    auto send_settings = [&](u64 id, StringView notice) {
++        auto const& values = chrome.settings();
++        JsonObject state;
++        state.set("design"sv, values.dark ? "dunkel"sv : "hell"sv);
++        state.set("startseite"sv, StringView(values.homepage.data(), values.homepage.size()));
++        state.set("suche"sv, StringView(values.engine.data(), values.engine.size()));
++        state.set("schreibbar"sv, chrome.settings_writable());
++        JsonArray engines;
++        for (auto const& engine : ZehOS::Settings::engines) {
++            JsonObject entry;
++            entry.set("id"sv, StringView(engine.id.data(), engine.id.size()));
++            entry.set("name"sv, StringView(engine.name.data(), engine.name.size()));
++            engines.must_append(move(entry));
++        }
++        state.set("suchmaschinen"sv, move(engines));
++        if (!notice.is_empty())
++            state.set("meldung"sv, notice);
++        if (auto* page = WebView::ApplicationWebUI::find(id))
++            page->send_to_page("einstellungen"_string, state);
++    };
++    web_pages.set("einstellungen"_string, [&](u64 id, String const& name, JsonValue const& data) {
++        StringView notice;
++        if (name == "setzen"sv && data.is_object()) {
++            auto key = data.as_object().get_string("schluessel"sv);
++            auto value = data.as_object().get_string("wert"sv);
++            if (!key.has_value() || !value.has_value()) {
++                notice = "Ungültige Anfrage."sv;
++            } else {
++                auto text_of = [](String const& text) { return std::string_view(text.bytes_as_string_view().characters_without_null_termination(), text.bytes_as_string_view().length()); };
++                switch (chrome.set_setting(text_of(*key), text_of(*value))) {
++                case ZehOS::Settings::Result::Ok:
++                    break;
++                case ZehOS::Settings::Result::ReadOnly:
++                    notice = "Ohne schreibbares Profil gilt die Einstellung nur bis zum Ende dieser Sitzung."sv;
++                    break;
++                case ZehOS::Settings::Result::Invalid:
++                    notice = "Dieser Wert ist nicht erlaubt."sv;
++                    break;
++                case ZehOS::Settings::Result::IoError:
++                    notice = "Speichern fehlgeschlagen; die Einstellung gilt nur bis zum Ende dieser Sitzung."sv;
++                    break;
++                }
++            }
++        } else if (name != "laden"sv) {
++            return;
++        }
++        send_settings(id, notice);
++        repaint = true;
++    });
++    WebView::WebUI::add_application_page("einstellungen"_string, "Einstellungen"_string);
++    WebView::ApplicationWebUI::set_callbacks({
++        .on_open = [&](u64 id, String const& host, WebView::IsPrivate) {
++            if (web_pages.contains(host))
++                open_pages.set(id, host);
++        },
++        .on_message = [&](u64 id, String name, JsonValue data) {
++            auto host = open_pages.get(id);
++            if (!host.has_value())
++                return;
++            if (auto handler = web_pages.get(*host); handler.has_value())
++                (*handler)(id, name, data);
++        },
++        .on_close = [&](u64 id) { open_pages.remove(id); },
++    });
++
+     auto sync_size = [&](Hub::View& view) {
+         view.set_window_size(size);
+         view.set_viewport(page_size(size, chrome).to_type<Web::DevicePixels>(), 1.0);
+@@ -794,6 +900,15 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+     };
+     auto start = LexicalPath::join(WebView::s_ladybird_resource_root, "ladybird"sv, "zehos-start.html"sv);
+     auto start_url = URL::create_with_file_scheme(start.string()).value_or(URL::about_blank());
++    // N7-B Paket 3: Startseite aus den Einstellungen (leer oder ungueltig: die Startseite des Pakets).
++    auto home_url = [&]() -> URL::URL {
++        auto const& homepage = chrome.settings().homepage;
++        if (!homepage.empty()) {
++            if (auto url = WebView::sanitize_url(StringView(homepage.data(), homepage.size())); url.has_value())
++                return *url;
++        }
++        return start_url;
++    };
+     Function<void(Hub::View&)> attach;
+     attach = [&](Hub::View& view) {
+         view.on_ready_to_paint = [&repaint, &views, &active, origin = &view] {
+@@ -892,8 +1007,20 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+     activate(0);
+     application->ui_did_start();
+     auto const& options = Hub::Application::browser_options();
+-    first.load(options.raw_urls.is_empty() || options.urls.is_empty() ? start_url : options.urls.last());
++    first.load(options.raw_urls.is_empty() || options.urls.is_empty() ? home_url() : options.urls.last());
+ 
++    auto open_tab = [&](URL::URL const& url) {
++        if (views.size() >= max_tabs)
++            return false;
++        auto initial = views[active]->initial_state_for_related_view();
++        initial.local_backing_stores = true;
++        auto& view = application->create_view(move(initial));
++        views.append(&view);
++        attach(view);
++        activate(views.size() - 1);
++        view.load(url);
++        return true;
++    };
+     auto apply_command = [&](Chrome::TabCommand command) {
+         if (closing)
+             return;
+@@ -901,15 +1028,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+         case Chrome::TabAction::None:
+             break;
+         case Chrome::TabAction::New:
+-            if (views.size() < max_tabs) {
+-                auto initial = views[active]->initial_state_for_related_view();
+-                initial.local_backing_stores = true;
+-                auto& view = application->create_view(move(initial));
+-                views.append(&view);
+-                attach(view);
+-                activate(views.size() - 1);
+-                view.load(start_url);
+-            }
++            open_tab(home_url());
+             break;
+         case Chrome::TabAction::Select:
+             activate(command.index);
+@@ -965,6 +1084,14 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+         input.dispatch(batch, active_view, apply_command);
+         if (closing)
+             return;
++        if (chrome.take_open_settings()) {
++            // Ein vorhandener Einstellungs-Tab wird nur aktiviert; bei acht Tabs ersetzt die Seite den aktiven Tab (Zurueck fuehrt wieder hin).
++            auto existing = std::find_if(views.begin(), views.end(), [](Hub::View* view) { return view->displayed_url().serialize() == "about:einstellungen"sv; });
++            if (existing != views.end())
++                activate(static_cast<size_t>(existing - views.begin()));
++            else if (auto url = URL::Parser::basic_parse("about:einstellungen"sv); url.has_value() && !open_tab(*url))
++                active_view().load(*url);
++        }
+         if (chrome.take_fullscreen_toggle()) {
+             if (window_fullscreen) {
+                 user_fullscreen = false;
+@@ -1045,6 +1172,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+     host.set_chrome(nullptr);
+     host.set_presentation(nullptr);
+     host.on_open_blank_tab = nullptr;
++    WebView::ApplicationWebUI::set_callbacks({});
+     application->detach_from_host();
+     return result;
+ }
