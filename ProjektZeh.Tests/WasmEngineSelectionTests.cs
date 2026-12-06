@@ -15,7 +15,7 @@ public sealed class WasmEngineSelectionTests
     private static readonly byte[] Aot = [0x00, 0x61, 0x6f, 0x74];
 
     [TestMethod]
-    public void WithoutAotMessageInStandardBuildPointsToUpgradeNotNativePackages()
+    public void WithoutAotMessageWithoutLinuxRunPointsToUpgradeNotNativePackages()
     {
         // N5-K Stufe 1: ein v1-Paket ohne passendes .aot startet nicht mehr. Ein Bau ohne Linux-Lauf (-p:ZehOSLinuxRun=false,
         // seit #932 nicht mehr der Standard) startet keine nativen Pakete (PR #862, Befund 13); die Meldung darf dort nicht auf die native Version verweisen.
