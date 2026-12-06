@@ -79,9 +79,11 @@ if not isinstance(plugins, dict):
     plugins = {}
 on = {"ponytail@ponytail"} | {o[len("plugin="):] for o in opts.split() if o.startswith("plugin=")}
 # Plugins, die nicht in den Benutzereinstellungen stehen (von claude.ai synchronisiert, eingebaut), laden trotzdem;
-# ein enabledPlugins-Schluessel auf false schaltet sie ab (geprueft mit claude -p, Claude Code 2.1.328)
+# ein enabledPlugins-Schluessel auf false schaltet sie ab (geprueft mit claude -p, Claude Code 2.1.328).
+# cc-plugin-privacy@builtin laesst sich nicht abschalten und bleibt deshalb an (nicht aufgefuehrt).
+# Die Liste ist fest: neue synced-/builtin-Plugins einer spaeteren Claude-Code-Version laden weiter, bis sie hier stehen.
 always_off = ["frontend-design@synced", "humanizer@synced", "design@synced", "cc-plugin-agents-md@builtin",
-              "cc-plugin-telemetry@builtin", "cc-plugin-privacy@builtin", "cc-plugin-plugin-authoring@builtin"]
+              "cc-plugin-telemetry@builtin", "cc-plugin-plugin-authoring@builtin"]
 enabled = {p: False for p in always_off}
 enabled.update({p: p in on for p in plugins})
 for p in sorted(on - set(plugins) - {"ponytail@ponytail"}):
