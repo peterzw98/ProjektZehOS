@@ -113,10 +113,13 @@ Grenzen (Review V2, bewusst offen):
 - Grenze je Prozess (#973, `LinuxRunLimits.ProcessMaxBytes`, Hosttests `LinuxThreadsTests` und `LinuxOomTests`): private Seiten und die Frames seiner memfds
   zusammen höchstens die Hälfte des Speichers ohne Kernel-Reserve, mindestens 512 MiB. Das sind 512 MiB bis 1152 MiB nutzbarem Speicher (wie vor #973), 1196 MiB
   bei 2521 und 1984 MiB bei 4096 MiB (QEMU q35 mit 6144 MiB). Kinder erben den Wert. Ein Seitenfehler darüber endet mit SIGKILL, auch bei freiem Speicher; davor steht einmal je
-  Prozess `LINUXRUN LIMIT pid …` mit Prozess, privaten Seiten, memfd-Frames, Grenze und freiem Speicher im seriellen Protokoll. Schreibt der Kernel in
+  Prozess `LINUXRUN LIMIT pid …` mit Prozess, privaten Seiten, memfd-Frames, Grenze und freiem Speicher im seriellen Protokoll. Liegt der Prozess selbst darunter, nennt die
+  Zeile den Erzeuger einer fremden memfd als Grund; die Zahlen bleiben die des Anforderers. Schreibt der Kernel in
   einem Aufruf in eine neue Seite, bekommt das Programm an der Grenze stattdessen `-EFAULT`, ohne diese Zeile.
   Die Grenze bleibt neben Reserve und Opferauswahl (nächster Punkt), weil die Auswahl memfd-Frames nicht zählt und den ersten Prozess nie nimmt: Beide könnten sonst
   zuerst alle anderen Prozesse des Laufs verdrängen. Mehrere Prozesse zusammen begrenzt sie nicht, dafür sind Reserve und Auswahl da.
+  Der Kernel führt die Seiten eines Prozesses in einer Liste, die sich beim Wachsen verdoppelt und dafür bei großen Prozessen zusammenhängende Blöcke von
+  vielen MiB braucht. Fehlt ein solcher Block, gilt das vor dem Belegen des Frames als Speichermangel (nächster Punkt), obwohl noch Frames frei sein können.
   Gemessen mit Ladybird 0.0.0-r2 (6. Dezember 2026, QEMU/KVM, 4 vCPUs, 6144 MiB, maximiert, Diagnose in Schritten von 32 MiB), private Seiten von WebContent nach dem ersten Laden: test.de 191,
   spiegel.de 287, en.wikipedia.org/wiki/Berlin 320, youtube.com 383 bis 415, de.wikipedia.org/wiki/Deutschland 384 MiB; die memfds zählen beim Compositor
   (63 bis 66 MiB). Neuladen erhöht den Wert: Deutschland erreichte beim zweiten Mal 576 MiB und endete mit der alten Grenze bei 512 MiB, während 1669 MiB frei waren.
@@ -139,6 +142,8 @@ Grenzen (Review V2, bewusst offen):
   `munmap`, `madvise` und `exit`. Gibt der Prozess ihn nicht her, gilt die Frist von 500 Scheiben für ihn einmal, danach wartet kein Aufruf mehr auf ihn.
   `-EFAULT` beim Schreiben in eine neue Seite bleibt möglich: bei allen anderen Aufrufen, in der Pause, wenn der Speicher erst während des Aufrufs ausgeht,
   wenn der Aufruf mehr als den Abstand braucht oder es kein Opfer gibt; `fork` und `execve` können nahe der Reserve weiter mit `-EAGAIN` oder `-ENOMEM` scheitern.
+  `fork` kopiert jede private Seite sofort (kein Copy-on-write). Ein großer Prozess kann den Speicher damit bis an die Reserve füllen; braucht dann ein anderer Prozess eine
+  Seite, kann die Auswahl einen unbeteiligten treffen, auch wenn das `fork` danach scheitert. Mit der höheren Grenze je Prozess (#973) sind solche Kopien größer.
   Mit 512 MiB bleibt Ladybird offen, aber ohne Nutzen: Es startet beendete WebContent-Prozesse neu, und sie werden wieder Opfer, solange der Browser offen
   ist. Die Zahl wächst deshalb mit der Laufzeit (37 bis 89 Opfer in den ersten Minuten); alle Tabs blieben leer.
 - Deskriptoren 0–2: `TerminalDescriptor` schreibt zeilenweise ins Terminal (UTF-8 erst am Zeilenende, Zeilen über 4096 Bytes werden geteilt); weitere Nummern sind Dateien (V8).

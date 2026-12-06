@@ -187,6 +187,66 @@ public sealed class LinuxOomTests
         Assert.AreEqual(0, limits);
     }
 
+    /// <summary>#973: Beim Beenden im Speichermangel darf keine Liste aller Seiten entstehen; private und geteilte Seiten werden trotzdem alle frei.</summary>
+    [TestMethod]
+    public void ReleasingMemoryCopiesNoPageList()
+    {
+        const int PrivatePages = 8192, SharedPages = 16;
+        LinuxUserProcess p = Root();
+        LinuxMemFile file = p.CreateAnonymousSharedFile();
+        Assert.AreEqual(0, file.Truncate(SharedPages * (long)Page));
+        long shared = p.MapShared(file, SharedPages * Page, ProtRw, 0);
+        Assert.IsTrue(shared > 0);
+        Assert.IsTrue(p.TryWrite((ulong)shared, new byte[SharedPages * (int)Page]));
+        Fill(p, PrivatePages);
+        Assert.AreEqual(PrivatePages + SharedPages, p.FrameCount);
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        p.ReleaseMemoryBeforeReport();
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.AreEqual(0, p.FrameCount);
+        Assert.AreEqual(SharedPages, _store.Count, "die Datei hält ihre Frames, bis sie schließt");
+        file.Close();
+        Assert.AreEqual(0, _store.Count);
+        Assert.IsTrue(allocated < PrivatePages * sizeof(ulong), "belegt: " + allocated);
+    }
+
+    /// <summary>#973: Scheitert das Wachsen der Seitenliste, ist das Speichermangel (SIGKILL) ohne verlorenen Frame, auch bei geteilten Seiten.</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void FailedGrowthOfThePageListIsAFrameShortage(bool sharedPage)
+    {
+        LinuxUserProcess p = Root();
+        LinuxMemFile file = p.CreateAnonymousSharedFile();
+        Assert.AreEqual(0, file.Truncate(64 * (long)Page));
+        int failures = 0, limits = 0;
+        p.OnMemoryLimit = (_, _) => limits++;
+        p.BeforeFrameGrowth = () =>
+        {
+            failures++;
+            throw new InsufficientMemoryException(); // abgeleitet von OutOfMemoryException
+        };
+
+        ulong at = 0;
+        bool handled = true, outOfMemory = false;
+        for (int i = 0; handled && i < 64; i++)
+        {
+            at = sharedPage ? (ulong)p.MapShared(file, Page, ProtRw, i) : p.MapAnonymous(Page, ProtRw);
+            handled = p.HandlePageFault(at, NotPresentWrite, out _, out outOfMemory);
+        }
+
+        Assert.IsFalse(handled);
+        Assert.IsTrue(outOfMemory, "SIGKILL statt SIGSEGV");
+        Assert.IsTrue(failures > 1, "nach der Sammlung noch einmal versucht");
+        Assert.AreEqual(0, limits, "nicht die Grenze je Prozess");
+        Assert.AreEqual(p.FrameCount, _store.Count, "kein Frame verloren");
+
+        p.BeforeFrameGrowth = null;
+        Assert.IsTrue(p.HandlePageFault(at, NotPresentWrite, out _, out _), "mit Speicher geht derselbe Zugriff");
+    }
+
     [TestMethod]
     public void LargestLeafEndsAndTheFaultIsRetried()
     {

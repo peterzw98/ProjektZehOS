@@ -154,7 +154,7 @@ internal sealed partial class LinuxUserProcess : ILinuxSharedMemory
 
             // #735 Review P2-1: Der Frame kann schon da sein (kein AllocateFrame, das die Kernel-Reserve prüft), das Abbilden legt aber
             // vielleicht Seitentabellen an, die Cosmos ohne Reserve nimmt. Ist die Reserve erreicht, Speichermangel wie ohne Frame.
-            if (!TablesMayGrow())
+            if (!TablesMayGrow() || !EntryFits(_frames) || !EntryFits(_shared))
             {
                 return 0;
             }

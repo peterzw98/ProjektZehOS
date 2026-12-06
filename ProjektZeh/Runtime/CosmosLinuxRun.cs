@@ -2469,7 +2469,8 @@ internal static unsafe class CosmosLinuxRun
             + (UserPageTable.ReservedPages * AddressSpaceMap.PageSize >> 20) + " MiB");
         process.OnMemoryLimit = (frames, files) => Serial("LINUXRUN LIMIT pid " + process.Pid + " " + process.ExePath + " "
             + (frames * (long)AddressSpaceMap.PageSize >> 20) + " MiB privat, " + (files * (long)AddressSpaceMap.PageSize >> 20)
-            + " MiB memfd, Grenze " + (process.MaxBytes >> 20) + " MiB je Prozess (bei einer memfd die ihres Erzeugers), frei "
+            + " MiB memfd, Grenze " + (process.MaxBytes >> 20) + " MiB je Prozess"
+            + ((ulong)(frames + files) * AddressSpaceMap.PageSize < process.MaxBytes ? ", erreicht vom Erzeuger einer fremden memfd" : "") + ", frei "
             + (UserPageTable.FreePages * AddressSpaceMap.PageSize >> 20) + " MiB");
         process.StartVfork = (child, stack) => StartVfork(run, child, stack);
         process.CreatePages = () =>
