@@ -87,7 +87,12 @@ Nicht vorgeschlagen: Favicons (bewusst ausgelassen, Plan B4), Animationen (Entwu
   mit F4 beendeter Browser, WAL bleibt liegen), `shutdown`, neu starten, beide Datenbanken lesen (`integrity_check`, genau drei Einträge) und
   einen Besuch nachtragen; nach jedem Start prüft Python-sqlite3 eine Rohkopie. Ergebnis mit master `90ef23239` (`-p:ZehOSLinuxRun=true`,
   ISO `54969660…`), SQLite 3.50.2, QEMU/KVM smp1 und smp4: je **5/5 Schritte**, Kernel ohne Halt, Host-Prüfung ok; die zweite Verbindung sah
-  jeden Besuch sofort, das liegengebliebene WAL wurde nach dem Neustart eingespielt. TCG, VMware und Ladybird selbst (Ladybird 3.54.1) nicht geprüft.
+  jeden Besuch sofort, das liegengebliebene WAL wurde nach dem Neustart eingespielt. TCG, VMware und Ladybird selbst nicht geprüft.
+  Grenze dieses Laufs: Beide Verbindungen lagen im selben Prozess und teilen sich in SQLite das `-shm`-Mapping und die Sperren; das belegt
+  keine Kohärenz zwischen Prozessen. Nachtrag (Branch `task/lb-verlauf-probe-p3`): Ein `fork`-Kind liest bei `write` und `abort` mit eigener
+  Verbindung mit (eigenes `-shm`-Mapping über `MAP_SHARED`, `fcntl`-Sperren V28b) und sah ebenfalls jeden Besuch; master `2f25dbad9`
+  (Kernel unverändert seit `90ef23239`, dieselbe ISO), KVM smp1 und smp4 je 5/5, Host-Prüfung ok. Die Ladybird-Zeilenangaben oben stammen
+  aus der Quelle am Pin `6fba5b78`.
 - **Befund zum Plan:** Am Pin gehört der Verlauf zum Qt-Frontend: `UI/Qt/Application.cpp:1489` (`create_history_store`, eigene `History.db`)
   und `UI/Qt/HistoryPage.cpp` (WebUI für `about:history`); der Hub und das ZehOS-Frontend haben keinen `HistoryStore`. „Verlauf an“ ist
   also kein Schalter, sondern Portierung dieser beiden Teile ins ZehOS-Frontend (Paket 4). Ablage: `XDG_DATA_HOME` liegt im

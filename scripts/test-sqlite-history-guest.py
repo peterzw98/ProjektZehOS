@@ -5,7 +5,7 @@ docs/superpowers/plans/2026-12-06-ladybird-n7-bestand-entwurf.md, Abschnitt b2).
 Baut scripts/sqlite-history-probe.c statisch gegen musl (--cc, Standard musl-gcc auf dem Host) mit der SQLite-Amalgamation aus
 --sqlite (Ordner mit sqlite3.c und sqlite3.h; nicht im Repository). Das Programm kommt mit linux-root-disk.py auf eine neue
 FAT32-Platte (isoliert, nur fuer diesen Lauf). Ablauf:
-  Start 1: "write prof 3" (geordnet geschlossen), "read prof 3", "abort prof2 3" (endet ohne sqlite3_close, WAL bleibt), shutdown.
+  Start 1: "write prof 3" (geordnet geschlossen; je Besuch lesen eine zweite Verbindung und ein fork-Kind mit), "read prof 3", "abort prof2 3" (endet ohne sqlite3_close, WAL bleibt), shutdown.
   Host:    Rohkopie der Platte, History.db (+ -wal) mit mcopy holen, Python-sqlite3 zaehlt die Eintraege.
   Start 2: dieselbe Platte, "read prof 3" und "read prof2 3" (prof2: Wiederherstellung aus dem WAL nach dem Neustart);
            jedes read erwartet genau 3 Eintraege und traegt einen Besuch nach. Danach shutdown und Host-Pruefung erneut.
@@ -39,9 +39,13 @@ def load(name: str, file: str):
 
 
 def compile_probe(cc: str, sqlite: Path, out: Path) -> None:
-    subprocess.run([cc, "-static", "-O2", "-Wall", "-Wextra", "-Werror", f"-I{sqlite}", "-DSQLITE_THREADSAFE=1",
-                    "-DSQLITE_OMIT_LOAD_EXTENSION", "-o", str(out), str(ROOT / "scripts/sqlite-history-probe.c"),
-                    "-x", "c", "-w", str(sqlite / "sqlite3.c"), "-lpthread"], check=True)
+    # Die Amalgamation ohne Warnungen (-w), die Probe streng; getrennt uebersetzen, damit -w nur sqlite3.c trifft.
+    amalgamation = out.with_name("sqlite3.o")
+    defines = ["-DSQLITE_THREADSAFE=1", "-DSQLITE_OMIT_LOAD_EXTENSION"]
+    subprocess.run([cc, "-c", "-O2", "-w", *defines, "-o", str(amalgamation), str(sqlite / "sqlite3.c")], check=True)
+    subprocess.run([cc, "-static", "-O2", "-Wall", "-Wextra", "-Werror", f"-I{sqlite}", *defines, "-o", str(out),
+                    str(ROOT / "scripts/sqlite-history-probe.c"), str(amalgamation), "-lpthread"], check=True)
+    amalgamation.unlink()
 
 
 def make_disk(work: Path, probe: Path, disk: Path) -> None:
