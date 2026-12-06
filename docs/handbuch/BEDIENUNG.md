@@ -11,7 +11,7 @@ Nach der Anmeldung lässt sich über das Startmenü oder die angeheftete Termina
 | `help` | Verfügbare Befehle mit Verwendung anzeigen |
 | `echo [Text ...]` | Argumente als Text ausgeben |
 | `clear` | Konsole leeren |
-| `reboot [--force]` | Datenlaufwerk aushängen und ZehOS neu starten; `--force` nur im Linux-Testbau (`-p:ZehOSLinuxRun=true`) wirksam, siehe unten |
+| `reboot [--force]` | Datenlaufwerk aushängen und ZehOS neu starten; `--force` nur mit Linux-Lauf wirksam (Standardbau; nicht mit `-p:ZehOSLinuxRun=false`, Recovery, Installer), siehe unten |
 | `shutdown [--force]` | Datenlaufwerk aushängen und den Rechner ausschalten; `--force` wie bei `reboot` |
 | `about` | Informationen über ZehOS anzeigen |
 | `pwd` | Aktuelles Arbeitsverzeichnis anzeigen |

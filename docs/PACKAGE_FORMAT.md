@@ -46,7 +46,7 @@ pkg resolve <pfad>                         Pfad im Paketindex nachschlagen (Diag
 pkg cancel                                 Abbruch des laufenden Auftrags dieser Sitzung anfordern
 ```
 
-IPv4 wird beim Boot automatisch per DHCP konfiguriert; ohne DHCP-Server ist `net static` nötig. `install` und `upgrade` laden zuerst den signierten Katalog und brechen bei einem Abruffehler ab. Während des Auftrags erscheint in der aufrufenden Shell eine laufend ersetzte Statuszeile; `pkg cancel` bricht ab. `pkg install` und `pkg upgrade` laden den Katalog selbst. Nur ein Kernel mit `-p:ZehOSLinuxRun=true` startet native Pakete; im Standardbau ohne LinuxRun zeigt `pkg list` verfügbare Pakete mit „startet in diesem Kernel nicht“, installiert aber keine. Ergebniszeilen nennen die Version samt Revision, etwa `doom 2.0.0-r1 installiert (mit musl 1.2.6-r3).` Recovery, Sicherheits-Recovery und Installer bieten keinen `pkg`-Befehl. Ein laufendes Paket lässt sich weder entfernen noch aktualisieren. Die Standardquelle ist `https://packages.pjoter.de/`.
+IPv4 wird beim Boot automatisch per DHCP konfiguriert; ohne DHCP-Server ist `net static` nötig. `install` und `upgrade` laden zuerst den signierten Katalog und brechen bei einem Abruffehler ab. Während des Auftrags erscheint in der aufrufenden Shell eine laufend ersetzte Statuszeile; `pkg cancel` bricht ab. `pkg install` und `pkg upgrade` laden den Katalog selbst. Native Pakete startet der Standardkernel (seit #932); ein Bau mit `-p:ZehOSLinuxRun=false` zeigt `pkg list` verfügbare Pakete mit „startet in diesem Kernel nicht“, installiert aber keine. Ergebniszeilen nennen die Version samt Revision, etwa `doom 2.0.0-r1 installiert (mit musl 1.2.6-r3).` Recovery, Sicherheits-Recovery und Installer bieten keinen `pkg`-Befehl. Ein laufendes Paket lässt sich weder entfernen noch aktualisieren. Die Standardquelle ist `https://packages.pjoter.de/`.
 
 ## Paket bauen
 
@@ -85,7 +85,7 @@ Jeder Lauf schreibt `<name>-<i>/log.txt` unter `--out`; `summary.json` und `summ
 
 ## Format 2 (native Pakete)
 
-Vorarbeit für native Pakete (Laufzeit `linux-x64-v1`, [Plan](superpowers/plans/2026-11-24-ladybird-p-paketdienst-vorarbeit.md), [Entwurf, Abschnitt 7](superpowers/specs/2026-11-24-native-pakete-design.md#7-paketdienst-v2)). Die Shell erreicht den Dienst über die gemeinsamen `pkg`-Befehle (seit PKG-B; vorher `pkg native`, Abschnitt „Dienst und Index“); gestartet werden die Pakete nur in einem Kernel mit `-p:ZehOSLinuxRun=true` (`run --pkg`, Startmenü). Vertrauen und Signatur sind dieselben wie bei Version 1 (`PackageTrust`).
+Vorarbeit für native Pakete (Laufzeit `linux-x64-v1`, [Plan](superpowers/plans/2026-11-24-ladybird-p-paketdienst-vorarbeit.md), [Entwurf, Abschnitt 7](superpowers/specs/2026-11-24-native-pakete-design.md#7-paketdienst-v2)). Die Shell erreicht den Dienst über die gemeinsamen `pkg`-Befehle (seit PKG-B; vorher `pkg native`, Abschnitt „Dienst und Index“); gestartet werden die Pakete in jedem Kernel mit Linux-Lauf (Standardbau seit #932, nicht mit `-p:ZehOSLinuxRun=false`; `run --pkg`, Startmenü). Vertrauen und Signatur sind dieselben wie bei Version 1 (`PackageTrust`).
 
 ### Manifest
 

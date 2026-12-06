@@ -24,7 +24,8 @@ internal sealed class PackageShellCommands(PackageStore store, PackageService2 n
     private const string Usage = "pkg list|source [<https-URL>]|update [--from <Verzeichnis>]|install [--from <Verzeichnis>] <id>..."
         + "|upgrade [--from <Verzeichnis>] [<id>]|remove <id>|remove --unused|resolve <pfad>|cancel";
 
-    // Native Pakete startet nur ein Bau mit -p:ZehOSLinuxRun=true. Testnaht: Der Hostbuild hat kein ZEHOS_LINUX_RUN, die Tests pruefen beide Kernelvarianten.
+    // Native Pakete startet nur ein Bau mit ZEHOS_LINUX_RUN (seit #932 Standard). Testnaht: Der Hostbuild hat kein ZEHOS_LINUX_RUN
+    // (wie -p:ZehOSLinuxRun=false), die Tests pruefen beide Kernelvarianten.
 #if ZEHOS_LINUX_RUN
     private const bool NativeRunBuiltIn = true;
 #else

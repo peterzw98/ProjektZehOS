@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Prüft Ladybird-Menüstart, Leiste, Eingabe, Fensterinhalt und Schließen im ZehOS-Gast."""
+"""Prüft Ladybird-Menüstart, Leiste, Eingabe, Fensterinhalt und Schließen im ZehOS-Gast.
+
+Braucht eine ISO mit -p:ZehOSLinuxRun=true (explizit): Erst dann ist der serielle Spiegel LINUXRUN OUT an, den der Test liest;
+im Standardbau ist der Linux-Lauf an, der Spiegel aber aus.
+"""
 
 import argparse
 import hashlib

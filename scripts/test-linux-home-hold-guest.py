@@ -17,6 +17,7 @@ Paketdateien (lazy von /data) und /save liegen auf /data; das Programm haelt /sa
 Energieaktion muessen auch hier ablehnen; auf der Platte steht danach <App-Zustand>/saver/<konto>/hold.txt mit "vor" und "nach" (gesucht
 ueber ein rekursives mdir, der Zustandsordner haengt vom Profil ab). Ohne die Haltung nach Befund 3 gelingt "disk unmount" und die Probe scheitert.
 Aufruf: python3 scripts/test-linux-home-hold-guest.py --iso <iso> --key <pem> [--save]; vorher sh experiments/LinuxAbi/build.sh n7home.
+Die ISO braucht -p:ZehOSLinuxRun=true (explizit), sonst fehlt der serielle Spiegel LINUXRUN OUT, den die Probe liest.
 Protokolle unter .tools/linux-home-hold-guest/. Ein Gast zur selben Zeit; CPU-Zahl aus ZEHOS_QEMU_SMP (scripts/test-wasm-doom-desktop.py).
 """
 import argparse

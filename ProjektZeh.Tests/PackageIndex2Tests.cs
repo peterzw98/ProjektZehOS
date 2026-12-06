@@ -461,7 +461,7 @@ public sealed partial class PackageIndex2Tests
         var output = new Output();
         try
         {
-            // Standardbau (ohne LinuxRun): keine Installation, nur Wasm-ids gibt es nicht mehr.
+            // Bau ohne LinuxRun (-p:ZehOSLinuxRun=false; seit #932 nicht mehr Standard): keine Installation, nur Wasm-ids gibt es nicht mehr.
             var logged = new List<string>();
             var standard = Session(v1, service, tasks, logged, nativeRun: false);
             var pkg = standard.Commands.Single();

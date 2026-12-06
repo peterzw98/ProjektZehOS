@@ -188,7 +188,7 @@ public sealed class Kernel : Sys.Kernel
     /// (<see cref="Runtime.CosmosLinuxRun.StartFromMenu"/>); ein Fehler des Index lässt nur diese Einträge weg.
     /// </summary>
 #if !ZEHOS_LINUX_RUN
-    // Ohne Linux-Lauf (-p:ZehOSLinuxRun=true) gibt es keinen Prozessstart für native Apps.
+    // Ohne Linux-Lauf (-p:ZehOSLinuxRun=false, Recovery, Installer) gibt es keinen Prozessstart für native Apps.
     private static Apps.ExternalApplication[] ListNativeApplications() => [];
 #else
     private string? nativeMenuError;
@@ -458,8 +458,8 @@ public sealed class Kernel : Sys.Kernel
             .. migration.Commands,
 #endif
 #if ZEHOS_LINUX_RUN
-            // Nur Testbau (-p:ZehOSLinuxRun=true, Ladybird V3): startet ein statisches Linux-Programm im Ring 3.
-            new ShellCommand("run", "run [--pkg] [NAME=WERT...] <datei> [argumente...]", "Testbau: startet ein statisches Linux-Programm (x86-64, musl), NAME=WERT davor setzt die Umgebung; --pkg startet eine Paketdatei v2 aus dem Paketindex (Wurzel schreibgeschuetzt, Rest im Arbeitsspeicher); legt /tmp und /.cache in der Prozesswurzel an (nur bei Standardwerten); Enter-Zeilen sind seine Eingabe, Strg+C/Esc bricht ab.", true,
+            // Linux-Lauf (Ladybird V3, seit #932 im Standardbau): startet ein statisches Linux-Programm im Ring 3.
+            new ShellCommand("run", "run [--pkg] [NAME=WERT...] <datei> [argumente...]", "Startet ein statisches Linux-Programm (x86-64, musl), NAME=WERT davor setzt die Umgebung; --pkg startet eine Paketdatei v2 aus dem Paketindex (Wurzel schreibgeschuetzt, Rest im Arbeitsspeicher); legt /tmp und /.cache in der Prozesswurzel an (nur bei Standardwerten); Enter-Zeilen sind seine Eingabe, Strg+C/Esc bricht ab.", true,
                 (arguments, output) => Runtime.CosmosLinuxRun.RunFile(files, arguments, output, shell, packages2)),
 #endif
 #if ZEHOS_LINUX_KILL_PROBE
@@ -744,7 +744,7 @@ public sealed class Kernel : Sys.Kernel
     }
 
 #endif
-    /// <param name="force">Nur shutdown/reboot --force: uebergeht ungesicherte Ruecknahmen (Linux-Testbau); alles andere verweigert weiter.</param>
+    /// <param name="force">Nur shutdown/reboot --force: uebergeht ungesicherte Ruecknahmen (nur mit Linux-Lauf); alles andere verweigert weiter.</param>
     /// <param name="reportLoss">Bekommt den Satz fuer die Shell, wenn dabei etwas verloren geht.</param>
     private ResultErr PreparePowerAction(bool force = false, Action<string>? reportLoss = null)
     {
