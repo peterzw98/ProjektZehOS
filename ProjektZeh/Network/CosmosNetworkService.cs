@@ -144,10 +144,19 @@ internal sealed class CosmosNetworkService : INetworkService
         NetworkTarget.ValidateHost(host);
         if (IPAddress.TryParse(host, out var ip) && ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork) return ParseAddress(host);
         if (host.Length is < 1 or > 253 || DnsConfig.Nameservers.Count == 0) throw new IOException("Kein DNS-Server konfiguriert oder Name ungueltig.");
-        var client = new DnsClient(); Address? address = null; Exception? failure = null;
+        // #948: eigene Anfrage statt DnsClient, damit NXDOMAIN und Serverfehler sofort enden statt erst am Zeitlimit (DnsMessage).
+        // Kennung und lokaler Quellport sind zufaellig (Port > 0 noetig, Port 0 empfaengt nichts, 3.0.97); fremde Antworten verwirft DnsMessage,
+        // fremde Absender die Schleife unten. Grenze: kein TCP-Fallback, eine abgeschnittene Antwort ohne Adresse endet als Fehler.
+        byte[] idBytes = new byte[4];
+        CosmosSaltSource.Fill(idBytes);
+        ushort id = (ushort)(idBytes[0] << 8 | idBytes[1]);
+        int localPort = 49152 + (idBytes[2] << 8 | idBytes[3]) % 16384;
+        var nameserver = DnsConfig.Nameservers[0];
+        byte[] query = DnsMessage.CreateQuery(id, host);
+        var client = new Cosmos.Kernel.System.Network.UdpClient(localPort); Address? address = null; Exception? failure = null;
         try
         {
-            client.Connect(DnsConfig.Nameservers[0]); client.SendQuery(host);
+            client.Connect(nameserver, DnsMessage.Port); client.Send(query);
             var clock = deadline ?? NetworkDeadline.StartNew(TimeoutMilliseconds);
             // Ein verlorenes UDP-Paket kann sonst den ganzen Abruf abbrechen (pkg install im Gast scheiterte mit DNS-Zeitlimit);
             // die Frage geht deshalb ohne Antwort einmal erneut hinaus, innerhalb derselben Frist.
@@ -155,8 +164,14 @@ internal sealed class CosmosNetworkService : INetworkService
             while (address is null && !clock.Expired)
             {
                 token.ThrowIfCancellationRequested();
-                address = client.Receive(0);
-                if (address is null && !repeated && asked.ElapsedMilliseconds >= DnsRetryMilliseconds) { client.SendQuery(host); repeated = true; }
+                var sender = new Cosmos.Kernel.System.Network.EndPoint(Address4.Zero, 0);
+                if (client.Receive(ref sender, 0) is { } reply && sender.Address == nameserver && sender.Port == DnsMessage.Port)
+                {
+                    var parsed = DnsMessage.ParseResponse(reply, id, host);
+                    if (parsed.IsOK()) address = new Address4((byte)(parsed.Value >> 24), (byte)(parsed.Value >> 16), (byte)(parsed.Value >> 8), (byte)parsed.Value);
+                    else if (parsed.Status.Code != ResultCode.InvalidArgument) throw new IOException("DNS " + host + ": " + parsed.Status.Message);
+                }
+                if (address is null && !repeated && asked.ElapsedMilliseconds >= DnsRetryMilliseconds) { client.Send(query); repeated = true; }
                 if (address is null) token.WaitHandle.WaitOne(10);
             }
             if (address is null) throw new IOException("DNS-Zeitlimit erreicht oder Name nicht gefunden.");

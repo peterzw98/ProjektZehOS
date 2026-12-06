@@ -116,7 +116,8 @@ internal sealed class FileShellCommands
             return result.Status;
         }
 
-        output.WriteLine(result.Value!);
+        // Inhalt unveraendert weiterreichen: WriteLine haengte jeder Datei in Pipe und Umleitung einen Umbruch an.
+        if (output is IRawTextOutput raw) raw.WriteRaw(result.Value!); else output.WriteLine(result.Value!);
         return ResultErr.CreateSuccess();
     }
 
