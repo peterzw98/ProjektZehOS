@@ -23,7 +23,8 @@ LADYBIRD_VERSION = "0.0.0"
 # (Startwert 1920 minus frei nachher 1620 im Dauerlauf, driftanfaellig); der groesste gepaart gemessene Wert ist 276 MiB (gaebe 414).
 # Die PSS-Spitze (168 MiB) enthaelt Seitentabellen, Kernelstacks und Puffer nicht und taugt allein nicht. Der Kernel wertet
 # memory-mib bei nativen Paketen derzeit nicht aus; Messung in docs/superpowers/plans/2026-12-02-ladybird-n6-h2-kennzahlen.md.
-MEMORY_MIB = 450
+# N7-B Paket 3c (Lead 6.12.): Manifest-Wert 2048, passend zum geprueften Gast-RAM (2 GiB).
+MEMORY_MIB = 2048
 LADYBIRD_COMMIT = "6fba5b78a1043fe93b3451204e04dcc0e3bd983a"  # pkgs/ladybird/README.md, Quelle und Patches
 # N7-B2b: deutsche Fehlerseiten; ui-zehos-6-seiten.patch waehlt sie in GeneratedPagesLoader.cpp nach Fehlerart.
 # Seiten und Bild der K5-Bildprobe; css.html lädt die Schriften aus fonts/, img.html das Bild probe.png.
@@ -93,6 +94,8 @@ def zehos_pages(pages: Path, temporary: Path) -> dict[str, Path]:
     result[f"{lagom}/about-pages/newtab.html"] = newtab
     # N7-B Paket 3: eigene Einstellungsseite, als about:einstellungen vom Frontend (ApplicationWebUI) beantwortet.
     result[f"{lagom}/about-pages/einstellungen.html"] = pages / "einstellungen.html"
+    # ui-zehos-13: about:absturz, vom Frontend nach einem WebContent-Absturz geladen.
+    result[f"{lagom}/about-pages/absturz.html"] = pages / "absturz.html"
     return result
 
 
