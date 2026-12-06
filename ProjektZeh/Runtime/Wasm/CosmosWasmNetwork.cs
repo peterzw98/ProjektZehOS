@@ -18,7 +18,7 @@ namespace ProjektZeh.Runtime.Wasm;
 /// <paramref name="createTls"/> erzeugt den TLS-Client im App-Thread und meldet fehlende Voraussetzungen als
 /// <see cref="WasmNetworkUnavailableException"/>; ohne Fabrik ist TLS nicht verfuegbar.
 /// </remarks>
-internal sealed class CosmosWasmNetworkConnector(Func<string, TlsClient>? createTls = null) : IWasmNetworkConnector
+internal sealed class CosmosWasmNetworkConnector(Func<string, TlsClient>? createTls = null, Action? checkTls = null) : IWasmNetworkConnector
 {
     private static readonly object Gate = new();
     private static readonly List<Connection> Connections = [];
@@ -50,11 +50,16 @@ internal sealed class CosmosWasmNetworkConnector(Func<string, TlsClient>? create
 
     public IWasmNetworkConnection Open(string host, int port, bool tls)
     {
-        TlsClient? client = null;
+        Func<TlsClient>? client = null;
         if (tls)
         {
             if (createTls == null) throw new WasmNetworkUnavailableException(new NotSupportedException("TLS fehlt."));
-            client = createTls(host);
+            // Uhr und Zufall sind billig und scheitern wie bisher schon im Open (ENOSYS); nur die Anker kommen spaeter.
+            try { checkTls?.Invoke(); }
+            catch (Exception exception) { throw new WasmNetworkUnavailableException(exception); }
+            // Der Client entsteht erst im Netzworker: Das erste Parsen des Wurzelbundles dauert im Gast mehrere Sekunden und
+            // liess NetSurf in dieser Zeit nicht pollen, die Eingabewarteschlange lief ueber (#478).
+            client = () => createTls(host);
         }
         var connection = new Connection(host, port, client);
         Exception? failure = null;
@@ -123,7 +128,7 @@ internal sealed class CosmosWasmNetworkConnector(Func<string, TlsClient>? create
 
     // Mit TLS laufen Handshake und Entschluesselung nur im Worker und ausserhalb beider Sperren; unter
     // CosmosNetworkService.Gate stehen ausschliesslich Socketaufrufe, damit die Shell nicht auf einen Handshake wartet.
-    private sealed class Connection(string host, int port, TlsClient? tlsClient) : IWasmNetworkConnection
+    private sealed class Connection(string host, int port, Func<TlsClient>? createClient) : IWasmNetworkConnection
     {
         private const int Limit = WasmNetworkSession.MaximumTransferBytes;
         private readonly object gate = new();
@@ -137,6 +142,8 @@ internal sealed class CosmosWasmNetworkConnector(Func<string, TlsClient>? create
         private int cipherInCount;
         private bool socketEof;
         private TlsClientProtocol? tls;
+        private TlsClient? tlsClient;
+        private bool creatingClient;
         private Socket? socket;
         private int error = WasmNetworkError.Again;
         private bool closing;
@@ -148,7 +155,7 @@ internal sealed class CosmosWasmNetworkConnector(Func<string, TlsClient>? create
         {
             lock (gate)
             {
-                if (error == WasmNetworkError.Again && clock.ElapsedMilliseconds >= TimeoutMs)
+                if (error == WasmNetworkError.Again && !creatingClient && clock.ElapsedMilliseconds >= TimeoutMs)
                 {
                     error = WasmNetworkError.TimedOut;
                     closing = true;
@@ -219,6 +226,19 @@ internal sealed class CosmosWasmNetworkConnector(Func<string, TlsClient>? create
 
         private void Connect()
         {
+            if (createClient != null && tlsClient == null)
+            {
+                // Einmaliges Parsen der Wurzeln (Sekunden im Gast) zaehlt nicht gegen die Verbindungsfrist, ausserhalb aller Sperren.
+                lock (gate) creatingClient = true;
+                try { tlsClient = createClient(); }
+                catch (Exception exception)
+                {
+                    lock (gate) { creatingClient = false; error = MapError(exception); closing = true; }
+                    Finish();
+                    return;
+                }
+                lock (gate) { creatingClient = false; clock.Restart(); }
+            }
             if (!Monitor.TryEnter(CosmosNetworkService.Gate)) return;
             bool cancelled;
             Exception? failure = null;
@@ -280,7 +300,7 @@ internal sealed class CosmosWasmNetworkConnector(Func<string, TlsClient>? create
                 try
                 {
                     tls = new TlsClientProtocol();
-                    tls.Connect(tlsClient);
+                    tls.Connect(tlsClient!);
                 }
                 catch (Exception exception)
                 {
@@ -442,6 +462,7 @@ internal sealed class CosmosWasmNetworkConnector(Func<string, TlsClient>? create
 
         private static int MapOuterError(Exception exception) => exception switch
         {
+            WasmNetworkUnavailableException => WasmNetworkError.NoSystem,
             DnsFailureException => WasmNetworkError.NameNotFound,
             TlsNoCloseNotifyException => WasmNetworkError.ConnectionReset,
             TlsException => WasmNetworkError.Protocol,

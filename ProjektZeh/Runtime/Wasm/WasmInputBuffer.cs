@@ -54,6 +54,7 @@ internal sealed class WasmInputBuffer
         int reportedWidth = Math.Min(width, MaximumImageWidth), reportedHeight = Math.Min(height, MaximumImageHeight);
         if (width > 0 && height > 0 && (reportedWidth != viewportWidth || reportedHeight != viewportHeight))
             (viewportWidth, viewportHeight, resizePending) = (reportedWidth, reportedHeight, true);
+        if (imageWidth != frameWidth || imageHeight != frameHeight) Report?.Invoke("DBG frame " + imageWidth + "x" + imageHeight + " view " + width + "x" + height);
         frameWidth = imageWidth;
         frameHeight = imageHeight;
         (targetWidth, targetHeight) = WasmImageFit.Fit(width, height, imageWidth, imageHeight);
@@ -146,6 +147,7 @@ internal sealed class WasmInputBuffer
         {
             resizePending = false;
             value = new(WasmInputEventType.Resize, 0, viewportWidth, viewportHeight);
+            Report?.Invoke("DBG resize " + viewportWidth + "x" + viewportHeight + " frame " + frameWidth + "x" + frameHeight);
             return true;
         }
         if (count == 0) { value = default; return false; }

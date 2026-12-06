@@ -511,16 +511,44 @@ namespace ProjektZeh.Tests
                 host => CosmosWasmNetworkConnector.CreateAppClient(host, _ => throw new InvalidOperationException("kein RDRAND"), () => anchors, DateTime.UtcNow),
                 host => CosmosWasmNetworkConnector.CreateAppClient(host, random, () => throw new InvalidOperationException("Bundle fehlt"), DateTime.UtcNow),
             };
-            foreach (var factory in cases)
+            foreach (var factory in new[] { cases[0], cases[1] })
             {
-                var session = new WasmNetworkSession(new CosmosWasmNetworkConnector(factory), true);
+                // Uhr und Zufall pruefen schon Open (billig, im App-Thread).
+                var session = new WasmNetworkSession(new CosmosWasmNetworkConnector(factory, () => factory("probe")), true);
                 Assert.AreEqual(WasmNetworkError.NoSystem, session.Open("127.0.0.1", 443, WasmNetworkSession.FlagTls, out int handle));
                 Assert.AreEqual(0, handle);
             }
+            // Das Parsen der Anker laeuft im Netzworker (#478): Open kehrt sofort zurueck, ENOSYS kommt ueber den Status.
+            var anchorSession = new WasmNetworkSession(new CosmosWasmNetworkConnector(cases[2]), true);
+            Assert.AreEqual(WasmNetworkError.Success, anchorSession.Open("127.0.0.1", 9, WasmNetworkSession.FlagTls, out int anchorHandle));
+            int status = WasmNetworkError.Again;
+            for (int i = 0; i < 500 && status == WasmNetworkError.Again; i++) { status = anchorSession.Status(anchorHandle); Thread.Sleep(10); }
+            Assert.AreEqual(WasmNetworkError.NoSystem, status);
+            anchorSession.CloseAll();
             var ready = new WasmNetworkSession(new CosmosWasmNetworkConnector(host =>
                 CosmosWasmNetworkConnector.CreateAppClient(host, random, () => anchors, DateTime.UtcNow)), true);
             Assert.AreEqual(WasmNetworkError.Success, ready.Open("127.0.0.1", 9, WasmNetworkSession.FlagTls, out _));
             ready.CloseAll();
+        }
+
+        [TestMethod]
+        public void SlowAnchorParsingDoesNotBlockOpenOrCountAgainstDeadline()
+        {
+            using var gate = new ManualResetEventSlim();
+            var session = new WasmNetworkSession(new CosmosWasmNetworkConnector(host =>
+            {
+                gate.Wait(5000);
+                throw new WasmNetworkUnavailableException(new InvalidOperationException("Bundle fehlt"));
+            }), true);
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            Assert.AreEqual(WasmNetworkError.Success, session.Open("127.0.0.1", 9, WasmNetworkSession.FlagTls, out int handle));
+            Assert.IsTrue(clock.ElapsedMilliseconds < 1000, "Open darf nicht auf das Parsen warten.");
+            Assert.AreEqual(WasmNetworkError.Again, session.Status(handle));
+            gate.Set();
+            int status = WasmNetworkError.Again;
+            for (int i = 0; i < 500 && status == WasmNetworkError.Again; i++) { status = session.Status(handle); Thread.Sleep(10); }
+            Assert.AreEqual(WasmNetworkError.NoSystem, status);
+            session.CloseAll();
         }
 
         [TestMethod]

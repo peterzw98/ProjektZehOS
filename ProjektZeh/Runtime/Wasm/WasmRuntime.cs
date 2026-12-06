@@ -349,7 +349,7 @@ internal static unsafe partial class WasmRuntime
         int value = 0;
         int code;
         current = session;
-        network = new WasmNetworkSession(new CosmosWasmNetworkConnector(CreateTlsClient), session.AllowsNetwork);
+        network = new WasmNetworkSession(new CosmosWasmNetworkConnector(CreateTlsClient, CheckTlsPrerequisites), session.AllowsNetwork);
         save = session.SaveRoot is { } saveRoot ? new WasmSaveStore(saveRoot, () => AppStorageGate.IsBlocked || SaveWritesBlocked(), SavePathGuard,
             SaveDiskSpace, disk: operation => AppStorageGate.Run(operation, WasiErrno.Busy), comparison: SaveComparison) : null;
         WaitedTicks = 0;
@@ -431,6 +431,12 @@ internal static unsafe partial class WasmRuntime
 
     // Das Bundle wird nur einmal je Kernellauf geparst. Es laeuft hoechstens eine Paket-App, daher greift nur ein
     // Thread auf den Zwischenspeicher zu.
+    private static void CheckTlsPrerequisites()
+    {
+        TlsTransport.CheckClock(ProjektZeh.SystemServices.SystemClock.UtcNow);
+        CosmosSaltSource.Fill(new byte[16]);
+    }
+
     private static TlsClient CreateTlsClient(string host) => CosmosWasmNetworkConnector.CreateAppClient(host, CosmosSaltSource.Fill,
         () => tlsAnchors ??= TlsTransport.LoadAnchors(TlsRoots.Load()), ProjektZeh.SystemServices.SystemClock.UtcNow);
 
