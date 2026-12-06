@@ -438,7 +438,8 @@ internal static unsafe class FileDescriptorTable
         }
 
         // ZehOS patch truncate-enospc, see PATCHES.md
-        // Growing past the end can only fail on the 4 GiB cap or on cluster exhaustion (as in PWrite);
+        // Growing past the end can only fail on a filesystem size cap (FAT: 4 GiB, handled above; Ext2: MaxFileSize,
+        // reported as ENOSPC here) or on space exhaustion (as in PWrite);
         // a failed shrink or an unreadable size stays EIO.
         IVfsInode inode = file.Handle.Inode;
         bool growing = inode.InodeOperations is not null
