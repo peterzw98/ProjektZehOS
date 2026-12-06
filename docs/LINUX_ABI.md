@@ -110,6 +110,27 @@ Grenzen (Review V2, bewusst offen):
   gleichzeitige Seitenfehler mehrerer Threads oder Prozesse können je bis zu drei Tabellen in die Reserve legen. Ob der Kernel nach dem Füllen bis an die
   Reserve bedienbar bleibt, ist nicht im Gast geprüft (kein Gastprogramm treibt Tabellen bis dorthin). Die Tabellen in die Grenze je Prozess einzurechnen
   braucht einen Cosmos-Patch.
+- Speichermangel (#967, `LinuxOom.cs`, Hosttests `LinuxOomTests`): Bekommt ein Seitenfehler auch nach einer Speichersammlung keinen Frame, weil nur noch die
+  Kernel-Reserve frei ist, beendet der Kernel mit SIGKILL den Blattprozess des Laufs mit den meisten privaten Seiten (wie der OOM-Killer von Linux nach
+  Speicher). Der Anforderer schläft in Scheiben von 10 ms, bis dessen Speicher frei ist, und wiederholt den Seitenfehler; er hält dabei keine Sperre. Frei sind
+  die Frames erst, wenn alle Threads des Opfers den Ring 3 verlassen haben. Endet schon ein Prozess, wartet der Anforderer auf ihn, statt einen zweiten zu
+  beenden. Nie gewählt werden der erste Prozess (sein Ende beendet den Lauf) und Prozesse mit laufenden Kindern. Frames einer memfd zählen nicht mit: Sie leben
+  weiter, solange ein anderer Prozess sie hält. Die serielle Zeile `LINUXRUN OOM pid …` nennt Opfer, Anforderer, freien Speicher und Reserve.
+  Wie vorher endet der Anforderer selbst mit SIGKILL, wenn er der größte ist, wenn es kein Opfer gibt, wenn nach 500 Scheiben (mindestens 5 s) kein Frame da ist
+  oder wenn die 512 MiB des Prozesses (bei einer memfd die ihres Erzeugers) erreicht sind.
+  Gemessen mit Ladybird 0.0.0-r2 (6. Dezember 2026, QEMU/KVM, 4 vCPUs, 1 GiB, bis sechs Tabs, maximiert), private Seiten: WebContent mit Seite 150 bis 250 MiB, ohne
+  Seite etwa 40 MiB; Compositor höchstens 53, `ladybird-zehos` 60 (erster Prozess), RequestServer 19, ImageDecoder 7 MiB. Alle Dienste sind Kinder des ersten
+  Prozesses, die Größe allein unterscheidet also. Eine Zusage ist das nicht: Sind nur leere Tabs offen, kann der Compositor der größte sein.
+  Grenzen: `/proc/<pid>/oom_score_adj` gibt es nicht; Ladybird setzt es nicht. Von den Systemaufrufen machen nur
+  zwei Arten Platz, beide mit höchstens einem Opfer je Versuch und nie mit dem eigenen Prozess: `clone` für den Kernelstapel eines Threads (bis zu drei Versuche)
+  und Aufrufe, die Puffer des Programms füllen (`read`, `readv`, `pread64`, `preadv`, `recvfrom`, `recvmsg`, `getdents64`, `getrandom`), an ihrem Anfang, wenn
+  weniger als 1 MiB über der Reserve frei ist (`MakeRoomForCall`). Half eine Sammlung oder ein Opfer, macht für 250 ms kein Aufruf des Laufs mehr Platz; kam
+  niemand in Frage, pausiert dieser Prozess eine Sekunde. Ein Aufruf, der beginnt, während ein Prozess endet, wartet vorher auf dessen Speicher, außer
+  `munmap`, `madvise` und `exit`. Gibt der Prozess ihn nicht her, gilt die Frist von 500 Scheiben für ihn einmal, danach wartet kein Aufruf mehr auf ihn.
+  `-EFAULT` beim Schreiben in eine neue Seite bleibt möglich: bei allen anderen Aufrufen, in der Pause, wenn der Speicher erst während des Aufrufs ausgeht,
+  wenn der Aufruf mehr als den Abstand braucht oder es kein Opfer gibt; `fork` und `execve` können nahe der Reserve weiter mit `-EAGAIN` oder `-ENOMEM` scheitern.
+  Mit 512 MiB bleibt Ladybird offen, aber ohne Nutzen: Es startet beendete WebContent-Prozesse neu, und sie werden wieder Opfer, solange der Browser offen
+  ist. Die Zahl wächst deshalb mit der Laufzeit (37 bis 89 Opfer in den ersten Minuten); alle Tabs blieben leer.
 - Deskriptoren 0–2: `TerminalDescriptor` schreibt zeilenweise ins Terminal (UTF-8 erst am Zeilenende, Zeilen über 4096 Bytes werden geteilt); weitere Nummern sind Dateien (V8).
   Lesen (fd 0) über `LinuxTerminalSession`: Enter-Zeilen des Fensters mit `\n`, Strg+D Eingabeende; ohne Sitzung (Gastprobe) leer wie `/dev/null`.
   Wartet das Programm auf Eingabe, wird die angefangene Zeile (`> `) zur Eingabeaufforderung im Fenster. Ausgabe: ANSI-Folgen fallen weg (auch ESC mit
