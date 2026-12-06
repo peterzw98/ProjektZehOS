@@ -35,3 +35,7 @@ git -C "$tmp" apply --include='UI/ZehOS/ChromeBar.h' "$here/../../patches/ui-zeh
 git -C "$tmp" apply --include='UI/ZehOS/ChromeBar.h' "$here/../../patches/ui-zehos-10-zoom-dunkel-neuer-tab.patch"
 "$cxx" -std=c++20 -O2 -Wall -Wextra -Werror -I"$tmp/UI/ZehOS" "$here/test-zoom.cpp" -o "$tmp/test-zoom"
 "$tmp/test-zoom"
+# N7-B Paket 6: Zwischenablage der Adresszeile und Vollbild-Ausblendung (ChromeBar.h nach Patch 11).
+git -C "$tmp" apply --include='UI/ZehOS/ChromeBar.h' "$here/../../patches/ui-zehos-11-zwischenablage-vollbild.patch"
+"$cxx" -std=c++20 -O2 -Wall -Wextra -Werror -I"$tmp/UI/ZehOS" "$here/test-clipboard.cpp" -o "$tmp/test-clipboard"
+"$tmp/test-clipboard"

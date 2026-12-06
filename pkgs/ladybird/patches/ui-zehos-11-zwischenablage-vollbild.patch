@@ -1,0 +1,520 @@
+diff --git a/Services/Hub/Application.cpp b/Services/Hub/Application.cpp
+index 5c6f34dd..37ae68c2 100644
+--- a/Services/Hub/Application.cpp
++++ b/Services/Hub/Application.cpp
+@@ -276,24 +276,42 @@ void Application::display_update_check_result(WebView::UpdateCheckResult const&
+ 
+ void Application::set_clipboard_text(String text, ClipboardType type)
+ {
+-    if (auto* ui = ConnectionFromUI::the())
++    if (auto* ui = ConnectionFromUI::the()) {
+         ui->async_app_set_clipboard_text(move(text), type);
+-    else
+-        WebView::Application::set_clipboard_text(move(text), type);
++        return;
++    }
++    if (m_host)
++        m_host->set_clipboard_text(text.bytes_as_string_view());
++    WebView::Application::set_clipboard_text(move(text), type);
+ }
+ 
+ void Application::insert_clipboard_item(Web::Clipboard::SystemClipboardItem item)
+ {
+-    if (auto* ui = ConnectionFromUI::the())
++    if (auto* ui = ConnectionFromUI::the()) {
+         ui->async_app_insert_clipboard_item(move(item));
+-    else
+-        WebView::Application::insert_clipboard_item(move(item));
++        return;
++    }
++    if (m_host) {
++        for (auto const& representation : item.system_clipboard_representations) {
++            if (representation.name == "text/plain"sv) {
++                if (auto const* data = representation.data.get_pointer<ByteString>())
++                    m_host->set_clipboard_text(data->view());
++            }
++        }
++    }
++    WebView::Application::insert_clipboard_item(move(item));
+ }
+ 
+ void Application::read_clipboard_text(ClipboardType type, Function<void(Utf16String)> on_read) const
+ {
+     auto* ui = ConnectionFromUI::the();
+     if (!ui) {
++        if (m_host) {
++            if (auto text = m_host->clipboard_text(); text.has_value() && !text->is_empty()) {
++                on_read(Utf16String::from_utf8(text->view()));
++                return;
++            }
++        }
+         WebView::Application::read_clipboard_text(type, move(on_read));
+         return;
+     }
+@@ -312,6 +330,26 @@ void Application::read_clipboard_item(Function<void(Web::Clipboard::SystemClipbo
+ {
+     auto* ui = ConnectionFromUI::the();
+     if (!ui) {
++        if (m_host) {
++            // Die Ablage des Systems gilt nur fuer nichtleeren Text (leer: prozessinterne Ablage mit Bild/HTML bleibt). Hat die prozessinterne Ablage denselben Text, behaelt sie ihre weiteren Darstellungen.
++            if (auto text = m_host->clipboard_text(); text.has_value() && !text->is_empty()) {
++                auto item = WebView::Application::clipboard_item();
++                bool same = false;
++                for (auto const& representation : item.system_clipboard_representations) {
++                    if (representation.name == "text/plain"sv) {
++                        if (auto const* data = representation.data.get_pointer<ByteString>())
++                            same = *data == *text;
++                    }
++                }
++                if (!same) {
++                    item = Web::Clipboard::SystemClipboardItem {
++                        .system_clipboard_representations = { { .name = "text/plain"_string, .data = *text } },
++                    };
++                }
++                on_read(move(item));
++                return;
++            }
++        }
+         WebView::Application::read_clipboard_item(move(on_read));
+         return;
+     }
+diff --git a/Services/Hub/Application.h b/Services/Hub/Application.h
+index 435a9caa..86a5c1fe 100644
+--- a/Services/Hub/Application.h
++++ b/Services/Hub/Application.h
+@@ -29,6 +29,10 @@ public:
+     virtual Optional<ErrorOr<ByteString>> download_directory() const { return {}; }
+     // N7-B Paket 1: Ein Frontend ohne UI-Prozess legt selbst den Tab an (Mittelklick, Strg+Klick auf Links).
+     virtual Optional<WebView::ViewImplementation&> open_blank_new_tab(Web::HTML::ActivateTab, WebView::ViewImplementation const*) { return {}; }
++    // N7-B Paket 6: systemweite Zwischenablage (nur text/plain) fuer ein Frontend ohne UI-Prozess. false/leer: nicht verfuegbar,
++    // dann bleibt die prozessinterne Ablage.
++    virtual bool set_clipboard_text(StringView) { return false; }
++    virtual Optional<ByteString> clipboard_text() { return {}; }
+     virtual Optional<String> ui_font_family() const = 0;
+     virtual Web::CSS::PreferredColorScheme interface_color_scheme() const = 0;
+     virtual Optional<String> system_font_family() const = 0;
+diff --git a/UI/ZehOS/Chrome.cpp b/UI/ZehOS/Chrome.cpp
+index 42ac96d4..6c5a913a 100644
+--- a/UI/ZehOS/Chrome.cpp
++++ b/UI/ZehOS/Chrome.cpp
+@@ -116,6 +116,35 @@ bool Chrome::handle_key(Hub::View& view, Web::KeyEvent const& event)
+     using Key = ChromeBar::Key;
+     auto key = event.key;
+     auto modifiers = event.modifiers;
++    if (key == Key_F11 && modifiers == Mod_None) {
++        if (!event.repeat)
++            m_fullscreen_toggle = true;
++        return true;
++    }
++    // Im Vollbild gehoert die Tastatur der Seite.
++    if (m_bar.hidden())
++        return false;
++    // N7-B Paket 6: Strg+C/X/V in der offenen Adresszeile; sonst bearbeitet die Seite (LibWeb) die Zwischenablage selbst.
++    if (modifiers == Mod_Ctrl && (key == Key_C || key == Key_X || key == Key_V) && m_bar.field_editing()) {
++        if (event.repeat)
++            return true;
++        if (key == Key_V) {
++            if (on_paste) {
++                on_paste([this](std::string_view text) {
++                    std::vector<uint32_t> code_points;
++                    for (auto code_point : Utf8View(StringView(text.data(), text.size())))
++                        code_points.push_back(code_point);
++                    m_bar.paste(code_points);
++                });
++            }
++        } else if (auto copied = m_bar.copy(key == Key_X); !copied.empty() && on_copy) {
++            StringBuilder utf8;
++            for (auto code_point : copied)
++                utf8.append_code_point(code_point);
++            on_copy(std::string_view(utf8.string_view().characters_without_null_termination(), utf8.string_view().length()));
++        }
++        return true;
++    }
+     if (m_bar.level() == ChromeLevel::P3 && key == Key_D && modifiers == Mod_Ctrl) {
+         if (!event.repeat)
+             toggle_bookmark(view);
+@@ -187,6 +216,8 @@ bool Chrome::handle_key(Hub::View& view, Web::KeyEvent const& event)
+ 
+ bool Chrome::handle_mouse(Hub::View& view, int x, int y, u8 zehos_event_type, u8 buttons)
+ {
++    if (m_bar.hidden())
++        return false;
+     if (m_bar.level() == ChromeLevel::P3) {
+         if (handle_download_mouse(x, y, zehos_event_type, buttons))
+             return true;
+@@ -268,8 +299,19 @@ void Chrome::run(Hub::View& view, ChromeBar::Command command)
+     }
+ }
+ 
++void Chrome::set_hidden(bool hidden)
++{
++    if (m_bar.hidden() == hidden)
++        return;
++    dismiss();
++    m_bar.set_hidden(hidden);
++    m_cache_valid = false;
++}
++
+ void Chrome::paint(u32* pixels, int width, int rows, int stride) const
+ {
++    if (m_bar.hidden())
++        return;
+     int chrome_rows = height();
+     if (width <= 0 || rows < chrome_rows)
+         return;
+@@ -331,7 +373,7 @@ void Chrome::dismiss()
+ bool Chrome::handle_tab_key(Web::KeyEvent const& event, TabCommand& command)
+ {
+     using namespace Web::UIEvents;
+-    if (m_tabs.empty())
++    if (m_tabs.empty() || m_bar.hidden())
+         return false;
+     if (event.modifiers == Mod_Ctrl) {
+         switch (event.key) {
+@@ -394,6 +436,8 @@ Draw::Rect Chrome::tab_menu(int width, int rows) const
+ 
+ bool Chrome::handle_tab_mouse(int x, int y, u8 type, int code, TabCommand& command)
+ {
++    if (m_bar.hidden())
++        return false;
+     Tabs::Layout layout(m_tab_width, m_tabs.size(), m_active_tab);
+     auto menu = tab_menu(m_tab_width, m_tab_rows);
+     auto over_tabs = x >= 0 && x < m_tab_width && y >= 0 && y < Tabs::Layout::height;
+diff --git a/UI/ZehOS/Chrome.h b/UI/ZehOS/Chrome.h
+index af83f320..e846d684 100644
+--- a/UI/ZehOS/Chrome.h
++++ b/UI/ZehOS/Chrome.h
+@@ -7,7 +7,10 @@
+ #include "ChromeBar.h"
+ #include "ChromeBookmarks.h"
+ #include "ChromeTabs.h"
++#include <functional>
+ #include <memory>
++#include <string_view>
++#include <utility>
+ #include <Hub/View.h>
+ #include <LibWebView/FileDownloader.h>
+ #include <LibWebCommon/Page/InputEvent.h>
+@@ -25,6 +28,12 @@ public:
+     bool handle_mouse(Hub::View&, int x, int y, u8 zehos_event_type, u8 buttons);  // true: y < height()
+     bool editing() const { return m_bar.editing(); }                               // offene Zeile <=> Zeigerfang
+     bool take_redraw();
++    // N7-B Paket 6: Vollbild (F11) und Zwischenablage der Adresszeile. Ohne Leiste ist height() 0; main.cpp ruft nach set_hidden die Seitengroesse neu ab.
++    void set_hidden(bool);
++    bool hidden() const { return m_bar.hidden(); }
++    bool take_fullscreen_toggle() { return std::exchange(m_fullscreen_toggle, false); }
++    std::function<void(std::string_view)> on_copy;                         // UTF-8, nie leer
++    std::function<void(std::function<void(std::string_view)>)> on_paste;   // liefert UTF-8 (ggf. synchron) an den Aufrufer
+     void paint(u32* pixels, int width, int rows, int stride) const;                // Zeilen 0 .. height()-1, Sprechblase darunter
+ 
+     // Ergaenzungen zum Plan: Ladebalken weiterschalten (16-ms-Takt des Frontends) und Zeile schliessen (ZEHOS_EV_RESET).
+@@ -68,6 +77,7 @@ private:
+     Draw::Rect download_panel(size_t count, int width, int rows) const;
+     Draw::Rect download_row(Draw::Rect panel, size_t index) const;
+ 
++    bool m_fullscreen_toggle { false };
+     bool m_dark { false };  // Strg+Umschalt+D; Paket 3 (Einstellungsseite) uebernimmt den Schalter
+     bool m_download_panel_open { false };
+     int m_download_directory_error { 0 };
+diff --git a/UI/ZehOS/ChromeBar.h b/UI/ZehOS/ChromeBar.h
+index eb89ce19..d0855ce5 100644
+--- a/UI/ZehOS/ChromeBar.h
++++ b/UI/ZehOS/ChromeBar.h
+@@ -80,7 +80,45 @@ public:
+             return {};
+         return { right - 52, bar_top() + 10, 52, 24 };
+     }
+-    int height() const { return m_level == ChromeLevel::P1 ? 44 : m_level == ChromeLevel::P2 ? 84 : 116; }
++    // N7-B Paket 6: Im Vollbild gibt es keine Leiste (Hoehe 0).
++    int height() const { return m_hidden ? 0 : m_level == ChromeLevel::P1 ? 44 : m_level == ChromeLevel::P2 ? 84 : 116; }
++    bool hidden() const { return m_hidden; }
++    void set_hidden(bool hidden)
++    {
++        if (m_hidden == hidden)
++            return;
++        m_hidden = hidden;
++        m_redraw = true;
++    }
++    // Zwischenablage der Adresszeile: die Auswahl ist alles oder nichts. Leer = nichts kopiert.
++    bool field_editing() const { return m_editing && m_focus == Part::Field; }
++    std::vector<uint32_t> copy(bool cut)
++    {
++        if (!field_editing() || !m_selected)
++            return {};
++        auto copied = m_text;
++        if (cut) {
++            m_text.clear(), m_cursor = 0, m_selected = false, m_invalid = false;
++            m_redraw = true;
++        }
++        return copied;
++    }
++    void paste(std::vector<uint32_t> const& code_points)
++    {
++        if (!field_editing())
++            return;
++        if (m_selected)
++            m_text.clear(), m_cursor = 0, m_selected = false;
++        for (auto code_point : code_points) {
++            // Zeilenumbrueche und andere Steuerzeichen fallen weg, die Zeile bleibt einzeilig.
++            if (code_point < 32 || code_point == 127 || m_text.size() >= max_text)
++                continue;
++            m_text.insert(m_text.begin() + static_cast<long>(m_cursor), code_point);
++            ++m_cursor;
++        }
++        m_invalid = false;
++        m_redraw = true;
++    }
+     int bar_top() const { return m_level == ChromeLevel::P1 ? 0 : 40; }
+     void set_download_button_visible(bool visible)
+     {
+@@ -583,6 +621,7 @@ private:
+     std::vector<uint32_t> m_reason;
+     size_t m_cursor { 0 };
+     int m_scroll { 0 };
++    bool m_hidden { false };
+     bool m_editing { false };
+     bool m_selected { false };
+     bool m_invalid { false };
+diff --git a/UI/ZehOS/main.cpp b/UI/ZehOS/main.cpp
+index 2083f45c..188e4146 100755
+--- a/UI/ZehOS/main.cpp
++++ b/UI/ZehOS/main.cpp
+@@ -30,6 +30,11 @@
+ #include <thread>
+ #include <zehos/zehos.h>
+ 
++// N7-B Paket 6: Zwischenablage und Vollbild brauchen die Geraetenummern und Ereignisse aus libzehos API 2.
++#if !defined(ZEHOS_API_VERSION) || ZEHOS_API_VERSION < 2
++#    error "UI/ZehOS braucht libzehos-dev API 2 (ZEHOS_API_VERSION >= 2)"
++#endif
++
+ namespace {
+ 
+ using ZehOS::Chrome;
+@@ -101,9 +106,14 @@ struct InputBatch {
+     size_t size { 0 };
+     Optional<Gfx::IntSize> viewport;
+     Optional<zehos_event> confirmed_frame;
++    Optional<bool> fullscreen;  // letzter Stand aus ZEHOS_EV_FULLSCREEN
+ 
+     void append(zehos_event event)
+     {
++        if (event.type == ZEHOS_EV_FULLSCREEN) {
++            fullscreen = event.code != 0;
++            return;
++        }
+         if (event.type == ZEHOS_EV_RESIZE) {
+             if (event.x > 0 && event.x <= ZEHOS_MAX_WIDTH && event.y > 0 && event.y <= ZEHOS_MAX_HEIGHT)
+                 viewport = Gfx::IntSize { event.x, event.y };
+@@ -358,9 +368,38 @@ public:
+         m_input.size = 0;
+         m_input.viewport.clear();
+         m_input.confirmed_frame.clear();
++        m_input.fullscreen.clear();
+         return batch;
+     }
+ 
++    // N7-B Paket 6: Zwischenablage und Vollbild aus dem Hauptthread. Der Kernel sperrt nur kurz (PRESENT wartet ausserhalb); nach dem
++    // Ende des Workers ist der fd zu (-EBADF). shortcut: Rennen zwischen m_done und zehos_close, wenn das Fenster genau jetzt schliesst.
++    int clipboard_probe() const { return m_done.load() ? -EBADF : zehos_clipboard_get(m_fd, nullptr, 0); }
++    int set_clipboard(StringView text) const { return m_done.load() ? -EBADF : zehos_clipboard_set(m_fd, text.characters_without_null_termination(), text.length()); }
++    int set_fullscreen(bool on) const { return m_done.load() ? -EBADF : zehos_fullscreen(m_fd, on ? 1 : 0); }
++    Optional<ByteString> clipboard() const
++    {
++        if (m_done.load())
++            return {};
++        // Die Ablage kann zwischen Laengenabfrage und Lesen wachsen: einmal mit der neuen Laenge wiederholen.
++        Vector<char> buffer;
++        for (int attempt = 0; attempt < 2; ++attempt) {
++            auto length = zehos_clipboard_get(m_fd, nullptr, 0);
++            if (length < 0 || buffer.try_resize(static_cast<size_t>(length)).is_error())
++                return {};
++            auto read = zehos_clipboard_get(m_fd, buffer.data(), buffer.size());
++            if (read < 0)
++                return {};
++            if (static_cast<size_t>(read) <= buffer.size()) {
++                StringView text { buffer.data(), static_cast<size_t>(read) };
++                if (!Utf8View(text).validate())
++                    return {};
++                return ByteString(text);
++            }
++        }
++        return {};
++    }
++
+     void present_blank(Gfx::IntSize size, Chrome const& chrome)
+     {
+         std::lock_guard lock(m_lock);
+@@ -455,7 +494,7 @@ private:
+         // Fuer alte Kernel bleibt die vorsichtige Sperre erhalten. Typ 11 liefert die Reihenfolge direkt.
+         discard_pointer_down = !m_has_frame_confirmation
+             && (discard_pointer_down || (m_pointer_viewport.has_value() && *m_pointer_viewport != displayed_size));
+-        if (input.size || input.viewport.has_value()) {
++        if (input.size || input.viewport.has_value() || input.fullscreen.has_value()) {
+             std::lock_guard lock(m_lock);
+             for (size_t i = 0; i < input.size; ++i) {
+                 if (!discard_pointer_down || input.events[i].type != ZEHOS_EV_BUTTON_DOWN)
+@@ -464,6 +503,8 @@ private:
+             // Ein Reset verwirft Eingabe. Die zuletzt gemeldete Inhaltsgröße bleibt gültig.
+             if (input.viewport.has_value())
+                 m_input.viewport = *input.viewport;
++            if (input.fullscreen.has_value())
++                m_input.fullscreen = input.fullscreen;
+         }
+         return 0;
+     }
+@@ -577,7 +618,22 @@ public:
+     Web::CSS::PreferredColorScheme interface_color_scheme() const override { return Web::CSS::PreferredColorScheme::Light; }
+     Optional<String> system_font_family() const override { report("system_font_family"sv); return {}; }
+     bool supports_picture_in_picture() const override { return unsupported("picture_in_picture"sv); }
+-    bool supports_clipboard_type(WebView::Application::ClipboardType) const override { return unsupported("clipboard"sv); }
++    // N7-B Paket 6: Text-Ablage ueber ZehOS (Kernel ab API 2); sonst bleibt die prozessinterne Ablage.
++    bool supports_clipboard_type(WebView::Application::ClipboardType type) const override
++    {
++        if (type == WebView::Application::ClipboardType::Text && m_clipboard_supported)
++            return true;
++        return unsupported("clipboard"sv);
++    }
++    bool set_clipboard_text(StringView text) override { return m_presentation && m_presentation->set_clipboard(text) == 0; }
++    Optional<ByteString> clipboard_text() override { return m_presentation ? m_presentation->clipboard() : Optional<ByteString> {}; }
++    void set_presentation(Presentation* presentation)
++    {
++        m_presentation = presentation;
++        // -ENOTTY: Kernel vor API 2. Alles andere (auch -EAGAIN ohne Fokus) heisst: der Aufruf existiert.
++        m_clipboard_supported = presentation && presentation->clipboard_probe() != -ENOTTY;
++    }
++    bool clipboard_supported() const { return m_clipboard_supported; }
+     bool supports_system_menu_bar() const override { return unsupported("system_menu_bar"sv); }
+     bool supports_vertical_tabs() const override { return unsupported("vertical_tabs"sv); }
+     bool supports_private_browsing_windows() const override { return unsupported("private_browsing_windows"sv); }
+@@ -603,6 +659,8 @@ private:
+     }
+ 
+     Chrome* m_chrome { nullptr };
++    Presentation* m_presentation { nullptr };
++    bool m_clipboard_supported { false };
+     mutable HashTable<StringView> m_reported;
+ };
+ 
+@@ -644,7 +702,19 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+     Presentation presentation(fd);
+     Chrome chrome(ZehOS::ChromeLevel::P3);
+     host.set_chrome(&chrome);
++    host.set_presentation(&presentation);
+     chrome.set_tab_area(size.width(), size.height());
++    // N7-B Paket 6: Adresszeile: Strg+C/X/V ueber dieselbe Ablage wie die Seite (Hub::Application, ZehOS-Kernel oder prozessintern).
++    chrome.on_copy = [&](std::string_view text) {
++        if (auto copied = String::from_utf8(StringView(text.data(), text.size())); !copied.is_error())
++            static_cast<WebView::Application&>(*application).set_clipboard_text(copied.release_value(), WebView::Application::ClipboardType::Text);
++    };
++    chrome.on_paste = [&](std::function<void(std::string_view)> deliver) {
++        static_cast<WebView::Application const&>(*application).read_clipboard_text(WebView::Application::ClipboardType::Text, [deliver = std::move(deliver)](Utf16String text) {
++            auto utf8 = text.to_well_formed_utf8();
++            deliver(std::string_view(utf8.bytes_as_string_view().characters_without_null_termination(), utf8.bytes_as_string_view().length()));
++        });
++    };
+     InputTranslator input(chrome);
+     auto& loop = Core::EventLoop::current();
+     // Vorlaeufige Obergrenze fuer B4. Die Gastmessung mit drei Tabs bleibt Teil der Abnahme.
+@@ -659,6 +729,23 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+         view.set_window_size(size);
+         view.set_viewport(page_size(size, chrome).to_type<Web::DevicePixels>(), 1.0);
+     };
++    // N7-B Paket 6: Vollbild. window_fullscreen gibt der Kernel vor (ZEHOS_EV_FULLSCREEN); fullscreen_view ist der Tab, dessen Seite
++    // Element-Vollbild verlangt hat. Esc und F4 beendet ZehOS selbst (Textshell), der Kernel meldet dann 0.
++    bool window_fullscreen = false;
++    bool user_fullscreen = false;  // per F11 eingeschaltet: ein Seiten-Vollbild beendet es nicht
++    Hub::View* fullscreen_view = nullptr;
++    auto end_page_fullscreen = [&](bool tell_page) {
++        if (auto* view = exchange(fullscreen_view, nullptr)) {
++            if (tell_page)
++                view->exit_fullscreen();
++            view->set_is_fullscreen(Web::ViewportIsFullscreen::No);
++        }
++    };
++    auto leave_fullscreen = [&] {
++        end_page_fullscreen(true);
++        if (window_fullscreen)
++            presentation.set_fullscreen(false);
++    };
+     auto refresh = [&] {
+         if (closing)
+             return;
+@@ -687,6 +774,8 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+         chrome.update(views[active]->current_state());
+     };
+     auto activate = [&](size_t index) {
++        if (index != active && window_fullscreen)
++            leave_fullscreen();
+         if (index != active) {
+             auto& previous = *views[active];
+             input.release_delivered(previous);
+@@ -723,6 +812,26 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+             outln("ZEHOS_TITLE {}", title);
+         };
+         view.on_loading_state_change = [&](bool) { refresh(); };
++        // N7-B Paket 6: Nur der sichtbare Tab geht ins Vollbild (wie Qt); ohne Kernelunterstuetzung lehnt der Browser ab.
++        view.on_fullscreen_window = [&, origin = &view] {
++            if (closing || origin != views[active] || (!window_fullscreen && presentation.set_fullscreen(true) < 0)) {
++                origin->deny_fullscreen_window();
++                return;
++            }
++            if (fullscreen_view && fullscreen_view != origin)
++                end_page_fullscreen(true);
++            fullscreen_view = origin;
++            // Schon im Vollbild (F11): die Seite erfaehrt es sofort, sonst mit ZEHOS_EV_FULLSCREEN 1.
++            if (window_fullscreen)
++                origin->set_is_fullscreen(Web::ViewportIsFullscreen::Yes);
++        };
++        view.on_exit_fullscreen_window = [&, origin = &view] {
++            if (fullscreen_view != origin)
++                return;
++            end_page_fullscreen(false);
++            if (!user_fullscreen)
++                presentation.set_fullscreen(false);
++        };
+         view.on_close = [&, id = view.view_id()] {
+             // Die View erst nach dem WebContent-Callback aus dem Hub entfernen.
+             pending_closes.append(id);
+@@ -856,6 +965,28 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+         input.dispatch(batch, active_view, apply_command);
+         if (closing)
+             return;
++        if (chrome.take_fullscreen_toggle()) {
++            if (window_fullscreen) {
++                user_fullscreen = false;
++                leave_fullscreen();
++            } else if (presentation.set_fullscreen(true) == 0) {
++                user_fullscreen = true;
++            }
++        }
++        // Zuerst der Vollbildwechsel (Leiste weg oder zurueck), dann die neue Fenstergroesse (ZEHOS_EV_RESIZE folgt dem Ereignis).
++        if (batch.fullscreen.has_value() && *batch.fullscreen != window_fullscreen) {
++            window_fullscreen = *batch.fullscreen;
++            chrome.set_hidden(window_fullscreen);
++            if (window_fullscreen) {
++                if (fullscreen_view)
++                    fullscreen_view->set_is_fullscreen(Web::ViewportIsFullscreen::Yes);
++            } else {
++                user_fullscreen = false;
++                end_page_fullscreen(true);
++            }
++            sync_size(active_view());
++            repaint = true;
++        }
+         if (batch.viewport.has_value() && *batch.viewport != size) {
+             size = *batch.viewport;
+             if (!input.has_frame_confirmation())
+@@ -902,9 +1033,12 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+         view->on_browser_history_traversal_complete = nullptr;
+         view->on_web_content_crashed = nullptr;
+         view->on_new_web_view = nullptr;
++        view->on_fullscreen_window = nullptr;
++        view->on_exit_fullscreen_window = nullptr;
+     }
+     application->destroy_all_views();
+     host.set_chrome(nullptr);
++    host.set_presentation(nullptr);
+     host.on_open_blank_tab = nullptr;
+     application->detach_from_host();
+     return result;

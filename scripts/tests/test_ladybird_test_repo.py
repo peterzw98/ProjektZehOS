@@ -97,7 +97,7 @@ class LadybirdTestRepoTests(unittest.TestCase):
         self.assertEqual(fields["entry"], entry)
         self.assertIn(entry, fields["exec"])
         self.assertIn(entry, programs)
-        self.assertIn("libzehos>=1.0.0-r1", fields["depends"])
+        self.assertIn("libzehos>=1.1.0-r1", fields["depends"])
         self.assertEqual(fields["link"]["usr/bin/ladybird"], "../lib/ladybird/bin/ladybird-zehos")
         self.assertEqual(fields["memory-mib"], self.builder.MEMORY_MIB)
         self.assertEqual(self.builder.MEMORY_MIB, 450)
