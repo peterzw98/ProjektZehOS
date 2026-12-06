@@ -332,6 +332,9 @@ public sealed class DesktopTests
 
         Assert.AreEqual(1, launched);
         Assert.AreEqual(notice ?? "", desktop.MenuStatus);
+        // Gehaltenes Enter vom Start des Symbols darf im gerade geöffneten Menü nichts starten.
+        if (opened) desktop.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Enter, IsRepeat: true));
+        Assert.AreEqual(0, desktop.Windows.Count);
         Assert.AreEqual(opened, desktop.CloseMenu());
     }
 

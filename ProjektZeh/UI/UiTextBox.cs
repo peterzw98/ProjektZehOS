@@ -91,7 +91,7 @@ internal sealed class UiTextBox(int maximumLength, bool multiline = false, bool 
                 followCursor = false;
                 return;
             }
-            if (!multiline && value.KeyCode == (byte)PhysicalKey.Enter) { Submitted?.Invoke(); return; }
+            if (!multiline && value.KeyCode == (byte)PhysicalKey.Enter) { if (!value.IsRepeat) Submitted?.Invoke(); return; }
         }
         if (readOnly) return;
         if (selectedAll && value.Type == InputEventType.KeyDown && !value.IsTextKey &&
