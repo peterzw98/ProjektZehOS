@@ -487,7 +487,7 @@ Programme selbst, N5-C). Loopback bleibt der V27-Weg oben. Netz bekommen nur Pak
 | `listen` | auf einem nach außen verbundenen Socket `-EINVAL` |
 
 **DNS ohne UDP nach außen:** Paketläufe sehen `/etc/resolv.conf` mit `nameserver 127.0.0.53`. Unter 127.0.0.53:53 antwortet ein Kerneldienst auf dem
-Loopback-UDP (V27): A über die Kernel-Auflösung (`CosmosNetworkService.Resolve`, Namensserver aus DHCP), AAAA und andere Typen leer (`NOERROR` ohne Eintrag);
+Loopback-UDP (V27; Ladybird fragt stattdessen 127.0.0.1:53: Jede Loopback-Adresse mit Port 53 geht an den Dienst, solange das Programm Port 53 nicht selbst gebunden hat, und die Antwort kommt von der angefragten Adresse): A über die Kernel-Auflösung (`CosmosNetworkService.Resolve`, Namensserver aus DHCP), AAAA und andere Typen leer (`NOERROR` ohne Eintrag);
 kann der Kernel den Namen nicht auflösen, `SERVFAIL` (musl: `EAI_AGAIN`), ohne `capability=net` `REFUSED`, ohne dass der Name den Kernel verlässt.
 Die Auflösung läuft in einem gemeinsamen Worker aller Läufe, nicht im `sendto` des Programms; höchstens 64 Anfragen warten, weitere verfallen wie verlorene Pakete.
 Ist die Warteschlange voll, fallen zuerst Anfragen inzwischen geschlossener Sockets heraus. Eine Wiederholung (gleiches Socket, gleiche Bytes) einer wartenden
