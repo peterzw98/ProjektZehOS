@@ -29,6 +29,7 @@ index 925f2b9d..435a9caa 100644
      virtual Web::CSS::PreferredColorScheme interface_color_scheme() const = 0;
      virtual Optional<String> system_font_family() const = 0;
 diff --git a/Services/Hub/View.cpp b/Services/Hub/View.cpp
+index ad46a20b..44cb2d83 100644
 --- a/Services/Hub/View.cpp
 +++ b/Services/Hub/View.cpp
 @@ -757,6 +757,8 @@ void View::prepare_page_for_navigable(WebView::WebContentPage& page)
@@ -309,10 +310,52 @@ index 7a8470b9..eb89ce19 100644
      std::vector<uint32_t> m_url;
      std::vector<uint32_t> m_text;
 diff --git a/UI/ZehOS/main.cpp b/UI/ZehOS/main.cpp
-index a66b79c0..849732b0 100755
+index a66b79c0..dabf3dfd 100755
 --- a/UI/ZehOS/main.cpp
 +++ b/UI/ZehOS/main.cpp
-@@ -563,6 +563,11 @@ public:
+@@ -380,7 +380,7 @@ public:
+         m_wake.notify_one();
+     }
+ 
+-    void did_present_frame(WebView::PageBackingStores::Frame const& displayed, Chrome const& chrome)
++    void did_present_frame(WebView::PageBackingStores::Frame const& displayed, Gfx::IntSize page, Chrome const& chrome)
+     {
+         if (!displayed.shared_image_buffer)
+             return;
+@@ -407,18 +407,23 @@ public:
+         std::lock_guard lock(m_lock);
+         if (m_done.load())
+             return;
+-        // Bild = Leiste (Zeilen 0 .. chrome_rows-1) und darunter die Seite.
+-        auto page_words = pitch / sizeof(u32) * static_cast<size_t>(height);
+-        auto chrome_words = pitch / sizeof(u32) * static_cast<size_t>(chrome_rows);
+-        if (auto result = m_pending.pixels.try_resize(chrome_words + page_words, true); result.is_error()) {
++        // Bild = Leiste (Zeilen 0 .. chrome_rows-1) und darunter die Seite. Unter Zoom ist das Seitenbild durch Rundung bis zu
++        // 2 px kleiner als die Sollgroesse: auf die Sollgroesse mit Weiss auffuellen.
++        auto copy_width = min(width, page.width());
++        auto copy_height = min(height, page.height());
++        auto stride = static_cast<size_t>(page.width());
++        auto total = stride * static_cast<size_t>(chrome_rows + page.height());
++        if (auto result = m_pending.pixels.try_resize(total, true); result.is_error()) {
+             warnln("ZehOS: Bildpuffer nicht verfuegbar: {}", result.error());
+             return;
+         }
+-        std::memcpy(m_pending.pixels.data() + chrome_words, bitmap->scanline(0), page_words * sizeof(u32));
+-        chrome.paint(m_pending.pixels.data(), width, chrome_rows + height, static_cast<int>(pitch / sizeof(u32)));
+-        m_pending.width = width;
+-        m_pending.height = chrome_rows + height;
+-        m_pending.stride = static_cast<int>(pitch / sizeof(u32));
++        std::fill_n(m_pending.pixels.data(), total, 0x00ffffff);
++        for (int row = 0; row < copy_height; ++row)
++            std::memcpy(m_pending.pixels.data() + (chrome_rows + row) * stride, bitmap->scanline(row), static_cast<size_t>(copy_width) * sizeof(u32));
++        chrome.paint(m_pending.pixels.data(), page.width(), chrome_rows + page.height(), page.width());
++        m_pending.width = page.width();
++        m_pending.height = chrome_rows + page.height();
++        m_pending.stride = page.width();
+         m_has_frame = true;
+         m_wake.notify_one();
+     }
+@@ -563,6 +568,11 @@ public:
          return ErrorOr<ByteString> { ByteString(StringView { directory.data(), directory.size() }) };
      }
      void set_chrome(Chrome* chrome) { m_chrome = chrome; }
@@ -324,7 +367,7 @@ index a66b79c0..849732b0 100755
      Optional<String> ui_font_family() const override { report("ui_font_family"sv); return {}; }
      Web::CSS::PreferredColorScheme interface_color_scheme() const override { return Web::CSS::PreferredColorScheme::Light; }
      Optional<String> system_font_family() const override { report("system_font_family"sv); return {}; }
-@@ -743,6 +748,27 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+@@ -743,6 +753,27 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
              return related.handle();
          };
      };
@@ -352,7 +395,20 @@ index a66b79c0..849732b0 100755
      Hub::View::InitialState state;
      state.system_theme = move(theme);
      state.local_backing_stores = true;
-@@ -872,6 +898,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+@@ -841,8 +872,10 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+         auto redraw = chrome.take_redraw();
+         if (exchange(repaint, false) || redraw) {
+             auto frame = views[active]->backing_stores().displayed_frame();
+-            if (frame.has_value() && frame->size == page_size(size, chrome))
+-                presentation.did_present_frame(*frame, chrome);
++            auto want = page_size(size, chrome);
++            if (frame.has_value() && frame->size.width() <= want.width() && frame->size.width() >= want.width() - 2
++                && frame->size.height() <= want.height() && frame->size.height() >= want.height() - 2)
++                presentation.did_present_frame(*frame, want, chrome);
+             else
+                 presentation.present_blank(size, chrome);
+         }
+@@ -872,6 +905,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
      }
      application->destroy_all_views();
      host.set_chrome(nullptr);
