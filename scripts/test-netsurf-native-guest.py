@@ -180,6 +180,9 @@ def main() -> int:
     parser.add_argument("--accel", choices=["tcg", "whpx", "kvm"], default="tcg")
     parser.add_argument("--wasm-package", type=Path, help="Ordner des Wasm-Pakets (netsurf.wasm, pages/ ...) fuer Schritt 7")
     args = parser.parse_args()
+    if args.wasm_package:
+        # N5-K Stufe 2 (#867): pkg installiert keine Wasm-Pakete mehr (install-local entfaellt); der v1-Teil ist nicht mehr pruefbar.
+        parser.error("--wasm-package entfaellt mit N5-K Stufe 2 (#867): Wasm-Pakete lassen sich nicht mehr installieren")
     tools = load("package_guest_tools", "test-wasm-doom-desktop.py")
     rechner = load("rechner_guest", "test-rechner-native-guest.py")
     work = ROOT / ".tools/netsurf-native-guest" / uuid.uuid4().hex[:12]

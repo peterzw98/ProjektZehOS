@@ -84,6 +84,9 @@ def main() -> int:
     parser.add_argument("--messen", type=int, default=0, metavar="SEKUNDEN",
                         help="nur Messung: ein Start, ohne Eingabe am Spawnpunkt, Messzeilen ausgeben (mindestens 70, 130 wie measure-wasm-frametimes.py)")
     args = parser.parse_args()
+    if args.wasm_package:
+        # N5-K Stufe 2 (#867): pkg installiert keine Wasm-Pakete mehr (install-local entfaellt); der v1-Teil ist nicht mehr pruefbar.
+        parser.error("--wasm-package entfaellt mit N5-K Stufe 2 (#867): Wasm-Pakete lassen sich nicht mehr installieren")
     if 0 < args.messen < 70:
         # 12 Berichte zu je 5 s plus der letzte (Pausenmenue) brauchen mehr als 60 s Laufzeit.
         parser.error("--messen braucht mindestens 70 Sekunden")

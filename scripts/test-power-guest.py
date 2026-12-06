@@ -416,13 +416,18 @@ def run_package(args, case: Path, spec: dict) -> None:
         storage.login(guest.qmp, run, first=args.root_first_setup)
         guest.to_textshell()
         written = write_file(guest, spec["write"], spec["id"])
+        # N5-K Stufe 2 (#867): nur noch native Pakete (Format 2) aus einem lokalen Repo-Ordner mit catalog2; die App laeuft
+        # als Linux-Programm und haelt /data (RunningAppReason "Linux-Programm laeuft").
         mark = guest.mark()
-        guest.qmp.line(f"pkg install-local {package['seedDir']}/{app}/{package['version']}")
-        tools.wait_serial(run, f"PKG {app} {package['version']} installiert.", 600, mark)
+        guest.qmp.line(f"pkg update --from {package['seedDir']}")
+        tools.wait_serial(run, "PKG Katalog geladen (Generation ", 300, mark)
+        mark = guest.mark()
+        guest.qmp.line(f"pkg install --from {package['seedDir']} {app}")
+        tools.wait_serial(run, f"PKG {app} {package['version']} installiert", 600, mark)
         to_desktop(guest)
         mark = guest.mark()
         launch(guest, app)
-        tools.wait_serial(run, f"APP {app} erstes Bild", 180, mark)
+        tools.wait_serial(run, f"LINUXRUN BEGIN /usr/bin/{app}", 180, mark)
         time.sleep(3)
         guest.qmp.shot(run / "app-laeuft.png")
         guest.to_textshell()
@@ -440,7 +445,7 @@ def run_package(args, case: Path, spec: dict) -> None:
         to_desktop(guest)
         mark = guest.mark()
         guest.qmp.click(*FIRST_WINDOW_CLOSE, *SCREEN)
-        tools.wait_serial(run, f"APP {app} beendet", 60, mark)
+        tools.wait_serial(run, "LINUXRUN END exit 0", 60, mark)
         print(f"  {app} ueber das Schliessen-Feld beendet", flush=True)
         guest.to_textshell()
         guest.power(spec["action"], expect_exit=True)
@@ -582,7 +587,7 @@ def main() -> int:
     parser.add_argument("--root-first-setup", action="store_true",
                         help="Root-Platte ohne Konto: Ersteinrichtung statt Anmeldung beim ersten Start")
     parser.add_argument("--package-repo", type=Path,
-                        help="P6: signiertes Paketverzeichnis (<id>/<version>, build-package.py package), passend zu "
+                        help="P6: signiertes Repo Format 2 (package2.py package/catalog, etwa musl und classicube), passend zu "
                              "-p:ZehOSPackageKeyPath des Payloads")
     parser.add_argument("--update-dir", type=Path,
                         help="P5: Ordner mit update-manifest.txt, update-manifest.sig und Kernel B (Update-Testschluessel)")

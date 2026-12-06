@@ -20,7 +20,9 @@ in das Manifest. Für lokale Tests ausschließlich einen eigenen Testschlüssel 
 Teil beim Kernelbuild mit `-p:ZehOSPackageKeyPath=<public.b64>` einbetten. Normale Builds behalten den
 bestehenden Herausgeberschlüssel. Schlüssel nie committen. Veröffentlichung bleibt ein gesonderter Auftrag.
 
-Nach dem Kopieren des signierten Paketordners auf eine isolierte Testplatte als Administrator:
+Bis N5-K Stufe 2 (#867) galt: nach dem Kopieren des signierten Paketordners auf eine isolierte Testplatte als Administrator
+(`pkg install-local` ist seitdem entfernt; NetSurf gibt es nur noch als natives Paket `pkgs/netsurf`, Prüfung
+`scripts/test-netsurf-native-guest.py`):
 
 ```text
 pkg install-local /data/pkgs/netsurf/1.0.0
