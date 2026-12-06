@@ -276,7 +276,7 @@ index eb89ce19..d0855ce5 100644
      bool m_selected { false };
      bool m_invalid { false };
 diff --git a/UI/ZehOS/main.cpp b/UI/ZehOS/main.cpp
-index 2083f45c..18068bf7 100755
+index 2083f45c..188e4146 100755
 --- a/UI/ZehOS/main.cpp
 +++ b/UI/ZehOS/main.cpp
 @@ -30,6 +30,11 @@
@@ -405,10 +405,10 @@ index 2083f45c..18068bf7 100755
 +    // N7-B Paket 6: Adresszeile: Strg+C/X/V ueber dieselbe Ablage wie die Seite (Hub::Application, ZehOS-Kernel oder prozessintern).
 +    chrome.on_copy = [&](std::string_view text) {
 +        if (auto copied = String::from_utf8(StringView(text.data(), text.size())); !copied.is_error())
-+            application->set_clipboard_text(copied.release_value(), WebView::Application::ClipboardType::Text);
++            static_cast<WebView::Application&>(*application).set_clipboard_text(copied.release_value(), WebView::Application::ClipboardType::Text);
 +    };
 +    chrome.on_paste = [&](std::function<void(std::string_view)> deliver) {
-+        application->read_clipboard_text(WebView::Application::ClipboardType::Text, [deliver = std::move(deliver)](Utf16String text) {
++        static_cast<WebView::Application const&>(*application).read_clipboard_text(WebView::Application::ClipboardType::Text, [deliver = std::move(deliver)](Utf16String text) {
 +            auto utf8 = text.to_well_formed_utf8();
 +            deliver(std::string_view(utf8.bytes_as_string_view().characters_without_null_termination(), utf8.bytes_as_string_view().length()));
 +        });
