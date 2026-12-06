@@ -1,8 +1,8 @@
 diff --git a/Services/Hub/Application.cpp b/Services/Hub/Application.cpp
-index 5c6f34dd..37ae68c2 100644
+index 5c6f34dd..2a810adc 100644
 --- a/Services/Hub/Application.cpp
 +++ b/Services/Hub/Application.cpp
-@@ -276,24 +276,42 @@ void Application::display_update_check_result(WebView::UpdateCheckResult const&
+@@ -276,24 +276,47 @@ void Application::display_update_check_result(WebView::UpdateCheckResult const&
  
  void Application::set_clipboard_text(String text, ClipboardType type)
  {
@@ -14,7 +14,8 @@ index 5c6f34dd..37ae68c2 100644
 +        return;
 +    }
 +    if (m_host)
-+        m_host->set_clipboard_text(text.bytes_as_string_view());
++        if (!m_host->set_clipboard_text(text.bytes_as_string_view()))
++            m_host->set_clipboard_text({}); // zu gross (-E2BIG) o.ae.: alten Text nicht stehen lassen
 +    WebView::Application::set_clipboard_text(move(text), type);
  }
  
@@ -28,12 +29,16 @@ index 5c6f34dd..37ae68c2 100644
 +        return;
 +    }
 +    if (m_host) {
++        // Ohne text/plain oder bei Fehler (zu gross): Ablage leeren, sonst kaeme der alte Text.
++        bool stored = false;
 +        for (auto const& representation : item.system_clipboard_representations) {
 +            if (representation.name == "text/plain"sv) {
 +                if (auto const* data = representation.data.get_pointer<ByteString>())
-+                    m_host->set_clipboard_text(data->view());
++                    stored = m_host->set_clipboard_text(data->view());
 +            }
 +        }
++        if (!stored)
++            m_host->set_clipboard_text({});
 +    }
 +    WebView::Application::insert_clipboard_item(move(item));
  }
@@ -51,7 +56,7 @@ index 5c6f34dd..37ae68c2 100644
          WebView::Application::read_clipboard_text(type, move(on_read));
          return;
      }
-@@ -312,6 +330,26 @@ void Application::read_clipboard_item(Function<void(Web::Clipboard::SystemClipbo
+@@ -312,6 +335,26 @@ void Application::read_clipboard_item(Function<void(Web::Clipboard::SystemClipbo
  {
      auto* ui = ConnectionFromUI::the();
      if (!ui) {
@@ -276,7 +281,7 @@ index eb89ce19..d0855ce5 100644
      bool m_selected { false };
      bool m_invalid { false };
 diff --git a/UI/ZehOS/main.cpp b/UI/ZehOS/main.cpp
-index 2083f45c..188e4146 100755
+index 2083f45c..37d983ab 100755
 --- a/UI/ZehOS/main.cpp
 +++ b/UI/ZehOS/main.cpp
 @@ -30,6 +30,11 @@
@@ -476,7 +481,7 @@ index 2083f45c..188e4146 100755
          view.on_close = [&, id = view.view_id()] {
              // Die View erst nach dem WebContent-Callback aus dem Hub entfernen.
              pending_closes.append(id);
-@@ -856,6 +965,28 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+@@ -856,6 +965,33 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
          input.dispatch(batch, active_view, apply_command);
          if (closing)
              return;
@@ -489,6 +494,11 @@ index 2083f45c..188e4146 100755
 +            }
 +        }
 +        // Zuerst der Vollbildwechsel (Leiste weg oder zurueck), dann die neue Fenstergroesse (ZEHOS_EV_RESIZE folgt dem Ereignis).
++        // Der Kernel meldet 0, obwohl nie 1 kam (Anfrage abgelehnt): wartende Seite nicht haengen lassen.
++        if (batch.fullscreen.has_value() && !*batch.fullscreen && !window_fullscreen && fullscreen_view) {
++            auto* view = exchange(fullscreen_view, nullptr);
++            view->deny_fullscreen_window();
++        }
 +        if (batch.fullscreen.has_value() && *batch.fullscreen != window_fullscreen) {
 +            window_fullscreen = *batch.fullscreen;
 +            chrome.set_hidden(window_fullscreen);
@@ -505,7 +515,7 @@ index 2083f45c..188e4146 100755
          if (batch.viewport.has_value() && *batch.viewport != size) {
              size = *batch.viewport;
              if (!input.has_frame_confirmation())
-@@ -902,9 +1033,12 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+@@ -902,9 +1038,12 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
          view->on_browser_history_traversal_complete = nullptr;
          view->on_web_content_crashed = nullptr;
          view->on_new_web_view = nullptr;
