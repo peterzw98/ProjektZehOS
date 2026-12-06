@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Gastprobe N3-F: native App ueber libzehos und /dev/zehos, gestartet aus dem Startmenue des ZehOS-Desktops unter QEMU.
 
-Das ISO muss mit -p:ZehOSLinuxRun=true (Menuestart nativer Apps; ueblich zusammen mit -p:ZehOSWasm=true wie
-scripts/test-package2-all.py) und dem oeffentlichen Gegenstueck von --key (ausschliesslich Testschluessel) in
+Das ISO muss mit -p:ZehOSLinuxRun=true (Menuestart nativer Apps; Vorgabe im Standardbau, braucht
+ZehOSPackages=true) und dem oeffentlichen Gegenstueck von --key (ausschliesslich Testschluessel) in
 -p:ZehOSPackageKeyPath gebaut sein. Das Skript baut scripts/zehos-window-probe.c mit musl-gcc statisch zusammen mit
 libzehos.c aus --libzehos (Standard pkgs/libzehos, Vertrag im N5-Plan) und legt zwei signierte v2-Pakete mit entry auf
 eine frische Datenplatte (qcow2 aus vvfat; vorhandene Images werden nicht gelesen):

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Gastprobe N3-B1: Paketdienst Format 2 (nativ) ueber "pkg install/upgrade/remove/resolve" und Paketindex im ZehOS-Desktop unter QEMU.
 
-Das ISO muss mit -p:ZehOSWasm=true und dem oeffentlichen Gegenstueck von --key (ausschliesslich Testschluessel) in
+Das ISO muss mit Paketdienst (ZehOSPackages, Vorgabe im Standardbau) und dem oeffentlichen Gegenstueck von --key (ausschliesslich Testschluessel) in
 -p:ZehOSPackageKeyPath gebaut sein. Das Skript baut mit scripts/package2.py zwei lokale Repositories auf einer frischen
 Datenplatte (qcow2 aus vvfat, vorhandene Images werden nicht gelesen):
   /data/repo1  musl 1.2.5-r1, libfoo 1.0.0-r1, app 1.0.0-r1 (Kette app -> libfoo -> musl), Katalog Generation 1

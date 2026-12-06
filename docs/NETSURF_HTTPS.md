@@ -15,11 +15,11 @@ sind mit **OFFEN** markiert. Bezug: [ROADMAP](../ROADMAP.md) 12.2, [NETWORK_TEST
   `ThirdParty/CosmosHttp/CertificateVerifier.cs`, Vertrauensanker sind die 113 Mozilla-Wurzeln (Stand 3.12.2026) aus der Ressource
   `ZehOS.TlsRoots`. Zufall kommt aus `CosmosSaltSource.Fill` (RDSEED, sonst RDRAND, kein Software-Rückfall), und
   UTC muss im Bereich 2026–2100 liegen. Eine Option zum Abschalten der Prüfung gibt es nicht.
-- **Wasm-Apps** erhalten über `zehos_v1.net_*` nur TCP. `WasmNetworkSession.Open` lehnt `flags != 0` mit `ENOTSUP`
-  (58) ab. Der gemeinsame Worker in `CosmosWasmNetworkConnector` bedient alle Verbindungen nacheinander und pumpt Bytes
-  nicht blockierend zwischen 64-KiB-Puffern und Socket. Das Zeitlimit von 10 s gilt von `net_open` bis zum
-  Verbindungsaufbau.
-- **NetSurf** meldet `https://` in `frontend/fetch_http.c` ausdrücklich als nicht unterstützt und ruft `net_open`
+- **Wasm-Apps** (damals; die Wasm-Laufzeit ist seit N5-K Stufe 2, #867, entfernt) erhielten über `zehos_v1.net_*` nur TCP.
+  `WasmNetworkSession.Open` lehnte `flags != 0` mit `ENOTSUP` (58) ab. Der gemeinsame Worker in `CosmosWasmNetworkConnector`
+  bediente alle Verbindungen nacheinander und pumpte Bytes nicht blockierend zwischen 64-KiB-Puffern und Socket. Das
+  Zeitlimit von 10 s galt von `net_open` bis zum Verbindungsaufbau.
+- **NetSurf** (Wasm-Port) meldete `https://` in `frontend/fetch_http.c` ausdrücklich als nicht unterstützt und rief `net_open`
   immer mit `flags = 0` auf. Der Linux-Prüfhost (damals `host/zehos_host_linux.c`) lehnt Flags ebenfalls mit `ENOTSUP` ab.
 
 ## Ziel und Nicht-Ziele
