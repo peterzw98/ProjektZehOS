@@ -20,11 +20,17 @@ internal sealed class Window
     /// <summary>Virtueller Desktop, auf dem das Fenster liegt.</summary>
     public int Workspace { get; internal set; }
     internal (int X, int Y, int Width, int Height) RestoreBounds { get; set; }
+    /// <summary>
+    /// #831 Paket 6: Bildschirmgröße im Vollbild, sonst <see langword="null"/>. Der Rahmen (X, Y, Width, Height) bleibt dabei unverändert,
+    /// damit das Fenster nach dem Vollbild ohne gespeicherte Zwischengröße wieder an seinem Platz steht.
+    /// </summary>
+    internal (int Width, int Height)? FullscreenSize { get; set; }
+    public bool IsFullscreen => FullscreenSize != null;
     public IApplication Application { get; }
-    public int ContentX => X + 1;
-    public int ContentY => Y + TitleHeight;
-    public int ContentWidth => Width - 2;
-    public int ContentHeight => Height - TitleHeight - 1;
+    public int ContentX => IsFullscreen ? 0 : X + 1;
+    public int ContentY => IsFullscreen ? 0 : Y + TitleHeight;
+    public int ContentWidth => FullscreenSize is { } size ? size.Width : Width - 2;
+    public int ContentHeight => FullscreenSize is { } size ? size.Height : Height - TitleHeight - 1;
 
     public Window(string title, int x, int y, int width, int height, IApplication application,
         int minimumWidth = 96, int minimumHeight = 64)
@@ -47,19 +53,30 @@ internal sealed class Window
         Application = application;
     }
 
-    public bool Contains(int x, int y) => x >= X && y >= Y && (long)x < (long)X + Width && (long)y < (long)Y + Height;
-    public bool ContainsContent(int x, int y) => Contains(x, y) && x >= ContentX &&
+    public bool Contains(int x, int y) => FullscreenSize is { } size
+        ? x >= 0 && y >= 0 && x < size.Width && y < size.Height
+        : x >= X && y >= Y && (long)x < (long)X + Width && (long)y < (long)Y + Height;
+    public bool ContainsContent(int x, int y) => IsFullscreen ? Contains(x, y) : Contains(x, y) && x >= ContentX &&
         x < X + Width - 1 && y >= ContentY && y < Y + Height - 1;
-    public bool ContainsClose(int x, int y) => x >= X + Width - 38 && x < X + Width - 2 &&
+    // Im Vollbild gibt es keine Titelleiste und damit keine Schaltflächen.
+    public bool ContainsClose(int x, int y) => !IsFullscreen && x >= X + Width - 38 && x < X + Width - 2 &&
         y >= Y + 4 && y < Y + TitleHeight - 4;
-    public bool ContainsMaximize(int x, int y) => x >= X + Width - 74 && x < X + Width - 38 &&
+    public bool ContainsMaximize(int x, int y) => !IsFullscreen && x >= X + Width - 74 && x < X + Width - 38 &&
         y >= Y + 4 && y < Y + TitleHeight - 4;
-    public bool ContainsMinimize(int x, int y) => x >= X + Width - 110 && x < X + Width - 74 &&
+    public bool ContainsMinimize(int x, int y) => !IsFullscreen && x >= X + Width - 110 && x < X + Width - 74 &&
         y >= Y + 4 && y < Y + TitleHeight - 4;
 
     public void Render(PixelSurface surface, byte[] font, int glyphWidth, int glyphHeight, bool active)
     {
         surface.ResetClip();
+        if (FullscreenSize is { } full)
+        {
+            // Ohne Rahmen, Schatten und Titel. Vollbild gibt es nur für native Fenster; deren Draw füllt die ganze Fläche schon selbst.
+            surface.SetClip(0, 0, full.Width, full.Height);
+            try { Application.Draw(surface, 0, 0, full.Width, full.Height, active); }
+            finally { surface.ResetClip(); }
+            return;
+        }
         // Fester Versatzschatten statt Unschaerfe; nur die sichtbaren Streifen fuellen, nicht die Fensterflaeche.
         int outer = UiPainter.Dark ? unchecked((int)0xff0c0f14) : unchecked((int)0xffaab4c1);
         int inner = UiPainter.Dark ? unchecked((int)0xff12161c) : unchecked((int)0xff98a3b1);
