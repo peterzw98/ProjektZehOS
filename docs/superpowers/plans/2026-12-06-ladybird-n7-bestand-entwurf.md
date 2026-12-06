@@ -2,7 +2,8 @@
 
 Stand 6. Dezember 2026, `master` @`ebdbe32d7`, Ladybird-Pin `6fba5b78`, veröffentlichtes Paket `ladybird 0.0.0-r2` (#885).
 Auftrag lead1 (#986): Bestandsaufnahme zu #830 (JIT) und #831 (Oberfläche); für #831 ein Entwurf (a) bestehende Leiste
-polieren und (b) neu: Einstellungen, Verlauf, Zoom, Vollbild. **Vorlage an Peter, vor jeder Umsetzung.**
+polieren und (b) neu: Einstellungen, Verlauf, Zoom, Vollbild. Peters Entscheidungen vom 6. Dezember (über lead1) stehen in Abschnitt 6
+und sind in die Abschnitte 1, 4 und 5 eingearbeitet.
 Gelesen wurden nur `master`, die Patches unter `pkgs/ladybird/patches/` und der Ladybird-Quelltext am Pin. Gebaut und im Gast
 ausgeführt wurde für dieses Dokument nichts.
 
@@ -15,17 +16,17 @@ ausgeführt wurde für dieses Dokument nichts.
 | A2 Kernellücken | entfallen: mprotect-Weg reicht, kein Kernelpatch | Plan N7-A, Folgerung aus B1–B12; Patch 0009 begrenzt `pkey_*` auf glibc |
 | A3 Bau | erledigt, Paket `0.0.0-r2` ist der JIT-Bau, JIT ab Werk an (Peter, #885) | `pkgs/ladybird/ABNAHME.md` „N7-A3“, `pkgs/ladybird/README.md` |
 | A4 Messung | erledigt, 69/69 Gastläufe (KVM smp1/smp4, TCG) | `docs/superpowers/specs/2026-12-04-ladybird-n7a4-messung.md` |
-| A5 Sicherheit | Bericht auf `master`, aber **veraltet**: nennt A4 und Peters Entscheidung noch als offen | `docs/superpowers/specs/2026-12-03-ladybird-n7a-sicherheit.md:34` |
+| A5 Sicherheit | Bericht nachgetragen (A4, „JIT an“, `memfd`) im PR zu diesem Dokument | `docs/superpowers/specs/2026-12-03-ladybird-n7a-sicherheit.md` |
 
 **Noch offen für den Abschluss von #830:**
 
-1. A5 nachziehen (Doku): A4-Ergebnis und Peters Freigabe „JIT an“ (#885) eintragen.
-2. **Entscheidung Peter:** Die Doppelabbildung einer `memfd` (eine Sicht RW, eine RX) ist seit 3. Dezember nur **vorläufig** erlaubt (N7-Plan, offene Frage 1). Der JIT braucht sie nicht (B6). Vorschlag: so lassen, bis ein Dienst sie braucht; dann neu entscheiden.
+1. A5 nachziehen (Doku): A4-Ergebnis und Peters Freigabe „JIT an“ (#885) eintragen. **Erledigt** im PR zu diesem Dokument.
+2. **Entscheidung Peter:** Die Doppelabbildung einer `memfd` (eine Sicht RW, eine RX) ist seit 3. Dezember nur **vorläufig** erlaubt (N7-Plan, offene Frage 1). Der JIT braucht sie nicht (B6). Vorschlag: so lassen, bis ein Dienst sie braucht; dann neu entscheiden. **Peter, 6. Dezember: vorläufig so lassen.**
 3. Nicht gemessen: Zahl der `mprotect`-Aufrufe und Abschüsse je Lauf (Ursache des Zuschlags bei `sort.js`, A4 Befund 2), `js.html` im Fenster, PSS. VMware, WHPX, Hardware offen (Sammelblock #925).
 4. Nebenbefund A4/7: `for` auf oberster Ebene in `js -c` endet mit `Maximum call stack size exceeded`, auch unter Linux. Upstream-Verhalten, nicht ZehOS.
 5. Aufräumen (Mensch): `task/lb-jit-paket-bau` (Runbook, 3 Commits, nicht gemergt; #866 ist geschlossen) und die gemergten `task/lb-n7-*`-Branches.
 
-**Empfehlung:** #830 nach den Punkten 1 und 2 schließen; Punkt 3 als Messpaket für einen Engineer, wenn gewünscht.
+**Empfehlung:** #830 nach dem Merge dieses Dokuments schließen (Punkte 1 und 2 erledigt); Punkt 3 als Messpaket für einen Engineer, wenn gewünscht.
 
 ## 2. #831 N7-B Oberfläche: Stand
 
@@ -64,10 +65,12 @@ Nicht vorgeschlagen: Favicons (bewusst ausgelassen, Plan B4), Animationen (Entwu
 
 - **Was Ladybird schon hat:** `about:settings` (`Base/res/ladybird/about-pages/settings.html`, `LibWebView/WebUI/SettingsUI.cpp`) und
   `WebView::Settings` mit JSON-Datei im Profil (`Settings::create(settings_path)`). Der Hub registriert die WebUI-Seiten (`Services/Hub/ConnectionFromUI.cpp:43`).
-- **Vorschlag:** `about:settings` aus Ladybird verwenden statt eigene Seiten zu zeichnen. Erreichbar über ein Menü „⋮“ rechts in der Werkzeugleiste
-  (32×32, neben dem Download-Knopf) und Strg+Komma. Speicherort `~/.ladybird/` wie Lesezeichen (Peter, Frage 3). ZehOS-eigene Einträge
-  (helles/dunkles Design, Startseite) kommen als kleiner Patch der Einstellungsseite dazu; Suchmaschine bleibt Google, Auswahl zeigt die 10 Anbieter aus `SearchEngine.cpp`.
-- **Zu prüfen (nicht belegt):** ob `about:settings` im ZehOS-Hub ohne Qt vollständig funktioniert und ob die Seite deutsch sein muss (Upstream ist englisch).
+- **Entscheidung Peter (6. Dezember):** eigene deutsche Seite, **nicht** `about:settings`. Die Seite folgt dem Stil der B2-Seiten
+  (`pkgs/ladybird/zehos-seiten/`), erreichbar über ein Menü „⋮“ rechts in der Werkzeugleiste (32×32, neben dem Download-Knopf) und Strg+Komma.
+  Einträge: helles/dunkles Design (a1), Startseite, Suchmaschine (Vorgabe Google, Auswahl aus den Anbietern in `SearchEngine.cpp`), Verlauf löschen (b2).
+  Gespeichert wird über `WebView::Settings` (JSON im Profil `~/.ladybird/`), damit Zoom je Host und Suchmaschine denselben Speicher nutzen.
+- **Offen für den Plan:** wie die eigene Seite die Werte liest und schreibt (eigene WebUI-Registrierung im Hub wie `SettingsUI` oder Frontend-Dialog);
+  entscheidet der Senior beim Planen nach dem Code am Pin.
 
 ### b2 Verlauf
 
@@ -91,8 +94,10 @@ Nicht vorgeschlagen: Favicons (bewusst ausgelassen, Plan B4), Animationen (Entwu
   neue Größe an native Fenster (`ZEHOS_EV_RESIZE`, `ui-zehos-4-groesse.patch`). Ladybird kennt Element-Vollbild (`on_fullscreen_window`,
   `view_fullscreen_window` in `HubClient.ipc:377`, `set_is_fullscreen`).
 - **Lücke:** Echtes Vollbild ohne Rahmen und Taskleiste gibt es im Desktop nicht; `libzehos` (`pkgs/libzehos/zehos.h`, API 1) hat keinen Aufruf dafür.
-- **Vorschlag, zwei Stufen:**
-  1. **F11 = maximieren** (vorhandener Weg, nur Frontend): Fenster füllt den Desktop, Rahmen bleibt. Klein.
+- **Entscheidung Peter (6. Dezember):** echtes Vollbild, für F11 und Element-Vollbild; F4 und Esc bleiben bei ZehOS. Stufe 1 entfällt als Ziel
+  und bleibt nur als möglicher Zwischenschritt.
+- **Umsetzung:**
+  1. ~~F11 = maximieren~~ (nur Zwischenschritt, kein eigenes Paket).
   2. **Echtes Vollbild** (Kernel, Opus): neuer `ioctl` `ZEHOS_IOC_FULLSCREEN` (additiv, `ZEHOS_API_VERSION` bleibt 1 oder wird 2, zu entscheiden), Desktop zeichnet nur noch dieses Fenster.
      F11 und Element-Vollbild (Videos, `requestFullscreen`) nutzen ihn. **F4 und Esc bleiben bei ZehOS** (Textshell-Recovery, `docs/regeln/CODE.md`); Esc beendet das Vollbild deshalb nicht, F11 schon.
      Gegenprobe: Recovery aus dem Vollbild, zweites Fenster, Schließen.
@@ -102,18 +107,22 @@ Nicht vorgeschlagen: Favicons (bewusst ausgelassen, Plan B4), Animationen (Entwu
 | Schritt | Inhalt | Rolle | Voraussetzung |
 | --- | --- | --- | --- |
 | 0 | #945 abschließen | Laser | — |
-| 1 | b3 Zoom, a1 Design-Schalter, a6 Mittelklick, b4.1 F11 maximieren | engineer | Freigabe Entwurf |
-| 2 | b2 Gastprobe SQLite-Verlauf | senior | — (kann sofort, ohne Freigabe des Entwurfs, nur Probe) |
-| 3 | b1 Einstellungen über `about:settings` + Menü „⋮“ | engineer | 1 |
+| 1 | b3 Zoom, a1 Design-Schalter, a6 Mittelklick | engineer | 0 |
+| 2 | b2 Gastprobe SQLite-Verlauf | senior | — (nur Probe, kann parallel zu 0) |
+| 3 | b1 eigene deutsche Einstellungsseite + Menü „⋮“ | engineer | 1 |
 | 4 | b2 Verlauf, dann a5 Vorschläge | engineer | 2 bestanden |
 | 5 | a3 Kontextmenü, a4 Suche in der Seite | engineer | 1 |
-| 6 | a2 Zwischenablage, b4.2 echtes Vollbild | senior (Kernel/`libzehos`) | eigener Plan |
+| 6 | a2 Zwischenablage systemweit, b4.2 echtes Vollbild (F11 und Element-Vollbild) | senior (Kernel/`libzehos`) | eigener Plan |
 
 Jedes Paket wie N7-B: eigene Patchdatei auf der vorigen (`ui-zehos-10-…`), Gasttest mit Pixelvergleich KVM smp1/smp4, TCG 1/1, F4/Esc-Recovery, zweites Fenster.
 
-## 6. Fragen an Peter
+## 6. Entscheidungen Peter (6. Dezember 2026, über lead1)
 
-1. Umfang (a) und (b) wie oben, oder Auswahl? Insbesondere: Zwischenablage (a2) und echtes Vollbild (b4.2) brauchen Kernelarbeit.
-2. Einstellungen: Upstream-Seite `about:settings` (englisch) übernehmen oder eigene deutsche Seite im Stil von B2?
-3. Vollbild: Reicht F11 = maximieren, oder echtes Vollbild ohne Rahmen?
-4. `memfd`-Doppelabbildung (#830, Punkt 2): vorläufige Erlaubnis dauerhaft machen?
+| Frage | Entscheidung |
+| --- | --- |
+| 1. Umfang | **alles** aus (a) und (b), einschließlich Kernelarbeit (a2 Zwischenablage, b4.2 echtes Vollbild) |
+| 2. Einstellungen | **eigene deutsche Seite**, nicht `about:settings` (b1) |
+| 3. Vollbild | **echtes Vollbild**: F11 und Element-Vollbild; F4 und Esc bleiben bei ZehOS (b4) |
+| 4. `memfd`-Doppelabbildung | **vorläufig so lassen**; A5-Bericht nachziehen (erledigt), dann schließt lead1 #830 |
+
+Reihenfolge wie Abschnitt 5; Schritt 0 (#945, Laser) zuerst.
