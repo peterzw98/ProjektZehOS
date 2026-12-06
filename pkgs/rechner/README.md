@@ -15,5 +15,5 @@ python3 scripts/test-rechner-native-guest.py --iso <iso> --key <private.pem> --b
 ```
 
 Mit `--wasm-package experiments/Rechner.Wasi/bin/package` (vorher `python3 experiments/Rechner.Wasi/build.py`) prüft dieselbe Probe das Upgrade
-vom Wasm-Paket v1 auf die native Version im laufenden Desktop (N5-H): erst startet das Menü v1, nach `pkg native install` die native
+vom Wasm-Paket v1 auf die native Version im laufenden Desktop (N5-H): erst startet das Menü v1, nach `pkg install rechner` (wählt mit LinuxRun nativ) die native
 Version, und `run --pkg rechner --wasm` öffnet weiter v1.

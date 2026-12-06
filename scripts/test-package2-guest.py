@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gastprobe N3-B1: Paketdienst v2 ueber "pkg native" und Paketindex im ZehOS-Desktop unter QEMU.
+"""Gastprobe N3-B1: Paketdienst Format 2 (nativ) ueber "pkg install/upgrade/remove/resolve" und Paketindex im ZehOS-Desktop unter QEMU.
 
 Das ISO muss mit -p:ZehOSWasm=true und dem oeffentlichen Gegenstueck von --key (ausschliesslich Testschluessel) in
 -p:ZehOSPackageKeyPath gebaut sein. Das Skript baut mit scripts/package2.py zwei lokale Repositories auf einer frischen
@@ -11,7 +11,7 @@ Ablauf: update, install (ganze Kette in einem Wechsel), resolve (Datei, Links, O
 Wurzelausbruch), update auf Generation 2, upgrade (Index wechselt), Neustart (Index aus active2 neu), remove,
 remove --unused. Jeder Schritt wartet auf seine serielle "PKG ..."-Zeile. Protokolle unter .tools/package2-guest/.
 
-N3-B2 (ISO zusaetzlich mit -p:ZehOSLinuxRun=true, sonst --no-run): Paket hello bringt ein winziges statisches ELF
+N3-B2 (das ISO braucht -p:ZehOSLinuxRun=true; ohne wuerde "pkg install" die nativen Pakete ablehnen, es gibt kein --no-run mehr): Paket hello bringt ein winziges statisches ELF
 (von diesem Skript erzeugt, kein Uebersetzer noetig), das seine Version ausgibt. "run --pkg" startet es aus dem Paketindex
 vor und nach einem Upgrade von hello (neuer Start sieht den neuen Stand) und nach dem Neustart; ein Pfad ohne Ausfuehrrecht
 und ein fehlender Pfad starten nicht.
@@ -107,34 +107,34 @@ def build_seed(key: Path, seed: Path, scratch: Path) -> None:
 
 
 STEPS_BEFORE_REBOOT = [
-    ("native update --from /data/repo1", "Katalog v2 geladen (Generation 1, 4 Pakete)."),
-    ("native install --from /data/repo1 app", "v2 installiert: musl 1.2.5-r1, libfoo 1.0.0-r1, app 1.0.0-r1."),
-    ("native install --from /data/repo1 hello", "v2 installiert: hello 1.0.0-r1."),
-    ("native resolve /usr/bin/app", "v2 resolve usr/bin/app: app 1.0.0-r1, 7 B, ausfuehrbar"),
-    ("native resolve /usr/bin/app-link", "v2 resolve usr/bin/app: app 1.0.0-r1"),
-    ("native resolve /usr/lib64/libc.so", "v2 resolve lib/ld-musl-x86_64.so.1: musl 1.2.5-r1, 8 B, ausfuehrbar"),
-    ("native resolve /USR/LIB/libfoo.so.1", "v2 resolve usr/lib/libfoo.so.1.0: libfoo 1.0.0-r1, 7 B, nicht ausfuehrbar"),
-    ("native resolve /usr/lib64", "v2 resolve usr/lib: Ordner"),
-    ("native resolve /usr/bin/fehlt", "v2 resolve: Nicht im Paketbestand"),
-    ("native resolve /usr/lib64/../../data", "v2 resolve: Kein kanonischer Pfad"),
-    ("native remove libfoo", "v2: Paket "),
-    ("native update --from /data/repo2", "Katalog v2 geladen (Generation 2, 4 Pakete)."),
-    ("native upgrade --from /data/repo2", "v2 aktualisiert: "),
-    ("native resolve /usr/lib64/libc.so", "v2 resolve lib/ld-musl-x86_64.so.1: musl 1.2.5-r2, 12 B, ausfuehrbar"),
+    ("update --from /data/repo1", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, 4 Pakete)."),
+    ("install --from /data/repo1 app", "app 1.0.0-r1 installiert (nativ, mit musl 1.2.5-r1, libfoo 1.0.0-r1)."),
+    ("install --from /data/repo1 hello", "hello 1.0.0-r1 installiert (nativ)."),
+    ("resolve /usr/bin/app", "resolve usr/bin/app: app 1.0.0-r1, 7 B, ausfuehrbar"),
+    ("resolve /usr/bin/app-link", "resolve usr/bin/app: app 1.0.0-r1"),
+    ("resolve /usr/lib64/libc.so", "resolve lib/ld-musl-x86_64.so.1: musl 1.2.5-r1, 8 B, ausfuehrbar"),
+    ("resolve /USR/LIB/libfoo.so.1", "resolve usr/lib/libfoo.so.1.0: libfoo 1.0.0-r1, 7 B, nicht ausfuehrbar"),
+    ("resolve /usr/lib64", "resolve usr/lib: Ordner"),
+    ("resolve /usr/bin/fehlt", "resolve: Nicht im Paketbestand"),
+    ("resolve /usr/lib64/../../data", "resolve: Kein kanonischer Pfad"),
+    ("remove libfoo", "Paket "),
+    ("update --from /data/repo2", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 2, 4 Pakete)."),
+    ("upgrade --from /data/repo2", "musl 1.2.5-r2, hello 1.0.0-r2 aktualisiert (nativ)."),
+    ("resolve /usr/lib64/libc.so", "resolve lib/ld-musl-x86_64.so.1: musl 1.2.5-r2, 12 B, ausfuehrbar"),
 ]
 STEPS_AFTER_REBOOT = [
-    ("native resolve /usr/lib/libc.so", "v2 resolve lib/ld-musl-x86_64.so.1: musl 1.2.5-r2, 12 B, ausfuehrbar"),
-    ("native resolve /usr/bin/app-link", "v2 resolve usr/bin/app: app 1.0.0-r1"),
-    ("native remove app", "v2 entfernt: app."),
-    ("native resolve /usr/bin/app", "v2 resolve: Nicht im Paketbestand"),
-    ("native remove hello", "v2 entfernt: hello."),
-    ("native remove --unused", "v2 entfernt: libfoo, musl."),
-    ("native remove --unused", "v2: nichts zu tun."),
+    ("resolve /usr/lib/libc.so", "resolve lib/ld-musl-x86_64.so.1: musl 1.2.5-r2, 12 B, ausfuehrbar"),
+    ("resolve /usr/bin/app-link", "resolve usr/bin/app: app 1.0.0-r1"),
+    ("remove app", "app entfernt (nativ)."),
+    ("resolve /usr/bin/app", "resolve: Nicht im Paketbestand"),
+    ("remove hello", "hello entfernt (nativ)."),
+    ("remove --unused", "libfoo, musl entfernt (nativ)."),
+    ("remove --unused", "Nichts zu tun (nativ)."),
 ]
 
 
 # N3-B2: (Befehl, erwartete Ausgabe als Text oder None, erwartetes Ende). Vor der Liste STEPS_BEFORE_REBOOT installiert
-# "native install hello" das Programm; RUN_AFTER_UPGRADE laeuft nach dem Upgrade, RUN_AFTER_REBOOT nach dem Neustart.
+# "install hello" das Programm; RUN_AFTER_UPGRADE laeuft nach dem Upgrade, RUN_AFTER_REBOOT nach dem Neustart.
 RUN_BEFORE_UPGRADE = [
     ("run --pkg /usr/bin/hello", "hallo r1\n", "exit 0"),
     ("run --pkg /usr/bin/hallo eins", "hallo r1\n", "exit 0"),
@@ -178,7 +178,6 @@ def main() -> int:
     parser.add_argument("--iso", type=Path, required=True)
     parser.add_argument("--key", type=Path, required=True, help="privater Testschluessel (PEM), oeffentlicher Teil im ISO")
     parser.add_argument("--accel", choices=["tcg", "whpx", "kvm"], default="tcg")
-    parser.add_argument("--no-run", action="store_true", help="ISO ohne -p:ZehOSLinuxRun=true: nur pkg native, kein run --pkg")
     args = parser.parse_args()
     tools = load_tools()
     work = ROOT / ".tools/package2-guest" / uuid.uuid4().hex[:12]
@@ -194,30 +193,27 @@ def main() -> int:
         guest.connect()
         guest.login(first=True)
         guest.shell()
-        upgrade = next(i for i, (command, _) in enumerate(STEPS_BEFORE_REBOOT) if command.startswith("native update --from /data/repo2"))
+        upgrade = next(i for i, (command, _) in enumerate(STEPS_BEFORE_REBOOT) if command.startswith("update --from /data/repo2"))
         run(tools, guest, STEPS_BEFORE_REBOOT[:upgrade])
         runs = 0
-        if not args.no_run:
-            for step in RUN_BEFORE_UPGRADE:
-                start(guest, *step)
-            for step in RUN_REFUSED:
-                refused(guest, *step)
-            runs += len(RUN_BEFORE_UPGRADE) + len(RUN_REFUSED)
+        for step in RUN_BEFORE_UPGRADE:
+            start(guest, *step)
+        for step in RUN_REFUSED:
+            refused(guest, *step)
+        runs += len(RUN_BEFORE_UPGRADE) + len(RUN_REFUSED)
         run(tools, guest, STEPS_BEFORE_REBOOT[upgrade:])
-        if not args.no_run:
-            for step in RUN_AFTER_UPGRADE:
-                start(guest, *step)
-            runs += len(RUN_AFTER_UPGRADE)
+        for step in RUN_AFTER_UPGRADE:
+            start(guest, *step)
+        runs += len(RUN_AFTER_UPGRADE)
         mark = guest.mark()
         guest.qmp.line("reboot")
         guest.wait("Desktop ist bereit", 240, mark)
         time.sleep(1)
         guest.login(first=False)
         guest.shell()
-        if not args.no_run:
-            for step in RUN_AFTER_REBOOT:
-                start(guest, *step)
-            runs += len(RUN_AFTER_REBOOT)
+        for step in RUN_AFTER_REBOOT:
+            start(guest, *step)
+        runs += len(RUN_AFTER_REBOOT)
         run(tools, guest, STEPS_AFTER_REBOOT)
         print(f"PACKAGE2_GUEST PASS {len(STEPS_BEFORE_REBOOT) + len(STEPS_AFTER_REBOOT)} Schritte, {runs} Starts; Protokolle: {work}", flush=True)
         return 0
