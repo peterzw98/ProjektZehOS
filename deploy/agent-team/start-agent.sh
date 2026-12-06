@@ -79,6 +79,8 @@ if not isinstance(plugins, dict):
     plugins = {}
 on = {"ponytail@ponytail"} | {o[len("plugin="):] for o in opts.split() if o.startswith("plugin=")}
 enabled = {p: p in on for p in plugins}
+for p in sorted(on - set(plugins) - {"ponytail@ponytail"}):
+    print(f"WARNUNG {nick}: plugin={p} steht nicht in ~/.claude/settings.json (enabledPlugins), bleibt aus", file=sys.stderr)
 json.dump({"autoMode": {"allow": ["$defaults", rule]}, "enabledPlugins": enabled},
           open(f"{home}/.claude/settings.local.json", "w"), indent=2)
 PYEOF
