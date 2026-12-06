@@ -8,6 +8,7 @@
 #include <fstream>
 #include <sstream>
 #include <sys/stat.h>
+#include <unistd.h>
 #include <vector>
 
 using namespace ZehOS;
@@ -87,6 +88,52 @@ int main()
         Settings::Store store(home);
         CHECK(store.load() == Settings::Result::Ok);
         CHECK(!store.values().dark && store.values().engine == "google" && store.values().homepage.empty());
+    }
+    // load()-Grenzen: CR/LF-Zeilen, Datei ueber 16 KiB, Symlink und Nicht-regulaeres (Verzeichnis) -> IoError.
+    {
+        std::ofstream out(file, std::ios::trunc | std::ios::binary);
+        out << "design\tdunkel\r\nsuche\tbing\r\n";
+    }
+    {
+        Settings::Store store(home);
+        CHECK(store.load() == Settings::Result::Ok && store.values().dark && store.values().engine == "bing");
+    }
+    {
+        std::ofstream out(file, std::ios::trunc | std::ios::binary);
+        out << "design\tdunkel\n" << std::string(16 * 1024, 'x');
+    }
+    {
+        Settings::Store store(home);
+        CHECK(store.load() == Settings::Result::IoError && !store.values().dark);
+    }
+    std::string target = std::string(home) + "/ziel.tsv";
+    {
+        std::ofstream out(target, std::ios::trunc);
+        out << "design\tdunkel\n";
+    }
+    CHECK(unlink(file.c_str()) == 0 && symlink(target.c_str(), file.c_str()) == 0);
+    {
+        Settings::Store store(home);
+        CHECK(store.load() == Settings::Result::IoError && !store.values().dark);
+    }
+    CHECK(unlink(file.c_str()) == 0 && mkdir(file.c_str(), 0700) == 0);
+    {
+        Settings::Store store(home);
+        CHECK(store.load() == Settings::Result::IoError);
+    }
+    CHECK(rmdir(file.c_str()) == 0);
+    {
+        std::ofstream out(file, std::ios::trunc);
+        out << "design\thell\n";
+    }
+    // Schreibgeschuetztes Verzeichnis: lesbar, aber nicht schreibbar, set() -> ReadOnly (als root nicht pruefbar).
+    if (geteuid() != 0) {
+        std::string directory = std::string(home) + "/.ladybird";
+        CHECK(chmod(directory.c_str(), 0500) == 0);
+        Settings::Store store(home);
+        CHECK(store.load() == Settings::Result::Ok && !store.writable());
+        CHECK(store.set("design", "dunkel") == Settings::Result::ReadOnly && store.values().dark);
+        CHECK(chmod(directory.c_str(), 0700) == 0);
     }
     // Keine Temp-Datei bleibt liegen.
     {

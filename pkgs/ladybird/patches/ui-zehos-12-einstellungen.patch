@@ -686,19 +686,22 @@ index 37d983ab..22f00a51 100755
              break;
          case Chrome::TabAction::Select:
              activate(command.index);
-@@ -965,6 +1084,11 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+@@ -965,6 +1084,14 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
          input.dispatch(batch, active_view, apply_command);
          if (closing)
              return;
 +        if (chrome.take_open_settings()) {
-+            // Bei acht Tabs ersetzt die Seite den aktiven Tab (Zurueck fuehrt wieder hin).
-+            if (auto url = URL::Parser::basic_parse("about:einstellungen"sv); url.has_value() && !open_tab(*url))
++            // Ein vorhandener Einstellungs-Tab wird nur aktiviert; bei acht Tabs ersetzt die Seite den aktiven Tab (Zurueck fuehrt wieder hin).
++            auto existing = std::find_if(views.begin(), views.end(), [](Hub::View* view) { return view->displayed_url().serialize() == "about:einstellungen"sv; });
++            if (existing != views.end())
++                activate(static_cast<size_t>(existing - views.begin()));
++            else if (auto url = URL::Parser::basic_parse("about:einstellungen"sv); url.has_value() && !open_tab(*url))
 +                active_view().load(*url);
 +        }
          if (chrome.take_fullscreen_toggle()) {
              if (window_fullscreen) {
                  user_fullscreen = false;
-@@ -1045,6 +1169,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+@@ -1045,6 +1172,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
      host.set_chrome(nullptr);
      host.set_presentation(nullptr);
      host.on_open_blank_tab = nullptr;
