@@ -144,9 +144,10 @@ Grenzen (Review V2, bewusst offen):
   Fenster frei, falls das Programm nicht endet; ohne Zeitgrenze. Jeder Schreibaufruf auf fd 1/2 geht zusätzlich hexadezimal ins serielle Protokoll
   (`LINUXRUN OUT <hex>`, ein Stück zu höchstens 4 KiB je Zeile, auch im Fenster); die Gastskripte vergleichen darüber Bytes. Grenze (#735 P3-5): Der
   Spiegel ist nicht begrenzt und kostet an einer echten seriellen Schnittstelle Zeit (115200 Baud: etwa 0,7 s je 4 KiB), aber keinen bleibenden Speicher
-  (je Zeile kurzlebige Zeichenketten). Cosmos `Serial.WriteString` sperrt dabei die Interrupts der CPU und den Port für die ganze Zeile, an einer echten
-  Schnittstelle also bis etwa 0,7 s. Es gibt ihn in jedem
-  Bau mit `ZehOSLinuxRun`, seit #932 also auch im Standard- und Release-Bau; ohne den Schalter gibt es weder `run` noch Spiegel. Die Gastprobe läuft weiter synchron mit Zeitgrenze (120 s, danach `signal 9`). AT_RANDOM aus `HardwareRandom` (ohne Ersatz),
+  (je Zeile kurzlebige Zeichenketten). Cosmos `Serial.WriteString` sperrt dabei die Interrupts der CPU und den Port für die ganze Zeile (höchstens 256 Bytes,
+  `LinuxRunMirror`), an einer echten Schnittstelle also je Zeile etwa 45 ms. Deshalb gibt es ihn seit #932 nur in Prüfbauten: Er ist an, wenn der Bau
+  `-p:ZehOSLinuxRun=true` oder `-p:ZehOSLinuxRunProbe=true` ausdrücklich setzt (so bauen alle Gastproben), oder mit `-p:ZehOSLinuxRunMirror=true`;
+  der Standard- und Release-Bau (Linux-Lauf ohne ausdrückliche Angabe) spiegelt nichts, `-p:ZehOSLinuxRunMirror=false` schaltet ihn auch im Prüfbau ab. Die Gastprobe läuft weiter synchron mit Zeitgrenze (120 s, danach `signal 9`). AT_RANDOM aus `HardwareRandom` (ohne Ersatz),
   AT_HWCAP aus CPUID. Ein Fehler im Ring 3, den der Prozess nicht als Seitenfehler bedient, beendet nur das Programm (Status `signal <n>` wie Linux: #PF/#GP 11,
   #UD 4, #DE 8, #SS/#NP/#AC 7), seit V24 nur noch, wenn kein Handler ihn nimmt (Abschnitt „Ausnahmen als Signal (V24)“); eine Ausnahme in der Brücke ebenso (`signal 9`).
 - Gastprobe: `-p:ZehOSLinuxRunProbe=true -p:ZehOSLinuxRunBundle=<bündel>` startet beim Boot die Programme eines Bündels (`scripts/test-linux-run.py`).

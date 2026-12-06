@@ -19,8 +19,8 @@ def check(*props):
     return msbuild("-t:ZehOSCheckLinuxRunNeedsWasm", *props)
 
 
-def linux_run(*props):
-    r = msbuild("-getProperty:ZehOSLinuxRun", *props)
+def linux_run(*props, prop="ZehOSLinuxRun"):
+    r = msbuild(f"-getProperty:{prop}", *props)
     assert r.returncode == 0, r.stdout + r.stderr
     return r.stdout.strip()
 
@@ -56,6 +56,17 @@ class LinuxRunNeedsWasm(unittest.TestCase):
         for extra in ("-p:ZehOSWasm=false", "-p:ZehOSRecovery=true", "-p:ZehOSSecurityRecovery=true", "-p:ZehOSInstaller=true"):
             self.assertEqual(linux_run(extra), "false", extra)
             self.assertEqual(check(extra).returncode, 0, extra)
+
+    def test_mirror_only_when_linux_run_explicit(self):
+        # #932: LINUXRUN OUT nur in Pruefbauten (ZehOSLinuxRun=true oder Probe ausdruecklich), nicht im Standard-/Releasebau.
+        mirror = lambda *p: linux_run(*p, prop="ZehOSLinuxRunMirror")
+        self.assertEqual(mirror(), "")
+        self.assertEqual(mirror("-p:ZehOSLinuxRun=true"), "true")
+        self.assertEqual(mirror("-p:ZehOSLinuxRunProbe=true"), "true")
+        self.assertEqual(mirror("-p:ZehOSLinuxRun=true", "-p:ZehOSLinuxRunMirror=false"), "false")
+        self.assertNotIn("ZEHOS_LINUX_RUN_MIRROR", linux_run(prop="DefineConstants"))
+        self.assertIn("ZEHOS_LINUX_RUN_MIRROR", linux_run("-p:ZehOSLinuxRun=true", prop="DefineConstants"))
+        self.assertIn("ZEHOS_LINUX_RUN_MIRROR", linux_run("-p:ZehOSLinuxRunMirror=true", prop="DefineConstants"))
 
 
 if __name__ == "__main__":

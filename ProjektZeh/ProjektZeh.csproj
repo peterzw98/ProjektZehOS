@@ -43,11 +43,16 @@
     <!-- Ladybird V3: Linux-Lauf (Befehl run, native Pakete, Startmenue). Seit #932 im Standardbau an (Opt-out -p:ZehOSLinuxRun=false); aus,
          wo Wasm aus ist (ZehOSRecovery, ZehOSSecurityRecovery, ZehOSInstaller, ZehOSWasm=false), denn pkg und /save haengen an ZEHOS_WASM
          (Ziel ZehOSCheckLinuxRunNeedsWasm). Die Probe startet beim Boot ein eingebettetes Buendel und haelt an. -->
+    <!-- #932: Spiegel der Programmausgabe ins serielle Protokoll (LINUXRUN OUT, Prüfskripte). Vorgabe an, wenn der Bau ZehOSLinuxRun=true oder die
+         Probe ausdrücklich setzt (so bauen alle Gastproben); im Standard- und Release-Bau aus, weil Cosmos an einer echten COM-Schnittstelle
+         je Zeile die Interrupts sperrt, bis 512 Hexzeichen gesendet sind (bei 115200 Baud etwa 45 ms). Steht vor der Vorgabe von ZehOSLinuxRun. -->
+    <ZehOSLinuxRunMirror Condition="'$(ZehOSLinuxRunMirror)' == '' and ('$(ZehOSLinuxRun)' == 'true' or '$(ZehOSLinuxRunProbe)' == 'true')">true</ZehOSLinuxRunMirror>
     <ZehOSLinuxRun Condition="'$(ZehOSLinuxRunProbe)' == 'true'">true</ZehOSLinuxRun>
     <ZehOSLinuxRun Condition="'$(ZehOSLinuxRun)' == '' and ('$(ZehOSRecovery)' == 'true' or '$(ZehOSSecurityRecovery)' == 'true' or '$(ZehOSInstaller)' == 'true' or '$(ZehOSWasm)' == 'false')">false</ZehOSLinuxRun>
     <ZehOSLinuxRun Condition="'$(ZehOSLinuxRun)' == ''">true</ZehOSLinuxRun>
     <DefineConstants Condition="'$(ZehOSLinuxRun)' == 'true'">$(DefineConstants);ZEHOS_LINUX_RUN</DefineConstants>
     <DefineConstants Condition="'$(ZehOSLinuxRunProbe)' == 'true'">$(DefineConstants);ZEHOS_LINUX_RUN_PROBE</DefineConstants>
+    <DefineConstants Condition="'$(ZehOSLinuxRun)' == 'true' and '$(ZehOSLinuxRunMirror)' == 'true'">$(DefineConstants);ZEHOS_LINUX_RUN_MIRROR</DefineConstants>
     <!-- Review #862 Befund 3 (Gastprobe test-linux-home-revoke-guest.py): ZehOSRevokeProbe=nopoll laesst die Hauptschleife keine Ruecknahmen speichern
          (Einzelnachweis fuer Energieaktion und disk unmount), =nosave zusaetzlich auch diese Wege nicht (Positivkontrolle, Probe muss scheitern). Nur Testbau. -->
     <DefineConstants Condition="'$(ZehOSLinuxRun)' == 'true' and ('$(ZehOSRevokeProbe)' == 'nopoll' or '$(ZehOSRevokeProbe)' == 'nosave')">$(DefineConstants);ZEHOS_REVOKE_PROBE_NOPOLL</DefineConstants>

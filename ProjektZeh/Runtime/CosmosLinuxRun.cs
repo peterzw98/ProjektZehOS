@@ -1221,8 +1221,15 @@ internal static unsafe class CosmosLinuxRun
 
     private static void Serial(string text) => Cosmos.Kernel.System.Diagnostics.Log.WriteString(text + "\n");
 
-    // In Stücken, damit eine lange Ausgabe den Port nicht länger hält, als andere CPUs warten (LinuxRunMirror).
-    private static void MirrorOut(ReadOnlySpan<byte> data) => LinuxRunMirror.Write(data, Serial);
+    // In Stücken, damit eine lange Ausgabe den Port nicht länger hält, als andere CPUs warten (LinuxRunMirror). Nur in Bauten mit
+    // ZEHOS_LINUX_RUN_MIRROR (Prüfbauten, ProjektZeh.csproj); im Standardbau leer, damit Programmausgabe an einer echten COM-Schnittstelle
+    // nicht je Zeile die Interrupts sperrt.
+    private static void MirrorOut(ReadOnlySpan<byte> data)
+    {
+#if ZEHOS_LINUX_RUN_MIRROR
+        LinuxRunMirror.Write(data, Serial);
+#endif
+    }
 
 #if ZEHOS_LINUX_KILL_PROBE
     /// <summary>
