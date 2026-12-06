@@ -152,7 +152,11 @@ def probe(guest, helpers, png, chrome, reference: Path) -> None:
     time.sleep(1)
     guest.qmp.line(LINK_URL)
     linked = wait(lambda f: page(f) != base_page, "link.html geladen")
-    link_page, link_tabs = page(linked), tabs(linked)
+    # Maus weg und Seite ruhig abwarten: Hover und spaetes Malen (smp4) duerfen den Vergleich nicht verfaelschen.
+    guest.qmp.move(8, 8, *guest.size)
+    prev = []
+    settled = wait(lambda f: (prev.append(page(f)), len(prev) > 3 and prev[-1] == prev[-2] == prev[-3])[1], "link.html ruhig", 60)
+    link_page, link_tabs = page(settled), tabs(settled)
     guest.qmp.move(x + LINK[0], y + LINK[1], *guest.size)
     time.sleep(0.3)
     for down in (True, False):
@@ -160,6 +164,8 @@ def probe(guest, helpers, png, chrome, reference: Path) -> None:
         time.sleep(0.1)
     guest.qmp.move(8, 8, *guest.size)
     after = wait(lambda f: tabs(f) != link_tabs, "Tableiste nach Mittelklick")
+    time.sleep(2)
+    after = frame()
     if page(after) != link_page:
         raise RuntimeError("Mittelklick wechselte den Tab (Hintergrund erwartet)")
     print("LADYBIRD_MIDDLE PASS neuer-Tab=1 Hintergrund=1", flush=True)
