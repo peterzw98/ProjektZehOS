@@ -2,14 +2,15 @@ diff --git a/UI/ZehOS/main.cpp b/UI/ZehOS/main.cpp
 index 93414c5e..a4f09ca8 100755
 --- a/UI/ZehOS/main.cpp
 +++ b/UI/ZehOS/main.cpp
-@@ -924,7 +924,10 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+@@ -924,7 +924,11 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
          };
          view.on_top_level_navigation_commit = [&] { refresh(); };
          view.on_browser_history_traversal_complete = [&] { refresh(); };
 -        view.on_web_content_crashed = [&](auto) {
 +        view.on_web_content_crashed = [&, origin = &view](auto) {
 +            // ZehOS patch ui-zehos-13: deutsche Absturzseite statt weisser Flaeche; die fehlgeschlagene Adresse steht im Fragment.
-+            if (auto page = URL::Parser::basic_parse(ByteString::formatted("about:absturz#{}", origin->crash_overlay_failed_url()).view()); page.has_value())
++            auto crash_url = ByteString::formatted("about:absturz#{}", origin->crash_overlay_failed_url());
++            if (auto page = URL::Parser::basic_parse(crash_url.view()); page.has_value())
 +                origin->load(*page);
              refresh();
              repaint = true;
