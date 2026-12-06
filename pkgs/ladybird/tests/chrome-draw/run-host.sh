@@ -28,3 +28,10 @@ cxx=${CXX:-g++}
 git -C "$tmp" apply --include='UI/ZehOS/ChromeBookmarks.h' "$here/../../patches/ui-zehos-8-lesezeichen.patch"
 "$cxx" -std=c++20 -O2 -Wall -Wextra -Werror -I"$tmp/UI/ZehOS" "$here/test-bookmarks.cpp" -o "$tmp/test-bookmarks"
 "$tmp/test-bookmarks"
+# N7-B Paket 1: Zoom-Pille und Dunkel-Schalter brauchen die ChromeBar.h nach allen Leisten-Patches.
+git -C "$tmp" apply --include='UI/ZehOS/ChromeBar.h' "$here/../../patches/ui-zehos-6-suche.patch"
+git -C "$tmp" apply --include='UI/ZehOS/ChromeBar.h' "$here/../../patches/ui-zehos-8-lesezeichen.patch"
+git -C "$tmp" apply --include='UI/ZehOS/ChromeBar.h' "$here/../../patches/ui-zehos-9-downloads.patch"
+git -C "$tmp" apply --include='UI/ZehOS/ChromeBar.h' "$here/../../patches/ui-zehos-10-zoom-dunkel-neuer-tab.patch"
+"$cxx" -std=c++20 -O2 -Wall -Wextra -Werror -I"$tmp/UI/ZehOS" "$here/test-zoom.cpp" -o "$tmp/test-zoom"
+"$tmp/test-zoom"

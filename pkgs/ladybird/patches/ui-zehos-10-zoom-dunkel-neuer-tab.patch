@@ -1,0 +1,350 @@
+diff --git a/Services/Hub/Application.cpp b/Services/Hub/Application.cpp
+index ae7ac8c6..5c6f34dd 100644
+--- a/Services/Hub/Application.cpp
++++ b/Services/Hub/Application.cpp
+@@ -119,8 +119,11 @@ Optional<WebView::ViewImplementation&> Application::active_web_view() const
+ Optional<WebView::ViewImplementation&> Application::open_blank_new_tab(Web::HTML::ActivateTab activate_tab, WebView::ViewImplementation const* related_view) const
+ {
+     auto* ui = ConnectionFromUI::the();
+-    if (!ui)
++    if (!ui) {
++        if (m_host)
++            return m_host->open_blank_new_tab(activate_tab, related_view);
+         return WebView::Application::open_blank_new_tab(activate_tab, related_view);
++    }
+ 
+     // NB: A tab opened for a page starts out like that page's view, with its privacy, whichever view is active by now.
+     View::InitialState initial_state;
+diff --git a/Services/Hub/Application.h b/Services/Hub/Application.h
+index 925f2b9d..435a9caa 100644
+--- a/Services/Hub/Application.h
++++ b/Services/Hub/Application.h
+@@ -27,6 +27,8 @@ public:
+     virtual void create_platform_actions() = 0;
+     virtual bool automatically_select_download_path() const { return false; }
+     virtual Optional<ErrorOr<ByteString>> download_directory() const { return {}; }
++    // N7-B Paket 1: Ein Frontend ohne UI-Prozess legt selbst den Tab an (Mittelklick, Strg+Klick auf Links).
++    virtual Optional<WebView::ViewImplementation&> open_blank_new_tab(Web::HTML::ActivateTab, WebView::ViewImplementation const*) { return {}; }
+     virtual Optional<String> ui_font_family() const = 0;
+     virtual Web::CSS::PreferredColorScheme interface_color_scheme() const = 0;
+     virtual Optional<String> system_font_family() const = 0;
+diff --git a/UI/ZehOS/Chrome.cpp b/UI/ZehOS/Chrome.cpp
+index a7809b7e..42ac96d4 100644
+--- a/UI/ZehOS/Chrome.cpp
++++ b/UI/ZehOS/Chrome.cpp
+@@ -10,6 +10,7 @@
+ #include <LibWebView/URL.h>
+ #include <LibURL/Parser.h>
+ #include <chrono>
++#include <cmath>
+ #include <cstdlib>
+ #include <cstring>
+ #include <utility>
+@@ -87,6 +88,7 @@ void Chrome::update(Hub::ViewState const& state)
+     auto url = state.url.serialize();
+     if (m_bar.level() == ChromeLevel::P3)
+         m_bookmarked_page = m_bookmarks.contains(bookmark_url(state.url));
++    m_bar.set_zoom_percent(static_cast<int>(std::lround(state.zoom_level * 100)));
+     m_bar.update(code_points(url.bytes_as_string_view()), state.is_loading, state.can_navigate_back, state.can_navigate_forward, now_ms());
+ }
+ 
+@@ -119,6 +121,33 @@ bool Chrome::handle_key(Hub::View& view, Web::KeyEvent const& event)
+             toggle_bookmark(view);
+         return true;
+     }
++    // N7-B Paket 1: Zoom (Strg+Plus/Minus/0; deutsche Tasten ] und / tragen + und -) und Dunkel-Schalter (Strg+Umschalt+D).
++    if ((modifiers & ~Mod_Shift) == Mod_Ctrl) {
++        auto zoom = [&](auto change) {
++            change();
++            m_bar.set_zoom_percent(static_cast<int>(std::lround(view.zoom_level() * 100)));
++        };
++        if (key == Key_Plus || key == Key_Equal || key == Key_RightBracket) {
++            zoom([&] { view.zoom_in(); });
++            return true;
++        }
++        if (key == Key_Minus || key == Key_Slash) {
++            zoom([&] { view.zoom_out(); });
++            return true;
++        }
++        if (key == Key_0 && !(modifiers & Mod_Shift)) {
++            zoom([&] { view.reset_zoom(); });
++            return true;
++        }
++    }
++    if (key == Key_D && modifiers == (Mod_Ctrl | Mod_Shift)) {
++        if (!event.repeat) {
++            m_dark = !m_dark;
++            m_bar.set_dark(m_dark);
++            m_tabs_redraw = true;
++        }
++        return true;
++    }
+     auto bar_key = Key::Other;
+     if (key == Key_L && modifiers == Mod_Ctrl)
+         bar_key = Key::FocusAddress;
+@@ -199,6 +228,10 @@ void Chrome::run(Hub::View& view, ChromeBar::Command command)
+     case Command::Reload:
+         view.reload();
+         break;
++    case Command::ResetZoom:
++        view.reset_zoom();
++        m_bar.set_zoom_percent(static_cast<int>(std::lround(view.zoom_level() * 100)));
++        break;
+     case Command::Stop:
+         view.stop_loading();
+         break;
+@@ -420,7 +453,7 @@ void Chrome::paint_tabs(u32* pixels, int width, int rows, int stride) const
+         return;
+     Tabs::Layout layout(width, m_tabs.size(), m_active_tab);
+     Draw::Canvas canvas(pixels, width, rows, stride);
+-    auto const& theme = chrome_theme(false);
++    auto const& theme = chrome_theme(m_dark);
+     auto& font = *m_font;
+     auto text = [&](Draw::Rect box, std::vector<uint32_t> const& label, u32 color) {
+         if (box.w <= 0)
+@@ -608,7 +641,7 @@ void Chrome::paint_bookmarks(u32* pixels, int width, int rows, int stride) const
+     if (m_bar.level() != ChromeLevel::P3)
+         return;
+     Draw::Canvas canvas(pixels, width, rows, stride);
+-    auto const& theme = chrome_theme(false);
++    auto const& theme = chrome_theme(m_dark);
+     auto const& entries = m_bookmarks.entries();
+     auto highlight = [&](Draw::Rect rect) {
+         if (rect.contains(m_bookmark_x, m_bookmark_y))
+@@ -869,7 +902,7 @@ void Chrome::paint_downloads(u32* pixels, int width, int rows, int stride) const
+     if (!count && !m_download_directory_error)
+         return;
+     Draw::Canvas canvas(pixels, width, rows, stride);
+-    auto const& theme = chrome_theme(false);
++    auto const& theme = chrome_theme(m_dark);
+     auto label = [&](Draw::Rect box, StringView text, u32 color) {
+         if (box.w <= 0)
+             return;
+diff --git a/UI/ZehOS/Chrome.h b/UI/ZehOS/Chrome.h
+index dafa275f..af83f320 100644
+--- a/UI/ZehOS/Chrome.h
++++ b/UI/ZehOS/Chrome.h
+@@ -68,6 +68,7 @@ private:
+     Draw::Rect download_panel(size_t count, int width, int rows) const;
+     Draw::Rect download_row(Draw::Rect panel, size_t index) const;
+ 
++    bool m_dark { false };  // Strg+Umschalt+D; Paket 3 (Einstellungsseite) uebernimmt den Schalter
+     bool m_download_panel_open { false };
+     int m_download_directory_error { 0 };
+     size_t m_download_first { 0 };
+diff --git a/UI/ZehOS/ChromeBar.h b/UI/ZehOS/ChromeBar.h
+index 7a8470b9..eb89ce19 100644
+--- a/UI/ZehOS/ChromeBar.h
++++ b/UI/ZehOS/ChromeBar.h
+@@ -40,9 +40,9 @@ public:
+     // Tasten, wie Chrome.cpp sie aus Web::KeyEvent ableitet.
+     enum class Key : uint8_t { Other, Text, Backspace, Delete, Left, Right, Home, End, Return, Escape, Tab, BackTab, FocusAddress,
+         SelectAll, HistoryBack, HistoryForward, Reload };
+-    enum class Command : uint8_t { None, Back, Forward, Reload, Stop, Load };
++    enum class Command : uint8_t { None, Back, Forward, Reload, Stop, Load, ResetZoom };
+     enum class Pointer : uint8_t { Move, Down, Up };
+-    enum class Part : uint8_t { None, Back, Forward, Reload, Field };
++    enum class Part : uint8_t { None, Back, Forward, Reload, Field, Zoom };
+ 
+     struct Result {
+         bool consumed { false };
+@@ -52,11 +52,34 @@ public:
+     ChromeBar(ChromeLevel level, Draw::Font& font, bool dark)
+         : m_level(level)
+         , m_font(font)
+-        , m_theme(chrome_theme(dark))
++        , m_theme(&chrome_theme(dark))
+     {
+     }
+ 
+     ChromeLevel level() const { return m_level; }
++    // N7-B Paket 1: Dunkel-Schalter und Zoom-Pille (nur bei Zoom != 100 %, Klick setzt zurueck).
++    void set_dark(bool dark)
++    {
++        if (m_theme != &chrome_theme(dark)) {
++            m_theme = &chrome_theme(dark);
++            m_redraw = true;
++        }
++    }
++    void set_zoom_percent(int percent)
++    {
++        if (percent != m_zoom_percent) {
++            m_zoom_percent = percent;
++            m_redraw = true;
++        }
++    }
++    Draw::Rect zoom_rect(int width) const
++    {
++        auto star = bookmark_star(width);
++        int right = star.w ? star.x - 4 : field_right(width) - 12;
++        if (m_zoom_percent == 100 || field_right(width) < 260)
++            return {};
++        return { right - 52, bar_top() + 10, 52, 24 };
++    }
+     int height() const { return m_level == ChromeLevel::P1 ? 44 : m_level == ChromeLevel::P2 ? 84 : 116; }
+     int bar_top() const { return m_level == ChromeLevel::P1 ? 0 : 40; }
+     void set_download_button_visible(bool visible)
+@@ -297,6 +320,8 @@ public:
+             return { 80, top, 32, 32 };
+         case Part::Field:
+             return { 124, top, field_right(m_width) - 124, 32 };
++        case Part::Zoom:
++            return zoom_rect(m_width);
+         default:
+             return {};
+         }
+@@ -318,7 +343,7 @@ public:
+         set_width(width);
+         Draw::Canvas c(pixels, width, rows, stride);
+         c.set_clip({ 0, 0, width, height() });
+-        auto const& t = m_theme;
++        auto const& t = *m_theme;
+         if (m_level != ChromeLevel::P1)
+             c.fill_rect({ 0, 0, width, 40 }, t.frame); // Tableiste: N7-B4
+         if (m_level == ChromeLevel::P3) {
+@@ -357,6 +382,8 @@ private:
+             return m_can_forward ? Command::Forward : Command::None;
+         case Part::Reload:
+             return m_loading ? Command::Stop : Command::Reload;
++        case Part::Zoom:
++            return Command::ResetZoom;
+         default:
+             return Command::None;
+         }
+@@ -380,7 +407,7 @@ private:
+ 
+     Part part_at(int x, int y) const
+     {
+-        for (auto part : { Part::Back, Part::Forward, Part::Reload, Part::Field })
++        for (auto part : { Part::Back, Part::Forward, Part::Reload, Part::Zoom, Part::Field }) // Zoom liegt im Feld, zuerst pruefen
+             if (part_rect(part).contains(x, y))
+                 return part;
+         return Part::None;
+@@ -392,7 +419,8 @@ private:
+     int text_width() const
+     {
+         auto star = bookmark_star(m_width);
+-        return (star.w ? star.x - 4 : part_rect(Part::Field).right() - 12) - text_x();
++        auto zoom = zoom_rect(m_width);
++        return (zoom.w ? zoom.x - 4 : star.w ? star.x - 4 : part_rect(Part::Field).right() - 12) - text_x();
+     }
+ 
+     size_t index_at(int x)
+@@ -409,7 +437,7 @@ private:
+ 
+     void paint_button(Draw::Canvas& c, Part part, Icons::Icon icon)
+     {
+-        auto const& t = m_theme;
++        auto const& t = *m_theme;
+         auto r = part_rect(part);
+         bool on = enabled(part);
+         if (on && m_pressed == part)
+@@ -459,7 +487,7 @@ private:
+ 
+     void paint_field(Draw::Canvas& c)
+     {
+-        auto const& t = m_theme;
++        auto const& t = *m_theme;
+         auto r = part_rect(Part::Field);
+         if (r.w < 64)
+             return;
+@@ -508,11 +536,27 @@ private:
+             }
+         }
+         c.set_clip(saved);
++        if (auto zoom = zoom_rect(m_width); zoom.w) {
++            c.fill_rounded_rect(zoom, 12, m_pressed == Part::Zoom ? t.press : m_hover == Part::Zoom ? t.hover : t.line);
++            uint32_t label[8];
++            size_t n = 0;
++            auto value = m_zoom_percent;
++            uint32_t digits[4];
++            size_t d = 0;
++            for (; value > 0 && d < 4; value /= 10)
++                digits[d++] = '0' + value % 10;
++            while (d)
++                label[n++] = digits[--d];
++            label[n++] = ' ';
++            label[n++] = '%';
++            int w = m_font.measure(label, n);
++            m_font.draw(c, zoom.x + (zoom.w - w) / 2, zoom.y + 16, label, n, t.text);
++        }
+     }
+ 
+     void paint_tip(Draw::Canvas& c, int rows)
+     {
+-        auto const& t = m_theme;
++        auto const& t = *m_theme;
+         int width = m_font.measure(m_reason.data(), m_reason.size());
+         int top = bar_top() + 48;
+         Draw::Rect tip { 124, top, 12 + 16 + 8 + width + 12, 34 };
+@@ -523,7 +567,7 @@ private:
+         c.set_clip({ 0, 0, c.width(), rows });
+         c.shadow(tip, 8, 8, 24, t.shadow & 0xffffff, t.shadow >> 24);
+         c.fill_rounded_rect(tip, 8, t.bar);
+-        c.stroke_rounded_rect_outside(tip, 8, 1, m_theme.text, 15);
++        c.stroke_rounded_rect_outside(tip, 8, 1, m_theme->text, 15);
+         Icons::draw(c, Icons::Icon::Warn, tip.x + 12, tip.y + 9, t.danger);
+         m_font.draw(c, tip.x + 36, tip.y + 22, m_reason.data(), m_reason.size(), t.text, tip.w - 36 - 12);
+     }
+@@ -531,7 +575,8 @@ private:
+     bool m_download_button_visible { false };
+     ChromeLevel m_level;
+     Draw::Font& m_font;
+-    ChromeTheme const& m_theme;
++    ChromeTheme const* m_theme;
++    int m_zoom_percent { 100 };
+     int m_width { 0 };
+     std::vector<uint32_t> m_url;
+     std::vector<uint32_t> m_text;
+diff --git a/UI/ZehOS/main.cpp b/UI/ZehOS/main.cpp
+index a66b79c0..849732b0 100755
+--- a/UI/ZehOS/main.cpp
++++ b/UI/ZehOS/main.cpp
+@@ -563,6 +563,11 @@ public:
+         return ErrorOr<ByteString> { ByteString(StringView { directory.data(), directory.size() }) };
+     }
+     void set_chrome(Chrome* chrome) { m_chrome = chrome; }
++    Optional<WebView::ViewImplementation&> open_blank_new_tab(Web::HTML::ActivateTab activate, WebView::ViewImplementation const* source) override
++    {
++        return on_open_blank_tab ? on_open_blank_tab(activate, source) : Optional<WebView::ViewImplementation&> {};
++    }
++    Function<Optional<WebView::ViewImplementation&>(Web::HTML::ActivateTab, WebView::ViewImplementation const*)> on_open_blank_tab;
+     Optional<String> ui_font_family() const override { report("ui_font_family"sv); return {}; }
+     Web::CSS::PreferredColorScheme interface_color_scheme() const override { return Web::CSS::PreferredColorScheme::Light; }
+     Optional<String> system_font_family() const override { report("system_font_family"sv); return {}; }
+@@ -743,6 +748,27 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+             return related.handle();
+         };
+     };
++    // N7-B Paket 1 (a6): Mittelklick und Strg+Klick auf einen Link; LibWeb ruft das ohne UI-Prozess hier an.
++    host.on_open_blank_tab = [&](Web::HTML::ActivateTab foreground, WebView::ViewImplementation const* source) -> Optional<WebView::ViewImplementation&> {
++        if (closing || views.size() >= max_tabs)
++            return {};
++        auto const& origin = source ? static_cast<Hub::View const&>(*source) : *views[active];
++        auto initial = origin.initial_state_for_related_view();
++        initial.local_backing_stores = true;
++        auto& related = application->create_view(move(initial));
++        views.append(&related);
++        opener_ids.set(related.view_id(), origin.view_id());
++        attach(related);
++        if (foreground == Web::HTML::ActivateTab::Yes)
++            activate(views.size() - 1);
++        else {
++            sync_size(related);
++            related.set_has_system_focus(false);
++            related.set_system_visibility_state(Web::HTML::VisibilityState::Hidden);
++            refresh();
++        }
++        return related;
++    };
+     Hub::View::InitialState state;
+     state.system_theme = move(theme);
+     state.local_backing_stores = true;
+@@ -872,6 +898,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+     }
+     application->destroy_all_views();
+     host.set_chrome(nullptr);
++    host.on_open_blank_tab = nullptr;
+     application->detach_from_host();
+     return result;
+ }
