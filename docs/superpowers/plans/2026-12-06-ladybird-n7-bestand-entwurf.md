@@ -80,6 +80,20 @@ Nicht vorgeschlagen: Favicons (bewusst ausgelassen, Plan B4), Animationen (Entwu
 - **Vorschlag:** Erst eine Gastprobe (Opus, klein): Verlauf an, drei Seiten besuchen, Browser schließen, wieder öffnen, `about:history` zeigt sie;
   Datenplatte als isolierte Kopie. Scheitert SQLite, Rückfall: Verlauf nur im Speicher je Sitzung (wie heute `Zurück/Vor`) und eine einfache Liste in der Leiste.
   Bedienung: Strg+H öffnet `about:history`; Eintrag „Verlauf löschen“ in den Einstellungen.
+- **Gastprobe (6. Dezember, Branch `task/lb-verlauf-probe`):** `scripts/sqlite-history-probe.c` bildet Ladybirds Verlaufsspeicher nach
+  (LibDatabase: `History.db`, `journal_mode=WAL`, `synchronous=NORMAL`; Tabelle und Upsert wie `HistoryStore.cpp:150/220`; zweite Verbindung
+  wie der Omnibox-Worker, `AutocompleteService.cpp:117`), `scripts/test-sqlite-history-guest.py` fährt sie auf einer neuen FAT32-Platte
+  (`linux-root-disk.py`) über zwei Starts: drei Besuche schreiben und geordnet schließen, lesen, drei Besuche ohne `sqlite3_close` (wie ein
+  mit F4 beendeter Browser, WAL bleibt liegen), `shutdown`, neu starten, beide Datenbanken lesen (`integrity_check`, genau drei Einträge) und
+  einen Besuch nachtragen; nach jedem Start prüft Python-sqlite3 eine Rohkopie. Ergebnis mit master `90ef23239` (`-p:ZehOSLinuxRun=true`,
+  ISO `54969660…`), SQLite 3.50.2, QEMU/KVM smp1 und smp4: je **5/5 Schritte**, Kernel ohne Halt, Host-Prüfung ok; die zweite Verbindung sah
+  jeden Besuch sofort, das liegengebliebene WAL wurde nach dem Neustart eingespielt. TCG, VMware und Ladybird selbst (Ladybird 3.54.1) nicht geprüft.
+- **Befund zum Plan:** Am Pin gehört der Verlauf zum Qt-Frontend: `UI/Qt/Application.cpp:1489` (`create_history_store`, eigene `History.db`)
+  und `UI/Qt/HistoryPage.cpp` (WebUI für `about:history`); der Hub und das ZehOS-Frontend haben keinen `HistoryStore`. „Verlauf an“ ist
+  also kein Schalter, sondern Portierung dieser beiden Teile ins ZehOS-Frontend (Paket 4). Ablage: `XDG_DATA_HOME` liegt im
+  Arbeitsspeicher (`LinuxHome.cs:94`); für einen bleibenden Verlauf muss die Datenbank nach `~/.ladybird/` (64-MiB-Kontingent).
+- **Empfehlung:** SQLite-Verlauf wie Ladybird umsetzen (kein Rückfall nötig). Rückfall nur, wenn Paket 4 im Ladybird-Gastlauf mit
+  `~/.ladybird/History.db` scheitert: `HistoryStore::create(FaviconStore&)` (Speicher je Sitzung) wie Qt bei einem Öffnungsfehler.
 
 ### b3 Zoom
 
