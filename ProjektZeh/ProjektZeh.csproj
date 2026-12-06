@@ -270,10 +270,10 @@
     </Task>
   </UsingTask>
 
-  <!-- Der Shellbefehl pkg (auch pkg native) und der /save-Ordner (AppSaveEnvironment.RootFor) stehen in Kernel.cs unter ZEHOS_WASM.
-       Ohne Wasm liefe der Paketlauf (run, Option pkg) ohne pkg native install und ohne /save; kein Skript baut so (alle Linux-Laeufe mit ZehOSWasm=true). -->
+  <!-- Der Shellbefehl pkg (Wasm und nativ) und der /save-Ordner (AppSaveEnvironment.RootFor) stehen in Kernel.cs unter ZEHOS_WASM.
+       Ohne Wasm liefe der Paketlauf (run, Option pkg) ohne native Pakete (pkg install) und ohne /save; kein Skript baut so (alle Linux-Laeufe mit ZehOSWasm=true). -->
   <Target Name="ZehOSCheckLinuxRunNeedsWasm" BeforeTargets="PrepareForBuild" Condition="'$(ZehOSLinuxRun)' == 'true' And '$(ZehOSWasm)' != 'true'">
-    <Error Text="ZehOSLinuxRun (auch ZehOSLinuxRunProbe) braucht ZehOSWasm=true: pkg native und /save gibt es nur mit Wasm. ZehOSWasm=false, ZehOSRecovery, ZehOSSecurityRecovery und ZehOSInstaller schalten Wasm ab." />
+    <Error Text="ZehOSLinuxRun (auch ZehOSLinuxRunProbe) braucht ZehOSWasm=true: native Pakete (pkg install) und /save gibt es nur mit Wasm. ZehOSWasm=false, ZehOSRecovery, ZehOSSecurityRecovery und ZehOSInstaller schalten Wasm ab." />
   </Target>
   <Target Name="ValidateInstallerPayload" BeforeTargets="PrepareForBuild" Condition="'$(ZehOSInstaller)' == 'true'">
     <Error Condition="'$(ZehOSPayloadDir)' == ''" Text="ZehOSInstaller benoetigt -p:ZehOSPayloadDir mit normalem ProjektZeh.elf und BOOTX64.EFI." />

@@ -44,7 +44,13 @@ internal static class HttpUpdateResponse
         string[] lines = header.Split("\r\n", StringSplitOptions.None);
         string[] status = lines[0].Split(' ');
         if (status.Length < 2 || status[0] is not ("HTTP/1.0" or "HTTP/1.1") || status[1] != "200")
+        {
+            // 404 eigens (FileNotFoundException ist eine IOException, bisherige Aufrufer sehen keinen Unterschied): pkg update
+            // behandelt einen fehlenden Katalog einer Art als "keine Pakete dieser Art auf der Quelle" (PKG-B).
+            if (status.Length >= 2 && status[0] is ("HTTP/1.0" or "HTTP/1.1") && status[1] == "404")
+                throw new FileNotFoundException("HTTP-Download abgelehnt: " + lines[0]);
             throw new IOException("HTTP-Download abgelehnt: " + lines[0]);
+        }
         long size = -1;
         for (int index = 1; index < lines.Length - 2; index++)
         {

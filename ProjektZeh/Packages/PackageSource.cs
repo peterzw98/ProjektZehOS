@@ -38,6 +38,9 @@ internal sealed class DirectoryPackageSource(string directory) : IPackageSource
 
     private ResultObject<byte[]> ReadStorageLocked(string path, int maximumBytes)
     {
+        // Wie HTTP 404 (CosmosHttpsPackageSource): pkg update --from liest catalog und catalog2, je was da ist. Vorab geprueft,
+        // weil der Kernel fuer eine fehlende Datei nicht verlaesslich FileNotFoundException wirft.
+        if (!File.Exists(Path.Combine(directory, path))) return ResultObjectFactory.CreateFailure<byte[]>(ResultCode.NotFound, path + ": nicht vorhanden.");
         using var stream = new FileStream(Path.Combine(directory, path), FileMode.Open, FileAccess.Read);
         if (stream.Length > maximumBytes) return ResultObjectFactory.CreateFailure<byte[]>(ResultCode.InvalidArgument, path + " ist zu gross.");
         byte[] bytes = new byte[stream.Length];

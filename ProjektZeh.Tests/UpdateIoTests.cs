@@ -81,6 +81,11 @@ public sealed class UpdateIoTests
             }
             catch (IOException) { }
         }
+        // 404 eigens (PKG-B: fehlender catalog2 ist "keine nativen Pakete"), andere Ablehnungen nicht.
+        using var missing = Response("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+        Assert.ThrowsException<FileNotFoundException>(() => HttpUpdateResponse.Read(missing, 4));
+        using var denied = Response("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
+        Assert.AreEqual(typeof(IOException), Assert.ThrowsException<IOException>(() => HttpUpdateResponse.Read(denied, 4)).GetType());
     }
 
     [TestMethod]

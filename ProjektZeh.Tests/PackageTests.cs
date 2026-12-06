@@ -691,9 +691,13 @@ public sealed class PackageTests
         WriteCatalog(1, "1.0.0", v1);
         Assert.IsTrue(pkg.Execute(["update"], output).IsOK());
         StringAssert.Contains(Status(session), "aelter");
-        File.Delete(Path.Combine(repo, "catalog"));
+        // Ohne catalog auf der Quelle gibt es dort keine Wasm-Pakete (PKG-B); eine fehlende Signatur neben dem Katalog ist ein Fehler.
+        File.Move(Path.Combine(repo, "catalog.sig"), Path.Combine(repo, "catalog.sig.weg"));
         Assert.IsTrue(pkg.Execute(["install", "doom"], output).IsOK());
         StringAssert.StartsWith(Status(session), "Katalog nicht geladen:");
+        File.Delete(Path.Combine(repo, "catalog"));
+        Assert.IsTrue(pkg.Execute(["install", "doom"], output).IsOK());
+        Assert.AreEqual("Paket doom ist nicht im Katalog.", Status(session));
         Assert.AreEqual(ProjektZeh.Shared.ResultCode.InvalidArgument, pkg.Execute(["status"], output).Code);
         Assert.IsTrue(pkg.Execute(["remove", "doom"], output).IsOK());
         Assert.AreEqual(0, store.ReadInstalled().Value!.Length);

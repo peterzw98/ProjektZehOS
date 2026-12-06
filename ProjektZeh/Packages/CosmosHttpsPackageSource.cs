@@ -24,7 +24,9 @@ internal sealed class CosmosHttpsPackageSource(string baseUrl) : IPackageSource
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            return ResultObjectFactory.CreateFailure<byte[]>(ResultCode.Failure, path + ": " + exception.Message);
+            // Nicht vorhanden (HTTP 404) ist NotFound, damit pkg update einen fehlenden catalog2 nicht als Fehler meldet.
+            return ResultObjectFactory.CreateFailure<byte[]>(exception is FileNotFoundException ? ResultCode.NotFound : ResultCode.Failure,
+                path + ": " + exception.Message);
         }
     }
 

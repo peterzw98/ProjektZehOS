@@ -5,8 +5,8 @@ Aufbau wie test-rechner-native-guest.py (ISO mit -p:ZehOSWasm=true -p:ZehOSLinux
 Bauausgaben rechner/ und musl/). Das Skript erzeugt aus der Bauausgabe zusaetzlich einen Release r2 (nur manifest.toml: release = 2,
 gleiche Dateien) und legt zwei Testrepositories an: repo1 (Katalog Generation 1, rechner r1) und repo2 (Generation 2, rechner r2).
 Im Gast:
-  1. native update/install rechner aus repo1, Rechner starten, 7*6= tippen (Ergebnis 42, Bild gemerkt).
-  2. Fenster bleibt offen: Wechsel in die Textshell, native update und native upgrade aus repo2 (Marke "v2 aktualisiert: rechner").
+  1. update/install rechner aus repo1, Rechner starten, 7*6= tippen (Ergebnis 42, Bild gemerkt).
+  2. Fenster bleibt offen: Wechsel in die Textshell, update und upgrade aus repo2 (Marke "rechner 2.0.0-r2 aktualisiert (nativ)").
   3. Zurueck zum Desktop: dasselbe Fenster zeigt weiter 42 (Bildvergleich), "C" und 6*7= per Maus rechnen noch (wieder 42),
      7*7= ergibt eine andere Zeile. Das Upgrade beendet den Prozess nicht (keine Marke "LINUXRUN END" vor dem Schliessen).
   4. Schliessen ueber X: "LINUXRUN WINDOW CLOSED", "LINUXRUN END exit 0" innerhalb 5 s, kein Signal.
@@ -80,8 +80,8 @@ def main() -> int:
         guest.connect()
         guest.login(first=True)
         guest.shell()
-        guest.pkg("native update --from /data/repo1", "Katalog v2 geladen (Generation 1, 2 Pakete).", 300)
-        guest.pkg("native install --from /data/repo1 rechner", "v2 installiert: musl 1.2.6-r3, rechner 2.0.0-r1.", 300)
+        guest.pkg("update --from /data/repo1", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, 2 Pakete).", 300)
+        guest.pkg("install --from /data/repo1 rechner", "rechner 2.0.0-r1 installiert (nativ, mit musl 1.2.6-r3).", 300)
         guest.desktop()
 
         mark, layout = native.start(guest, "Rechner")
@@ -100,8 +100,8 @@ def main() -> int:
 
         # Upgrade bei offenem Fenster.
         guest.shell()
-        guest.pkg("native update --from /data/repo2", "Katalog v2 geladen (Generation 2, 2 Pakete).", 300)
-        guest.pkg("native upgrade --from /data/repo2", "v2 aktualisiert: rechner 2.0.0-r2.", 300)
+        guest.pkg("update --from /data/repo2", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 2, 2 Pakete).", 300)
+        guest.pkg("upgrade --from /data/repo2", "rechner 2.0.0-r2 aktualisiert (nativ).", 300)
         guest.log("r2 aktiviert")
         guest.desktop()
         time.sleep(2)

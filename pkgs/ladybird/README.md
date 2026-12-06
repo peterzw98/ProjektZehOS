@@ -2,13 +2,13 @@
 
 Der Qt-freie Vollbau und die ELF-Prüfung aller zwölf Ziele liefen in WSL ohne Container-Netz. Die Programme und Ressourcen liegen in einem signierten lokalen Testrepo.
 
-## Bedienung, Installation und Grenzen (Stand `story/ladybird`)
+## Bedienung, Installation und Grenzen (Stand `master`)
 
 Die Bedienung des Fensters (Adressleiste, Tabs, Lesezeichen), die Installation aus einem lokalen Testrepo und die Grenzen stehen im [Handbuch](../../docs/handbuch/APPS.md#ladybird-native-pakete-testbau). Kurz, mit dem Beleg je Punkt in dieser Datei und in der [Abnahme](ABNAHME.md):
 
 | Aussage | Stand |
 | --- | --- |
-| Installation `pkg native update/install --from <Testrepo> ladybird`, Menüeintrag **Ladybird** | belegt mit lokalem Testrepo und Testschlüssel (N6-B, N6-E1); Kernel nur mit `-p:ZehOSLinuxRun=true`; veröffentlicht als `0.0.0-r2` (JIT-Bau) in `catalog2` seit #885; Installation über den Server ohne `--from` im Gast belegt (KVM, eine vCPU, Kernel von `master` mit LinuxRun) |
+| Installation `pkg install --from <Testrepo> ladybird` (bis PKG-B `pkg native update/install`), Menüeintrag **Ladybird** | belegt mit lokalem Testrepo und Testschlüssel (N6-B, N6-E1); Kernel nur mit `-p:ZehOSLinuxRun=true`; veröffentlicht als `0.0.0-r2` (JIT-Bau) in `catalog2` seit #885; Installation über den Server ohne `--from` im Gast belegt (KVM, eine vCPU, Kernel von `master` mit LinuxRun) |
 | Adressleiste, Verlauf, Neuladen, Fehler- und Startseiten, Suche | belegt (N6-E3, N7-B2b/B3); Suche nur gegen einen lokalen Testserver |
 | Tabs (höchstens acht), Strg+T/W/Bild↑↓, Überlaufliste | belegt (N7-B4, `ui-zehos-7-tabs.patch`); Abnahme siehe [N7-B4-Bericht](../../docs/superpowers/plans/2026-12-04-ladybird-n7b4-abnahme.md) |
 | Lesezeichen (Strg+D, Stern, Leiste), dauerhaft nur mit `capability=files`, Konto und Datenplatte | belegt (N7-B5, `ui-zehos-8-lesezeichen.patch`); Abnahme siehe [N7-B5-Bericht](../../docs/superpowers/plans/2026-12-04-ladybird-n7b5-persistenz.md) |
@@ -120,7 +120,7 @@ ZEHOS_QEMU_SMP=4 python3 scripts/test-ladybird-package-guest.py \
     --iso "$iso" --repo "$repo" --work "$run4" --accel kvm
 ```
 
-Baue das Test-ISO mit `-p:ZehOSWasm=true`, `-p:ZehOSLinuxRun=true` und `-p:ZehOSPackageKeyPath=<Testschlüsselordner>/public.b64`. Im Gast lädt `pkg native update --from /data/testrepo` zuerst den signierten Katalog. Dann installiert `pkg native install --from /data/testrepo ladybird` die Kette. Die Probe prüft die Installation und Entfernung auf jeweils einer neu erzeugten Datenplatte. Sie startet keinen Browser.
+Baue das Test-ISO mit `-p:ZehOSWasm=true`, `-p:ZehOSLinuxRun=true` und `-p:ZehOSPackageKeyPath=<Testschlüsselordner>/public.b64`. Im Gast lädt `pkg install --from /data/testrepo ladybird` die signierten Kataloge und installiert dann die Kette. Die Probe prüft die Installation und Entfernung auf jeweils einer neu erzeugten Datenplatte. Sie startet keinen Browser.
 
 ### Gestrippte Pakete
 

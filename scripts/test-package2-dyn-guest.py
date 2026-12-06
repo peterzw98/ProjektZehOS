@@ -91,6 +91,19 @@ def ran(guest, command: str, output: str, status: str) -> None:
     time.sleep(1)
 
 
+def load_failed(guest, command: str, text: str) -> None:
+    """Abgelehnt beim Laden im Thread des Laufs: run --pkg meldet LINUXRUN BEGIN schon vor dem Laden des Interpreters (PT_INTERP
+    liest erst der Lauf aus der Paketwurzel), deshalb zaehlt hier LINUXRUN FAILED mit text und kein Ring-3-Start (keine Ausgabe, kein END)."""
+    mark = guest.mark()
+    guest.qmp.line(command)
+    guest.wait("LINUXRUN FAILED run: " + text, 60, mark)
+    time.sleep(2)
+    log = (guest.work / "serial.log").read_text(encoding="utf-8", errors="replace")[mark:]
+    if "LINUXRUN OUT " in log or "LINUXRUN END " in log:
+        raise RuntimeError(f"{command}: lief trotz Ladefehler ({text})")
+    print(f"{command}: nicht gestartet (LINUXRUN FAILED {text})", flush=True)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--iso", type=Path, required=True)
@@ -123,15 +136,15 @@ def main() -> int:
         guest.connect()
         guest.login(first=True)
         guest.shell()
-        guest.pkg("native update --from /data/repo1", "Katalog v2 geladen (Generation 1, 3 Pakete).", 300)
-        guest.pkg("native install --from /data/repo1 dyn", "v2 installiert: musl 1.2.5-r1, libgreet 1.0.0-r1, dyn 1.0.0-r1.", 300)
+        guest.pkg("update --from /data/repo1", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, 3 Pakete).", 300)
+        guest.pkg("install --from /data/repo1 dyn", "dyn 1.0.0-r1 installiert (nativ, mit musl 1.2.5-r1, libgreet 1.0.0-r1).", 300)
         ran(guest, "run --pkg /usr/bin/dynhello", "dyn r1\n", "exit 0")
-        base.refused(guest, "run --pkg /usr/bin/ohne-interp", "Interpreter /lib/ld-fehlt.so.1 nicht lesbar (errno 2)")
-        base.refused(guest, "run --pkg /usr/bin/kaputt", "kein gueltiges ELF")
+        load_failed(guest, "run --pkg /usr/bin/ohne-interp", "Interpreter /lib/ld-fehlt.so.1 nicht lesbar (errno 2)")
+        load_failed(guest, "run --pkg /usr/bin/kaputt", "Die Programmk")  # "Die Programmkoepfe liegen ausserhalb der Datei." (Umlaute seriell unsicher)
         # Fehlende Bibliothek merkt erst ld-musl im Ring 3: Meldung auf stderr, Ende mit 127.
         ran(guest, "run --pkg /usr/bin/ohne-lib", "libfehlt.so.1", "exit 127")
-        guest.pkg("native update --from /data/repo2", "Katalog v2 geladen (Generation 2, 3 Pakete).", 300)
-        guest.pkg("native upgrade --from /data/repo2", "v2 aktualisiert: ", 300)
+        guest.pkg("update --from /data/repo2", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 2, 3 Pakete).", 300)
+        guest.pkg("upgrade --from /data/repo2", "libgreet 1.0.0-r2 ", 300)
         ran(guest, "run --pkg /usr/bin/dynhello", "dyn r2\n", "exit 0")
         print(f"PACKAGE2_DYN_GUEST PASS 6 Starts; Protokolle: {work}", flush=True)
         return 0

@@ -6,7 +6,7 @@ Testschluessel) in -p:ZehOSPackageKeyPath gebaut sein (wie bei scripts/test-zeho
 den Bauausgaben von scripts/build-native-package.py: Unterordner "rechner" und "musl" (Beschreibung: pkgs/rechner/README.md).
 Das Skript legt beide Pakete signiert in ein Testrepository auf eine frische Datenplatte (qcow2; vorhandene Images werden nicht
 gelesen) und prueft im Gast:
-  1. pkg native update/install rechner (zieht musl nach), Startmenue "Rechner": erstes Bild (Panel- und Tastenfarben).
+  1. pkg update/install rechner (zieht musl nach), Startmenue "Rechner": erstes Bild (Panel- und Tastenfarben).
   2. Eingabe: 4 und 2 per Maus ergibt dieselbe Ergebniszeile wie 7 * 6 = per Maus (42), danach 6 * 7 per Tastatur ebenso;
      Gegenprobe: ein anderes Ergebnis (7 * 7 =) liefert eine andere Zeile (Bildvergleich der Anzeigefelder).
   3. Schliessen ueber X: Marke "LINUXRUN WINDOW CLOSED", "LINUXRUN END exit 0" innerhalb 5 s nach dem Klick, kein SIGTERM.
@@ -208,13 +208,24 @@ def main() -> int:
         package(key, repo, args.build.resolve(), pid)
     subprocess.run([sys.executable, str(ROOT / "scripts/package2.py"), "catalog", "--key", str(key), "--repo", str(repo),
                     "--generation", "1"], check=True, stdout=subprocess.DEVNULL)
+    v1_start = False
     if args.wasm_package:
+        # Seit N5-K Stufe 1 startet ein v1-Paket nur mit .aot; ohne (kein wamrc zur Hand) prueft die Probe nur Installation
+        # und Formatwahl, nicht die beiden v1-Fenster.
+        v1_start = any(args.wasm_package.resolve().rglob("*.aot"))
         # Wasm-Paket v1 derselben id, signiert mit demselben Testschluessel (wie test-netsurf-native-guest.py).
         source = args.wasm_package.resolve()
         files = [f"{path}={path.relative_to(source).as_posix()}" for path in sorted(source.rglob("*")) if path.is_file()]
         subprocess.run([sys.executable, str(ROOT / "scripts/build-package.py"), "package", "--key", str(key),
                         "--repo", str(work / "seed/pkgs"), "--id", "rechner", "--version", "1.0.0", "--name", "Rechner",
                         "--entry", "rechner.wasm", *files], check=True, stdout=subprocess.DEVNULL)
+        # PKG-C: dieselbe Wasm-Version auch in repo1 mit Katalog v1 (<id>/1.0.0 neben <id>/2.0.0-r1), damit die id dort in
+        # beiden Katalogen steht. pkg install muss dann im LinuxRun-Kernel nativ waehlen (Entwurf pkg-vereinheitlichen, 8).
+        subprocess.run([sys.executable, str(ROOT / "scripts/build-package.py"), "package", "--key", str(key),
+                        "--repo", str(repo), "--id", "rechner", "--version", "1.0.0", "--name", "Rechner",
+                        "--entry", "rechner.wasm", *files], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run([sys.executable, str(ROOT / "scripts/build-package.py"), "catalog", "--key", str(key), "--repo", str(repo),
+                        "--generation", "1"], check=True, stdout=subprocess.DEVNULL)
     vm_dir = work / "vm"
     vm_dir.mkdir(parents=True)
     tools.create_disk(work / "seed", vm_dir / "data.qcow2")
@@ -228,14 +239,16 @@ def main() -> int:
         guest.shell()
         if args.wasm_package:
             guest.pkg("install-local /data/pkgs/rechner/1.0.0", "rechner 1.0.0 installiert.", 300)
-            guest.desktop()
-            mark = guest.mark()
-            guest.launch("Rechner")
-            close_wasm(guest, wasm_window(guest, mark, "v1-menue"))
-            guest.log("v1: Menue startet Wasm-Rechner, ueber X beendet")
-            guest.shell()
-        guest.pkg("native update --from /data/repo1", "Katalog v2 geladen (Generation 1, 2 Pakete).", 300)
-        guest.pkg("native install --from /data/repo1 rechner", "v2 installiert: musl 1.2.6-r3, rechner 2.0.0-r1.", 300)
+            if v1_start:
+                guest.desktop()
+                mark = guest.mark()
+                guest.launch("Rechner")
+                close_wasm(guest, wasm_window(guest, mark, "v1-menue"))
+                guest.log("v1: Menue startet Wasm-Rechner, ueber X beendet")
+                guest.shell()
+        wasm_catalog = "Katalog geladen (Generation 1, 1 Pakete)" if args.wasm_package else "keine Wasm-Pakete auf dieser Quelle"
+        guest.pkg("update --from /data/repo1", f"{wasm_catalog}; nativer Katalog geladen (Generation 1, 2 Pakete).", 300)
+        guest.pkg("install --from /data/repo1 rechner", "rechner 2.0.0-r1 installiert (nativ, mit musl 1.2.6-r3).", 300)
         guest.desktop()
 
         mark, layout = start(guest, "Rechner")
@@ -269,13 +282,15 @@ def main() -> int:
         seconds = close_window(guest, layout, mark)
         guest.log(f"Wiederstart ueber X beendet (exit 0, {seconds:.1f} s)")
         upgrade = ""
-        if args.wasm_package:
+        if args.wasm_package and v1_start:
             mark = guest.mark()
             guest.shell("run --pkg rechner --wasm")
             guest.desktop()
             close_wasm(guest, wasm_window(guest, mark, "v1-run-wasm"))
             guest.log("run --pkg rechner --wasm startet weiter v1")
             upgrade = ", Upgrade v1 -> v2 (Menue nativ, --wasm v1)"
+        elif args.wasm_package:
+            upgrade = ", gleiche id in beiden Katalogen: install waehlt nativ, Menue nativ (v1-Starts nicht geprueft, Paket ohne .aot)"
         print(f"RECHNER_NATIVE_GUEST PASS 2 Starts{upgrade}; Protokolle: {work}", flush=True)
         return 0
     except (RuntimeError, TimeoutError, StopIteration) as error:
