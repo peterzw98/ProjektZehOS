@@ -228,3 +228,11 @@ Für die E1–E4-Gesamtprobe ergänze `--full-fixture` beim Testpaketbau mit `--
 Im normalen Browserprofil mit einem beschreibbaren `HOME` unter `/home/` legt Ladybird `.ladybird/lesezeichen.tsv` an. Der Menüstart bindet das persistente Profil ein, wenn das Konto angemeldet, ein Datenlaufwerk eingebunden und `capability=files` gesetzt ist. Bei `HOME=/` und in benannten, benutzerdefinierten oder temporären Browserprofilen zeigt die Leiste „Projekt ZehOS“ im Nur-Lese-Modus. Bei einer beschädigten Datei bleibt die Leiste leer. Ladybird protokolliert beim Start den Lesefehler und erhält die Datei auch dann, wenn sie erst nach dem Start beschädigt wird.
 
 Während der Aktualisierung verhindern `.ladybird/lesezeichen.guard` und das Verzeichnis `.ladybird/lesezeichen.lock` konkurrierende Schreibvorgänge. Nach einem Absturz löst der nächste ZehOS-Browserstart eine verwaiste Sperre und räumt unvollständige temporäre Lesezeichendateien auf. Auf Systemen mit Verzeichnis-Zeitstempeln gilt die Sperre nach 60 Sekunden als verwaist.
+
+## Tabs und offene Seiten (#945)
+
+`scripts/test-ladybird-tabs-guest.py` startet Ladybird auf einem neuen qcow2-Overlay über einer Datenplatte mit installiertem Ladybird und Konto `tester` (die Platte bleibt unverändert). Die Probe lässt google.com und test.de je 60 Sekunden in eigenen Tabs offen und prüft alle 2 Sekunden, ob der Seitenbereich weiß wird. Danach öffnet sie in jeder Runde Tabs bis `--tabs`, wechselt durch alle und schließt sie bis auf zwei. Fehlschläge sind ein Ende von Ladybird, „thread registry is full“, ein Absturz eines Ladybird-Prozesses und ein weißer Tab. Die Seiten kommen aus dem Netz.
+
+```sh
+ZEHOS_QEMU_SMP=4 python3 scripts/test-ladybird-tabs-guest.py --iso "$iso" --disk "$platte" --work "$work" --tabs 8 --rounds 3
+```
