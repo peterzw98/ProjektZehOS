@@ -7,6 +7,7 @@ using System.Text;
 using System.Threading;
 using Cosmos.Kernel.System.Diagnostics;
 using ProjektZeh.Runtime.Wasm;
+using ProjektZeh.Input;
 
 namespace ProjektZeh.Runtime;
 
@@ -275,7 +276,7 @@ internal static unsafe class CosmosAotProbe
         public bool ShouldExit => clock.ElapsedMilliseconds >= runMilliseconds;
         public uint TicksMilliseconds => (uint)clock.ElapsedMilliseconds;
         public int PollKey() => -1;
-        public bool TryReadEvent(out WasmInputEvent value) { value = default; return false; }
+        public bool TryReadEvent(out AppInputEvent value) { value = default; return false; }
         public bool SetPointerCapture(bool enabled) => false;
 
         public void Write(int fd, ReadOnlySpan<byte> data)

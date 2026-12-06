@@ -5,7 +5,6 @@ using System.Threading;
 using ProjektZeh.Graphics;
 using ProjektZeh.Input;
 using ProjektZeh.Processes.Syscalls;
-using ProjektZeh.Runtime.Wasm;
 using ProjektZeh.UI;
 
 namespace ProjektZeh.Apps.Native;
@@ -66,8 +65,8 @@ internal sealed class NativeWindowApp : IApplication, IZehosWindow
     private readonly IZehosWindowSink sink;
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private readonly object gate = new();
-    private readonly WasmInputBuffer input = new();
-    private readonly List<WasmInputEvent> drained = new();
+    private readonly AppInputBuffer input = new();
+    private readonly List<AppInputEvent> drained = new();
     private uint[] frame = [];
     private int frameWidth, frameHeight, frameRevision, drawnRevision = -1;
     private int[] scaled = [];
@@ -228,14 +227,14 @@ internal sealed class NativeWindowApp : IApplication, IZehosWindow
             // nach dem alten Bild abgebildet wurde (das Programm hat das neue Bild schon bei PRESENT abgegeben und kann sonst nicht trennen).
             if (frameWidth > 0 && (frameWidth != shownFrameWidth || frameHeight != shownFrameHeight))
             {
-                while (input.TryRead(out WasmInputEvent value)) drained.Add(value);
-                drained.Add(new((WasmInputEventType)FrameShownEvent, frameRevision & int.MaxValue, frameWidth, frameHeight));
+                while (input.TryRead(out AppInputEvent value)) drained.Add(value);
+                drained.Add(new((AppInputEventType)FrameShownEvent, frameRevision & int.MaxValue, frameWidth, frameHeight));
                 shownFrameWidth = frameWidth;
                 shownFrameHeight = frameHeight;
             }
 
             input.SetViewport(width, height, frameWidth, frameHeight);
-            var (targetWidth, targetHeight) = WasmImageFit.Fit(width, height, frameWidth, frameHeight);
+            var (targetWidth, targetHeight) = ImageFit.Fit(width, height, frameWidth, frameHeight);
             if (targetWidth > 0)
             {
                 if (sourceColumns.Length != targetWidth || sourceRows.Length != targetHeight
@@ -244,8 +243,8 @@ internal sealed class NativeWindowApp : IApplication, IZehosWindow
                     if (scaled.Length < targetWidth * targetHeight) scaled = new int[targetWidth * targetHeight];
                     sourceColumns = new int[targetWidth];
                     sourceRows = new int[targetHeight];
-                    WasmImageFit.FillSourceIndices(sourceColumns, frameWidth);
-                    WasmImageFit.FillSourceIndices(sourceRows, frameHeight);
+                    ImageFit.FillSourceIndices(sourceColumns, frameWidth);
+                    ImageFit.FillSourceIndices(sourceRows, frameHeight);
                     scaledFrameWidth = frameWidth;
                     scaledFrameHeight = frameHeight;
                     drawnRevision = -1;
@@ -289,13 +288,13 @@ internal sealed class NativeWindowApp : IApplication, IZehosWindow
 
         lock (gate)
         {
-            while (input.TryRead(out WasmInputEvent value)) drained.Add(value);
+            while (input.TryRead(out AppInputEvent value)) drained.Add(value);
             if (drained.Count == 0) return;
         }
 
         // drained kann schon vor dem Sperrbereich eine Bildbestätigung aus Draw enthalten (dieselbe Reihenfolge wie die Abbildung).
         // Nur der Desktopthread ruft Forward; drained gehört ihm zwischen den beiden Sperrbereichen.
-        foreach (WasmInputEvent value in drained) sink.Event((int)value.Type, value.Code, value.X, value.Y);
+        foreach (AppInputEvent value in drained) sink.Event((int)value.Type, value.Code, value.X, value.Y);
         drained.Clear();
     }
 

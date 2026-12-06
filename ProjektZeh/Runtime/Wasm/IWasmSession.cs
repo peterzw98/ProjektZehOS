@@ -1,5 +1,6 @@
 #if ZEHOS_WASM || ZEHOS_NETWORK_TEST
 using System;
+using ProjektZeh.Input;
 
 namespace ProjektZeh.Runtime.Wasm;
 
@@ -14,7 +15,7 @@ internal interface IWasmSession
     void Write(int fd, ReadOnlySpan<byte> data);
     void Present(ReadOnlySpan<uint> pixels, int width, int height, int tic, bool test);
     int PollKey();
-    bool TryReadEvent(out WasmInputEvent value);
+    bool TryReadEvent(out AppInputEvent value);
     /// <summary>Faengt den Zeiger ein oder gibt ihn frei; false, wenn die Sitzung das nicht kann.</summary>
     bool SetPointerCapture(bool enabled);
     bool ShouldExit { get; }

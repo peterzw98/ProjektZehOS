@@ -3,6 +3,7 @@ using System;
 using System.Diagnostics;
 using System.Threading;
 using ProjektZeh.Runtime.Wasm;
+using ProjektZeh.Input;
 
 namespace ProjektZeh.Runtime;
 
@@ -108,7 +109,7 @@ internal static class CosmosAotLoopProbe
         public bool ShouldExit => false;
         public uint TicksMilliseconds { get { Started.Set(); return (uint)clock.ElapsedMilliseconds; } }
         public int PollKey() => -1;
-        public bool TryReadEvent(out WasmInputEvent value) { value = default; return false; }
+        public bool TryReadEvent(out AppInputEvent value) { value = default; return false; }
         public bool SetPointerCapture(bool enabled) => false;
         public void Write(int fd, ReadOnlySpan<byte> data) { }
         public void Present(ReadOnlySpan<uint> pixels, int width, int height, int tic, bool test) { }

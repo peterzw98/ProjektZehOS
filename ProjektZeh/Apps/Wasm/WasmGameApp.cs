@@ -33,7 +33,7 @@ internal sealed class WasmGameApp(PackageStore store, string packageId, UiPainte
     private long lastDrawMilliseconds;
     private long pausedMilliseconds;
     private readonly object gate = new();
-    private readonly WasmInputBuffer input = new();
+    private readonly AppInputBuffer input = new();
     // Doom misst seine Bildzeit immer (Langlauf, ROADMAP 9.6); andere Apps nur, solange "frametimes on" gilt.
     private readonly bool alwaysMeasured = string.Equals(packageId, "doom", StringComparison.Ordinal);
     private WasmFrameTimes? frameTimes;
@@ -165,7 +165,7 @@ internal sealed class WasmGameApp(PackageStore store, string packageId, UiPainte
         lock (gate)
         {
             input.SetViewport(width, height, frameWidth, frameHeight);
-            var (targetWidth, targetHeight) = WasmImageFit.Fit(width, height, frameWidth, frameHeight);
+            var (targetWidth, targetHeight) = ImageFit.Fit(width, height, frameWidth, frameHeight);
             if (targetWidth > 0)
             {
                 if (sourceColumns.Length != targetWidth || sourceRows.Length != targetHeight
@@ -176,17 +176,17 @@ internal sealed class WasmGameApp(PackageStore store, string packageId, UiPainte
                     if (scaled.Length < targetWidth * targetHeight) scaled = new int[targetWidth * targetHeight];
                     sourceColumns = new int[targetWidth];
                     sourceRows = new int[targetHeight];
-                    WasmImageFit.FillSourceIndices(sourceColumns, frameWidth);
-                    WasmImageFit.FillSourceIndices(sourceRows, frameHeight);
+                    ImageFit.FillSourceIndices(sourceColumns, frameWidth);
+                    ImageFit.FillSourceIndices(sourceRows, frameHeight);
                     scaledFrameWidth = frameWidth;
                     scaledFrameHeight = frameHeight;
                     drawnRevision = -1;
                 }
                 if (drawnRevision != frameRevision)
                 {
-                    long scaling = WasmFrameProfile.Shared.Enabled ? Stopwatch.GetTimestamp() : 0;
+                    long scaling = FrameProfile.Shared.Enabled ? Stopwatch.GetTimestamp() : 0;
                     Scale(targetWidth);
-                    if (scaling != 0) WasmFrameProfile.Shared.Record(WasmFramePhase.Scale, WasmFrameProfile.Microseconds(scaling, Stopwatch.GetTimestamp()));
+                    if (scaling != 0) FrameProfile.Shared.Record(FramePhase.Scale, FrameProfile.Microseconds(scaling, Stopwatch.GetTimestamp()));
                 }
                 drawnRevision = frameRevision;
                 surface.DrawPixels(scaled, x + (width - targetWidth) / 2, y + (height - targetHeight) / 2, targetWidth, targetHeight);
@@ -252,15 +252,15 @@ internal sealed class WasmGameApp(PackageStore store, string packageId, UiPainte
         if (test) return;
         // Vor der Sichtbarkeitspause melden: die Marke belegt, dass das Modul laeuft, unabhaengig vom Fensterzustand.
         if (!presented) { presented = true; log?.Invoke("erstes Bild"); }
-        var profile = WasmFrameProfile.Shared;
+        var profile = FrameProfile.Shared;
         // Seit der Rueckkehr aus dem vorigen present (ohne dessen Sichtbarkeitspause): sleep_ms der App und den Rest als
         // Rechenanteil getrennt erfassen.
         long entered = profile.Enabled ? Stopwatch.GetTimestamp() : 0;
         if (entered != 0 && presentReturned != 0)
         {
             long slept = WasmRuntime.WaitedTicks - sleptAtReturn;
-            profile.Record(WasmFramePhase.Sleep, WasmFrameProfile.Microseconds(0, slept));
-            profile.Record(WasmFramePhase.App, WasmFrameProfile.Microseconds(presentReturned + slept, entered));
+            profile.Record(FramePhase.Sleep, FrameProfile.Microseconds(0, slept));
+            profile.Record(FramePhase.App, FrameProfile.Microseconds(presentReturned + slept, entered));
         }
         string? frameReport = null;
         lock (gate)
@@ -289,7 +289,7 @@ internal sealed class WasmGameApp(PackageStore store, string packageId, UiPainte
             if (frame.Length < pixels.Length) frame = new uint[pixels.Length];
             long copying = profile.Enabled ? Stopwatch.GetTimestamp() : 0;
             pixels.CopyTo(frame);
-            if (copying != 0) profile.Record(WasmFramePhase.Copy, WasmFrameProfile.Microseconds(copying, Stopwatch.GetTimestamp()));
+            if (copying != 0) profile.Record(FramePhase.Copy, FrameProfile.Microseconds(copying, Stopwatch.GetTimestamp()));
             frameWidth = width;
             frameHeight = height;
             frameRevision++;
@@ -304,7 +304,7 @@ internal sealed class WasmGameApp(PackageStore store, string packageId, UiPainte
         sleptAtReturn = WasmRuntime.WaitedTicks;
     }
 
-    bool IWasmSession.TryReadEvent(out WasmInputEvent value)
+    bool IWasmSession.TryReadEvent(out AppInputEvent value)
     {
         lock (gate) return input.TryRead(out value);
     }

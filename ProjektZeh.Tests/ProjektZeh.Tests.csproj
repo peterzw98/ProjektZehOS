@@ -28,12 +28,11 @@
     <Compile Include="..\ProjektZeh\Storage\AppSave\AppSaveEnvironment.cs" Link="Storage\AppSave\AppSaveEnvironment.cs" />
     <Compile Include="..\ProjektZeh\Runtime\Wasm\WasmNetwork.cs" Link="Runtime\Wasm\WasmNetwork.cs" />
     <Compile Include="..\ProjektZeh\Runtime\Wasm\WasmFrameTimes.cs" Link="Runtime\Wasm\WasmFrameTimes.cs" />
-    <Compile Include="..\ProjektZeh\Runtime\Wasm\WasmFrameProfile.cs" Link="Runtime\Wasm\WasmFrameProfile.cs" />
+    <Compile Include="..\ProjektZeh\Graphics\FrameProfile.cs" Link="Graphics\FrameProfile.cs" />
     <Compile Include="..\ProjektZeh\Runtime\Wasm\WasmEngineSelection.cs" Link="Runtime\Wasm\WasmEngineSelection.cs" />
-    <Compile Include="..\ProjektZeh\Runtime\Wasm\WasmImageFit.cs" Link="Runtime\Wasm\WasmImageFit.cs" />
+    <Compile Include="..\ProjektZeh\Graphics\ImageFit.cs" Link="Graphics\ImageFit.cs" />
     <Compile Include="..\ProjektZeh\Storage\AppSave\AppSaveStore.cs" Link="Storage\AppSave\AppSaveStore.cs" />
     <Compile Include="..\ProjektZeh\Runtime\Wasm\WasiDirectoryEntries.cs" Link="Runtime\Wasm\WasiDirectoryEntries.cs" />
-    <Compile Include="..\ProjektZeh\Runtime\Wasm\WasmInputBuffer.cs" Link="Runtime\Wasm\WasmInputBuffer.cs" />
     <Compile Include="..\ProjektZeh\Runtime\Wasm\WasmPackagePaths.cs" Link="Runtime\Wasm\WasmPackagePaths.cs" />
     <Compile Include="..\ProjektZeh\Runtime\Wasm\IWasmSession.cs" Link="Runtime\Wasm\IWasmSession.cs" />
     <Compile Include="..\ProjektZeh\Runtime\Wasm\WasmJobQueue.cs" Link="Runtime\Wasm\WasmJobQueue.cs" />

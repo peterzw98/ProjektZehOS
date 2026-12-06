@@ -1,12 +1,12 @@
 using System;
 
-namespace ProjektZeh.Runtime.Wasm;
+namespace ProjektZeh.Graphics;
 
 /// <summary>
 /// Seitentreue Einpassung eines App-Bildes in den Fensterinhalt, vergroessernd wie verkleinernd. Zeichnen und
 /// Eingabeabbildung verwenden dieselben Formeln, damit ein Klick das Bildpixel trifft, das dort gezeichnet ist.
 /// </summary>
-internal static class WasmImageFit
+internal static class ImageFit
 {
     /// <summary>Groesste Zielgroesse mit dem Seitenverhaeltnis des Bildes; (0, 0) ohne Bild oder Flaeche.</summary>
     public static (int Width, int Height) Fit(int viewportWidth, int viewportHeight, int imageWidth, int imageHeight)

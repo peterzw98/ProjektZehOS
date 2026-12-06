@@ -4,6 +4,7 @@ using System.IO;
 using System.Reflection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ProjektZeh.Runtime.Wasm;
+using ProjektZeh.Input;
 
 namespace ProjektZeh.Tests;
 
@@ -280,7 +281,7 @@ public sealed unsafe class WasmRuntimeCallbackTests
             LastPixel = pixels[0];
         }
         public int PollKey() => -1;
-        public bool TryReadEvent(out WasmInputEvent value) { value = default; return false; }
+        public bool TryReadEvent(out AppInputEvent value) { value = default; return false; }
         public bool SetPointerCapture(bool enabled) => false;
     }
 }

@@ -8,7 +8,6 @@ using ProjektZeh.Graphics;
 using ProjektZeh.Input;
 using ProjektZeh.Processes.Syscalls;
 using ProjektZeh.Apps;
-using ProjektZeh.Runtime.Wasm;
 using ProjektZeh.Shell;
 using ProjektZeh.Storage;
 
@@ -93,7 +92,7 @@ public sealed class DesktopTests
         Assert.IsTrue(desktop.HandleEscape(escape));
         Assert.IsFalse(app.Input.IsCaptured);
         Assert.IsTrue(app.Input.TryRead(out var received));
-        Assert.AreEqual(new WasmInputEvent(WasmInputEventType.KeyDown, (byte)PhysicalKey.Escape), received);
+        Assert.AreEqual(new AppInputEvent(AppInputEventType.KeyDown, (byte)PhysicalKey.Escape), received);
         Assert.IsTrue(desktop.HandleEscape(escape with { IsRepeat = true }));
         Assert.IsFalse(desktop.HandleEscape(escape));
     }
@@ -153,7 +152,7 @@ public sealed class DesktopTests
         var escape = new InputEvent(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Escape);
         Assert.IsTrue(desktop.HandleEscape(escape));
         // Das Menue hat den Fang schon beendet; geprueft wird vor allem, dass Esc das Menue schliesst statt zur Textshell zu fuehren.
-        while (app.Input.TryRead(out var received)) Assert.AreNotEqual(WasmInputEventType.KeyDown, received.Type);
+        while (app.Input.TryRead(out var received)) Assert.AreNotEqual(AppInputEventType.KeyDown, received.Type);
         Assert.IsFalse(desktop.CloseMenu());
         Assert.IsFalse(desktop.HandleEscape(escape));
     }
@@ -171,7 +170,7 @@ public sealed class DesktopTests
 
     private sealed class CaptureProbeApp : IApplication
     {
-        public WasmInputBuffer Input { get; } = new();
+        public AppInputBuffer Input { get; } = new();
         public bool CapturesPointer => Input.IsCaptured;
         public void Start() { }
         public void Handle(InputEvent value) => Input.Handle(value);

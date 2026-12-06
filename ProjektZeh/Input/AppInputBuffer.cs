@@ -1,18 +1,18 @@
 using System;
 using System.Collections.Generic;
-using ProjektZeh.Input;
+using ProjektZeh.Graphics;
 
-namespace ProjektZeh.Runtime.Wasm;
+namespace ProjektZeh.Input;
 
-internal enum WasmInputEventType { KeyDown = 1, KeyUp, Text, PointerMove, PointerDown, PointerUp, Scroll, Reset, RelativeMove, Resize }
-internal readonly record struct WasmInputEvent(WasmInputEventType Type, int Code = 0, int X = 0, int Y = 0);
+internal enum AppInputEventType { KeyDown = 1, KeyUp, Text, PointerMove, PointerDown, PointerUp, Scroll, Reset, RelativeMove, Resize }
+internal readonly record struct AppInputEvent(AppInputEventType Type, int Code = 0, int X = 0, int Y = 0);
 
 /// <summary>Eingabe im Framekoordinatensystem; die Sitzung synchronisiert alle Zugriffe mit ihrer Sperre.</summary>
-internal sealed class WasmInputBuffer
+internal sealed class AppInputBuffer
 {
     private const int Capacity = 128;
     private const int LegacyCapacity = 64;
-    private readonly WasmInputEvent[] events = new WasmInputEvent[Capacity];
+    private readonly AppInputEvent[] events = new AppInputEvent[Capacity];
     private readonly Queue<int> keys = new();
     private readonly HashSet<byte> held = new();
     private int head;
@@ -56,7 +56,7 @@ internal sealed class WasmInputBuffer
             (viewportWidth, viewportHeight, resizePending) = (reportedWidth, reportedHeight, true);
         frameWidth = imageWidth;
         frameHeight = imageHeight;
-        (targetWidth, targetHeight) = WasmImageFit.Fit(width, height, imageWidth, imageHeight);
+        (targetWidth, targetHeight) = ImageFit.Fit(width, height, imageWidth, imageHeight);
         left = ((long)width - targetWidth) / 2;
         top = ((long)height - targetHeight) / 2;
     }
@@ -75,12 +75,12 @@ internal sealed class WasmInputBuffer
                 // Taste haengen bleibt. Die Warteschlange bleibt durch maximal 256 Tastencodes begrenzt.
                 if (!value.IsRepeat && keys.Count < LegacyCapacity && held.Add(value.KeyCode))
                     keys.Enqueue(0x100 | value.KeyCode);
-                Enqueue(new(WasmInputEventType.KeyDown, value.KeyCode));
+                Enqueue(new(AppInputEventType.KeyDown, value.KeyCode));
                 return;
             case InputEventType.KeyUp:
                 if (!value.IsRepeat && held.Remove(value.KeyCode))
                     keys.Enqueue(value.KeyCode);
-                Enqueue(new(WasmInputEventType.KeyUp, value.KeyCode));
+                Enqueue(new(AppInputEventType.KeyUp, value.KeyCode));
                 return;
             case InputEventType.Text:
                 Text(value.Character);
@@ -94,10 +94,10 @@ internal sealed class WasmInputBuffer
             {
                 int dx = (int)Math.Clamp((long)value.DeltaX + (hasPointer ? value.TabletDeltaX : 0), int.MinValue, int.MaxValue);
                 int dy = (int)Math.Clamp((long)value.DeltaY + (hasPointer ? value.TabletDeltaY : 0), int.MinValue, int.MaxValue);
-                if (dx != 0 || dy != 0) Enqueue(new(WasmInputEventType.RelativeMove, 0, dx, dy));
+                if (dx != 0 || dy != 0) Enqueue(new(AppInputEventType.RelativeMove, 0, dx, dy));
             }
             else if (hasPointer && (value.X != lastX || value.Y != lastY))
-                Enqueue(new(WasmInputEventType.RelativeMove, 0, value.X - lastX, value.Y - lastY));
+                Enqueue(new(AppInputEventType.RelativeMove, 0, value.X - lastX, value.Y - lastY));
             (lastX, lastY, hasPointer) = (value.X, value.Y, true);
             return;
         }
@@ -106,23 +106,23 @@ internal sealed class WasmInputBuffer
         long y = (long)value.Y - top;
         bool inside = x >= 0 && y >= 0 && x < targetWidth && y < targetHeight;
         // Erst begrenzen, dann abbilden: Positionen weit ausserhalb duerfen im long-Produkt nicht ueberlaufen.
-        int pixelX = WasmImageFit.SourceIndex(Math.Clamp(x, 0, targetWidth - 1L), targetWidth, frameWidth);
-        int pixelY = WasmImageFit.SourceIndex(Math.Clamp(y, 0, targetHeight - 1L), targetHeight, frameHeight);
+        int pixelX = ImageFit.SourceIndex(Math.Clamp(x, 0, targetWidth - 1L), targetWidth, frameWidth);
+        int pixelY = ImageFit.SourceIndex(Math.Clamp(y, 0, targetHeight - 1L), targetHeight, frameHeight);
         switch (value.Type)
         {
             case InputEventType.PointerMove:
-                Enqueue(new(WasmInputEventType.PointerMove, 0, pixelX, pixelY));
+                Enqueue(new(AppInputEventType.PointerMove, 0, pixelX, pixelY));
                 break;
             // Eingefangen zaehlt jeder Klick; der Zeiger steht nach dem Drehen oft im schwarzen Rand.
             case InputEventType.PointerDown when inside || captured:
-                Enqueue(new(WasmInputEventType.PointerDown, (int)value.Button, pixelX, pixelY));
+                Enqueue(new(AppInputEventType.PointerDown, (int)value.Button, pixelX, pixelY));
                 break;
             case InputEventType.PointerUp:
                 // Ein Loslassen ausserhalb des Bildes beendet weiterhin einen begonnenen Ziehvorgang.
-                Enqueue(new(WasmInputEventType.PointerUp, (int)value.Button, pixelX, pixelY));
+                Enqueue(new(AppInputEventType.PointerUp, (int)value.Button, pixelX, pixelY));
                 break;
             case InputEventType.PointerScroll when inside:
-                Enqueue(new(WasmInputEventType.Scroll, value.ScrollDelta, pixelX, pixelY));
+                Enqueue(new(AppInputEventType.Scroll, value.ScrollDelta, pixelX, pixelY));
                 break;
         }
     }
@@ -135,17 +135,17 @@ internal sealed class WasmInputBuffer
         head = count = 0;
         highSurrogate = '\0';
         captured = false;
-        Enqueue(new(WasmInputEventType.Reset));
+        Enqueue(new(AppInputEventType.Reset));
     }
 
     public int PollKey() => keys.Count > 0 ? keys.Dequeue() : -1;
 
-    public bool TryRead(out WasmInputEvent value)
+    public bool TryRead(out AppInputEvent value)
     {
         if (resizePending)
         {
             resizePending = false;
-            value = new(WasmInputEventType.Resize, 0, viewportWidth, viewportHeight);
+            value = new(AppInputEventType.Resize, 0, viewportWidth, viewportHeight);
             return true;
         }
         if (count == 0) { value = default; return false; }
@@ -163,25 +163,25 @@ internal sealed class WasmInputBuffer
             highSurrogate = '\0';
             if (char.IsLowSurrogate(character))
             {
-                Enqueue(new(WasmInputEventType.Text, 0x10000 + ((previous - 0xd800) << 10) + character - 0xdc00));
+                Enqueue(new(AppInputEventType.Text, 0x10000 + ((previous - 0xd800) << 10) + character - 0xdc00));
                 return;
             }
-            Enqueue(new(WasmInputEventType.Text, 0xfffd));
+            Enqueue(new(AppInputEventType.Text, 0xfffd));
         }
         if (char.IsHighSurrogate(character)) highSurrogate = character;
-        else Enqueue(new(WasmInputEventType.Text, char.IsLowSurrogate(character) ? 0xfffd : character));
+        else Enqueue(new(AppInputEventType.Text, char.IsLowSurrogate(character) ? 0xfffd : character));
     }
 
-    private void Enqueue(WasmInputEvent value)
+    private void Enqueue(AppInputEvent value)
     {
         int last = (head + count - 1 + Capacity) % Capacity;
-        if (count > 0 && value.Type == WasmInputEventType.PointerMove && events[last].Type == value.Type)
+        if (count > 0 && value.Type == AppInputEventType.PointerMove && events[last].Type == value.Type)
         {
             events[last] = value;
             return;
         }
         // Aufeinanderfolgende relative Bewegungen addieren, damit eine volle Warteschlange keine Drehung verliert.
-        if (count > 0 && value.Type == WasmInputEventType.RelativeMove && events[last].Type == value.Type)
+        if (count > 0 && value.Type == AppInputEventType.RelativeMove && events[last].Type == value.Type)
         {
             events[last] = value with
             {
@@ -201,7 +201,7 @@ internal sealed class WasmInputBuffer
             if (lost > 0) Report?.Invoke("WASM input overflow: " + lost + " key/text events discarded");
             // Nach verlorenen Ereignissen darf die App keine Taste oder Maustaste als gehalten behalten.
             head = count = 0;
-            events[count++] = new(WasmInputEventType.Reset);
+            events[count++] = new(AppInputEventType.Reset);
         }
         events[(head + count) % Capacity] = value;
         count++;
@@ -213,7 +213,7 @@ internal sealed class WasmInputBuffer
         for (int i = 0; i < count; i++)
         {
             var type = events[(head + i) % Capacity].Type;
-            if (type == WasmInputEventType.KeyDown || type == WasmInputEventType.KeyUp || type == WasmInputEventType.Text) n++;
+            if (type == AppInputEventType.KeyDown || type == AppInputEventType.KeyUp || type == AppInputEventType.Text) n++;
         }
         return n;
     }
@@ -222,7 +222,7 @@ internal sealed class WasmInputBuffer
     {
         for (int index = 0; index < count; index++)
         {
-            if (events[(head + index) % Capacity].Type != WasmInputEventType.PointerMove) continue;
+            if (events[(head + index) % Capacity].Type != AppInputEventType.PointerMove) continue;
             for (int next = index + 1; next < count; next++)
                 events[(head + next - 1) % Capacity] = events[(head + next) % Capacity];
             count--;

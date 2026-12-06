@@ -1,9 +1,9 @@
 using System;
 using System.Text;
 
-namespace ProjektZeh.Runtime.Wasm;
+namespace ProjektZeh.Graphics;
 
-internal enum WasmFramePhase { App, Sleep, Copy, Scale, Desktop, Display }
+internal enum FramePhase { App, Sleep, Copy, Scale, Desktop, Display }
 
 /// <summary>
 /// Zerlegt die Bildzeit von Paket-Apps in Anteile (Wasm-Rechnen bis present, sleep_ms der App, Bildkopie, Skalierung,
@@ -11,7 +11,7 @@ internal enum WasmFramePhase { App, Sleep, Copy, Scale, Desktop, Display }
 /// Zur Laufzeit zuschaltbar; ausgeschaltet kostet eine Messstelle nur die Abfrage von <see cref="Enabled"/>, und
 /// pro Messung wird nie allokiert. Die Anteile laufen auf verschiedenen Threads, deshalb eine eigene Sperre.
 /// </summary>
-internal sealed class WasmFrameProfile
+internal sealed class FrameProfile
 {
     // 100-us-Eimer bis 1 s (Doom erreicht p95 ueber 100 ms); laengere Dauern landen im letzten Eimer, das Maximum bleibt genau.
     private const int BucketMicroseconds = 100;
@@ -19,7 +19,7 @@ internal sealed class WasmFrameProfile
     private static readonly string[] Names = ["app", "schlaf", "kopie", "skalierung", "desktop", "anzeige"];
 
     // Nach Names: statische Felder werden in Textreihenfolge initialisiert.
-    public static WasmFrameProfile Shared { get; } = new();
+    public static FrameProfile Shared { get; } = new();
     private readonly object gate = new();
     private readonly int[][] counts = CreateCounts();
     private readonly int[] totals = new int[Names.Length];
@@ -41,7 +41,7 @@ internal sealed class WasmFrameProfile
         }
     }
 
-    public void Record(WasmFramePhase phase, long microseconds)
+    public void Record(FramePhase phase, long microseconds)
     {
         if (!enabled) return;
         int index = (int)phase;

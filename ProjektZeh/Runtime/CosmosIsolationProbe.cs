@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using Cosmos.Kernel.System.Diagnostics;
 using Cosmos.Kernel.System.Threading;
+using ProjektZeh.Input;
 
 namespace ProjektZeh.Runtime;
 
@@ -276,7 +277,7 @@ internal static class CosmosIsolationProbe
         public void Write(int fd, ReadOnlySpan<byte> data) { }
         public void Present(ReadOnlySpan<uint> pixels, int width, int height, int tic, bool test) { }
         public int PollKey() => -1;
-        public bool TryReadEvent(out Wasm.WasmInputEvent value) { value = default; return false; }
+        public bool TryReadEvent(out Wasm.AppInputEvent value) { value = default; return false; }
         public bool SetPointerCapture(bool enabled) => false;
     }
 
