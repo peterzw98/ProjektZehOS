@@ -331,7 +331,7 @@ index a66b79c0..dabf3dfd 100755
 -        auto chrome_words = pitch / sizeof(u32) * static_cast<size_t>(chrome_rows);
 -        if (auto result = m_pending.pixels.try_resize(chrome_words + page_words, true); result.is_error()) {
 +        // Bild = Leiste (Zeilen 0 .. chrome_rows-1) und darunter die Seite. Unter Zoom ist das Seitenbild durch Rundung bis zu
-+        // 2 px kleiner als die Sollgroesse: auf die Sollgroesse mit Weiss auffuellen.
++        // 2 px kleiner als die Sollgroesse (auch bei veralteten Frames, kosmetisch): auf die Sollgroesse mit Weiss auffuellen.
 +        auto copy_width = min(width, page.width());
 +        auto copy_height = min(height, page.height());
 +        auto stride = static_cast<size_t>(page.width());
