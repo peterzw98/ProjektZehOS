@@ -2,7 +2,28 @@ diff --git a/UI/ZehOS/main.cpp b/UI/ZehOS/main.cpp
 index 93414c5e..a4f09ca8 100755
 --- a/UI/ZehOS/main.cpp
 +++ b/UI/ZehOS/main.cpp
-@@ -924,7 +924,11 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+@@ -908,6 +908,20 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+         }
+         return start_url;
+     };
++    // ZehOS patch ui-zehos-13: "Neu laden" der Absturzseite kommt als WebUI-Nachricht (neu_laden, url); nur http, https und file, hoechstens 2048 Byte.
++    web_pages.set("absturz"_string, [&](u64, String const& name, JsonValue const& data) {
++        if (name != "neu_laden"sv || !data.is_object())
++            return;
++        auto address = data.as_object().get_string("url"sv);
++        if (!address.has_value() || address->bytes().size() > 2048)
++            return;
++        auto url = URL::Parser::basic_parse(address->bytes_as_string_view());
++        if (!url.has_value() || !url->scheme().is_one_of("http"sv, "https"sv, "file"sv))
++            return;
++        views[active]->load(*url);
++        repaint = true;
++    });
++    WebView::WebUI::add_application_page("absturz"_string, "Seite abgestürzt"_string);
+     Function<void(Hub::View&)> attach;
+     attach = [&](Hub::View& view) {
+         view.on_ready_to_paint = [&repaint, &views, &active, origin = &view] {
+@@ -924,7 +938,11 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
          };
          view.on_top_level_navigation_commit = [&] { refresh(); };
          view.on_browser_history_traversal_complete = [&] { refresh(); };
