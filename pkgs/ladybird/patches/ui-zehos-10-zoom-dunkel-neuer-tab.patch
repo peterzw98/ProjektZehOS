@@ -28,6 +28,18 @@ index 925f2b9d..435a9caa 100644
      virtual Optional<String> ui_font_family() const = 0;
      virtual Web::CSS::PreferredColorScheme interface_color_scheme() const = 0;
      virtual Optional<String> system_font_family() const = 0;
+diff --git a/Services/Hub/View.cpp b/Services/Hub/View.cpp
+--- a/Services/Hub/View.cpp
++++ b/Services/Hub/View.cpp
+@@ -757,6 +757,8 @@ void View::prepare_page_for_navigable(WebView::WebContentPage& page)
+ void View::update_zoom()
+ {
+     ViewImplementation::update_zoom();
++    // Wie Qt (WebContentView::update_zoom): Viewport neu melden, sonst bleibt das Bild nach dem Zoom leer (N7-B Paket 1).
++    handle_resize();
+     push_state_to_ui();
+     if (auto* ui = ConnectionFromUI::the())
+         ui->async_view_update_zoom(view_id());
 diff --git a/UI/ZehOS/Chrome.cpp b/UI/ZehOS/Chrome.cpp
 index a7809b7e..42ac96d4 100644
 --- a/UI/ZehOS/Chrome.cpp
