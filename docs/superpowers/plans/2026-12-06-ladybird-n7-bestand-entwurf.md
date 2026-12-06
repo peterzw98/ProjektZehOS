@@ -1,0 +1,119 @@
+# Ladybird N7: Bestandsaufnahme gegen master und Entwurf für den Ausbau der Oberfläche
+
+Stand 6. Dezember 2026, `master` @`ebdbe32d7`, Ladybird-Pin `6fba5b78`, veröffentlichtes Paket `ladybird 0.0.0-r2` (#885).
+Auftrag lead1 (#986): Bestandsaufnahme zu #830 (JIT) und #831 (Oberfläche); für #831 ein Entwurf (a) bestehende Leiste
+polieren und (b) neu: Einstellungen, Verlauf, Zoom, Vollbild. **Vorlage an Peter, vor jeder Umsetzung.**
+Gelesen wurden nur `master`, die Patches unter `pkgs/ladybird/patches/` und der Ladybird-Quelltext am Pin. Gebaut und im Gast
+ausgeführt wurde für dieses Dokument nichts.
+
+## 1. #830 N7-A JIT: Stand
+
+| Paket | Stand auf `master` | Beleg |
+| --- | --- | --- |
+| A0 Befund | erledigt | `docs/superpowers/specs/2026-12-03-ladybird-n7a-jit-befund.md` |
+| A1 Gastprobe | erledigt, Probe auf `master` | `scripts/jit-probe.c`, `scripts/test-jit-probe-guest.py`, `docs/LINUX_ABI.md` (W^X) |
+| A2 Kernellücken | entfallen: mprotect-Weg reicht, kein Kernelpatch | Plan N7-A, Folgerung aus B1–B12; Patch 0009 begrenzt `pkey_*` auf glibc |
+| A3 Bau | erledigt, Paket `0.0.0-r2` ist der JIT-Bau, JIT ab Werk an (Peter, #885) | `pkgs/ladybird/ABNAHME.md` „N7-A3“, `pkgs/ladybird/README.md` |
+| A4 Messung | erledigt, 69/69 Gastläufe (KVM smp1/smp4, TCG) | `docs/superpowers/specs/2026-12-04-ladybird-n7a4-messung.md` |
+| A5 Sicherheit | Bericht auf `master`, aber **veraltet**: nennt A4 und Peters Entscheidung noch als offen | `docs/superpowers/specs/2026-12-03-ladybird-n7a-sicherheit.md:34` |
+
+**Noch offen für den Abschluss von #830:**
+
+1. A5 nachziehen (Doku): A4-Ergebnis und Peters Freigabe „JIT an“ (#885) eintragen.
+2. **Entscheidung Peter:** Die Doppelabbildung einer `memfd` (eine Sicht RW, eine RX) ist seit 3. Dezember nur **vorläufig** erlaubt (N7-Plan, offene Frage 1). Der JIT braucht sie nicht (B6). Vorschlag: so lassen, bis ein Dienst sie braucht; dann neu entscheiden.
+3. Nicht gemessen: Zahl der `mprotect`-Aufrufe und Abschüsse je Lauf (Ursache des Zuschlags bei `sort.js`, A4 Befund 2), `js.html` im Fenster, PSS. VMware, WHPX, Hardware offen (Sammelblock #925).
+4. Nebenbefund A4/7: `for` auf oberster Ebene in `js -c` endet mit `Maximum call stack size exceeded`, auch unter Linux. Upstream-Verhalten, nicht ZehOS.
+5. Aufräumen (Mensch): `task/lb-jit-paket-bau` (Runbook, 3 Commits, nicht gemergt; #866 ist geschlossen) und die gemergten `task/lb-n7-*`-Branches.
+
+**Empfehlung:** #830 nach den Punkten 1 und 2 schließen; Punkt 3 als Messpaket für einen Engineer, wenn gewünscht.
+
+## 2. #831 N7-B Oberfläche: Stand
+
+| Paket | Inhalt | Stand auf `master` |
+| --- | --- | --- |
+| B1 | Leiste: Werkzeugleiste, Adressfeld, Zurück/Vor/Neu laden/Stopp, Ladebalken | `ui-zehos-5-leiste.patch` |
+| B2 | Fehler- und Startseiten (deutsch) | `ui-zehos-6-seiten.patch`, `pkgs/ladybird/zehos-seiten/` |
+| B3 | Suche im Adressfeld (Google) | `ui-zehos-6-suche.patch` |
+| B4 | Tabs, höchstens 8, Überlaufliste | `ui-zehos-7-tabs.patch`, [Abnahme](2026-12-04-ladybird-n7b4-abnahme.md) |
+| B5 | Lesezeichen (Strg+D, Stern, Leiste, `~/.ladybird/lesezeichen.tsv`) | `ui-zehos-8-lesezeichen.patch`, [Abnahme](2026-12-04-ladybird-n7b5-persistenz.md) |
+| B6 | Download-Panel, `~/Downloads/` | `ui-zehos-9-downloads.patch`, Plan N7-B Abschnitt B6 |
+
+Damit ist der ursprüngliche Umfang von #831 umgesetzt. Offen laut Abnahmen: TCG-Zeiten für Tabs und Lesezeichen, VMware, WHPX, gezielter
+Ausfall eines einzelnen WebContent bei mehreren Tabs (`pkgs/ladybird/README.md`, Tabelle). Parallel läuft #945 (Laser): Absturz bei
+mehreren Tabs und weißes Bild nach einigen Sekunden; das gehört vor jede Politur, weil es dieselben Dateien berührt.
+
+## 3. Entwurf (a): bestehende Leiste polieren
+
+Lücken, die der Code zeigt (gezählt in den `+`-Zeilen von `ui-zehos-*.patch`):
+
+| Nr | Lücke | Befund | Vorschlag | Aufwand |
+| --- | --- | --- | --- | --- |
+| a1 | Dunkles Design nie aktiv | `ChromeBar(level, *m_font, false)`: das dunkle Thema aus dem Entwurf ist gebaut, aber fest aus | Schalter in den Einstellungen (b1), Vorgabe hell | klein |
+| a2 | Keine Zwischenablage | Frontend meldet `supports_clipboard_type` als nicht unterstützt; `libzehos` hat keine Zwischenablage | Zuerst nur innerhalb des Browsers (Adressfeld und Seite, Strg+C/V/X/A); eine systemweite Zwischenablage braucht eine neue Kernelschnittstelle und ist ein eigenes Paket | mittel / groß |
+| a3 | Kein Kontextmenü | 0 Treffer für `context_menu`; Rechtsklick tut nichts Sichtbares | Schwebendes Menü wie die Tabliste: Link in neuem Tab, Link-Adresse kopieren (nach a2), Zurück, Neu laden | mittel |
+| a4 | Keine Suche in der Seite | 0 Treffer für Find-in-Page | Strg+F öffnet eine Suchzeile unter der Werkzeugleiste (Ladybird `find_in_page`), Enter/Umschalt+Enter weiter/zurück | mittel |
+| a5 | Adressfeld ohne Vorschläge | Ladybird bringt `Autocomplete`/`Omnibox` mit, ungenutzt | Liste unter dem Feld aus Lesezeichen und (nach b2) Verlauf; keine Netzanfragen an Suchanbieter | mittel, nach b2 |
+| a6 | Mittelklick, Strg+Klick | ein Treffer für Mittelklick, kein „Link in neuem Tab“ | Mittelklick und Strg+Klick öffnen einen Tab (Grenze 8 bleibt) | klein |
+| a7 | Robustheit | #945 (Laser) | erst #945 abschließen, dann Politur auf dem Stand bauen | — |
+
+Nicht vorgeschlagen: Favicons (bewusst ausgelassen, Plan B4), Animationen (Entwurf 2 schließt sie aus).
+
+## 4. Entwurf (b): neue Funktionen
+
+### b1 Einstellungen
+
+- **Was Ladybird schon hat:** `about:settings` (`Base/res/ladybird/about-pages/settings.html`, `LibWebView/WebUI/SettingsUI.cpp`) und
+  `WebView::Settings` mit JSON-Datei im Profil (`Settings::create(settings_path)`). Der Hub registriert die WebUI-Seiten (`Services/Hub/ConnectionFromUI.cpp:43`).
+- **Vorschlag:** `about:settings` aus Ladybird verwenden statt eigene Seiten zu zeichnen. Erreichbar über ein Menü „⋮“ rechts in der Werkzeugleiste
+  (32×32, neben dem Download-Knopf) und Strg+Komma. Speicherort `~/.ladybird/` wie Lesezeichen (Peter, Frage 3). ZehOS-eigene Einträge
+  (helles/dunkles Design, Startseite) kommen als kleiner Patch der Einstellungsseite dazu; Suchmaschine bleibt Google, Auswahl zeigt die 10 Anbieter aus `SearchEngine.cpp`.
+- **Zu prüfen (nicht belegt):** ob `about:settings` im ZehOS-Hub ohne Qt vollständig funktioniert und ob die Seite deutsch sein muss (Upstream ist englisch).
+
+### b2 Verlauf
+
+- **Was Ladybird schon hat:** `HistoryStore` (SQLite über `LibDatabase`), Seite `about:history`, Verwendung im `Omnibox`.
+- **Risiko (nicht belegt):** Die Datenbank liegt im Profil und braucht SQLite-Dateisperren, `fsync` und wachsende Dateien im 64-MiB-Kontingent von `~/.ladybird`.
+  Ob SQLite im ZehOS-Linux-Pfad auf FAT32 läuft, ist ungeprüft. Ohne schreibbares Profil fällt Ladybird auf `HistoryStore::create_disabled()` zurück.
+- **Vorschlag:** Erst eine Gastprobe (Opus, klein): Verlauf an, drei Seiten besuchen, Browser schließen, wieder öffnen, `about:history` zeigt sie;
+  Datenplatte als isolierte Kopie. Scheitert SQLite, Rückfall: Verlauf nur im Speicher je Sitzung (wie heute `Zurück/Vor`) und eine einfache Liste in der Leiste.
+  Bedienung: Strg+H öffnet `about:history`; Eintrag „Verlauf löschen“ in den Einstellungen.
+
+### b3 Zoom
+
+- **Was Ladybird schon hat:** `ViewImplementation::zoom_in/zoom_out/reset_zoom/set_zoom`, Zoom je Host in den Einstellungen gespeichert
+  (`ViewImplementation.cpp:879-898`).
+- **Vorschlag:** Strg+Plus, Strg+Minus, Strg+0; im Adressfeld rechts eine Pille „110 %“, nur wenn ≠ 100 %, Klick setzt zurück. Kein Zoom mit dem Mausrad.
+- **Aufwand:** klein; Gastprobe Pixelvergleich bei 100 % und 150 % wie N6-E.
+
+### b4 Vollbild
+
+- **Was es gibt:** Der Desktop maximiert Fenster schon (`WindowManager.Maximize`, `ProjektZeh/Graphics/WindowManager.cs:275`) und meldet die
+  neue Größe an native Fenster (`ZEHOS_EV_RESIZE`, `ui-zehos-4-groesse.patch`). Ladybird kennt Element-Vollbild (`on_fullscreen_window`,
+  `view_fullscreen_window` in `HubClient.ipc:377`, `set_is_fullscreen`).
+- **Lücke:** Echtes Vollbild ohne Rahmen und Taskleiste gibt es im Desktop nicht; `libzehos` (`pkgs/libzehos/zehos.h`, API 1) hat keinen Aufruf dafür.
+- **Vorschlag, zwei Stufen:**
+  1. **F11 = maximieren** (vorhandener Weg, nur Frontend): Fenster füllt den Desktop, Rahmen bleibt. Klein.
+  2. **Echtes Vollbild** (Kernel, Opus): neuer `ioctl` `ZEHOS_IOC_FULLSCREEN` (additiv, `ZEHOS_API_VERSION` bleibt 1 oder wird 2, zu entscheiden), Desktop zeichnet nur noch dieses Fenster.
+     F11 und Element-Vollbild (Videos, `requestFullscreen`) nutzen ihn. **F4 und Esc bleiben bei ZehOS** (Textshell-Recovery, `docs/regeln/CODE.md`); Esc beendet das Vollbild deshalb nicht, F11 schon.
+     Gegenprobe: Recovery aus dem Vollbild, zweites Fenster, Schließen.
+
+## 5. Vorgeschlagene Reihenfolge und Rollen
+
+| Schritt | Inhalt | Rolle | Voraussetzung |
+| --- | --- | --- | --- |
+| 0 | #945 abschließen | Laser | — |
+| 1 | b3 Zoom, a1 Design-Schalter, a6 Mittelklick, b4.1 F11 maximieren | engineer | Freigabe Entwurf |
+| 2 | b2 Gastprobe SQLite-Verlauf | senior | — (kann sofort, ohne Freigabe des Entwurfs, nur Probe) |
+| 3 | b1 Einstellungen über `about:settings` + Menü „⋮“ | engineer | 1 |
+| 4 | b2 Verlauf, dann a5 Vorschläge | engineer | 2 bestanden |
+| 5 | a3 Kontextmenü, a4 Suche in der Seite | engineer | 1 |
+| 6 | a2 Zwischenablage, b4.2 echtes Vollbild | senior (Kernel/`libzehos`) | eigener Plan |
+
+Jedes Paket wie N7-B: eigene Patchdatei auf der vorigen (`ui-zehos-10-…`), Gasttest mit Pixelvergleich KVM smp1/smp4, TCG 1/1, F4/Esc-Recovery, zweites Fenster.
+
+## 6. Fragen an Peter
+
+1. Umfang (a) und (b) wie oben, oder Auswahl? Insbesondere: Zwischenablage (a2) und echtes Vollbild (b4.2) brauchen Kernelarbeit.
+2. Einstellungen: Upstream-Seite `about:settings` (englisch) übernehmen oder eigene deutsche Seite im Stil von B2?
+3. Vollbild: Reicht F11 = maximieren, oder echtes Vollbild ohne Rahmen?
+4. `memfd`-Doppelabbildung (#830, Punkt 2): vorläufige Erlaubnis dauerhaft machen?
