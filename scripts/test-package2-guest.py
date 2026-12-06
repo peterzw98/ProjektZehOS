@@ -119,7 +119,7 @@ STEPS_BEFORE_REBOOT = [
     ("resolve /usr/lib64/../../data", "resolve: Kein kanonischer Pfad"),
     ("remove libfoo", "Paket "),
     ("update --from /data/repo2", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 2, 4 Pakete)."),
-    ("upgrade --from /data/repo2", "musl 1.2.5-r2 "),
+    ("upgrade --from /data/repo2", "musl 1.2.5-r2, hello 1.0.0-r2 aktualisiert (nativ)."),
     ("resolve /usr/lib64/libc.so", "resolve lib/ld-musl-x86_64.so.1: musl 1.2.5-r2, 12 B, ausfuehrbar"),
 ]
 STEPS_AFTER_REBOOT = [
