@@ -9,6 +9,12 @@ internal interface ITextOutput
     void Clear();
 }
 
+/// <summary>Nimmt Inhalt ohne angehaengten Zeilenumbruch an (Pipe und Umleitung); Ausgaben ohne dies bekommen Zeilen.</summary>
+internal interface IRawTextOutput : ITextOutput
+{
+    void WriteRaw(string text);
+}
+
 /// <summary>Ersetzt die zuletzt geschriebene Fortschrittszeile, solange keine normale Ausgabe dazwischenliegt.</summary>
 internal interface IProgressOutput : ITextOutput
 {

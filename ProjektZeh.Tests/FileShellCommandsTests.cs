@@ -20,7 +20,8 @@ public sealed class FileShellCommandsTests
     {
         directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
-        shell = new ShellService(new FileShellCommands(new FileService(directory)).Commands);
+        var files = new FileService(directory);
+        shell = new ShellService(new FileShellCommands(files).Commands, files: files);
         output = new Mock<ITextOutput>(MockBehavior.Strict);
     }
 
@@ -45,6 +46,51 @@ public sealed class FileShellCommandsTests
             "Ein ausdruecklich leerer Inhalt muss die Datei leeren.");
         output.Verify(target => target.WriteLine("Hallo  ZehOS"), Times.Once, "Cat muss den Inhalt genau einmal ausgeben.");
         output.VerifyNoOtherCalls();
+    }
+
+    private sealed class Collected : ITextOutput
+    {
+        public readonly System.Collections.Generic.List<string> Lines = [];
+        public void WriteLine(string text) => Lines.Add(text);
+        public void Clear() => Lines.Clear();
+    }
+
+    private string Run(string line)
+    {
+        var collected = new Collected();
+        var result = shell.ExecuteLine(line, collected);
+        Assert.IsTrue(result.IsOK(), line + ": " + result);
+        return string.Join("\n", collected.Lines);
+    }
+
+    [TestMethod]
+    [DataRow("a\nb\n")]
+    [DataRow("a\nb")]
+    [DataRow("")]
+    [DataRow("a\n\n")]
+    public void Pipe_CatWc_MatchesWcOfFile(string content)
+    {
+        File.WriteAllText(Path.Combine(directory, "f.txt"), content);
+        Assert.AreEqual(Run("wc f.txt"), Run("cat f.txt | wc"), "Die Pipe darf den Inhalt nicht veraendern.");
+        Assert.AreEqual(Run("wc -c f.txt"), Run("cat f.txt | wc -c"));
+    }
+
+    [TestMethod]
+    [DataRow("a\nb\n")]
+    [DataRow("a\nb")]
+    public void Pipe_CatHeadAndGrep_WorkWithAndWithoutFinalNewline(string content)
+    {
+        File.WriteAllText(Path.Combine(directory, "f.txt"), content);
+        Assert.AreEqual("a", Run("cat f.txt | head -n 1"));
+        Assert.AreEqual("b", Run("cat f.txt | grep b"));
+    }
+
+    [TestMethod]
+    public void Redirect_Cat_CopiesContentUnchanged()
+    {
+        File.WriteAllText(Path.Combine(directory, "f.txt"), "a\nb");
+        Run("cat f.txt > g.txt");
+        Assert.AreEqual("a\nb", File.ReadAllText(Path.Combine(directory, "g.txt")));
     }
 
     [TestMethod]
