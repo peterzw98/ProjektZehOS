@@ -431,7 +431,7 @@ internal static unsafe class CosmosLinuxRun
                 // Ereignisschleife; Fehler dort erscheinen als Statuszeile der Sitzung.
                 HomeGrant? shellHome = PrepareHome(lease, exe, caller, out string? shellNotice);
                 ResultErr started = StartPackageForeground(lease, resolved.Value.Path, argv, envp, shellHome, PrepareSave(lease, exe, caller), shell, packages,
-                    JoinNotices(shellNotice, MemoryNotice(lease, exe)));
+                    JoinNotices(MemoryNotice(lease, exe), shellNotice));
                 if (started.IsOK())
                 {
                     lease = null; // gehoert jetzt dem Lauf
@@ -448,7 +448,7 @@ internal static unsafe class CosmosLinuxRun
             }
 
             HomeGrant? home = PrepareHome(lease, exe, caller, out string? notice);
-            if (JoinNotices(notice, MemoryNotice(lease, exe)) is string shown)
+            if (JoinNotices(MemoryNotice(lease, exe), notice) is string shown)
             {
                 output.WriteLine(shown);
             }
@@ -849,10 +849,12 @@ internal static unsafe class CosmosLinuxRun
             // Auch der /save-Pfad des Aufrufers hier auf der Hauptschleife: Konto und Einhängezustand ändern sich nur dort. Im Lambda
             // liefe PrepareSave erst im Thread des Laufs, und eine Ausnahme dort ließe busy und die Bindung belegt.
             SavePlan? save = PrepareSave(owned, "/" + path, caller);
+            // Vor dem Start: danach gehört die Lease dem Lauf, und er belegt schon Speicher.
+            notice = JoinNotices(MemoryNotice(owned, "/" + path), notice);
             new Thread(() => LoadAndRun(owned, path, windows, home, save, packages)).Start();
             started = true;
             // Das Programm läuft ohne Home trotzdem; ein Text lässt das Menü offen und zeigt ihn in der Statuszeile (Befund 24).
-            return JoinNotices(notice, MemoryNotice(owned, "/" + path));
+            return notice;
         }
         finally
         {

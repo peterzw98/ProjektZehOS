@@ -98,7 +98,7 @@ Vom Repository-Stamm aus; Voraussetzungen in `README.md`.
 ```sh
 dotnet test ProjektZeh.Tests/ProjektZeh.Tests.csproj --configuration Release -warnaserror      # Hosttests mit Analyse
 cosmos build --project ProjektZeh/ProjektZeh.csproj --arch x64 --config Release                 # nativer Bau
-cosmos run --iso ProjektZeh/output-x64/ProjektZeh.iso --arch x64 --memory 4096 -- -action shutdown=poweroff,reboot=reset
+cosmos run --iso ProjektZeh/output-x64/ProjektZeh.iso --arch x64 --memory 6144 -- -action shutdown=poweroff,reboot=reset
 ```
 
 - Für geänderte Logik Verhaltens- und Fehlerfalltests ergänzen, bei Fehlerkorrekturen den ursprünglichen Fehler reproduzieren. Neue plattformunabhängige Quellen in

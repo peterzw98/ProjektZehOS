@@ -13,6 +13,6 @@ internal static class LinuxMemoryNotice
     {
         if (requiredMiB is not int required || freeMiB >= (ulong)required) return null;
         return "Wenig RAM: frei " + freeMiB.ToString(CultureInfo.InvariantCulture) + " MiB, Paket braucht "
-            + required.ToString(CultureInfo.InvariantCulture) + ". Mehr RAM geben."; // kurz: die Menü-Statuszeile hat zwei Zeilen
+            + required.ToString(CultureInfo.InvariantCulture) + "."; // kurz: die Menü-Statuszeile hat zwei Zeilen
     }
 }
