@@ -527,11 +527,14 @@ index 00000000..ebbcd3b9
 +
 +}
 diff --git a/UI/ZehOS/main.cpp b/UI/ZehOS/main.cpp
-index 37d983ab..7a9c64b7 100755
+index 37d983ab..22f00a51 100755
 --- a/UI/ZehOS/main.cpp
 +++ b/UI/ZehOS/main.cpp
-@@ -5,6 +5,8 @@
+@@ -3,8 +3,11 @@
+  */
+ #include "Chrome.h"
  #include "ChromeDownloads.h"
++#include <AK/Function.h>
  #include <AK/HashMap.h>
  #include <AK/HashTable.h>
 +#include <AK/JsonArray.h>
@@ -539,7 +542,7 @@ index 37d983ab..7a9c64b7 100755
  #include <AK/LexicalPath.h>
  #include <AK/Utf8View.h>
  #include <AK/Vector.h>
-@@ -14,7 +16,11 @@
+@@ -14,7 +17,11 @@
  #include <LibGfx/Bitmap.h>
  #include <LibGfx/SystemTheme.h>
  #include <LibMain/Main.h>
@@ -551,14 +554,15 @@ index 37d983ab..7a9c64b7 100755
  #include <LibWebCommon/Page/InputEvent.h>
  #include <algorithm>
  #include <array>
-@@ -725,6 +731,68 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+@@ -725,6 +732,105 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
      size_t active = 0;
      bool repaint = true;
      bool closing = false;
 +    // N7-B Paket 3: about:einstellungen. Die Seite sendet "laden" und "setzen" (schluessel, wert) und bekommt jedes Mal den ganzen Stand
 +    // ("einstellungen"); der Hub ruft diese Rueckrufe sonst nur fuer einen UI-Prozess (ConnectionFromUI), den es hier nicht gibt.
-+    WebView::WebUI::add_application_page("einstellungen"_string, "Einstellungen"_string);
-+    HashTable<u64> settings_pages;
++    // Verteiler: Tabelle Seite (Host) -> Handler, damit weitere Seiten (Paket 4: about:history) nur einen Eintrag in `web_pages` brauchen.
++    HashMap<String, Function<void(u64, String const&, JsonValue const&)>> web_pages;
++    HashMap<u64, String> open_pages;
 +    auto send_settings = [&](u64 id, StringView notice) {
 +        auto const& values = chrome.settings();
 +        JsonObject state;
@@ -579,15 +583,51 @@ index 37d983ab..7a9c64b7 100755
 +        if (auto* page = WebView::ApplicationWebUI::find(id))
 +            page->send_to_page("einstellungen"_string, state);
 +    };
++    web_pages.set("einstellungen"_string, [&](u64 id, String const& name, JsonValue const& data) {
++        StringView notice;
++        if (name == "setzen"sv && data.is_object()) {
++            auto key = data.as_object().get_string("schluessel"sv);
++            auto value = data.as_object().get_string("wert"sv);
++            if (!key.has_value() || !value.has_value()) {
++                notice = "Ungültige Anfrage."sv;
++            } else {
++                auto text_of = [](String const& text) { return std::string_view(text.bytes_as_string_view().characters_without_null_termination(), text.bytes_as_string_view().length()); };
++                switch (chrome.set_setting(text_of(*key), text_of(*value))) {
++                case ZehOS::Settings::Result::Ok:
++                    break;
++                case ZehOS::Settings::Result::ReadOnly:
++                    notice = "Ohne schreibbares Profil gilt die Einstellung nur bis zum Ende dieser Sitzung."sv;
++                    break;
++                case ZehOS::Settings::Result::Invalid:
++                    notice = "Dieser Wert ist nicht erlaubt."sv;
++                    break;
++                case ZehOS::Settings::Result::IoError:
++                    notice = "Speichern fehlgeschlagen; die Einstellung gilt nur bis zum Ende dieser Sitzung."sv;
++                    break;
++                }
++            }
++        } else if (name != "laden"sv) {
++            return;
++        }
++        send_settings(id, notice);
++        repaint = true;
++    });
++    WebView::WebUI::add_application_page("einstellungen"_string, "Einstellungen"_string);
 +    WebView::ApplicationWebUI::set_callbacks({
 +        .on_open = [&](u64 id, String const& host, WebView::IsPrivate) {
-+            if (host == "einstellungen"sv)
-+                settings_pages.set(id);
++            if (web_pages.contains(host))
++                open_pages.set(id, host);
 +        },
 +        .on_message = [&](u64 id, String name, JsonValue data) {
-+            if (!settings_pages.contains(id))
++            auto host = open_pages.get(id);
++            if (!host.has_value())
 +                return;
-+            StringView notice;
++            if (auto handler = web_pages.get(*host); handler.has_value())
++                (*handler)(id, name, data);
++        },
++        .on_close = [&](u64 id) { open_pages.remove(id); },
++    });
++
 +            if (name == "setzen"sv && data.is_object()) {
 +                auto key = data.as_object().get_string("schluessel"sv);
 +                auto value = data.as_object().get_string("wert"sv);
@@ -620,7 +660,7 @@ index 37d983ab..7a9c64b7 100755
      auto sync_size = [&](Hub::View& view) {
          view.set_window_size(size);
          view.set_viewport(page_size(size, chrome).to_type<Web::DevicePixels>(), 1.0);
-@@ -794,6 +862,15 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+@@ -794,6 +900,15 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
      };
      auto start = LexicalPath::join(WebView::s_ladybird_resource_root, "ladybird"sv, "zehos-start.html"sv);
      auto start_url = URL::create_with_file_scheme(start.string()).value_or(URL::about_blank());
@@ -636,7 +676,7 @@ index 37d983ab..7a9c64b7 100755
      Function<void(Hub::View&)> attach;
      attach = [&](Hub::View& view) {
          view.on_ready_to_paint = [&repaint, &views, &active, origin = &view] {
-@@ -892,8 +969,20 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+@@ -892,8 +1007,20 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
      activate(0);
      application->ui_did_start();
      auto const& options = Hub::Application::browser_options();
@@ -658,7 +698,7 @@ index 37d983ab..7a9c64b7 100755
      auto apply_command = [&](Chrome::TabCommand command) {
          if (closing)
              return;
-@@ -901,15 +990,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+@@ -901,15 +1028,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
          case Chrome::TabAction::None:
              break;
          case Chrome::TabAction::New:
@@ -675,7 +715,7 @@ index 37d983ab..7a9c64b7 100755
              break;
          case Chrome::TabAction::Select:
              activate(command.index);
-@@ -965,6 +1046,11 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+@@ -965,6 +1084,11 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
          input.dispatch(batch, active_view, apply_command);
          if (closing)
              return;
@@ -687,7 +727,7 @@ index 37d983ab..7a9c64b7 100755
          if (chrome.take_fullscreen_toggle()) {
              if (window_fullscreen) {
                  user_fullscreen = false;
-@@ -1045,6 +1131,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+@@ -1045,6 +1169,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
      host.set_chrome(nullptr);
      host.set_presentation(nullptr);
      host.on_open_blank_tab = nullptr;
