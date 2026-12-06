@@ -9,7 +9,7 @@ eine frische Datenplatte (qcow2 aus vvfat; vorhandene Images werden nicht gelese
   zprobe  1.0.0-r1  usr/bin/zprobe   endet nach dem Schliessen des Fensters selbst (should_exit)
   zstur   1.0.0-r1  usr/bin/zstur    ignoriert should_exit und SIGTERM und startet dann einen Kindprozess
   znowait 1.0.0-r1  usr/bin/znowait  SDL-K: zwei Fenster ueber ZEHOS_IOC_PRESENT_NOWAIT und POLLOUT
-Ablauf: pkg native update/install, Desktop, Startmenue "zprobe": erstes Bild (Farbe in der Fenstermitte), Taste und Mausklick
+Ablauf: pkg update/install, Desktop, Startmenue "zprobe": erstes Bild (Farbe in der Fenstermitte), Taste und Mausklick
 kommen als Ereignis an; Bildbestaetigung (ZEHOS_EV_FRAME) 1000x700 vor dem ersten Klick, nach dem Klick zeigt die App Bilder 500x350,
 die Bestaetigung dafuer kommt und ein zweiter Klick in die Mitte hat Koordinaten im halben Bild, Schliessen ueber X -> Programm endet mit exit 0 ohne Signal. Startmenue "zstur": Schliessen ueber X
 -> nach 5 s SIGTERM an beide Prozesse des Laufs, nach weiteren 2 s SIGKILL, Lauf endet mit signal 9. Zuletzt startet
@@ -200,10 +200,10 @@ def main() -> int:
         guest.connect()
         guest.login(first=True)
         guest.shell()
-        guest.pkg("native update --from /data/repo1", "Katalog v2 geladen (Generation 1, 3 Pakete).", 300)
-        guest.pkg("native install --from /data/repo1 zprobe", "v2 installiert: zprobe 1.0.0-r1.", 300)
-        guest.pkg("native install --from /data/repo1 zstur", "v2 installiert: zstur 1.0.0-r1.", 300)
-        guest.pkg("native install --from /data/repo1 znowait", "v2 installiert: znowait 1.0.0-r1.", 300)
+        guest.pkg("update --from /data/repo1", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, 3 Pakete).", 300)
+        guest.pkg("install --from /data/repo1 zprobe", "zprobe 1.0.0-r1 installiert (nativ).", 300)
+        guest.pkg("install --from /data/repo1 zstur", "zstur 1.0.0-r1 installiert (nativ).", 300)
+        guest.pkg("install --from /data/repo1 znowait", "znowait 1.0.0-r1 installiert (nativ).", 300)
         guest.desktop()
 
         # 1. Bild, Taste, Maus, Schliessen ueber X mit eigenem Ende.

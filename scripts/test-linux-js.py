@@ -9,8 +9,8 @@ Datenplatte, das Terminal wechselt dorthin und startet bin/js: /data/t ist dann 
 --from-package (N6-C): Der zweite Ordner ist das signierte lokale Testrepo aus N6-B (scripts/build-ladybird-test-repo.py, Katalog catalog2,
 neun Pakete); das ISO braucht dessen oeffentlichen Testschluessel (-p:ZehOSPackageKeyPath=.../public.b64). Das Repo landet wie in
 scripts/test-ladybird-package-guest.py als /data/testrepo auf einer FAT32-Platte mit Platz fuer die installierte Kopie. Die Textshell
-fuehrt "pkg native update/install --from /data/testrepo ladybird" aus (js gehoert zum Paket ladybird, das die Kette mitbringt) und
-prueft "pkg native resolve /usr/lib/ladybird/bin/js"; js startet dann ueber "run --pkg /usr/lib/ladybird/bin/js" statt von der losen
+fuehrt "pkg update/install --from /data/testrepo ladybird" aus (js gehoert zum Paket ladybird, das die Kette mitbringt) und
+prueft "pkg resolve /usr/lib/ladybird/bin/js"; js startet dann ueber "run --pkg /usr/lib/ladybird/bin/js" statt von der losen
 Platte (kein cd, kein security adopt). Die Pruefungen danach sind in beiden Wegen gleich. Ohne [speicher] bekommt der Gast hier 2048M
 wie die N6-B-Probe.
 
@@ -93,9 +93,9 @@ def begin_marker(from_package):
 
 def package_steps():
     """pkg-Schritte in der Textshell vor den Pruefungen: (Befehl, erwartete PKG-Ausgabe, Zeitgrenze bei KVM in s)."""
-    return [("native update --from " + PKG_REPO, f"Katalog v2 geladen (Generation 1, {PKG_COUNT} Pakete).", 300),
-            ("native install --from " + PKG_REPO + " " + PKG_NAME, "v2 installiert: ", 900),
-            ("native resolve " + PKG_PATH, "v2 resolve " + PKG_PATH[1:] + ": " + PKG_NAME + " ", 120)]
+    return [("update --from " + PKG_REPO, f"keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, {PKG_COUNT} Pakete).", 300),
+            ("install --from " + PKG_REPO + " " + PKG_NAME, PKG_NAME + " ", 900),
+            ("resolve " + PKG_PATH, "resolve " + PKG_PATH[1:] + ": " + PKG_NAME + " ", 120)]
 
 
 R = Path(__file__).resolve().parent.parent

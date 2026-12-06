@@ -662,12 +662,12 @@ public sealed class PackageService2Tests
         var store = Store();
         Assert.AreEqual("app wasm", Menu(v1, store));
 
-        // Upgrade v1 -> v2 (pkg native install): v1 bleibt installiert, das Menü zeigt nur noch die native Version.
+        // Wechsel v1 -> v2 (pkg install mit LinuxRun): v1 bleibt installiert, das Menü zeigt nur noch die native Version.
         var service = InstallChain(store);
         Assert.AreEqual("app", v1.ReadInstalled().Value!.Single().Manifest.Id);
         Assert.AreEqual("app nativ", Menu(v1, store));
 
-        // pkg native remove: v2 weg, v1 unverändert und wieder im Menü; die Abhängigkeiten räumt erst --unused weg.
+        // Nur v2 entfernen (der Dienst allein; pkg remove nimmt beide, siehe PackageIndex2Tests): v2 weg, v1 unverändert und wieder im Menü; die Abhängigkeiten räumt erst --unused weg.
         var removed = service.Remove("app", CancellationToken.None);
         Assert.IsTrue(removed.IsOK(), removed.Status.Message);
         Assert.AreEqual("libfoo 1.0.0-r1 auto,musl 1.2.5-r1 auto", Describe(store));

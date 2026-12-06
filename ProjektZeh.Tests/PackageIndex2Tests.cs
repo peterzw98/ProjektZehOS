@@ -16,7 +16,7 @@ namespace ProjektZeh.Tests;
 
 /// <summary>
 /// Paketindex v2 (N3-B1): Aufloesung von Dateien, Ordnern und Links, Grossschreibung (FAT), Kreis, Wurzelausbruch, Wechsel nach
-/// Activate, Neubau nach Neustart und die Shellbefehle <c>pkg native</c> gegen ein lokales Testrepo mit Testschluessel.
+/// Activate, Neubau nach Neustart und die gemeinsamen Shellbefehle <c>pkg</c> (PKG-B) gegen ein lokales Testrepo mit Testschluessel.
 /// </summary>
 [TestClass]
 public sealed partial class PackageIndex2Tests
@@ -351,8 +351,14 @@ public sealed partial class PackageIndex2Tests
         return result!;
     }
 
+    // Shell gegen das lokale Testrepo (PKG-B): ohne v1-Katalog auf der Quelle, Kernel mit LinuxRun.
+    private static Shell.PackageShellCommands Session(PackageStore v1, PackageService2 service, Scheduling.BackgroundTaskService tasks, List<string>? logged,
+        bool nativeRun, bool administrator = true) =>
+        new(v1, _ => throw new InvalidOperationException("keine HTTPS-Quelle im Test"), path => ResultObjectFactory.CreateSuccess(path), tasks,
+            () => administrator, logged == null ? null : logged.Add, null, service, nativeRun);
+
     [TestMethod]
-    public void ShellNativeCommandsUpdateInstallResolveUpgradeAndRemove()
+    public void ShellCommandsUpdateInstallResolveUpgradeAndRemoveNative()
     {
         foreach (var package in new[] { MuslR1, FooR1, AppR1 }) Publish(package);
         PublishCatalog(1, MuslR1, FooR1, AppR1);
@@ -361,72 +367,170 @@ public sealed partial class PackageIndex2Tests
         var v1 = new PackageStore(Root, Trust, Kernel);
         var tasks = new Scheduling.BackgroundTaskService();
         var logged = new List<string>();
-        var session = new Shell.PackageShellCommands(v1, _ => throw new InvalidOperationException("keine HTTPS-Quelle im Test"),
-            path => ResultObjectFactory.CreateSuccess(path), tasks, () => true, logged.Add, null, service);
+        var session = Session(v1, service, tasks, logged, nativeRun: true);
         var pkg = session.Commands.Single();
         var output = new Output();
         try
         {
-            Assert.IsTrue(pkg.Execute(["native", "list"], output).IsOK());
-            CollectionAssert.Contains(logged, "Noch kein Katalog v2 geladen; pkg native update.");
-            Assert.IsTrue(pkg.Execute(["native", "update", "--from", Repo], output).IsOK());
-            Assert.AreEqual("Katalog v2 geladen (Generation 1, 3 Pakete).", Result(session));
-            Assert.IsTrue(pkg.Execute(["native", "install", "--from", Repo, "app"], output).IsOK());
-            Assert.AreEqual("v2 installiert: musl 1.2.5-r1, libfoo 1.0.0-r1, app 1.0.0-r1.", Result(session));
-            Assert.IsTrue(pkg.Execute(["native", "resolve", "/usr/lib64/libc.so"], output).IsOK());
-            StringAssert.StartsWith(logged[^1], "v2 resolve lib/ld-musl-x86_64.so.1: musl 1.2.5-r1, 7 B, ausfuehrbar, Index ");
-            Assert.AreEqual(ResultCode.NotFound, pkg.Execute(["native", "resolve", "/usr/bin/fehlt"], output).Code);
-            Assert.AreEqual(ResultCode.InvalidArgument, pkg.Execute(["native", "resolve", "/usr/../data"], output).Code);
+            Assert.IsTrue(pkg.Execute(["list"], output).IsOK());
+            CollectionAssert.AreEqual(new[] { "Noch kein Katalog geladen; pkg update laedt ihn (pkg install und pkg upgrade auch)." }, logged);
+            Assert.IsTrue(pkg.Execute(["update", "--from", Repo], output).IsOK());
+            Assert.AreEqual("keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, 3 Pakete).", Result(session));
+            Assert.IsTrue(pkg.Execute(["install", "--from", Repo, "app"], output).IsOK());
+            Assert.AreEqual("app 1.0.0-r1 installiert (nativ, mit musl 1.2.5-r1, libfoo 1.0.0-r1).", Result(session));
+            Assert.IsTrue(pkg.Execute(["resolve", "/usr/lib64/libc.so"], output).IsOK());
+            StringAssert.StartsWith(logged[^1], "resolve lib/ld-musl-x86_64.so.1: musl 1.2.5-r1, 7 B, ausfuehrbar, Index ");
+            Assert.AreEqual(ResultCode.NotFound, pkg.Execute(["resolve", "/usr/bin/fehlt"], output).Code);
+            Assert.AreEqual(ResultCode.InvalidArgument, pkg.Execute(["resolve", "/usr/../data"], output).Code);
 
             Publish(MuslR2);
             PublishCatalog(2, MuslR2, FooR1, AppR1);
-            Assert.IsTrue(pkg.Execute(["native", "update", "--from", Repo], output).IsOK());
-            Assert.AreEqual("Katalog v2 geladen (Generation 2, 3 Pakete).", Result(session));
+            Assert.IsTrue(pkg.Execute(["update", "--from", Repo], output).IsOK());
+            Assert.AreEqual("keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 2, 3 Pakete).", Result(session));
             logged.Clear();
-            Assert.IsTrue(pkg.Execute(["native", "list"], output).IsOK());
-            CollectionAssert.AreEqual(new[] { "v2 app 1.0.0-r1 angefordert", "v2 libfoo 1.0.0-r1 automatisch", "v2 musl 1.2.5-r1 automatisch, Update 1.2.5-r2" }, logged.Order(StringComparer.Ordinal).ToArray());
-            Assert.IsTrue(pkg.Execute(["native", "upgrade", "--from", Repo], output).IsOK());
-            Assert.AreEqual("v2 aktualisiert: musl 1.2.5-r2.", Result(session));
-            Assert.IsTrue(pkg.Execute(["native", "resolve", "/usr/lib/libc.so"], output).IsOK());
+            Assert.IsTrue(pkg.Execute(["list"], output).IsOK());
+            CollectionAssert.AreEqual(new[] { "app 1.0.0-r1 installiert (nativ, angefordert)", "libfoo 1.0.0-r1 installiert (nativ, automatisch)",
+                "musl 1.2.5-r1 installiert (nativ, automatisch, Update 1.2.5-r2)" }, logged);
+            Assert.IsTrue(pkg.Execute(["upgrade", "--from", Repo], output).IsOK());
+            Assert.AreEqual("musl 1.2.5-r2 aktualisiert (nativ).", Result(session));
+            Assert.IsTrue(pkg.Execute(["upgrade", "--from", Repo], output).IsOK());
+            Assert.AreEqual("Alle Pakete sind aktuell.", Result(session));
+            Assert.IsTrue(pkg.Execute(["resolve", "/usr/lib/libc.so"], output).IsOK());
             StringAssert.Contains(logged[^1], "musl 1.2.5-r2, 11 B");
 
-            Assert.IsTrue(pkg.Execute(["native", "remove", "musl"], output).IsOK());
+            Assert.IsTrue(pkg.Execute(["remove", "musl"], output).IsOK());
             StringAssert.Contains(Result(session), "libfoo");
-            Assert.IsTrue(pkg.Execute(["native", "remove", "app"], output).IsOK());
-            Assert.AreEqual("v2 entfernt: app.", Result(session));
-            Assert.IsTrue(pkg.Execute(["native", "remove", "--unused"], output).IsOK());
-            Assert.AreEqual("v2 entfernt: libfoo, musl.", Result(session));
-            Assert.IsTrue(pkg.Execute(["native", "remove", "--unused"], output).IsOK());
-            Assert.AreEqual("v2: nichts zu tun.", Result(session));
+            Assert.IsTrue(pkg.Execute(["remove", "app"], output).IsOK());
+            Assert.AreEqual("app entfernt (nativ).", Result(session));
+            Assert.IsTrue(pkg.Execute(["remove", "--unused"], output).IsOK());
+            Assert.AreEqual("libfoo, musl entfernt (nativ).", Result(session));
+            Assert.IsTrue(pkg.Execute(["remove", "--unused"], output).IsOK());
+            Assert.AreEqual("Nichts zu tun (nativ).", Result(session));
             // v1 bleibt unberuehrt.
             Assert.AreEqual(0, v1.ReadInstalled().Value!.Length);
         }
         finally { Assert.IsTrue(tasks.StopAll(2000)); }
     }
 
+    // Wasm-Paket (Format 1) im selben Repo: Layout <id>/<version>/ wie package.py; liefert den Manifesthash fuer den Katalog.
+    private (string Id, string Version, string Hash) PublishWasm(string id, string version)
+    {
+        string directory = Path.Combine(Repo, id, version);
+        byte[] wasm = Encoding.ASCII.GetBytes(id + " wasm " + version);
+        Directory.CreateDirectory(Path.Combine(directory, "files"));
+        File.WriteAllBytes(Path.Combine(directory, "files", "app.wasm"), wasm);
+        byte[] manifest = Encoding.UTF8.GetBytes($"zehos-package 1\nid={id}\nversion={version}\nruntime=zehos-wasm32-v1\nname=Test {id}\nentry=app.wasm\n" +
+            $"file={PackageTrust.Sha256Hex(wasm)} {wasm.Length} app.wasm\nend\n");
+        File.WriteAllBytes(Path.Combine(directory, "manifest"), manifest);
+        File.WriteAllBytes(Path.Combine(directory, "manifest.sig"), Sign(manifest));
+        return (id, version, PackageTrust.Sha256Hex(manifest));
+    }
+
+    private void PublishCatalog1(long generation, params (string Id, string Version, string Hash)[] entries)
+    {
+        var text = new StringBuilder($"zehos-catalog 1\ngeneration={generation}\n");
+        foreach (var entry in entries.OrderBy(entry => entry.Id, StringComparer.Ordinal)) text.Append(CultureInfo.InvariantCulture, $"package={entry.Id} {entry.Version} {entry.Hash}\n");
+        byte[] catalog = Encoding.UTF8.GetBytes(text.Append("end\n").ToString());
+        File.WriteAllBytes(Path.Combine(Repo, "catalog"), catalog);
+        File.WriteAllBytes(Path.Combine(Repo, "catalog.sig"), Sign(catalog));
+    }
+
     [TestMethod]
-    public void ShellNativeChecksArgumentsAndAdministrator()
+    public void ShellChoosesFormatPerKernelAndRemovesBothAndUpgradesWithoutSwitching()
+    {
+        // Gleiche id "app" in beiden Katalogen (Entwurf Abschnitt 4 und 8), "tetris" nur Wasm, Bibliotheken nur nativ.
+        foreach (var package in new[] { MuslR1, FooR1, AppR1 }) Publish(package);
+        PublishCatalog(1, MuslR1, FooR1, AppR1);
+        var tetris = PublishWasm("tetris", "0.4.0");
+        var wasmApp = PublishWasm("app", "0.9.0");
+        PublishCatalog1(1, wasmApp, tetris);
+        var store = new PackageStore2(Root, Trust, Kernel);
+        var service = new PackageService2(Root, store, Trust);
+        var v1 = new PackageStore(Root, Trust, Kernel);
+        var tasks = new Scheduling.BackgroundTaskService();
+        var output = new Output();
+        try
+        {
+            // Standardbau (ohne LinuxRun): gleiche id wird Wasm, nur-native ids werden abgelehnt, unbekannte brechen den ganzen Auftrag ab.
+            var logged = new List<string>();
+            var standard = Session(v1, service, tasks, logged, nativeRun: false);
+            var pkg = standard.Commands.Single();
+            Assert.IsTrue(pkg.Execute(["install", "--from", Repo, "tetris", "fehlt"], output).IsOK());
+            Assert.AreEqual("Paket fehlt ist nicht im Katalog.", Result(standard));
+            Assert.AreEqual(0, v1.ReadInstalled().Value!.Length, "Abbruch vor jeder Aenderung.");
+            Assert.IsTrue(pkg.Execute(["install", "--from", Repo, "musl"], output).IsOK());
+            Assert.AreEqual("musl gibt es nur als natives Paket; dieser Kernel startet keine nativen Pakete.", Result(standard));
+            Assert.IsTrue(pkg.Execute(["install", "--from", Repo, "app"], output).IsOK());
+            Assert.AreEqual("app 0.9.0 installiert.", Result(standard));
+            Assert.AreEqual(0, store.ReadActive().Value!.Length);
+            logged.Clear();
+            Assert.IsTrue(pkg.Execute(["list"], output).IsOK());
+            CollectionAssert.AreEqual(new[] { "app 0.9.0 installiert (Wasm)", "libfoo 1.0.0-r1 verfuegbar (nativ, startet in diesem Kernel nicht)",
+                "musl 1.2.5-r1 verfuegbar (nativ, startet in diesem Kernel nicht)", "tetris 0.4.0 verfuegbar (Wasm)" }, logged);
+
+            // Kernel mit LinuxRun: Hinweis auf die native Version, install waehlt nativ (Wasm bleibt liegen), mehrere ids in einem Auftrag.
+            logged.Clear();
+            var linux = Session(v1, service, tasks, logged, nativeRun: true);
+            pkg = linux.Commands.Single();
+            Assert.IsTrue(pkg.Execute(["list"], output).IsOK());
+            CollectionAssert.Contains(logged, "app 0.9.0 installiert (Wasm; nativ 1.0.0-r1 verfuegbar)");
+            CollectionAssert.Contains(logged, "libfoo 1.0.0-r1 verfuegbar (nativ)");
+            Assert.IsTrue(pkg.Execute(["install", "--from", Repo, "tetris", "app"], output).IsOK());
+            Assert.AreEqual("app 1.0.0-r1 installiert (nativ, mit musl 1.2.5-r1, libfoo 1.0.0-r1).\ntetris 0.4.0 installiert.", Result(linux));
+            Assert.IsNotNull(v1.ReadActive("app").Value, "Die Wasm-Version bleibt beim Wechsel nach nativ liegen.");
+
+            // upgrade <id>: je Bestand, ohne Formatwechsel; eine automatische Bibliothek bleibt automatisch.
+            Publish(MuslR2);
+            PublishCatalog(2, MuslR2, FooR1, AppR1);
+            var wasmApp2 = PublishWasm("app", "0.9.1");
+            PublishCatalog1(2, wasmApp2, tetris);
+            Assert.IsTrue(pkg.Execute(["upgrade", "--from", Repo, "app"], output).IsOK());
+            Assert.AreEqual("app 0.9.1 aktualisiert.", Result(linux));
+            Assert.IsTrue(pkg.Execute(["upgrade", "--from", Repo, "musl"], output).IsOK());
+            Assert.AreEqual("musl 1.2.5-r2 aktualisiert (nativ).", Result(linux));
+            Assert.IsFalse(store.ReadActive().Value!.Single(package => package.Manifest.Id == "musl").Requested);
+            Assert.IsTrue(pkg.Execute(["upgrade", "--from", Repo, "tetris"], output).IsOK());
+            Assert.AreEqual("Alle Pakete sind aktuell.", Result(linux));
+            Assert.IsTrue(pkg.Execute(["upgrade", "--from", Repo, "fehlt"], output).IsOK());
+            Assert.AreEqual("Paket fehlt ist nicht installiert.", Result(linux));
+
+            // remove: aus beiden Bestaenden; nur Wasm bleibt synchron.
+            Assert.IsTrue(pkg.Execute(["remove", "app"], output).IsOK());
+            Assert.AreEqual("app entfernt (nativ).\nPaket app entfernt (Wasm).", Result(linux));
+            Assert.IsNull(v1.ReadActive("app").Value);
+            Assert.IsTrue(pkg.Execute(["remove", "tetris"], output).IsOK());
+            CollectionAssert.Contains(output.Lines, "Paket tetris entfernt.");
+            Assert.AreEqual(0, v1.ReadInstalled().Value!.Length);
+        }
+        finally { Assert.IsTrue(tasks.StopAll(2000)); }
+    }
+
+    [TestMethod]
+    public void ShellChecksArgumentsAndAdministratorAndHasNoNativeSubcommand()
     {
         var tasks = new Scheduling.BackgroundTaskService();
         var service = new PackageService2(Root, new PackageStore2(Root, Trust, Kernel), Trust);
-        var user = new Shell.PackageShellCommands(new PackageStore(Root, Trust, Kernel), _ => throw new InvalidOperationException(),
-            path => ResultObjectFactory.CreateSuccess(path), tasks, () => false, null, null, service).Commands.Single();
+        var user = Session(new PackageStore(Root, Trust, Kernel), service, tasks, null, nativeRun: true, administrator: false).Commands.Single();
         var output = new Output();
-        foreach (string[] arguments in new[] { new[] { "native", "update" }, ["native", "install", "app"], ["native", "upgrade"], ["native", "remove", "app"],
-                     ["native", "remove", "--unused"] })
+        foreach (string[] arguments in new[] { new[] { "update" }, ["update", "--from", "x"], ["install", "app"], ["install", "--from", "x", "a", "b"],
+                     ["upgrade"], ["upgrade", "app"], ["remove", "app"], ["remove", "--unused"] })
             StringAssert.Contains(user.Execute(arguments, output).Message, "Administrator", string.Join(' ', arguments));
-        Assert.IsTrue(user.Execute(["native", "list"], output).IsOK());
-        Assert.AreEqual(ResultCode.NotFound, user.Execute(["native", "resolve", "/usr/bin/app"], output).Code);
-        foreach (string[] arguments in new[] { new[] { "native" }, ["native", "bogus"], ["native", "install"], ["native", "remove"],
-                     ["native", "remove", "--from", "x", "app"], ["native", "update", "--from"], ["native", "resolve"] })
+        Assert.IsTrue(user.Execute(["list"], output).IsOK());
+        Assert.AreEqual(ResultCode.NotFound, user.Execute(["resolve", "/usr/bin/app"], output).Code);
+        // pkg native gibt es nicht mehr (kein Alias, Entwurf Abschnitt 6).
+        foreach (string[] arguments in new[] { new[] { "native" }, ["native", "list"], ["native", "install", "app"], ["bogus"], ["install"], ["remove"],
+                     ["remove", "--from", "x", "app"], ["update", "--from"], ["upgrade", "a", "b"], ["resolve"], ["install-local", "--from", "x", "y"] })
             Assert.AreEqual(ResultCode.InvalidArgument, user.Execute(arguments, output).Code, string.Join(' ', arguments));
-        var admin = new Shell.PackageShellCommands(new PackageStore(Root, Trust, Kernel), _ => throw new InvalidOperationException(),
-            path => ResultObjectFactory.CreateSuccess(path), tasks, () => true, null, null, service).Commands.Single();
-        Assert.AreEqual(ResultCode.InvalidArgument, admin.Execute(["native", "install", "Ungueltig!"], output).Code);
-        // Ohne Dienst v2 kennt pkg den Unterbefehl nicht.
+        var admin = Session(new PackageStore(Root, Trust, Kernel), service, tasks, null, nativeRun: true).Commands.Single();
+        Assert.AreEqual(ResultCode.InvalidArgument, admin.Execute(["install", "app", "Ungueltig!"], output).Code);
+        Assert.AreEqual(ResultCode.InvalidArgument, admin.Execute(["upgrade", "Ungueltig!"], output).Code);
+        Assert.AreEqual(ResultCode.InvalidArgument, admin.Execute(["remove", "Ungueltig!"], output).Code);
+        StringAssert.DoesNotMatch(admin.Usage, new System.Text.RegularExpressions.Regex("native"));
+        // Ohne Dienst v2 gibt es weder resolve noch remove --unused.
         var plain = new Shell.PackageShellCommands(new PackageStore(Root, Trust, Kernel), _ => throw new InvalidOperationException(),
             path => ResultObjectFactory.CreateSuccess(path), tasks, () => true).Commands.Single();
-        Assert.AreEqual(ResultCode.InvalidArgument, plain.Execute(["native", "list"], output).Code);
+        Assert.AreEqual(ResultCode.InvalidArgument, plain.Execute(["resolve", "/usr/bin/app"], output).Code);
+        Assert.AreEqual(ResultCode.InvalidArgument, plain.Execute(["remove", "--unused"], output).Code);
         Assert.IsTrue(tasks.StopAll(2000));
     }
 }

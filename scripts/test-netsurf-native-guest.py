@@ -6,7 +6,7 @@ Testschluessel) in -p:ZehOSPackageKeyPath gebaut sein (wie bei scripts/test-rech
 mit den Bauausgaben von scripts/build-native-package.py: Unterordner netsurf, musl, libcurl, ca-certificates.
 Das Skript erzeugt eine Test-CA (openssl), haengt sie an das Zertifikatspaket des Testrepositorys (nur dort, nie ins echte Paket),
 legt alle Pakete signiert auf eine frische Datenplatte (qcow2; vorhandene Images werden nicht gelesen) und prueft im Gast:
-  1. pkg native install netsurf (zieht musl, libcurl, ca-certificates nach), Startmenue "NetSurf": Startseite (d8ecff).
+  1. pkg install netsurf (zieht musl, libcurl, ca-certificates nach), Startmenue "NetSurf": Startseite (d8ecff).
   2. HTTP (lokaler Testserver, Gast sieht ihn als 10.0.2.2): Seite und Weiterleitung.
   3. HTTPS mit Zertifikat der Test-CA: Seite erscheint; HTTPS mit selbstsigniertem Zertifikat: Seite erscheint nicht.
   4. Mixed Content: HTTPS-Seite mit http-Stylesheet zeigt die Stylesheet-Farbe nicht, dieselbe Seite ueber HTTP schon.
@@ -344,8 +344,8 @@ def main() -> int:
         guest.login(first=True)
         guest.shell()
         guest.dhcp()
-        guest.pkg("native update --from /data/repo1", f"Katalog v2 geladen (Generation 1, {len(PACKAGES)} Pakete).", 300)
-        guest.pkg("native install --from /data/repo1 netsurf", "v2 installiert:", 600)
+        guest.pkg("update --from /data/repo1", f"keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, {len(PACKAGES)} Pakete).", 300)
+        guest.pkg("install --from /data/repo1 netsurf", "netsurf ", 600)
         if args.wasm_package:
             guest.pkg("install-local /data/pkgs/netsurf/1.0.0", "netsurf 1.0.0 installiert.", 600)
         guest.desktop()

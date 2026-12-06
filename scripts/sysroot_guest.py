@@ -4,7 +4,7 @@
 Ein unveraendertes Projekt aus deploy/native-builder/sysroot-check (CMake bzw. Cargo) wird im Builder-Container netzlos
 gegen das Sysroot gebaut (wie check.sh; uebersetzt wird nicht im Gast, dort gibt es keine Werkzeuge). Das Ergebnis kommt
 als signiertes v2-Paket zusammen mit den echten Sysroot-Paketen musl und libcxx (Ausgaben von build-native-package.py)
-in den Gast. Dort wird es per "native install" aus dem Paketbestand installiert und gestartet; die tatsaechlich
+in den Gast. Dort wird es per "install" aus dem Paketbestand installiert und gestartet; die tatsaechlich
 aufgeloesten Laufzeitbibliotheken protokolliert "ld-musl --list <programm>" (Lader des Pakets musl, kein Image-Lader).
 Das Protokoll steht in <work>/laufzeit.txt, Gastprotokolle unter .tools/sysroot-guest/.
 """
@@ -120,8 +120,8 @@ def main(kind: str) -> int:
         guest.connect()
         guest.login(first=True)
         guest.shell()
-        guest.pkg("native update --from /data/repo1", "Katalog v2 geladen (Generation 1, 3 Pakete).", 300)
-        guest.pkg(f"native install --from /data/repo1 {project['package']}", "v2 installiert: ", 600)
+        guest.pkg("update --from /data/repo1", "keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, 3 Pakete).", 300)
+        guest.pkg(f"install --from /data/repo1 {project['package']}", f"{project['package']} ", 600)
         listing = ran(guest, f"run --pkg {LD} --list /usr/bin/{binary.name}")
         for lib in project["libs"] + ("libc.musl-x86_64.so.1",):
             if lib not in listing:

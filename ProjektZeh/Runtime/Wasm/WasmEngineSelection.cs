@@ -42,7 +42,7 @@ internal static class WasmEngineSelection
 
     /// <summary>
     /// Meldung im Fenster und im Log, wenn ein v1-Paket kein passendes .aot hat (oder der Kernel kein WAMR enthaelt): Das
-    /// Paket bleibt installiert, nur der Start wird abgelehnt. Den Weg ueber <c>pkg native install</c> nennt sie nur in
+    /// Paket bleibt installiert, nur der Start wird abgelehnt. Den Weg ueber <c>pkg install</c> (waehlt mit LinuxRun die native Version, PKG-B) nennt sie nur in
     /// einem Kernel, der native Pakete startet (PR #862, Befund 13); im Standardbau fuehrte er ins Leere.
     /// </summary>
     public static string WithoutAotMessage(string packageId) => WithoutAotMessage(packageId, NativeRunBuiltIn);
@@ -51,7 +51,7 @@ internal static class WasmEngineSelection
     {
         string reason = $"{packageId}: Paket ohne voruebersetzte AOT-Datei (.aot) fuer diesen Kernel; ohne Wasm-Interpreter startet die App nicht.";
         return nativeRunBuiltIn
-            ? $"{reason} Native Version: pkg native install {packageId}"
+            ? $"{reason} Native Version: pkg install {packageId}"
             : $"{reason} Eine Paketversion mit .aot installiert pkg upgrade {packageId}, sobald sie veroeffentlicht ist.";
     }
 

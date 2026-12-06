@@ -376,9 +376,9 @@ def check_resize(guest, helpers, background: bytes, chrome: Chrome, run: int) ->
     resize(GROWN_SIZE, FRAME_SIZE)
     guest.launch("Terminal")
     time.sleep(1)
-    guest.pkg("native resolve /usr/bin/ladybird", "v2 resolve usr/lib/ladybird/bin/ladybird-zehos: ladybird ", 30)
+    guest.pkg("resolve /usr/bin/ladybird", "resolve usr/lib/ladybird/bin/ladybird-zehos: ladybird ", 30)
     guest.shell()
-    guest.pkg("native resolve /usr/bin/ladybird", "v2 resolve usr/lib/ladybird/bin/ladybird-zehos: ladybird ", 30)
+    guest.pkg("resolve /usr/bin/ladybird", "resolve usr/lib/ladybird/bin/ladybird-zehos: ladybird ", 30)
     guest.desktop()
     guest.qmp.click(x + TITLE_CLICK_X, y - 20, *guest.size)
     guest.qmp.move(8, 8, *guest.size)
@@ -564,8 +564,8 @@ def main() -> int:
         guest.login(first=True)
         guest.shell()
         packages = package_guest["PACKAGES"] + ("libzehos",)
-        guest.pkg("native update --from /data/testrepo", f"Katalog v2 geladen (Generation 1, {len(packages)} Pakete).")
-        package_guest["check_packages"](guest, "native install --from /data/testrepo ladybird", "v2 installiert:", packages)
+        guest.pkg("update --from /data/testrepo", f"keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, {len(packages)} Pakete).")
+        package_guest["check_packages"](guest, "install --from /data/testrepo ladybird", ("ladybird",), packages)
         guest.desktop()
         for index in range(1, args.runs + 1):
             check_window(guest, helpers, png["vergleiche"], reference, background, chrome, index,

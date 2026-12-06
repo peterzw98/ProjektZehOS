@@ -290,8 +290,8 @@ def main() -> int:
         guest.login(first=True)
         guest.shell()
         packages = package_guest["PACKAGES"] + ("libzehos",)
-        guest.pkg("native update --from /data/testrepo", f"Katalog v2 geladen (Generation 1, {len(packages)} Pakete).")
-        package_guest["check_packages"](guest, "native install --from /data/testrepo ladybird", "v2 installiert:", packages)
+        guest.pkg("update --from /data/testrepo", f"keine Wasm-Pakete auf dieser Quelle; nativer Katalog geladen (Generation 1, {len(packages)} Pakete).")
+        package_guest["check_packages"](guest, "install --from /data/testrepo ladybird", ("ladybird",), packages)
         guest.desktop()
         for run in range(1, args.runs + 1):
             for service in services:
