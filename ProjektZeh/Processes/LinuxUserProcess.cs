@@ -181,6 +181,14 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
     /// <summary>Wird beim Exit gerufen; im Kernel verlässt das den Ring 3 (<c>UserMode.LeaveCurrent</c>).</summary>
     public Action<int>? OnExit { get; set; }
 
+    /// <summary>
+    /// #973: Kernel: meldet private Seiten und memfd-Frames, wenn ein Seitenfehler an der Grenze je Prozess scheitert (serielle Zeile); höchstens
+    /// einmal je Prozess, gerufen ohne Sperre.
+    /// </summary>
+    public Action<long, long>? OnMemoryLimit { get; set; }
+
+    private int _limitReported;
+
     /// <summary>Wird beim Setzen der FS-Basis gerufen; im Kernel <c>UserMode.SetFsBase</c>.</summary>
     public Action<ulong>? OnFsBase { get; set; }
 
@@ -1053,6 +1061,11 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
             }
         }
 
+        if (oom && !shortFrames && System.Threading.Interlocked.Exchange(ref _limitReported, 1) == 0)
+        {
+            OnMemoryLimit?.Invoke(PrivateFrames, _budget.FileFrames);
+        }
+
         busError = bus;
         outOfMemory = oom;
         return handled;
@@ -1609,9 +1622,11 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
             _memoryDestroyed = true;
             // Erst die Tabelle: Solange sie besteht, könnte eine CPU über sie noch einen Frame erreichen.
             _pages.DestroyTable();
-            foreach (ulong page in new List<ulong>(_frames.Keys))
+            // Ohne Kopie der Schlüssel: Im Speichermangel fehlte der Block dafür, und der ganze Speicher bliebe belegt. Entfernen beim
+            // Aufzählen erlaubt Dictionary; mehr ändert DropFrame an _frames nicht.
+            foreach (KeyValuePair<ulong, ulong> held in _frames)
             {
-                DropFrame(page); // V17: geteilte Frames leben weiter, solange Datei oder ein anderer Prozess sie hält
+                DropFrame(held.Key); // V17: geteilte Frames leben weiter, solange Datei oder ein anderer Prozess sie hält
             }
 
             DropAllRegions();
@@ -1770,6 +1785,11 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
             return 0;
         }
 
+        if (!EntryFits(_frames))
+        {
+            return 0;
+        }
+
         ulong frame = _pages.AllocateFrame();
         if (frame == 0)
         {
@@ -1778,6 +1798,34 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
         }
 
         return frame;
+    }
+
+    /// <summary>Nur Hosttests: läuft, bevor eine Seitenliste wächst; eine OutOfMemoryException steht für den vollen Kernel-Heap.</summary>
+    internal Action? BeforeFrameGrowth { get; set; }
+
+    /// <summary>
+    /// #973: Platz für einen weiteren Eintrag, bevor ein Frame belegt oder abgebildet wird. Eine große Liste wächst in Blöcken von vielen MiB;
+    /// scheitert das, ist es Speichermangel wie ohne Frame und kein SIGSEGV mit verlorenem Frame. Wächst wie Dictionary selbst auf das Doppelte.
+    /// </summary>
+    private bool EntryFits<T>(Dictionary<ulong, T> pages)
+    {
+        if (pages.Count < pages.Capacity)
+        {
+            return true;
+        }
+
+        try
+        {
+            BeforeFrameGrowth?.Invoke();
+            pages.EnsureCapacity(Math.Max(4, pages.Count * 2));
+            return true;
+        }
+        catch (OutOfMemoryException)
+        {
+            _noFrame = true;
+            _frameShort = true;
+            return false;
+        }
     }
 
     /// <summary>Gibt [start, end) frei; start und end ausgerichtet und im Adressraum der Karte.</summary>

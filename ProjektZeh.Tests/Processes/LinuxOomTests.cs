@@ -153,6 +153,100 @@ public sealed class LinuxOomTests
     private static bool Fault(LinuxUserProcess p, out bool outOfMemory) =>
         p.HandlePageFault(p.MapAnonymous(Page, ProtRw), NotPresentWrite, out _, out outOfMemory);
 
+    /// <summary>#973: An der Grenze je Prozess endet der Anforderer selbst, mit einer Meldung; freier Speicher und andere Prozesse ändern daran nichts.</summary>
+    [TestMethod]
+    public void ProcessLimitEndsOnlyTheRequesterAndReportsOnce()
+    {
+        LinuxUserProcess root = Root(32 * Page);
+        LinuxUserProcess other = Child(root, 20), self = Child(root, 4);
+        var limits = new List<(long Frames, long Files)>();
+        self.OnMemoryLimit = (frames, files) => limits.Add((frames, files));
+        Fill(self, 28);
+        Assert.AreEqual(0, limits.Count, "genau an der Grenze, noch kein Fehler");
+
+        Assert.IsFalse(Fault(self, out bool outOfMemory));
+        Assert.IsFalse(Fault(self, out _), "zweiter Thread");
+
+        Assert.IsTrue(outOfMemory, "SIGKILL wie bisher");
+        CollectionAssert.AreEqual(new[] { (32L, 0L) }, limits);
+        Assert.AreEqual(0, _reported.Count, "kein Opfer");
+        Assert.IsNull(other.ExitCode);
+    }
+
+    [TestMethod]
+    public void FrameShortageIsNotReportedAsProcessLimit()
+    {
+        LinuxUserProcess root = Root();
+        int limits = 0;
+        root.OnMemoryLimit = (_, _) => limits++;
+        _store.Limit = _store.Count;
+
+        Assert.IsFalse(Fault(root, out bool outOfMemory));
+
+        Assert.IsTrue(outOfMemory);
+        Assert.AreEqual(0, limits);
+    }
+
+    /// <summary>#973: Beim Beenden im Speichermangel darf keine Liste aller Seiten entstehen; private und geteilte Seiten werden trotzdem alle frei.</summary>
+    [TestMethod]
+    public void ReleasingMemoryCopiesNoPageList()
+    {
+        const int PrivatePages = 8192, SharedPages = 16;
+        LinuxUserProcess p = Root();
+        LinuxMemFile file = p.CreateAnonymousSharedFile();
+        Assert.AreEqual(0, file.Truncate(SharedPages * (long)Page));
+        long shared = p.MapShared(file, SharedPages * Page, ProtRw, 0);
+        Assert.IsTrue(shared > 0);
+        Assert.IsTrue(p.TryWrite((ulong)shared, new byte[SharedPages * (int)Page]));
+        Fill(p, PrivatePages);
+        Assert.AreEqual(PrivatePages + SharedPages, p.FrameCount);
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        p.ReleaseMemoryBeforeReport();
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.AreEqual(0, p.FrameCount);
+        Assert.AreEqual(SharedPages, _store.Count, "die Datei hält ihre Frames, bis sie schließt");
+        file.Close();
+        Assert.AreEqual(0, _store.Count);
+        Assert.IsTrue(allocated < PrivatePages * sizeof(ulong), "belegt: " + allocated);
+    }
+
+    /// <summary>#973: Scheitert das Wachsen der Seitenliste, ist das Speichermangel (SIGKILL) ohne verlorenen Frame, auch bei geteilten Seiten.</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void FailedGrowthOfThePageListIsAFrameShortage(bool sharedPage)
+    {
+        LinuxUserProcess p = Root();
+        LinuxMemFile file = p.CreateAnonymousSharedFile();
+        Assert.AreEqual(0, file.Truncate(64 * (long)Page));
+        int failures = 0, limits = 0;
+        p.OnMemoryLimit = (_, _) => limits++;
+        p.BeforeFrameGrowth = () =>
+        {
+            failures++;
+            throw new InsufficientMemoryException(); // abgeleitet von OutOfMemoryException
+        };
+
+        ulong at = 0;
+        bool handled = true, outOfMemory = false;
+        for (int i = 0; handled && i < 64; i++)
+        {
+            at = sharedPage ? (ulong)p.MapShared(file, Page, ProtRw, i) : p.MapAnonymous(Page, ProtRw);
+            handled = p.HandlePageFault(at, NotPresentWrite, out _, out outOfMemory);
+        }
+
+        Assert.IsFalse(handled);
+        Assert.IsTrue(outOfMemory, "SIGKILL statt SIGSEGV");
+        Assert.IsTrue(failures > 1, "nach der Sammlung noch einmal versucht");
+        Assert.AreEqual(0, limits, "nicht die Grenze je Prozess");
+        Assert.AreEqual(p.FrameCount, _store.Count, "kein Frame verloren");
+
+        p.BeforeFrameGrowth = null;
+        Assert.IsTrue(p.HandlePageFault(at, NotPresentWrite, out _, out _), "mit Speicher geht derselbe Zugriff");
+    }
+
     [TestMethod]
     public void LargestLeafEndsAndTheFaultIsRetried()
     {
