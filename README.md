@@ -16,7 +16,7 @@ Die Ladybird-Integration ist auf `master`: In einem gesonderten LinuxRun-Bau lä
 | [Installation, Updates und Releases](docs/handbuch/INSTALLATION.md) | UEFI-Installation und signierte Kernelupdates, Releases und Updates |
 | [Roadmap](ROADMAP.md) | Ziele, Etappen, Abnahme |
 | [Cosmos-Unterstützung](docs/COSMOS_SUPPORT.md) | geprüfte Cosmos-Schnittstellen und Grenzen |
-| [Pakete erstellen](docs/PAKETE_ERSTELLEN.md) | Wasm-Apps bauen und veröffentlichen |
+| [Pakete erstellen](docs/PAKETE_ERSTELLEN.md) | Native Apps bauen und veröffentlichen |
 
 ## Voraussetzungen
 
