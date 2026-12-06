@@ -88,7 +88,7 @@ source_hash: 50ffdcc4a3dfed2ca6dd6d6c7ef48241b4e26579
 
 ### 线程登记表
 
-`SchedulerManager` 拥有一个扁平的、固定大小的 `SchedulerThread?[256]` 数组（`SchedulerThread.MaxThreadCount`），在 `Initialize` 时一次性分配，并以 `SchedulerManager.Threads` 的形式公开。每个存活线程从 `CreateThread` 起占据一个槽，直到 `ExitThread` 将其清除；阻塞和睡眠的线程即使不在任何运行队列中，也仍然登记在册。
+`SchedulerManager` 拥有一个扁平的、固定大小的 `SchedulerThread?[512]` 数组（`SchedulerThread.MaxThreadCount`），在 `Initialize` 时一次性分配，并以 `SchedulerManager.Threads` 的形式公开。每个存活线程从 `CreateThread` 起占据一个槽，直到 `ExitThread` 将其清除；阻塞和睡眠的线程即使不在任何运行队列中，也仍然登记在册。
 
 <div style="overflow-x:auto">
 <img src="images/diagrams/sched-thread-registry.svg" alt="线程登记表：SchedulerManager.s_allThreads，一个在 Initialize 时一次性分配的 256 槽扁平数组。槽 0 到 3 向下指向线程方框：Thr 0（空闲，Running）、Thr 1（Ready）、Thr 2（Blocked）、Thr 3（Sleeping）。槽 4 为 null，空闲可用。省略的中间部分通向槽 255。GC 的标记阶段直接遍历这个数组。" style="width:100%;min-width:620px;max-width:760px">

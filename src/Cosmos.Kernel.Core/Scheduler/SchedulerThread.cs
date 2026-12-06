@@ -291,7 +291,7 @@ public sealed unsafe class SchedulerThread : SchedulerExtensible
     /// <summary>
     /// Maximum number of threads tracked by the global thread registry.
     /// </summary>
-    public const int MaxThreadCount = 256;
+    public const int MaxThreadCount = 512;
 
     /// <summary>
     /// Allocates and initializes the thread stack with initial context.

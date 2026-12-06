@@ -88,7 +88,7 @@ Pour un nouveau thread, `ThreadContext.Initialize` fabrique l'instantané qu'aur
 
 ### Registre des threads
 
-`SchedulerManager` possède un tableau plat et fixe `SchedulerThread?[256]` (`SchedulerThread.MaxThreadCount`), alloué une seule fois dans `Initialize` et exposé sous le nom `SchedulerManager.Threads`. Chaque thread vivant occupe un emplacement depuis `CreateThread` jusqu'à ce que `ExitThread` le libère ; les threads bloqués et endormis restent enregistrés même si aucune file d'exécution ne les contient.
+`SchedulerManager` possède un tableau plat et fixe `SchedulerThread?[512]` (`SchedulerThread.MaxThreadCount`), alloué une seule fois dans `Initialize` et exposé sous le nom `SchedulerManager.Threads`. Chaque thread vivant occupe un emplacement depuis `CreateThread` jusqu'à ce que `ExitThread` le libère ; les threads bloqués et endormis restent enregistrés même si aucune file d'exécution ne les contient.
 
 <div style="overflow-x:auto">
 <img src="images/diagrams/sched-thread-registry.svg" alt="Le registre des threads : SchedulerManager.s_allThreads, un tableau plat de 256 emplacements alloué une seule fois dans Initialize. Les emplacements 0 à 3 pointent vers des boîtes de threads : Thr 0 (inactif, Running), Thr 1 (Ready), Thr 2 (Blocked), Thr 3 (Sleeping). L'emplacement 4 est null, libre. La partie centrale élidée mène à l'emplacement 255. La phase de marquage du GC parcourt directement ce tableau." style="width:100%;min-width:620px;max-width:760px">
