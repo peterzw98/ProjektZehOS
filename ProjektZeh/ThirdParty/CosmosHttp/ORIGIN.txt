@@ -15,12 +15,16 @@ Laden der Anker); Verify prueft den Schluessel des Ankers, der die Kette abschli
 Block #766: HasReadableKey lehnt einen leeren Schluessel jeder Art und einen RSA-Schluessel
 ab, der keine Folge zweier INTEGER ist (BouncyCastle dereferenzierte bei leerem RSA-Schluessel null).
 cacert.pem ist das Mozilla-Rootbundle von curl.se (Block #823, Freigabe Lars 1.12.2026).
-Stand 05.11.2026 (Kopfzeile "Thu Nov  5 04:12:01 2026 GMT", mk-ca-bundle.pl 1.35, 118 Wurzeln),
-identisch mit https://curl.se/ca/cacert-2026-11-05.pem
-(SHA-256 427c064216761a1e72a8b30f0d954d08cb6e4435a82091fb865afd20c8497285, von curl.se als .sha256 bestaetigt);
-certdata.txt: mozilla-firefox/firefox 7ff62457dcf1
-(SHA-256 3ec2b4d240dc12c747eaf450061db84af757c483bbda302f9e29ceb5d70be510).
-Vorher: Stand 25.09.2026 (cacert-2026-09-25.pem, SHA-256 a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505,
+Stand 03.12.2026 (Kopfzeile "Thu Dec  3 04:12:02 2026 GMT", mk-ca-bundle.pl 1.35, 113 Wurzeln),
+identisch mit https://curl.se/ca/cacert-2026-12-03.pem
+(SHA-256 e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12, von curl.se als .sha256 bestaetigt);
+certdata.txt: mozilla-firefox/firefox 6fa1b15d2bfc
+(SHA-256 6d177e33ab54b338edfee24dc3868585833636716a320a725137ab4a15927292).
+Vorher: Stand 05.11.2026 (cacert-2026-11-05.pem, SHA-256 427c064216761a1e72a8b30f0d954d08cb6e4435a82091fb865afd20c8497285,
+certdata.txt 7ff62457dcf1), 118 Wurzeln; entfernt: Buypass Class 2 Root CA, Buypass Class 3 Root CA, Certigna Root CA,
+QuoVadis Root CA 1 G3, QuoVadis Root CA 3 G3; neu: keine. Neue CKA_NSS_SERVER_DISTRUST_AFTER-Eintraege (nicht ausgewertet):
+Firmaprofesional CIF A62634068 (2026-08-06), DigiCert Trusted Root G4 (2026-09-14), emSign Root CA - G1 (2026-11-16).
+Davor: Stand 25.09.2026 (cacert-2026-09-25.pem, SHA-256 a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505,
 certdata.txt f6dd0159931e), 121 Wurzeln; entfernt: emSign Root CA - C1, emSign ECC Root CA - C3, emSign ECC Root CA - G3.
 Aktualisierung nur nach Freigabe: docs/regeln/VERSION.md, "TLS-Wurzelbundle".
 Die zugehoerigen Lizenz- und Drittanbieterhinweise liegen hier bei.
