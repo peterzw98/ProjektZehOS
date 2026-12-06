@@ -1,0 +1,35 @@
+Quellen zu den nativen Paketen in catalog2 (Generation 2) fuer SDL3, Bau-Kopf ZehOS 453d38dd69d6cad5bc49b7c70c4b241b9959e3c1
+
+Die sieben neuen Pakete wurden auf diesem Kopf mit den Rezepten unter pkgs/ gebaut (alle sieben Rezepte samt Patches: rezept/pkgs-453d38dd6.tar.gz;
+Bauwerkzeuge, Builder-Containerfile und Paketformat: rezept/zehos-werkzeuge-453d38dd6.tar.gz). Die Lizenztexte liegen in jedem Paket unter
+usr/share/licenses/<id>/. Die Quellarchive liegen unveraendert wie gebaut in quellen/. Pruefsummen aller Dateien dieses Ordners: SHA256SUMS.
+Wie man libzehos austauscht und SDL3 dagegen neu baut: REBUILD.md. Die zehn Pakete aus Generation 1 behalten ihren Quellsatz sources/ladybird-0.0.0-r2/.
+
+sdl3 3.4.22-r1             Zlib AND BSD-3-Clause (SDL: Zlib; BSD-3-Clause fuer yuv2rgb, Text usr/share/licenses/sdl3/yuv2rgb-LICENSE).
+                           Quelle: quellen/SDL3-3.4.22.tar.gz (Upstream
+                           https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz,
+                           SHA-256 60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427).
+                           ZehOS-Patches (0001-video-zehos, 0002-zehos-events), Bauskript und die Kopien zehos.h/libzehos.c: pkgs/sdl3
+                           in rezept/pkgs-453d38dd6.tar.gz. libSDL3.so linkt dynamisch gegen libzehos.so.1 (Paket libzehos).
+sdl3-dev 3.4.22-r1         Zlib AND BSD-3-Clause AND SunPro (zusaetzlich libm-Teile mit SunPro-Hinweis, Text usr/share/licenses/sdl3-dev/libm-NOTICE).
+                           Quelle und Rezept wie sdl3 (pkgs/sdl3-dev). Enthaelt libSDL3.a; wer sie statisch einbindet, linkt zusaetzlich -lzehos.
+sdl2-compat 2.32.74-r1     Zlib. Quelle: quellen/sdl2-compat-2.32.74.tar.gz (Upstream
+                           https://github.com/libsdl-org/sdl2-compat/releases/download/release-2.32.74/sdl2-compat-2.32.74.tar.gz,
+                           SHA-256 ec68abde77e2e459c8abc4f9587b8976b5d2a657b2bfda2fb3a079b0f8924588; der Release nennt keine Pruefsumme,
+                           sie wurde am 5.12.2026 selbst berechnet). Fuer die SDL3-Header beim Bau zusaetzlich quellen/SDL3-3.4.22.tar.gz.
+                           Rezept: pkgs/sdl2-compat. Laedt libSDL3.so.0 zur Laufzeit per dlopen.
+sdl2-compat-dev 2.32.74-r1 Zlib AND RSA-MD (libSDL2_test.a enthaelt den RSA-MD5-Referenzcode SDL_test_md5.c; Hinweis usr/share/licenses/sdl2-compat-dev/md5-NOTICE, Zlib-Text LICENSE.txt dort). Quelle und Rezept wie sdl2-compat (pkgs/sdl2-compat-dev).
+libzehos 1.0.0-r2          LGPL-2.1-or-later; eigene Quelle: pkgs/libzehos (zehos.h, libzehos.c, COPYING) in rezept/pkgs-453d38dd6.tar.gz.
+libzehos-dev 1.0.0-r2      LGPL-2.1-or-later; dieselbe Quelle (pkgs/libzehos-dev), enthaelt libzehos.a (PIC), zehos.h und den Link libzehos.so.
+                           Lizenzstand libzehos: 1.0.0-r1 (catalog2 Generation 1) wurde unter GPL-2.0-or-later veroeffentlicht und bleibt
+                           unter dieser Lizenz; ab 1.0.0-r2 gilt LGPL-2.1-or-later (COPYING ist dort der LGPL-2.1-Text). libzehos.so.1 ist in r1 und r2
+                           bytegleich (SHA-256 eed0b26fe0f2a284b64fcea735715f217ee786a68c7a589400ef72d95fa8aa7c); geaendert sind Lizenztext und
+                           Manifest. Der Hinweis in sources/ladybird-0.0.0-r2/SOURCES.txt ("GPL-2.0-or-later") beschreibt r1 und bleibt dafuer richtig.
+musl-dev 1.2.6-r3          MIT; Quelle (nur fuer den Lizenztext COPYRIGHT und die Header) quellen/musl-1.2.6.tar.gz (Upstream
+                           https://musl.libc.org/releases/musl-1.2.6.tar.gz, SHA-256
+                           d585fd3b613c66151fc3249e8ed44f77020cb5e6c1e635a616d3f9f82460512a). Rezept: pkgs/musl-dev.
+
+Alle Quellarchive wurden gegen die sha256-Angaben der package.toml der Rezepte geprueft. SDL3-3.4.22.tar.gz wurde am 5.12.2026 gegen
+SDL3-3.4.22.tar.gz.sig geprueft (Sam Lantinga, Schluessel 1528 635D 8053 A57F 77D1 E086 30A5 9377 A776 3BE6 und
+0900 1043 63B4 C9D4 223D E149 D913 FE7D 4B61 D39B), musl-1.2.6.tar.gz am 1.12.2026 gegen die .asc (Schluessel 8364 8929 0BB6 B70F 99FF DA05 56BC DB59 3020 450F).
+Beide Pruefungen sind Angaben aus den Kommentaren der Rezepte; in diesem Ordner liegen die Signaturdateien nicht bei.

@@ -1,0 +1,13 @@
+zehos-package 2
+id=sdl2-compat
+version=2.32.74
+release=1
+runtime=linux-x64-v1
+license=Zlib
+depends=musl>=1.2.6-r3
+depends=sdl3>=3.4.22-r1
+provides=so:libSDL2-2.0.so.0
+file=74e4e62d32b5d4b68365f8c3c05503a9ca48a2eac5229be5409db391cc70c07f 598232 usr/lib/libSDL2-2.0.so.0.3200.74
+file=0164aec3168ca9606c1f6066e879b4e8c7f2e46a838391f284348ab0aa1eabf2 875 usr/share/licenses/sdl2-compat/LICENSE.txt
+link=usr/lib/libSDL2-2.0.so.0 libSDL2-2.0.so.0.3200.74
+end
