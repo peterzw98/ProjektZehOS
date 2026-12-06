@@ -414,7 +414,7 @@ public sealed class LinuxInetRemoteTests
         return q.ToArray();
     }
 
-    /// <summary>Schickt die Anfrage an 127.0.0.53:53 und wartet höchstens 5 s auf die Antwort.</summary>
+    /// <summary>Schickt die Anfrage an <paramref name="server"/>:53 (Standard 127.0.0.53) und wartet höchstens 5 s auf die Antwort.</summary>
     private byte[] Ask(int u, byte[] query, uint server = LinuxDnsService.Address)
     {
         Assert.IsTrue(_p.TryWrite(Buf, query));
@@ -469,6 +469,31 @@ public sealed class LinuxInetRemoteTests
         byte[] q = Query(0x2222, "example.org", 1);
         byte[] a = Ask(u, q, LinuxUnixSocket.Loopback);
         CollectionAssert.AreEqual(AnswerRecord, a[q.Length..]);
+        Assert.AreEqual("example.org", string.Join(",", asked));
+    }
+
+    [TestMethod]
+    public void EigenesProgrammAufPort53HatVorrang()
+    {
+        var asked = new List<string>();
+        Net(true, name => { lock (asked) asked.Add(name); return Remote; });
+        int server = Sock(Dgram);
+        Assert.AreEqual(0, Call(LinuxSyscalls.Bind, (ulong)server, Name, PutIn(Name, LinuxUnixSocket.Loopback, 53)));
+        int u = Sock(Dgram);
+
+        byte[] q = Query(0x3333, "example.org", 1);
+        Assert.IsTrue(_p.TryWrite(Buf, q));
+        Assert.AreEqual(q.Length, Call(LinuxSyscalls.Sendto, (ulong)u, Buf, (ulong)q.Length, 0, Addr, PutIn(Addr, LinuxUnixSocket.Loopback, 53)));
+        Assert.AreEqual(PollIn, PollEvents(server, PollIn, 5000), "Anfrage kommt beim Programm an");
+        Assert.AreEqual(0, asked.Count, "der DNS-Dienst bekommt sie nicht");
+    }
+
+    [TestMethod]
+    public void DnsAnWeitereLoopbackAdresseOhneProgrammGehtAnDenDienst()
+    {
+        var asked = new List<string>();
+        Net(true, name => { lock (asked) asked.Add(name); return Remote; });
+        Ask(Sock(Dgram), Query(0x4444, "example.org", 1), 0x7f000002);
         Assert.AreEqual("example.org", string.Join(",", asked));
     }
 
