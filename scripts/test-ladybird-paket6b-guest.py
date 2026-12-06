@@ -28,7 +28,7 @@ def main() -> int:
     parser.add_argument("--accel", choices=("kvm", "tcg", "whpx"), default="kvm")
     args = parser.parse_args()
     work = args.work.resolve()
-    work.mkdir(parents=True)
+    work.mkdir(parents=True, exist_ok=True)
     chrome = WIN["Chrome"]("P3")
     package_guest = runpy.run_path(str(ROOT / "scripts/test-ladybird-package-guest.py"))
     helpers = runpy.run_path(str(ROOT / "scripts/test-doom-native-guest.py"))
@@ -117,7 +117,7 @@ def probe(guest, helpers, chrome) -> None:
 
     # 2. F11 an/aus.
     guest.qmp.tap("f11")
-    full = wait(lambda f: bar_row(f) != base_bar, "F11: Taskleiste verschwindet")
+    wait(lambda f: bar_row(f) != base_bar, "F11: Taskleiste verschwindet")
     guest.qmp.tap("f11")
     wait(lambda f: bar_row(f) == base_bar, "F11: Taskleiste wieder da")
     print("LADYBIRD_F11 PASS an=1 aus=1", flush=True)
