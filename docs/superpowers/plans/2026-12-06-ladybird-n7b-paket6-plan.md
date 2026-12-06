@@ -83,8 +83,8 @@ Recovery: F4 und Esc werden vor dem Desktop behandelt (`InteractiveSession.cs:64
 
 | Teil | Inhalt | Rolle | Branch |
 | --- | --- | --- | --- |
-| 6a | Vertrag, Kernel (Gerät, `DesktopClipboard`, Vollbild in `WindowManager`/`Desktop`), libzehos 2, Hosttests, Gastprobe in C, Doku (`docs/LINUX_ABI.md`, `docs/PAKETE_ERSTELLEN.md`, Handbuch) | senior | `task/lb-n7b-p6a-kernel` |
-| 6b | Ladybird-Patch, Paket `ladybird` neu gebaut gegen libzehos 2 | engineer (Senior prüft) | `task/lb-n7b-p6b-ladybird` |
+| 6a | Vertrag, Kernel (Gerät, `DesktopClipboard`, Vollbild in `WindowManager`/`Desktop`), libzehos 2, Hosttests, Gastprobe in C, Doku (`docs/LINUX_ABI.md`, `docs/PAKETE_ERSTELLEN.md`, Handbuch) | senior | `task/lb-n7b-6a` |
+| 6b | Ladybird-Patch, Paket `ladybird` neu gebaut gegen libzehos 2 | engineer (Senior prüft) | `task/lb-n7b-6b` |
 
 6b setzt 6a auf `master` voraus. Veröffentlichung von `libzehos`/`libzehos-dev` 2 und `ladybird` im Branch `packages` braucht die Freigabe eines Projektbenutzers;
 vorher prüft 6b gegen lokal gebaute Pakete. Die Patchnummer ergibt sich aus den bis dahin gemergten Paketen 1–5.
@@ -103,9 +103,11 @@ Schließen aus dem Vollbild; Terminal fügt Text aus A ein. Recovery-Bau (`-p:Ze
 **Gast (6b):** Ladybird kopiert Seitentext → Terminal fügt ein und umgekehrt; F11 an/aus mit Pixelvergleich (keine Leiste, keine Taskleiste); Testseite mit `requestFullscreen` auf Klick,
 `document.fullscreenElement` vor und nach Esc→Textshell→F4. KVM smp1/smp4, TCG 1/1. VMware, WHPX, Hardware offen (Sammelblock #925).
 
-## Offen für lead1 / Peter
+## Entscheidungen (lead1, 6. Dezember, #first #992)
 
-1. `ZEHOS_API_VERSION` 2 (Vorschlag) statt 1 lassen: macht die neuen Funktionen zur Bauzeit prüfbar, ändert nichts für alte Programme.
-2. Fokusregel für die Ablage (Vorschlag: ja, Schutz vor Mitlesen im Hintergrund).
-3. Esc im Vollbild führt zur Textshell und beendet so das Vollbild (Folge der Entscheidung „Esc bleibt bei ZehOS“). Wer stattdessen will, dass Esc nur das Element-Vollbild
-   verlässt, muss die Entscheidung ändern.
+1. `ZEHOS_API_VERSION` wird 2: die neuen Funktionen sind zur Bauzeit prüfbar, alte Programme bleiben unverändert.
+2. Die Ablage gilt nur für das aktive Fenster (`-EAGAIN` im Hintergrund), als Schutz vor Mitlesen.
+3. Esc im Vollbild führt zur Textshell und beendet so das Vollbild (Folge der Entscheidung „Esc bleibt bei ZehOS“). Peter sieht sich das noch an; soll Esc nur das
+   Element-Vollbild verlassen, ist die Änderung klein (Esc im Vollbild an die App statt an die Textshell).
+
+6a beginnt nach dem Merge dieses Plans auf Branch `task/lb-n7b-6a`. Veröffentlichung von `libzehos` und `ladybird` nur mit Lars' Wort.
