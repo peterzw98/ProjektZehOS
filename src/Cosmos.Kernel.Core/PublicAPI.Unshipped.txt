@@ -4,7 +4,7 @@
 [COSMOS0001]const Cosmos.Kernel.Core.Scheduler.SchedulerManager.DefaultQuantumNs = 10000000 -> ulong
 [COSMOS0001]const Cosmos.Kernel.Core.Scheduler.SchedulerManager.NanosecondsPerMillisecond = 1000000 -> ulong
 [COSMOS0001]const Cosmos.Kernel.Core.Scheduler.SchedulerThread.DefaultStackSize = 262144 -> nuint
-[COSMOS0001]const Cosmos.Kernel.Core.Scheduler.SchedulerThread.MaxThreadCount = 256 -> int
+[COSMOS0001]const Cosmos.Kernel.Core.Scheduler.SchedulerThread.MaxThreadCount = 512 -> int
 [COSMOS0001]Cosmos.Kernel.Core.CPU.CpuExceptionAction
 [COSMOS0001]Cosmos.Kernel.Core.CPU.CpuExceptionAction.AbandonThread = 1 -> Cosmos.Kernel.Core.CPU.CpuExceptionAction
 [COSMOS0001]Cosmos.Kernel.Core.CPU.CpuExceptionAction.Halt = 0 -> Cosmos.Kernel.Core.CPU.CpuExceptionAction
