@@ -83,7 +83,7 @@ Nach Integration der Dateisystemänderungen aus `master` bleiben Datei- und Disk
 
 **Fertig, wenn:** Eine regelmäßig aktualisierte Statusanzeige weiterläuft, während Text eingegeben wird, und Tastendrücke samt Loslassen zuverlässig ankommen.
 
-**Umgesetzt am 10. November 2026:** `InputService`, begrenzte Ereignispuffer, getrennte Tasten-/Textereignisse und `LineEditor` mit horizontaler Ansicht und 32 Befehlen Verlauf sind angebunden. In QEMU laufen Zeit- und Tastenzustandsanzeige während der Eingabe weiter; gedrückte und losgelassene Tasten, Cursorbearbeitung und Verlauf wurden geprüft. Die Schleife begrenzt das Eingabebudget und verwendet die TSC-basierte `Stopwatch`-Zeitmessung. Datei- und Laufwerksbefehle bleiben synchron; deren spätere Entkopplung aus 3.5 steht weiterhin aus. Der kleine Rohdaten-Plug für Cosmos 3.0.94 und die Grenzen der Tastencodes sind in `docs/COSMOS_SUPPORT.md` beschrieben.
+**Umgesetzt am 10. November 2026:** `InputService`, begrenzte Ereignispuffer, getrennte Tasten-/Textereignisse und `LineEditor` mit horizontaler Ansicht und 32 Befehlen Verlauf sind angebunden. In QEMU laufen Zeit- und Tastenzustandsanzeige während der Eingabe weiter; gedrückte und losgelassene Tasten, Cursorbearbeitung und Verlauf wurden geprüft. Die Schleife begrenzt das Eingabebudget und verwendet die TSC-basierte `Stopwatch`-Zeitmessung. Dateibefehle, Dateimanager und Editor laufen seit dem 7. Dezember 2026 (#926) neben der Schleife ([Messung und Rest auf der Schleife](docs/DESKTOP_STORAGE_TESTS.md)); Laufwerksbefehle bleiben synchron. Der kleine Rohdaten-Plug für Cosmos 3.0.94 und die Grenzen der Tastencodes sind in `docs/COSMOS_SUPPORT.md` beschrieben.
 
 ## 4 Eine eigene grafische Fläche zeichnen
 
@@ -345,7 +345,7 @@ Die Tore belegen ihre jeweiligen Prüfstände und ersetzen nicht die Abnahme der
 - **SDL3 für native Programme:** Sammelblock [#690](https://github.com/peterzw98/ProjektZehOS/issues/690); SDL-0 bis SDL-4 (Rezept, Videotreiber `zehos`, Ereignisse, `sdl2-compat`, Beispielprogramme und Gasttest) liegen auf `master`, offen ist SDL-5 mit Doku und Veröffentlichung im Branch `packages` ([#814](https://github.com/peterzw98/ProjektZehOS/issues/814), wartet auf Lars).
 - **TLS-Wurzelbundle:** Aktualisierung auf den Stand 2026-12-03 ([#912](https://github.com/peterzw98/ProjektZehOS/issues/912), Freigabe Lars); Aktualisierungsregel und Altersprüfung in der CI: [#762](https://github.com/peterzw98/ProjektZehOS/issues/762), vorige Aktualisierung: [#823](https://github.com/peterzw98/ProjektZehOS/issues/823) (beide geschlossen).
 - **VMware:** RTC und erster HTTPS-Abruf ([#763](https://github.com/peterzw98/ProjektZehOS/issues/763), Folgeblock aus 12.2, Grenze G7), Absolutmaus für VNC-gesteuerte Proben ([#879](https://github.com/peterzw98/ProjektZehOS/issues/879), Vorschlag) und die Plattformnachprüfung der übrigen Zellen ([#925](https://github.com/peterzw98/ProjektZehOS/issues/925)).
-- **Weitere offene Blöcke:** Entkopplung von Dateioperationen aus der Desktop-Schleife ([#926](https://github.com/peterzw98/ProjektZehOS/issues/926), Roadmap 3.5), ext2-Speicherprobe mit 512 MiB ([#927](https://github.com/peterzw98/ProjektZehOS/issues/927)) und Cosmos-Patch für `ENOSPC` beim Vergrößern per Truncate ([#743](https://github.com/peterzw98/ProjektZehOS/issues/743)).
+- **Weitere offene Blöcke:** ext2-Speicherprobe mit 512 MiB ([#927](https://github.com/peterzw98/ProjektZehOS/issues/927)) und Cosmos-Patch für `ENOSPC` beim Vergrößern per Truncate ([#743](https://github.com/peterzw98/ProjektZehOS/issues/743)).
 - **Entschieden (Peter, 6. Dezember 2026, #932):** Der Standardkernel aktiviert `ZehOSLinuxRun`; Ladybird und die nativen Pakete laufen ohne Sonderbau. Recovery und Installer bauen weiter ohne.
 
 - [x] 12.2 HTTPS über eine geeignete TLS-Implementierung ermöglichen. Dafür Zufallsquelle, verlässliche Uhrzeit, Zertifikatsspeicher und Prüfung von Zertifikatskette sowie Hostnamen bereitstellen. Zertifikatsprüfung gehört zum Zielumfang.
@@ -516,7 +516,7 @@ Reine Logik wie Befehlsparser, Pfadauflösung, Textumbruch und HTML-Parser läss
 
 ## Erste Änderungen und nächster Schritt
 
-Die Textshell sowie Diagnose, Eingabe, Grafik und Desktop aus Etappen 2 bis 6 sind umgesetzt. Die noch offenen Grundlagenprüfungen, die Entkopplung langer Dateioperationen aus 3.5 und die zusätzliche VMware-Dateiprüfung bleiben sichtbar:
+Die Textshell sowie Diagnose, Eingabe, Grafik und Desktop aus Etappen 2 bis 6 sind umgesetzt. Die noch offenen Grundlagenprüfungen und die zusätzliche VMware-Dateiprüfung bleiben sichtbar:
 
 Etappen 6a bis 6c, 8, 9 und 10 sind abgeschlossen; der Doom-Langlauf (9.6) ist abgenommen. Der Browser ist mit Ladybird erreicht (Etappe 11 und 12.3). Offen sind laut Stand 6. Dezember 2026 vor allem PKG-C und das Entfernen der Wasm-Laufzeit ([#907](https://github.com/peterzw98/ProjektZehOS/issues/907), [#867](https://github.com/peterzw98/ProjektZehOS/issues/867)), der Ladybird-Ausbau ([#830](https://github.com/peterzw98/ProjektZehOS/issues/830), [#831](https://github.com/peterzw98/ProjektZehOS/issues/831)), SDL3 ([#814](https://github.com/peterzw98/ProjektZehOS/issues/814)) sowie die VMware- und Hardware-Nachprüfungen ([#925](https://github.com/peterzw98/ProjektZehOS/issues/925)).
 

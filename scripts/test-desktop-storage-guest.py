@@ -6,7 +6,7 @@ p95 <= 25 ms und Maximum <= 150 ms. Gelesen wird die serielle Zeile "FRAMETIMES 
 Auf einem Stand ohne Auslagerung (master) steht die Schleife waehrend `cp` 12 s und der Lauf schlaegt an.
 
 Schritte (jeder auf eigener Wegwerfplatte und eigener VM; --steps 1,3 waehlt aus, Standard alle):
-  1 zweimal cp 64 MiB, waehrenddessen zweites Terminal mit echo und ls; gemessen wird genau bis zum Ende des zweiten cp; Grenze.
+  1 fuenfmal cp 64 MiB, waehrenddessen im anderen Terminal echo und ls; gemessen wird genau bis zum Ende des letzten cp; Grenze.
   2 Dateimanager auf dem Ordner mit 500 Dateien, waehrenddessen Terminal; gleiche Grenze.
   3 Strg+C waehrend cp: keine kopie, keine .tmp.
   4 volle Platte: Kopien bis zum Fehler, danach echo; Original und fertige Kopien unveraendert, keine .tmp.
@@ -43,7 +43,7 @@ LIMIT_MAX_MS = 150.0
 BIG_MIB = 64
 MANY_FILES = 500
 COPY_TIMEOUT = 180
-COPIES = ("kopie", "kopie2")  # zwei, weil eine (4-7 s) beim Oeffnen des zweiten Terminals fast vorbei ist
+COPIES = tuple(f"kopie{index}" for index in range(1, 6))  # eine dauert nur 3-5 s; fuenf passen auf die Platte
 COPIES_UNTIL_FULL = 9  # Platte etwa 504 MiB
 LIST_SECONDS = 20
 VISIBLE_FILES = 5
@@ -178,10 +178,18 @@ class StorageRun(base.Run):
         self.type("frametimes on")
         mark, started = self.guest.mark(), 0.0
         for name in names:
-            self.type(f"cp /data/gross {HOME}/{name}", 0.1)
+            self.type(f"cp /data/gross {name}", 0.1)  # relativ zum Home: kurz tippen, damit cp danach noch laeuft
             started = started or time.monotonic()
         self.type("frametimes off", 0.1)
         return mark, started
+
+    def copy_beside_terminal(self) -> tuple[int, float]:
+        """Kopiert im zweiten Terminal und holt gleich das erste nach vorn (Alt+Tab), solange cp laeuft."""
+        self.terminal("terminal2")
+        copies = self.start_copies(*COPIES)
+        self.guest.qmp.tap("alt", "tab")
+        time.sleep(0.3)
+        return copies
 
     def require_limit(self, line: str) -> None:
         problems = loop_problems(line)
@@ -212,22 +220,19 @@ class StorageRun(base.Run):
 
     def step1(self) -> None:
         self.start()
-        mark, started = self.start_copies(*COPIES)
-        # Ohne Bildvergleich, damit moeglichst die ganze Kopierzeit unter Eingabe liegt.
-        self.guest.launch("Terminal")
-        time.sleep(1)
+        mark, started = self.copy_beside_terminal()
         rounds = 0
 
         def load() -> None:
             nonlocal rounds
-            self.type("echo zweites" if rounds % 2 == 0 else "ls /data/viele", 0.2)
+            self.type("echo anderes" if rounds % 2 == 0 else "ls /data/viele", 0.2)
             rounds += 1
 
         line = self.wait_frametimes(mark, load)
-        self.guest.log(f"{len(COPIES)} x cp {BIG_MIB} MiB: {time.monotonic() - started:.1f} s, {rounds} Zeilen im zweiten Terminal")
+        self.guest.log(f"{len(COPIES)} x cp {BIG_MIB} MiB: {time.monotonic() - started:.1f} s, {rounds} Zeilen im anderen Terminal")
         self.screen("nach-cp")
         if rounds < 2:
-            raise AssertionError("cp endete, bevor im zweiten Terminal getippt wurde; die Messung belegt nichts")
+            raise AssertionError("cp endete, bevor im anderen Terminal getippt wurde; die Messung belegt nichts")
         self.require_limit(line)
         self.shutdown()
 
@@ -279,9 +284,7 @@ class StorageRun(base.Run):
 
     def step6(self) -> None:
         self.start()
-        mark, _ = self.start_copies(*COPIES)
-        self.guest.launch("Terminal")
-        time.sleep(1)
+        mark, _ = self.copy_beside_terminal()
         self.type("disk unmount")
         if last_frametimes(self.serial(), mark):
             raise AssertionError("cp endete vor disk unmount; der Schritt belegt nichts")
