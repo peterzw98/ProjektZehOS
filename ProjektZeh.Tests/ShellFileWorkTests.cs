@@ -451,6 +451,21 @@ public sealed class ShellFileWorkTests : IDisposable
     }
 
     [TestMethod]
+    public void OpenPagerStaysUsableWhileAnotherLessWaits()
+    {
+        File.WriteAllText(Path.Combine(directory, "f"), "eins");
+        File.WriteAllText(Path.Combine(directory, "g"), "zwei");
+        foreach (string line in new[] { "hang", "alias l=less", "l f", "less g" }) Enter(terminal, line);
+        release.Set();
+        Assert.IsTrue(SpinWait.SpinUntil(() => { terminal.Update(0); return shell.PagerText == "eins"; }, 5000));
+        Type(terminal, "q");
+        Assert.IsTrue(SpinWait.SpinUntil(() => { terminal.Update(0); return shell.PagerText == "zwei"; }, 5000));
+        Type(terminal, "q");
+        Wait(terminal);
+        Assert.IsNull(shell.PagerText);
+    }
+
+    [TestMethod]
     public void InterruptKeepsAnAlreadyLoadedPagerClosed()
     {
         File.WriteAllText(Path.Combine(directory, "f"), "seite");

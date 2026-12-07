@@ -44,7 +44,8 @@ internal sealed partial class ShellService
         return foreground != null || !ClosesQueue(line, programs: false);
     }
 
-    private bool AwaitsPager => queueOpensPager || foreground is ShellFileForeground { OpensPager: true, IsInterrupted: false };
+    // Ein schon offener Pager bekommt seine Tasten, auch wenn dahinter noch ein less wartet.
+    private bool AwaitsPager => (queueOpensPager && PagerText == null) || foreground is ShellFileForeground { OpensPager: true, IsInterrupted: false };
 
     /// <summary>
     /// Haelt Tasten zurueck, solange less noch wartet oder laedt; true, wenn das Ereignis verbraucht ist. Der Aufrufer fragt nicht bei gedrueckter
