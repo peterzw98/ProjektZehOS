@@ -150,4 +150,20 @@ Geprüft wurden zwei Läufe: zuerst mit einem vorliegenden Setup-ISO (Stand vor 
 - Mausbedienung: VMware-VNC liefert absolute Zeigerpositionen; der Zeiger im Gast bewegte sich nicht. Ob die Maus im VMware-Fenster mit echter Eingabe funktioniert, ist damit offen.
 - VMware-VNC verwendet die Tastaturtabelle `us`, der Gast das deutsche Layout; Sonderzeichen wurden daher übersetzt eingegeben. Das ist eine Eigenschaft des Prüfaufbaus.
 - `/data/boot` ist auch für Administratoren gesperrt (`Zugriff verweigert`), weil der Installer keine Rechteeinträge dafür anlegt; die Dateien wurden deshalb auf dem Host geprüft. Das Verhalten ist plattformunabhängig.
-- Updates, Rückfalleintrag, Recovery-Build, Netzwerk in VMware, VMware unter Windows sowie echte Hardware wurden nicht geprüft.
+- Updates, Rückfalleintrag, Recovery-Build, Netzwerk in VMware, VMware unter Windows sowie echte Hardware wurden an diesem Tag nicht geprüft; für VMware unter Linux siehe den nächsten Abschnitt.
+
+## VMware Workstation: Installation, Update und Rückfallstart (7. Dezember 2026)
+
+Block #925, `master` `5f8312cc8` (Cosmos `3.0.97-zehos.6-smp.22`), VMware Workstation 26.0.1 unter Linux, Intel Core Ultra 9 185H, 4096 MiB, UEFI, `e1000e` an der NAT. Aufbau und übrige Zellen stehen in der [Plattformmatrix](COSMOS_SUPPORT.md#plattformmatrix-nachprüfung-vmware-925-7-dezember-2026). Kernel A trägt `-p:Version=0.8.901`, Kernel B `0.8.902`, beide mit einem frisch erzeugten Update-Testschlüssel (`ZehOSUpdateTestKeyPath`); der Produktionsschlüssel wurde nicht benutzt. Alle Platten waren neu angelegt. Die Skripte liefen unverändert, nur der QEMU-Aufruf startete eine VMware-VM; nach dem Ausschalten im Gast wurde die Platte für die Offlineprüfungen zurückgewandelt.
+
+| Fall | vCPUs | Ergebnis |
+| --- | --- | --- |
+| Grafischer Assistent (Setup-ISO, Root-Profil): Hinweise, 32-GiB-Platte, Löschbestätigung und GPT mit ext2 per Maus und Tastatur, Installation | 2 | bestanden, 1 Lauf |
+| ISO getrennt, „Neu starten“ (Warmstart): Start von der Platte, Profil `Root`, Konto anlegen, `version`, `df`, `shutdown` schaltet die VM aus | 2 | bestanden, 1 Lauf |
+| Update über HTTP vom Host (`update source`, `check`, `install`, `reboot`): danach läuft 0.8.902 | 4 | bestanden, 1 Lauf |
+| P5 (`test-power-guest.py`): Offline-Update im Profil `Root`, Neustart in B, `.bak` = A (SHA-256), Root sauber, Eintrag „vorherige Version“ im Limine-Menü startet A mit 1024×768, sauberes Ausschalten | 1 und 2 | PASS, je 1 Lauf |
+| `test-installer-gpt-guest.py --run-cases` (Payload ohne Root-Profil): 32 GiB installiert und offline geprüft, Konto auf der ESP, G2 (Rückfall ohne Hauptkernel), G3, G4, G5, G7 | 2 | alle genannten PASS, 1 Lauf |
+| G6-Ziele, G8 und G9 (Abbruch mitten im Kopieren) | | nicht geprüft: das Ersatzprogramm übernimmt die Platte nach hartem Beenden nicht |
+| 64 und 128 GiB, 4 vCPUs für P5, Migration, VMware unter Windows, echte Hardware | | nicht geprüft |
+
+Ein erster P5-Lauf mit 2 vCPUs scheiterte erst an der Menüauswahl: Das Skript drückt 16-mal „Pfeil runter“; unter VMware nimmt Limine jeden Druck an und springt am Ende um, sodass wieder der erste Eintrag gewählt war. Mit genau einem Druck bestand P5. Die Fehler vom 15. November (falsche Zeitkalibrierung, hängendes `shutdown`) traten in diesen Läufen nicht auf.
