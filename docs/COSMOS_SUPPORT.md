@@ -605,12 +605,26 @@ Die [offizielle Scheduler-Anleitung](https://cosmosos.github.io/articles/user/sc
 | --- | --- | --- |
 | QEMU TCG | `1`; `2`; `4`; `4c2t2`; `8c4t2` | Teil von 90/90 (smp.13, Kopf `7976c322c`); Aufteilung je Motor nicht im Kommentar genannt |
 | QEMU KVM | wie TCG | Teil von 90/90 (smp.13, Kopf `7976c322c`); Aufteilung je Motor nicht im Kommentar genannt |
-| QEMU WHPX | `2`; `4` | nicht geprüft (Handtest, Gesamttest #610) |
+| QEMU WHPX | `1`; `2`; `4` | teils bestanden, **`reboot` mit 2 und 4 CPUs fehlgeschlagen** (`5f8312cc8`, 7. Dezember 2026, Tabelle „WHPX“ unten) |
 | VMware | `numvcpus` 4 | bestanden (V3–V6, Gesamttest #610, Lars, `v0.6.150` `5e3c29c0`, smp.17, 26. November 2026) |
 | VMware | `numvcpus` 1, 2 und `coresPerSocket` 2 | bestanden am 7. Dezember 2026 auf `5f8312cc8` (smp.22), [Nachprüfung #925](#plattformmatrix-nachprüfung-vmware-925-7-dezember-2026); die sporadische Thread-Probe (#727) trat nicht mehr auf |
 | echte Hardware mit Hyperthreading | wie vorhanden | nicht geprüft (H1–H3, Gesamttest #610) |
 
-**Energie (E7-C, #396, Abnahme siehe Tabelle):** `test-power-commands.py` unter KVM mit 4 CPUs bestanden; WHPX, VMware und Hardware nicht geprüft. **Hauptschleife auf den Compute-CPUs (E7-A, #394):** gemergt (PR #564); die automatisierten Läufe stehen in der Tabelle, der Handtest (Tastatur, Maus, Tablet unter Last, Fenster ziehen) und die Bildraten-Messung gegen den Stand vor dem Paket sind nicht erfolgt (Handtest in #610; #394 ist offen).
+**WHPX (#925, #610 Zeile 6), 7. Dezember 2026, Kopf `5f8312cc8` (`master`).** Windows 11 Pro 10.0.26300, QEMU 10.2.2, `-accel whpx` ohne `-cpu`; ISOs in WSL mit Cosmos `3.0.97-zehos.6-smp.22` gebaut (normal, Thread-Probe, SMP-Probe, Recovery). Jeder Desktoplauf mit eigener neuer Wegwerfplatte. Zahlen: bestanden/Läufe.
+
+| Prüfung | 1 CPU | 2 CPUs | 4 CPUs |
+| --- | --- | --- | --- |
+| Boot, Anmeldung, Terminal, `echo`, `shutdown` (`test-desktop-guest.py`), ohne `Panic`/`CPU EXCEPTION`, je weitere CPU `[SMP] CPU n up` | 1/1 | 1/1 | 1/1 |
+| Desktop 5 Minuten offen, Uhr läuft, danach `shutdown` | nicht geprüft | nicht geprüft | 1/1 |
+| `THREAD_PROBE` und `MESSAGES_PROBE` | 1/1 | 1/1 | 1/1 |
+| `SMP_PROBE` | 1/1 | 1/1 | **0/1**: alle ausgeführten Schritte PASS, `placement` übersprungen (Skript wertet das als Fehler) |
+| `reboot` (`test-power-commands.py`, Recovery `--power`) | 5/5 | **0/5** | **0/5** |
+
+- **`reboot` mit mehreren CPUs:** Nach `[ACPI-PM] Resetting through the FADT reset register` beendet sich QEMU mit `WHPX: Unexpected VP exit code 4`; der Gast startet nicht neu. Dasselbe normale ISO besteht `test-power-commands.py` auf demselben Rechner unter TCG mit 2 und 4 CPUs (je 1/1). Ob die Ursache bei QEMU/WHPX oder beim Reset des Kernels mit laufenden weiteren CPUs liegt, ist nicht untersucht. `shutdown` gelang mit 1, 2 und 4 CPUs.
+- **`placement`:** Auch mit `-smp 4,sockets=1,cores=4,threads=1` und `4,sockets=4,cores=1,threads=1` übersprungen. Vermutlich passt die CPU-Topologie, die der Gast unter WHPX liest, nicht zu `-smp`; nicht untersucht.
+- Nicht geprüft unter WHPX: `4,cores=2,threads=2`, 8 CPUs, Doom quick, Handtest mit Maus und Tastatur unter Last.
+
+**Energie (E7-C, #396, Abnahme siehe Tabelle):** `test-power-commands.py` unter KVM mit 4 CPUs bestanden; unter WHPX nur mit 1 CPU bestanden, mit 2 und 4 CPUs bricht `reboot` ab (Tabelle „WHPX“); VMware und Hardware nicht geprüft. **Hauptschleife auf den Compute-CPUs (E7-A, #394):** gemergt (PR #564); die automatisierten Läufe stehen in der Tabelle, der Handtest (Tastatur, Maus, Tablet unter Last, Fenster ziehen) und die Bildraten-Messung gegen den Stand vor dem Paket sind nicht erfolgt (Handtest in #610; #394 ist offen).
 
 **Restbefunde E7-A (#660, offen, Refs #659):** Nach dem Placement-Fix (PR #659, gemergt) bleiben drei Punkte. (1) Ein neu angelegter Thread ist nicht ziehbar (aus dem Code): Sind bei `SelectCpu` alle erlaubten CPUs belegt und wird gleich danach eine frei, wartet ein neuer Normal-Thread bis zur Aushungerung (`StarvationLimit` 8 Ticks, etwa 80 ms); mit #659 trat das in placement 15/15 nicht auf. (2) Ein von 8 kurzen Läufen der Diagnose-ISO (KVM smp4) hatte 55 statt etwa 25 ms Rechenzeit, Ursache offen. (3) Der Zuschlag zwischen Arbeitsende des letzten Workers und letztem Join (ms, Diagnose-ISO, KVM, MSI, je 6 Läufe) wächst mit der CPU-Zahl: ohne E7-A (`b295a6abf`) 4 CPUs 6–7 (kurz) und 5–7 (x10), 8 CPUs 22–37 und 23–37; mit #659 4 CPUs 8–13 und 6–10, 8 CPUs 46–92 und 23–51. Ob E7-A oder die geänderte Threadlage die Ursache ist, ist nicht getrennt; Gegenproben in #660 (Kommentar 24./25. November, KVM, MSI, je 5 Läufe, Diagnose-ISO): ohne die fünf seriellen Ausgaben des Exit-Pfads (Cosmos fbb5e340, lokaler Stand, nicht gepusht) fällt der Zuschlag auf unter 1 ms (smp4 kurz 0 in 5 von 5 Läufen, x10 0 in 4 von 5; Ausreißer 9 ms bei smp4 und 6 ms bei smp8 x10), gegen 8–15 ms (smp4) und 45–92 ms (smp8, kurz) auf dem Fix-Stand; das belegt die Exit-Ausgaben als Hauptursache, ohne Sperre und Portzugriffe zu trennen. Der Patch `exit-quiet` (#664) ist in smp.13; auf smp.13 selbst ist der Zuschlag nicht neu gemessen. Offen: die längere Rechenzeit im kurzen Lauf auf dem Fix-Stand (smp4 20–35 gegen 20–23 ms) und der Grund, warum die Exit-Ausgaben bei 8 CPUs länger dauern. Der Zuschlag betrifft Zeitmessungen kurzer Parallelläufe, keine der Abnahmeläufe oben.
 
@@ -620,7 +634,7 @@ Die [offizielle Scheduler-Anleitung](https://cosmosos.github.io/articles/user/sc
 - Eine andere Ausnahme, die bei fast vollem Heap geworfen wird, kann beim Anlegen ihres Stacktraces weiter anhalten (smp.10).
 - Thread und 8-MiB-Stack aufgegebener Wasm-Worker werden seit E6-G (#576) abgeräumt, die native Wasm-Instanz seit #582 (unter AOT nur nach einer Ausnahme im AOT-Code); den Ruhestand lösen nur noch Isolationen aus, die etwas belegt lassen. Auditbefunde zu Workern in E6-C (#390) offen.
 - Jeder Interrupt auf einem Vektor 8, 10–14, 17, 21, 29 oder 30, den nicht die CPU auslöst, verschiebt den Rahmen (Abschnitt PIC-Remap).
-- WHPX und echte Hardware sind für mehrere CPUs **nicht geprüft** (Zellen H1–H3 aus #398); VMware ist es seit dem 7. Dezember 2026 ([Nachprüfung #925](#plattformmatrix-nachprüfung-vmware-925-7-dezember-2026)); QEMU TCG und KVM sind mit E7-A geprüft (90/90, Kopf `7976c322c`). Leistungsaussagen zu Hyperthreading nur für QEMU/KVM. Die GC-Messung (`e6-gc-pausen`) ist nicht gelaufen. Der Matrixlauf gilt für den Stand `7976c322c`; spätere Änderungen auf `task/mc-e5-smp` (inzwischen @55870f15, mit #655) sind damit nicht abgedeckt; #655 hat eigene Gastläufe (Kommentar in #655: `aotfault`, `aot`, `AOT_LOOP` KVM und TCG bestanden, Kopf `3974deb75`).
+- WHPX ist seit dem 7. Dezember 2026 geprüft (Abschnitt „Plattformmatrix“, Tabelle „WHPX“: `reboot` mit mehreren CPUs schlägt fehl), VMware ebenfalls ([Nachprüfung #925](#plattformmatrix-nachprüfung-vmware-925-7-dezember-2026)). Zum Stand des Entwurfs galt: VMware, WHPX und echte Hardware sind für mehrere CPUs **nicht geprüft** (Zellen V1–V6, H1–H3 aus #398; sie laufen einmal im Gesamttest #610); QEMU TCG und KVM sind mit E7-A geprüft (90/90, Kopf `7976c322c`). Leistungsaussagen zu Hyperthreading nur für QEMU/KVM. Die GC-Messung (`e6-gc-pausen`) ist nicht gelaufen. Der Matrixlauf gilt für den Stand `7976c322c`; spätere Änderungen auf `task/mc-e5-smp` (inzwischen @55870f15, mit #655) sind damit nicht abgedeckt; #655 hat eigene Gastläufe (Kommentar in #655: `aotfault`, `aot`, `AOT_LOOP` KVM und TCG bestanden, Kopf `3974deb75`).
 
 ## Referenzumgebung
 
@@ -680,7 +694,7 @@ Ein erster Desktoplauf je mit 1, 2 und 4 vCPUs scheiterte am Ersatzprogramm (VMw
 | Ladybird im normalen ISO, Startseite und Seiten | VMware, 1 und 4 vCPUs | Startseite 2/2; Seiten nur teilweise (Namensauflösung) |
 | Absturzseite `about:absturz#…` über die Adresszeile | VMware, 4 vCPUs | Seite erscheint, „Neu laden“ führt zur Startseite; der echte Renderer-Absturz braucht den Probebefehl `lbprobe` und ist **nicht geprüft** |
 | Handtest Zeile 1 (#610), automatisiert | QEMU/KVM, 4 CPUs | zwei `busy`, 6-mal 50 Zeichen zeichengenau, Fenster ziehen: bestanden, 1 Lauf. Ohne Doom: Das native Doom liegt nicht im Katalog. „Flüssig“ hat kein Mensch beurteilt |
-| WHPX mit 2 und 4 CPUs | QEMU unter Windows | **nicht geprüft** |
+| WHPX mit 1, 2 und 4 CPUs | QEMU unter Windows | hier nicht gefahren; Ergebnis des anderen Teams auf demselben Kopf in der Tabelle „WHPX“ oben (`reboot` mit 2 und 4 CPUs fehlgeschlagen) |
 | Alle Zellen | VMware unter Windows, echte Hardware, AMD | **nicht geprüft** |
 
 **Befunde (nicht behoben):**
@@ -693,7 +707,6 @@ Ein erster Desktoplauf je mit 1, 2 und 4 vCPUs scheiterte am Ersatzprogramm (VMw
 
 **Was Menschen noch tun müssen:**
 
-- **WHPX** (Windows mit aktivierter Hypervisor-Plattform, QEMU 10.2 oder neuer): normales ISO mit `ZEHOS_QEMU_SMP=2` und `4` und `python scripts/test-desktop-guest.py --iso <ISO> --accel whpx` starten; für Zeile 6 aus #610 zusätzlich anmelden, Terminal öffnen, `echo`, `shutdown`.
 - **Echte Hardware** (H1 bis H3 unten): normales, Thread- und Recovery-ISO auf einen USB-Stick schreiben, per UEFI ohne Secure Boot starten, CPU-Modell und Firmware notieren. Installer, Update und Rückfall nur auf einer **leeren** Platte; die Installation löscht sie. Danach Ladybird aus dem Katalog.
 - **AMD:** Ring-3-ISO (`-p:ZehOSUserModeProbe=true`) unter KVM auf einem AMD-Rechner mit `scripts/test-user-mode-probe.py --cpu host`, zusätzlich auf der Hardware selbst.
 - **Maus:** im VMware-Fenster mit der echten Maus ein Fenster mehrere Minuten ziehen (Befund 1). **Doom** für Zeile 1 aus `pkgs/doom` bauen und den Handtest mit Augenschein wiederholen.
@@ -722,7 +735,7 @@ Umgebung: Linux, Rechner HPz, Host Intel Core Ultra 9 185H (22 Threads), QEMU 11
 | KVM `4,cores=2,threads=2` | 1/1 | 1/1 | 2/2 | 1/1 | 4/4 |
 | KVM `8,cores=4,threads=2` | 1/1 (+6/6 Wiederholung) | 1/1 | 2/2 | 1/1 | 4/4 |
 | TCG `1`, `2`, `4`, `4,cores=2,threads=2`, `8,cores=4,threads=2` | je 1/1 | je 1/1 | je 2/2 | je 1/1 | je 4/4 |
-| WHPX `2`, `4` | offen: braucht Windows-Benutzer | offen | offen | offen | offen |
+| WHPX `2`, `4` | offen: braucht Windows-Benutzer (nachgeholt am 7. Dezember, Tabelle „WHPX“ oben) | offen | offen | offen | offen |
 | VMware `numvcpus` 1, 2, 4 | nicht auf diesem Stand; später: [Nachprüfung #925](#plattformmatrix-nachprüfung-vmware-925-7-dezember-2026) | siehe dort | entfallen (Wasm entfernt) | siehe dort | entfallen (Wasm entfernt) |
 | echte Hardware mit Hyperthreading | offen: Liste unten | offen | offen | offen | offen |
 
@@ -966,6 +979,10 @@ Der Doom-WAD-Download über HTTPS brach auf `3.0.97-zehos.6-smp.8` mit `bad_reco
 ## Speichermangel wirft OutOfMemoryException (E5-P, #538, 19. November 2026)
 
 Bis `3.0.97-zehos.6-smp.9` gaben die Allokationshelfer von Cosmos (`RhpNewFast`, `RhpNewArray`, `RhNewString`, Boxing und die übrigen) bei erschöpftem Heap `null` zurück. Vom Compiler erzeugter Code prüft das Ergebnis von `newobj`/`newarr` nie: Ein Zugriff wurde zum Page Fault an kleiner Adresse, ein Span darüber zu stillem Datenverlust (#530). Patch `gc-oom-throw` (`3.0.97-zehos.6-smp.10`, cosmos PR #540, Kopf `52114521`) wirft wie .NET `OutOfMemoryException`; die Arraygröße wird in 64 Bit gerechnet (vorher lief `BaseSize + length * ComponentSize` in 32 Bit über und legte zu kleine Objekte an), negative Längen werfen `OverflowException`. Gelingt das Anlegen der Ausnahme selbst nicht, wirft Cosmos eine beim Start angelegte Reserve; der Dispatcher legt für eine `OutOfMemoryException` keinen Stacktrace an. Grenze: Eine andere Ausnahme, die bei fast vollem Heap geworfen wird, kann beim Anlegen ihres Stacktraces weiter anhalten. ZehOS braucht keinen Umweg: `BufferAllocation.TryAllocate`, `ThreadStarter` und die Speicherproben fangen `OutOfMemoryException` schon; ihre Null-Zweige sind jetzt tot und können in einem eigenen PR entfallen. Einzelheiten in `patches/gc-oom-throw.md` des Branches `cosmos`.
+
+## E4.0 mit 512 MiB Gastspeicher (#927, 7. Dezember 2026)
+
+Pin `3.0.97-zehos.6-smp.22`, QEMU 10.2.2 q35 mit KVM, Probe `-p:ZehOSStorageRootProbe=true`, `test-storage-ext2-root.py --size 2 --memory 512M`, 1 und 4 CPUs: Läufe 1 bis 5 je einmal bestanden (Lauf 1 PASS=29, Lauf 2 PASS=11, Abbruch nach 0,3/2/7/20 s, Reparatur mit `e2fsck -fy` Exit 1 und danach Exit 0, Lauf 4 Image unverändert, Lauf 5 PASS=7, `e2fsck -fn` Exit 0). Davor Lauf 1 allein: 512 MiB je dreimal (die Protokolle der ersten vier gingen verloren), 384, 256 und 192 MiB je einmal, alle PASS=29. Der Fehler von `smp.10` und `smp.11` (Allokation scheitert in `g` oder `l2`) tritt nicht mehr auf. Wahrscheinliche, nicht bewiesene Ursache der Besserung: `ext2-inode-cache-evict` (#670, seit `smp.13`); die Zwischenstände wurden nicht getestet. Mindestspeicher: Für diese Probe sind 512 MiB belegt; 192 MiB sind nur im Lauf 1 bestanden und kein Produktprofil. Tabelle und Grenzen: [STORAGE_3_0_97_FINDINGS.md](STORAGE_3_0_97_FINDINGS.md#e40-mit-512-mib-auf-pin-smp22-7-dezember-2026-927). Nicht geprüft: VMware, echte Hardware, Dauerlast, größere Roots.
 
 ## Pin `3.0.97-zehos.6-smp.22`: Threadregister mit 512 Einträgen (#945, 6. Dezember 2026)
 

@@ -5,6 +5,8 @@
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
     <RuntimeIdentifier>linux-x64</RuntimeIdentifier>
+    <!-- cosmos build legt output-x64/ im Projektordner ab; als None-Elemente gingen dessen alte Cosmos-DLLs den NuGet-Paketen vor. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);output-*/**</DefaultItemExcludes>
     <PathMap Condition="'$(PathMap)' == ''">$(MSBuildProjectDirectory)=/zehos</PathMap>
     <!-- Version = Prefix.(PatchBase + Merges auf master seit der letzten Aenderung dieser beiden Elementzeilen), Ziel
          ZehOSVersionFromGit. Jede Aenderung einer der beiden Zeilen setzt den Zaehler zurueck: PatchBase dann auf den aktuellen

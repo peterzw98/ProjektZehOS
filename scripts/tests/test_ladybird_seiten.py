@@ -112,7 +112,8 @@ class SeitenTests(unittest.TestCase):
         self.assertNotIn('\\', self.lies('start.html'))
 
     def test_kein_skript_ausser_zurueck(self):
-        for name in SEITEN_ALLE:
+        # start.html hat seit ui-zehos-16 ein Skript fuer die Suche (test_start_sucht_ueber_about_suche).
+        for name in FEHLER:
             s = Sammler()
             s.feed(self.lies(name))
             self.assertEqual([], s.skripte, name)
@@ -147,6 +148,16 @@ class SeitenTests(unittest.TestCase):
         # Eintraege nur als Text; Links nur fuer http, https und file.
         self.assertNotIn('innerHTML', text)
         self.assertIn('/^(https?|file):\\/\\//i', text)
+
+    def test_einstellungen_ohne_auswahlfeld(self):
+        # Das ZehOS-Frontend zeichnet kein <select>-Popup (on_request_select_dropdown ist nicht gesetzt);
+        # die Suchmaschine wird deshalb ueber Radioknoepfe gewaehlt, gebaut aus "suchmaschinen" per textContent.
+        text = self.lies('einstellungen.html')
+        self.assertNotRegex(text, r'(?i)<select\b')
+        self.assertIn('o.type = "radio"', text)
+        self.assertIn('o.name = "suche"', text)
+        self.assertIn('set("suche", o.value)', text)
+        self.assertNotIn('innerHTML', text)
 
     def test_einstellungen_loescht_verlauf_zweistufig(self):
         text = self.lies('einstellungen.html')
@@ -222,6 +233,35 @@ class SeitenTests(unittest.TestCase):
                 if 'DejaVu' in fam or 'inherit' in fam:
                     continue
                 self.assertNotRegex(fam, r'(Arial|Helvetica|Segoe|Roboto)', name)
+
+
+    def test_start_sucht_ueber_about_suche(self):
+        # ui-zehos-16: kein festes Google mehr; einziges Skript fuehrt nach about:suche.
+        text = self.lies('start.html')
+        self.assertNotIn('google', text.lower())
+        self.assertIn('"about:suche?q=" + encodeURIComponent(q)', text)
+        self.assertIn('preventDefault()', text)
+        s = Sammler()
+        s.feed(text)
+        self.assertEqual(1, len(s.skripte))
+        self.assertEqual([], s.extern)
+
+    def test_suche_ersetzt_sich_mit_dem_ziel_des_frontends(self):
+        text = self.lies('suche.html')
+        for wort in ('ladybird.sendMessage("suchen", { q })', 'WebUILoaded', 'WebUIMessage', '"ziel"', 'location.replace(', 'textContent'):
+            self.assertIn(wort, text, wort)
+        self.assertNotIn('innerHTML', text)
+        self.assertNotIn('location.href', text)
+
+    def test_grenzen_patch_suche(self):
+        patch = (SEITEN.parent / 'patches' / 'ui-zehos-16-grenzen.patch').read_text(encoding='utf-8')
+        neu = '\n'.join(z[1:] for z in patch.splitlines() if z.startswith('+') and not z.startswith('+++') and not z[1:].lstrip().startswith('//'))
+        self.assertIn('add_application_page("suche"_string', neu)
+        self.assertIn('chrome.search_target(', neu)
+        self.assertIn('is_one_of("http"sv, "https"sv)', neu)
+        self.assertIn('> 2048', neu)
+        # Adressfeld und Startseite nehmen dieselbe Vorlage (eine Stelle in Chrome::search_target).
+        self.assertIn('std::string Chrome::search_target(std::string_view text) const', neu)
 
 
 if __name__ == '__main__':

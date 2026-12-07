@@ -41,8 +41,9 @@ def classify(log: str) -> str:
 
 def command(qemu: str, iso: Path, serial: Path, accel: str) -> list[str]:
     share = Path(qemu).resolve().parent.parent / "share" / "qemu"
-    cpu = "host" if accel == "kvm" else "max"
-    arguments = [qemu, *(["-L", str(share)] if share.is_dir() else []), "-accel", accel, "-machine", "q35", "-cpu", cpu,
+    # Unter WHPX bricht der Gast mit -cpu max oder host sofort ab (Unexpected VP exit code 4); Standardmodell.
+    cpu = [] if accel == "whpx" else ["-cpu", "host" if accel == "kvm" else "max"]
+    arguments = [qemu, *(["-L", str(share)] if share.is_dir() else []), "-accel", accel, "-machine", "q35", *cpu,
                  "-m", "512M", "-vga", "std", "-boot", "d", "-cdrom", str(iso), "-display", "none",
                  "-serial", f"file:{serial}", "-monitor", "none", "-action", "shutdown=poweroff,reboot=reset"]
     if os.environ.get("ZEHOS_QEMU_SMP"):
@@ -54,7 +55,7 @@ def run_probe(name: str, classify_log, markers: tuple[str, ...], description: st
     """Gemeinsamer Ablauf der plattenlosen Probe-Skripte (Thread- und Kryptografieprobe): Start, Warten, Auswertung."""
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--iso", type=Path, required=True)
-    parser.add_argument("--accel", choices=["tcg", "kvm"], default="tcg")
+    parser.add_argument("--accel", choices=["tcg", "kvm", "whpx"], default="tcg")
     parser.add_argument("--timeout", type=int, default=45, choices=range(1, 121), metavar="1..120")
     parser.add_argument("--dry-run", action="store_true", help="nur den QEMU-Aufruf ausgeben")
     args = parser.parse_args()

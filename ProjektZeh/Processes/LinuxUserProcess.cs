@@ -130,6 +130,8 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
     private bool _noFrame;
     /// <summary>V47: <see cref="_noFrame"/> kam vom Kernel (kein freier Frame), nicht von der Prozessgrenze; nur dann lohnt GC.Collect.</summary>
     private bool _frameShort;
+    /// <summary>#974: Frames sind da, es fehlt nur ein zusammenhängender Block für eine Seitenliste; gilt zusammen mit <see cref="_frameShort"/>.</summary>
+    private bool _blockShort;
 
     // V10: Threads teilen den Adressraum. Diese Sperre schützt Karte, Frames und brk; sie wird in Aufrufen und Seitenfehlern
     // genommen (Threadkontext, Interrupts an), nie im Interrupt. Platz in der Reihenfolge: nach den Eimersperren der futex-Tabelle
@@ -1029,7 +1031,7 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
         // V47: Fehlt ein Frame, wird einmal gesammelt und der Fehler neu behandelt, aber nach dem Loslassen von _memGate (und damit auch von
         // _gate und StorageLock, die darunter liegen): Ein Voll-GC unter Sperre hielte jeden anderen Thread des Prozesses fest.
         // Heißpfad ohne Closure: der erste Versuch läuft direkt; nur bei echtem Frame-Mangel (nicht bei Prozessgrenze) kommt der Retry.
-        bool handled = AttemptFault(address, error, out bool bus, out bool oom, out bool shortFrames);
+        bool handled = AttemptFault(address, error, out bool bus, out bool oom, out bool shortFrames, out _);
         if (!handled && oom && shortFrames)
         {
             bool b2 = false;
@@ -1038,7 +1040,7 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
             bool s2 = false;
             FrameReclaim.Retry(() =>
             {
-                h2 = AttemptFault(address, error, out b2, out o2, out s2);
+                h2 = AttemptFault(address, error, out b2, out o2, out s2, out _);
                 return !s2;
             }, static () => GC.Collect(), static () => System.Diagnostics.Stopwatch.GetTimestamp() * 1000 / System.Diagnostics.Stopwatch.Frequency);
             handled = h2;
@@ -1047,17 +1049,31 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
             shortFrames = s2;
 
             // #967: Auch die Sammlung half nicht. Ein anderer Prozess des Laufs macht Platz (LinuxOom.cs); erst versuchen, dann wählen, damit
-            // gerade frei gewordener Speicher kein Opfer kostet. Die Zahl der Versuche ist die Frist, danach gilt das bisherige Verhalten.
-            for (int i = 0; shortFrames && i < OomSlices; i++)
+            // gerade frei gewordener Speicher kein Opfer kostet. Die Zahl der Versuche sind zwei Fristen (#974): eine für einen Prozess, der beim
+            // Beenden hängt, und eine für das nächste Opfer; danach gilt das bisherige Verhalten.
+            LinuxUserProcess? awaited = null;
+            int slices = 0;
+            bool blockVictim = false;
+            for (int i = 0; shortFrames && i < 2 * OomSlices; i++)
             {
                 long releases = System.Threading.Volatile.Read(ref memoryReleases);
-                handled = AttemptFault(address, error, out bus, out oom, out shortFrames);
-                if (!shortFrames || !ReclaimFromRun(releases))
+                handled = AttemptFault(address, error, out bus, out oom, out shortFrames, out bool blockOnly);
+
+                // #974: Fehlt nur der Block, sind die verstreuten Seiten eines weiteren Opfers kaum der zusammenhängende Platz, den das erste nicht
+                // brachte. Dann endet der Anforderer, dem die große Liste gehört, und nicht nacheinander jeder Blattprozess.
+                if (!shortFrames || !ReclaimFromRun(releases, out LinuxUserProcess? ending, mayChoose: !(blockOnly && blockVictim)))
                 {
                     break;
                 }
 
+                blockVictim |= blockOnly && ending is { _oomVictim: true };
                 SleepNanos(OomSliceNanos);
+                slices = ReferenceEquals(ending, awaited) ? slices + 1 : 1;
+                awaited = ending;
+                if (awaited != null && slices == OomSlices)
+                {
+                    awaited._oomWaitExpired = true;
+                }
             }
         }
 
@@ -1071,16 +1087,18 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
         return handled;
     }
 
-    /// <summary>Ein Versuch der Seitenfehlerbehandlung unter <c>_memGate</c>; <paramref name="shortFrames"/>: der Kernel hatte keinen Frame (GC kann helfen), nicht nur die Prozessgrenze.</summary>
-    private bool AttemptFault(ulong address, ulong error, out bool bus, out bool oom, out bool shortFrames)
+    /// <summary>Ein Versuch der Seitenfehlerbehandlung unter <c>_memGate</c>; <paramref name="shortFrames"/>: der Kernel hatte keinen Frame (GC kann helfen), nicht nur die Prozessgrenze; <paramref name="blockOnly"/>: <see cref="_blockShort"/>.</summary>
+    private bool AttemptFault(ulong address, ulong error, out bool bus, out bool oom, out bool shortFrames, out bool blockOnly)
     {
         lock (_memGate)
         {
             _noFrame = false;
             _frameShort = false;
+            _blockShort = false;
             bool handled = HandlePageFaultLocked(address, error, out bus);
             oom = !handled && _noFrame;
             shortFrames = oom && _frameShort;
+            blockOnly = shortFrames && _blockShort;
             return handled;
         }
     }
@@ -1631,6 +1649,12 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
 
             DropAllRegions();
             _fileExtents.Clear();
+            if (_oomVictim)
+            {
+                // Vor dem Zähler: Wer die Freigabe sieht, sieht auch die Pause.
+                System.Threading.Volatile.Write(ref RunRoot()._nextVictimNanos, MonotonicNanos + RunPauseNanos);
+            }
+
             System.Threading.Interlocked.Increment(ref memoryReleases);
             _memoryReleased = true;
             _ = System.Threading.Interlocked.CompareExchange(ref dyingVictim, null, this);
@@ -1809,6 +1833,21 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
     /// </summary>
     private bool EntryFits<T>(Dictionary<ulong, T> pages)
     {
+        if (TryFitEntry(pages, BeforeFrameGrowth))
+        {
+            return true;
+        }
+
+        _noFrame = true;
+        _frameShort = true;
+        _blockShort = TablesMayGrow();
+        return false;
+    }
+
+    /// <summary>Platz für einen weiteren Eintrag; false, wenn der Block dafür fehlt. Die Liste ist dann unverändert. Unter der Sperre der Liste.</summary>
+    internal static bool TryFitEntry<TKey, T>(Dictionary<TKey, T> pages, Action? beforeGrowth)
+        where TKey : notnull
+    {
         if (pages.Count < pages.Capacity)
         {
             return true;
@@ -1816,14 +1855,12 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
 
         try
         {
-            BeforeFrameGrowth?.Invoke();
+            beforeGrowth?.Invoke();
             pages.EnsureCapacity(Math.Max(4, pages.Count * 2));
             return true;
         }
         catch (OutOfMemoryException)
         {
-            _noFrame = true;
-            _frameShort = true;
             return false;
         }
     }
@@ -1877,12 +1914,33 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
         return reserved;
     }
 
-    /// <summary>Seiten mit Frame in [start, end): über die Frames, nicht über den Bereich, der Terabytes groß sein kann.</summary>
+    /// <summary>So viele Einträge der Seitenliste durchläuft die Aufzählung in der Zeit, die das Nachschlagen einer Seite höchstens braucht.</summary>
+    private const ulong EntriesPerLookup = 32;
+
+    /// <summary>
+    /// Seiten mit Frame in [start, end). Ein Bereich kann Terabytes groß sein, dann über alle Frames; ein im Verhältnis zur Liste kleiner Bereich
+    /// wird Seite für Seite nachgeschlagen (#974). Es zählt die Kapazität: Die Aufzählung geht auch über frei gewordene Einträge.
+    /// </summary>
     private List<ulong> PagesWithFrames(ulong start, ulong end)
     {
         var pages = new List<ulong>();
+        if ((end - start) / Page < (ulong)_frames.Capacity / EntriesPerLookup)
+        {
+            for (ulong page = PageUp(start); page < end; page += Page)
+            {
+                CountPageListStep();
+                if (_frames.ContainsKey(page))
+                {
+                    pages.Add(page);
+                }
+            }
+
+            return pages;
+        }
+
         foreach (ulong page in _frames.Keys)
         {
+            CountPageListStep();
             if (page >= start && page < end)
             {
                 pages.Add(page);
@@ -1891,6 +1949,12 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
 
         return pages;
     }
+
+    /// <summary>Nur Hosttests: angefasste Einträge in <see cref="PagesWithFrames"/>. Im Kernel fallen die Aufrufe beim Übersetzen weg.</summary>
+    internal long PageListSteps { get; private set; }
+
+    [System.Diagnostics.Conditional("ZEHOS_HOST_TESTS")]
+    private void CountPageListStep() => PageListSteps++;
 
     private static bool InUserRange(ulong addr, ulong length) => UserRange.Contains(0, ElfLoader.UserEnd, addr, length);
 
