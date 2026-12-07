@@ -277,7 +277,7 @@ public class TcpTestServer : IDisposable
 
                     if (receivedData == CloseFirstMessage)
                     {
-                        string result = await CloseFirstAsync(client, cancellationToken);
+                        string result = await CloseFirstAsync(client.Client, stream, cancellationToken);
                         Console.WriteLine($"[TcpTestServer] Closed first, kernel answered with: {result}");
                         _closeFirstResult.TrySetResult(result);
                         return;
@@ -308,9 +308,9 @@ public class TcpTestServer : IDisposable
     /// Closes the sending side and reads until the kernel closes its own.
     /// </summary>
     /// <returns>How many bytes came before the kernel's FIN, or "no FIN" when none came within 3 s.</returns>
-    private static async Task<string> CloseFirstAsync(TcpClient client, CancellationToken cancellationToken)
+    private static async Task<string> CloseFirstAsync(Socket socket, NetworkStream stream, CancellationToken cancellationToken)
     {
-        client.Client.Shutdown(SocketShutdown.Send);
+        socket.Shutdown(SocketShutdown.Send);
 
         using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(3));
@@ -319,7 +319,7 @@ public class TcpTestServer : IDisposable
         try
         {
             int read;
-            while ((read = await client.GetStream().ReadAsync(buffer, timeout.Token)) > 0)
+            while ((read = await stream.ReadAsync(buffer, timeout.Token)) > 0)
             {
                 total += read;
             }

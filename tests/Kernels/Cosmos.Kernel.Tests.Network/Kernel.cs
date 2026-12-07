@@ -12,6 +12,7 @@ using Cosmos.Kernel.System.Timers;
 using Cosmos.TestRunner.Framework;
 using CosmosEndPoint = Cosmos.Kernel.System.Network.EndPoint;
 using CosmosUdpClient = Cosmos.Kernel.System.Network.UdpClient;
+using DotNetAddressFamily = System.Net.Sockets.AddressFamily;
 using DotNetDns = System.Net.Dns;
 using DotNetTcpClient = System.Net.Sockets.TcpClient;
 using DotNetTcpListener = System.Net.Sockets.TcpListener;
@@ -1446,7 +1447,7 @@ public class Kernel : Sys.Kernel
         try
         {
             byte[] buffer = new byte[64];
-            using (Socket first = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
+            using (Socket first = new(DotNetAddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
             {
                 first.ReceiveTimeout = 5000;
                 first.Connect(IPAddress.Parse("10.0.2.2"), TcpClientPort);
@@ -1457,7 +1458,7 @@ public class Kernel : Sys.Kernel
                 first.Send(new byte[1500], 0, 1500, SocketFlags.None);
             }
 
-            using Socket second = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            using Socket second = new(DotNetAddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
             second.ReceiveTimeout = 5000;
             second.Connect(IPAddress.Parse("10.0.2.2"), TcpClientPort);
             second.Send(Encoding.ASCII.GetBytes("COSMOS_CLOSE_RESULT"), 0, 19, SocketFlags.None);
