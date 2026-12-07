@@ -104,7 +104,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--work", required=True, type=Path, help="neuer Arbeitsordner (je Lauf ein Unterordner)")
     parser.add_argument("--iso", required=True, type=Path)
-    parser.add_argument("--accel", choices=["tcg", "kvm"], default="kvm")
+    parser.add_argument("--accel", choices=["tcg", "kvm", "whpx"], default="kvm")
     parser.add_argument("--timeout", type=float, default=300)
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--load", action="store_true", help="vor reboot zwei busy-Aufgaben")
