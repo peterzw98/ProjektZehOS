@@ -18,10 +18,9 @@ namespace Cosmos.Kernel.Drivers.Pci.Bus.Xhci;
 /// pipe memory sets, the kit lock, the interrupt outcome and the counters
 /// the suites read. Commands, control transfers and bulk transfers are
 /// synchronous and run in thread context; completions arrive on one event
-/// ring, drained by the message interrupt handler (no lock: a holder of the
-/// <see cref="DeviceLock"/> runs with interrupts disabled, so the two never
-/// overlap) or, on a polled controller and while the host binding detaches,
-/// by the waiting thread and the hot-plug thread under the lock. The lock
+/// ring, drained under the <see cref="DeviceLock"/> by the message interrupt
+/// handler or, on a polled controller and while the host binding detaches,
+/// by the waiting thread and the hot-plug thread. The lock
 /// guards the command ring, every transfer ring, the event ring consumer,
 /// the slot table and the pools, and is never held across a wait, a delay,
 /// a sleep or a kit call other than a report delivery on a polled

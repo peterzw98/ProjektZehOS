@@ -2,6 +2,7 @@
 
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using Cosmos.Build.API.Enum;
 using Cosmos.Kernel.Drivers.Pci.Bus.Ehci;
 using Cosmos.Kernel.Drivers.Pci.Bus.Ohci;
@@ -104,8 +105,8 @@ namespace Cosmos.Kernel.Tests.Drivers;
 /// </summary>
 public class Kernel : Sys.Kernel
 {
-    /// <summary>Total tests: 6 manifest, 2 engine, 5 arbitration, 7 keyboard device, 1 display device, 1 block device, 3 retract, 3 children, 1 diagnostics, 5 hardware, 3 USB host, 6 USB keyboard, 4 USB mouse, 7 PS/2, 6 virtio-blk, 3 PCI Express root port.</summary>
-    private const int ExpectedTestCount = 63;
+    /// <summary>Total tests: 6 manifest, 2 engine, 5 arbitration, 7 keyboard device, 1 display device, 1 block device, 3 retract, 3 children, 1 diagnostics, 5 hardware, 4 USB host, 6 USB keyboard, 4 USB mouse, 7 PS/2, 6 virtio-blk, 3 PCI Express root port.</summary>
+    private const int ExpectedTestCount = 64;
 
     /// <summary>Key of the node the constructor publishes, before the engine starts.</summary>
     private const string BootKey = "boot";
@@ -567,6 +568,7 @@ public class Kernel : Sys.Kernel
         _ohciPath = FindUsbHostPath(OhciClassDescription);
         bool hasUsbHost = _xhciPath is not null || _ehciPath is not null || _ohciPath is not null;
         TR.RunIf(_xhciPath is not null, "Usb_XhciHost_Bound", TestUsbXhciHostBound, SkipNoXhci);
+        TR.RunIf(_xhciPath is not null, "Usb_XhciHost_EmptyInterrupt", TestUsbXhciEmptyInterrupt, SkipNoXhci);
         TR.RunIf(_ehciPath is not null, "Usb_EhciHost_Bound", TestUsbEhciHostBound, SkipNoEhci);
         TR.RunIf(_ohciPath is not null, "Usb_OhciHost_Bound", TestUsbOhciHostBound, SkipNoOhci);
 
@@ -1476,6 +1478,56 @@ public class Kernel : Sys.Kernel
         Assert.True(state.Bus.DeviceCount >= 1, "the bus should carry the device plugged in at boot");
         Assert.Equal(1, state.Bus.Ordinal, "the cell's one controller is bus 1");
     }
+
+    // An interrupt whose event was already taken: the first No Op's event is
+    // dequeued here, under the lock and without the ERDP write, so the handler
+    // finds an empty ring with EHB set. The controller raises the second No
+    // Op's interrupt only when the handler cleared EHB all the same.
+    private void TestUsbXhciEmptyInterrupt()
+    {
+        XhciState? state = _xhciPath is null ? null : FindDriverState<XhciState>(_xhciPath);
+        Assert.NotNull(state);
+        if (state is null || state.IsPolling)
+        {
+            return;
+        }
+
+        const uint NoOpCommandType = 23;
+        uint noOp = XhciTrb.TypeField((XhciTrbType)NoOpCommandType);
+        int before = state.InterruptCount;
+        bool taken = false;
+        using (state.Lock.Acquire())
+        {
+            CommandRing(state)!.Enqueue(0, 0, noOp);
+            RingDoorbell(state, 0, 0);
+            long deadline = Stopwatch.GetTimestamp() + Stopwatch.Frequency;
+            while (!taken && Stopwatch.GetTimestamp() < deadline)
+            {
+                taken = EventRing(state)!.TryDequeue(out _);
+            }
+        }
+
+        Assert.True(taken, "the first No Op should complete");
+        Assert.True(WaitUntil(() => state.InterruptCount > before), "the first No Op should interrupt");
+
+        int afterEmpty = state.InterruptCount;
+        using (state.Lock.Acquire())
+        {
+            CommandRing(state)!.Enqueue(0, 0, noOp);
+            RingDoorbell(state, 0, 0);
+        }
+
+        Assert.True(WaitUntil(() => state.InterruptCount > afterEmpty), "the controller should interrupt again after an interrupt that found no event");
+    }
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_commandRing")]
+    private static extern ref XhciRing? CommandRing(XhciState state);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_eventRing")]
+    private static extern ref XhciEventRing? EventRing(XhciState state);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "RingDoorbell")]
+    private static extern void RingDoorbell(XhciState state, byte slotId, uint target);
 
     // Alone, the EHCI carries the high-speed keyboard; with its companion it
     // carries nothing, having handed the full-speed keyboard over, and the
