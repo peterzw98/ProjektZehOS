@@ -697,10 +697,10 @@ Ein erster Desktoplauf je mit 1, 2 und 4 vCPUs scheiterte am Ersatzprogramm (VMw
 | WHPX mit 1, 2 und 4 CPUs | QEMU unter Windows | hier nicht gefahren; Ergebnis des anderen Teams auf demselben Kopf in der Tabelle „WHPX“ oben (`reboot` mit 2 und 4 CPUs fehlgeschlagen) |
 | Alle Zellen | VMware unter Windows, echte Hardware, AMD | **nicht geprüft** |
 
-**Befunde (1 und 2 offen, 3 behoben):**
+**Befunde (1 offen, 2 Ursache behoben mit offener Abnahme unter VMware, 3 behoben):**
 
 1. **Die VMware-USB-Maus fällt aus** (#989). Beim wiederholten Ziehen eines Fensters (25 Zeigerschritte je Zug, per VNC) bleibt der Zeiger nach einigen Zügen stehen und kommt nicht wieder; die Tastatur läuft weiter, eine neue VNC-Verbindung hilft nicht. In 8 von 11 Läufen mit Zeigerprüfung (lokales Skript) war der Zeiger nach 4 bis 107 Zügen tot, mit 1 und 4 vCPUs, auch ohne jede Last (1 vCPU: nach 4 Zügen, 4 vCPUs: nach 107). Ohne Ausfall blieben ein Lauf mit 2 vCPUs (120 Züge) und zwei mit 4 vCPUs (je 40). Gegenprobe QEMU/KVM mit USB-Tablet: 1 und 4 CPUs je 120 Züge, dazu dreimal 40, ohne Ausfall. Ob der xHCI-Weg im Gast oder das VMware-Gerät stehen bleibt, ist nicht eingegrenzt; mit der echten Maus im VMware-Fenster ist es nicht geprüft.
-2. **Ladybird: „Unable to resolve host“ unter VMware** (#990). In 4 von 4 Läufen mit dem DNS der VMware-NAT scheiterten 5 bis 26 Abrufe nach 5 s, im Lauf mit `net static` und DNS `1.1.1.1` 12 (dazu 10-mal „Unable to connect“). Unter QEMU/KVM mit demselben ISO und derselben Platte 0 in 3 Läufen. Seiten erscheinen dann als „Server nicht erreichbar“ oder ohne Stil. Das Tabskript wertet das nicht als Fehler. Auffällig: `E1000EDriver` meldet unter VMware `no line, polling every 10 ms` (QEMU: `line 11`) und hat 32 Empfangsdeskriptoren. Pings vom Host verlieren einzeln und mit 10 parallelen Strömen nichts, mit 30 Strömen 35 % und mit 60 Strömen 65 %. Ein überlaufender Empfangsring ist damit naheliegend, als Ursache der DNS-Ausfälle aber nicht bewiesen.
+2. **Ladybird: „Unable to resolve host“ unter VMware** (#990). In 4 von 4 Läufen mit dem DNS der VMware-NAT scheiterten 5 bis 26 Abrufe nach 5 s, im Lauf mit `net static` und DNS `1.1.1.1` 12 (dazu 10-mal „Unable to connect“). Unter QEMU/KVM mit demselben ISO und derselben Platte 0 in 3 Läufen. Seiten erscheinen dann als „Server nicht erreichbar“ oder ohne Stil. Das Tabskript wertet das nicht als Fehler. Auffällig: `E1000EDriver` meldet unter VMware `no line, polling every 10 ms` (QEMU: `line 11`) und hat 32 Empfangsdeskriptoren. Pings vom Host verlieren einzeln und mit 10 parallelen Strömen nichts, mit 30 Strömen 35 % und mit 60 Strömen 65 %. Ein überlaufender Empfangsring ist damit naheliegend, als Ursache der DNS-Ausfälle aber nicht bewiesen. Die Nachmessung widerlegt ihn als Ursache, siehe [unten](#vmware-nat-ohne-dns-fehlendes-fin-beim-passiven-schließen-990-7-dezember-2026).
 3. **`scripts/start-vmware.ps1` lieferte kein Netz** (behoben: Das Skript setzt jetzt `ethernet0.virtualDev = "e1000e"`). Ohne `ethernet0.virtualDev` wählt VMware für `other-64` die Karte `vlance`; ZehOS meldet `Adapter=0`. Mit `ethernet0.virtualDev = "e1000e"` steht das Netz (`Adapter=1`, DHCP). So liefen alle Netzzellen oben und die Installationsläufe; Desktop, Thread, SMP und Recovery liefen mit dem Profil ohne diese Zeile.
 
 **Nutzbarer Speicher unter VMware** (größter zusammenhängender Block aus dem seriellen Protokoll, Recovery-ISO, `Heap size`): 1697 von 2048 MiB, 2209 von 2560, 2720 von 3072, 2720 von 4096, 3071 von 6144. Mit dem normalen ISO und 4096 MiB sind es 2714 MiB.
@@ -710,6 +710,29 @@ Ein erster Desktoplauf je mit 1, 2 und 4 vCPUs scheiterte am Ersatzprogramm (VMw
 - **Echte Hardware** (H1 bis H3 unten): normales, Thread- und Recovery-ISO auf einen USB-Stick schreiben, per UEFI ohne Secure Boot starten, CPU-Modell und Firmware notieren. Installer, Update und Rückfall nur auf einer **leeren** Platte; die Installation löscht sie. Danach Ladybird aus dem Katalog.
 - **AMD:** Ring-3-ISO (`-p:ZehOSUserModeProbe=true`) unter KVM auf einem AMD-Rechner mit `scripts/test-user-mode-probe.py --cpu host`, zusätzlich auf der Hardware selbst.
 - **Maus:** im VMware-Fenster mit der echten Maus ein Fenster mehrere Minuten ziehen (Befund 1). **Doom** für Zeile 1 aus `pkgs/doom` bauen und den Handtest mit Augenschein wiederholen.
+
+## VMware-NAT ohne DNS: fehlendes FIN beim passiven Schließen (#990, 7. Dezember 2026)
+
+**Ursache.** Schließt der Server zuerst, beendet Cosmos `3.0.97-zehos.6-smp.22` (`TcpConnection.ProcessEstablished`) die Verbindung ohne gültiges FIN. Nach einem einzelnen FIN geht es über `WaitAndClose` nach `CLOSED` und schickt keines; nach einem FIN am letzten Datensegment schickt es eines ohne ACK-Bit, das die Gegenstelle verwirft. Der Vermittler hält seinen Socket zum Server dann in `CLOSE-WAIT`. Unter QEMU endet er mit der VM. Der Dienst `vmnet-natd` läuft dagegen weiter und darf nur 1024 Dateien öffnen. Sind sie verbraucht, legt er keine neue UDP- oder TCP-Zuordnung an: DNS fällt für alle VMs der NAT aus, auch im Leerlauf und auch mit `1.1.1.1`.
+
+**Messung auf dem Host.** `/proc/net/tcp` zeigt 1014 Sockets von root in `CLOSE-WAIT`, davon 858 zu `packages.pjoter.de` (`pkg install ladybird`), der Rest überwiegend zu Servern der Tabprobe; `vmnet-natd` hat die Grenze 1024 und lief seit 32 Stunden. Die Zuordnung der Sockets zum Prozess braucht Rootrechte und ist aus Besitzer, Zielen und Grenze geschlossen. Das erklärt auch den Verlauf in #925: Im ersten Lauf fielen die Namen erst nach 437 s aus, in einem späteren schon vor der ersten Seite.
+
+**Messung im Gast** (VMware, 4 vCPUs, Leerlauf, jede Runde drei UDP-Anfragen, 17 Runden): an den Host im selben Netz 17 von 17 beantwortet, an den DNS der NAT 0, über die NAT an `1.1.1.1` 3. Die Karte zählte dabei genau die Frames, die der Treiber auslieferte. Die Kernelauflösung wiederholt eine Anfrage nach 2 s einmal; das hilft nicht, wenn die NAT nicht vermittelt.
+
+**Korrektur.** `ProjektZeh/Network/CosmosTcpClosePlug.cs` schickt beim passiven Schließen genau ein FIN mit ACK. Grenzen: Ein verlorenes FIN wird nicht wiederholt; eine VM, die hart ausgeschaltet wird, lässt ihre offenen Verbindungen weiter in der NAT zurück. Als Cosmos-Patch genügen `FIN | ACK` an den zwei Stellen mit `SendEmptyPacket(TcpFlags.FIN)` und im Zweig mit einzelnem FIN derselbe Ablauf (FIN, dann `LAST_ACK`) statt `WaitAndClose`; danach entfällt der Plug.
+
+| Prüfung | vorher | mit Korrektur |
+| --- | --- | --- |
+| Server schließt zuerst (FIN am letzten Segment und einzeln, je 3 Abrufe), KVM 4 CPUs | 0 von 6 mit FIN, 6 Sockets in `CLOSE-WAIT` | 6 von 6, keiner |
+| dasselbe, KVM 1 CPU | nicht geprüft | 6 von 6, keiner |
+| dasselbe, VMware 4 vCPUs, Server auf dem Host | 0 von 6 | 6 von 6 |
+| `scripts/test-network.py` (prüft das FIN jetzt mit), KVM | 4 CPUs: Fehlschlag am FIN | 1 und 4 CPUs bestanden |
+| Ladybird-Tabprobe, KVM, Sockets in `CLOSE-WAIT` am Ende | 4 CPUs: 27 | 1 und 4 CPUs: 0 |
+| Ladybird-Tabprobe, KVM, „Unable to resolve host“ | 4 CPUs: 0 | 1 und 4 CPUs: 0 |
+
+**Offen: die Abnahme unter VMware.** Die Tabprobe mit 2 und 4 vCPUs braucht eine frische NAT; die verbrauchten Sockets gibt erst ein Neustart der VMware-Netzdienste frei (`sudo vmware-networks --stop`, dann `--start`, bei ausgeschalteten VMs). Ein Versuch mit `bridged` statt NAT erhielt keine Adresse (kein einziger empfangener Frame).
+
+**Empfangsring.** Der Überlauf ist echt, aber ein eigenes Thema: Mit 10 Pingströmen zu je 500 Paketen je Sekunde gingen 0 von 10 000 verloren, mit 30 Strömen 56 % von 30 000. VMware zählt den Verlust weder in `MPC` noch in `RNBC` (beide 0), die Register taugen dort also nicht als Nachweis. 32 Deskriptoren und 10 ms Abstand ergeben rechnerisch 3200 Frames je Sekunde. Der Treiber fragt nur die Legacy-Leitung an; ob der MSI-X-Weg des Treiberbaukastens (`PciMessageInterruptSource`) mit der e1000e von VMware geht, ist **nicht geprüft**.
 
 ## Mehrere CPUs: Plattformmatrix (E7-E, Zwischenstand 20. November 2026)
 
