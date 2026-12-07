@@ -92,6 +92,7 @@ commonName = supplied
 class FixtureServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+    guest_fin = False  # setzt Handler.expect_guest_fin
 
 
 NTP_EPOCH = 2208988800
@@ -134,6 +135,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
+    def expect_guest_fin(self):
+        """#990: Der Server schliesst zuerst; der Gast muss sein FIN schicken, sonst bleibt der Socket des NAT-Vermittlers in CLOSE-WAIT."""
+        self.wfile.flush()
+        self.connection.shutdown(socket.SHUT_WR)
+        self.connection.settimeout(5)
+        try:
+            self.server.guest_fin = self.connection.recv(1) == b''
+        except TimeoutError:
+            pass
+
     def do_GET(self):
         try:
             if self.path == '/stall':
@@ -142,6 +153,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if self.path == '/partial':
                 self.wfile.write(b'HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\nshort')
                 self.close_connection = True
+                if not isinstance(self.connection, ssl.SSLSocket):
+                    self.expect_guest_fin()
                 return
             if self.path == '/oversize':
                 self.wfile.write(b'HTTP/1.1 200 OK\r\nContent-Length: 10485760\r\nConnection: close\r\n\r\n')
@@ -423,6 +436,8 @@ def run(args):
             if 'NETWORK_PROBE FAIL' in output:
                 raise RuntimeError(f'Gast meldet NETWORK_PROBE FAIL; siehe {serial}')
             if 'NETWORK_PROBE PASS' in output:
+                if not servers[0].guest_fin:
+                    raise RuntimeError(f'Gast schickt kein FIN, wenn der Server zuerst schliesst (#990); Protokoll: {serial}')
                 print(f'NETWORK_PROBE PASS; Protokoll: {serial}', flush=True)
                 if args.smoke:
                     smoke(qemu, socket_path, serial, serial.with_suffix(''), args.recovery, args.timeout, args.provision_desktop)
