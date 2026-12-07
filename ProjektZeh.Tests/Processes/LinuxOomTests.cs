@@ -529,14 +529,61 @@ public sealed class LinuxOomTests
         }
     }
 
-    /// <summary>
-    /// #974: Ein kleiner Bereich kostet nicht den Durchgang über alle Seiten. Verglichen mit einem riesigen leeren Bereich im selben Prozess, der
-    /// ihn braucht: So hängt der Test nicht am Tempo des Rechners.
-    /// </summary>
+    /// <summary>#974: An der Grenze des Erzeugers wächst die memfd-Tabelle nicht, und ein fehlender Block kostet dort keinen anderen Prozess.</summary>
+    [TestMethod]
+    public void MemfdTableDoesNotGrowAtTheLimitOfItsCreator()
+    {
+        LinuxUserProcess root = Root(32 * Page);
+        LinuxUserProcess child = Child(root, 5);
+        LinuxMemFile full = root.CreateMemFile("voll", false), file = root.CreateMemFile("bild", false);
+        Assert.AreEqual(32 * (long)Page, full.Write(new byte[32 * Page]), "die Grenze ist ausgeschöpft");
+        Assert.AreEqual(0L, file.Truncate((long)Page));
+        long at = root.MapShared(file, Page, ProtRw, 0);
+        Assert.IsTrue(at > 0);
+        int grown = 0;
+        file.BeforeTableGrowth = () =>
+        {
+            grown++;
+            throw new InsufficientMemoryException();
+        };
+        _host.Work = FinishKilled;
+
+        Assert.IsFalse(root.HandlePageFault((ulong)at, NotPresentWrite, out bool bus, out bool noMemory));
+        Assert.IsTrue(noMemory);
+        Assert.IsFalse(bus);
+        Assert.AreEqual(0, grown);
+        Assert.IsNull(child.ExitCode);
+    }
+
+    /// <summary>#974: Fehlt nach Buchung und Frame der Speicher für den Eintrag der memfd, gehen beide zurück, und es ist Speichermangel.</summary>
+    [TestMethod]
+    public void FailedEntryOfAMemfdLosesNothing()
+    {
+        LinuxUserProcess p = Root(32 * Page);
+        LinuxMemFile file = p.CreateMemFile("bild", false);
+        Assert.AreEqual(0L, file.Truncate(32 * (long)Page));
+        long at = p.MapShared(file, 32 * Page, ProtRw, 0);
+        Assert.IsTrue(at > 0);
+        file.BeforeNewEntry = static () => throw new InsufficientMemoryException();
+
+        Assert.IsFalse(p.HandlePageFault((ulong)at, NotPresentWrite, out bool bus, out bool noMemory));
+        Assert.IsTrue(noMemory, "SIGKILL statt SIGBUS");
+        Assert.IsFalse(bus);
+        Assert.AreEqual(0, _store.Count, "kein Frame verloren");
+        Assert.AreEqual(-28L, file.Write(new byte[8]), "write meldet ENOSPC wie ohne Frame");
+
+        file.BeforeNewEntry = null;
+        for (ulong i = 0; i < 32; i++)
+        {
+            Assert.IsTrue(p.HandlePageFault((ulong)at + i * Page, NotPresentWrite, out _, out _), "keine Buchung verloren, Seite " + i);
+        }
+    }
+
+    /// <summary>#974: Ein kleiner Bereich kostet nicht den Durchgang über alle Seiten; gezählt werden die angefassten Einträge, keine Zeit.</summary>
     [TestMethod]
     public void SmallRangesDoNotWalkAllPagesOfTheProcess()
     {
-        const int Pages = 1 << 17;
+        const int Pages = 1 << 12;
         var p = new LinuxUserProcess(new OneFrame(), new TerminalDescriptor(new Lines()), 1, Pages * 2 * Page);
         ulong at = p.MapAnonymous(Pages * Page, ProtRw);
         for (ulong i = 0; i < Pages; i++)
@@ -545,24 +592,23 @@ public sealed class LinuxOomTests
         }
 
         ulong empty = p.MapAnonymous(1UL << 40, ProtRw);
-        long Time(Action<ulong> call)
+        long Steps(Func<bool> call)
         {
-            var watch = System.Diagnostics.Stopwatch.StartNew();
-            for (ulong i = 0; i < 100; i++)
-            {
-                call(i);
-            }
-
-            return watch.ElapsedTicks;
+            long before = p.PageListSteps;
+            Assert.IsTrue(call());
+            return p.PageListSteps - before;
         }
 
-        long all = Time(_ => Assert.IsTrue(p.Discard(empty, 1UL << 40)));
-        long madvise = Time(i => Assert.IsTrue(p.Discard(at + 3 * i * Page, Page)));
-        long mprotect = Time(i => Assert.IsTrue(p.Protect(at + (3 * i + 1) * Page, Page, 1)));
-        long munmap = Time(i => Assert.IsTrue(p.Unmap(at + (3 * i + 2) * Page, Page)));
+        Assert.AreEqual(Pages, Steps(() => p.Discard(empty, 1UL << 40)), "ein riesiger leerer Bereich geht über die Seiten, nicht über den Bereich");
+        for (ulong i = 0; i < 100; i++)
+        {
+            ulong page = at + 3 * i * Page;
+            Assert.AreEqual(1, Steps(() => p.Discard(page, Page)), "madvise");
+            Assert.AreEqual(1, Steps(() => p.Protect(page + Page, Page, 1)), "mprotect");
+            Assert.AreEqual(1, Steps(() => p.Unmap(page + 2 * Page, Page)), "munmap");
+        }
 
         Assert.AreEqual(Pages - 200, p.FrameCount, "madvise und munmap geben genau ihre Seiten frei");
-        Assert.IsTrue(madvise < all / 4 && mprotect < all / 4 && munmap < all / 4, all + " " + madvise + " " + mprotect + " " + munmap);
     }
 
     private sealed class OneFrame : IUserPages

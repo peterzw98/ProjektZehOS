@@ -132,7 +132,8 @@ Grenzen (Review V2, bewusst offen):
   die Frames erst, wenn alle Threads des Opfers den Ring 3 verlassen haben. Endet schon ein Prozess, wartet der Anforderer auf ihn, statt einen zweiten zu
   beenden. Nie gewählt werden der erste Prozess (sein Ende beendet den Lauf) und Prozesse mit laufenden Kindern. Frames einer memfd zählen nicht mit: Sie leben
   weiter, solange ein anderer Prozess sie hält. Die serielle Zeile `LINUXRUN OOM pid …` nennt Opfer, Anforderer, freien Speicher und Reserve.
-  Kein Opfer ist ein Prozess mit weniger als 1 MiB privater Seiten (#974): Das ist weniger als der Abstand zur Reserve, unter dem Aufrufe Platz machen. Hat ein Opfer
+  Kein Opfer ist ein Prozess mit weniger als 1 MiB privater Seiten (#974): Das ist weniger als der Abstand zur Reserve, unter dem Aufrufe Platz machen.
+  Hat der Lauf neben dem Anforderer nur so kleine Kinder, gibt es kein Opfer und der Anforderer endet; ist er der erste Prozess, endet damit der Lauf. Hat ein Opfer
   seinen Speicher abgegeben, endet im ganzen Lauf 250 ms lang kein weiteres; Anforderer warten so lange und versuchen es weiter. Hängt ein Prozess beim Beenden, wartet
   ein Anforderer 500 Scheiben (mindestens 5 s) auf ihn; danach zählt er für niemanden mehr, und die Auswahl nimmt den nächsten (#974).
   Sind Frames frei und fehlt nur der zusammenhängende Block für eine Seitenliste oder memfd-Tabelle, endet je Seitenfehler höchstens ein anderer Prozess (#974): Was er
@@ -262,7 +263,7 @@ Grenzen (Review V2, bewusst offen):
   - FAT-Sonderzeichen `? * " < >`, reservierte Namen (`CON`) und ein führendes Leerzeichen werden angenommen (Cosmos deutet sie nicht, chkdsk/Windows bemängeln sie).
   - Inodenummern falten Groß-/Kleinschreibung nach Unicode, FAT nur ASCII; `rename("/a", "/A")` ist ein No-op statt eine Änderung der Schreibweise.
   - Kosten je Pfadteil im Kernel (Mounts und Elternordner je Abfrage) sind im Gast zu messen; `.`/`..` aus Linkzielen prüfen kein x-Bit.
-  - Gastlauf V7b (senior2, KVM): Kurznamen, Kontingent und Lücke geprüft; volle Platte (smp1) mit der bekannten Grenze `-EIO` hinter einer Lücke; volle Platte auf smp4, TCG und VMware nicht.
+  - Gastlauf V7b (senior2, KVM): Kurznamen, Kontingent und Lücke geprüft; volle Platte (smp1) mit der damals bekannten Grenze `-EIO` hinter einer Lücke (Stand dieses Laufs; seit #939 `-ENOSPC`, siehe oben bei „Volle Platte“); volle Platte auf smp4, TCG und VMware nicht.
   - Neu Anlegen unter dem Namen einer entfernten, noch offenen Datei ist unter Cosmos `-EEXIST` bis zum letzten Schließen (siehe oben; Linux: Erfolg), ein übliches
     Muster für temporäre Dateien. Im Gast belegt (`v7bopen`, KVM smp1 und smp4), ebenso `-ENOENT` für den entfernten Namen und `-EBUSY` für `rename` eines Ordners mit offenem Kind.
   - 64 MiB reichen für die Testprogramme und js; Ladybird mit Platten-Cache (HTTP-Cache, Profil) kann sie erreichen: beim Anbinden von `run` für Ladybird prüfen.

@@ -778,6 +778,9 @@ internal sealed class LinuxMemFile : ILinuxFile, IZehosPixelSource
     /// <summary>Nur Hosttests: läuft, bevor die Tabelle wächst; eine OutOfMemoryException steht für den vollen Kernel-Heap.</summary>
     internal Action? BeforeTableGrowth { get; set; }
 
+    /// <summary>Nur Hosttests: läuft, bevor der Eintrag zu einem neuen Frame entsteht; eine OutOfMemoryException steht für den vollen Kernel-Heap.</summary>
+    internal Action? BeforeNewEntry { get; set; }
+
     private LinuxSharedFrame? FrameLocked(long index) => FrameLocked(index, out _, out _, out _);
 
     private LinuxSharedFrame? FrameLocked(long index, out bool noFrame, out bool frameShort, out bool tableShort)
@@ -790,25 +793,40 @@ internal sealed class LinuxMemFile : ILinuxFile, IZehosPixelSource
             return f;
         }
 
-        // #974: Platz in der Tabelle vor Buchung und Frame; scheiterte das Wachsen erst danach, wären beide verloren.
-        if (!LinuxUserProcess.TryFitEntry(_table, BeforeTableGrowth))
-        {
-            noFrame = true;
-            frameShort = true;
-            tableShort = true;
-            return null;
-        }
-
-        // V43b: erst buchen, dann holen; ohne Frame die Buchung zurück.
+        // V43b: erst buchen, dann holen; ohne Frame die Buchung zurück. Die Buchung kommt auch vor dem Wachsen der Tabelle (#974): An der Grenze
+        // des Erzeugers hilft kein Speicher anderer, also darf dort weder die Tabelle wachsen noch ein fehlender Block als Grund gelten.
         if (_budget != null && !_budget.TryCharge())
         {
             noFrame = true;
             return null;
         }
 
+        if (!LinuxUserProcess.TryFitEntry(_table, BeforeTableGrowth))
+        {
+            _budget?.Uncharge();
+            noFrame = true;
+            frameShort = true;
+            tableShort = true;
+            return null;
+        }
+
         ulong frame = _pages.AllocateFrame(); // genullt
         if (frame == 0)
         {
+            _budget?.Uncharge();
+            noFrame = true;
+            frameShort = true;
+            return null;
+        }
+
+        try
+        {
+            BeforeNewEntry?.Invoke();
+            f = new LinuxSharedFrame(this, frame);
+        }
+        catch (OutOfMemoryException)
+        {
+            _pages.FreeFrame(frame);
             _budget?.Uncharge();
             noFrame = true;
             frameShort = true;
@@ -828,7 +846,6 @@ internal sealed class LinuxMemFile : ILinuxFile, IZehosPixelSource
             }
         }
 
-        f = new LinuxSharedFrame(this, frame);
         _table[index] = f;
         return f;
     }

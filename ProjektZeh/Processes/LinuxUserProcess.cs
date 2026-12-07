@@ -1928,6 +1928,7 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
         {
             for (ulong page = PageUp(start); page < end; page += Page)
             {
+                CountPageListStep();
                 if (_frames.ContainsKey(page))
                 {
                     pages.Add(page);
@@ -1939,6 +1940,7 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
 
         foreach (ulong page in _frames.Keys)
         {
+            CountPageListStep();
             if (page >= start && page < end)
             {
                 pages.Add(page);
@@ -1947,6 +1949,12 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
 
         return pages;
     }
+
+    /// <summary>Nur Hosttests: angefasste Einträge in <see cref="PagesWithFrames"/>. Im Kernel fallen die Aufrufe beim Übersetzen weg.</summary>
+    internal long PageListSteps { get; private set; }
+
+    [System.Diagnostics.Conditional("ZEHOS_HOST_TESTS")]
+    private void CountPageListStep() => PageListSteps++;
 
     private static bool InUserRange(ulong addr, ulong length) => UserRange.Contains(0, ElfLoader.UserEnd, addr, length);
 
