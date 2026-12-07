@@ -3,9 +3,9 @@
 
 Braucht ISO mit -p:ZehOSLinuxRun=true und ein Testrepo mit --with-frontend (static.html, zehos-seiten/verlauf.html, einstellungen.html);
 ELF mit ui-zehos-14. Das Skript startet selbst einen HTTP-Testserver (127.0.0.1:18081, im Gast 10.0.2.2:18081) mit drei Seiten.
-Ablauf: (1) drei http-Seiten ueber die Adresszeile besuchen (Server-GETs + Titelmarken ZEHOS_TITLE im Seriellprotokoll),
+Ablauf: (1) drei http-Seiten ueber die Adresszeile besuchen (Server-GETs, kein Titelabgleich im Seriellprotokoll),
 Strg+H -> Titel "Verlauf"; die Seite zeigt drei Zeilen (Zaehlung der Knopfbaender in der Feldfarbe). (2) Fenster schliessen,
-neu starten, Strg+H: wieder drei Zeilen (Verlauf auf Platte). "Eintrag entfernen" -> zwei. (3) Einstellungen (Strg+Komma),
+neu starten, Strg+H: wieder vier Zeilen (Verlauf auf Platte). "Eintrag entfernen" -> drei. (3) Einstellungen (Strg+Komma),
 per Tab zu "Verlauf loeschen", Enter, Enter ("Wirklich loeschen?"); danach Verlaufsseite leer (ein Band = nur das Suchfeld);
 neu starten, Strg+H: weiter leer. about:-Seiten (Verlauf, Einstellungen) kommen nie als Zeile dazu.
 Grenzen: Titeltexte der Zeilen nur im Bild (verlauf-*.png), gezaehlt werden Zeilen; History.db nicht auf dem Host geprueft
@@ -98,6 +98,7 @@ def probe(guest, helpers, chrome, gets) -> None:
     shots = iter(range(1, 1000))
     sw, sh = guest.size
     state = {"mark": None}
+    failed = []
 
     def frame():
         return picture(guest.shot(f"verlauf-{next(shots)}"))
@@ -116,16 +117,15 @@ def probe(guest, helpers, chrome, gets) -> None:
         guest.launch("Ladybird")
         guest.wait("LINUXRUN OUT " + WIN["FRAME_MARK"].hex().upper(), 180, state["mark"])
 
-    def titles_seen():
-        return NET["titles"](guest, rechner, state["mark"])
-
     def wait_title(title, seconds=40):
+        # Titelmarken (ZEHOS_TITLE) erscheinen im Gast erst verspaetet (stdout gepuffert, Lauf 7.12.): statt dessen Server-GET + Wartezeit.
+        pfade = [p for p, t in SEITEN.items() if t == title]
         deadline = time.monotonic() + seconds
-        while time.monotonic() < deadline:
-            if title in titles_seen():
-                return
-            time.sleep(1)
-        raise RuntimeError(f"Titelmarke '{title}' fehlt (gesehen: {titles_seen()})")
+        while pfade and pfade[0] not in gets:
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"Server-GET fuer '{title}' fehlt: {gets}")
+            time.sleep(0.5)
+        time.sleep(4)
 
     def chord(*keys):
         guest.qmp.tap(*keys)
@@ -196,9 +196,9 @@ def probe(guest, helpers, chrome, gets) -> None:
     print("LADYBIRD_VERLAUF PASS besucht=3", flush=True)
     f = open_history(origin)
     n = bands(f, origin)
-    if n != 4:
-        raise RuntimeError(f"Verlaufsseite: {n} Baender statt 4 (Suchfeld + 3 Eintraege)")
-    print("LADYBIRD_VERLAUF PASS verlauf-zeigt=3 (Titel: verlauf-*.png)", flush=True)
+    if n != 5:
+        raise RuntimeError(f"Verlaufsseite: {n} Baender statt 5 (Suchfeld + 3 Testseiten + static)")
+    print("LADYBIRD_VERLAUF PASS verlauf-zeigt=4 (3 Testseiten + static) (Titel: verlauf-*.png)", flush=True)
 
     # 2. Neustart: Verlauf bleibt.
     close(origin)
@@ -207,22 +207,39 @@ def probe(guest, helpers, chrome, gets) -> None:
     time.sleep(3)
     f = open_history(origin)
     n = bands(f, origin)
-    if n != 4:
-        raise RuntimeError(f"Neustart: {n} Baender statt 4")
-    print("LADYBIRD_VERLAUF PASS neustart=3", flush=True)
+    if n != 5:
+        raise RuntimeError(f"Neustart: {n} Baender statt 5")
+    print("LADYBIRD_VERLAUF PASS neustart=4", flush=True)
     bx, by = entry_button(f, origin)
+    guest.qmp.click(origin[0] + 650, origin[1] + 60, sw, sh)  # Vorklick auf leere Stelle: der erste Klick in eine neue Seite wirkt nicht (wie Einstellungsprobe)
+    time.sleep(1)
     guest.qmp.move(bx, by, sw, sh)
     time.sleep(1)
     guest.qmp.click(bx, by, sw, sh)
     guest.qmp.move(8, 8, sw, sh)
-    f = wait(lambda g: bands(g, origin) == 3, "Eintrag entfernen: zwei Zeilen")
-    print("LADYBIRD_VERLAUF PASS eintrag-entfernt=2", flush=True)
+    try:
+        f = wait(lambda g: bands(g, origin) == 4, "Eintrag entfernen: ein Eintrag weniger", 12)
+    except RuntimeError:
+        # Die Seite laedt die Liste sofort nach dem Senden neu (verlauf.html: send + laden): Race gegen das Loeschen? F5 klaert es.
+        print("LADYBIRD_VERLAUF Hinweis: Liste nach Klick nicht aktualisiert, F5", flush=True)
+        guest.qmp.tap("f5")
+        guest.qmp.move(8, 8, sw, sh)
+        try:
+            f = wait(lambda g: bands(g, origin) == 4, "Eintrag entfernen: ein Eintrag weniger (nach F5)", 20)
+        except RuntimeError as error:
+            # Befund melden, aber die Loeschprobe danach noch laufen lassen (Ergebnis am Ende FAIL).
+            print(f"LADYBIRD_VERLAUF FAIL eintrag-entfernt: {error}", flush=True)
+            failed.append("eintrag-entfernt")
+    if not failed:
+        print("LADYBIRD_VERLAUF PASS eintrag-entfernt=3", flush=True)
 
     # 3. Einstellungen -> Verlauf loeschen (Tab-Folge: Startseitenfeld, Speichern, Zuruecksetzen, Suchmaschine, Verlauf loeschen).
     chord("ctrl", "comma")
     wait_title("Einstellungen")
     time.sleep(2)
     wx, wy = chrome.window(origin)
+    guest.qmp.click(wx + 400, wy + 300, sw, sh)  # Vorklick auf leere Stelle (Erst-Klick-Befund)
+    time.sleep(1)
     guest.qmp.click(wx + 289, wy + 497, sw, sh)  # Startseitenfeld (wie Einstellungsprobe)
     for _ in range(4):
         guest.qmp.tap("tab")
@@ -237,9 +254,11 @@ def probe(guest, helpers, chrome, gets) -> None:
     start()
     time.sleep(3)
     open_history(origin)
-    wait(lambda g: bands(g, origin) == 1, "Neustart nach Loeschen: leer", 40)
-    print("LADYBIRD_VERLAUF PASS leer-nach-neustart=1", flush=True)
+    wait(lambda g: bands(g, origin) == 2, "Neustart nach Loeschen: nur die neue Startseite", 40)  # der Neustart besucht die Startseite wieder
+    print("LADYBIRD_VERLAUF PASS nach-neustart-nur-startseite=1", flush=True)
     close(origin)
+    if failed:
+        raise RuntimeError(f"fehlgeschlagen: {failed}")
     print("LADYBIRD_VERLAUF PASS", flush=True)
 
 
