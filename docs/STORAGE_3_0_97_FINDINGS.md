@@ -123,7 +123,7 @@ Quellbefunde zu wiederholtem Parsen/Allokieren und zum Inodecache sind Hinweise 
 
 Zwei Objekte für dasselbe Inode könnten einander mit veralteten Werten überschreiben. Ein solcher Plug bräuchte eigene Gastnachweise und eine Entscheidung von Peter. Ein vorab dimensionierter Cache ist per `UnsafeAccessor` nicht erreichbar, weil der Zugriff auf das generische Dictionary mit internem Typargument im Gast `NotSupportedException` warf (vgl. `CosmosExt2FreeInodePlug`).
 
-**Nachtrag 19. November 2026:** Cosmos #427 (Pin `3.0.97-zehos.6`) dimensioniert den Cache beim Mount vorab (etwa 75.000 Inodes je Mount); Belege und offener Befund (E4.0 Lauf 1, Schritt l2) in [COSMOS_SUPPORT.md](COSMOS_SUPPORT.md). Die Aussage "per `UnsafeAccessor` nicht erreichbar" oben bleibt für 3.0.97 ohne Patch richtig. **Nachtrag 25. November 2026:** Seit Pin smp.13 hält der Patch `ext2-inode-cache-evict` (#670) höchstens 1024 saubere Inodes je Mount; die 75.000 gelten für `zehos.6` bis smp.12. Die Wirkung im Gast auf smp.13 ist hier nicht belegt (offen; Analyse zum OOM mit Inode-Cache in #542).
+**Nachtrag 19. November 2026:** Cosmos #427 (Pin `3.0.97-zehos.6`) dimensioniert den Cache beim Mount vorab (etwa 75.000 Inodes je Mount); Belege und offener Befund (E4.0 Lauf 1, Schritt l2) in [COSMOS_SUPPORT.md](COSMOS_SUPPORT.md). Die Aussage "per `UnsafeAccessor` nicht erreichbar" oben bleibt für 3.0.97 ohne Patch richtig. **Nachtrag 25. November 2026:** Seit Pin smp.13 hält der Patch `ext2-inode-cache-evict` (#670) höchstens 1024 saubere Inodes je Mount; die 75.000 gelten für `zehos.6` bis smp.12. Die Wirkung im Gast auf smp.13 ist hier nicht belegt (offen; Analyse zum OOM mit Inode-Cache in #542; E4.0 mit 512 MiB auf smp.22 siehe [Abschnitt vom 7. Dezember 2026](#e40-mit-512-mib-auf-pin-smp22-7-dezember-2026-927)).
 
 ### Produktgrenze 8189
 
@@ -159,9 +159,9 @@ Hosttests (`dotnet test`) wurden für diesen reinen Dokumentationsbeitrag nicht 
 Quelle: Meldung des Koordinators (Agent, nicht selbst nachgeprüft); die Läufe unten wurden von anderen Agenten ausgeführt, ihre Rohdaten liegen nicht in diesem Branch.
 
 - **`l2` war echter Datenverlust, kein Skriptfehler:** Beim Ersetzen einer Datei bei vollem Datenträger blieb das Original auf Länge 0 zurück. Behoben in [PR #531](https://github.com/peterzw98/ProjektZehOS/pull/531) (Länge der Temp-Datei prüfen vor dem Rename). Beleg laut Meldung: ohne Fix rot, mit Fix Gastlauf `l2` PASS. Der oben berichtete Lauf (23 PASS, 1 FAIL) gilt damit für den Stand ohne diesen Fix.
-- **512-MiB-Gast instabil:** E4.0 stürzt dort nichtdeterministisch ab (Page Fault, CR2 `0x8`/`0x10`, in `StepG` beziehungsweise `StepI2`/`Ext2Formatter.Format`). Ursache laut Meldung eine Cosmos-Allokation, die `null` statt `OutOfMemoryException` liefert (vgl. Abschnitt zu Inode-Cache und GC-Fragmentierung). Diese Ursache wurde im Branch `cosmos` nicht geprüft.
+- **512-MiB-Gast instabil (Stand 20. November 2026, überholt; aktuelles Ergebnis im Abschnitt „E4.0 mit 512 MiB auf Pin smp.22 (7. Dezember 2026)“ unten):** E4.0 stürzt dort nichtdeterministisch ab (Page Fault, CR2 `0x8`/`0x10`, in `StepG` beziehungsweise `StepI2`/`Ext2Formatter.Format`). Ursache laut Meldung eine Cosmos-Allokation, die `null` statt `OutOfMemoryException` liefert (vgl. Abschnitt zu Inode-Cache und GC-Fragmentierung). Diese Ursache wurde im Branch `cosmos` nicht geprüft.
 - **Mit `--memory 1G`:** E4.0 Lauf 1 PASS=29 FAIL=0, `e2fsck -fn` Exit 0 für Root und Zusatzplatte. Die Angabe nennt keine CPU-Zahl; ob 1 und 4 CPUs gleich verlaufen, ist hier nicht belegt.
-- **Offen:** E4.0-Läufe 2–5 liefen zum Zeitpunkt der Meldung noch; `test-storage-ext2-root.py` ist damit nur mit 1 GiB belegt, nicht mit dem Standardwert 512 MiB. Ein sicherer Mindestspeicher ist daraus nicht abgeleitet. Weiter nicht geprüft: VMware, echte Hardware.
+- **Offen (Stand 20. November 2026, siehe Abschnitt vom 7. Dezember 2026 unten):** E4.0-Läufe 2–5 liefen zum Zeitpunkt der Meldung noch; `test-storage-ext2-root.py` ist damit nur mit 1 GiB belegt, nicht mit dem Standardwert 512 MiB. Ein sicherer Mindestspeicher ist daraus nicht abgeleitet. Weiter nicht geprüft: VMware, echte Hardware.
 
 ### E5-H Wiederholung auf Cosmos 3.0.97-zehos.6-smp.10 (20. November 2026)
 
@@ -182,4 +182,23 @@ Einordnung: Peter meldet in #538 den Cosmos-Patch `page-alloc-split` (Fragmentie
 
 **Lesestress (#247):** kein eigenes Skript; Stress `j` (drei Threads) ist Teil von `test-storage-ext2-root.py` Lauf 1 und bestand mit 1 GiB bei 1 und 4 CPUs (Läufe oben); bei 512 MiB wurde `j` vor dem Abbruch mit PASS durchlaufen.
 
-**Nicht geprüft:** E4.0 Läufe 2–5 (mit 1 GiB nicht ausgeführt, mit 512 MiB nicht erreicht), Hochgruppenlauf 32/128 GiB, `test-storage-filesystems.py` (Host-Metadatenleser), `--legacy-image`, 8 CPUs, 512 MiB mit `page-alloc-split`, VMware und echte Hardware. Hosttests nicht ausgeführt (reine Doku). Die 1-GiB-Abnahme gilt nur für diese Konfiguration, kein Mindestspeicher abgeleitet.
+**Nicht geprüft (Stand 20. November 2026; 512 MiB und Läufe 2–5 siehe Abschnitt vom 7. Dezember 2026 unten):** E4.0 Läufe 2–5 (mit 1 GiB nicht ausgeführt, mit 512 MiB nicht erreicht), Hochgruppenlauf 32/128 GiB, `test-storage-filesystems.py` (Host-Metadatenleser), `--legacy-image`, 8 CPUs, 512 MiB mit `page-alloc-split`, VMware und echte Hardware. Hosttests nicht ausgeführt (reine Doku). Die 1-GiB-Abnahme gilt nur für diese Konfiguration, kein Mindestspeicher abgeleitet.
+
+## E4.0 mit 512 MiB auf Pin smp.22 (7. Dezember 2026, #927)
+
+Stand: `origin/master` `8da47e891`; das ISO stammt aus `5f8312cc8` (Probe `-p:ZehOSStorageRootProbe=true`, Pin `3.0.97-zehos.6-smp.22`). Zwischen beiden Ständen ändert sich unter `ProjektZeh/` nur `DefaultItemExcludes` in `ProjektZeh.csproj` (kein Kernelcode). Skript von `8da47e891`, QEMU 10.2.2 q35, KVM, Gast 512 MiB (`--memory 512M`), `--size 2`, Root 2 GiB. Beide CPU-Zahlen liefen gleichzeitig auf demselben Rechner, je ein Lauf, neue Arbeitsordner außerhalb von `/tmp`. Protokolle je Lauf eigener Name (`log-full-c1-a.txt`, `log-full-c4-a.txt`, lokal im Scratchpad, nicht eingecheckt).
+
+| Lauf | 1 CPU | 4 CPUs |
+| --- | --- | --- |
+| 1 frisch mit Last | PASS=29 FAIL=0, 633 s, `e2fsck -fn` Exit 0, Zähler Gast = `dumpe2fs` | PASS=29 FAIL=0, 627 s, Exit 0, Zähler gleich |
+| 2 Neustart und Prüfung | PASS=11 FAIL=0, 120 s, Exit 0 | PASS=11 FAIL=0, 113 s, Exit 0 |
+| 3 Abbruch (kill) nach 0,3 / 2 / 7 / 20 s: `e2fsck -fn` | Exit 0 / 0 / 0 / 0 | Exit 4 / 0 / 4 / 0 |
+| 3 danach `e2fsck -fy` auf Kopie, dann `-fn` | je Exit 1, dann 0 (alle vier) | je Exit 1, dann 0 (alle vier) |
+| 4 Gate ReadOnly (je Kopie) | PASS=4 FAIL=0, Image unverändert (4 von 4) | PASS=4 FAIL=0, Image unverändert (4 von 4) |
+| 5 auf repariertem Image | PASS=7 FAIL=0, `e2fsck -fn` Exit 0, Zähler gleich (4 von 4) | PASS=7 FAIL=0, Exit 0, Zähler gleich (4 von 4) |
+
+Das Skript meldet für beide „ERGEBNIS 2 GiB: Go“, Exit 0 (kein Stromausfall-Beleg, Spec Abschnitt 1). Der Exit 4 von `e2fsck -fn` nach hartem Abbruch ist der erwartete Zustand eines ungeordnet beendeten Dateisystems; die Reparatur mit `-fy` (Exit 1) und die Nachprüfung (Exit 0) sowie Lauf 5 bestanden in allen acht Fällen.
+
+Vorläufer am selben Tag (nur Lauf 1, `--last-run 1`, ISO `5f8312cc8`, je 1 und 4 CPUs): 512 MiB dreimal je CPU-Zahl PASS=29 FAIL=0. **Die Protokolle der ersten vier dieser sechs Läufe wurden beim Messen überschrieben**; belegt sind sie nur durch die Angabe des Messenden, die Protokolle der letzten zwei (je ein Lauf, 1107 s und 1090 s) liegen vor. Je einmal bei 1 und 4 CPUs mit weniger Speicher: 384 MiB, 256 MiB und 192 MiB jeweils PASS=29 FAIL=0 (384 MiB 1102 s / 1092 s, 256 MiB 1718 s / 1695 s, 192 MiB 1700 s / 1698 s); Läufe 2 bis 5 wurden damit nicht gefahren.
+
+**Einordnung:** Die Abnahme aus #927 (E4.0 mit `--memory 512M` auf dem aktuellen Pin, 1 und 4 CPUs) ist mit dem vollständigen Lauf 1 bis 5 je einmal erfüllt; der frühere Fehler (Abschnitte „E5-H Nachtrag“ und „Wiederholung smp.10“ oben, Stand 20. November) tritt nicht mehr auf. Das ist **kein Beleg für 192 MiB als Produktprofil**: nur Lauf 1 mit einer Wiederholung je Zelle, ein 2-GiB-Root, keine Dauerlast, kein VMware, keine Hardware. Die Ursache der Änderung ist **wahrscheinlich, nicht bewiesen**, der Cosmos-Patch `ext2-inode-cache-evict` (#670, seit `smp.13`; höchstens 1024 saubere Inodes im Cache je Mount statt eines wachsenden Wörterbuchs, vgl. Abschnitt zum Inode-Cache). Die Zwischenversionen `smp.14` bis `smp.21` wurden nicht gefahren; andere Patches (`gc-freelist`, `page-alloc-split`, `gc-oom-throw`) kommen als Ursache gleichermaßen in Frage. Die Wiederholungsrate bei Fehlern ist unbekannt (je Zelle ein Lauf mit Läufen 2 bis 5, dazu zwei frühere Läufe mit Lauf 1).
