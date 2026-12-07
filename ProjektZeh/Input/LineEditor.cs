@@ -130,6 +130,14 @@ internal sealed class LineEditor
         });
     }
 
+    /// <summary>Strg+C: Mit dem Vorauspuffer kann die Verdeckung enden; ein halbes Kennwort verfaellt sofort, nicht erst in der naechsten Schleifenrunde.</summary>
+    public bool TryInterrupt(ProjektZeh.Shell.ShellService shell, ProjektZeh.Shell.ITextOutput output)
+    {
+        if (!shell.TryInterrupt(output)) return false;
+        IsSecret = shell.MasksInput;
+        return true;
+    }
+
     private bool CanRemember(string command)
     {
         if (HistoryFilter != null) return HistoryFilter(command);

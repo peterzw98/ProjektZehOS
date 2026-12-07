@@ -71,7 +71,7 @@ internal sealed partial class ShellService
     private void InterruptForeground(ITextOutput output)
     {
         var program = foreground!;
-        if (!program.CanDetach) ClearQueue();
+        ClearQueue();
         if (!program.IsInterrupted)
         {
             output.WriteLine("^C");

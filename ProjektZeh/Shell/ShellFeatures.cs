@@ -180,7 +180,7 @@ internal sealed partial class ShellService
     {
         SyncIdentity();
         // Eingaben an ein laufendes Programm gehoeren nicht in den Shellverlauf.
-        if (MasksInput || IsBusy || foreground is { CanDetach: true }) return false;
+        if (MasksInput || IsBusy || foreground is { CanDetach: true } || QueueStartsProgram()) return false;
         var remembered = new StringBuilder(line.Length);
         bool quoted = false;
         foreach (char character in line)
@@ -346,7 +346,16 @@ internal sealed partial class ShellService
     public void Complete(string line, int cursor, Action<string, List<string>> apply)
     {
         SyncIdentity();
-        if (MasksInput || IsBusy || fileJob is { IsBusy: true } || cursor < 0 || cursor > line.Length || line.Length > 66560) return;
+        if (MasksInput || IsBusy || cursor < 0 || cursor > line.Length || line.Length > 66560) return;
+        if (fileJob is { IsBusy: true })
+        {
+            // Dieselbe Anfrage (Tab gehalten) laesst die Suche laufen, eine neue loest sie ab.
+            if (foreground != null || staleFileWork || queuedLines.Count > 0 || completionRequest == (line, cursor)) return;
+            completionRequest = (line, cursor);
+            nextCompletion = () => Complete(line, cursor, apply);
+            fileJob.Cancel();
+            return;
+        }
         string prefix = line[..cursor];
         var parsed = CommandLineParser.Parse(prefix);
         // Unvollstaendige Quotes werden nur fuer die Vervollstaendigung geschlossen.
@@ -392,6 +401,7 @@ internal sealed partial class ShellService
             int slash = Math.Max(fragment.LastIndexOf('/'), fragment.LastIndexOf('\\'));
             string directory = slash >= 0 ? fragment[..(slash + 1)] : "";
             string name = fragment[(slash + 1)..];
+            completionRequest = (line, cursor);
             // Scheitert Start oder die Suche, bleibt die Zeile wie bei fehlenden Treffern unveraendert.
             _ = fileJob.Start("Vervollstaendigung", () => files!.CompleteNames(directory.Length == 0 ? "." : directory, name),
                 found =>

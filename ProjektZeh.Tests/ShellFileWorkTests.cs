@@ -352,6 +352,147 @@ public sealed class ShellFileWorkTests : IDisposable
     }
 
     [TestMethod]
+    public void InterruptUnderThePagerDropsWaitingLines()
+    {
+        File.WriteAllText(Path.Combine(directory, "f"), "seite");
+        File.WriteAllText(Path.Combine(directory, "opfer"), "bleibt");
+        Enter(terminal, "hang");
+        Enter(terminal, "less f");
+        Enter(terminal, "rm opfer");
+        release.Set();
+        Assert.IsTrue(SpinWait.SpinUntil(() => { terminal.Update(0); return shell.PagerText != null; }, 5000));
+        Interrupt(terminal);
+        Assert.IsNotNull(shell.PagerText);
+        Type(terminal, "q");
+        Wait(terminal);
+        Assert.IsTrue(File.Exists(Path.Combine(directory, "opfer")));
+        Assert.IsTrue(Text(terminal).EndsWith("zehos> less f\n^C", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public void InterruptDropsLinesWaitingForAStaleJobOrACompletion()
+    {
+        Enter(terminal, "hang");
+        Assert.IsTrue(started.Wait(5000));
+        session.Login("u2", "bert", false, directory);
+        terminal.Update(0);
+        Enter(terminal, "echo alt");
+        Interrupt(terminal);
+        release.Set();
+        Wait(terminal);
+        Assert.AreEqual("^C", Text(terminal));
+
+        Type(terminal, "echo al");
+        Key(terminal, PhysicalKey.Tab);
+        Key(terminal, PhysicalKey.Enter);
+        Interrupt(terminal);
+        Wait(terminal);
+        Assert.AreEqual("^C\n^C", Text(terminal));
+    }
+
+    [TestMethod]
+    public void EditorDropsAHalfTypedPasswordWithTheInterruptItself()
+    {
+        // Wie die Textshell: Strg+C und Enter koennen in derselben Schleifenrunde liegen, ohne Poll dazwischen.
+        var output = new Output();
+        var editor = new LineEditor();
+        Assert.IsTrue(shell.ExecuteLine("hang", output).IsOK());
+        Assert.IsTrue(shell.ExecuteLine("login anna", output).IsOK());
+        editor.IsSecret = shell.MasksInput;
+        Assert.IsTrue(editor.IsSecret);
+        editor.Handle(new(InputEventType.Text, Character: 'g'), out _);
+        Assert.IsTrue(editor.TryInterrupt(shell, output));
+        editor.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Enter), out string? command);
+        Assert.AreEqual("", command);
+    }
+
+    [TestMethod]
+    public void KeysTypedWhileLessLoadsGoToThePager()
+    {
+        File.WriteAllText(Path.Combine(directory, "f"), "seite");
+        Enter(terminal, "less f");
+        // Enter blaettert nur, q schliesst; erst danach gilt wieder die Eingabezeile.
+        Key(terminal, PhysicalKey.Enter);
+        Type(terminal, "q");
+        Enter(terminal, "echo danach");
+        Wait(terminal);
+        Assert.IsNull(shell.PagerText);
+        Assert.AreEqual("", terminal.Editor.Text);
+        Assert.AreEqual("zehos> less f\nzehos> echo danach\ndanach", Text(terminal));
+    }
+
+    [TestMethod]
+    public void KeysHeldForAFailedLessReachTheShellInOrder()
+    {
+        File.WriteAllText(Path.Combine(directory, "f"), "seite");
+        Enter(terminal, "less fehlt");
+        Enter(terminal, "less f");
+        Type(terminal, "q");
+        Enter(terminal, "login anna");
+        Enter(terminal, "geheim");
+        Assert.IsTrue(SpinWait.SpinUntil(() => { terminal.Update(0); return password != null; }, 5000));
+        Assert.AreEqual("geheim", password);
+        Assert.IsFalse(Text(terminal).Contains("geheim", StringComparison.Ordinal));
+        Assert.IsTrue(Text(terminal).Contains("zehos> less f\nzehos> login anna\nzehos> ********", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void InterruptAndLogoutDropKeysHeldForThePager(bool interrupt)
+    {
+        File.WriteAllText(Path.Combine(directory, "f"), "seite");
+        Enter(terminal, "less f");
+        Enter(terminal, "write neu x");
+        if (interrupt) Interrupt(terminal);
+        else session.Login("u2", "bert", false, directory);
+        shell.DismissPager();
+        Wait(terminal);
+        shell.DismissPager();
+        Wait(terminal);
+        Assert.AreEqual("", terminal.Editor.Text);
+        Assert.IsFalse(File.Exists(Path.Combine(directory, "neu")));
+        Assert.IsFalse(Text(terminal).Contains("write", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public void HeldShiftIsNotReplayed()
+    {
+        Assert.IsTrue(shell.ExecuteLine("less f", new Output()).IsOK());
+        Assert.IsFalse(shell.HoldPagerKey(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.LeftShift)));
+        Assert.IsTrue(shell.HoldPagerKey(new(InputEventType.Text, Character: 'q')));
+        Assert.IsFalse(shell.TakePagerKey(out _), "erst nach dem Ende des Auftrags");
+    }
+
+    [TestMethod]
+    [DataRow("run prog")]
+    [DataRow("r prog")]
+    public void InputForAQueuedProgramStaysOutOfTheEditorHistory(string start)
+    {
+        Enter(terminal, "alias r=run");
+        Enter(terminal, "hang");
+        Enter(terminal, start);
+        Enter(terminal, "eingabe");
+        Key(terminal, PhysicalKey.Up);
+        Assert.AreEqual(start, terminal.Editor.Text);
+    }
+
+    [TestMethod]
+    public void LaterTabReplacesTheRunningSearch()
+    {
+        File.WriteAllText(Path.Combine(directory, "alpha.txt"), "a");
+        File.WriteAllText(Path.Combine(directory, "beta.txt"), "b");
+        Type(terminal, "cat ");
+        Key(terminal, PhysicalKey.Tab);
+        Type(terminal, "al");
+        Key(terminal, PhysicalKey.Tab);
+        Key(terminal, PhysicalKey.Tab);
+        Assert.IsTrue(SpinWait.SpinUntil(() => { terminal.Update(0); return terminal.Editor.Text != "cat al"; }, 5000));
+        Assert.AreEqual("cat alpha.txt", terminal.Editor.Text);
+        Assert.AreEqual("", Text(terminal));
+    }
+
+    [TestMethod]
     public void QueuedLinesAfterAProgramStartAreItsInput()
     {
         var program = new Program();

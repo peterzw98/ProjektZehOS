@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using ProjektZeh.Input;
 using ProjektZeh.Shared;
 using ProjektZeh.Storage;
 
@@ -15,6 +16,10 @@ internal sealed partial class ShellService
     private bool queueClosed;
     // Der laufende Auftrag gehoert noch zur vorigen Anmeldung; bis zu seinem Ende rechnet der Dateidienst mit deren Konto.
     private bool staleFileWork;
+    private readonly InputEventQueue pagerKeys = new(InputService.QueueCapacity);
+    // Letzte Tab-Anfrage und ihr Start, falls sie eine noch laufende Suche ueberholt hat.
+    private (string Line, int Cursor) completionRequest;
+    private Action? nextCompletion;
 
     /// <summary>true, solange die Eingabe verdeckt gehoert: bei einer Kennwortabfrage und wenn eine vorgemerkte Zeile dazu fuehren kann.</summary>
     public bool MasksInput => IsSecretInput || queueClosed;
@@ -36,6 +41,29 @@ internal sealed partial class ShellService
         return foreground != null || !ClosesQueue(line);
     }
 
+    private bool AwaitsPager => foreground is ShellFileForeground { OpensPager: true, IsInterrupted: false };
+
+    /// <summary>
+    /// Haelt Tasten zurueck, solange less noch laedt; true, wenn das Ereignis verbraucht ist. Der Aufrufer fragt nicht bei gedrueckter
+    /// Strg-Taste und spielt die Tasten nach <see cref="Poll"/> mit <see cref="TakePagerKey"/> ab: an den Pager oder, wenn less scheiterte,
+    /// an die Eingabezeile.
+    /// </summary>
+    public bool HoldPagerKey(InputEvent value)
+    {
+        if (!AwaitsPager || value.Type is not (InputEventType.KeyDown or InputEventType.Text)) return false;
+        // Ohne das zugehoerige Loslassen bliebe die Umschalttaste nach dem Abspielen gedrueckt.
+        if (value.KeyCode is (byte)PhysicalKey.LeftShift or (byte)PhysicalKey.RightShift) return false;
+        // Zeichentasten wirken ueber ihr Textereignis. Ist der Puffer voll, verfallen weitere Tasten.
+        if (!value.IsTextKey) pagerKeys.TryEnqueue(value);
+        return true;
+    }
+
+    public bool TakePagerKey(out InputEvent value)
+    {
+        value = default;
+        return !AwaitsPager && pagerKeys.TryDequeue(out value);
+    }
+
     private ResultErr QueueLine(string line)
     {
         if (queueClosed) return Invalid("Eingabe verworfen: erst den laufenden Befehl und die Kennwortabfrage abwarten.");
@@ -50,6 +78,21 @@ internal sealed partial class ShellService
     {
         queuedLines.Clear();
         queueClosed = false;
+        pagerKeys.Clear();
+        nextCompletion = null;
+    }
+
+    /// <summary>true, wenn eine vorgemerkte Zeile ein Programm startet: Was folgt, ist dessen Eingabe.</summary>
+    private bool QueueStartsProgram()
+    {
+        foreach (string line in queuedLines)
+        {
+            var parsed = CommandLineParser.Parse(line);
+            if (!parsed.IsOK() || parsed.Value!.Length == 0) continue;
+            var expanded = ExpandAliases(parsed.Value);
+            if (expanded.IsOK() && expanded.Value![0].Equals("run", StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
     }
 
     /// <summary>Kann die Zeile eine Kennwortabfrage oder Abmeldung ausloesen, auch ueber einen Alias, den erst sie selbst anlegt?</summary>
@@ -78,7 +121,7 @@ internal sealed partial class ShellService
         string name = stages[0].Command.Name;
         // Der Worker schreibt nur hierhin; ins Terminal kommt alles aus Poll auf der Ereignisschleife.
         var display = new BoundedOutput();
-        var program = new ShellFileForeground(files!, fileJob!, name, () => queuedLines.Count);
+        var program = new ShellFileForeground(files!, fileJob!, name, () => queuedLines.Count) { OpensPager = stages[^1].Command.Name == "less" };
         var started = fileJob!.Start(name, () => RunStages(stages, target, append, display),
             result =>
             {
@@ -119,6 +162,9 @@ internal sealed partial class ShellService
             if (staleFileWork && files!.Session?.HomeDirectory is { } home) files.ResetDirectory(home);
             ended = !staleFileWork;
             staleFileWork = false;
+            var next = nextCompletion;
+            nextCompletion = null;
+            if (queuedLines.Count == 0) next?.Invoke();
         }
         // Unter dem Pager warten die Zeilen, bis er geschlossen ist; nach exit schliesst das Fenster.
         while (queuedLines.Count > 0 && fileJob is not { IsBusy: true } && PagerText == null && !ExitRequested)
