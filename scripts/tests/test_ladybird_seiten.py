@@ -183,6 +183,21 @@ class SeitenTests(unittest.TestCase):
         # Schleifensperre: Absturz der Absturzseite laedt nichts neu.
         self.assertIn('is_crash_page(*failed)', neu)
 
+    def test_absturz_folge_patch(self):
+        # ui-zehos-15: Merker je View gegen die Schleife, Ziel bis zum Commit, zweiter Klick wirkt.
+        patch = (SEITEN.parent / 'patches' / 'ui-zehos-15-absturz-folge.patch').read_text(encoding='utf-8')
+        zeilen = [z for z in patch.splitlines() if not z.startswith(('+++', '---')) and not z[1:].lstrip().startswith('//')]
+        neu = '\n'.join(z[1:] for z in zeilen if z.startswith('+'))
+        alt = '\n'.join(z[1:] for z in zeilen if z.startswith('-'))
+        self.assertIn('HashTable<u64> crash_page_loading', neu)
+        self.assertIn('crash_page_loading.set(origin->view_id())', neu)
+        self.assertIn('crash_page_loading.remove(origin->view_id())', neu)
+        self.assertIn('crash_page_loading.remove(closed->view_id())', neu)
+        self.assertIn('on_top_level_navigation_commit = [&, origin = &view]', neu)
+        self.assertIn('crash_targets.remove(id)', neu)
+        self.assertIn('crash_targets.take(', alt)
+        self.assertNotIn('crash_targets.take(', neu)
+
     def test_patches_in_versionsreihenfolge(self):
         rezept = SEITEN.parent
         readme = (rezept / 'README.md').read_text(encoding='utf-8')
