@@ -33,7 +33,7 @@ Patch 0009 begrenzt die optionalen `pkey_*`-Aufrufe auf Linux x86-64 mit glibc. 
 
 ```sh
 recipe="$PWD/pkgs/ladybird"
-# Versionsreihenfolge (0001..0009, ui-zehos-1..13); die Shell-Reihenfolge stellte ui-zehos-10..13 vor ui-zehos-2.
+# Versionsreihenfolge (0001..0009, ui-zehos-1..15); die Shell-Reihenfolge stellte ui-zehos-10..13 vor ui-zehos-2.
 for patch in $(ls "$recipe"/patches/*.patch | sort -V); do
     git -C "$src" apply --check "$patch"
     git -C "$src" apply "$patch"
@@ -273,7 +273,9 @@ ZEHOS_QEMU_SMP=4 python3 scripts/test-ladybird-tabs-guest.py --iso "$iso" --disk
 
 ## Absturzseite (Paket 3c)
 
-`ui-zehos-13-absturzseite.patch` setzt `ui-zehos-1` bis `ui-zehos-12` voraus. Stürzt der WebContent-Prozess eines Tabs ab, merkt sich das Frontend die abgestürzte Adresse für diesen Tab (nur http, https, file) und lädt `about:absturz` (`zehos-seiten/absturz.html`; als `about-pages/absturz.html` liegt sie nur im Testrepo, `scripts/build-ladybird-test-repo.py`; ein Rezept im Paket `ladybird-libs` gibt es noch nicht (offen)): deutsche Meldung und „Neu laden“ statt weißer Fläche. Die Seite fragt die Adresse mit der WebUI-Nachricht `laden` ab und löst mit `neu_laden` ohne Adresse aus. Das Frontend ordnet die Nachricht über `ApplicationWebUI::view_id()` (im Patch ergänzt) ihrem Tab zu und antwortet nur, wenn dieser Tab selbst `about:absturz` zeigt und ein Ziel hat. Das Ziel gilt einmal und verfällt, sobald der Tab eine andere Seite fertig lädt oder geschlossen wird. Ein Fragment wie `about:absturz#file:///…` von einer fremden Seite bewirkt daher nichts, die Sperre Web→file bleibt. Stürzt die Absturzseite selbst ab, lädt das Frontend nichts neu (keine Schleife). Gastprobe KVM 1 und 4 vCPUs bestanden für den Stand vor dieser Härtung (Adresse im Fragment); der neue Stand ist noch nicht gebaut und nicht im Gast geprüft.
+`ui-zehos-13-absturzseite.patch` setzt `ui-zehos-1` bis `ui-zehos-12` voraus. Stürzt der WebContent-Prozess eines Tabs ab, merkt sich das Frontend die abgestürzte Adresse für diesen Tab (nur http, https, file) und lädt `about:absturz` (`zehos-seiten/absturz.html`; als `about-pages/absturz.html` liegt sie nur im Testrepo, `scripts/build-ladybird-test-repo.py`; ein Rezept im Paket `ladybird-libs` gibt es noch nicht (offen)): deutsche Meldung und „Neu laden“ statt weißer Fläche. Die Seite fragt die Adresse mit der WebUI-Nachricht `laden` ab und löst mit `neu_laden` ohne Adresse aus. Das Frontend ordnet die Nachricht über `ApplicationWebUI::view_id()` (im Patch ergänzt) ihrem Tab zu und antwortet nur, wenn dieser Tab selbst `about:absturz` zeigt und ein Ziel hat. Das Ziel verfällt, sobald der Tab eine andere Seite übernimmt (Commit) oder geschlossen wird; bis dahin wirkt „Neu laden“ auch ein zweites Mal (ui-zehos-15). Ein Fragment wie `about:absturz#file:///…` von einer fremden Seite bewirkt daher nichts, die Sperre Web→file bleibt. Stürzt die Absturzseite selbst ab, lädt das Frontend nichts neu (keine Schleife). Gebaut (result13, result14) und im Gast geprüft mit `scripts/test-ladybird-absturz-guest.py`, KVM 1 vCPU: Absturz, Neu laden, Fragment ohne Wirkung bestanden; 4 vCPUs nur für den Stand vor der Härtung (Adresse im Fragment). Neu laden nach Tabwechsel nicht geprüft.
+
+`ui-zehos-15-absturz-folge.patch` setzt `ui-zehos-1` bis `ui-zehos-14` voraus und härtet die Absturzseite nach: Das Frontend merkt sich je View, dass `about:absturz` lädt, bis die Seite übernommen ist. Stirbt auch der Ersatzprozess vorher (etwa bei Speichermangel), meldet Ladybird wieder die alte Adresse; der Tab bleibt dann stehen statt endlos neu zu laden. Das Ziel verfällt schon beim Commit einer anderen Seite (nicht erst, wenn sie fertig geladen ist), und `neu_laden` nimmt es nicht mehr weg. Nicht gebaut und nicht im Gast geprüft.
 
 ## Verlauf (Paket 4)
 
