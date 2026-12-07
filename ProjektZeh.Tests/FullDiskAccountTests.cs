@@ -196,6 +196,196 @@ public sealed class FullDiskAccountTests
         AssertMemoryIsStored();
     }
 
+    private FileService FilesOf(AccountService service, string name, string password, out UserSession session)
+    {
+        session = service.CreateSession();
+        Assert.IsTrue(service.PrepareLogin(session, name, password)().IsOK());
+        return new FileService(Path.GetDirectoryName(Full("quelle"))!, access: service.Access, session: session);
+    }
+
+    /// <summary>Der Eintrag von "quelle" (samt Freigabe fuer bob) oder "z" bleibt nur in der Datei zurueck.</summary>
+    private void LeaveOrphan(string operation)
+    {
+        Assert.IsTrue(accounts.Grant(admin, admin.HomeDirectory!, "bob", FilePermission.Read).IsOK());
+        if (operation == "rm") Break("schreiben");
+        else accounts.Saved = () => Break("schreiben");
+        if (operation == "cp") files.OpenTemporary = _ => throw new IOException(NoSpace);
+        var result = operation switch { "rm" => files.DeleteFile("quelle"), "mv" => files.MoveFile("quelle", "z"), _ => files.CopyFile("quelle", "z") };
+        Assert.AreEqual(operation != "cp", result.IsOK(), result.Message);
+        accounts.Saved = null;
+        files.OpenTemporary = null;
+        string orphan = operation == "cp" ? "z" : "quelle";
+        Assert.IsFalse(accounts.Access.Contains(Full(orphan)));
+        Assert.IsTrue(Reload().Access.Contains(Full(orphan)));
+    }
+
+    [DataTestMethod]
+    [DataRow("rm")]
+    [DataRow("mv")]
+    [DataRow("cp")]
+    public void UnsavedRemoval_IsSavedBeforePowerActionAndUnmountOrRefuses(string operation)
+    {
+        LeaveOrphan(operation);
+        Assert.IsFalse(accounts.Access.SavePendingRevocations(dataMounted: true, required: false).IsOK(), "Aushaengen");
+        var refused = accounts.Access.SavePendingRevocationsForPower(dataMounted: true, force: false, out _);
+        Assert.IsFalse(refused.IsOK(), "Energieaktion");
+        StringAssert.Contains(refused.Message, "Rechte geloeschter oder umbenannter Dateien");
+        Assert.IsTrue(accounts.Access.SavePendingRevocationsForPower(dataMounted: true, force: true, out string? lost).IsOK());
+        Assert.IsNotNull(lost);
+        Assert.IsTrue(accounts.IsReady);
+
+        Repair();
+        Assert.IsTrue(accounts.Access.SavePendingRevocationsForPower(dataMounted: true, force: false, out lost).IsOK());
+        Assert.IsNull(lost);
+        AssertMemoryIsStored();
+        Break("schreiben");
+        Assert.IsTrue(accounts.Access.SavePendingRevocations(dataMounted: true, required: true).IsOK(), "nichts mehr offen, kein Speichern");
+    }
+
+    [TestMethod]
+    public void UnsavedRemoval_AnyLaterSaveOrLockSettlesIt()
+    {
+        LeaveOrphan("rm");
+        Repair();
+        Assert.IsTrue(accounts.Grant(admin, admin.HomeDirectory!, "bob", FilePermission.Read | FilePermission.Write).IsOK());
+        Break("schreiben");
+        Assert.IsTrue(accounts.Access.SavePendingRevocations(dataMounted: true, required: true).IsOK());
+        Repair();
+        Assert.IsTrue(files.Touch("leer").IsOK());
+        Break("schreiben");
+        Assert.IsTrue(files.DeleteFile("leer").IsOK());
+        accounts.Lock();
+        Assert.IsTrue(accounts.Access.SavePendingRevocations(dataMounted: true, required: true).IsOK(), "der Stand ist verworfen, kein Ausschalten blockiert");
+    }
+
+    [DataTestMethod]
+    [DataRow("touch")]
+    [DataRow("write")]
+    [DataRow("mkdir")]
+    [DataRow("cp")]
+    [DataRow("mv")]
+    public void PowerLossAfterRemoval_OldGrantDoesNotReachTheNewFile(string operation)
+    {
+        LeaveOrphan("rm");
+        var restarted = Reload();
+        var again = FilesOf(restarted, "admin", "admin-password-123", out _);
+        var bobs = FilesOf(restarted, "bob", "bob-password-1234", out var bobAgain);
+        Assert.IsTrue(again.WriteText("andere", "geheim").IsOK());
+        Assert.IsTrue(restarted.Access.Contains(Full("quelle")), "noch verwaist");
+        Assert.IsNull(again.ReadText("quelle", allowMissing: true).Value);
+
+        // Ohne Platz scheitert nur das Anlegen; der Speicher bleibt gleich der Datei.
+        restarted.MetadataFiles.OpenTemporary = path => new FullStream(path, silent: false);
+        string before = restarted.Access.Serialize();
+        Assert.IsFalse(Create().IsOK());
+        Assert.AreEqual(before, restarted.Access.Serialize());
+        restarted.MetadataFiles.OpenTemporary = null;
+
+        var created = Create();
+        Assert.IsTrue(created.IsOK(), created.Message);
+        Assert.IsFalse(restarted.Access.Check(bobAgain, Full("quelle"), FilePermission.Read).IsOK());
+        Assert.IsFalse(bobs.ReadText("quelle").IsOK());
+        var third = Reload();
+        FilesOf(third, "bob", "bob-password-1234", out var bobThird);
+        Assert.IsFalse(third.Access.Check(bobThird, Full("quelle"), FilePermission.Read).IsOK(), "auch nach dem naechsten Neustart");
+        Assert.IsTrue(third.Access.Check(bobThird, admin.HomeDirectory ?? Path.GetDirectoryName(Full("quelle"))!, FilePermission.Read).IsOK(), "die Freigabe des Ordners bleibt");
+
+        ResultErr Create() => operation switch
+        {
+            "touch" => again.Touch("quelle"),
+            "write" => again.WriteText("quelle", "geheim"),
+            "mkdir" => again.CreateDirectory("quelle"),
+            "cp" => again.CopyFile("andere", "quelle"),
+            _ => again.MoveFile("andere", "quelle"),
+        };
+    }
+
+    [TestMethod]
+    public void PowerLossAfterFailedCopy_TargetNameIsFreeForEveryoneWithWriteAccess()
+    {
+        LeaveOrphan("cp");
+        Repair();
+        var restarted = Reload();
+        var again = FilesOf(restarted, "admin", "admin-password-123", out var adminAgain);
+        Assert.IsTrue(restarted.Grant(adminAgain, adminAgain.HomeDirectory!, "bob", FilePermission.Read | FilePermission.Write).IsOK());
+        var bobs = FilesOf(restarted, "bob", "bob-password-1234", out var bobAgain);
+        var copied = bobs.CopyFile("quelle", "z");
+        Assert.IsTrue(copied.IsOK(), copied.Message);
+        Assert.IsTrue(restarted.Access.IsOwner(Full("z"), bobAgain.UserId!));
+
+        // Eintraege vorhandener Dateien bleiben: bob hat Schreibrecht am Ordner, aber nicht an der Datei des Administrators.
+        Assert.IsFalse(bobs.WriteText("quelle", "fremd").IsOK());
+        Assert.IsFalse(bobs.CopyFile("z", "quelle").IsOK());
+        Assert.IsTrue(restarted.Access.IsOwner(Full("quelle"), adminAgain.UserId!));
+        Assert.IsTrue(again.WriteText("quelle", "neu").IsOK());
+        Assert.AreEqual("neu", bobs.ReadText("quelle").Value, "Ueberschreiben erhaelt die Freigabe");
+    }
+
+    [TestMethod]
+    public void RunningCopy_KeepsItsTargetEntryAlthoughTheFileIsMissing()
+    {
+        Assert.IsTrue(accounts.Grant(admin, admin.HomeDirectory!, "bob", FilePermission.Read | FilePermission.Write).IsOK());
+        var bobs = new FileService(admin.HomeDirectory!, access: accounts.Access, session: bob);
+        int during = 0;
+        var copying = new FileService(admin.HomeDirectory!, access: accounts.Access, session: admin)
+        {
+            AllocateBuffer = size =>
+            {
+                during++;
+                Assert.IsFalse(File.Exists(Full("ziel")));
+                Assert.IsFalse(bobs.Touch("ziel").IsOK());
+                Assert.IsFalse(bobs.CopyFile("quelle", "ziel").IsOK());
+                Assert.IsFalse(files.MoveFile("quelle", "ziel").IsOK());
+                Assert.IsTrue(accounts.Access.IsOwner(Full("ziel"), admin.UserId!));
+                return new byte[size];
+            },
+        };
+        var copied = copying.CopyFile("quelle", "ziel");
+        Assert.IsTrue(copied.IsOK(), copied.Message);
+        Assert.AreEqual(1, during);
+        Assert.AreEqual("x", files.ReadText("ziel").Value);
+        // Danach ist das Ziel kein laufendes mehr, auch nicht nach einem gescheiterten cp.
+        File.Delete(Full("ziel"));
+        Assert.IsTrue(bobs.Touch("ziel").IsOK());
+        Assert.IsTrue(files.DeleteFile("ziel").IsOK());
+        files.OpenTemporary = _ => throw new IOException(NoSpace);
+        Assert.IsFalse(files.CopyFile("quelle", "ziel").IsOK());
+        Assert.AreEqual(0, accounts.Access.CopyTargets.Count);
+    }
+
+    [TestMethod]
+    public void LostHome_StaysWithItsAccountAndADeletedOneIsFree()
+    {
+        string bobHome = bob.HomeDirectory!;
+        Assert.IsTrue(accounts.Grant(admin, bobHome, "admin", FilePermission.Read).IsOK());
+        Directory.Delete(bobHome);
+        Assert.IsTrue(files.CreateDirectory(bobHome).IsOK());
+        Assert.IsTrue(accounts.Access.IsOwner(bobHome, bob.UserId!));
+
+        // user del, dann rmdir ohne Platz zum Speichern und Stromausfall: Der Name ist wieder frei.
+        Assert.IsTrue(accounts.DeleteUser(admin, "bob").IsOK());
+        Break("schreiben");
+        Assert.IsTrue(files.DeleteDirectory(bobHome).IsOK());
+        var restarted = Reload();
+        FilesOf(restarted, "admin", "admin-password-123", out var adminAgain);
+        restarted.MetadataFiles.OpenTemporary = path => new FullStream(path, silent: false);
+        string before = restarted.Access.Serialize();
+        Assert.IsFalse(restarted.PrepareCreateUser(adminAgain, "bob", false, "bob-password-neu")().IsOK());
+        Assert.AreEqual(before, restarted.Access.Serialize());
+        restarted.MetadataFiles.OpenTemporary = null;
+        var created = restarted.PrepareCreateUser(adminAgain, "bob", false, "bob-password-neu")();
+        Assert.IsTrue(created.IsOK(), created.Message);
+
+        // home selbst ist fuer alle lesbar; neu angelegt muss es das bleiben.
+        string homes = Path.GetDirectoryName(bobHome)!;
+        Directory.Delete(homes, true);
+        var system = new FileService(root, access: restarted.Access, session: adminAgain);
+        Assert.IsTrue(system.CreateDirectory(homes).IsOK());
+        Assert.IsTrue(system.CreateDirectory(bobHome).IsOK());
+        FilesOf(restarted, "bob", "bob-password-neu", out var bobAgain);
+        Assert.IsTrue(restarted.Access.Check(bobAgain, bobHome, FilePermission.Write).IsOK());
+    }
+
     [TestMethod]
     public void NoSpaceForTheHomeOfANewAccount_RemovesTheAccountAgain()
     {
