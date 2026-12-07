@@ -5,7 +5,7 @@ Braucht ISO mit -p:ZehOSLinuxRun=true und ein Testrepo mit --with-frontend (fs.h
 Ablauf: (1) Menueknopf klicken -> Panel, Klick auf "Einstellungen" bzw. Strg+Komma -> Seite (Seitenkopf aendert sich).
 (2) Klick auf Dunkel: Leiste wird dunkel; Klick ins Feld, Startseite = fs.html, Enter. (3) Fenster schliessen, Ladybird neu starten:
 Leiste noch dunkel, Startseite zeigt fs.html (rot). (4) Esc -> Textshell, F4 -> Fenster.
-Grenzen: Suchmaschine nicht geprueft (Auswahlfeld), nur Hell->Dunkel; feste Punkte auf 1920x1080; Farbvergleich statt Pixelreferenz.
+Grenzen: Suchmaschine nicht geprueft (Radioknoepfe), nur Hell->Dunkel; feste Punkte auf 1920x1080; Farbvergleich statt Pixelreferenz.
 """
 
 import argparse
