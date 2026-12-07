@@ -1,8 +1,35 @@
 diff --git a/UI/ZehOS/Chrome.cpp b/UI/ZehOS/Chrome.cpp
-index ea0c6dff..00cbad43 100644
+index ea0c6dff..e6e8fe04 100644
 --- a/UI/ZehOS/Chrome.cpp
 +++ b/UI/ZehOS/Chrome.cpp
-@@ -247,8 +247,12 @@ bool Chrome::handle_key(Hub::View& view, Web::KeyEvent const& event)
+@@ -158,12 +158,16 @@ bool Chrome::handle_key(Hub::View& view, Web::KeyEvent const& event)
+         if (event.repeat)
+             return true;
+         if (key == Key_V) {
++            // ZehOS patch ui-zehos-19: Einfuegen kommt ggf. spaeter; bis dahin keine alte Liste mit Auswahl.
++            clear_suggestions();
+             if (on_paste) {
+                 on_paste([this](std::string_view text) {
+                     std::vector<uint32_t> code_points;
+                     for (auto code_point : Utf8View(StringView(text.data(), text.size())))
+                         code_points.push_back(code_point);
+                     m_bar.paste(code_points);
++                    // ZehOS patch ui-zehos-19: Liste zum eingefuegten Text neu bilden (alte Auswahl verwerfen).
++                    update_suggestions();
+                 });
+             }
+         } else if (auto copied = m_bar.copy(key == Key_X); !copied.empty() && on_copy) {
+@@ -172,6 +176,9 @@ bool Chrome::handle_key(Hub::View& view, Web::KeyEvent const& event)
+                 utf8.append_code_point(code_point);
+             on_copy(std::string_view(utf8.string_view().characters_without_null_termination(), utf8.string_view().length()));
+         }
++        // ZehOS patch ui-zehos-19: Strg+X aendert den Text, die Liste folgt.
++        if (key == Key_X)
++            update_suggestions();
+         return true;
+     }
+     if (m_bar.level() == ChromeLevel::P3 && key == Key_Comma && modifiers == Mod_Ctrl) {
+@@ -247,8 +254,12 @@ bool Chrome::handle_key(Hub::View& view, Web::KeyEvent const& event)
      else if (event.should_insert_text && event.code_point >= 32)
          bar_key = Key::Text;
  
@@ -15,7 +42,7 @@ index ea0c6dff..00cbad43 100644
      return result.consumed;
  }
  
-@@ -261,6 +265,8 @@ bool Chrome::handle_mouse(Hub::View& view, int x, int y, u8 zehos_event_type, u8
+@@ -261,6 +272,8 @@ bool Chrome::handle_mouse(Hub::View& view, int x, int y, u8 zehos_event_type, u8
              return true;
          if (handle_find_mouse(view, x, y, zehos_event_type, buttons))
              return true;
@@ -24,7 +51,7 @@ index ea0c6dff..00cbad43 100644
          if (handle_menu_mouse(x, y, zehos_event_type, buttons))
              return true;
          if (handle_download_mouse(x, y, zehos_event_type, buttons))
-@@ -285,6 +291,7 @@ bool Chrome::handle_mouse(Hub::View& view, int x, int y, u8 zehos_event_type, u8
+@@ -285,6 +298,7 @@ bool Chrome::handle_mouse(Hub::View& view, int x, int y, u8 zehos_event_type, u8
          return y >= 0 && y < height();
      }
      run(view, result.command);
@@ -32,7 +59,7 @@ index ea0c6dff..00cbad43 100644
      return result.consumed;
  }
  
-@@ -372,6 +379,7 @@ void Chrome::paint(u32* pixels, int width, int rows, int stride) const
+@@ -372,6 +386,7 @@ void Chrome::paint(u32* pixels, int width, int rows, int stride) const
          paint_tabs(pixels, width, rows, stride);
          paint_downloads(pixels, width, rows, stride);
          paint_menu(pixels, width, rows, stride);
@@ -40,7 +67,7 @@ index ea0c6dff..00cbad43 100644
          paint_find(pixels, width, rows, stride);
          paint_context_menu(pixels, width, rows, stride);
          return;
-@@ -388,6 +396,7 @@ void Chrome::paint(u32* pixels, int width, int rows, int stride) const
+@@ -388,6 +403,7 @@ void Chrome::paint(u32* pixels, int width, int rows, int stride) const
      paint_tabs(pixels, width, rows, stride);
      paint_downloads(pixels, width, rows, stride);
      paint_menu(pixels, width, rows, stride);
@@ -48,7 +75,7 @@ index ea0c6dff..00cbad43 100644
      paint_find(pixels, width, rows, stride);
      paint_context_menu(pixels, width, rows, stride);
  }
-@@ -434,6 +443,7 @@ void Chrome::dismiss()
+@@ -434,6 +450,7 @@ void Chrome::dismiss()
      close_menu();
      close_context_menu();
      m_find_focus = false;
@@ -56,7 +83,7 @@ index ea0c6dff..00cbad43 100644
  }
  
  bool Chrome::handle_tab_key(Web::KeyEvent const& event, TabCommand& command)
-@@ -1551,4 +1561,186 @@ void Chrome::paint_find(u32* pixels, int width, int rows, int stride) const
+@@ -1551,4 +1568,186 @@ void Chrome::paint_find(u32* pixels, int width, int rows, int stride) const
      Icons::draw(canvas, Icons::Icon::Close, close.x + 6, close.y + 6, theme.muted);
  }
  
