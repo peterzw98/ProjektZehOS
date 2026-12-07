@@ -730,7 +730,7 @@ Ein erster Desktoplauf je mit 1, 2 und 4 vCPUs scheiterte am Ersatzprogramm (VMw
 | Ladybird-Tabprobe, KVM, Sockets in `CLOSE-WAIT` am Ende | 4 CPUs: 27 | 1 und 4 CPUs: 0 |
 | Ladybird-Tabprobe, KVM, „Unable to resolve host“ | 4 CPUs: 0 | 1 und 4 CPUs: 0 |
 
-**Offen: die Abnahme unter VMware.** Die Tabprobe mit 2 und 4 vCPUs braucht eine frische NAT; die verbrauchten Sockets gibt erst ein Neustart der VMware-Netzdienste frei (`sudo vmware-networks --stop`, dann `--start`, bei ausgeschalteten VMs). Ein Versuch mit `bridged` statt NAT erhielt keine Adresse (kein einziger empfangener Frame).
+**Offen: die Abnahme unter VMware.** Die Tabprobe mit 2 und 4 vCPUs braucht eine frische NAT; die verbrauchten Sockets gibt erst ein Neustart der VMware-Netzdienste frei (`sudo vmware-networks --stop`, dann `--start`, bei ausgeschalteten VMs). Mit der verbrauchten NAT scheitert die Tabprobe auch mit der Korrektur (VMware, 4 vCPUs, 1 Lauf: 13-mal „Unable to resolve host“); dabei kamen vom DNS der NAT 0 von 104 Antworten, vom Host im selben Netz 104 von 104. Ein Versuch mit `bridged` statt NAT erhielt keine Adresse (kein einziger empfangener Frame).
 
 **Empfangsring.** Der Überlauf ist echt, aber ein eigenes Thema: Mit 10 Pingströmen zu je 500 Paketen je Sekunde gingen 0 von 10 000 verloren, mit 30 Strömen 56 % von 30 000. VMware zählt den Verlust weder in `MPC` noch in `RNBC` (beide 0), die Register taugen dort also nicht als Nachweis. 32 Deskriptoren und 10 ms Abstand ergeben rechnerisch 3200 Frames je Sekunde. Der Treiber fragt nur die Legacy-Leitung an; ob der MSI-X-Weg des Treiberbaukastens (`PciMessageInterruptSource`) mit der e1000e von VMware geht, ist **nicht geprüft**.
 
