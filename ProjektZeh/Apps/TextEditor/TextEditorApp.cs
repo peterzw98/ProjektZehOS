@@ -3,6 +3,7 @@ using System.IO;
 using ProjektZeh.Graphics;
 using ProjektZeh.Input;
 using ProjektZeh.Scheduling;
+using ProjektZeh.Shared;
 using ProjektZeh.Storage;
 using ProjektZeh.UI;
 
@@ -24,15 +25,22 @@ internal sealed class TextEditorApp : IApplication
     private readonly UiButton discard;
     private readonly UiButton saveClose;
     private string savedText = "";
-    // Vorhandene Datei, die nicht geladen werden konnte (kein UTF-8, zu gross): Speichern unter diesem Pfad wuerde sie leeren (#201).
+    // Datei, die nicht geladen werden konnte (kein UTF-8, zu gross, Auftrag abgebrochen): Speichern unter diesem Pfad wuerde sie leeren (#201).
     private string? unloadedPath;
     private string newline = "\n";
     private string status = "F3: oeffnen | F2: speichern | Tab: Fokus";
     private bool closing;
     private bool allowClose;
+    // Art des letzten Auftrags; gilt nur zusammen mit fileJob.IsBusy, weil nach einem Kontowechsel kein Rueckruf kommt.
+    private bool saving;
+    private bool closeAfterSave;
+    private bool redraw;
+    private bool IsSaving => saving && fileJob.IsBusy;
     public bool IsCloseRequested => allowClose;
     public bool IsDirty => !string.Equals(document.Text, savedText, StringComparison.Ordinal);
     public bool CloseConfirmationVisible => closing;
+    // Das Ergebnis eines Auftrags kommt ohne Eingabe: ein Bild anfordern, statt bis zum naechsten Halbsekundentakt zu warten.
+    public bool NeedsAnimation => redraw;
 
     public TextEditorApp(FileService files, UiPainter painter, string initialPath = "", BackgroundTaskService? fileTasks = null)
     {
@@ -43,11 +51,11 @@ internal sealed class TextEditorApp : IApplication
         document = new UiTextBox(FileService.MaximumTextLength, true, painter: painter);
         path.SetText(initialPath);
         load = new("Oeffnen", Load);
-        save = new("Speichern", Save);
+        save = new("Speichern", () => Save());
         clear = new("Neu", New);
         keep = new("Zurueck", () => { closing = false; panel.Focus(document); });
         discard = new("Verwerfen", () => { allowClose = true; closing = false; });
-        saveClose = new("Speichern", () => { if (SaveDocument()) { allowClose = true; closing = false; } });
+        saveClose = new("Speichern", () => Save(close: true));
         foreach (var item in new UiControl[] { path, load, save, clear, document }) panel.Add(item);
         foreach (var item in new UiControl[] { keep, discard, saveClose }) confirmation.Add(item);
         path.Submitted = Load;
@@ -62,36 +70,66 @@ internal sealed class TextEditorApp : IApplication
 
     public void Handle(InputEvent value)
     {
-        if (closing) { confirmation.Handle(value); return; }
+        if (closing)
+        {
+            // "Speichern" ist gewaehlt und nicht abbrechbar; nur losgelassene Tasten und Reset duerfen nicht verloren gehen.
+            if (!fileJob.IsBusy || value.Type is InputEventType.KeyUp or InputEventType.Reset) confirmation.Handle(value);
+            return;
+        }
+        // Beim Speichern bleibt nur das Dokument bedienbar: Ein neuer Pfad, dessen F3 abgelehnt wird, stuende sonst ueber dem alten Text.
+        path.Enabled = !fileJob.IsBusy;
+        document.Enabled = !fileJob.IsBusy || saving;
         if (value.Type == InputEventType.KeyDown && !value.IsRepeat && value.KeyCode == (byte)PhysicalKey.F2) Save();
         else if (value.Type == InputEventType.KeyDown && !value.IsRepeat && value.KeyCode == (byte)PhysicalKey.F3) Load();
         else panel.Handle(value);
     }
-    public void Update(long milliseconds) { }
+    public void Update(long milliseconds) { if (fileJob.Poll()) redraw = true; }
     public void Resize(int width, int height) => Layout(width, height);
 
     private void Load()
     {
+        if (RejectWhileBusy()) return;
         if (IsDirty) { status = "Ungespeichert: zuerst speichern oder Fenster schliessen."; return; }
-        // Virtuelle Dateien (Oeffnen aus dem Dateimanager) aus dem Erzeuger; Speichern dorthin lehnt FileService ab.
-        var result = files.ReadTextOrVirtual(path.Text);
-        if (!result.IsOK())
+        string target = path.Text;
+        string? previous = unloadedPath;
+        // Schon vor dem Auftrag: Auch wenn er nicht startet oder abgebrochen wird, ist der Inhalt der Datei nicht im Editor.
+        unloadedPath = target;
+        saving = false;
+        status = "Oeffne ...";
+        var started = fileJob.Start("Editor: oeffnen", () =>
         {
-            if (files.GetFileSize(path.Text).IsOK()) unloadedPath = files.ResolvePath(path.Text).Value;
-            status = result.Status.Message;
-            return;
-        }
-        unloadedPath = null;
-        string text = result.Value!;
-        newline = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
-        document.SetText(text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n'));
-        savedText = document.Text;
-        status = "Datei geoeffnet. F2: speichern";
-        panel.Focus(document);
+            // Virtuelle Dateien (Oeffnen aus dem Dateimanager) aus dem Erzeuger; Speichern dorthin lehnt FileService ab.
+            var result = files.ReadTextOrVirtual(target);
+            return (Result: result, Exists: result.IsOK() || files.GetFileSize(target).IsOK());
+        }, loaded =>
+        {
+            if (!loaded.Result.IsOK())
+            {
+                if (!loaded.Exists) unloadedPath = previous;
+                status = loaded.Result.Status.Message;
+                return;
+            }
+            unloadedPath = null;
+            string text = loaded.Result.Value!;
+            newline = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+            document.SetText(text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n'));
+            savedText = document.Text;
+            status = "Datei geoeffnet. F2: speichern";
+            panel.Focus(document);
+        }, error => status = error.Message);
+        if (!started.IsOK()) status = started.Message;
+    }
+
+    private bool RejectWhileBusy()
+    {
+        if (!fileJob.IsBusy) return false;
+        status = saving ? "Speichern laeuft noch ..." : "Oeffnen laeuft noch ...";
+        return true;
     }
 
     private void New()
     {
+        if (RejectWhileBusy()) return;
         if (IsDirty) { status = "Ungespeichert: zuerst speichern oder Fenster schliessen."; return; }
         document.SetText("");
         savedText = "";
@@ -101,27 +139,50 @@ internal sealed class TextEditorApp : IApplication
         panel.Focus(document);
     }
 
-    private void Save() => SaveDocument();
-    private bool SaveDocument()
+    private void Save(bool close = false)
     {
-        // Aufgeloest und ohne Gross-/Kleinschreibung (FAT): ./datei oder ein absoluter Pfad umgehen die Sperre nicht.
-        // Auf ext2 sperrt das auch eine andere Datei, die sich nur in der Schreibung unterscheidet; das ist gewollt vorsichtig.
-        if (unloadedPath != null && string.Equals(files.ResolvePath(path.Text).Value, unloadedPath, StringComparison.OrdinalIgnoreCase))
+        if (RejectWhileBusy()) return;
+        // Auf der Schleife festhalten: Waehrend des Speicherns darf weitergetippt werden.
+        string target = path.Text;
+        string text = document.Text;
+        string ending = newline;
+        string? unloaded = unloadedPath;
+        saving = true;
+        closeAfterSave = close;
+        status = "Speichere ...";
+        var started = fileJob.Start("Editor: speichern", () =>
         {
-            status = "Datei wurde nicht geladen und bleibt unveraendert; unter anderem Pfad speichern.";
-            return false;
-        }
-        string text = newline == "\n" ? document.Text : document.Text.Replace("\n", newline, StringComparison.Ordinal);
-        var result = files.WriteText(path.Text, text);
-        if (!result.IsOK()) { status = result.Message; return false; }
-        savedText = document.Text;
-        status = "Gespeichert. F3: erneut oeffnen";
-        return true;
+            // Aufgeloest und ohne Gross-/Kleinschreibung (FAT): ./datei oder ein absoluter Pfad umgehen die Sperre nicht.
+            // Auf ext2 sperrt das auch eine andere Datei, die sich nur in der Schreibung unterscheidet; das ist gewollt vorsichtig.
+            if (unloaded != null && files.ResolvePath(target).Value is { } resolved &&
+                string.Equals(resolved, files.ResolvePath(unloaded).Value, StringComparison.OrdinalIgnoreCase))
+                return ResultErr.CreateFailure(ResultCode.Failure, "Datei wurde nicht geladen und bleibt unveraendert; unter anderem Pfad speichern.");
+            return files.WriteText(target, ending == "\n" ? text : text.Replace("\n", ending, StringComparison.Ordinal));
+        }, result => FinishSave(result, text), error => FinishSave(error, text));
+        if (!started.IsOK()) FinishSave(started, text);
+    }
+
+    private void FinishSave(ResultErr result, string text)
+    {
+        if (result.IsOK()) savedText = text;
+        status = !result.IsOK() ? result.Message
+            : IsDirty ? "Gespeichert; neuere Aenderungen noch nicht. F2: speichern" : "Gespeichert. F3: erneut oeffnen";
+        if (!closeAfterSave) return;
+        closeAfterSave = false;
+        // Fragt bei ungespeichertem Text (Fehler oder weitergetippt) nach; nach einem Fehler bleibt das Fenster immer offen.
+        if (RequestClose() && result.IsOK()) allowClose = true;
     }
 
     public bool RequestClose()
     {
-        if (allowClose || !IsDirty) return true;
+        if (allowClose) return true;
+        if (IsSaving)
+        {
+            closeAfterSave = true;
+            status = "Speichere ... Das Fenster schliesst danach.";
+            return false;
+        }
+        if (!IsDirty) return true;
         panel.Handle(new(InputEventType.Reset));
         closing = true;
         confirmation.Focus(keep);
@@ -130,6 +191,7 @@ internal sealed class TextEditorApp : IApplication
 
     public void Draw(PixelSurface surface, int x, int y, int width, int height, bool active)
     {
+        redraw = false;
         Layout(width, height);
         surface.FillRectangle(x, y, width, height, UiPainter.Background);
         if (closing)
@@ -155,6 +217,8 @@ internal sealed class TextEditorApp : IApplication
 
     public void Close()
     {
+        // Ein angefordertes Speichern laeuft auch nach dem Schliessen (Abmeldung) zu Ende; abgebrochen wird nur das Oeffnen.
+        if (!IsSaving) fileJob.Close();
         panel.Handle(new(InputEventType.Reset));
         confirmation.Handle(new(InputEventType.Reset));
         document.SetText("");
