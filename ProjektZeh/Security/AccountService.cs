@@ -105,7 +105,7 @@ internal sealed class AccountService
         Func<string, int?>? directoryEntryLimit = null, string? securityDirectory = null, Func<IDisposable?>? tryBeginWrite = null)
     {
         this.tryBeginWrite = tryBeginWrite;
-        Access = new FileAccessControl(root, comparison, pathGuard, tryBeginWrite);
+        Access = new FileAccessControl(root, comparison, pathGuard, tryBeginWrite) { IsCurrentAccount = IsCurrentAccount };
         this.securityDirectory = securityDirectory ?? Access.RootDirectory;
         metadata = new FileService(this.securityDirectory, pathGuard: pathGuard, directoryEntryLimit: directoryEntryLimit, tryBeginWrite: tryBeginWrite);
         this.hasher = hasher;
@@ -386,6 +386,13 @@ internal sealed class AccountService
         Access.Assign(path, owner.Id);
         return Save();
     });
+
+    private bool IsCurrentAccount(UserSession session)
+    {
+        foreach (var account in accounts.Values)
+            if (account.Id == session.UserId) return account.Administrator == session.IsAdministrator;
+        return false;
+    }
 
     public bool IsAdmin(UserSession actor) => IsReady && actor.IsAdministrator && actor.UserId != null;
 

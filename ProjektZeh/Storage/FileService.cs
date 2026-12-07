@@ -612,20 +612,24 @@ internal sealed class FileService
             // Die neue Fassung liegt schon am Ziel, nur das Aufraeumen der Sicherung scheiterte: Die Datei existiert, ihre Rechte
             // bleiben; die Temp-Datei ist bereits umbenannt.
             if (state == ReplaceState.Committed) return ResultErr.CreateFromException(exception);
-            if (registered) access!.ForgetCreated(resolved.Value!);
-            if (backupRegistered) access!.ForgetCreated(resolved.Value! + ".bak");
-            if (temporaryCreated)
+            try
             {
-                try
+                if (temporaryCreated)
                 {
                     // shortcut: Bei ENOSPC bleibt der Stream in Cosmos 3.0.94 offen; nach Runtime-Update erneut pruefen.
                     temporaryStream!.Dispose();
                     File.Delete(temporaryPath!);
                 }
-                catch (Exception cleanupException) when (FileErrors.IsFileError(cleanupException))
-                {
-                    return ResultErr.CreateFromException(new AggregateException(exception, cleanupException));
-                }
+            }
+            catch (Exception cleanupException) when (FileErrors.IsFileError(cleanupException))
+            {
+                return ResultErr.CreateFromException(new AggregateException(exception, cleanupException));
+            }
+            finally
+            {
+                // Erst nach dem Loeschen: Auf voller Platte braucht das Speichern der Rechte den Platz der Temp-Datei.
+                if (registered) access!.ForgetCreated(resolved.Value!);
+                if (backupRegistered) access!.ForgetCreated(resolved.Value! + ".bak");
             }
 
             return ResultErr.CreateFromException(exception);
@@ -899,7 +903,8 @@ internal sealed class FileService
                 output?.Dispose();
                 if (!moving)
                 {
-                    if (access != null && !access.Contains(to))
+                    // Seit dem Vorbereiten koennen Freigaben, Konto oder Pfad (Symlink, Mount) sich geaendert haben.
+                    if (access != null && (!access.Contains(to) || !access.Check(ActiveSession!, to, FilePermission.Write, true).IsOK()))
                         throw new UnauthorizedAccessException("Rechte am Ziel wurden waehrend des Kopierens zurueckgenommen.");
                     if (File.Exists(to) || Directory.Exists(to)) throw new IOException("Das Ziel existiert bereits.");
                 }
@@ -914,11 +919,18 @@ internal sealed class FileService
             {
                 StorageLock.Run(() =>
                 {
-                    // Entstand waehrend des Kopierens eine Datei am Ziel, gehoert der Eintrag jetzt zu ihr.
-                    if (registered && !File.Exists(to) && !Directory.Exists(to)) access!.ForgetCreated(to);
-                    if (temporary == null) return;
-                    output?.Dispose();
-                    File.Delete(temporary);
+                    try
+                    {
+                        if (temporary == null) return;
+                        output?.Dispose();
+                        File.Delete(temporary);
+                    }
+                    finally
+                    {
+                        // Erst nach dem Loeschen: Auf voller Platte braucht das Speichern der Rechte den Platz der Temp-Datei.
+                        // Entstand waehrend des Kopierens eine Datei am Ziel, gehoert der Eintrag jetzt zu ihr.
+                        if (registered && !File.Exists(to) && !Directory.Exists(to)) access!.ForgetCreated(to);
+                    }
                 });
             }
             catch (Exception cleanupException) when (FileErrors.IsFileError(cleanupException))

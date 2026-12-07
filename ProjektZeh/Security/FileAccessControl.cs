@@ -27,6 +27,13 @@ internal sealed class FileAccessControl
     internal Func<ResultErr>? Persist { get; set; }
 
     /// <summary>
+    /// Gibt es das Konto der Sitzung noch, mit denselben Administratorrechten? Ein Dateiauftrag (#926) arbeitet mit einer Momentaufnahme,
+    /// die ein Loeschen des Kontos nicht abmeldet; sein neuer Eintrag mit der alten Kennung machte die Kontendatei unladbar. Laeuft unter
+    /// StorageLock; null nur ohne Kontenverwaltung (Hosttests).
+    /// </summary>
+    internal Func<UserSession, bool>? IsCurrentAccount { get; set; }
+
+    /// <summary>
     /// Speichern fuer <see cref="RegisterAdopted"/>: wie <see cref="Persist"/>, sperrt aber auch bei einem Schreibfehler nicht
     /// (Review #862, Befund 21). Ohne eigenen Weg gilt <see cref="Persist"/>.
     /// </summary>
@@ -77,6 +84,7 @@ internal sealed class FileAccessControl
         if ((permission & FilePermission.Write) != 0 && TryBeginWrite != null && writer == null)
             return ResultErr.CreateFailure(ResultCode.Failure, MigrationWriteGate.BusyMessage);
         if (!IsReady || session.UserId == null || !IsManagedPath(path)) return Denied();
+        if (IsCurrentAccount?.Invoke(session) == false) return Denied();
         if (!Guard(path, creating).IsOK()) return Denied();
         if (entries.TryGetValue(path, out var rights))
         {
@@ -383,10 +391,11 @@ internal sealed class FileAccessControl
         return false;
     }
 
-    // Nimmt einen Eintrag zurueck, dessen Datei nie entstanden ist; ohne gespeicherte Rechte bleibt alles gesperrt.
+    // Nimmt einen Eintrag zurueck, dessen Datei nie entstanden ist. Scheitert das Speichern (ein zweites cp belegt den letzten Platz), sperrt
+    // das nicht: Auf der Platte bleibt bis zum naechsten Speichern nur ein Eintrag ohne Datei, der Stand im Speicher ist der strengere.
     internal void ForgetCreated(string path)
     {
-        if (entries.Remove(path) && !(Persist?.Invoke() ?? Denied()).IsOK()) Lock();
+        if (entries.Remove(path)) (PersistAdopted ?? Persist)?.Invoke();
     }
 
     // Zielrechte vor der Umbenennung speichern: Nach einem Abbruch bleibt die Datei geschuetzt.

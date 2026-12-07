@@ -422,6 +422,167 @@ public sealed class ChunkedFileOperationTests
             Assert.IsTrue(reloaded.Access.Contains(Path.Combine(admin.HomeDirectory!, "t" + round)));
     }
 
+    private static PasswordHasher NewHasher() => new(bytes => RandomNumberGenerator.Fill(bytes));
+
+    /// <summary>Administrator "admin" und Konto "bob" in einer echten Kontendatei.</summary>
+    private (AccountService Accounts, UserSession Admin, UserSession Bob) CreateAccounts(bool bobIsAdministrator)
+    {
+        var accounts = new AccountService(root, NewHasher());
+        var admin = accounts.CreateSession();
+        var bob = accounts.CreateSession();
+        Assert.IsTrue(accounts.PrepareRecovery(admin, "admin", "admin-password-123")().IsOK());
+        Assert.IsTrue(accounts.PrepareCreateUser(admin, "bob", bobIsAdministrator, "bob-password-1234")().IsOK());
+        Assert.IsTrue(accounts.PrepareLogin(bob, "bob", "bob-password-1234")().IsOK());
+        return (accounts, admin, bob);
+    }
+
+    private FileAccessControl Reload()
+    {
+        var reloaded = new AccountService(root, NewHasher());
+        var loaded = reloaded.Load();
+        Assert.IsTrue(loaded.IsOK(), loaded.Message);
+        return reloaded.Access;
+    }
+
+    [DataTestMethod]
+    [DataRow("touch", true)]
+    [DataRow("touch", false)]
+    [DataRow("write", false)]
+    [DataRow("mkdir", true)]
+    [DataRow("cp", true)]
+    public void WaitingJobOfADeletedAccount_IsDeniedAndTheAccountFileStaysLoadable(string operation, bool cancellable)
+    {
+        var (accounts, admin, bob) = CreateAccounts(bobIsAdministrator: true);
+        var files = new FileService(admin.HomeDirectory!, access: accounts.Access, session: bob);
+        Assert.IsTrue(files.WriteText("quelle", "x").IsOK());
+        string target = Path.Combine(admin.HomeDirectory!, "neu");
+        var tasks = new BackgroundTaskService();
+        var job = new FileJob(files, tasks);
+        ResultErr? result = null;
+        StorageLock.Run(() =>
+        {
+            Assert.IsTrue(job.Start(operation, () => result = operation switch
+            {
+                "touch" => files.Touch("neu"),
+                "write" => files.WriteText("neu", "x"),
+                "mkdir" => files.CreateDirectory("neu"),
+                _ => files.CopyFile("quelle", "neu"),
+            }, _ => { }, _ => { }, cancellable).IsOK());
+            Assert.IsTrue(SpinWait.SpinUntil(() => StorageLock.HasWaiters, 5000), "Der Auftrag muss auf die Sperre warten.");
+            Assert.IsTrue(accounts.DeleteUser(admin, "bob").IsOK());
+        });
+        Assert.IsTrue(SpinWait.SpinUntil(() => tasks.Snapshot()[0].State == BackgroundTaskState.Completed, 5000));
+        Assert.IsFalse(result!.IsOK());
+        Assert.IsFalse(File.Exists(target) || Directory.Exists(target));
+        Assert.IsTrue(accounts.IsReady);
+        Assert.IsFalse(Reload().Contains(target));
+    }
+
+    [TestMethod]
+    public void SnapshotWithAdministratorRightsTheAccountNoLongerHas_IsDenied()
+    {
+        var (accounts, admin, bob) = CreateAccounts(bobIsAdministrator: false);
+        var stale = new UserSession(bob.UserId!, "bob", true, bob.HomeDirectory!);
+        Assert.IsFalse(accounts.Access.Check(stale, admin.HomeDirectory!, FilePermission.Read).IsOK());
+        Assert.IsTrue(accounts.Access.Check(bob, bob.HomeDirectory!, FilePermission.Write).IsOK());
+    }
+
+    [TestMethod]
+    public void AccountFileWithAnUnknownOwner_StaysLocked()
+    {
+        var (accounts, admin, _) = CreateAccounts(bobIsAdministrator: false);
+        accounts.Access.Assign(Path.Combine(root, "fremd"), Guid.NewGuid().ToString("N"));
+        Assert.IsTrue(accounts.Grant(admin, admin.HomeDirectory!, "bob", FilePermission.Read).IsOK(), "speichert den Eintrag");
+        Assert.IsFalse(accounts.Load().IsOK());
+        Assert.IsFalse(accounts.IsReady);
+    }
+
+    /// <param name="otherWriter">Ein zweiter Schreiber belegt den frei werdenden Platz: Auch dann bleiben die Konten offen.</param>
+    [DataTestMethod]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    [DataRow(false, false)]
+    [DataRow(false, true)]
+    public void FullDisk_FreesTheTemporaryFileBeforeSavingRights(bool copy, bool otherWriter)
+    {
+        var (accounts, _, bob) = CreateAccounts(bobIsAdministrator: false);
+        string home = bob.HomeDirectory!;
+        bool full = false;
+        // Solange die Temp-Datei liegt, hat auch die Kontendatei keinen Platz.
+        accounts.MetadataFiles.ReplaceMove = (from, to, overwrite) =>
+        {
+            if (full && (otherWriter || Directory.GetFiles(home, ".zehos-*.tmp").Length > 0)) throw new IOException("No space left on device");
+            File.Move(from, to, overwrite);
+        };
+        var files = new FileService(home, access: accounts.Access, session: bob)
+        {
+            OpenTemporary = path => new BlockStream(path, _ => full ? throw new IOException("No space left on device") : true),
+        };
+        Assert.IsTrue(files.WriteText("quelle", "x").IsOK());
+        // Der Rechteeintrag des Ziels passt noch, der Inhalt nicht mehr.
+        accounts.Saved = () => full = true;
+        var result = copy ? files.CopyFile("quelle", "kopie") : files.WriteText("kopie", "x");
+        StringAssert.Contains(result.Message, "No space left on device");
+        Assert.IsTrue(accounts.IsReady, "Eine volle Platte darf nicht alle Konten sperren.");
+        Assert.AreEqual("x", files.ReadText("quelle").Value);
+        CollectionAssert.AreEqual(new[] { Path.Combine(home, "quelle") }, Directory.GetFileSystemEntries(home));
+        Assert.IsFalse(accounts.Access.Contains(Path.Combine(home, "kopie")));
+        Assert.AreEqual(otherWriter, Reload().Contains(Path.Combine(home, "kopie")));
+    }
+
+    [DataTestMethod]
+    [DataRow("grant")]
+    [DataRow("delete")]
+    public void CopyFile_WriteRightWithdrawnMeanwhile_LeavesNothing(string how)
+    {
+        var (accounts, admin, bob) = CreateAccounts(bobIsAdministrator: false);
+        var own = new FileService(admin.HomeDirectory!, access: accounts.Access, session: admin);
+        string shared = Path.Combine(admin.HomeDirectory!, "geteilt");
+        Assert.IsTrue(own.CreateDirectory("geteilt").IsOK());
+        Assert.IsTrue(accounts.Grant(admin, admin.HomeDirectory!, "bob", FilePermission.Read).IsOK());
+        Assert.IsTrue(accounts.Grant(admin, shared, "bob", FilePermission.Read | FilePermission.Write).IsOK());
+        var files = new FileService(bob.HomeDirectory!, access: accounts.Access, session: bob);
+        Assert.IsTrue(files.WriteText("quelle", "x").IsOK());
+        files = new FileService(bob.HomeDirectory!, access: accounts.Access, session: bob)
+        {
+            OpenTemporary = path => new BlockStream(path, _ => how == "grant"
+                ? accounts.Grant(admin, shared, "bob", FilePermission.Read).IsOK()
+                : accounts.DeleteUser(admin, "bob").IsOK()),
+        };
+        files.BeginOperation(bob.Snapshot(), CancellationToken.None);
+        Assert.IsFalse(files.CopyFile("quelle", Path.Combine(shared, "kopie")).IsOK());
+        Assert.AreEqual(0, Directory.GetFileSystemEntries(shared).Length);
+        Assert.IsTrue(accounts.IsReady);
+        Assert.IsFalse(Reload().Contains(Path.Combine(shared, "kopie")));
+    }
+
+    [TestMethod]
+    public void SessionSnapshot_IsNeverHalfOfAnotherIdentity()
+    {
+        var session = new UserSession("a", "a", false, "a");
+        bool stop = false;
+        Thread other = new(() =>
+        {
+            while (!Volatile.Read(ref stop))
+            {
+                session.Logout();
+                session.Login("b", "b", true, "b");
+                session.Login("a", "a", false, "a");
+            }
+        });
+        other.Start();
+        string? torn = null;
+        for (int round = 0; round < 2_000_000 && torn == null; round++)
+        {
+            var copy = session.Snapshot();
+            if (copy.UserName != copy.UserId || copy.HomeDirectory != copy.UserId || copy.IsAdministrator != (copy.UserId == "b"))
+                torn = $"{copy.UserId}/{copy.UserName}/{copy.HomeDirectory}/{copy.IsAdministrator}";
+        }
+        Volatile.Write(ref stop, true);
+        other.Join();
+        Assert.IsNull(torn);
+    }
+
     private sealed class BlockStream(string path, Func<int, bool> onBlock) : FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1)
     {
         private int blocks;
