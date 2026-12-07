@@ -44,6 +44,7 @@ internal sealed class InteractiveSession(ShellService shell, Func<ShellService> 
         if (startDesktop) ToggleGraphics(input);
         while (true)
         {
+            FrameProfile.Shared.RecordLoop(System.Diagnostics.Stopwatch.GetTimestamp());
 #if ZEHOS_LINUX_RUN
             // Review #862, Befund 21: Nach einem Paketlauf mit Home dessen neue Dateien dem Konto zuordnen (sonst zeigt der Dateimanager
             // Downloads nicht). Hier, weil Konto und Rechteverwaltung nur auf dieser Schleife geändert werden.

@@ -103,6 +103,7 @@ public sealed class Kernel : Sys.Kernel
         messages = new MessageDemoService(tasks);
         systemLog = new SystemLog(128, GetElapsedMilliseconds, new SerialLogSink());
         // Lange Warte- oder Haltezeiten der Speicher-Sperre nur seriell melden: das Protokoll selbst schreibt keine Datei.
+        ProjektZeh.Graphics.FrameProfile.Report = text => Cosmos.Kernel.System.Diagnostics.Log.WriteString(text + "\n");
         StorageLock.Report = text => Cosmos.Kernel.System.Diagnostics.Log.WriteString("STORAGE " + text + "\n");
         ProjektZeh.Input.AppInputBuffer.Report = text => Cosmos.Kernel.System.Diagnostics.Log.WriteString(text + "\n");
         systemFiles = new CosmosSystemFiles(VersionText, GetElapsedMilliseconds, systemLog);
