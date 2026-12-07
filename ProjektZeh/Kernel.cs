@@ -92,6 +92,15 @@ public sealed class Kernel : Sys.Kernel
         false;
 #endif
     private readonly BackgroundTaskService tasks = new();
+    // Dateiauftraege (#926) getrennt von tasks: net, pkg und messages duerfen einem ls keinen Platz nehmen. Klasse Normal, weil ein
+    // verdraengter Worker die Speicher-Sperre haelt. Installer und Recovery bleiben synchron (null), dort haengt nichts an Threads.
+    private readonly BackgroundTaskService? fileTasks = CreateFileTasks();
+    private static BackgroundTaskService? CreateFileTasks() =>
+#if ZEHOS_INSTALLER || ZEHOS_RECOVERY
+        null;
+#else
+        new(body => ThreadStarter.TryStart(body, background: true, threadClass: ThreadClass.Normal, placement: ThreadPlacement.Workers));
+#endif
     private readonly CosmosNetworkService networkService = new();
     private readonly NetworkAutoConfiguration automaticNetwork;
     private CosmosClassScheduler scheduler = null!;
@@ -103,6 +112,7 @@ public sealed class Kernel : Sys.Kernel
         messages = new MessageDemoService(tasks);
         systemLog = new SystemLog(128, GetElapsedMilliseconds, new SerialLogSink());
         // Lange Warte- oder Haltezeiten der Speicher-Sperre nur seriell melden: das Protokoll selbst schreibt keine Datei.
+        ProjektZeh.Graphics.FrameProfile.Report = text => Cosmos.Kernel.System.Diagnostics.Log.WriteString(text + "\n");
         StorageLock.Report = text => Cosmos.Kernel.System.Diagnostics.Log.WriteString("STORAGE " + text + "\n");
         ProjektZeh.Input.AppInputBuffer.Report = text => Cosmos.Kernel.System.Diagnostics.Log.WriteString(text + "\n");
         systemFiles = new CosmosSystemFiles(VersionText, GetElapsedMilliseconds, systemLog);
@@ -172,15 +182,15 @@ public sealed class Kernel : Sys.Kernel
         Processes.LinuxHome.Revoke = (folder, name) =>
             accounts.Access.Revoke(folder, folder + System.IO.Path.DirectorySeparatorChar + name.Replace('/', System.IO.Path.DirectorySeparatorChar));
         Processes.LinuxHome.PollRevocations = ProcessLinuxRevocations;
+#endif
         // disk unmount: erst speichern, was noch vorgemerkt ist; scheitert das, bleibt /data eingehaengt und laesst sich aufraeumen.
         storage.BeforeUnmount = SaveRevocationsBeforeUnmount;
-#endif
         interactive = new InteractiveSession(CreateShell(desktopIdentity), () => CreateTerminalShell(desktopIdentity),
             () => new FileService(desktopIdentity.HomeDirectory ?? systemPaths.StartDirectory, access: accounts.Access, session: desktopIdentity,
                 diskSpace: CosmosSystemInfo.DiskSpace, directoryEntryLimit: CosmosDirectoryEntryLimit.ForDirectory,
                 virtualSource: systemFiles.Produce, isRegularFile: CosmosSystemFiles.IsRegularFile),
             output, GetElapsedMilliseconds, systemLog, accounts, desktopIdentity, new CosmosSystemInfo(storage, VersionText, topology).Sections,
-            ListNativeApplications, () => networkService.Status);
+            ListNativeApplications, () => networkService.Status, fileTasks);
     }
 
     /// <summary>
@@ -377,9 +387,10 @@ public sealed class Kernel : Sys.Kernel
 #endif
     }
 
+#endif
     /// <summary>
-    /// disk unmount: erst speichern, was noch vorgemerkt ist; scheitert das, bleibt /data eingehaengt und laesst sich aufraeumen. Die
-    /// Protokollzeile belegt in der Gastprobe, dass dieser Weg gespeichert hat (Review #862, Befund 3).
+    /// disk unmount: erst speichern, was noch vorgemerkt oder nach rm, mv oder cp ungesichert ist; scheitert das, bleibt /data eingehaengt
+    /// und laesst sich aufraeumen. Die Protokollzeile belegt in der Gastprobe, dass dieser Weg gespeichert hat (Review #862, Befund 3).
     /// </summary>
     private ResultErr SaveRevocationsBeforeUnmount()
     {
@@ -394,7 +405,6 @@ public sealed class Kernel : Sys.Kernel
 #endif
     }
 
-#endif
     // Nach jedem Einbinden, beim Boot wie bei disk mount: halbe Installationen abschliessen oder entfernen.
     private void ReconcilePackages()
     {
@@ -413,7 +423,10 @@ public sealed class Kernel : Sys.Kernel
     {
         var files = new FileService(identity.HomeDirectory ?? systemPaths.StartDirectory, access: accounts.Access, session: identity,
             diskSpace: CosmosSystemInfo.DiskSpace, directoryEntryLimit: CosmosDirectoryEntryLimit.ForDirectory,
-            virtualSource: systemFiles.Produce, isRegularFile: CosmosSystemFiles.IsRegularFile);
+            virtualSource: systemFiles.Produce, isRegularFile: CosmosSystemFiles.IsRegularFile)
+        {
+            TryBeginCopy = () => AppStorageGate.TryBeginCopy(systemPaths.Profile == PathProfile.Root),
+        };
         var network = new NetworkShellCommands(networkService, tasks, () => accounts.IsAdmin(identity),
             text => Cosmos.Kernel.System.Diagnostics.Log.WriteString("NET " + text + "\n"), () => identity.Generation);
         var packageCommands = new PackageShellCommands(packages, packages2, url => new CosmosHttpsPackageSource(url), path => files.IsVirtualPath(path)
@@ -477,7 +490,8 @@ public sealed class Kernel : Sys.Kernel
 #endif
         ], systemLog, GetAvailableUptime,
             VersionText,
-            command => accounts.Authorize(identity, command), files: files, getMemory: CosmosSystemInfo.MemoryText, getSessionGeneration: () => identity.Generation);
+            command => accounts.Authorize(identity, command), files: files, getMemory: CosmosSystemInfo.MemoryText, getSessionGeneration: () => identity.Generation,
+            fileTasks: fileTasks);
         shell.TakeJobProgress = packageCommands.TakeProgress;
 #if ZEHOS_ROOT_MIGRATION
         shell.TakeJobResult = () => network.TakeResult() ?? packageCommands.TakeResult() ?? migration.TakeResult();
@@ -635,6 +649,8 @@ public sealed class Kernel : Sys.Kernel
 #endif
         // Worker fuer Hintergrundaufgaben jetzt anlegen: spaetere Thread-Starts scheitern nach Dateilast (nativer Heap zerstueckelt).
         LogWorkerStart($"{BackgroundTaskService.BootWorkers} Aufgaben-Worker", tasks.StartWorkers());
+        // Zwei genuegen fuer ein ls neben einem cp; mehr waechst bei Bedarf.
+        if (fileTasks != null) LogWorkerStart("2 Datei-Worker", fileTasks.StartWorkers(2));
         LogWorkerStart("Kennwort-Worker", ShellService.StartPasswordWorker());
 #if ZEHOS_LINUX_RUN
         // Langlaeufer beim Boot anlegen, solange der Heap noch frei von Netz- und App-Muell ist; spaeter nur wiederverwenden.
@@ -744,7 +760,7 @@ public sealed class Kernel : Sys.Kernel
     }
 
 #endif
-    /// <param name="force">Nur shutdown/reboot --force: uebergeht ungesicherte Ruecknahmen (nur mit Linux-Lauf); alles andere verweigert weiter.</param>
+    /// <param name="force">Nur shutdown/reboot --force: uebergeht ungesicherte Dateirechte; alles andere verweigert weiter.</param>
     /// <param name="reportLoss">Bekommt den Satz fuer die Shell, wenn dabei etwas verloren geht.</param>
     private ResultErr PreparePowerAction(bool force = false, Action<string>? reportLoss = null)
     {
@@ -773,10 +789,18 @@ public sealed class Kernel : Sys.Kernel
 #endif
             return ResultErr.CreateFailure(ResultCode.Failure, "Hintergrundaufgaben laufen noch; Energieaktion abgebrochen.");
         }
+        // Vor Ruecknahmen und Aushaengen; bis dahin startet nichts Neues, weil nur diese Schleife Dateiauftraege startet.
+        if (fileTasks?.StopAll(2000) == false)
+        {
+#if !ZEHOS_INSTALLER
+            StartAutomaticNetwork();
+#endif
+            return ResultErr.CreateFailure(ResultCode.Failure, "Dateioperation laeuft noch; erneut versuchen.");
+        }
         bool forcedLoss = false; // --force hat ungesicherte Ruecknahmen uebergangen: das Aushaengen darf nicht noch einmal daran scheitern
         string? lostRevocations = null; // Ursache des Verlusts; gemeldet erst, wenn die Energieaktion danach wirklich vorbereitet ist
-#if ZEHOS_LINUX_RUN
-        // Vorgemerkte Ruecknahmen leben nur im Speicher: vor dem Ausschalten einmal ohne Drossel verarbeiten und speichern, sonst gaelte
+        // Vorgemerkte Ruecknahmen und nach rm, mv oder cp auf voller Platte ungesicherte Eintraege (#926, in jedem Bau) leben nur im
+        // Speicher: vor dem Ausschalten einmal ohne Drossel verarbeiten und speichern, sonst gaelte
         // nach dem Neustart die alte Freigabe fuer den neuen Inhalt. Solange sie ungesichert sind (Speichern scheitert, /data fehlt,
         // Verwaltung gesperrt), bricht die Energieaktion ab und die Shell nennt den Grund (Review #862, Nachreview d0251df64).
         // Erst nach StopAll und direkt vor dem Aushaengen: Was ein Programm bis hierher noch umbenennt, ist dabei. Ein Programm mit Home
@@ -809,7 +833,6 @@ public sealed class Kernel : Sys.Kernel
 #endif
             return revocations;
         }
-#endif
         ResultErr unmounted;
 #if ZEHOS_ROOT_MIGRATION
         // Nach gescheitertem Zurueckhaengen haengt /data hoechstens ueber den Lese-Wrapper; dort ist nichts zu schreiben, und
@@ -836,7 +859,7 @@ public sealed class Kernel : Sys.Kernel
         if (unmounted.IsOK() && lostRevocations != null)
         {
             systemLog.Error("Storage", $"Energieaktion mit --force trotz ungesicherter Ruecknahmen; danach gelten die alten Freigaben: {lostRevocations}");
-            reportLoss?.Invoke($"Achtung: Zurueckgenommene Freigaben in Downloads liessen sich nicht speichern ({lostRevocations}). Die Vormerkung geht verloren, die alte Freigabe gilt nach dem Neustart.");
+            reportLoss?.Invoke($"Achtung: Geaenderte Dateirechte liessen sich nicht speichern ({lostRevocations}). Die Aenderung geht verloren, die alte Freigabe gilt nach dem Neustart.");
         }
         return unmounted;
     }

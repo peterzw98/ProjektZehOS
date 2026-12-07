@@ -17,7 +17,7 @@ Die zusätzliche Gastprüfung lief mit `q35`, CPU `max`, 512 MiB RAM, Standard-V
 
 Der Ablauf wurde nochmals mit einer durch den eingecheckten Helfer erzeugten vollen Kopie ausgeführt. Das Ausgangsimage blieb SHA256-gleich: `dfc5eb8fb87afc19d7343feaaed1c90decad326201bb1829da4f2f74b8f256b0`. Dieser Hash beschreibt nur die lokale Probe, keine herunterzuladende Referenzdatei.
 
-**Offen:** VMware und echte Hardware wurden hierbei nicht geprüft. Das bestehende VMware-Profil besitzt kein Datenlaufwerk. Es wird keine Sicherheit bei Stromausfall behauptet. Die synchronen Dateioperationen können die kooperative Desktop-Schleife weiterhin anhalten; die Entkopplung bleibt Gegenstand von 3.5 und 6a.
+**Offen:** VMware und echte Hardware wurden hierbei nicht geprüft. Das bestehende VMware-Profil besitzt kein Datenlaufwerk. Es wird keine Sicherheit bei Stromausfall behauptet. Die damals synchronen Dateioperationen konnten die kooperative Desktop-Schleife anhalten; die Entkopplung steht im [Abschnitt zu #926](#desktop-schleife-bei-großen-dateioperationen-926).
 
 ## Wiederholen mit einer isolierten Testplatte
 
@@ -57,3 +57,33 @@ Die Hostprüfungen des Helfers decken die vollständige Clusterkette, Dateierhal
 python3 -m unittest discover -s scripts/tests -v
 dotnet test ProjektZeh.Tests/ProjektZeh.Tests.csproj --configuration Release -warnaserror
 ```
+
+## Desktop-Schleife bei großen Dateioperationen (#926)
+
+Dateibefehle der Shell, Dateimanager und Texteditor führen ihre Dateioperationen seit #926 auf eigenen Workern aus (`FileJob`); die Schleife holt nur das Ergebnis ab. `cp` und Listen geben `StorageLock` zwischen kurzen Abschnitten frei, damit auch die verbleibenden Zugriffe der Schleife nur kurz warten.
+
+`frametimes on` misst den Anteil `schleife` (Abstand zweier Schleifenrunden); `frametimes off` schreibt die Zusammenfassung zusätzlich auf die serielle Schnittstelle (`FRAMETIMES Anteile ...`). Festgelegte Grenze: **p95 ≤ 25 ms, Maximum ≤ 150 ms**.
+
+```sh
+ZEHOS_QEMU_SMP=1 python3 scripts/test-desktop-storage-guest.py --iso <ISO>   # ebenso mit 4; --steps 1,3 wählt Schritte
+```
+
+Das Skript belegt je Schritt eine eigene Wegwerfplatte; die acht Schritte stehen in seinem Kopf. Ob `cp` im entscheidenden Moment läuft (Strg+C, `disk unmount`, Abmeldung, `shutdown`), belegen die Schreibzähler von QEMU; ohne diesen Beleg scheitert der Schritt.
+
+Messung am 7. Dezember 2026 mit einer früheren Fassung des Skripts (fünf statt vier gemessene `cp`), normaler Release-Bau, QEMU/KVM, q35, 512 MiB, AHCI, FAT32-Wegwerfplatte, Host nicht exklusiv. Schritt 1 lief zweimal (ruhigerer Host; daneben weitere Gäste), Schritt 2 steht mit dem Lauf neben weiteren Gästen. Werte p95 / Maximum in Millisekunden:
+
+| Last | 1 CPU | 4 CPUs | vorher (ein Lauf je Zelle) |
+| --- | --- | --- | --- |
+| Fünfmal `cp` 64 MiB, im anderen Terminal laufend `echo` und `ls` (500 Einträge) | 10,7 / 21,7; 20,0 / 60,0 | 10,1 / 20,0; 11,5 / 40,2 | Maximum 18 353 (1 CPU) und 16 411 (4 CPUs): Stillstand für ein `cp` |
+| Dateimanager öffnet einen Ordner mit 500 Dateien (fünf zugeordnet und sichtbar), danach `echo` in einem Terminal | 17,1 / 30,5 | 11,8 / 40,1 | nicht vergleichbar gemessen |
+| Dauer je `cp` in Zeile 1 | 9,7 s; 31 s | 3,3 s; 7,0 s | 18,4 s und 16,4 s ohne Eingabe daneben |
+
+Die Dauer hängt stark von der Last ab: Wartet ein anderer Thread auf `StorageLock`, pausiert `cp` nach jedem Block, und mit einer CPU kostete das dauernde `ls` daneben auf belastetem Host bis zu 31 s je Kopie. Das bevorzugt bewusst die Bedienung. Die Messung „vorher“ lief auf `058215363` mit nur dem Messanteil.
+
+Weitere Schritte, mit 1 und 4 CPUs bestanden: Strg+C während `cp` (kein Ziel, keine `.tmp`); volle Platte (sechs fertige Kopien SHA-256-gleich, danach `No space left on device`, Terminal bedienbar, Original unverändert); ohne Laufwerk; `disk unmount` aus einem zweiten Terminal während `cp` wird mit `StorageBusy` („Kopieren laeuft“) abgelehnt; `shutdown` und Abmelden während `cp` hinterlassen kein Ziel. Nach jedem Schritt mit geschriebenen Daten ist `fsck.fat -n` ohne Befund.
+
+**Weiterhin auf der Schleife** (synchron, kann die Anzeige anhalten): Einstellungen laden und speichern samt eigenem Hintergrundbild (bis 16 MiB, hochgerechnet etwa 0,25 s Lesen plus Dekodieren), Programm laden bei `run <datei>` (bis 128 MiB, hochgerechnet etwa 2 s), Nacharbeit nach Paketläufen mit Home, `disk`, `update install`, Kontobefehle und die Datenträgeransicht des Taskmanagers. Neben einem `cp` warten sie nur auf einen Block (256 KiB), nicht auf die ganze Datei.
+
+**Grenzen:** `rm`, `mv`, Schreiben und Ersetzen sind je ein Abschnitt und nach Beginn nicht abbrechbar. `rm` von 64 MiB hielt die Sperre bei der Voruntersuchung 1,6 bis 4,9 s; so lange wartet auch jeder Zugriff der Schleife auf die Platte. Überschreitet so ein Schritt beim Ausschalten zwei Sekunden, bricht die Energieaktion mit einer Meldung ab. Ändert sich die Quelle während `cp` bei gleicher Länge, fällt das nicht auf. Recovery- und Installer-Bau bleiben synchron.
+
+**Offen:** VMware, echte Hardware, TCG und derselbe Ablauf auf ext2. Die allgemeine Sperrprobe (`test-storage-ext2-root.py --diagnose-run` 14 und 15) besteht mit 4 CPUs im Gast auch mit der geänderten `StorageLock`.

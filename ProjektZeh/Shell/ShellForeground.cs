@@ -71,10 +71,16 @@ internal sealed partial class ShellService
     private void InterruptForeground(ITextOutput output)
     {
         var program = foreground!;
+        ClearQueue();
         if (!program.IsInterrupted)
         {
             output.WriteLine("^C");
             program.Interrupt();
+            return;
+        }
+        if (!program.CanDetach)
+        {
+            output.WriteLine("Wird noch beendet ...");
             return;
         }
         // Zweiter Abbruch: Das Programm haengt an einer Stelle ohne Abbruchpruefung. Das Fenster wird wieder frei; ein neues run

@@ -28,7 +28,7 @@ internal sealed class DisplayService
 
     public DisplayService(Func<ShellService> createShell, Func<FileService> createFiles, InputService input,
         TaskManagerSection[] sections, DesktopSession session, Func<Apps.ExternalApplication[]>? listExternal = null,
-        Func<NetworkStatus>? getNetwork = null)
+        Func<NetworkStatus>? getNetwork = null, BackgroundTaskService? fileTasks = null)
     {
         this.input = input;
         canvas = Canvas.GetFullScreen();
@@ -40,7 +40,7 @@ internal sealed class DisplayService
         Display = new DisplaySettings(current, ReadModes(current), SetMode, () => new(canvas.Width, canvas.Height));
         var font = CosmosGermanFont.Default;
         desktop = new Desktop(canvas.Width, canvas.Height, font.Data, font.Width, font.Height, createShell, createFiles,
-            Display, sections, session, listExternal, getNetwork);
+            Display, sections, session, listExternal, getNetwork, fileTasks: fileTasks);
         SyncInput();
     }
 
@@ -75,6 +75,7 @@ internal sealed class DisplayService
     }
 
     public void Suspend() => desktop.Suspend();
+    public void CloseWindows() => desktop.Windows.CloseAll();
 
     public void Render(InputService pointer, long milliseconds)
     {

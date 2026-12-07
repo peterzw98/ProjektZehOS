@@ -4,6 +4,8 @@ using System.Globalization;
 using System.IO;
 using ProjektZeh.Graphics;
 using ProjektZeh.Input;
+using ProjektZeh.Scheduling;
+using ProjektZeh.Shared;
 using ProjektZeh.Storage;
 using ProjektZeh.Storage.Virtual;
 using ProjektZeh.UI;
@@ -18,7 +20,10 @@ internal sealed class FileManagerApp : IApplication
     private const int MaximumSizedEntries = 256;
     private const string ReadOnlyMessage = "/proc, /sys und /dev sind nur lesbar.";
     private enum NameMode { None, NewFolder, Rename }
+    private enum Work { Load, Preview, Write }
+    private sealed record DirectoryView(string Location, FileEntry[] Entries, long[] Sizes, string Details);
     private readonly FileService files;
+    private readonly FileJob fileJob;
     private readonly Func<string, bool> edit;
     private readonly UiPainter painter;
     private readonly UiPanel panel = new();
@@ -38,6 +43,23 @@ internal sealed class FileManagerApp : IApplication
     private readonly string[] placePaths;
     private readonly List<string> history = [];
     private int historyIndex = -1;
+    // Verlaufsstelle des laufenden oder vorgemerkten Ladens, damit zweimal Zurueck auch waehrenddessen zwei Schritte geht; sonst historyIndex.
+    private int wantedIndex = -1;
+    // Ort dazu: "Hoch" zaehlt ab hier, sonst ginge zweimal Hoch waehrend des Ladens nur eine Ebene.
+    private string wantedLocation;
+    // Stand des Pfadfelds beim Anfordern des Ladens; was seitdem getippt wurde, ueberschreibt das Ergebnis nicht.
+    private int pathRevision;
+    // Letzter angezeigter normaler Ort. FileService.CurrentDirectory gehoert dem Auftrag und kann nach einem Abbruch schon weiter sein.
+    private string directory;
+    // Art und Text des laufenden Auftrags; gelten nur, solange fileJob belegt ist.
+    private Work running;
+    private string runningText = "";
+    // Genau eine vorgemerkte Aktion (#926): das letzte Navigationsziel oder ein Schreibauftrag, der auf eine Vorschau wartet.
+    private (bool IsWrite, string Text, Action Start)? next;
+    private bool previewWanted;
+    // Ergebnis einer Schreibaktion; bleibt ueber das folgende Neuladen stehen.
+    private string outcome = "";
+    private bool redraw;
     private FileEntry[] entries = [];
     private long[] sizes = [];
     private string status = "";
@@ -46,16 +68,18 @@ internal sealed class FileManagerApp : IApplication
     private string? renameSource;
     private NameMode naming;
     private int listColumns;
-    // Ort in /proc, /sys oder /dev: liegt ausserhalb von FileService.CurrentDirectory, das unveraendert der letzte normale Ort bleibt.
+    // Ort in /proc, /sys oder /dev; directory bleibt dabei der letzte normale Ort.
     private string? virtualLocation;
     private string header = "Name";
     private long now;
     private int width = 796;
     private int height = 526;
 
-    public FileManagerApp(FileService files, UiPainter painter, Func<string, bool> edit)
+    public FileManagerApp(FileService files, UiPainter painter, Func<string, bool> edit, BackgroundTaskService? fileTasks = null)
     {
         this.files = files;
+        directory = wantedLocation = files.CurrentDirectory;
+        fileJob = new(files, fileTasks);
         this.painter = painter;
         this.edit = edit;
         path = new UiTextBox(1024, painter: painter);
@@ -69,7 +93,7 @@ internal sealed class FileManagerApp : IApplication
         newFolder = new("Ordner neu", () => BeginNaming(NameMode.NewFolder));
         rename = new("Umbenennen", () => BeginNaming(NameMode.Rename));
         delete = new("Loeschen", DeleteSelected);
-        placePaths = [files.CurrentDirectory, "/data", "/proc", "/sys", "/dev"];
+        placePaths = [directory, "/data", "/proc", "/sys", "/dev"];
         places.SetItems(["Persoenlich", "Laufwerk", "System (/proc)", "System (/sys)", "Geraete (/dev)"]);
         places.Icons = [AppIcon.Files, AppIcon.Files, AppIcon.Files, AppIcon.Files, AppIcon.Files];
         places.Activated = () => { if (places.SelectedIndex >= 0) LoadDirectory(placePaths[places.SelectedIndex], true); };
@@ -82,7 +106,14 @@ internal sealed class FileManagerApp : IApplication
         Layout(width, height);
     }
 
-    public void Start() => LoadDirectory(files.CurrentDirectory, true);
+    public void Start() => LoadDirectory(directory, true);
+
+    /// <summary>Esc bricht das Laden ab, statt den Desktop zu verlassen.</summary>
+    public bool CapturesEscape => Busy;
+    /// <summary>Ein eingetroffenes Ergebnis sofort zeigen statt erst mit dem naechsten Halbsekundenbild.</summary>
+    public bool NeedsAnimation => redraw;
+    // Eine Vorschau allein sperrt nichts: Sie weicht jeder anderen Aktion.
+    private bool Busy => fileJob.IsBusy && (running != Work.Preview || next != null);
 
     public void Handle(InputEvent value)
     {
@@ -90,8 +121,12 @@ internal sealed class FileManagerApp : IApplication
         {
             switch ((PhysicalKey)value.KeyCode)
             {
-                case PhysicalKey.F5: LoadDirectory(virtualLocation ?? files.CurrentDirectory, false); return;
+                case PhysicalKey.Escape when Busy: Abort(); return;
+                case PhysicalKey.F5: if (!Busy) LoadDirectory(Location, false); return;
                 case PhysicalKey.F2 when naming == NameMode.None && panel.Focused == list: BeginNaming(NameMode.Rename); return;
+                // Nur neue Tastendruecke: Eine in einem Textfeld gehaltene Taste wirkt sonst auf die Liste, sobald ein Auftrag den Fokus dorthin
+                // gibt, und gehaltenes Entf bestaetigte seine eigene Rueckfrage.
+                case PhysicalKey.Delete or PhysicalKey.Backspace when value.IsRepeat && panel.Focused == list: return;
                 case PhysicalKey.Delete when naming == NameMode.None && panel.Focused == list: DeleteSelected(); return;
                 case PhysicalKey.Backspace when panel.Focused == list: LoadDirectory("..", true); return;
                 case PhysicalKey.Escape when naming != NameMode.None: EndNaming("Abgebrochen."); return;
@@ -106,101 +141,192 @@ internal sealed class FileManagerApp : IApplication
         ShowPreview();
     }
 
-    public void Update(long milliseconds) => now = milliseconds;
+    public void Update(long milliseconds)
+    {
+        now = milliseconds;
+        if (!fileJob.IsBusy) return;
+        bool delivered = fileJob.Poll();
+        // Laeuft noch, oder der Rueckruf hat schon den naechsten Auftrag gestartet.
+        if (fileJob.IsBusy) { redraw |= delivered; return; }
+        redraw = true;
+        var pending = next;
+        next = null;
+        // Verfallen (Kontowechsel): Vorgemerktes stammt ebenfalls vom alten Konto.
+        if (!delivered) { previewWanted = false; outcome = ""; }
+        else if (pending != null) pending.Value.Start();
+        else if (previewWanted) ShowPreview();
+        RefreshActions();
+    }
+
     public void Resize(int newWidth, int newHeight) => Layout(newWidth, newHeight);
 
     private void Navigate(int direction)
     {
-        int target = historyIndex + direction;
-        if (target < 0 || target >= history.Count) return;
-        // Vor dem Laden setzen, damit Zurueck/Vor den neuen Stand anzeigen; ein Fehler stellt den alten wieder her.
-        int previous = historyIndex;
-        historyIndex = target;
-        if (!LoadDirectory(history[target], false)) historyIndex = previous;
+        int target = wantedIndex + direction;
+        if (target >= 0 && target < history.Count) LoadDirectory(history[target], false, target);
     }
 
-    /// <summary>Angezeigter Ort (virtuell oder normal) und Statuszeile, fuer Tests.</summary>
-    internal string Location => virtualLocation ?? files.CurrentDirectory;
-    internal string Status => status;
+    /// <summary>Angezeigter Ort (virtuell oder normal), Statuszeile und Vorschau, fuer Tests.</summary>
+    internal string Location => virtualLocation ?? directory;
+    internal string Status => !Busy ? status : next?.Text ?? runningText;
+    internal string PreviewText => preview.Text;
 
-    internal bool LoadDirectory(string destination, bool remember)
+    /// <param name="index">Stelle im Verlauf, zu der Zurueck/Vor fuehrt; sonst die angezeigte.</param>
+    internal void LoadDirectory(string destination, bool remember, int index = -1)
     {
-        if (virtualLocation != null || files.IsVirtualPath(destination))
-        {
-            // Hostpfade wie C:\... (Windows-Tests) sind nie virtuell und verlassen den Baum direkt.
-            bool rooted = Path.IsPathRooted(destination);
-            if (!rooted || destination.StartsWith('/'))
-            {
-                string target = VirtualTree.Normalize(destination, virtualLocation ?? files.CurrentDirectory);
-                if (VirtualTree.IsVirtualPath(target)) return LoadVirtual(target, remember);
-            }
-            // Relativ aus einem Baum heraus (etwa "Hoch" an /proc): zurueck zum letzten normalen Ort.
-            if (!rooted) destination = files.CurrentDirectory;
-        }
-
-        var changed = files.ChangeDirectory(destination);
-        if (!changed.IsOK()) { status = changed.Message; return false; }
-        SetVirtual(null, remember);
-        var listed = files.ListDirectory(".");
-        entries = listed.IsOK() ? listed.Value! : [];
-        sizes = new long[entries.Length];
-        int folders = 0;
-        for (int index = 0; index < entries.Length; index++)
-        {
-            if (entries[index].IsDirectory) { folders++; sizes[index] = -1; continue; }
-            sizes[index] = -1;
-            if (entries.Length > MaximumSizedEntries) continue;
-            var size = files.GetFileSize(entries[index].Path);
-            if (size.IsOK()) sizes[index] = size.Value;
-        }
+        // Die Rueckfrage verschwindet mit der Statuszeile, also gilt sie auch nach einem Abbruch nicht mehr.
         pendingDelete = null;
-        listColumns = -1;
-        RefreshLabels();
-        list.Select(entries.Length == 0 ? -1 : 0);
-        ShowPreview();
-        summary = listed.IsOK() ? $"{folders} Ordner, {entries.Length - folders} Dateien" + FreeSpace() : listed.Status.Message;
-        status = "";
-        return true;
+        pathRevision = path.Revision;
+        int place = index >= 0 ? index : historyIndex;
+        string origin = destination == ".." ? wantedLocation : Location;
+        // Hostpfade wie C:\... (Windows-Tests) sind nie virtuell und verlassen den Baum direkt.
+        bool rooted = Path.IsPathRooted(destination);
+        if ((virtualLocation != null || !string.IsNullOrWhiteSpace(destination)) && (!rooted || destination.StartsWith('/')))
+        {
+            string target = VirtualTree.Normalize(destination, origin);
+            if (VirtualTree.IsVirtualPath(target))
+            {
+                Request(false, $"Lade {target} ...", () => LoadVirtual(target, remember, place), place, target);
+                return;
+            }
+        }
+        // Relativ aus einem Baum heraus (etwa "Hoch" an /proc): zurueck zum letzten normalen Ort. Sonst schon jetzt aufloesen, weil das
+        // Arbeitsverzeichnis des Dienstes bis zum Start ein anderes sein kann; die leere Eingabe meldet der Dienst.
+        if (!rooted) destination = VirtualTree.IsVirtualPath(origin) ? directory : string.IsNullOrWhiteSpace(destination) ? "" : Path.GetFullPath(destination, origin);
+        string text = $"Lade {destination} ... (Esc bricht ab)";
+        Request(false, text, () => Run(Work.Load, text, () => Fetch(destination), view =>
+        {
+            // Ist schon das naechste Ziel vorgemerkt, gewinnt es; diese Ansicht erscheint nicht mehr.
+            if (next != null) return;
+            if (view.IsOK()) Apply(view.Value!, false, remember, place);
+            else LoadFailed(view.Status);
+        }, LoadFailed), place, destination.Length == 0 ? origin : destination);
     }
 
-    /// <summary>Virtueller Ort: Eintraege per ListVirtual, keine Groessen (Snapshots melden 0), alle Schreibaktionen aus.</summary>
-    private bool LoadVirtual(string target, bool remember)
+    /// <summary>Startet sofort oder merkt die Aktion hinter dem laufenden Auftrag vor; ein neues Ziel ersetzt das vorgemerkte.</summary>
+    private void Request(bool isWrite, string text, Action start, int place, string location)
+    {
+        // Ein vorgemerktes Schreiben wurde schon bestaetigt und darf nicht durch einen Ordnerwechsel verschwinden.
+        if (next is { IsWrite: true }) return;
+        wantedIndex = place;
+        wantedLocation = location;
+        if (fileJob.IsBusy)
+        {
+            next = (isWrite, text, start);
+            StopReading();
+        }
+        else start();
+        RefreshActions();
+    }
+
+    private void StopReading()
+    {
+        if (running == Work.Write) return;
+        // Scheitert die Aktion, die die Vorschau verdraengt, wird sie nachgeholt.
+        if (running == Work.Preview) previewWanted = true;
+        fileJob.Cancel();
+    }
+
+    /// <summary>Esc: Vorgemerktes verfaellt, Lesen endet; begonnenes Schreiben laeuft zu Ende.</summary>
+    private void Abort()
+    {
+        next = null;
+        wantedLocation = Location;
+        status = "Abgebrochen.";
+        if (running == Work.Load) runningText = "Wird abgebrochen ...";
+        StopReading();
+        RefreshActions();
+    }
+
+    private void Run<T>(Work kind, string text, Func<T> work, Action<T> done, Action<ResultErr> failed)
+    {
+        running = kind;
+        runningText = text;
+        var started = fileJob.Start("Dateimanager", work, done, failed);
+        if (!started.IsOK()) failed(started);
+        RefreshActions();
+    }
+
+    private void RefreshActions()
+    {
+        if (!Busy)
+        {
+            wantedIndex = historyIndex;
+            wantedLocation = Location;
+        }
+        back.Enabled = wantedIndex > 0;
+        forward.Enabled = wantedIndex < history.Count - 1;
+        editor.Enabled = virtualLocation == null;
+        newFolder.Enabled = rename.Enabled = delete.Enabled = virtualLocation == null && !Busy;
+    }
+
+    /// <summary>Laeuft auf dem Worker und fasst deshalb ausser dem Dateidienst nichts an.</summary>
+    private ResultObject<DirectoryView> Fetch(string destination)
+    {
+        var changed = files.ChangeDirectory(destination);
+        if (!changed.IsOK()) return ResultObjectFactory.CreateFailure<DirectoryView>(changed);
+        var listed = files.ListDirectory(".");
+        if (!listed.IsOK()) return ResultObjectFactory.CreateFailure<DirectoryView>(listed.Status);
+        var found = listed.Value!;
+        var lengths = new long[found.Length];
+        for (int index = 0; index < found.Length; index++)
+        {
+            lengths[index] = -1;
+            if (found[index].IsDirectory || found.Length > MaximumSizedEntries) continue;
+            var size = files.GetFileSize(found[index].Path);
+            if (size.IsOK()) lengths[index] = size.Value;
+        }
+        return ResultObjectFactory.CreateSuccess(new DirectoryView(files.CurrentDirectory, found, lengths, FreeSpace()));
+    }
+
+    /// <summary>Virtueller Ort ohne Plattenzugriff, deshalb direkt: keine Groessen (Snapshots melden 0), alle Schreibaktionen aus.</summary>
+    private void LoadVirtual(string target, bool remember, int place)
     {
         var listed = files.ListVirtual(target);
-        if (!listed.IsOK()) { status = listed.Status.Message; return false; }
-        SetVirtual(target, remember);
-        entries = listed.Value!;
-        sizes = new long[entries.Length];
-        Array.Fill(sizes, -1);
+        if (!listed.IsOK()) { LoadFailed(listed.Status); return; }
+        var lengths = new long[listed.Value!.Length];
+        Array.Fill(lengths, -1);
+        Apply(new(target, listed.Value, lengths, " | nur lesbar"), true, remember, place);
+    }
+
+    private void LoadFailed(ResultErr error)
+    {
+        if (next != null) return;
+        status = (outcome + " " + Describe(error)).Trim();
+        outcome = "";
+    }
+
+    private static string Describe(ResultErr error) => ReferenceEquals(error, FileJob.Cancelled) ? "Abgebrochen." : error.Message;
+
+    private void Apply(DirectoryView view, bool isVirtual, bool remember, int place)
+    {
+        // Ein Ordnerwechsel beendet jede offene Namenseingabe, sonst landete Umbenennen ungefragt im neuen Ordner.
+        if (naming != NameMode.None) EndNaming("");
+        // Neu geladen: Die Auswahl bleibt, auch eine waehrend des Auftrags getroffene; sonst traefe Entf oder Enter den ersten Eintrag.
+        string? selected = string.Equals(Location, view.Location, StringComparison.Ordinal) ? Selected?.Path : null;
+        virtualLocation = isVirtual ? view.Location : null;
+        if (!isVirtual) directory = view.Location;
+        historyIndex = place;
+        if (remember && (historyIndex < 0 || !string.Equals(history[historyIndex], view.Location, StringComparison.Ordinal)))
+        {
+            history.RemoveRange(historyIndex + 1, history.Count - historyIndex - 1);
+            history.Add(view.Location);
+            if (history.Count > MaximumHistory) history.RemoveAt(0);
+            historyIndex = history.Count - 1;
+        }
+        if (path.Revision == pathRevision) path.SetText(view.Location);
+        entries = view.Entries;
+        sizes = view.Sizes;
         int folders = Array.FindAll(entries, entry => entry.IsDirectory).Length;
         pendingDelete = null;
         listColumns = -1;
         RefreshLabels();
-        list.Select(entries.Length == 0 ? -1 : 0);
+        list.Select(Math.Max(Array.FindIndex(entries, entry => string.Equals(entry.Path, selected, StringComparison.Ordinal)), entries.Length == 0 ? -1 : 0));
+        summary = $"{folders} Ordner, {entries.Length - folders} Dateien" + view.Details;
+        status = outcome;
+        outcome = "";
+        RefreshActions();
         ShowPreview();
-        summary = $"{folders} Ordner, {entries.Length - folders} Dateien | nur lesbar";
-        status = "";
-        return true;
-    }
-
-    /// <summary>Gemeinsamer Ortswechsel: Namenseingabe beenden, Verlauf, Pfadfeld und Schreibaktionen.</summary>
-    private void SetVirtual(string? location, bool remember)
-    {
-        // Ein Ordnerwechsel beendet jede offene Namenseingabe, sonst landete Umbenennen ungefragt im neuen Ordner.
-        if (naming != NameMode.None) EndNaming("");
-        virtualLocation = location;
-        string shown = location ?? files.CurrentDirectory;
-        if (remember && (historyIndex < 0 || !string.Equals(history[historyIndex], shown, StringComparison.Ordinal)))
-        {
-            history.RemoveRange(historyIndex + 1, history.Count - historyIndex - 1);
-            history.Add(shown);
-            if (history.Count > MaximumHistory) history.RemoveAt(0);
-            historyIndex = history.Count - 1;
-        }
-        back.Enabled = historyIndex > 0;
-        forward.Enabled = historyIndex < history.Count - 1;
-        path.SetText(shown);
-        editor.Enabled = newFolder.Enabled = rename.Enabled = delete.Enabled = location == null;
     }
 
     private string FreeSpace()
@@ -260,12 +386,48 @@ internal sealed class FileManagerApp : IApplication
     private void ShowPreview()
     {
         preview.SetText("");
+        previewWanted = false;
         // Ohne sichtbare Vorschau keine Plattenarbeit in der gemeinsamen Ereignisschleife.
         if (!preview.Enabled || Selected is not { IsDirectory: false } entry || sizes[list.SelectedIndex] > FileService.MaximumTextLength) return;
         // Geraete haben keinen Vorschauinhalt; /dev/zero wuerde je Auswahl 64 KiB lesen und mit dem Grenzfehler enden.
         if (virtualLocation != null && VirtualTree.Find(entry.Path)?.Kind == VirtualKind.CharacterDevice) return;
-        var result = files.ReadTextOrVirtual(entry.Path);
-        if (result.IsOK()) preview.SetText(result.Value!.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n'));
+        if (fileJob.IsBusy)
+        {
+            // Nur die letzte Auswahl zaehlt; Laden und Schreiben haben Vorrang.
+            previewWanted = true;
+            if (running == Work.Preview) fileJob.Cancel();
+            return;
+        }
+        if (virtualLocation != null) Show(files.ReadTextOrVirtual(entry.Path));
+        else Run(Work.Preview, "", () => files.ReadTextOrVirtual(entry.Path), Show, _ => { });
+
+        void Show(ResultObject<string> result)
+        {
+            if (!result.IsOK() || !string.Equals(Selected?.Path, entry.Path, StringComparison.Ordinal)) return;
+            preview.SetText(result.Value!.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n'));
+        }
+    }
+
+    /// <summary>Anlegen, Umbenennen, Loeschen: danach neu laden, ausser es ist schon ein anderes Ziel vorgemerkt.</summary>
+    private void Write(string text, string success, Func<ResultErr> work)
+    {
+        Request(true, text, () => Run(Work.Write, text, work, Finish, Finish), historyIndex, Location);
+
+        void Finish(ResultErr result)
+        {
+            if (result.IsOK() && naming != NameMode.None) EndNaming("");
+            outcome = result.IsOK() ? success : Describe(result);
+            if (next != null) return;
+            if (result.IsOK())
+            {
+                LoadDirectory(directory, false);
+                // Der Ort bleibt gleich; ein waehrend des Schreibens getippter Pfad bleibt deshalb immer stehen.
+                pathRevision = -1;
+                return;
+            }
+            status = outcome;
+            outcome = "";
+        }
     }
 
     private void OpenSelected()
@@ -285,8 +447,11 @@ internal sealed class FileManagerApp : IApplication
     private void BeginNaming(NameMode mode)
     {
         if (virtualLocation != null) { status = ReadOnlyMessage; return; }
+        if (Busy) return;
+        // Die Namenseingabe ueberschreibt die Loeschrueckfrage in der Statuszeile, also gilt diese nicht mehr.
+        pendingDelete = null;
         // Ein zweiter Klick auf dieselbe Schaltflaeche bricht ab.
-        if (naming == mode) { EndNaming("Abgebrochen."); return; }
+        if (naming == mode) { EndNaming("Abgebrochen."); panel.Focus(list); return; }
         if (mode == NameMode.Rename && Selected is not { IsDirectory: false }) { status = "Eine Datei zum Umbenennen auswaehlen."; return; }
         renameSource = mode == NameMode.Rename ? Selected!.Value.Path : null;
         naming = mode;
@@ -303,28 +468,28 @@ internal sealed class FileManagerApp : IApplication
         naming = NameMode.None;
         renameSource = null;
         name.Enabled = false;
-        panel.Focus(list);
+        // Das Ende kann von einem Auftrag kommen, waehrend der Benutzer schon im Pfadfeld tippt.
+        if (panel.Focused == name) panel.Focus(list);
         Layout(width, height);
         status = message;
     }
 
     private void CommitName()
     {
+        if (Busy) return;
         string value = name.Text.Trim();
         if (value.Length == 0 || value.IndexOfAny(['/', '\\']) >= 0) { status = "Ungueltiger Name."; return; }
-        var result = naming == NameMode.NewFolder ? files.CreateDirectory(value)
-            : files.MoveFile(renameSource, Path.Combine(files.CurrentDirectory, value));
-        if (!result.IsOK()) { status = result.Message; return; }
-        string done = naming == NameMode.NewFolder ? "Ordner angelegt: " + value : "Umbenannt in " + value;
-        EndNaming("");
-        LoadDirectory(files.CurrentDirectory, false);
-        status = done;
+        string target = Path.Combine(directory, value);
+        string? source = renameSource;
+        if (source == null) Write("Lege Ordner an ...", "Ordner angelegt: " + value, () => files.CreateDirectory(target));
+        else Write("Benenne um ...", "Umbenannt in " + value, () => files.MoveFile(source, target));
     }
 
     // Zweistufig statt Dialogfenster: der erste Klick fragt nach, erst der zweite loescht denselben Eintrag.
     private void DeleteSelected()
     {
         if (virtualLocation != null) { status = ReadOnlyMessage; return; }
+        if (Busy) return;
         if (Selected is not { } entry) { status = "Kein Eintrag ausgewaehlt."; return; }
         if (!string.Equals(pendingDelete, entry.Path, StringComparison.Ordinal))
         {
@@ -333,14 +498,13 @@ internal sealed class FileManagerApp : IApplication
             return;
         }
         pendingDelete = null;
-        var result = entry.IsDirectory ? files.DeleteDirectory(entry.Path) : files.DeleteFile(entry.Path);
-        if (!result.IsOK()) { status = result.Message; return; }
-        LoadDirectory(files.CurrentDirectory, false);
-        status = "Geloescht: " + Path.GetFileName(entry.Path);
+        string title = Path.GetFileName(entry.Path);
+        Write($"Loesche {title} ...", "Geloescht: " + title, () => entry.IsDirectory ? files.DeleteDirectory(entry.Path) : files.DeleteFile(entry.Path));
     }
 
     public void Draw(PixelSurface surface, int x, int y, int drawWidth, int drawHeight, bool active)
     {
+        redraw = false;
         Layout(drawWidth, drawHeight);
         RefreshLabels();
         surface.FillRectangle(x, y, drawWidth, drawHeight, UiPainter.Background);
@@ -352,7 +516,7 @@ internal sealed class FileManagerApp : IApplication
         panel.Draw(surface, painter, x, y, active);
         int statusTop = y + drawHeight - painter.GlyphHeight - 8;
         surface.FillRectangle(x, statusTop - 6, drawWidth, painter.GlyphHeight + 14, UiPainter.Panel);
-        string line = status.Length > 0 ? status : summary;
+        string line = Status.Length > 0 ? Status : summary;
         painter.Text(surface, line, x + 12, statusTop, drawWidth - 24, pendingDelete != null ? UiPainter.Danger : UiPainter.Secondary);
     }
 
@@ -387,6 +551,8 @@ internal sealed class FileManagerApp : IApplication
 
     public void Close()
     {
+        next = null;
+        fileJob.Close();
         panel.Handle(new(InputEventType.Reset));
         entries = [];
         sizes = [];
