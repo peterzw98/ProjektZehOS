@@ -1,19 +1,19 @@
 zehos-catalog 2
-generation=3
+generation=4
 package=ca-certificates 2026.10.20-r1 8be9d35f1cdde278d6edcce530a6be8e533d49354aa206449ad6c1b2f419856b 195517
 package=fonts-dejavu 2.37.0-r1 7b3776ea0115037ba7611e25025e88dc222c3f0adf6ce7c9f2b6510c4d630265 10226469
 package=icu-data 78.3.0-r1 fa0d56c2ca5a430f83e46593c446641c2f4fac28f33c09c17f61f9cd608599ac 33134950
-package=ladybird 0.0.0-r2 3ae0b2895746f0703b2453774ef3a56809bf491e4ac1a018ac007a9a12d0f289 240047774
+package=ladybird 0.0.0-r3 312e040668d2bba21cc4a674c670e6b790dada54372af88c30785461cc8b4b44 238027110
 depends=ca-certificates>=2026.10.20-r1
 depends=fonts-dejavu>=2.37.0-r1
 depends=icu-data>=78.3.0-r1
-depends=ladybird-libs>=0.0.0-r1
+depends=ladybird-libs>=0.0.0-r2
 depends=libcurl>=8.23.0-r1
 depends=libcxx>=15.2.0-r5
-depends=libzehos>=1.0.0-r1
+depends=libzehos>=1.1.0-r1
 depends=musl>=1.2.6-r3
 depends=openssl>=3.5.9-r2
-package=ladybird-libs 0.0.0-r1 dd8da96630d699b517937213a7f1df4cc8522e9fc763dcc5f93cf56e9d7142a0 10790452
+package=ladybird-libs 0.0.0-r2 324f75b84e5317b497c525199c0e169ed465f87e3c13ed155333d289dfb54344 9604667
 package=libcurl 8.23.0-r2 63d79b7e4b60c37c6774c60fccce018f416b9e3f18dfc88a7adca5e136bb4e19 1993078
 depends=ca-certificates>=2026.10.20-r1
 depends=musl>=1.2.6-r3

@@ -1,0 +1,6 @@
+Sauberer Bau master 9d5a84024, Patches 0001-0009 + ui-zehos-1..13 aus dem Checkout, Quelle ladybird-6fba5b78 (SHA-256 geprueft),
+ZEHOS_JS_JIT=1, N6_WITH_ZEHOS_FRONTEND=1, 10 Jobs. Abweichungen von REBUILD.md: vorhandenes Builder-Image (builder-image.txt);
+vcpkg-Werkzeug, Quellarchive, Cargo-Vendor, HSTS aus fruehrem Bauplatz; ply-3.11-Wheel von PyPI (SHA-256 096f9b83...07ce) fuer angle,
+danach geloescht. Ports frisch gebaut. nr3.json mit eigenem nr3.py erzeugt.
+Zusammensetzen (in bin/): cat WebContent.part-00 WebContent.part-01 > WebContent; danach im Ordner: sha256sum -c SHA256SUMS
+(WebContent ist >100 MB und liegt deshalb als .part-00/.part-01 je <=95000000 B im Branch.)
