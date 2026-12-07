@@ -607,7 +607,7 @@ Die [offizielle Scheduler-Anleitung](https://cosmosos.github.io/articles/user/sc
 | QEMU KVM | wie TCG | Teil von 90/90 (smp.13, Kopf `7976c322c`); Aufteilung je Motor nicht im Kommentar genannt |
 | QEMU WHPX | `1`; `2`; `4` | teils bestanden, **`reboot` mit 2 und 4 CPUs fehlgeschlagen** (`5f8312cc8`, 7. Dezember 2026, Tabelle „WHPX“ unten) |
 | VMware | `numvcpus` 4 | bestanden (V3–V6, Gesamttest #610, Lars, `v0.6.150` `5e3c29c0`, smp.17, 26. November 2026) |
-| VMware | `numvcpus` 1, 2 und `coresPerSocket` 2 | bestanden am 7. Dezember 2026 auf `5f8312cc8` (smp.22), [Nachprüfung #925](#plattformmatrix-nachprüfung-vmware-925-7-dezember-2026); die sporadische Thread-Probe (#727) trat nicht mehr auf |
+| VMware | `numvcpus` 1, 2 und `coresPerSocket` 2 | Desktop, Thread-, SMP-Probe und Recovery bestanden am 7. Dezember 2026 auf `5f8312cc8` (smp.22); die Ring-3-Probe meldet FAIL, weil einzelne Fälle an QEMU gebunden sind, [Nachprüfung #925](#plattformmatrix-nachprüfung-vmware-925-7-dezember-2026); die sporadische Thread-Probe (#727) trat nicht mehr auf |
 | echte Hardware mit Hyperthreading | wie vorhanden | nicht geprüft (H1–H3, Gesamttest #610) |
 
 **WHPX (#925, #610 Zeile 6), 7. Dezember 2026, Kopf `5f8312cc8` (`master`).** Windows 11 Pro 10.0.26300, QEMU 10.2.2, `-accel whpx` ohne `-cpu`; ISOs in WSL mit Cosmos `3.0.97-zehos.6-smp.22` gebaut (normal, Thread-Probe, SMP-Probe, Recovery). Jeder Desktoplauf mit eigener neuer Wegwerfplatte. Zahlen: bestanden/Läufe.
