@@ -12,8 +12,11 @@ internal sealed partial class ShellService
     internal const int MaximumQueuedLines = 16;
     private const string QueuedPrompt = "zehos> ";
     private readonly Queue<string> queuedLines = new();
-    // Nach der letzten gemerkten Zeile kann eine Kennwortabfrage kommen: Was folgt, waere das Kennwort und darf nicht im Klartext warten.
+    // Nach der letzten gemerkten Zeile kann eine Kennwortabfrage oder ein Programm kommen, das selbst danach fragt: Was folgt, darf nicht
+    // im Klartext warten.
     private bool queueClosed;
+    // Die letzte gemerkte Zeile endet mit less: Was folgt, gehoert dem Pager.
+    private bool queueOpensPager;
     // Der laufende Auftrag gehoert noch zur vorigen Anmeldung; bis zu seinem Ende rechnet der Dateidienst mit deren Konto.
     private bool staleFileWork;
     private readonly InputEventQueue pagerKeys = new(InputService.QueueCapacity);
@@ -38,13 +41,13 @@ internal sealed partial class ShellService
         if (queuedLines.Count > 0) return true;
         if (fileJob is not { IsBusy: true }) return false;
         // Ohne Vordergrund laeuft nur eine Vervollstaendigung oder ein verfallener Auftrag. Eine neue Anmeldung wartet darauf nicht.
-        return foreground != null || !ClosesQueue(line);
+        return foreground != null || !ClosesQueue(line, programs: false);
     }
 
-    private bool AwaitsPager => foreground is ShellFileForeground { OpensPager: true, IsInterrupted: false };
+    private bool AwaitsPager => queueOpensPager || foreground is ShellFileForeground { OpensPager: true, IsInterrupted: false };
 
     /// <summary>
-    /// Haelt Tasten zurueck, solange less noch laedt; true, wenn das Ereignis verbraucht ist. Der Aufrufer fragt nicht bei gedrueckter
+    /// Haelt Tasten zurueck, solange less noch wartet oder laedt; true, wenn das Ereignis verbraucht ist. Der Aufrufer fragt nicht bei gedrueckter
     /// Strg-Taste und spielt die Tasten nach <see cref="Poll"/> mit <see cref="TakePagerKey"/> ab: an den Pager oder, wenn less scheiterte,
     /// an die Eingabezeile.
     /// </summary>
@@ -66,37 +69,43 @@ internal sealed partial class ShellService
 
     private ResultErr QueueLine(string line)
     {
-        if (queueClosed) return Invalid("Eingabe verworfen: erst den laufenden Befehl und die Kennwortabfrage abwarten.");
+        if (queueClosed) return Invalid("Eingabe verworfen: erst warten, bis das Programm laeuft oder das Kennwort gefragt wird.");
         if (queuedLines.Count == MaximumQueuedLines) return Invalid("Eingabepuffer voll.");
         if (foreground == null) fileJob?.Cancel();
         queuedLines.Enqueue(line);
-        queueClosed = ClosesQueue(line);
+        queueClosed = ClosesQueue(line, programs: true);
+        queueOpensPager = EndsWithPager(line);
         return ResultErr.CreateSuccess();
     }
 
     private void ClearQueue()
     {
         queuedLines.Clear();
-        queueClosed = false;
+        queueClosed = queueOpensPager = false;
         pagerKeys.Clear();
         nextCompletion = null;
     }
 
-    /// <summary>true, wenn eine vorgemerkte Zeile ein Programm startet: Was folgt, ist dessen Eingabe.</summary>
-    private bool QueueStartsProgram()
+    private bool EndsWithPager(string line)
     {
-        foreach (string line in queuedLines)
+        int start = 0;
+        bool quoted = false;
+        for (int index = 0; index < line.Length; index++)
         {
-            var parsed = CommandLineParser.Parse(line);
-            if (!parsed.IsOK() || parsed.Value!.Length == 0) continue;
-            var expanded = ExpandAliases(parsed.Value);
-            if (expanded.IsOK() && expanded.Value![0].Equals("run", StringComparison.OrdinalIgnoreCase)) return true;
+            if (line[index] == '"') quoted = !quoted;
+            else if (!quoted && line[index] == '|') start = index + 1;
         }
-        return false;
+        var parsed = CommandLineParser.Parse(line[start..]);
+        if (!parsed.IsOK() || parsed.Value!.Length == 0) return false;
+        var expanded = ExpandAliases(parsed.Value);
+        return expanded.IsOK() && expanded.Value![0].Equals("less", StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>Kann die Zeile eine Kennwortabfrage oder Abmeldung ausloesen, auch ueber einen Alias, den erst sie selbst anlegt?</summary>
-    private bool ClosesQueue(string line)
+    /// <summary>
+    /// Kann die Zeile eine Kennwortabfrage oder Abmeldung ausloesen, auch ueber einen Alias, den erst sie selbst anlegt? Mit
+    /// <paramref name="programs"/> zaehlt auch run: Ob das Programm ein Kennwort liest, weiss die Shell nicht.
+    /// </summary>
+    private bool ClosesQueue(string line, bool programs)
     {
         var parsed = CommandLineParser.Parse(line);
         if (!parsed.IsOK() || parsed.Value!.Length == 0) return false;
@@ -105,14 +114,15 @@ internal sealed partial class ShellService
         string[] tokens = expanded.Value!;
         string second = tokens.Length > 1 ? tokens[1] : "";
         if (!IsAlias(tokens[0]))
-            return IsSensitiveCommand(tokens[0]) &&
+            return Asks(tokens[0]) &&
                 !(tokens[0].Equals("user", StringComparison.OrdinalIgnoreCase) && second != "add") &&
                 !(tokens[0].Equals("security", StringComparison.OrdinalIgnoreCase) && second is not ("setup" or "recover"));
         var replacement = CommandLineParser.Parse(second[(second.IndexOf('=') + 1)..]);
         if (!replacement.IsOK() || replacement.Value!.Length == 0) return false;
         var target = ExpandAliases(replacement.Value);
-        return target.IsOK() && (IsAlias(target.Value![0]) || IsSensitiveCommand(target.Value[0]));
+        return target.IsOK() && (IsAlias(target.Value![0]) || Asks(target.Value[0]));
 
+        bool Asks(string name) => IsSensitiveCommand(name) || (programs && name.Equals("run", StringComparison.OrdinalIgnoreCase));
         static bool IsAlias(string name) => name.Equals("alias", StringComparison.OrdinalIgnoreCase);
     }
 
@@ -127,7 +137,7 @@ internal sealed partial class ShellService
             {
                 Show();
                 if (!result.IsOK()) output.WriteLine(result.Message);
-                else if (display.Pager != null) PagerText = display.Pager;
+                else if (display.Pager != null && !program.IsInterrupted) PagerText = display.Pager;
             },
             error =>
             {
@@ -170,14 +180,10 @@ internal sealed partial class ShellService
         while (queuedLines.Count > 0 && fileJob is not { IsBusy: true } && PagerText == null && !ExitRequested)
         {
             string line = queuedLines.Dequeue();
-            if (queuedLines.Count == 0) queueClosed = false;
-            output.WriteLine((foreground?.Prompt ?? QueuedPrompt) + line);
-            if (foreground != null) foreground.Submit(line);
-            else
-            {
-                var result = ExecuteFeatures(line, output);
-                if (!result.IsOK()) output.WriteLine(result.Message);
-            }
+            if (queuedLines.Count == 0) queueClosed = queueOpensPager = false;
+            output.WriteLine(QueuedPrompt + line);
+            var result = ExecuteFeatures(line, output);
+            if (!result.IsOK()) output.WriteLine(result.Message);
             ended = true;
             SyncIdentity();
         }

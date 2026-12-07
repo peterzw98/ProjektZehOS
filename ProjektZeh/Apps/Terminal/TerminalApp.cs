@@ -18,6 +18,7 @@ internal sealed class TerminalApp(ShellService shell, byte[] font, int glyphWidt
     private bool control;
     private bool shift;
     private bool selecting;
+    private bool redraw;
     private bool scrolling;
     private int scrollGrab;
     private int selectionStart = -1;
@@ -39,6 +40,8 @@ internal sealed class TerminalApp(ShellService shell, byte[] font, int glyphWidt
     public bool IsCloseRequested => shell.ExitRequested;
     /// <summary>Esc bricht ein laufendes Programm ab (run), statt den Desktop zu verlassen.</summary>
     public bool CapturesEscape => shell.HasForeground;
+    /// <summary>Eingetroffene Ausgabe sofort zeigen statt erst mit dem naechsten Halbsekundenbild.</summary>
+    public bool NeedsAnimation => redraw;
     // Laeuft ein Programm, steht seine angefangene Zeile ("> ") an Stelle des Shellprompts.
     private string InputPrompt => shell.ForegroundPrompt ?? Prompt;
     private int CellWidth => glyphWidth * Zoom;
@@ -167,7 +170,7 @@ internal sealed class TerminalApp(ShellService shell, byte[] font, int glyphWidt
     public void Update(long milliseconds)
     {
         SyncSession();
-        shell.Poll(Buffer);
+        redraw |= shell.Poll(Buffer);
         Editor.IsSecret = shell.MasksInput;
         SyncPager();
         while (shell.TakePagerKey(out var key)) Handle(key);
@@ -305,6 +308,7 @@ internal sealed class TerminalApp(ShellService shell, byte[] font, int glyphWidt
 
     public void Draw(PixelSurface surface, int x, int y, int width, int height, bool active)
     {
+        redraw = false;
         SyncSession();
         Resize(width, height);
         SyncPager();

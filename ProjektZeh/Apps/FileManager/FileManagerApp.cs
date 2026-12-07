@@ -124,6 +124,9 @@ internal sealed class FileManagerApp : IApplication
                 case PhysicalKey.Escape when Busy: Abort(); return;
                 case PhysicalKey.F5: if (!Busy) LoadDirectory(Location, false); return;
                 case PhysicalKey.F2 when naming == NameMode.None && panel.Focused == list: BeginNaming(NameMode.Rename); return;
+                // Nur neue Tastendruecke: Eine in einem Textfeld gehaltene Taste wirkt sonst auf die Liste, sobald ein Auftrag den Fokus dorthin
+                // gibt, und gehaltenes Entf bestaetigte seine eigene Rueckfrage.
+                case PhysicalKey.Delete or PhysicalKey.Backspace when value.IsRepeat && panel.Focused == list: return;
                 case PhysicalKey.Delete when naming == NameMode.None && panel.Focused == list: DeleteSelected(); return;
                 case PhysicalKey.Backspace when panel.Focused == list: LoadDirectory("..", true); return;
                 case PhysicalKey.Escape when naming != NameMode.None: EndNaming("Abgebrochen."); return;
@@ -299,6 +302,8 @@ internal sealed class FileManagerApp : IApplication
     {
         // Ein Ordnerwechsel beendet jede offene Namenseingabe, sonst landete Umbenennen ungefragt im neuen Ordner.
         if (naming != NameMode.None) EndNaming("");
+        // Neu geladen: Die Auswahl bleibt, auch eine waehrend des Auftrags getroffene; sonst traefe Entf oder Enter den ersten Eintrag.
+        string? selected = string.Equals(Location, view.Location, StringComparison.Ordinal) ? Selected?.Path : null;
         virtualLocation = isVirtual ? view.Location : null;
         if (!isVirtual) directory = view.Location;
         historyIndex = place;
@@ -316,7 +321,7 @@ internal sealed class FileManagerApp : IApplication
         pendingDelete = null;
         listColumns = -1;
         RefreshLabels();
-        list.Select(entries.Length == 0 ? -1 : 0);
+        list.Select(Math.Max(Array.FindIndex(entries, entry => string.Equals(entry.Path, selected, StringComparison.Ordinal)), entries.Length == 0 ? -1 : 0));
         summary = $"{folders} Ordner, {entries.Length - folders} Dateien" + view.Details;
         status = outcome;
         outcome = "";
@@ -444,7 +449,7 @@ internal sealed class FileManagerApp : IApplication
         if (virtualLocation != null) { status = ReadOnlyMessage; return; }
         if (Busy) return;
         // Ein zweiter Klick auf dieselbe Schaltflaeche bricht ab.
-        if (naming == mode) { EndNaming("Abgebrochen."); return; }
+        if (naming == mode) { EndNaming("Abgebrochen."); panel.Focus(list); return; }
         if (mode == NameMode.Rename && Selected is not { IsDirectory: false }) { status = "Eine Datei zum Umbenennen auswaehlen."; return; }
         renameSource = mode == NameMode.Rename ? Selected!.Value.Path : null;
         naming = mode;
@@ -461,7 +466,8 @@ internal sealed class FileManagerApp : IApplication
         naming = NameMode.None;
         renameSource = null;
         name.Enabled = false;
-        panel.Focus(list);
+        // Das Ende kann von einem Auftrag kommen, waehrend der Benutzer schon im Pfadfeld tippt.
+        if (panel.Focused == name) panel.Focus(list);
         Layout(width, height);
         status = message;
     }

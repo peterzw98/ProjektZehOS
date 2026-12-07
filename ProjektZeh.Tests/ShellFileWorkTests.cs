@@ -4,6 +4,7 @@ using System.IO;
 using System.Threading;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ProjektZeh.Apps.Terminal;
+using ProjektZeh.Graphics;
 using ProjektZeh.Input;
 using ProjektZeh.Scheduling;
 using ProjektZeh.Security;
@@ -112,9 +113,14 @@ public sealed class ShellFileWorkTests : IDisposable
     [DataRow("alias \"l=login anna\"")]
     [DataRow("alias m=alias")]
     [DataRow("alias q=p")]
+    [DataRow("run prog")]
+    [DataRow("RUN prog")]
+    [DataRow("r prog")]
+    [DataRow("alias x=run")]
     public void LineAfterAPasswordCommandIsNeverQueuedOrShown(string command)
     {
         Enter(terminal, "alias p=passwd anna");
+        Enter(terminal, "alias r=run");
         Enter(terminal, "hang");
         Enter(terminal, command);
         terminal.Update(0);
@@ -336,19 +342,21 @@ public sealed class ShellFileWorkTests : IDisposable
     public void PagerOpensFromPollAndQueuedLinesWaitForItsEnd()
     {
         File.WriteAllText(Path.Combine(directory, "f"), "seite");
+        // Den Alias gibt es erst beim Ausfuehren; nur deshalb warten hier noch Zeilen hinter less.
         Enter(terminal, "hang");
-        Enter(terminal, "less f");
+        Enter(terminal, "alias l=less");
+        Enter(terminal, "l f");
         Enter(terminal, "echo danach");
         release.Set();
         Assert.IsTrue(SpinWait.SpinUntil(() => { terminal.Update(0); return shell.PagerText != null; }, 5000));
         Assert.AreEqual("seite", shell.PagerText);
         terminal.Update(0);
-        Assert.IsTrue(Text(terminal).EndsWith("zehos> less f", StringComparison.Ordinal));
+        Assert.IsTrue(Text(terminal).EndsWith("zehos> l f", StringComparison.Ordinal));
         Type(terminal, "q");
         // Noch vor dem naechsten Poll getippt: darf die wartende Zeile nicht ueberholen.
         Enter(terminal, "echo zuletzt");
         Wait(terminal);
-        Assert.IsTrue(Text(terminal).EndsWith("zehos> less f\nzehos> echo danach\ndanach\nzehos> echo zuletzt\nzuletzt", StringComparison.Ordinal));
+        Assert.IsTrue(Text(terminal).EndsWith("zehos> l f\nzehos> echo danach\ndanach\nzehos> echo zuletzt\nzuletzt", StringComparison.Ordinal));
     }
 
     [TestMethod]
@@ -357,7 +365,8 @@ public sealed class ShellFileWorkTests : IDisposable
         File.WriteAllText(Path.Combine(directory, "f"), "seite");
         File.WriteAllText(Path.Combine(directory, "opfer"), "bleibt");
         Enter(terminal, "hang");
-        Enter(terminal, "less f");
+        Enter(terminal, "alias l=less");
+        Enter(terminal, "l f");
         Enter(terminal, "rm opfer");
         release.Set();
         Assert.IsTrue(SpinWait.SpinUntil(() => { terminal.Update(0); return shell.PagerText != null; }, 5000));
@@ -366,7 +375,7 @@ public sealed class ShellFileWorkTests : IDisposable
         Type(terminal, "q");
         Wait(terminal);
         Assert.IsTrue(File.Exists(Path.Combine(directory, "opfer")));
-        Assert.IsTrue(Text(terminal).EndsWith("zehos> less f\n^C", StringComparison.Ordinal));
+        Assert.IsTrue(Text(terminal).EndsWith("zehos> l f\n^C", StringComparison.Ordinal));
     }
 
     [TestMethod]
@@ -422,6 +431,63 @@ public sealed class ShellFileWorkTests : IDisposable
     }
 
     [TestMethod]
+    [DataRow("less f")]
+    [DataRow("cat f | less")]
+    [DataRow("l f")]
+    public void KeysTypedWhileLessWaitsInTheQueueGoToThePager(string command)
+    {
+        File.WriteAllText(Path.Combine(directory, "f"), "seite");
+        Enter(terminal, "alias l=less");
+        Enter(terminal, "hang");
+        Enter(terminal, command);
+        Type(terminal, "q");
+        Enter(terminal, "echo danach");
+        Assert.AreEqual("", terminal.Editor.Text);
+        release.Set();
+        Wait(terminal);
+        Assert.IsNull(shell.PagerText);
+        Assert.AreEqual("", terminal.Editor.Text);
+        Assert.IsTrue(Text(terminal).EndsWith($"fertig\nzehos> {command}\nzehos> echo danach\ndanach", StringComparison.Ordinal), Text(terminal));
+    }
+
+    [TestMethod]
+    public void InterruptKeepsAnAlreadyLoadedPagerClosed()
+    {
+        File.WriteAllText(Path.Combine(directory, "f"), "seite");
+        Enter(terminal, "less f");
+        Assert.IsTrue(SpinWait.SpinUntil(() => tasks.Snapshot()[0].State == BackgroundTaskState.Completed, 5000));
+        Interrupt(terminal);
+        Wait(terminal);
+        Assert.IsNull(shell.PagerText);
+        Enter(terminal, "echo danach");
+        Assert.AreEqual("zehos> less f\n^C\nzehos> echo danach\ndanach", Text(terminal));
+    }
+
+    [TestMethod]
+    public void ResultsRequestAFrameOnlyInTheVisibleTab()
+    {
+        var workspace = new TerminalWorkspaceApp(() => CreateShell(files), new byte[4096], 8, 16);
+        workspace.Start();
+        workspace.Resize(800, 500);
+        var surface = new PixelSurface(800, 500, new int[800 * 500]);
+        workspace.Draw(surface, 0, 0, 800, 500, true);
+        var first = workspace.ActiveTerminal;
+        Enter(first, "hang");
+        Assert.IsTrue(started.Wait(5000));
+        workspace.Update(0);
+        Assert.IsFalse(workspace.NeedsAnimation);
+        release.Set();
+        Assert.IsTrue(SpinWait.SpinUntil(() => { workspace.Update(0); return !first.Shell.HasForeground; }, 5000));
+        Assert.IsTrue(workspace.NeedsAnimation, "das Ergebnis erscheint ohne Warten auf das naechste Halbsekundenbild");
+        Assert.IsTrue(workspace.NewTab());
+        Assert.IsFalse(workspace.NeedsAnimation, "der verdeckte Tab wird nicht gezeichnet");
+        workspace.SelectTab(0);
+        workspace.Draw(surface, 0, 0, 800, 500, true);
+        Assert.IsFalse(workspace.NeedsAnimation);
+        workspace.Close();
+    }
+
+    [TestMethod]
     public void KeysHeldForAFailedLessReachTheShellInOrder()
     {
         File.WriteAllText(Path.Combine(directory, "f"), "seite");
@@ -465,19 +531,6 @@ public sealed class ShellFileWorkTests : IDisposable
     }
 
     [TestMethod]
-    [DataRow("run prog")]
-    [DataRow("r prog")]
-    public void InputForAQueuedProgramStaysOutOfTheEditorHistory(string start)
-    {
-        Enter(terminal, "alias r=run");
-        Enter(terminal, "hang");
-        Enter(terminal, start);
-        Enter(terminal, "eingabe");
-        Key(terminal, PhysicalKey.Up);
-        Assert.AreEqual(start, terminal.Editor.Text);
-    }
-
-    [TestMethod]
     public void LaterTabReplacesTheRunningSearch()
     {
         File.WriteAllText(Path.Combine(directory, "alpha.txt"), "a");
@@ -493,17 +546,30 @@ public sealed class ShellFileWorkTests : IDisposable
     }
 
     [TestMethod]
-    public void QueuedLinesAfterAProgramStartAreItsInput()
+    public void QueuedProgramGetsOnlyWhatIsTypedWhileItRuns()
     {
         var program = new Program();
         ShellService? own = null;
         own = new ShellService([Hang(), new("run", "run", "Test", true, (_, _) => own!.AttachForeground(program))], files: files, fileTasks: tasks);
         var view = new TerminalApp(own, new byte[4096], 8, 16, 120);
-        foreach (string line in new[] { "hang", "run", "eingabe" }) Enter(view, line);
+        foreach (string line in new[] { "hang", "run", "geheim" }) Enter(view, line);
+        Type(view, "halb");
+        Assert.AreEqual("****", view.Editor.DisplayText);
         release.Set();
         Assert.IsTrue(SpinWait.SpinUntil(() => { view.Update(0); return own.HasForeground && own.FileWorkPrompt == null; }, 5000));
+        Assert.AreEqual("", view.Editor.Text, "verdeckt Getipptes wird nicht sichtbar");
+        Enter(view, "eingabe");
         CollectionAssert.AreEqual(new[] { "eingabe" }, program.Lines);
-        Assert.AreEqual("zehos> hang\nfertig\nzehos> run\n> eingabe", Text(view));
+        Assert.AreEqual("zehos> hang\nEingabe verworfen: erst warten, bis das Programm laeuft oder das Kennwort gefragt wird.\nfertig\nzehos> run\n> eingabe", Text(view));
+    }
+
+    [TestMethod]
+    public void ProgramStartWaitsForARunningCompletion()
+    {
+        Type(terminal, "cat al");
+        Key(terminal, PhysicalKey.Tab);
+        Assert.IsTrue(shell.WillQueue("run prog"), "der Dateidienst ist noch belegt");
+        Wait(terminal);
     }
 
     [TestMethod]

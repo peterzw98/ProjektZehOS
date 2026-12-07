@@ -180,7 +180,7 @@ internal sealed partial class ShellService
     {
         SyncIdentity();
         // Eingaben an ein laufendes Programm gehoeren nicht in den Shellverlauf.
-        if (MasksInput || IsBusy || foreground is { CanDetach: true } || QueueStartsProgram()) return false;
+        if (MasksInput || IsBusy || foreground is { CanDetach: true }) return false;
         var remembered = new StringBuilder(line.Length);
         bool quoted = false;
         foreach (char character in line)
