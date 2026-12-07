@@ -31,13 +31,16 @@ ul { margin:0 0 12px; padding-left:20px; line-height:1.6; }
   <div class="det" id="url"></div>
 </div>
 <script>
-// Die fehlgeschlagene Adresse steht im Fragment (UI/ZehOS/main.cpp); nur bekannte Schemata werden angeboten.
-// Neu laden geht als WebUI-Nachricht an das Frontend (file: darf eine Seite nicht selbst ansteuern); ohne gueltige Adresse bleibt der Link auf den neuen Tab.
-var u = location.hash.slice(1);
-if (/^(https?|file):/i.test(u)) {
-  document.getElementById("url").textContent = u;
-  document.getElementById("neu").addEventListener("click", function (e) { e.preventDefault(); ladybird.sendMessage("neu_laden", { url: u }); });
-}
+// Die Seite kennt die abgestuerzte Adresse nicht selbst: Sie fragt das Frontend (UI/ZehOS/main.cpp, ui-zehos-13) mit "laden".
+// Nur der Tab, der eben abgestuerzt ist, bekommt eine Antwort; "neu_laden" traegt keine Adresse, das Frontend laedt sein gemerktes Ziel.
+// Ein Fragment wie about:absturz#file:///... zaehlt nicht (sonst koennte eine fremde Seite die Sperre Web->file umgehen).
+// Ohne Antwort bleibt der Link auf den neuen Tab.
+document.addEventListener("WebUILoaded", function () { ladybird.sendMessage("laden"); });
+document.addEventListener("WebUIMessage", function (event) {
+  if (event.detail.name !== "absturz" || typeof event.detail.data.url !== "string") return;
+  document.getElementById("url").textContent = event.detail.data.url;
+  document.getElementById("neu").addEventListener("click", function (e) { e.preventDefault(); ladybird.sendMessage("neu_laden"); });
+});
 </script>
 </body>
 </html>

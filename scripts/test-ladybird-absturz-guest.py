@@ -5,6 +5,7 @@ Braucht ISO mit -p:ZehOSLinuxRun=true -p:ZehOSLinuxKillProbe=true (Shellbefehl l
 (static.html, zehos-seiten/absturz.html), libzehos wie in test-ladybird-paket6b-guest.py.
 Ablauf: static.html laden, Seitenbild merken; im Terminal "lbprobe kill WebContent"; Tab zeigt die Absturzseite (Bild weicht ab,
 Neu-laden-Knopf in der Akzentfarbe); Klick auf den Knopf -> Seitenbild wieder wie vorher (URL neu geladen).
+Gegenprobe: about:absturz#<file:-Adresse von static.html> ueber die Adresszeile; Klick auf Neu laden laedt static.html nicht (15 s).
 Grenzen: Der Wortlaut der Meldung ist nur im Bild (absturz-*.png), nicht maschinell geprueft; helles Design; feste Punkte auf 1920x1080.
 """
 
@@ -123,6 +124,29 @@ def probe(guest, helpers, chrome) -> None:
     guest.qmp.move(8, 8, sw, sh)
     wait(lambda f: page(f) == before, "Neu laden: Seite wieder da", 60)
     print("LADYBIRD_ABSTURZ PASS neu-laden=1", flush=True)
+
+    # 3. Gegenprobe (Sicherheitsfix ui-zehos-13): about:absturz mit einer file:-Adresse im Fragment, ohne Absturz geoeffnet.
+    # Das Frontend hat fuer diesen Tab kein Ziel (verbraucht und verfallen); Neu laden darf die Datei nicht laden.
+    guest.qmp.key("ctrl", True)
+    try:
+        guest.qmp.tap("l")
+    finally:
+        guest.qmp.key("ctrl", False)
+    time.sleep(1)
+    guest.qmp.line("about:absturz#" + WIN["PAGE_URL"].format("static"))
+    guest.qmp.move(8, 8, sw, sh)
+    forged = wait(lambda f: page(f) != before and button(f) is not None, "Absturzseite mit Fragment", 40)
+    bx, by = button(forged)
+    guest.qmp.move(bx, by, sw, sh)
+    time.sleep(1)
+    guest.qmp.click(bx, by, sw, sh)
+    guest.qmp.move(8, 8, sw, sh)
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        if page(frame()) == before:
+            raise RuntimeError("Gegenprobe: Neu laden hat die Adresse aus dem Fragment geladen")
+        time.sleep(0.5)
+    print("LADYBIRD_ABSTURZ PASS fragment-ignoriert=1", flush=True)
     WIN["close_window"](guest, helpers["rechner"], origin, chrome)
     print("LADYBIRD_ABSTURZ PASS", flush=True)
 
