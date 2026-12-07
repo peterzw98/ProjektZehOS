@@ -94,7 +94,8 @@ public sealed class Kernel : Sys.Kernel
     private readonly BackgroundTaskService tasks = new();
     // Dateiauftraege (#926) getrennt von tasks: net, pkg und messages duerfen einem ls keinen Platz nehmen. Klasse Normal, weil ein
     // verdraengter Worker die Speicher-Sperre haelt. Installer und Recovery bleiben synchron (null), dort haengt nichts an Threads.
-    private readonly BackgroundTaskService? fileTasks =
+    private readonly BackgroundTaskService? fileTasks = CreateFileTasks();
+    private static BackgroundTaskService? CreateFileTasks() =>
 #if ZEHOS_INSTALLER || ZEHOS_RECOVERY
         null;
 #else
