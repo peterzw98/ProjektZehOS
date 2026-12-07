@@ -55,7 +55,7 @@ internal static unsafe class PageAllocator
     /// <summary>
     /// Number of pages which are currently not in use
     /// </summary>
-    public static ulong FreePageCount { get; private set; }
+    public static ulong FreePageCount => s_lowZone.FreePages + s_highZone.FreePages;
 
     /// <summary>
     /// Pointer to the RAT.
@@ -110,6 +110,16 @@ internal static unsafe class PageAllocator
         /// can lie above it, so a search that finds nothing below it scans the whole zone.
         /// </summary>
         public ulong RunHint;
+
+        /// <summary>Empty pages of the zone.</summary>
+        public ulong FreePages;
+
+        /// <summary>
+        /// Length of the shortest run a search did not find since the last page was freed: the zone
+        /// has none of this length or longer. <see cref="ulong.MaxValue"/> when nothing is known.
+        /// With it a full zone costs the allocations from the other one no search.
+        /// </summary>
+        public ulong FailedRun;
     }
 
     /// <summary>
@@ -589,9 +599,6 @@ internal static unsafe class PageAllocator
         }
 
         InitializeZones();
-
-        // Free page count is total minus RAT pages
-        FreePageCount = TotalPageCount - xRatPageCount;
         RamSize = FreePageCount * PageSize;
 
         Serial.WriteString("[PageAllocator] Memory layout:\n  RamStart (heap): 0x");
@@ -716,8 +723,30 @@ internal static unsafe class PageAllocator
             highStart++;
         }
 
-        s_lowZone = new RatZone { Start = 0, End = lowEnd, SinglePageHint = 0, RunHint = lowEnd };
-        s_highZone = new RatZone { Start = highStart, End = s_ratEntries, SinglePageHint = highStart, RunHint = s_ratEntries };
+        s_lowZone = NewZone(0, lowEnd);
+        s_highZone = NewZone(highStart, s_ratEntries);
+    }
+
+    private static RatZone NewZone(ulong start, ulong end)
+    {
+        ulong freePages = 0;
+        for (ulong i = start; i < end; i++)
+        {
+            if (s_mRAT[i] == (byte)PageType.Empty)
+            {
+                freePages++;
+            }
+        }
+
+        return new RatZone
+        {
+            Start = start,
+            End = end,
+            SinglePageHint = start,
+            RunHint = end,
+            FreePages = freePages,
+            FailedRun = ulong.MaxValue,
+        };
     }
 
     /// <summary>
@@ -769,7 +798,6 @@ internal static unsafe class PageAllocator
                 s_mRAT[(ulong)offset + i] = (byte)PageType.Extension;
             }
 
-            FreePageCount -= aPageCount;
             pageAddress = RamStart + (ulong)offset * PageSize;
         }
 
@@ -790,14 +818,19 @@ internal static unsafe class PageAllocator
     }
 
     /// <summary>
-    /// Finds a run of empty pages in a zone and moves the zone's hints past it. The caller holds the
-    /// lock and marks the run.
+    /// Finds a run of empty pages in a zone, moves the zone's hints past it and counts its pages as
+    /// used. The caller holds the lock and marks the run.
     /// </summary>
     /// <param name="zone">The zone to search.</param>
     /// <param name="aPageCount">The number of pages of the run.</param>
     /// <returns>The entry of the first page of the run, or <c>null</c> when the zone has none.</returns>
     private static byte* TakeRun(ref RatZone zone, ulong aPageCount)
     {
+        if (aPageCount > zone.FreePages || aPageCount >= zone.FailedRun)
+        {
+            return null;
+        }
+
         // Alloc single pages and small runs at bottom, large runs at top to help reduce
         // fragmentation (ZehOS patch page-alloc-split, see PATCHES.md).
         // Each search starts where the last one of its kind ended, and scans the whole
@@ -837,9 +870,11 @@ internal static unsafe class PageAllocator
 
         if (startPage == null)
         {
+            zone.FailedRun = aPageCount;
             return null;
         }
 
+        zone.FreePages -= aPageCount;
         ulong offset = (ulong)(startPage - s_mRAT);
         if (aPageCount == 1)
         {
@@ -1035,20 +1070,18 @@ internal static unsafe class PageAllocator
     public static void Free(uint aPageIdx)
     {
         // Same lock as AllocPages: a concurrent scan must not see a run
-        // half-released, and FreePageCount is a read-modify-write.
+        // half-released, and the zone's FreePages is a read-modify-write.
         using (s_ratLock.AcquireCollectorLock())
         {
             byte* p = s_mRAT + aPageIdx;
             byte* ratEnd = s_mRAT + s_ratEntries;
             *p = (byte)PageType.Empty;
-            FreePageCount++;
 
             // Bound checked before the read: a run that ends on the last page
             // must not read the byte past the RAT to look for more Extension entries.
             for (p++; p < ratEnd && *p == (byte)PageType.Extension; p++)
             {
                 *p = (byte)PageType.Empty;
-                FreePageCount++;
             }
 
             // The searches of AllocPages find the pages again
@@ -1058,12 +1091,14 @@ internal static unsafe class PageAllocator
                 zone = ref s_highZone;
             }
 
+            ulong runEnd = (ulong)(p - s_mRAT);
+            zone.FreePages += runEnd - aPageIdx;
+            zone.FailedRun = ulong.MaxValue;
             if (aPageIdx < zone.SinglePageHint)
             {
                 zone.SinglePageHint = aPageIdx;
             }
 
-            ulong runEnd = (ulong)(p - s_mRAT);
             if (runEnd > zone.RunHint)
             {
                 zone.RunHint = runEnd;
