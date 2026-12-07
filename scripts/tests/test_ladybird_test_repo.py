@@ -142,6 +142,7 @@ class LadybirdTestRepoTests(unittest.TestCase):
             newtab = root / "source/Base/res/ladybird/about-pages/newtab.html"
             newtab.parent.mkdir(parents=True)
             newtab.write_text("upstream", encoding="utf-8")
+            (newtab.parent / "history.html").write_text("upstream", encoding="utf-8")
             for subdir in ("build", "web"):
                 (root / "build/vcpkg_installed/x64-linux/share/pdfjs" / subdir).mkdir(parents=True)
             package = self.builder.package_set(root, root, root)
@@ -154,6 +155,8 @@ class LadybirdTestRepoTests(unittest.TestCase):
                 self.assertTrue(page.is_file())
             text = resources[f"{destination}/about-pages/newtab.html"].read_text(encoding="utf-8")
         self.assertEqual(resources[f"{destination}/about-pages/einstellungen.html"].name, "einstellungen.html")
+        # ui-zehos-14: verlauf.html ersetzt Ladybirds about:history.
+        self.assertEqual(resources[f"{destination}/about-pages/history.html"].name, "verlauf.html")
         self.assertIn("Ladybird 6fba5b78 auf ZehOS", text)
         self.assertNotIn("@LADYBIRD_COMMIT@", text)
         self.assertNotIn("upstream", text)

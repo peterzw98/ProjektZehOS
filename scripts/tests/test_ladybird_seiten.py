@@ -134,6 +134,34 @@ class SeitenTests(unittest.TestCase):
             if 'DejaVu' not in fam and 'inherit' not in fam:
                 self.assertNotRegex(fam, r'(Arial|Helvetica|Segoe|Roboto)')
 
+    def test_verlauf_ist_deutsch_und_spricht_mit_dem_frontend(self):
+        # ui-zehos-14: Nachrichten wie UI/ZehOS/ChromeHistoryPage.h (Portierung von UI/Qt/HistoryPage.cpp).
+        text = self.lies('verlauf.html')
+        self.assertIn('lang="de"', text)
+        s = Sammler()
+        s.feed(text)
+        self.assertEqual([], s.extern)
+        for wort in ('"loadHistoryEntries"', '"removeHistoryEntry"', '"forgetHistorySite"', '"verlaufGeleert"', 'requestId',
+                     'hasMore', 'hinweis', 'WebUILoaded', 'WebUIMessage', 'Eintrag entfernen', 'Website vergessen', 'Heute', 'Gestern'):
+            self.assertIn(wort, text, wort)
+        # Eintraege nur als Text; Links nur fuer http, https und file.
+        self.assertNotIn('innerHTML', text)
+        self.assertIn('/^(https?|file):\\/\\//i', text)
+
+    def test_einstellungen_loescht_verlauf_zweistufig(self):
+        text = self.lies('einstellungen.html')
+        self.assertIn('send("verlauf_loeschen")', text)
+        self.assertIn('Wirklich löschen?', text)
+        self.assertEqual(1, text.count('send("verlauf_loeschen")'))
+
+    def test_verlauf_patch_haken_und_grenzen(self):
+        patch = (SEITEN.parent / 'patches' / 'ui-zehos-14-verlauf.patch').read_text(encoding='utf-8')
+        for wort in ('host->did_visit_page(url, title, transition)', 'host->did_change_visited_page_title(url, title)',
+                     'm_host->did_clear_history_since(since)', 'add_application_page("history"_string',
+                     'consume_user_activation()', 'take_open_history()', 'Key_H', 'LibDatabase',
+                     'max_age_days = 90', 'max_entries = 10000', 'max_database_bytes = 16ull * 1024 * 1024'):
+            self.assertIn(wort, patch, wort)
+
     def test_absturz_vertraut_dem_fragment_nicht(self):
         # Sicherheitsfix ui-zehos-13: Das Ziel kommt vom Frontend ("laden" -> "absturz"), "neu_laden" traegt keine Adresse.
         text = self.lies('absturz.html')

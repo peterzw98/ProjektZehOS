@@ -97,6 +97,12 @@ Jeder Tab braucht außerdem rund 35 Kernelthreads (Seitenprozess, Netz- und Bild
 - Strg+D oder der Stern in der Adresse setzen beziehungsweise entfernen das Lesezeichen der geöffneten Seite. Ein Klick auf einen Eintrag der Lesezeichenleiste öffnet ihn; bei Platzmangel zeigt „»“ die Liste (mit dem Mausrad scrollbar).
 - Dauerhaft sind Lesezeichen nur, wenn das Paket `capability=files` trägt (das Ladybird-Testpaket tut das), ein Konto angemeldet und ein Datenlaufwerk eingebunden ist. Sie liegen dann in `/data/home/<Konto>/.ladybird/lesezeichen.tsv` (Legacy-Profil mit FAT32-Datenplatte) und überstehen Browser- und ZehOS-Neustart. Sonst bleibt die Leiste nur lesbar; Strg+D meldet „Lesezeichen sind in diesem Profil nur lesbar“. Eine beschädigte Datei bleibt unverändert, die Leiste leer; der Lesefehler steht im seriellen Protokoll.
 
+**Verlauf** (Paket 4; noch nicht gebaut und nicht im Gast geprüft)
+
+- Strg+H öffnet den Verlauf (`about:history`): Suche, Gruppen nach Tag, „Eintrag entfernen“, „Website vergessen“. Aufgezeichnet werden http-, https- und file-Seiten.
+- Dauerhaft wie die Lesezeichen in `~/.ladybird/History.db`. Beim Start entfernt der Browser Einträge älter als 90 Tage und alles über die neuesten 10 000. Ist die Datei größer als 16 MiB oder nicht nutzbar, gilt der Verlauf nur für die Sitzung; die Seite sagt das.
+- Einstellungen (Strg+Komma) → Datenschutz → „Verlauf löschen“, dann „Wirklich löschen?“ löscht den ganzen Verlauf.
+
 **Eingabe, Größe, Schließen**
 
 - Tastatur (ZehOS-Layout, Textzeichen), Maus (Tasten, Koordinaten) und Mausrad wirken in der Seite; getestet sind einfache Klicks und Text, nicht AltGr und Doppelklick.

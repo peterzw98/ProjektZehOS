@@ -43,3 +43,8 @@ git -C "$tmp" apply --include='UI/ZehOS/ChromeBar.h' "$here/../../patches/ui-zeh
 git -C "$tmp" apply --include='UI/ZehOS/ChromeBar.h' --include='UI/ZehOS/ChromeSettings.h' "$here/../../patches/ui-zehos-12-einstellungen.patch"
 "$cxx" -std=c++20 -O2 -Wall -Wextra -Werror -I"$tmp/UI/ZehOS" "$here/test-settings.cpp" -o "$tmp/test-settings"
 "$tmp/test-settings"
+# ui-zehos-14: Verlauf (ChromeHistoryRules.h); das Aufraeum-SQL laeuft gegen SQLite aus Python.
+git -C "$tmp" apply --include='UI/ZehOS/ChromeHistoryRules.h' "$here/../../patches/ui-zehos-14-verlauf.patch"
+"$cxx" -std=c++20 -O2 -Wall -Wextra -Werror -I"$tmp/UI/ZehOS" "$here/test-history.cpp" -o "$tmp/test-history"
+"$tmp/test-history"
+python3 "$here/test-history-prune.py" "$tmp/test-history"

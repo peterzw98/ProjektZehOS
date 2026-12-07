@@ -100,30 +100,31 @@ def probe(guest, helpers, chrome) -> None:
     before = page(wait(lambda f: True, "Grundbild"))
     wait(lambda f: page(f) == before, "stabiles Seitenbild")
 
-    # 1. WebContent beenden (Textshell im Terminal), danach Ladybird nach vorn.
-    guest.launch("Terminal")
-    time.sleep(1)
-    guest.shell()
-    kill_mark = guest.mark()
-    guest.qmp.line("lbprobe kill WebContent")
-    guest.wait("LBPROBE KILL WebContent n=", 15, kill_mark)
-    WIN["close_terminal"](guest)
-    guest.qmp.tap("f4")  # zurück vom Textshell-Bildschirm zum Desktop
-    time.sleep(2)
-    wx, wy = chrome.window(origin)
-    guest.qmp.click(wx + 150, wy - 20, sw, sh)  # Titelleiste: Ladybird nach vorn
-    guest.qmp.move(8, 8, sw, sh)
-    crashed = wait(lambda f: page(f) != before and button(f) is not None, "Absturzseite mit Neu-laden-Knopf", 60)
-    print("LADYBIRD_ABSTURZ PASS meldung=1 knopf=1 (Wortlaut: absturz-*.png)", flush=True)
+    for runde in (1, 2):  # 2. Runde: erneuter Absturz, 2. Klick auf Neu laden (ui-zehos-15)
+        # 1. WebContent beenden (Textshell im Terminal), danach Ladybird nach vorn.
+        guest.launch("Terminal")
+        time.sleep(1)
+        guest.shell()
+        kill_mark = guest.mark()
+        guest.qmp.line("lbprobe kill WebContent")
+        guest.wait("LBPROBE KILL WebContent n=", 15, kill_mark)
+        WIN["close_terminal"](guest)
+        guest.qmp.tap("f4")  # zurück vom Textshell-Bildschirm zum Desktop
+        time.sleep(2)
+        wx, wy = chrome.window(origin)
+        guest.qmp.click(wx + 150, wy - 20, sw, sh)  # Titelleiste: Ladybird nach vorn
+        guest.qmp.move(8, 8, sw, sh)
+        crashed = wait(lambda f: page(f) != before and button(f) is not None, "Absturzseite mit Neu-laden-Knopf", 60)
+        print(f"LADYBIRD_ABSTURZ PASS runde={runde} meldung=1 knopf=1 (Wortlaut: absturz-*.png)", flush=True)
 
-    # 2. Klick auf Neu laden: Seite wie vorher.
-    bx, by = button(crashed)
-    guest.qmp.move(bx, by, sw, sh)
-    time.sleep(1)
-    guest.qmp.click(bx, by, sw, sh)
-    guest.qmp.move(8, 8, sw, sh)
-    wait(lambda f: page(f) == before, "Neu laden: Seite wieder da", 60)
-    print("LADYBIRD_ABSTURZ PASS neu-laden=1", flush=True)
+        # 2. Klick auf Neu laden: Seite wie vorher.
+        bx, by = button(crashed)
+        guest.qmp.move(bx, by, sw, sh)
+        time.sleep(1)
+        guest.qmp.click(bx, by, sw, sh)
+        guest.qmp.move(8, 8, sw, sh)
+        wait(lambda f: page(f) == before, "Neu laden: Seite wieder da", 60)
+        print(f"LADYBIRD_ABSTURZ PASS runde={runde} neu-laden=1", flush=True)
 
     # 3. Gegenprobe (Sicherheitsfix ui-zehos-13): about:absturz mit einer file:-Adresse im Fragment, ohne Absturz geoeffnet.
     # Das Frontend hat fuer diesen Tab kein Ziel (verbraucht und verfallen); Neu laden darf die Datei nicht laden.

@@ -20,6 +20,7 @@ input:focus, select:focus, button:focus { outline:2px solid var(--accent); outli
 .act.prim { background:var(--accent); color:var(--on-accent); }
 #meldung { min-height:1.5em; margin-top:24px; font-size:13px; color:var(--danger); }
 #sitzung { display:none; color:var(--danger); font-size:13px; }
+.act.gefahr { background:var(--danger); color:var(--page); }
 </style>
 </head>
 <body>
@@ -51,6 +52,12 @@ input:focus, select:focus, button:focus { outline:2px solid var(--accent); outli
     <select id="suche" aria-label="Suchmaschine"></select>
   </section>
 
+  <section>
+    <h2>Datenschutz</h2>
+    <p class="hint">Der Verlauf (Strg+H) liegt in <code>~/.ladybird/History.db</code>. Einträge älter als 90 Tage und alles über die neuesten 10 000 hinaus entfernt der Browser beim Start.</p>
+    <button class="act" id="verlauf" type="button">Verlauf löschen</button>
+  </section>
+
   <div id="meldung" role="status"></div>
 </main>
 <script>
@@ -80,6 +87,25 @@ suche.addEventListener("change", () => set("suche", suche.value));
 document.getElementById("speichern").addEventListener("click", () => set("startseite", start.value.trim()));
 document.getElementById("zuruecksetzen").addEventListener("click", () => { start.value = ""; set("startseite", ""); });
 start.addEventListener("keydown", e => { if (e.key === "Enter") set("startseite", start.value.trim()); });
+// Zweistufig: erst "Verlauf löschen", dann "Wirklich löschen?"; nach 5 s ohne Bestätigung zurück.
+const verlauf = document.getElementById("verlauf");
+let bestaetigen = null;
+verlauf.addEventListener("click", () => {
+  if (bestaetigen === null) {
+    verlauf.textContent = "Wirklich löschen?";
+    verlauf.classList.add("gefahr");
+    bestaetigen = setTimeout(zuruecksetzenVerlauf, 5000);
+    return;
+  }
+  zuruecksetzenVerlauf();
+  send("verlauf_loeschen");
+});
+function zuruecksetzenVerlauf() {
+  clearTimeout(bestaetigen);
+  bestaetigen = null;
+  verlauf.textContent = "Verlauf löschen";
+  verlauf.classList.remove("gefahr");
+}
 
 document.addEventListener("WebUILoaded", () => send("laden"));
 document.addEventListener("WebUIMessage", event => {
