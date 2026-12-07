@@ -75,6 +75,7 @@ internal sealed class DisplayService
     }
 
     public void Suspend() => desktop.Suspend();
+    public void CloseWindows() => desktop.Windows.CloseAll();
 
     public void Render(InputService pointer, long milliseconds)
     {

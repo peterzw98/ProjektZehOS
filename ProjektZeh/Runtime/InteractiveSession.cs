@@ -233,6 +233,10 @@ internal sealed class InteractiveSession(ShellService shell, Func<ShellService> 
         shell.CancelSecretInput();
         // Im Desktop wird die Textshell nicht abgefragt; ihr Dateiauftrag muss trotzdem mit der Anmeldung enden.
         _ = shell.SessionGeneration;
+        // Umgekehrt fragt in der Textshell niemand die Fenster ab: Ein cp dort liefe sonst bis zum naechsten F4 als altes Konto weiter.
+        if (graphics) return;
+        try { display?.CloseWindows(); }
+        catch (Exception exception) { systemLog.Error("Desktop", "Fenster liessen sich nicht schliessen: " + exception.Message); }
     }
 
     private void HandlePager(InputEvent value)
