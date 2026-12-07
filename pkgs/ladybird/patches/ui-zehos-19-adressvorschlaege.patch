@@ -1,5 +1,5 @@
 diff --git a/UI/ZehOS/Chrome.cpp b/UI/ZehOS/Chrome.cpp
-index 05ada064..3a21d3cb 100644
+index 39d83d32..f9ae3e25 100644
 --- a/UI/ZehOS/Chrome.cpp
 +++ b/UI/ZehOS/Chrome.cpp
 @@ -247,8 +247,12 @@ bool Chrome::handle_key(Hub::View& view, Web::KeyEvent const& event)
@@ -48,7 +48,7 @@ index 05ada064..3a21d3cb 100644
      paint_find(pixels, width, rows, stride);
      paint_context_menu(pixels, width, rows, stride);
  }
-@@ -433,6 +442,7 @@ void Chrome::dismiss()
+@@ -434,6 +443,7 @@ void Chrome::dismiss()
      close_menu();
      close_context_menu();
      m_find_focus = false;
@@ -227,7 +227,7 @@ index 05ada064..3a21d3cb 100644
 +
  }
 diff --git a/UI/ZehOS/Chrome.h b/UI/ZehOS/Chrome.h
-index 407cd102..bd4e8701 100644
+index c8aed1a1..5a252c28 100644
 --- a/UI/ZehOS/Chrome.h
 +++ b/UI/ZehOS/Chrome.h
 @@ -8,6 +8,7 @@
@@ -238,7 +238,7 @@ index 407cd102..bd4e8701 100644
  #include <functional>
  #include <memory>
  #include <string>
-@@ -56,6 +57,12 @@ public:
+@@ -60,6 +61,12 @@ public:
      // ZehOS patch ui-zehos-18: Suche in der Seite (Strg+F). main.cpp meldet die Treffer des aktiven Tabs (on_find_in_page).
      void set_find_result(size_t current, size_t total, bool total_known);
      bool find_open() const { return m_find_open; }
@@ -251,7 +251,7 @@ index 407cd102..bd4e8701 100644
  
      // Ergaenzungen zum Plan: Ladebalken weiterschalten (16-ms-Takt des Frontends) und Zeile schliessen (ZEHOS_EV_RESET).
      void tick();
-@@ -101,6 +108,13 @@ private:
+@@ -105,6 +112,13 @@ private:
      bool handle_find_mouse(Hub::View&, int x, int y, u8 type, u8 button);
      void paint_find(u32*, int width, int rows, int stride) const;
      Draw::Rect find_panel(int width) const;
@@ -265,7 +265,7 @@ index 407cd102..bd4e8701 100644
      bool handle_menu_mouse(int x, int y, u8 type, u8 button);
      void paint_menu(u32*, int width, int rows, int stride) const;
      Draw::Rect menu_button(int width) const;
-@@ -129,6 +143,11 @@ private:
+@@ -133,6 +147,11 @@ private:
      int m_context_y { 0 };
      int m_context_hover_x { -1 };
      int m_context_hover_y { -1 };
@@ -278,7 +278,7 @@ index 407cd102..bd4e8701 100644
      bool m_find_focus { false };  // Tastatur geht an die Suchzeile, nicht an die Seite
      std::vector<uint32_t> m_find_text;
 diff --git a/UI/ZehOS/main.cpp b/UI/ZehOS/main.cpp
-index 56754ef8..3d68ee5f 100755
+index a0264134..a3469e55 100755
 --- a/UI/ZehOS/main.cpp
 +++ b/UI/ZehOS/main.cpp
 @@ -745,6 +745,19 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
@@ -301,7 +301,7 @@ index 56754ef8..3d68ee5f 100755
      host.set_presentation(&presentation);
      chrome.set_tab_area(size.width(), size.height());
      // N7-B Paket 6: Adresszeile: Strg+C/X/V ueber dieselbe Ablage wie die Seite (Hub::Application, ZehOS-Kernel oder prozessintern).
-@@ -1325,6 +1338,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+@@ -1333,6 +1346,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
      host.on_context_menu = nullptr;
      WebView::ApplicationWebUI::set_callbacks({});
      application->detach_from_host();
