@@ -281,15 +281,22 @@ class StorageRun(base.Run):
 
     def step1(self) -> None:
         self.start()
+        # Kurznamen und das zweite Terminal stehen vorher: Tippen kostet rund 75 ms je Taste, auf schnellen Hosts waeren die
+        # Kopien sonst fertig, bevor im zweiten Terminal etwas ankommt.
+        for name, command in (("an", "frametimes on"), ("aus", "frametimes off"),
+                              *((f"k{index}", f"cp /data/gross kopie{index}") for index in range(1, MEASURED_COPIES + 1))):
+            self.type(f"alias {name}={command}", 0.3)
+        self.terminal("terminal2")
+        self.click(200, 92)
         # Die Zeilen warten hinter einem ersten cp im Vorauspuffer: So misst frametimes nur die folgenden, ohne Leerlauf vom Tippen.
         before = self.start_copy("vorlauf")
         mark = self.guest.mark()
-        self.line_while_copying("frametimes on", before)
+        self.line_while_copying("an", before)
         for index in range(1, MEASURED_COPIES + 1):
-            self.type(f"cp /data/gross kopie{index}", 0)
+            self.type(f"k{index}", 0)
         total = 1 + MEASURED_COPIES
-        self.line_while_copying("frametimes off", before, total)
-        self.guest.launch("Terminal")
+        self.line_while_copying("aus", before, total)
+        self.click(1100, 692)  # wie Schritt 6: sichtbarer Rand des zweiten Terminals
         rounds = measured = 0
 
         def load() -> None:
