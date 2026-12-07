@@ -28,7 +28,7 @@ Ein Stern kennzeichnet ungespeicherte Änderungen. Beim Schließen stehen „Zur
 
 `UI/` stellt Schaltfläche, ein-/mehrzeiliges Textfeld, Liste, Fokussteuerung und eine einfache Dreispalten-Anordnung bereit. Gezeichnet wird direkt über den bestehenden `PixelSurface` und den Cosmos-Bitmapfont. Verschachtelte Zeichenbereiche werden geschnitten und anschließend wiederhergestellt. Diese vorhandenen Projektbausteine decken die benötigte Plattformanbindung ab; es wird kein zusätzliches UI-Paket eingeführt.
 
-`FileService.ListDirectory` ergänzt Metadaten für den Betrachter und verwendet den bisherigen Ergebnis-/Fehlerweg. Dateioperationen selbst bleiben synchron und im Vordergrund; die Oberfläche behauptet keine geprüfte parallele Cosmos-Dateianbindung. Ein neuer Dateidienst pro Dateianwendung hält ihr Arbeitsverzeichnis unabhängig von den Terminals.
+`FileService.ListDirectory` ergänzt Metadaten für den Betrachter und verwendet den bisherigen Ergebnis-/Fehlerweg. Dateimanager und Editor führen Dateioperationen seit #926 als Auftrag neben der Ereignisschleife aus (`FileJob`, [Messung und Grenzen](DESKTOP_STORAGE_TESTS.md)). Ein neuer Dateidienst pro Dateianwendung hält ihr Arbeitsverzeichnis unabhängig von den Terminals.
 
 `IApplication.RequestClose` erlaubt eine Rückfrage; ein bestätigter Schließwunsch wird in der bestehenden Ereignisschleife abgeschlossen. Der Fensterverwalter entfernt Zeiger-Capture, aktive Referenz und Anwendung. Editor und Betrachter leeren ihre Text-/Listenzustände; Datei-Handles werden weiterhin innerhalb der einzelnen Operation geschlossen. Pong besitzt keinen eigenen großen Bildpuffer. Eine laufende aktive Spielinstanz fordert regelmäßig ein Bild an; es wird kein eigener Thread oder Scheduler eingeführt.
 
