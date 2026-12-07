@@ -108,7 +108,7 @@ internal sealed class AccountService
         Func<string, int?>? directoryEntryLimit = null, string? securityDirectory = null, Func<IDisposable?>? tryBeginWrite = null)
     {
         this.tryBeginWrite = tryBeginWrite;
-        Access = new FileAccessControl(root, comparison, pathGuard, tryBeginWrite) { IsCurrentAccount = IsCurrentAccount };
+        Access = new FileAccessControl(root, comparison, pathGuard, tryBeginWrite) { IsCurrentAccount = IsCurrentAccount, IsAccountHome = IsAccountHome };
         this.securityDirectory = securityDirectory ?? Access.RootDirectory;
         metadata = new FileService(this.securityDirectory, pathGuard: pathGuard, directoryEntryLimit: directoryEntryLimit, tryBeginWrite: tryBeginWrite);
         this.hasher = hasher;
@@ -307,17 +307,17 @@ internal sealed class AccountService
             {
             // Erst Rechte und Kontozustand erneut pruefen (ohne Dateisystemzugriff), dann die Home-Topologie vor jeder
             // Pruefung mit System.IO (folgt Links) und vor dem Speichern.
-            if (!IsAdmin(actor) || accounts.ContainsKey(name) || accounts.Count >= 32 || Access.Contains(Home(name)))
+            if (!IsAdmin(actor) || accounts.ContainsKey(name) || accounts.Count >= 32)
                 return FileAccessControl.Denied();
             using var writer = tryBeginWrite?.Invoke();
             if (tryBeginWrite != null && writer == null) return WriteBlocked();
             var topology = CheckHomeTopology(name);
             if (!topology.IsOK()) return topology;
-            if (StorageLock.Run(() => Directory.Exists(Home(name))) || StorageLock.Run(() => File.Exists(Home(name)))) return FileAccessControl.Denied();
+            if (StorageLock.Run(() => Directory.Exists(Home(name))) || StorageLock.Run(() => File.Exists(Home(name))) || Access.IsTaken(Home(name))) return FileAccessControl.Denied();
             var account = new Account(Guid.NewGuid().ToString("N"), name, administrator, encoded);
             accounts.Add(name, account);
-            Access.Assign(Home(name), account.Id);
-            void Undo() { accounts.Remove(name); Access.Unassign(Home(name)); }
+            var orphan = Access.Assign(Home(name), account.Id);
+            void Undo() { accounts.Remove(name); Access.Unassign(Home(name), orphan); }
             var saved = SaveOrUndo(Undo);
             if (!saved.IsOK()) return saved;
             var created = CreateHome(name);
@@ -413,6 +413,13 @@ internal sealed class AccountService
         return false;
     }
 
+    private bool IsAccountHome(string path, string id)
+    {
+        foreach (var account in accounts.Values)
+            if (account.Id == id) return string.Equals(path, Home(account.Name), Access.Comparison);
+        return false;
+    }
+
     public bool IsAdmin(UserSession actor) => IsReady && actor.IsAdministrator && actor.UserId != null;
 
     public string[] ListUsers(UserSession actor)
@@ -489,6 +496,7 @@ internal sealed class AccountService
             return result;
         }
         storedAccounts = content;
+        Access.MarkSaved();
         NeedsSetup = false;
         Saved?.Invoke();
         return ResultErr.CreateSuccess();

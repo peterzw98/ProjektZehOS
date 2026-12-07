@@ -182,9 +182,9 @@ public sealed class Kernel : Sys.Kernel
         Processes.LinuxHome.Revoke = (folder, name) =>
             accounts.Access.Revoke(folder, folder + System.IO.Path.DirectorySeparatorChar + name.Replace('/', System.IO.Path.DirectorySeparatorChar));
         Processes.LinuxHome.PollRevocations = ProcessLinuxRevocations;
+#endif
         // disk unmount: erst speichern, was noch vorgemerkt ist; scheitert das, bleibt /data eingehaengt und laesst sich aufraeumen.
         storage.BeforeUnmount = SaveRevocationsBeforeUnmount;
-#endif
         interactive = new InteractiveSession(CreateShell(desktopIdentity), () => CreateTerminalShell(desktopIdentity),
             () => new FileService(desktopIdentity.HomeDirectory ?? systemPaths.StartDirectory, access: accounts.Access, session: desktopIdentity,
                 diskSpace: CosmosSystemInfo.DiskSpace, directoryEntryLimit: CosmosDirectoryEntryLimit.ForDirectory,
@@ -387,9 +387,10 @@ public sealed class Kernel : Sys.Kernel
 #endif
     }
 
+#endif
     /// <summary>
-    /// disk unmount: erst speichern, was noch vorgemerkt ist; scheitert das, bleibt /data eingehaengt und laesst sich aufraeumen. Die
-    /// Protokollzeile belegt in der Gastprobe, dass dieser Weg gespeichert hat (Review #862, Befund 3).
+    /// disk unmount: erst speichern, was noch vorgemerkt oder nach rm, mv oder cp ungesichert ist; scheitert das, bleibt /data eingehaengt
+    /// und laesst sich aufraeumen. Die Protokollzeile belegt in der Gastprobe, dass dieser Weg gespeichert hat (Review #862, Befund 3).
     /// </summary>
     private ResultErr SaveRevocationsBeforeUnmount()
     {
@@ -404,7 +405,6 @@ public sealed class Kernel : Sys.Kernel
 #endif
     }
 
-#endif
     // Nach jedem Einbinden, beim Boot wie bei disk mount: halbe Installationen abschliessen oder entfernen.
     private void ReconcilePackages()
     {
@@ -760,7 +760,7 @@ public sealed class Kernel : Sys.Kernel
     }
 
 #endif
-    /// <param name="force">Nur shutdown/reboot --force: uebergeht ungesicherte Ruecknahmen (nur mit Linux-Lauf); alles andere verweigert weiter.</param>
+    /// <param name="force">Nur shutdown/reboot --force: uebergeht ungesicherte Dateirechte; alles andere verweigert weiter.</param>
     /// <param name="reportLoss">Bekommt den Satz fuer die Shell, wenn dabei etwas verloren geht.</param>
     private ResultErr PreparePowerAction(bool force = false, Action<string>? reportLoss = null)
     {
@@ -799,8 +799,8 @@ public sealed class Kernel : Sys.Kernel
         }
         bool forcedLoss = false; // --force hat ungesicherte Ruecknahmen uebergangen: das Aushaengen darf nicht noch einmal daran scheitern
         string? lostRevocations = null; // Ursache des Verlusts; gemeldet erst, wenn die Energieaktion danach wirklich vorbereitet ist
-#if ZEHOS_LINUX_RUN
-        // Vorgemerkte Ruecknahmen leben nur im Speicher: vor dem Ausschalten einmal ohne Drossel verarbeiten und speichern, sonst gaelte
+        // Vorgemerkte Ruecknahmen und nach rm, mv oder cp auf voller Platte ungesicherte Eintraege (#926, in jedem Bau) leben nur im
+        // Speicher: vor dem Ausschalten einmal ohne Drossel verarbeiten und speichern, sonst gaelte
         // nach dem Neustart die alte Freigabe fuer den neuen Inhalt. Solange sie ungesichert sind (Speichern scheitert, /data fehlt,
         // Verwaltung gesperrt), bricht die Energieaktion ab und die Shell nennt den Grund (Review #862, Nachreview d0251df64).
         // Erst nach StopAll und direkt vor dem Aushaengen: Was ein Programm bis hierher noch umbenennt, ist dabei. Ein Programm mit Home
@@ -833,7 +833,6 @@ public sealed class Kernel : Sys.Kernel
 #endif
             return revocations;
         }
-#endif
         ResultErr unmounted;
 #if ZEHOS_ROOT_MIGRATION
         // Nach gescheitertem Zurueckhaengen haengt /data hoechstens ueber den Lese-Wrapper; dort ist nichts zu schreiben, und
@@ -860,7 +859,7 @@ public sealed class Kernel : Sys.Kernel
         if (unmounted.IsOK() && lostRevocations != null)
         {
             systemLog.Error("Storage", $"Energieaktion mit --force trotz ungesicherter Ruecknahmen; danach gelten die alten Freigaben: {lostRevocations}");
-            reportLoss?.Invoke($"Achtung: Zurueckgenommene Freigaben in Downloads liessen sich nicht speichern ({lostRevocations}). Die Vormerkung geht verloren, die alte Freigabe gilt nach dem Neustart.");
+            reportLoss?.Invoke($"Achtung: Geaenderte Dateirechte liessen sich nicht speichern ({lostRevocations}). Die Aenderung geht verloren, die alte Freigabe gilt nach dem Neustart.");
         }
         return unmounted;
     }

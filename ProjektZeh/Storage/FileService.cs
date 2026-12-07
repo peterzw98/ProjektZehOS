@@ -252,7 +252,7 @@ internal sealed class FileService
 
         try
         {
-            if (allowMissing && access != null && !access.Contains(resolved.Value!))
+            if (allowMissing && access != null && !access.IsTaken(resolved.Value!))
             {
                 if (ActiveSession == null || !access.Check(ActiveSession, resolved.Value!, FilePermission.Write, true).IsOK())
                     throw new UnauthorizedAccessException("Zugriff verweigert.");
@@ -848,7 +848,7 @@ internal sealed class FileService
                 if (!isRegularFile(from)) throw new IOException("Keine regulaere Datei (Geraet oder Sonderdatei).");
                 if (access != null && (ActiveSession == null || !access.Check(ActiveSession, to, FilePermission.Write, true).IsOK()))
                     throw new UnauthorizedAccessException("Zugriff verweigert.");
-                if (File.Exists(to) || Directory.Exists(to) || (access?.Contains(to) ?? false))
+                if (File.Exists(to) || Directory.Exists(to) || (access?.IsTaken(to) ?? false))
                     throw new IOException("Das Ziel existiert bereits.");
                 // Gleichverzeichniges Rename verbraucht dauerhaft keinen weiteren Eintrag.
                 if (moving && !string.Equals(Path.GetDirectoryName(from), Path.GetDirectoryName(to), StringComparison.Ordinal))
@@ -858,7 +858,11 @@ internal sealed class FileService
                     RequireSaved(access.PrepareMove(from, to));
                     registered = true;
                 }
-                else registered = AuthorizeStorageLocked(to, FilePermission.Write, true);
+                else
+                {
+                    registered = AuthorizeStorageLocked(to, FilePermission.Write, true);
+                    if (registered) access!.CopyTargets.Add(to);
+                }
                 if (!moving)
                 {
                     length = input.Length;
@@ -913,6 +917,7 @@ internal sealed class FileService
                 }
                 moveFile(moving ? from : temporary!, to, false);
                 temporary = null;
+                access?.CopyTargets.Remove(to);
                 return moving && access != null ? access.RemoveEntry(from) : ResultErr.CreateSuccess();
             });
         }
@@ -932,6 +937,7 @@ internal sealed class FileService
                     {
                         // Erst nach dem Loeschen: Auf voller Platte braucht das Speichern der Rechte den Platz der Temp-Datei.
                         // Entstand waehrend des Kopierens eine Datei am Ziel, gehoert der Eintrag jetzt zu ihr.
+                        if (registered) access!.CopyTargets.Remove(to);
                         if (registered && !File.Exists(to) && !Directory.Exists(to)) access!.ForgetCreated(to);
                     }
                 });
@@ -1199,7 +1205,7 @@ internal sealed class FileService
         if (access == null) return false;
         if (ActiveSession == null || !access.Check(ActiveSession, path, permission, creating).IsOK())
             throw new UnauthorizedAccessException("Zugriff verweigert.");
-        if (!creating || access.Contains(path)) return false;
+        if (!creating || access.IsTaken(path)) return false;
         // Vorhandene, auch ueber FAT-Kurznamen erreichbare Eintraege muessen explizit zugeordnet sein.
         if (File.Exists(path) || Directory.Exists(path))
             throw new UnauthorizedAccessException("Vorhandener Eintrag ohne Rechtezuordnung.");
