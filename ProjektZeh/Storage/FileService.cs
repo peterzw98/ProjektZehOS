@@ -25,6 +25,8 @@ internal sealed class FileService
     private readonly Func<IDisposable?>? tryBeginWrite;
     private readonly FileAccessControl? access;
     private readonly UserSession? session;
+    // Laufender Auftrag eines FileJob (#926): das Konto, mit dem er begann (Abbruch: operationToken).
+    private UserSession? operationSession;
     // Ohne Rechteverwaltung (Kontendatei) prueft dieser Waechter Symlinks und Mountgrenzen; mit Rechteverwaltung deren eigener.
     private readonly Func<string, bool, ResultErr>? pathGuard;
     // Erzeuger der /proc- und /sys-Dateien (normalisierter Pfad -> Snapshot); der Kernel liefert ihn aus Cosmos-Werten.
@@ -50,6 +52,36 @@ internal sealed class FileService
 
     /// <summary>Sitzung des Aufrufers dieses Dienstes (null ohne Rechteverwaltung); Paketläufe binden Home und /save daran.</summary>
     internal UserSession? Session => session;
+
+    /// <summary>Konto fuer Rechtepruefungen: im Auftrag die Momentaufnahme, damit er nach einem Kontowechsel nicht als neues Konto weiterlaeuft.</summary>
+    private UserSession? ActiveSession => operationSession ?? session;
+
+    /// <summary>Auf dem Worker vor der Arbeit; gilt fuer alle Zugriffe dieses Dienstes bis <see cref="EndOperation"/>.</summary>
+    internal void BeginOperation(UserSession? snapshot, CancellationToken token)
+    {
+        operationToken = token;
+        operationSession = snapshot;
+    }
+
+    /// <summary>Auf der Ereignisschleife, nachdem die Arbeit beendet ist.</summary>
+    internal void EndOperation()
+    {
+        BeginOperation(null, CancellationToken.None);
+        ReportCopied(0, 0);
+    }
+
+    private long copiedBytes;
+    private long copyTotalBytes;
+
+    /// <summary>Fortschritt des laufenden cp fuer die Anzeige auf der Ereignisschleife; (0, 0) ohne cp.</summary>
+    internal (long Copied, long Total) CopyProgress => (Volatile.Read(ref copiedBytes), Volatile.Read(ref copyTotalBytes));
+
+    /// <summary>Meldet der Kopierende nach jedem Block.</summary>
+    internal void ReportCopied(long copied, long total)
+    {
+        Volatile.Write(ref copiedBytes, copied);
+        Volatile.Write(ref copyTotalBytes, total);
+    }
 
     public FileService(string initialDirectory, Action<string, string, bool>? moveFile = null,
         FileAccessControl? access = null, UserSession? session = null,
@@ -161,6 +193,46 @@ internal sealed class FileService
         StorageLock.YieldToWaiters();
     }
 
+    internal const int MaximumCompletions = 4096;
+
+    /// <summary>
+    /// Sichtbare Eintraege von <paramref name="directory"/>, deren Name mit <paramref name="prefix"/> beginnt (Tab). Holt erst nur die
+    /// Namen: Rechte und Typ kosten unter Cosmos einige Millisekunden je Eintrag und werden deshalb nur fuer Treffer gefragt (#926).
+    /// </summary>
+    internal ResultObject<FileEntry[]> CompleteNames(string? directory, string prefix)
+    {
+        var resolved = StorageLock.Run(() => ResolvePath(directory));
+        if (!resolved.IsOK()) return ResultObjectFactory.CreateFailure<FileEntry[]>(resolved.Status);
+        try
+        {
+            string[] paths = StorageLock.Run(() =>
+            {
+                AuthorizeStorageLocked(resolved.Value!, FilePermission.Read);
+                return Directory.GetFileSystemEntries(resolved.Value!);
+            });
+            Array.Sort(paths, StringComparer.Ordinal);
+            var found = new List<FileEntry>();
+            foreach (string path in paths)
+            {
+                if (!Path.GetFileName(path.TrimEnd('/', '\\')).StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+                PauseBetweenSections();
+                try
+                {
+                    if (StorageLock.Run(() => Visible(path) ? new FileEntry(path, (File.GetAttributes(path) & FileAttributes.Directory) != 0) : (FileEntry?)null) is { } entry)
+                        found.Add(entry);
+                }
+                catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException) { } // inzwischen geloescht
+                if (found.Count > MaximumCompletions)
+                    return ResultObjectFactory.CreateFailure<FileEntry[]>(ResultCode.InvalidArgument, "Zu viele Treffer.");
+            }
+            return ResultObjectFactory.CreateSuccess(found.ToArray());
+        }
+        catch (Exception exception) when (FileErrors.IsFileError(exception))
+        {
+            return ResultObjectFactory.CreateFromException<FileEntry[]>(exception);
+        }
+    }
+
     /// <summary>
     /// Liest eine Textdatei und schliesst sie anschliessend. Mit <paramref name="allowMissing"/> liefert eine fehlende
     /// Datei Erfolg ohne Wert; alle anderen Fehler, auch ein fehlendes Verzeichnis, bleiben Fehler.
@@ -180,7 +252,7 @@ internal sealed class FileService
         {
             if (allowMissing && access != null && !access.Contains(resolved.Value!))
             {
-                if (session == null || !access.Check(session, resolved.Value!, FilePermission.Write, true).IsOK())
+                if (ActiveSession == null || !access.Check(ActiveSession, resolved.Value!, FilePermission.Write, true).IsOK())
                     throw new UnauthorizedAccessException("Zugriff verweigert.");
                 // Nur ein wirklich fehlendes Ziel darf ohne Rechtezuordnung als leer gelten.
                 _ = File.GetAttributes(resolved.Value!);
@@ -402,11 +474,11 @@ internal sealed class FileService
         if (string.IsNullOrWhiteSpace(path))
             return ResultObjectFactory.CreateFailure<VirtualNode>(ResultCode.InvalidArgument, "cause='InvalidPath' message='Ein Pfad muss angegeben werden.'");
         // Ohne Anmeldung zuerst ablehnen, damit auch die Existenz eines Namens nicht erkennbar ist.
-        if (session?.UserId == null) return ResultObjectFactory.CreateFailure<VirtualNode>(FileAccessControl.Denied());
+        if (ActiveSession?.UserId == null) return ResultObjectFactory.CreateFailure<VirtualNode>(FileAccessControl.Denied());
         var node = VirtualTree.Find(VirtualTree.Normalize(path, CurrentDirectory));
         if (node is null)
             return ResultObjectFactory.CreateFailure<VirtualNode>(ResultCode.NotFound, "cause='NotFound' message='Nicht gefunden.'");
-        var allowed = VirtualAccess.Check(node, session, write);
+        var allowed = VirtualAccess.Check(node, ActiveSession, write);
         return allowed.IsOK() ? ResultObjectFactory.CreateSuccess(node) : ResultObjectFactory.CreateFailure<VirtualNode>(allowed);
     }
 
@@ -762,7 +834,7 @@ internal sealed class FileService
                 input = new FileStream(from, FileMode.Open, FileAccess.Read, FileShare.Read);
                 // Geraete liefern kein EOF (/dev/zero wuerde die Platte fuellen); geprueft vor jedem Ziel oder Rechte-Eintrag.
                 if (!isRegularFile(from)) throw new IOException("Keine regulaere Datei (Geraet oder Sonderdatei).");
-                if (access != null && (session == null || !access.Check(session, to, FilePermission.Write, true).IsOK()))
+                if (access != null && (ActiveSession == null || !access.Check(ActiveSession, to, FilePermission.Write, true).IsOK()))
                     throw new UnauthorizedAccessException("Zugriff verweigert.");
                 if (File.Exists(to) || Directory.Exists(to) || (access?.Contains(to) ?? false))
                     throw new IOException("Das Ziel existiert bereits.");
@@ -803,6 +875,7 @@ internal sealed class FileService
                         return count;
                     });
                     copied += read;
+                    ReportCopied(copied, length);
                 }
                 while (read > 0 && copied <= length); // Eine wachsende Quelle endet hier statt die Platte zu fuellen.
 
@@ -1105,13 +1178,13 @@ internal sealed class FileService
     private bool AuthorizeStorageLocked(string path, FilePermission permission, bool creating = false)
     {
         if (access == null) return false;
-        if (session == null || !access.Check(session, path, permission, creating).IsOK())
+        if (ActiveSession == null || !access.Check(ActiveSession, path, permission, creating).IsOK())
             throw new UnauthorizedAccessException("Zugriff verweigert.");
         if (!creating || access.Contains(path)) return false;
         // Vorhandene, auch ueber FAT-Kurznamen erreichbare Eintraege muessen explizit zugeordnet sein.
         if (File.Exists(path) || Directory.Exists(path))
             throw new UnauthorizedAccessException("Vorhandener Eintrag ohne Rechtezuordnung.");
-        if (!access.RegisterCreated(session, path).IsOK())
+        if (!access.RegisterCreated(ActiveSession, path).IsOK())
             throw new UnauthorizedAccessException("Rechte konnten nicht gespeichert werden; Zugriff gesperrt.");
         return true;
     }
@@ -1156,7 +1229,7 @@ internal sealed class FileService
             count = -1;
             using var writer = access!.TryBeginWrite?.Invoke();
             if (access.TryBeginWrite != null && writer == null) return checkedRoot; // Aushängen oder Migration: beim nächsten Mal
-            var registered = access.RegisterAdopted(session!.UserId!, unassigned);
+            var registered = access.RegisterAdopted(ActiveSession!.UserId!, unassigned);
             if (registered.IsOK()) count = registered.Value;
             return checkedRoot;
         });
@@ -1166,19 +1239,19 @@ internal sealed class FileService
 
     private ResultErr AuthorizeProcessRootStorageLocked(string directory, List<string>? unassigned)
     {
-        if (access == null || session?.UserId == null) return FileAccessControl.Denied();
+        if (access == null || ActiveSession?.UserId == null) return FileAccessControl.Denied();
         var resolved = ResolvePath(directory);
         if (!resolved.IsOK()) return resolved.Status;
         string root = resolved.Value!;
         StringComparison rootComparison = access.Comparison;
         if (string.Equals(root, access.RootDirectory, rootComparison) || !access.IsManagedPath(root) || IsProcessRootForbidden(root))
             return ProcessRootDenied(root, "Verwaltungswurzel oder Systempfad");
-        if (!access.Check(session, root, FilePermission.Write).IsOK() || !Manages(root))
+        if (!access.Check(ActiveSession, root, FilePermission.Write).IsOK() || !Manages(root))
             return ProcessRootDenied(root, "Schreib- und Verwaltungsrecht fehlen");
 
         // Zugeordnet wird nur dem Eigentümer der Wurzel: Ein Administrator, der eine fremde Wurzel verwalten darf, bekäme sonst die
         // Dateien des anderen Kontos.
-        bool adopt = unassigned != null && access.IsOwner(root, session.UserId);
+        bool adopt = unassigned != null && access.IsOwner(root, ActiveSession.UserId);
         var pending = new Stack<(string Directory, bool Adopt)>();
         pending.Push((root, adopt));
         int visited = 0;
@@ -1200,7 +1273,7 @@ internal sealed class FileService
                     // (fremde Einträge, Grenze) wird darunter trotzdem.
                     // Unter einem Ordner, der schon einem anderen Konto zugeordnet ist (ein Administrator darf ihn verwalten), auch nicht.
                     bool adoptEntry = adoptHere && !Path.GetFileName(entry).StartsWith(".zehos", StringComparison.OrdinalIgnoreCase) &&
-                        (!access.Contains(entry) || access.IsOwner(entry, session.UserId));
+                        (!access.Contains(entry) || access.IsOwner(entry, ActiveSession.UserId));
                     if (adoptEntry && !access.Contains(entry) && access.IsManagedPath(entry) && unassigned!.Count < MaximumAdoptedEntries)
                         unassigned.Add(entry);
                     var attributes = File.GetAttributes(entry);
@@ -1217,7 +1290,7 @@ internal sealed class FileService
     }
 
     // Verwaltungsrecht wie bei Rechtevergabe (AccountService.Grant): Administrator oder Eigentümer des Eintrags.
-    private bool Manages(string path) => session!.IsAdministrator || access!.IsOwner(path, session.UserId!);
+    private bool Manages(string path) => ActiveSession!.IsAdministrator || access!.IsOwner(path, ActiveSession.UserId!);
 
     /// <summary>
     /// Systempfade, die nie Prozesswurzel werden: jede Komponente mit <c>.zehos</c> am Anfang (Legacy-Systemdaten unter /data) und,
@@ -1242,7 +1315,7 @@ internal sealed class FileService
 
     /// <summary>Ein Listeneintrag ist sichtbar nach Rechten, ohne Rechteverwaltung nach dem Pfadwaechter.</summary>
     private bool Visible(string entry) => access != null
-        ? access.Check(session!, entry, FilePermission.Read).IsOK()
+        ? access.Check(ActiveSession!, entry, FilePermission.Read).IsOK()
         : FileAccessControl.RunGuard(pathGuard, entry, false).IsOK();
 
     private static ResultErr TextTooLarge(int maximumLength)

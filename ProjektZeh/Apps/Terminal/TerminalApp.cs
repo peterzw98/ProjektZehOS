@@ -115,14 +115,13 @@ internal sealed class TerminalApp(ShellService shell, byte[] font, int glyphWidt
             }
             if (value.KeyCode == (byte)PhysicalKey.Tab && !shell.IsSecretInput && !shell.IsBusy && !shell.HasForeground)
             {
-                var alternatives = Editor.Complete(shell);
-                if (alternatives.Count > 0)
+                Editor.Complete(shell, alternatives =>
                 {
                     // Mehrdeutig: Treffer unter der unveraenderten Eingabe auflisten wie zsh.
                     Buffer.WriteLine(Prompt + Editor.Text);
                     foreach (string row in ShellService.FormatAlternatives(alternatives, Buffer.Columns)) Buffer.WriteLine(row);
                     ScrollOffset = 0;
-                }
+                });
                 return;
             }
         }
@@ -133,12 +132,13 @@ internal sealed class TerminalApp(ShellService shell, byte[] font, int glyphWidt
             return;
         }
         if (control) return;
-        Editor.IsSecret = shell.IsSecretInput;
+        Editor.IsSecret = shell.MasksInput;
         if (shell.IsBusy || !Editor.Handle(value, out string? command)) return;
         ScrollOffset = 0;
         cursorVisible = true;
         if (command == null) return;
-        Buffer.WriteLine(shell.HasForeground ? InputPrompt + command : Prompt + (Editor.IsSecret ? "********" : command));
+        // Vorausgetippte Zeilen gibt die Shell erst bei ihrer Ausfuehrung aus.
+        if (!shell.WillQueue(command)) Buffer.WriteLine(shell.HasForeground ? InputPrompt + command : Prompt + (Editor.IsSecret ? "********" : command));
         var result = shell.ExecuteLine(command, Buffer);
         if (!result.IsOK()) Buffer.WriteLine(result.Message);
         SyncPager();
@@ -167,7 +167,7 @@ internal sealed class TerminalApp(ShellService shell, byte[] font, int glyphWidt
     {
         SyncSession();
         shell.Poll(Buffer);
-        Editor.IsSecret = shell.IsSecretInput;
+        Editor.IsSecret = shell.MasksInput;
         SyncPager();
         cursorVisible = milliseconds / 500 % 2 == 0;
     }

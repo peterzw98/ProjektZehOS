@@ -9,6 +9,7 @@ using ProjektZeh.Apps.Terminal;
 using ProjektZeh.Apps.TextEditor;
 using ProjektZeh.Input;
 using ProjektZeh.Network;
+using ProjektZeh.Scheduling;
 using ProjektZeh.Shell;
 using ProjektZeh.Storage;
 using ProjektZeh.SystemServices;
@@ -29,6 +30,7 @@ internal sealed class Desktop
     private readonly int glyphHeight;
     private readonly Func<ShellService> createShell;
     private readonly Func<FileService> createFiles;
+    private readonly BackgroundTaskService? fileTasks;
     private readonly DisplaySettings? display;
     private readonly TaskManagerSection[] systemSections;
     private readonly UiPainter painter;
@@ -93,8 +95,9 @@ internal sealed class Desktop
         Func<ShellService> createShell, Func<FileService> createFiles,
         DisplaySettings? display = null, TaskManagerSection[]? systemSections = null, DesktopSession? session = null,
         Func<ExternalApplication[]>? listExternal = null, Func<NetworkStatus>? getNetwork = null,
-        Func<DateTime>? getUtcNow = null)
+        Func<DateTime>? getUtcNow = null, BackgroundTaskService? fileTasks = null)
     {
+        this.fileTasks = fileTasks;
         this.getUtcNow = getUtcNow ?? (() => ProjektZeh.SystemServices.SystemClock.UtcNow);
         this.getNetwork = getNetwork;
         this.listExternal = listExternal;
@@ -184,9 +187,9 @@ internal sealed class Desktop
     }
 
     public bool OpenFiles() => Windows.Count < MaximumWindows && OpenApplication("Dateien", AppIcon.Files,
-        new FileManagerApp(createFiles(), painter, path => OpenEditor(path)), 640, 440, 1100, 700);
+        new FileManagerApp(createFiles(), painter, path => OpenEditor(path), fileTasks), 640, 440, 1100, 700);
     public bool OpenEditor(string path = "") => Windows.Count < MaximumWindows && OpenApplication("Texteditor", AppIcon.Editor,
-        new TextEditorApp(createFiles(), painter, path), 640, 440);
+        new TextEditorApp(createFiles(), painter, path, fileTasks), 640, 440);
     public bool OpenPong() => Windows.Count < MaximumWindows && OpenApplication("Pong", AppIcon.Pong, new PongApp(painter),
         680, Math.Max(480, Window.TitleHeight + 34 + 2 * glyphHeight + PongGame.Height));
     // Installierte Paket-Apps: ein offenes Fenster derselben App wird nach vorn geholt statt eine zweite Instanz zu starten.
