@@ -31,6 +31,9 @@ internal sealed class AccountService
     private readonly FileService metadata;
     /// <summary>Tests: Ersetzen der Kontendatei mit scheiternden Dateioperationen (Review #862, Befund 4).</summary>
     internal FileService MetadataFiles => metadata;
+    // Zuletzt geladener oder gespeicherter Inhalt beider Dateien (null: fehlt); Vergleich nach einem gescheiterten Speichern (WriteFailed).
+    private string? storedAccounts;
+    private string? storedCommands;
     private readonly PasswordHasher hasher;
     private readonly Func<IDisposable?>? tryBeginWrite;
     public FileAccessControl Access { get; }
@@ -105,15 +108,14 @@ internal sealed class AccountService
         Func<string, int?>? directoryEntryLimit = null, string? securityDirectory = null, Func<IDisposable?>? tryBeginWrite = null)
     {
         this.tryBeginWrite = tryBeginWrite;
-        Access = new FileAccessControl(root, comparison, pathGuard, tryBeginWrite);
+        Access = new FileAccessControl(root, comparison, pathGuard, tryBeginWrite) { IsCurrentAccount = IsCurrentAccount };
         this.securityDirectory = securityDirectory ?? Access.RootDirectory;
         metadata = new FileService(this.securityDirectory, pathGuard: pathGuard, directoryEntryLimit: directoryEntryLimit, tryBeginWrite: tryBeginWrite);
         this.hasher = hasher;
-        // Neue Dateieintraege duerfen an einer vollen Rechtedatei scheitern, ohne alles zu sperren (siehe Save).
-        Access.Persist = () => Save(lockWhenFull: false);
+        Access.Persist = () => Save();
         // Review #862, Befund 21: Die Zuordnung nach einem Programmlauf loest ein Programm aus, kein Benutzer. Auch ein Schreibfehler
         // (volle Platte) sperrt dabei nicht; FileAccessControl nimmt die neuen Eintraege zurueck (siehe Save).
-        Access.PersistAdopted = () => Save(lockWhenFull: false, lockOnWriteFailure: false);
+        Access.PersistAdopted = () => Save(lockOnWriteFailure: false);
     }
 
     public UserSession CreateSession()
@@ -176,6 +178,8 @@ internal sealed class AccountService
             foreach (var account in accounts.Values) ids.Add(account.Id);
             if (!Access.ValidateUsers(ids)) throw new FormatException();
             if (commands.Value != null) RestoreCommands(commands.Value);
+            storedAccounts = text;
+            storedCommands = commands.Value;
             return ResultErr.CreateSuccess();
         }
         catch (Exception exception) when (exception is FormatException or ArgumentException)
@@ -212,7 +216,7 @@ internal sealed class AccountService
                 using var writer = tryBeginWrite?.Invoke();
                 if (tryBeginWrite != null && writer == null) return WriteBlocked();
                 accounts[name] = account with { PasswordHash = encoded };
-                return Save();
+                return SaveOrUndo(() => accounts[name] = account);
             });
         };
     }
@@ -227,11 +231,14 @@ internal sealed class AccountService
         using var writer = tryBeginWrite?.Invoke();
         if (tryBeginWrite != null && writer == null) return WriteBlocked();
         accounts.Remove(name);
-        Access.RemoveUser(target.Id, actor.UserId!);
+        Action restoreRights = Access.RemoveUser(target.Id, actor.UserId!);
+        var saved = SaveOrUndo(() => { accounts.Add(target.Name, target); restoreRights(); });
+        // Ohne gespeicherte Loeschung gibt es das Konto weiter, dann bleibt es auch angemeldet.
+        if (!saved.IsOK()) return saved;
         lock (sessions)
             foreach (var session in sessions)
                 if (session.UserId == target.Id) session.Logout();
-        return Save();
+        return saved;
     });
 
     /// <summary>
@@ -253,8 +260,13 @@ internal sealed class AccountService
                 return ResultErr.CreateFailure(ResultCode.InvalidArgument, $"{command} bleibt fest geregelt.");
         using var writer = tryBeginWrite?.Invoke();
         if (tryBeginWrite != null && writer == null) return WriteBlocked();
+        bool known = administratorCommands.TryGetValue(command, out bool previous);
         administratorCommands[command] = administrator;
-        return SaveCommands();
+        var saved = SaveCommands();
+        if (saved.IsOK() || !Access.IsReady) return saved;
+        if (known) administratorCommands[command] = previous;
+        else administratorCommands.Remove(command);
+        return saved;
     });
 
     public Func<ResultErr> PrepareLogin(UserSession session, string name, string password)
@@ -305,9 +317,15 @@ internal sealed class AccountService
             var account = new Account(Guid.NewGuid().ToString("N"), name, administrator, encoded);
             accounts.Add(name, account);
             Access.Assign(Home(name), account.Id);
-            var saved = Save();
+            void Undo() { accounts.Remove(name); Access.Unassign(Home(name)); }
+            var saved = SaveOrUndo(Undo);
             if (!saved.IsOK()) return saved;
-            return CreateHome(name);
+            var created = CreateHome(name);
+            if (created.IsOK() || !Access.IsReady) return created;
+            // Das Konto steht schon in der Datei, nur sein Ordner fehlt (voller Datentraeger): wieder entfernen; gelingt das nicht, sperren.
+            Undo();
+            if (!Save().IsOK()) Lock();
+            return created;
             });
         };
     }
@@ -356,9 +374,10 @@ internal sealed class AccountService
             Access.Assign(Home(name), account.Id);
             var saved = Save();
             if (saved.IsOK()) saved = SaveCommands();
-            if (!saved.IsOK()) return saved;
+            // Die alte Datei ist schon beiseitegelegt: Hier gibt es keinen Stand, zu dem man zurueck koennte.
+            if (!saved.IsOK()) { Lock(); return saved; }
             var created = CreateHome(name);
-            if (!created.IsOK()) return created;
+            if (!created.IsOK()) { Lock(); return created; }
             actor.Login(account.Id, name, true, Home(name));
             return ResultErr.CreateSuccess();
             });
@@ -371,8 +390,8 @@ internal sealed class AccountService
             !Access.Contains(path) || !accounts.TryGetValue(name, out var target)) return FileAccessControl.Denied();
         using var writer = tryBeginWrite?.Invoke();
         if (tryBeginWrite != null && writer == null) return WriteBlocked();
-        Access.Grant(path, target.Id, permission);
-        return Save();
+        var previous = Access.Grant(path, target.Id, permission);
+        return SaveOrUndo(() => Access.Grant(path, target.Id, previous));
     });
 
     public ResultErr Adopt(UserSession actor, string path, string ownerName) => StorageLock.Run(() =>
@@ -384,8 +403,15 @@ internal sealed class AccountService
         catch (Exception exception) when (FileErrors.IsFileError(exception))
         { return ResultErr.CreateFromException(exception); }
         Access.Assign(path, owner.Id);
-        return Save();
+        return SaveOrUndo(() => Access.Unassign(path));
     });
+
+    private bool IsCurrentAccount(UserSession session)
+    {
+        foreach (var account in accounts.Values)
+            if (account.Id == session.UserId) return account.Administrator == session.IsAdministrator;
+        return false;
+    }
 
     public bool IsAdmin(UserSession actor) => IsReady && actor.IsAdministrator && actor.UserId != null;
 
@@ -424,6 +450,18 @@ internal sealed class AccountService
 
     private static ResultErr WriteBlocked() => ResultErr.CreateFailure(ResultCode.Failure, MigrationWriteGate.BusyMessage);
 
+    /// <summary>Speichert; blieb die Datei nachweislich unveraendert (Save hat nicht gesperrt), nimmt <paramref name="undo"/> die Aenderung zurueck.</summary>
+    private ResultErr SaveOrUndo(Action undo)
+    {
+        var saved = Save();
+        if (!saved.IsOK() && Access.IsReady) undo();
+        return saved;
+    }
+
+    /// <summary>
+    /// Ein Fehler sperrt, ausser die gespeicherte Datei ist nachweislich noch die alte (<see cref="WriteFailed"/>). Dann liefert Save
+    /// <see cref="FileAccessControl.UnsavedMessage"/>, und der Aufrufer muss seine Aenderung im Speicher zuruecknehmen.
+    /// </summary>
     /// <param name="lockOnWriteFailure">
     /// false nur fuer <see cref="FileAccessControl.PersistAdopted"/>: Scheitert das Schreiben, bleibt die Verwaltung offen. Der Aufrufer
     /// nimmt seine Aenderung im Speicher zurueck, so steht dort wieder der zuletzt gespeicherte Stand. Sonst koennte ein Programm, das
@@ -434,40 +472,57 @@ internal sealed class AccountService
     /// Aenderung bleibt (zurueck bleibt eine verwaiste .zehos-*.bak mit dem Altstand). Ist der Stand unklar (<see cref="ReplaceState.Unclear"/>,
     /// die Kontendatei kann fehlen), sperrt Save immer; die Meldung nennt den Pfad der Sicherung.
     /// </param>
-    private ResultErr Save(bool lockWhenFull = true, bool lockOnWriteFailure = true) => StorageLock.Run(() =>
+    private ResultErr Save(bool lockOnWriteFailure = true) => StorageLock.Run(() =>
     {
         var text = new StringBuilder(Header);
         foreach (var account in accounts.Values)
             text.Append(account.Id).Append('|').Append(account.Name).Append('|').Append(account.Administrator ? "admin" : "user").Append('|').Append(account.PasswordHash).Append('\n');
         text.Append(Separator).Append(Access.Serialize());
-        // Vorab pruefen: Die gespeicherte Datei bleibt unveraendert, und FileAccessControl verwirft nur den neuen
-        // Eintrag. Andere Aenderungen (Konten, Freigaben) sperren weiterhin, weil sie sonst nur im Speicher stuenden.
-        if (text.Length > MaximumMetadataLength)
+        // Vorab pruefen: Die gespeicherte Datei bleibt unveraendert, der Aufrufer verwirft nur seine Aenderung.
+        if (text.Length > MaximumMetadataLength) return ResultErr.CreateFailure(ResultCode.Failure, FileAccessControl.FullMessage);
+        string content = text.ToString();
+        var result = metadata.WriteText(MetadataFile, content, MaximumMetadataLength, out ReplaceState state);
+        if (!result.IsOK() && state != ReplaceState.Committed)
         {
-            if (lockWhenFull) Lock();
-            return ResultErr.CreateFailure(ResultCode.Failure, FileAccessControl.FullMessage);
+            if (lockOnWriteFailure) return WriteFailed(result, state, MetadataFile, storedAccounts, MaximumMetadataLength);
+            if (state == ReplaceState.Unclear) Lock();
+            return result;
         }
-        var result = metadata.WriteText(MetadataFile, text.ToString(), MaximumMetadataLength, out ReplaceState state);
-        if (!result.IsOK() && state == ReplaceState.Committed) result = ResultErr.CreateSuccess();
-        if (!result.IsOK())
-        {
-            if (lockOnWriteFailure || state == ReplaceState.Unclear) Lock();
-        }
-        else
-        {
-            NeedsSetup = false;
-            Saved?.Invoke();
-        }
-        return result;
+        storedAccounts = content;
+        NeedsSetup = false;
+        Saved?.Invoke();
+        return ResultErr.CreateSuccess();
     });
+
+    /// <summary>
+    /// Sauber gescheitert ist ein Speichern nur, wenn der Dateidienst das Ziel als unveraendert meldet (Temp anlegen, schreiben, spuelen,
+    /// Laenge, Sicherung nicht begonnen oder zurueckbenannt) und die Datei beim Nachlesen genau den zuletzt gespeicherten Inhalt hat. Das
+    /// Nachlesen faengt auch, was der Dateidienst nicht sieht: File.Move weicht unter Cosmos nach gescheitertem Umbenennen auf Kopieren
+    /// aus, und ext2 kuerzt auf vollem Datentraeger still. Alles andere sperrt.
+    /// </summary>
+    private ResultErr WriteFailed(ResultErr result, ReplaceState state, string file, string? stored, int maximumLength)
+    {
+        if (state == ReplaceState.Unchanged)
+        {
+            var read = metadata.ReadText(file, allowMissing: true, maximumLength);
+            if (read.IsOK() && string.Equals(read.Value, stored, StringComparison.Ordinal))
+                return ResultErr.CreateFailure(ResultCode.Failure,
+                    $"{FileAccessControl.UnsavedMessage} Ursache: {FileAccessControl.SplitCause(result.Message).Text}");
+        }
+        Lock();
+        return result;
+    }
 
     private ResultErr SaveCommands()
     {
         var text = new StringBuilder(CommandsHeader);
         foreach (var entry in administratorCommands) text.Append(entry.Key).Append('|').Append(entry.Value ? "admin" : "*").Append('\n');
-        var result = metadata.WriteText(CommandsFile, text.ToString());
-        if (!result.IsOK()) Lock();
-        return result;
+        string content = text.ToString();
+        var result = metadata.WriteText(CommandsFile, content, FileService.MaximumTextLength, out ReplaceState state);
+        if (!result.IsOK() && state != ReplaceState.Committed)
+            return WriteFailed(result, state, CommandsFile, storedCommands, FileService.MaximumTextLength);
+        storedCommands = content;
+        return ResultErr.CreateSuccess();
     }
 
     private void RestoreCommands(string text)
@@ -533,7 +588,7 @@ internal sealed class AccountService
             return ResultErr.CreateSuccess();
         }
         catch (Exception exception) when (FileErrors.IsFileError(exception))
-        { Lock(); return ResultErr.CreateFromException(exception); }
+        { return ResultErr.CreateFromException(exception); }
     }
 
     private static bool ValidName(string name)
