@@ -182,7 +182,7 @@ def run_once(args, number):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--iso", type=Path, required=True)
-    parser.add_argument("--accel", choices=["kvm", "tcg"], default="kvm")
+    parser.add_argument("--accel", choices=["kvm", "tcg", "whpx"], default="kvm")
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--timeout", type=int, default=300)
     parser.add_argument("--panic", action="store_true", help="ISO mit ZehOSSmpProbePanic: Halt aller CPUs erwartet")
