@@ -1,0 +1,91 @@
+diff --git a/UI/ZehOS/Chrome.cpp b/UI/ZehOS/Chrome.cpp
+index 43d3ca4c..2abdeb39 100644
+--- a/UI/ZehOS/Chrome.cpp
++++ b/UI/ZehOS/Chrome.cpp
+@@ -306,13 +306,7 @@ void Chrome::run(Hub::View& view, ChromeBar::Command command)
+         if (kind == InputKind::Empty)
+             break;
+         if (kind == InputKind::Search) {
+-            std::string_view query_template = Settings::find_engine(m_settings.values().engine)->url;
+-#ifdef ZEHOS_TESTBUILD
+-            // Nur im Testbau: Gastlauf zeigt die Suche auf den Testserver.
+-            if (char const* override_template = std::getenv("ZEHOS_SEARCH_URL"); override_template && *override_template)
+-                query_template = override_template;
+-#endif
+-            auto target = search_url(query_template, std::string_view(typed.string_view().characters_without_null_termination(), typed.string_view().length()));
++            auto target = search_target(std::string_view(typed.string_view().characters_without_null_termination(), typed.string_view().length()));
+             if (auto url = WebView::sanitize_url(StringView(target.data(), target.size())); url.has_value()) {
+                 m_bar.close();
+                 view.load(*url);
+@@ -330,6 +324,18 @@ void Chrome::run(Hub::View& view, ChromeBar::Command command)
+     }
+ }
+ 
++// ZehOS patch ui-zehos-16: eine Stelle fuer die Such-URL, damit Adressfeld und Startseite (about:suche) dieselbe Suchmaschine nehmen.
++std::string Chrome::search_target(std::string_view text) const
++{
++    std::string_view query_template = Settings::find_engine(m_settings.values().engine)->url;
++#ifdef ZEHOS_TESTBUILD
++    // Nur im Testbau: Gastlauf zeigt die Suche auf den Testserver.
++    if (char const* override_template = std::getenv("ZEHOS_SEARCH_URL"); override_template && *override_template)
++        query_template = override_template;
++#endif
++    return search_url(query_template, text);
++}
++
+ void Chrome::set_hidden(bool hidden)
+ {
+     if (m_bar.hidden() == hidden)
+diff --git a/UI/ZehOS/Chrome.h b/UI/ZehOS/Chrome.h
+index 56cefae8..9906f18a 100644
+--- a/UI/ZehOS/Chrome.h
++++ b/UI/ZehOS/Chrome.h
+@@ -42,6 +42,7 @@ public:
+     Settings::Values const& settings() const { return m_settings.values(); }
+     bool settings_writable() const { return m_settings.writable(); }
+     Settings::Result set_setting(std::string_view key, std::string_view value);
++    std::string search_target(std::string_view text) const;  // Such-URL mit der eingestellten Suchmaschine (ui-zehos-16)
+     bool take_open_settings() { return std::exchange(m_open_settings, false); }  // Menue "Einstellungen" oder Strg+Komma
+     bool take_open_history() { return std::exchange(m_open_history, false); }    // ZehOS patch ui-zehos-14: Strg+H
+     void paint(u32* pixels, int width, int rows, int stride) const;                // Zeilen 0 .. height()-1, Sprechblase darunter
+diff --git a/UI/ZehOS/main.cpp b/UI/ZehOS/main.cpp
+index a5ceafef..b4e7ad82 100755
+--- a/UI/ZehOS/main.cpp
++++ b/UI/ZehOS/main.cpp
+@@ -5,6 +5,7 @@
+ #include "ChromeDownloads.h"
+ #include "ChromeHistory.h"
+ #include "ChromeHistoryPage.h"
++#include "ChromeSearch.h"
+ #include <AK/Function.h>
+ #include <AK/HashMap.h>
+ #include <AK/HashTable.h>
+@@ -827,6 +828,28 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+         ZehOS::HistoryPage::handle(*history, id, name, data);
+     });
+     WebView::WebUI::add_application_page("history"_string, "Verlauf"_string);
++    // ZehOS patch ui-zehos-16: Suchfeld der Seite "Neuer Tab" (about:newtab, statisch, ohne Nachrichtenkanal). Sie oeffnet about:suche?q=...,
++    // die Seite fragt mit "suchen" (q) nach dem Ziel und ersetzt sich per location.replace (kein Zurueck auf about:suche). Das Ziel baut das
++    // Frontend mit der eingestellten Suchmaschine wie im Adressfeld; nur http(s). Oeffnet eine fremde Seite about:suche, ergibt das nur eine Suche.
++    web_pages.set("suche"_string, [&](u64 id, String const& name, JsonValue const& data) {
++        if (name != "suchen"sv || !data.is_object())
++            return;
++        auto query = data.as_object().get_string("q"sv);
++        if (!query.has_value() || query->bytes_as_string_view().length() > 2048)
++            return;
++        auto text = query->bytes_as_string_view();
++        if (ZehOS::trim_input(std::string_view(text.characters_without_null_termination(), text.length())).empty())
++            return;
++        auto target = chrome.search_target(std::string_view(text.characters_without_null_termination(), text.length()));
++        auto url = WebView::sanitize_url(StringView(target.data(), target.size()));
++        if (!url.has_value() || !url->scheme().is_one_of("http"sv, "https"sv))
++            return;
++        JsonObject answer;
++        answer.set("url"sv, url->serialize());
++        if (auto* page = WebView::ApplicationWebUI::find(id))
++            page->send_to_page("ziel"_string, answer);
++    });
++    WebView::WebUI::add_application_page("suche"_string, "Suche"_string);
+     // Nach dem Loeschen laden offene Verlaufsseiten neu.
+     host.on_history_cleared = [&] {
+         for (auto const& page : open_pages) {

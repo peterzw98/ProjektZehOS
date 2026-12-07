@@ -99,6 +99,8 @@ def zehos_pages(pages: Path, temporary: Path) -> dict[str, Path]:
     result[f"{lagom}/about-pages/absturz.html"] = pages / "absturz.html"
     # ui-zehos-14: deutscher Verlauf; ersetzt Ladybirds history.html, die Gegenseite ist das Frontend (ChromeHistoryPage.h).
     result[f"{lagom}/about-pages/history.html"] = pages / "verlauf.html"
+    # ui-zehos-16: about:suche, Suchfeld von "Neuer Tab" mit der eingestellten Suchmaschine (Frontend baut das Ziel).
+    result[f"{lagom}/about-pages/suche.html"] = pages / "suche.html"
     return result
 
 
