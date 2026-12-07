@@ -1,38 +1,131 @@
+diff --git a/Libraries/LibWebView/WebUI/ApplicationWebUI.cpp b/Libraries/LibWebView/WebUI/ApplicationWebUI.cpp
+index 70f7f8c5..07426fc7 100644
+--- a/Libraries/LibWebView/WebUI/ApplicationWebUI.cpp
++++ b/Libraries/LibWebView/WebUI/ApplicationWebUI.cpp
+@@ -6,6 +6,7 @@
+ 
+ #include <AK/HashMap.h>
+ #include <AK/NeverDestroyed.h>
++#include <LibWebView/ViewImplementation.h>
+ #include <LibWebView/WebContentClient.h>
+ #include <LibWebView/WebContentPage.h>
+ #include <LibWebView/WebUI/ApplicationWebUI.h>
+@@ -65,6 +66,17 @@ bool ApplicationWebUI::consume_user_activation()
+     return page && page->consume_transient_user_activation();
+ }
+ 
++// ZehOS patch ui-zehos-13: Das Frontend ordnet Nachrichten einer Seite so ihrem Tab zu, statt dem aktiven.
++Optional<u64> ApplicationWebUI::view_id() const
++{
++    if (!has_client())
++        return {};
++    auto* page = client().page(page_id());
++    if (!page)
++        return {};
++    return page->view().view_id();
++}
++
+ void ApplicationWebUI::send_to_page(String const& name, JsonValue const& data)
+ {
+     if (has_client())
+diff --git a/Libraries/LibWebView/WebUI/ApplicationWebUI.h b/Libraries/LibWebView/WebUI/ApplicationWebUI.h
+index 02746d8a..6b47286e 100644
+--- a/Libraries/LibWebView/WebUI/ApplicationWebUI.h
++++ b/Libraries/LibWebView/WebUI/ApplicationWebUI.h
+@@ -35,6 +35,9 @@ public:
+     // NB: Some actions of a page, such as opening a download, need the user's own click in it.
+     bool consume_user_activation();
+ 
++    // ZehOS patch ui-zehos-13: Die View, in der die Seite laeuft; ohne Prozess oder Seite keine.
++    Optional<u64> view_id() const;
++
+ private:
+     virtual void register_interfaces() override;
+     virtual void received_message(String name, JsonValue data) override;
 diff --git a/UI/ZehOS/main.cpp b/UI/ZehOS/main.cpp
-index 93414c5e..a4f09ca8 100755
+index 93414c5e..5f3f26a0 100755
 --- a/UI/ZehOS/main.cpp
 +++ b/UI/ZehOS/main.cpp
-@@ -908,6 +908,20 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+@@ -880,6 +880,38 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
          }
          return start_url;
      };
-+    // ZehOS patch ui-zehos-13: "Neu laden" der Absturzseite kommt als WebUI-Nachricht (neu_laden, url); nur http, https und file, hoechstens 2048 Byte.
-+    web_pages.set("absturz"_string, [&](u64, String const& name, JsonValue const& data) {
-+        if (name != "neu_laden"sv || !data.is_object())
++    // ZehOS patch ui-zehos-13: Absturzseite about:absturz. Das Ziel von "Neu laden" merkt sich das Frontend je View beim Absturz;
++    // die Seite fragt es mit "laden" ab und loest mit "neu_laden" (ohne Adresse) aus. Adressen aus der Seite oder ihrem Fragment
++    // zaehlen nie: sonst koennte eine fremde Seite about:absturz#file:///... oeffnen und die Sperre Web->file umgehen.
++    HashMap<u64, URL::URL> crash_targets;
++    auto is_crash_page = [](URL::URL const& url) { return url.scheme() == "about"sv && url.serialize_path() == "absturz"sv; };
++    // Nur die Absturzseite selbst (oberste Ebene ihres Tabs) mit gemerktem Ziel bekommt eine Antwort.
++    auto crash_view_of = [&](u64 id) -> Hub::View* {
++        auto* page = WebView::ApplicationWebUI::find(id);
++        auto view_id = page ? page->view_id() : Optional<u64> {};
++        if (!view_id.has_value() || !crash_targets.contains(*view_id))
++            return nullptr;
++        for (auto* view : views) {
++            if (view->view_id() == *view_id)
++                return is_crash_page(view->url()) ? view : nullptr;
++        }
++        return nullptr;
++    };
++    web_pages.set("absturz"_string, [&](u64 id, String const& name, JsonValue const&) {
++        auto* view = crash_view_of(id);
++        if (!view)
 +            return;
-+        auto address = data.as_object().get_string("url"sv);
-+        if (!address.has_value() || address->bytes().size() > 2048)
-+            return;
-+        auto url = URL::Parser::basic_parse(address->bytes_as_string_view());
-+        if (!url.has_value() || !url->scheme().is_one_of("http"sv, "https"sv, "file"sv))
-+            return;
-+        views[active]->load(*url);
-+        repaint = true;
++        if (name == "laden"sv) {
++            JsonObject state;
++            state.set("url"sv, crash_targets.get(view->view_id())->serialize());
++            WebView::ApplicationWebUI::find(id)->send_to_page("absturz"_string, state);
++        } else if (name == "neu_laden"sv) {
++            // Das Ziel gilt einmal; ein zweites "neu_laden" findet keine Absturzseite mit Ziel mehr.
++            view->load(crash_targets.take(view->view_id()).release_value());
++            repaint = true;
++        }
 +    });
 +    WebView::WebUI::add_application_page("absturz"_string, "Seite abgestürzt"_string);
      Function<void(Hub::View&)> attach;
      attach = [&](Hub::View& view) {
          view.on_ready_to_paint = [&repaint, &views, &active, origin = &view] {
-@@ -924,7 +938,11 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+@@ -888,7 +920,10 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+         };
+         // Ohne UI-Prozess liefert der Hub Zustandsänderungen direkt an dieses Fenster.
+         view.on_load_start = [&] { refresh(); };
+-        view.on_load_finish = [&](URL::URL const& url) {
++        view.on_load_finish = [&, id = view.view_id()](URL::URL const& url) {
++            // ZehOS patch ui-zehos-13: Verlaesst der Tab die Absturzseite, verfaellt ihr Ziel.
++            if (!is_crash_page(url))
++                crash_targets.remove(id);
+             refresh();
+             outln("ZEHOS_PAGE {}", url);
+         };
+@@ -924,7 +959,22 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
          };
          view.on_top_level_navigation_commit = [&] { refresh(); };
          view.on_browser_history_traversal_complete = [&] { refresh(); };
 -        view.on_web_content_crashed = [&](auto) {
 +        view.on_web_content_crashed = [&, origin = &view](auto) {
-+            // ZehOS patch ui-zehos-13: deutsche Absturzseite statt weisser Flaeche; die fehlgeschlagene Adresse steht im Fragment.
-+            auto crash_url = ByteString::formatted("about:absturz#{}", origin->crash_overlay_failed_url());
-+            if (auto page = URL::Parser::basic_parse(crash_url.view()); page.has_value())
++            // ZehOS patch ui-zehos-13: deutsche Absturzseite statt weisser Flaeche. Stuerzt die Absturzseite selbst ab, bleibt
++            // der Tab stehen (kein erneutes Laden, sonst Endlosschleife). Neu laden bieten wir nur fuer http, https und file an.
++            auto failed_address = origin->crash_overlay_failed_url();
++            auto failed = URL::Parser::basic_parse(failed_address.bytes_as_string_view());
++            if (failed.has_value() && is_crash_page(*failed)) {
++                refresh();
++                repaint = true;
++                return;
++            }
++            if (failed.has_value() && failed->scheme().is_one_of("http"sv, "https"sv, "file"sv))
++                crash_targets.set(origin->view_id(), failed.release_value());
++            else
++                crash_targets.remove(origin->view_id());
++            if (auto page = URL::Parser::basic_parse("about:absturz"sv); page.has_value())
 +                origin->load(*page);
              refresh();
              repaint = true;
          };
+@@ -1025,6 +1075,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+             }
+             views.remove(command.index);
+             opener_ids.remove(closed->view_id());
++            crash_targets.remove(closed->view_id());
+             if (command.index < active)
+                 --active;
+             application->destroy_view(closed->view_id());

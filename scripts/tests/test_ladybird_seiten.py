@@ -134,6 +134,39 @@ class SeitenTests(unittest.TestCase):
             if 'DejaVu' not in fam and 'inherit' not in fam:
                 self.assertNotRegex(fam, r'(Arial|Helvetica|Segoe|Roboto)')
 
+    def test_absturz_vertraut_dem_fragment_nicht(self):
+        # Sicherheitsfix ui-zehos-13: Das Ziel kommt vom Frontend ("laden" -> "absturz"), "neu_laden" traegt keine Adresse.
+        text = self.lies('absturz.html')
+        self.assertNotIn('location.hash', text)
+        self.assertNotIn('location.href', text)
+        for wort in ('WebUILoaded', 'sendMessage("laden")', 'sendMessage("neu_laden")', '"absturz"', 'textContent'):
+            self.assertIn(wort, text, wort)
+        self.assertNotRegex(text, r'sendMessage\("neu_laden",')
+        self.assertNotIn('innerHTML', text)
+
+    def test_absturz_patch_merkt_ziel_je_view(self):
+        patch = (SEITEN.parent / 'patches' / 'ui-zehos-13-absturzseite.patch').read_text(encoding='utf-8')
+        neu = '\n'.join(z[1:] for z in patch.splitlines() if z.startswith('+') and not z.startswith('+++') and not z[1:].lstrip().startswith('//'))
+        self.assertIn('crash_targets', neu)
+        self.assertIn('view_id()', neu)
+        # Keine Adresse aus der Nachricht und kein Fragment in der Absturzadresse.
+        self.assertNotIn('get_string("url"', neu)
+        self.assertNotIn('about:absturz#', neu)
+        # Schleifensperre: Absturz der Absturzseite laedt nichts neu.
+        self.assertIn('is_crash_page(*failed)', neu)
+
+    def test_patches_in_versionsreihenfolge(self):
+        rezept = SEITEN.parent
+        readme = (rezept / 'README.md').read_text(encoding='utf-8')
+        self.assertIn('sort -V', readme)
+        self.assertNotIn('for patch in "$recipe"/patches/*.patch', readme)
+        namen = [p.name for p in rezept.joinpath('patches').glob('ui-zehos-*.patch')]
+        nummer = lambda n: int(re.match(r'ui-zehos-(\d+)-', n).group(1))
+        # Shell-Glob sortiert lexikalisch: 10 vor 2. Die Versionsreihenfolge muss aufsteigen.
+        self.assertLess(sorted(namen).index('ui-zehos-10-zoom-dunkel-neuer-tab.patch'), sorted(namen).index('ui-zehos-2-input.patch'))
+        versions = sorted(namen, key=lambda n: (nummer(n), n))
+        self.assertEqual(sorted(nummer(n) for n in namen), [nummer(n) for n in versions])
+
     def test_deutsch_und_utf8(self):
         for name in SEITEN_ALLE:
             text = self.lies(name)
