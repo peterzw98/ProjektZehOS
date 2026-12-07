@@ -93,7 +93,7 @@ internal static unsafe class CosmosLinuxRun
     /// <summary>
     /// Auf der Hauptschleife rufen: Nach einem Paketlauf mit Home ordnet der Kernel die Einträge, die das Programm in <c>~/Downloads</c>
     /// und <c>~/.&lt;id&gt;</c> hinterlassen hat, dem Konto zu (<see cref="LinuxHome.Adopt"/>); sonst zeigt der Dateimanager sie nicht.
-    /// Nicht im Thread des Laufs: Konto und Rechteverwaltung ändern sich nur auf der Hauptschleife (Login, Logout).
+    /// Nicht im Thread des Laufs: Login und Logout laufen nur auf der Hauptschleife (die Rechteverwaltung schützt <c>StorageLock</c>).
     /// </summary>
     public static void PollFinishedHome()
     {

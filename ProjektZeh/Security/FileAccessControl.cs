@@ -13,6 +13,8 @@ namespace ProjektZeh.Security;
 internal sealed class FileAccessControl
 {
     private const string Header = "ZEHOS-SECURITY-1";
+    // Nur unter StorageLock lesen und aendern (#926): Dateiauftraege laufen neben der Hauptschleife. Keine eigene Sperre, weil Persist auf
+    // die Platte schreibt und die Reihenfolge der beiden Sperren sich sonst umkehrte.
     private readonly Dictionary<string, FilePermissions> entries;
     // Etappe 3: Vergleich je Verwaltungswurzel (ext2 Ordinal, FAT OrdinalIgnoreCase) fuer jede Schluessel- und Praefixpruefung.
     private readonly StringComparison comparison;

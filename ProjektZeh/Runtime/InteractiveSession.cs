@@ -46,7 +46,7 @@ internal sealed class InteractiveSession(ShellService shell, Func<ShellService> 
         {
 #if ZEHOS_LINUX_RUN
             // Review #862, Befund 21: Nach einem Paketlauf mit Home dessen neue Dateien dem Konto zuordnen (sonst zeigt der Dateimanager
-            // Downloads nicht). Hier, weil Konto und Rechteverwaltung nur auf dieser Schleife geändert werden.
+            // Downloads nicht). Hier, weil An- und Abmelden nur auf dieser Schleife laufen; die Rechteverwaltung schützt StorageLock.
             CosmosLinuxRun.PollFinishedHome();
 #endif
             if (!graphics && shell.Poll(output)) { BeginLine(); dirty = true; }
