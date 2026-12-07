@@ -22,12 +22,18 @@ internal sealed class AccountService
     private const int MaximumMetadataLength = 1024 * 1024;
     private static readonly string[] AdministrativeCommands = ["user", "security", "disk", "update", "chperm", "reboot", "shutdown"];
     private static readonly string[] UnrestrictableCommands = ["login", "logout", "chperm"];
-    private readonly Dictionary<string, bool> administratorCommands = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, Account> accounts = new(StringComparer.OrdinalIgnoreCase);
+    // Aendern und Speichern nur unter StorageLock (#926). Ein Dateiauftrag ausserhalb der Hauptschleife aendert beide nur ueber Lock
+    // (gescheitertes Speichern); Lock ersetzt sie deshalb, statt sie zu leeren, und die Hauptschleife liest ohne Sperre.
+    private Dictionary<string, bool> administratorCommands = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, Account> accounts = new(StringComparer.OrdinalIgnoreCase);
+    // Eigene innerste Sperre (lock (sessions)): Ein neues Terminal soll nicht auf die Platte warten.
     private readonly List<UserSession> sessions = [];
     private readonly FileService metadata;
     /// <summary>Tests: Ersetzen der Kontendatei mit scheiternden Dateioperationen (Review #862, Befund 4).</summary>
     internal FileService MetadataFiles => metadata;
+    // Zuletzt geladener oder gespeicherter Inhalt beider Dateien (null: fehlt); Vergleich nach einem gescheiterten Speichern (WriteFailed).
+    private string? storedAccounts;
+    private string? storedCommands;
     private readonly PasswordHasher hasher;
     private readonly Func<IDisposable?>? tryBeginWrite;
     public FileAccessControl Access { get; }
@@ -76,7 +82,8 @@ internal sealed class AccountService
 
     /// <summary>
     /// Nach jedem erfolgreichen Speichern der Kontendatei (Etappe 4.3: Root-Marker fresh wird danach auf ready gesetzt).
-    /// Fehler des Rueckrufs aendern das Speicherergebnis nicht; der Rueckruf meldet sie selbst.
+    /// Fehler des Rueckrufs aendern das Speicherergebnis nicht; der Rueckruf meldet sie selbst. Er laeuft unter StorageLock, auch auf dem
+    /// Thread eines Dateiauftrags, und darf dort auf keinen anderen Thread warten.
     /// </summary>
     public Action? Saved { get; set; }
 
@@ -101,34 +108,33 @@ internal sealed class AccountService
         Func<string, int?>? directoryEntryLimit = null, string? securityDirectory = null, Func<IDisposable?>? tryBeginWrite = null)
     {
         this.tryBeginWrite = tryBeginWrite;
-        Access = new FileAccessControl(root, comparison, pathGuard, tryBeginWrite);
+        Access = new FileAccessControl(root, comparison, pathGuard, tryBeginWrite) { IsCurrentAccount = IsCurrentAccount, IsAccountHome = IsAccountHome };
         this.securityDirectory = securityDirectory ?? Access.RootDirectory;
         metadata = new FileService(this.securityDirectory, pathGuard: pathGuard, directoryEntryLimit: directoryEntryLimit, tryBeginWrite: tryBeginWrite);
         this.hasher = hasher;
-        // Neue Dateieintraege duerfen an einer vollen Rechtedatei scheitern, ohne alles zu sperren (siehe Save).
-        Access.Persist = () => Save(lockWhenFull: false);
+        Access.Persist = () => Save();
         // Review #862, Befund 21: Die Zuordnung nach einem Programmlauf loest ein Programm aus, kein Benutzer. Auch ein Schreibfehler
         // (volle Platte) sperrt dabei nicht; FileAccessControl nimmt die neuen Eintraege zurueck (siehe Save).
-        Access.PersistAdopted = () => Save(lockWhenFull: false, lockOnWriteFailure: false);
+        Access.PersistAdopted = () => Save(lockOnWriteFailure: false);
     }
 
     public UserSession CreateSession()
     {
         var session = new UserSession();
-        sessions.Add(session);
+        lock (sessions) sessions.Add(session);
         return session;
     }
 
-    public void ReleaseSession(UserSession session) { session.Logout(); sessions.Remove(session); }
+    public void ReleaseSession(UserSession session) { lock (sessions) { session.Logout(); sessions.Remove(session); } }
 
-    public ResultErr Load()
+    public ResultErr Load() => StorageLock.Run(() =>
     {
         // Vorher und nachher: LoadCore ruft Lock() und kann den Einbindezustand (IsDataMounted) zwischendurch aendern.
         lockedReason = null;
         var result = LoadCore();
         lockedReason = null;
         return result;
-    }
+    });
 
     private ResultErr LoadCore()
     {
@@ -172,6 +178,8 @@ internal sealed class AccountService
             foreach (var account in accounts.Values) ids.Add(account.Id);
             if (!Access.ValidateUsers(ids)) throw new FormatException();
             if (commands.Value != null) RestoreCommands(commands.Value);
+            storedAccounts = text;
+            storedCommands = commands.Value;
             return ResultErr.CreateSuccess();
         }
         catch (Exception exception) when (exception is FormatException or ArgumentException)
@@ -189,7 +197,7 @@ internal sealed class AccountService
         return () =>
         {
             var apply = work();
-            return () => NeedsSetup ? apply() : FileAccessControl.Denied();
+            return () => StorageLock.Run(() => NeedsSetup ? apply() : FileAccessControl.Denied());
         };
     }
 
@@ -201,20 +209,20 @@ internal sealed class AccountService
         return () =>
         {
             string encoded = hasher.Hash(password);
-            return () =>
+            return () => StorageLock.Run(() =>
             {
                 if (!IsReady || !accounts.TryGetValue(name, out var current) || !ReferenceEquals(current, account) ||
                     actor.UserId == null || (account.Id != actor.UserId && !IsAdmin(actor))) return FileAccessControl.Denied();
                 using var writer = tryBeginWrite?.Invoke();
                 if (tryBeginWrite != null && writer == null) return WriteBlocked();
                 accounts[name] = account with { PasswordHash = encoded };
-                return Save();
-            };
+                return SaveOrUndo(() => accounts[name] = account);
+            });
         };
     }
 
     /// <summary>Loescht ein fremdes Konto; seine Eintraege gehen an den ausfuehrenden Administrator.</summary>
-    public ResultErr DeleteUser(UserSession actor, string name)
+    public ResultErr DeleteUser(UserSession actor, string name) => StorageLock.Run(() =>
     {
         if (!IsAdmin(actor) || !accounts.TryGetValue(name, out var target)) return FileAccessControl.Denied();
         // Der Ausfuehrende ist selbst Administrator; damit bleibt immer mindestens einer erhalten.
@@ -223,11 +231,15 @@ internal sealed class AccountService
         using var writer = tryBeginWrite?.Invoke();
         if (tryBeginWrite != null && writer == null) return WriteBlocked();
         accounts.Remove(name);
-        Access.RemoveUser(target.Id, actor.UserId!);
-        foreach (var session in sessions)
-            if (session.UserId == target.Id) session.Logout();
-        return Save();
-    }
+        Action restoreRights = Access.RemoveUser(target.Id, actor.UserId!);
+        var saved = SaveOrUndo(() => { accounts.Add(target.Name, target); restoreRights(); });
+        // Ohne gespeicherte Loeschung gibt es das Konto weiter, dann bleibt es auch angemeldet.
+        if (!saved.IsOK()) return saved;
+        lock (sessions)
+            foreach (var session in sessions)
+                if (session.UserId == target.Id) session.Logout();
+        return saved;
+    });
 
     /// <summary>
     /// Prueft die Befehlstabelle. Ohne geladene Konten bleiben Einrichtung, Recovery und Energieaktionen erreichbar;
@@ -240,7 +252,7 @@ internal sealed class AccountService
         return ResultErr.CreateFailure(ResultCode.Failure, $"{command}: Zugriff verweigert, nur fuer Administratoren.");
     }
 
-    public ResultErr SetCommandAccess(UserSession actor, string command, bool administrator)
+    public ResultErr SetCommandAccess(UserSession actor, string command, bool administrator) => StorageLock.Run(() =>
     {
         if (!IsAdmin(actor)) return FileAccessControl.Denied();
         foreach (string fixedCommand in UnrestrictableCommands)
@@ -248,9 +260,14 @@ internal sealed class AccountService
                 return ResultErr.CreateFailure(ResultCode.InvalidArgument, $"{command} bleibt fest geregelt.");
         using var writer = tryBeginWrite?.Invoke();
         if (tryBeginWrite != null && writer == null) return WriteBlocked();
+        bool known = administratorCommands.TryGetValue(command, out bool previous);
         administratorCommands[command] = administrator;
-        return SaveCommands();
-    }
+        var saved = SaveCommands();
+        if (saved.IsOK() || !Access.IsReady) return saved;
+        if (known) administratorCommands[command] = previous;
+        else administratorCommands.Remove(command);
+        return saved;
+    });
 
     public Func<ResultErr> PrepareLogin(UserSession session, string name, string password)
         => LoginWork(session, name, password)();
@@ -266,13 +283,13 @@ internal sealed class AccountService
             // Unbekannte Namen rechnen gleich lange, damit die Antwortzeit keine Kontonamen verraet.
             bool matches = PasswordHasher.Verify(password, account?.PasswordHash ?? UnknownAccountHash);
             bool valid = account != null && matches;
-            return () =>
+            return () => StorageLock.Run(() =>
             {
                 if (!valid || !IsReady || !accounts.TryGetValue(name, out var current) || !ReferenceEquals(current, account) ||
                     session.Generation != generation) return FileAccessControl.Denied();
                 session.Login(account!.Id, account.Name, account.Administrator, Home(account.Name));
                 return ResultErr.CreateSuccess();
-            };
+            });
         };
     }
 
@@ -286,24 +303,30 @@ internal sealed class AccountService
         return () =>
         {
             string encoded = hasher.Hash(password);
-            return () =>
+            return () => StorageLock.Run(() =>
             {
             // Erst Rechte und Kontozustand erneut pruefen (ohne Dateisystemzugriff), dann die Home-Topologie vor jeder
             // Pruefung mit System.IO (folgt Links) und vor dem Speichern.
-            if (!IsAdmin(actor) || accounts.ContainsKey(name) || accounts.Count >= 32 || Access.Contains(Home(name)))
+            if (!IsAdmin(actor) || accounts.ContainsKey(name) || accounts.Count >= 32)
                 return FileAccessControl.Denied();
             using var writer = tryBeginWrite?.Invoke();
             if (tryBeginWrite != null && writer == null) return WriteBlocked();
             var topology = CheckHomeTopology(name);
             if (!topology.IsOK()) return topology;
-            if (StorageLock.Run(() => Directory.Exists(Home(name))) || StorageLock.Run(() => File.Exists(Home(name)))) return FileAccessControl.Denied();
+            if (StorageLock.Run(() => Directory.Exists(Home(name))) || StorageLock.Run(() => File.Exists(Home(name))) || Access.IsTaken(Home(name))) return FileAccessControl.Denied();
             var account = new Account(Guid.NewGuid().ToString("N"), name, administrator, encoded);
             accounts.Add(name, account);
-            Access.Assign(Home(name), account.Id);
-            var saved = Save();
+            var orphan = Access.Assign(Home(name), account.Id);
+            void Undo() { accounts.Remove(name); Access.Unassign(Home(name), orphan); }
+            var saved = SaveOrUndo(Undo);
             if (!saved.IsOK()) return saved;
-            return CreateHome(name);
-            };
+            var created = CreateHome(name);
+            if (created.IsOK() || !Access.IsReady) return created;
+            // Das Konto steht schon in der Datei, nur sein Ordner fehlt (voller Datentraeger): wieder entfernen; gelingt das nicht, sperren.
+            Undo();
+            if (!Save().IsOK()) Lock();
+            return created;
+            });
         };
     }
 
@@ -316,7 +339,7 @@ internal sealed class AccountService
         return () =>
         {
             string encoded = hasher.Hash(password);
-            return () =>
+            return () => StorageLock.Run(() =>
             {
             // Vor jeder Mutation, auch wenn die Platte erst nach dem Boot (disk use) eingebunden wurde.
             using var writer = tryBeginWrite?.Invoke();
@@ -351,26 +374,27 @@ internal sealed class AccountService
             Access.Assign(Home(name), account.Id);
             var saved = Save();
             if (saved.IsOK()) saved = SaveCommands();
-            if (!saved.IsOK()) return saved;
+            // Die alte Datei ist schon beiseitegelegt: Hier gibt es keinen Stand, zu dem man zurueck koennte.
+            if (!saved.IsOK()) { Lock(); return saved; }
             var created = CreateHome(name);
-            if (!created.IsOK()) return created;
+            if (!created.IsOK()) { Lock(); return created; }
             actor.Login(account.Id, name, true, Home(name));
             return ResultErr.CreateSuccess();
-            };
+            });
         };
     }
 
-    public ResultErr Grant(UserSession actor, string path, string name, FilePermission permission)
+    public ResultErr Grant(UserSession actor, string path, string name, FilePermission permission) => StorageLock.Run(() =>
     {
         if (!IsReady || actor.UserId == null || (!IsAdmin(actor) && !Access.IsOwner(path, actor.UserId)) ||
             !Access.Contains(path) || !accounts.TryGetValue(name, out var target)) return FileAccessControl.Denied();
         using var writer = tryBeginWrite?.Invoke();
         if (tryBeginWrite != null && writer == null) return WriteBlocked();
-        Access.Grant(path, target.Id, permission);
-        return Save();
-    }
+        var previous = Access.Grant(path, target.Id, permission);
+        return SaveOrUndo(() => Access.Grant(path, target.Id, previous));
+    });
 
-    public ResultErr Adopt(UserSession actor, string path, string ownerName)
+    public ResultErr Adopt(UserSession actor, string path, string ownerName) => StorageLock.Run(() =>
     {
         if (!IsAdmin(actor) || !Access.IsManagedPath(path) || Access.Contains(path) || !accounts.TryGetValue(ownerName, out var owner)) return FileAccessControl.Denied();
         using var writer = tryBeginWrite?.Invoke();
@@ -379,7 +403,21 @@ internal sealed class AccountService
         catch (Exception exception) when (FileErrors.IsFileError(exception))
         { return ResultErr.CreateFromException(exception); }
         Access.Assign(path, owner.Id);
-        return Save();
+        return SaveOrUndo(() => Access.Unassign(path));
+    });
+
+    private bool IsCurrentAccount(UserSession session)
+    {
+        foreach (var account in accounts.Values)
+            if (account.Id == session.UserId) return account.Administrator == session.IsAdministrator;
+        return false;
+    }
+
+    private bool IsAccountHome(string path, string id)
+    {
+        foreach (var account in accounts.Values)
+            if (account.Id == id) return string.Equals(path, Home(account.Name), Access.Comparison);
+        return false;
     }
 
     public bool IsAdmin(UserSession actor) => IsReady && actor.IsAdministrator && actor.UserId != null;
@@ -405,18 +443,32 @@ internal sealed class AccountService
 
     private string? lockedReason;
 
-    public void Lock()
+    public void Lock() => StorageLock.Run(() =>
     {
         lockedReason = null;
         Access.Lock();
-        accounts.Clear();
-        administratorCommands.Clear();
-        foreach (string command in AdministrativeCommands) administratorCommands[command] = true;
-        foreach (var session in sessions) session.Logout();
-    }
+        accounts = new(StringComparer.OrdinalIgnoreCase);
+        var commands = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        foreach (string command in AdministrativeCommands) commands[command] = true;
+        administratorCommands = commands;
+        lock (sessions)
+            foreach (var session in sessions) session.Logout();
+    });
 
     private static ResultErr WriteBlocked() => ResultErr.CreateFailure(ResultCode.Failure, MigrationWriteGate.BusyMessage);
 
+    /// <summary>Speichert; blieb die Datei nachweislich unveraendert (Save hat nicht gesperrt), nimmt <paramref name="undo"/> die Aenderung zurueck.</summary>
+    private ResultErr SaveOrUndo(Action undo)
+    {
+        var saved = Save();
+        if (!saved.IsOK() && Access.IsReady) undo();
+        return saved;
+    }
+
+    /// <summary>
+    /// Ein Fehler sperrt, ausser die gespeicherte Datei ist nachweislich noch die alte (<see cref="WriteFailed"/>). Dann liefert Save
+    /// <see cref="FileAccessControl.UnsavedMessage"/>, und der Aufrufer muss seine Aenderung im Speicher zuruecknehmen.
+    /// </summary>
     /// <param name="lockOnWriteFailure">
     /// false nur fuer <see cref="FileAccessControl.PersistAdopted"/>: Scheitert das Schreiben, bleibt die Verwaltung offen. Der Aufrufer
     /// nimmt seine Aenderung im Speicher zurueck, so steht dort wieder der zuletzt gespeicherte Stand. Sonst koennte ein Programm, das
@@ -427,30 +479,45 @@ internal sealed class AccountService
     /// Aenderung bleibt (zurueck bleibt eine verwaiste .zehos-*.bak mit dem Altstand). Ist der Stand unklar (<see cref="ReplaceState.Unclear"/>,
     /// die Kontendatei kann fehlen), sperrt Save immer; die Meldung nennt den Pfad der Sicherung.
     /// </param>
-    private ResultErr Save(bool lockWhenFull = true, bool lockOnWriteFailure = true)
+    private ResultErr Save(bool lockOnWriteFailure = true) => StorageLock.Run(() =>
     {
         var text = new StringBuilder(Header);
         foreach (var account in accounts.Values)
             text.Append(account.Id).Append('|').Append(account.Name).Append('|').Append(account.Administrator ? "admin" : "user").Append('|').Append(account.PasswordHash).Append('\n');
         text.Append(Separator).Append(Access.Serialize());
-        // Vorab pruefen: Die gespeicherte Datei bleibt unveraendert, und FileAccessControl verwirft nur den neuen
-        // Eintrag. Andere Aenderungen (Konten, Freigaben) sperren weiterhin, weil sie sonst nur im Speicher stuenden.
-        if (text.Length > MaximumMetadataLength)
+        // Vorab pruefen: Die gespeicherte Datei bleibt unveraendert, der Aufrufer verwirft nur seine Aenderung.
+        if (text.Length > MaximumMetadataLength) return ResultErr.CreateFailure(ResultCode.Failure, FileAccessControl.FullMessage);
+        string content = text.ToString();
+        var result = metadata.WriteText(MetadataFile, content, MaximumMetadataLength, out ReplaceState state);
+        if (!result.IsOK() && state != ReplaceState.Committed)
         {
-            if (lockWhenFull) Lock();
-            return ResultErr.CreateFailure(ResultCode.Failure, FileAccessControl.FullMessage);
+            if (lockOnWriteFailure) return WriteFailed(result, state, MetadataFile, storedAccounts, MaximumMetadataLength);
+            if (state == ReplaceState.Unclear) Lock();
+            return result;
         }
-        var result = metadata.WriteText(MetadataFile, text.ToString(), MaximumMetadataLength, out ReplaceState state);
-        if (!result.IsOK() && state == ReplaceState.Committed) result = ResultErr.CreateSuccess();
-        if (!result.IsOK())
+        storedAccounts = content;
+        Access.MarkSaved();
+        NeedsSetup = false;
+        Saved?.Invoke();
+        return ResultErr.CreateSuccess();
+    });
+
+    /// <summary>
+    /// Sauber gescheitert ist ein Speichern nur, wenn der Dateidienst das Ziel als unveraendert meldet (Temp anlegen, schreiben, spuelen,
+    /// Laenge, Sicherung nicht begonnen oder zurueckbenannt) und die Datei beim Nachlesen genau den zuletzt gespeicherten Inhalt hat. Das
+    /// Nachlesen faengt auch, was der Dateidienst nicht sieht: File.Move weicht unter Cosmos nach gescheitertem Umbenennen auf Kopieren
+    /// aus, und ext2 kuerzt auf vollem Datentraeger still. Alles andere sperrt.
+    /// </summary>
+    private ResultErr WriteFailed(ResultErr result, ReplaceState state, string file, string? stored, int maximumLength)
+    {
+        if (state == ReplaceState.Unchanged)
         {
-            if (lockOnWriteFailure || state == ReplaceState.Unclear) Lock();
+            var read = metadata.ReadText(file, allowMissing: true, maximumLength);
+            if (read.IsOK() && string.Equals(read.Value, stored, StringComparison.Ordinal))
+                return ResultErr.CreateFailure(ResultCode.Failure,
+                    $"{FileAccessControl.UnsavedMessage} Ursache: {FileAccessControl.SplitCause(result.Message).Text}");
         }
-        else
-        {
-            NeedsSetup = false;
-            Saved?.Invoke();
-        }
+        Lock();
         return result;
     }
 
@@ -458,9 +525,12 @@ internal sealed class AccountService
     {
         var text = new StringBuilder(CommandsHeader);
         foreach (var entry in administratorCommands) text.Append(entry.Key).Append('|').Append(entry.Value ? "admin" : "*").Append('\n');
-        var result = metadata.WriteText(CommandsFile, text.ToString());
-        if (!result.IsOK()) Lock();
-        return result;
+        string content = text.ToString();
+        var result = metadata.WriteText(CommandsFile, content, FileService.MaximumTextLength, out ReplaceState state);
+        if (!result.IsOK() && state != ReplaceState.Committed)
+            return WriteFailed(result, state, CommandsFile, storedCommands, FileService.MaximumTextLength);
+        storedCommands = content;
+        return ResultErr.CreateSuccess();
     }
 
     private void RestoreCommands(string text)
@@ -526,7 +596,7 @@ internal sealed class AccountService
             return ResultErr.CreateSuccess();
         }
         catch (Exception exception) when (FileErrors.IsFileError(exception))
-        { Lock(); return ResultErr.CreateFromException(exception); }
+        { return ResultErr.CreateFromException(exception); }
     }
 
     private static bool ValidName(string name)

@@ -14,6 +14,8 @@ internal sealed class ShellCommand
     public string Name { get; }
     public string Usage { get; }
     public string Description { get; }
+    /// <summary>Greift auf die Platte zu und laeuft deshalb in Terminals neben der Ereignisschleife (#926).</summary>
+    public bool UsesFiles { get; init; }
 
     public ShellCommand(string name, string usage, string description, bool acceptsArguments,
         Action<string[], ITextOutput> execute)

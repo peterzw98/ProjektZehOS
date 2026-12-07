@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Text;
+using System.Threading;
 using System.Collections.Generic;
 using ProjektZeh.Security;
 using ProjektZeh.Shared;
@@ -24,6 +25,8 @@ internal sealed class FileService
     private readonly Func<IDisposable?>? tryBeginWrite;
     private readonly FileAccessControl? access;
     private readonly UserSession? session;
+    // Laufender Auftrag eines FileJob (#926): das Konto, mit dem er begann (Abbruch: operationToken).
+    private UserSession? operationSession;
     // Ohne Rechteverwaltung (Kontendatei) prueft dieser Waechter Symlinks und Mountgrenzen; mit Rechteverwaltung deren eigener.
     private readonly Func<string, bool, ResultErr>? pathGuard;
     // Erzeuger der /proc- und /sys-Dateien (normalisierter Pfad -> Snapshot); der Kernel liefert ihn aus Cosmos-Werten.
@@ -32,17 +35,55 @@ internal sealed class FileService
     /// <summary>Grosse Lesepuffer (Bilder, App-Speicher bis 16 MiB) mit Null-Abwehr; Tests setzen eine Allokation, die null liefert.</summary>
     internal Func<int, byte[]?> AllocateBuffer { get; init; } = BufferAllocation.TryAllocate;
     /// <summary>Oeffnet die ungepufferte Temp-Datei; Tests liefern einen Stream, der Schreibzugriffe still kuerzt.</summary>
-    internal Func<string, FileStream>? OpenTemporary { get; init; }
+    internal Func<string, FileStream>? OpenTemporary { private get; set; }
+    /// <summary>Lease fuer cp statt des allgemeinen Schreibrechts (Kernel: <see cref="AppStorageGate.TryBeginCopy"/>).</summary>
+    internal Func<IDisposable?>? TryBeginCopy { get; init; }
     /// <summary>Tests: Umbenennen und Loeschen beim Ersetzen nachbilden (scheiternde Wiederherstellung, nicht loeschbare Sicherung).</summary>
     internal Action<string, string, bool> ReplaceMove { set => moveFile = value; }
     internal Action<string> ReplaceDelete { private get; set; } = File.Delete;
     // Typquelle fuer Kopier-/Verschiebequellen (Spec §0.8); im Kernel VfsManager.TryStat + VfsStat.IsRegularFile.
     private readonly Func<string, bool> isRegularFile;
 
+    /// <summary>
+    /// Abbruch der laufenden Operation; ohne Auftrag nie ausgeloest. Geprueft wird vor jeder Operation und zwischen den Abschnitten langer
+    /// Operationen; der Dienst wirft dann <see cref="OperationCanceledException"/>, nachdem er aufgeraeumt hat.
+    /// </summary>
+    internal CancellationToken operationToken = CancellationToken.None;
+
     public string CurrentDirectory { get; private set; }
 
     /// <summary>Sitzung des Aufrufers dieses Dienstes (null ohne Rechteverwaltung); Paketläufe binden Home und /save daran.</summary>
     internal UserSession? Session => session;
+
+    /// <summary>Konto fuer Rechtepruefungen: im Auftrag die Momentaufnahme, damit er nach einem Kontowechsel nicht als neues Konto weiterlaeuft.</summary>
+    private UserSession? ActiveSession => operationSession ?? session;
+
+    /// <summary>Auf dem Worker vor der Arbeit; gilt fuer alle Zugriffe dieses Dienstes bis <see cref="EndOperation"/>.</summary>
+    internal void BeginOperation(UserSession? snapshot, CancellationToken token)
+    {
+        operationToken = token;
+        operationSession = snapshot;
+    }
+
+    /// <summary>Auf der Ereignisschleife, nachdem die Arbeit beendet ist.</summary>
+    internal void EndOperation()
+    {
+        BeginOperation(null, CancellationToken.None);
+        ReportCopied(0, 0);
+    }
+
+    private long copiedBytes;
+    private long copyTotalBytes;
+
+    /// <summary>Fortschritt des laufenden cp fuer die Anzeige auf der Ereignisschleife; (0, 0) ohne cp.</summary>
+    internal (long Copied, long Total) CopyProgress => (Volatile.Read(ref copiedBytes), Volatile.Read(ref copyTotalBytes));
+
+    /// <summary>Meldet der Kopierende nach jedem Block.</summary>
+    internal void ReportCopied(long copied, long total)
+    {
+        Volatile.Write(ref copiedBytes, copied);
+        Volatile.Write(ref copyTotalBytes, total);
+    }
 
     public FileService(string initialDirectory, Action<string, string, bool>? moveFile = null,
         FileAccessControl? access = null, UserSession? session = null,
@@ -67,23 +108,20 @@ internal sealed class FileService
     /// <summary>
     /// Listet Dateien und Unterverzeichnisse.
     /// </summary>
-    public ResultObject<string[]> ListEntries(string? path) => StorageLock.Run(() => ListEntriesStorageLocked(path));
-
-    private ResultObject<string[]> ListEntriesStorageLocked(string? path)
+    public ResultObject<string[]> ListEntries(string? path)
     {
-        var resolved = ResolvePath(path);
-        if (!resolved.IsOK())
-        {
-            return ResultObjectFactory.CreateFailure<string[]>(resolved.Status);
-        }
-
         try
         {
-            AuthorizeStorageLocked(resolved.Value!, FilePermission.Read);
-            string[] entries = Directory.GetFileSystemEntries(resolved.Value!);
+            var listed = StorageLock.Run(() => ListNamesStorageLocked(path));
+            if (!listed.IsOK()) return ResultObjectFactory.CreateFailure<string[]>(listed.Status);
             var visible = new List<string>();
-            foreach (string entry in entries)
-                if (Visible(entry)) visible.Add(entry);
+            foreach (string entry in listed.Value.Names)
+            {
+                PauseBetweenSections();
+                if (StorageLock.Run(() => Visible(entry))) visible.Add(entry);
+            }
+
+            StorageLock.Run(() => RequireListableStorageLocked(listed.Value.Directory));
             return ResultObjectFactory.CreateSuccess(visible.ToArray());
         }
         catch (Exception exception) when (FileErrors.IsFileError(exception))
@@ -92,26 +130,104 @@ internal sealed class FileService
         }
     }
 
-    public ResultObject<FileEntry[]> ListDirectory(string? path) => StorageLock.Run(() => ListDirectoryStorageLocked(path));
-
-    private ResultObject<FileEntry[]> ListDirectoryStorageLocked(string? path)
+    public ResultObject<FileEntry[]> ListDirectory(string? path)
     {
-        var listed = ListEntries(path);
-        if (!listed.IsOK()) return ResultObjectFactory.CreateFailure<FileEntry[]>(listed.Status);
         try
         {
-            var entries = new FileEntry[listed.Value!.Length];
-            for (int index = 0; index < entries.Length; index++)
+            var listed = StorageLock.Run(() => ListNamesStorageLocked(path));
+            if (!listed.IsOK()) return ResultObjectFactory.CreateFailure<FileEntry[]>(listed.Status);
+            var entries = new List<FileEntry>();
+            foreach (string name in listed.Value.Names)
             {
-                string name = listed.Value[index];
-                entries[index] = new(name, (File.GetAttributes(name) & FileAttributes.Directory) != 0);
+                PauseBetweenSections();
+                if (StorageLock.Run(() => VisibleAttributesStorageLocked(name)) is { } attributes)
+                    entries.Add(new(name, (attributes & FileAttributes.Directory) != 0));
             }
-            Array.Sort(entries, static (left, right) =>
+
+            StorageLock.Run(() => RequireListableStorageLocked(listed.Value.Directory));
+            entries.Sort(static (left, right) =>
             {
                 int type = right.IsDirectory.CompareTo(left.IsDirectory);
                 return type != 0 ? type : string.Compare(left.Path, right.Path, StringComparison.Ordinal);
             });
-            return ResultObjectFactory.CreateSuccess(entries);
+            return ResultObjectFactory.CreateSuccess(entries.ToArray());
+        }
+        catch (Exception exception) when (FileErrors.IsFileError(exception))
+        {
+            return ResultObjectFactory.CreateFromException<FileEntry[]>(exception);
+        }
+    }
+
+    // Nur die Namen am Stueck (#926): Rechte, Pfadwaechter und Attribute kosten je Eintrag Millisekunden und laufen in eigenen Abschnitten.
+    private ResultObject<(string Directory, string[] Names)> ListNamesStorageLocked(string? path)
+    {
+        operationToken.ThrowIfCancellationRequested();
+        var resolved = ResolvePath(path);
+        if (!resolved.IsOK()) return ResultObjectFactory.CreateFailure<(string, string[])>(resolved.Status);
+        AuthorizeStorageLocked(resolved.Value!, FilePermission.Read);
+        return ResultObjectFactory.CreateSuccess((resolved.Value!, Directory.GetFileSystemEntries(resolved.Value!)));
+    }
+
+    /// <summary>Attribute eines gelisteten Eintrags; null, wenn er nicht sichtbar oder seit dem Auflisten verschwunden ist.</summary>
+    private FileAttributes? VisibleAttributesStorageLocked(string entry)
+    {
+        try
+        {
+            // Sichtbarkeit zuerst: Cosmos folgt in GetAttributes Symlinks.
+            return Visible(entry) ? File.GetAttributes(entry) : null;
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+    }
+
+    // Verschwinden Ordner, Laufwerk oder Anmeldung zwischen den Abschnitten, wuerden alle Eintraege uebersprungen: Fehler statt leerer Liste.
+    private void RequireListableStorageLocked(string directory)
+    {
+        AuthorizeStorageLocked(directory, FilePermission.Read);
+        _ = File.GetAttributes(directory);
+    }
+
+    private void PauseBetweenSections()
+    {
+        operationToken.ThrowIfCancellationRequested();
+        StorageLock.YieldToWaiters();
+    }
+
+    internal const int MaximumCompletions = 4096;
+
+    /// <summary>
+    /// Sichtbare Eintraege von <paramref name="directory"/>, deren Name mit <paramref name="prefix"/> beginnt (Tab). Holt erst nur die
+    /// Namen: Rechte und Typ kosten unter Cosmos einige Millisekunden je Eintrag und werden deshalb nur fuer Treffer gefragt (#926).
+    /// </summary>
+    internal ResultObject<FileEntry[]> CompleteNames(string? directory, string prefix)
+    {
+        var resolved = StorageLock.Run(() => ResolvePath(directory));
+        if (!resolved.IsOK()) return ResultObjectFactory.CreateFailure<FileEntry[]>(resolved.Status);
+        try
+        {
+            string[] paths = StorageLock.Run(() =>
+            {
+                AuthorizeStorageLocked(resolved.Value!, FilePermission.Read);
+                return Directory.GetFileSystemEntries(resolved.Value!);
+            });
+            Array.Sort(paths, StringComparer.Ordinal);
+            var found = new List<FileEntry>();
+            foreach (string path in paths)
+            {
+                if (!Path.GetFileName(path.TrimEnd('/', '\\')).StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+                PauseBetweenSections();
+                try
+                {
+                    if (StorageLock.Run(() => Visible(path) ? new FileEntry(path, (File.GetAttributes(path) & FileAttributes.Directory) != 0) : (FileEntry?)null) is { } entry)
+                        found.Add(entry);
+                }
+                catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException) { } // inzwischen geloescht
+                if (found.Count > MaximumCompletions)
+                    return ResultObjectFactory.CreateFailure<FileEntry[]>(ResultCode.InvalidArgument, "Zu viele Treffer.");
+            }
+            return ResultObjectFactory.CreateSuccess(found.ToArray());
         }
         catch (Exception exception) when (FileErrors.IsFileError(exception))
         {
@@ -127,6 +243,7 @@ internal sealed class FileService
 
     private ResultObject<string> ReadTextStorageLocked(string? path, bool allowMissing, int maximumLength)
     {
+        operationToken.ThrowIfCancellationRequested();
         var resolved = ResolvePath(path, creating: allowMissing);
         if (!resolved.IsOK())
         {
@@ -135,9 +252,9 @@ internal sealed class FileService
 
         try
         {
-            if (allowMissing && access != null && !access.Contains(resolved.Value!))
+            if (allowMissing && access != null && !access.IsTaken(resolved.Value!))
             {
-                if (session == null || !access.Check(session, resolved.Value!, FilePermission.Write, true).IsOK())
+                if (ActiveSession == null || !access.Check(ActiveSession, resolved.Value!, FilePermission.Write, true).IsOK())
                     throw new UnauthorizedAccessException("Zugriff verweigert.");
                 // Nur ein wirklich fehlendes Ziel darf ohne Rechtezuordnung als leer gelten.
                 _ = File.GetAttributes(resolved.Value!);
@@ -243,6 +360,7 @@ internal sealed class FileService
 
     private ResultObject<byte[]> ReadBytesStorageLocked(string? path, int maximumLength)
     {
+        operationToken.ThrowIfCancellationRequested();
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumLength);
         var resolved = ResolvePath(path);
         if (!resolved.IsOK()) return ResultObjectFactory.CreateFailure<byte[]>(resolved.Status);
@@ -358,11 +476,11 @@ internal sealed class FileService
         if (string.IsNullOrWhiteSpace(path))
             return ResultObjectFactory.CreateFailure<VirtualNode>(ResultCode.InvalidArgument, "cause='InvalidPath' message='Ein Pfad muss angegeben werden.'");
         // Ohne Anmeldung zuerst ablehnen, damit auch die Existenz eines Namens nicht erkennbar ist.
-        if (session?.UserId == null) return ResultObjectFactory.CreateFailure<VirtualNode>(FileAccessControl.Denied());
+        if (ActiveSession?.UserId == null) return ResultObjectFactory.CreateFailure<VirtualNode>(FileAccessControl.Denied());
         var node = VirtualTree.Find(VirtualTree.Normalize(path, CurrentDirectory));
         if (node is null)
             return ResultObjectFactory.CreateFailure<VirtualNode>(ResultCode.NotFound, "cause='NotFound' message='Nicht gefunden.'");
-        var allowed = VirtualAccess.Check(node, session, write);
+        var allowed = VirtualAccess.Check(node, ActiveSession, write);
         return allowed.IsOK() ? ResultObjectFactory.CreateSuccess(node) : ResultObjectFactory.CreateFailure<VirtualNode>(allowed);
     }
 
@@ -452,6 +570,7 @@ internal sealed class FileService
     private ResultErr WriteDataStorageLocked(string? path, Func<ReadOnlyMemory<byte>> getData, bool keepBackup,
         Action<ReplaceState>? report = null)
     {
+        operationToken.ThrowIfCancellationRequested();
         var resolved = ResolvePath(path, creating: true);
         if (!resolved.IsOK())
         {
@@ -493,20 +612,24 @@ internal sealed class FileService
             // Die neue Fassung liegt schon am Ziel, nur das Aufraeumen der Sicherung scheiterte: Die Datei existiert, ihre Rechte
             // bleiben; die Temp-Datei ist bereits umbenannt.
             if (state == ReplaceState.Committed) return ResultErr.CreateFromException(exception);
-            if (registered) access!.ForgetCreated(resolved.Value!);
-            if (backupRegistered) access!.ForgetCreated(resolved.Value! + ".bak");
-            if (temporaryCreated)
+            try
             {
-                try
+                if (temporaryCreated)
                 {
                     // shortcut: Bei ENOSPC bleibt der Stream in Cosmos 3.0.94 offen; nach Runtime-Update erneut pruefen.
                     temporaryStream!.Dispose();
                     File.Delete(temporaryPath!);
                 }
-                catch (Exception cleanupException) when (FileErrors.IsFileError(cleanupException))
-                {
-                    return ResultErr.CreateFromException(new AggregateException(exception, cleanupException));
-                }
+            }
+            catch (Exception cleanupException) when (FileErrors.IsFileError(cleanupException))
+            {
+                return ResultErr.CreateFromException(new AggregateException(exception, cleanupException));
+            }
+            finally
+            {
+                // Erst nach dem Loeschen: Auf voller Platte braucht das Speichern der Rechte den Platz der Temp-Datei.
+                if (registered) access!.ForgetCreated(resolved.Value!);
+                if (backupRegistered) access!.ForgetCreated(resolved.Value! + ".bak");
             }
 
             return ResultErr.CreateFromException(exception);
@@ -546,8 +669,10 @@ internal sealed class FileService
         RequireComplete(stream.Length, expected);
     }
 
-    private IDisposable? BeginWrite() => tryBeginWrite == null ? null :
-        tryBeginWrite() ?? throw new IOException(MigrationWriteGate.BusyMessage);
+    private IDisposable? BeginWrite() => Begin(tryBeginWrite);
+
+    private static IDisposable? Begin(Func<IDisposable?>? lease) => lease == null ? null :
+        lease() ?? throw new IOException(MigrationWriteGate.BusyMessage);
 
     private void ReplaceFileStorageLocked(string temporaryPath, string targetPath, bool keepBackup = false)
     {
@@ -587,6 +712,10 @@ internal sealed class FileService
         }
         catch (Exception exception) when (FileErrors.IsFileError(exception))
         {
+            // Cosmos legt beim Umbenennen erst den neuen Namen an und entfernt dann den alten: Bricht das dazwischen ab (Geraetefehler),
+            // teilen sich Ziel und Sicherung dieselben Datenbloecke, und das Ziel ist nicht mehr verlaesslich.
+            if (exception is not ReplaceException && File.Exists(backupPath))
+                throw new ReplaceException(ReplaceState.Unclear, $"Umbenennen unvollstaendig; die Originaldatei liegt auch unter '{backupPath}'.", exception);
             // Liegt das Original nach gescheiterter Wiederherstellung noch unter backupPath, bleibt die aeltere Sicherung unter ihrem Ausweichnamen.
             if (previousBackup != null && !File.Exists(backupPath))
             {
@@ -624,6 +753,7 @@ internal sealed class FileService
 
     private ResultErr CreateDirectoryStorageLocked(string? path)
     {
+        operationToken.ThrowIfCancellationRequested();
         var resolved = ResolvePath(path, creating: true);
         if (!resolved.IsOK())
         {
@@ -655,6 +785,7 @@ internal sealed class FileService
 
     private ResultErr ChangeDirectoryStorageLocked(string? path)
     {
+        operationToken.ThrowIfCancellationRequested();
         var resolved = ResolvePath(path);
         if (!resolved.IsOK())
         {
@@ -680,71 +811,150 @@ internal sealed class FileService
         }
     }
 
-    public ResultErr CopyFile(string? source, string? target) => StorageLock.Run(() => TransferFileStorageLocked(source, target, false));
-    public ResultErr MoveFile(string? source, string? target) => StorageLock.Run(() => TransferFileStorageLocked(source, target, true));
+    public ResultErr CopyFile(string? source, string? target) => TransferFile(source, target, false);
 
-    private ResultErr TransferFileStorageLocked(string? source, string? target, bool moving)
+    // Umbenennen bewegt keine Daten und bleibt ein Abschnitt.
+    public ResultErr MoveFile(string? source, string? target) => StorageLock.Run(() => TransferFile(source, target, true));
+
+    /// <summary>
+    /// Vorbereiten, blockweise kopieren, abschliessen (#926): Beim Kopieren ist die Speicher-Sperre zwischen den Bloecken frei, das
+    /// Schreibrecht auf das Laufwerk bleibt durchgehend belegt (Aushaengen lehnt ab) und haengt am Thread. Abbrechbar bis zum Abschluss.
+    /// </summary>
+    private ResultErr TransferFile(string? source, string? target, bool moving)
     {
-        var from = ResolvePath(source);
-        if (!from.IsOK()) return from.Status;
-        var to = ResolvePath(target, creating: true);
-        if (!to.IsOK()) return to.Status;
+        string from = "", to = "";
         bool registered = false;
         string? temporary = null;
-        FileStream? temporaryStream = null;
+        FileStream? input = null, output = null;
         IDisposable? writer = null;
+        long length = 0;
         try
         {
-            writer = BeginWrite();
-            AuthorizeStorageLocked(from.Value!, moving ? FilePermission.Read | FilePermission.Write : FilePermission.Read);
-            if (moving) AuthorizeStorageLocked(Path.GetDirectoryName(from.Value!)!, FilePermission.Write);
-            // Oeffnen prueft auch fehlende Quellen, bevor Zielrechte angelegt werden.
-            using (var input = new FileStream(from.Value!, FileMode.Open, FileAccess.Read, FileShare.Read))
+            var prepared = StorageLock.Run(() =>
             {
+                operationToken.ThrowIfCancellationRequested();
+                var resolvedSource = ResolvePath(source);
+                if (!resolvedSource.IsOK()) return resolvedSource.Status;
+                var resolvedTarget = ResolvePath(target, creating: true);
+                if (!resolvedTarget.IsOK()) return resolvedTarget.Status;
+                from = resolvedSource.Value!;
+                to = resolvedTarget.Value!;
+                writer = moving ? BeginWrite() : Begin(TryBeginCopy ?? tryBeginWrite);
+                AuthorizeStorageLocked(from, moving ? FilePermission.Read | FilePermission.Write : FilePermission.Read);
+                if (moving) AuthorizeStorageLocked(Path.GetDirectoryName(from)!, FilePermission.Write);
+                // Oeffnen prueft auch fehlende Quellen, bevor Zielrechte angelegt werden.
+                input = new FileStream(from, FileMode.Open, FileAccess.Read, FileShare.Read);
                 // Geraete liefern kein EOF (/dev/zero wuerde die Platte fuellen); geprueft vor jedem Ziel oder Rechte-Eintrag.
-                if (!isRegularFile(from.Value!)) throw new IOException("Keine regulaere Datei (Geraet oder Sonderdatei).");
-                if (access != null && (session == null || !access.Check(session, to.Value!, FilePermission.Write, true).IsOK()))
+                if (!isRegularFile(from)) throw new IOException("Keine regulaere Datei (Geraet oder Sonderdatei).");
+                if (access != null && (ActiveSession == null || !access.Check(ActiveSession, to, FilePermission.Write, true).IsOK()))
                     throw new UnauthorizedAccessException("Zugriff verweigert.");
-                if (File.Exists(to.Value!) || Directory.Exists(to.Value!) || (access?.Contains(to.Value!) ?? false))
+                if (File.Exists(to) || Directory.Exists(to) || (access?.IsTaken(to) ?? false))
                     throw new IOException("Das Ziel existiert bereits.");
                 // Gleichverzeichniges Rename verbraucht dauerhaft keinen weiteren Eintrag.
-                if (moving && !string.Equals(Path.GetDirectoryName(from.Value!), Path.GetDirectoryName(to.Value!), StringComparison.Ordinal))
-                    EnsureDirectoryEntryAvailableStorageLocked(to.Value!);
+                if (moving && !string.Equals(Path.GetDirectoryName(from), Path.GetDirectoryName(to), StringComparison.Ordinal))
+                    EnsureDirectoryEntryAvailableStorageLocked(to);
                 if (moving && access != null)
                 {
-                    if (!access.PrepareMove(from.Value!, to.Value!).IsOK())
-                        throw new UnauthorizedAccessException("Rechte konnten nicht gespeichert werden.");
+                    RequireSaved(access.PrepareMove(from, to));
                     registered = true;
                 }
-                else registered = AuthorizeStorageLocked(to.Value!, FilePermission.Write, true);
+                else
+                {
+                    registered = AuthorizeStorageLocked(to, FilePermission.Write, true);
+                    if (registered) access!.CopyTargets.Add(to);
+                }
                 if (!moving)
                 {
-                    temporary = Path.Combine(Path.GetDirectoryName(to.Value!)!, $".zehos-{Guid.NewGuid():N}.tmp");
+                    length = input.Length;
+                    temporary = Path.Combine(Path.GetDirectoryName(to)!, $".zehos-{Guid.NewGuid():N}.tmp");
                     EnsureDirectoryEntryAvailableStorageLocked(temporary);
-                    using var output = OpenTemporary?.Invoke(temporary) ?? new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1);
-                    temporaryStream = output;
-                    input.CopyTo(output, 4096);
-                    output.Flush(true);
-                    RequireComplete(output.Length, input.Length);
+                    output = OpenTemporary?.Invoke(temporary) ?? new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1);
                 }
-            }
-            moveFile(moving ? from.Value! : temporary!, to.Value!, false);
-            temporary = null;
-            if (moving && access != null) return access.RemoveEntry(from.Value!);
-            return ResultErr.CreateSuccess();
-        }
-        catch (Exception exception) when (FileErrors.IsFileError(exception))
-        {
-            if (registered) access!.ForgetCreated(to.Value!);
-            if (temporary != null)
+                return ResultErr.CreateSuccess();
+            });
+            if (!prepared.IsOK()) return prepared;
+
+            if (!moving)
             {
-                try { temporaryStream?.Dispose(); File.Delete(temporary); }
-                catch (Exception cleanupException) when (FileErrors.IsFileError(cleanupException))
-                { return ResultErr.CreateFromException(new AggregateException(exception, cleanupException)); }
+                byte[] buffer = AllocateBuffer((int)Math.Clamp(length, 1, StorageLock.CopyChunkBytes))
+                    ?? throw new IOException("Kein Speicher fuer den Kopierpuffer.");
+                long copied = 0;
+                int read;
+                do
+                {
+                    PauseBetweenSections();
+                    read = StorageLock.Run(() =>
+                    {
+                        int count = input!.Read(buffer, 0, buffer.Length);
+                        output!.Write(buffer, 0, count);
+                        return count;
+                    });
+                    copied += read;
+                    ReportCopied(copied, length);
+                }
+                while (read > 0 && copied <= length); // Eine wachsende Quelle endet hier statt die Platte zu fuellen.
+
+                PauseBetweenSections();
+                StorageLock.Run(() =>
+                {
+                    output!.Flush(true);
+                    RequireComplete(output.Length, copied);
+                    if (copied != length || input!.Length != length) throw new IOException("Quelle wurde waehrend des Kopierens geaendert.");
+                });
+                PauseBetweenSections();
             }
+
+            return StorageLock.Run(() =>
+            {
+                input!.Dispose();
+                output?.Dispose();
+                if (!moving)
+                {
+                    // Seit dem Vorbereiten koennen Freigaben, Konto oder Pfad (Symlink, Mount) sich geaendert haben.
+                    if (access != null && (!access.Contains(to) || !access.Check(ActiveSession!, to, FilePermission.Write, true).IsOK()))
+                        throw new UnauthorizedAccessException("Rechte am Ziel wurden waehrend des Kopierens zurueckgenommen.");
+                    if (File.Exists(to) || Directory.Exists(to)) throw new IOException("Das Ziel existiert bereits.");
+                }
+                moveFile(moving ? from : temporary!, to, false);
+                temporary = null;
+                access?.CopyTargets.Remove(to);
+                return moving && access != null ? access.RemoveEntry(from) : ResultErr.CreateSuccess();
+            });
+        }
+        catch (Exception exception) when (FileErrors.IsFileError(exception) || exception is OperationCanceledException)
+        {
+            try
+            {
+                StorageLock.Run(() =>
+                {
+                    try
+                    {
+                        if (temporary == null) return;
+                        output?.Dispose();
+                        File.Delete(temporary);
+                    }
+                    finally
+                    {
+                        // Erst nach dem Loeschen: Auf voller Platte braucht das Speichern der Rechte den Platz der Temp-Datei.
+                        // Entstand waehrend des Kopierens eine Datei am Ziel, gehoert der Eintrag jetzt zu ihr.
+                        if (registered) access!.CopyTargets.Remove(to);
+                        if (registered && !File.Exists(to) && !Directory.Exists(to)) access!.ForgetCreated(to);
+                    }
+                });
+            }
+            catch (Exception cleanupException) when (FileErrors.IsFileError(cleanupException))
+            {
+                return ResultErr.CreateFromException(new AggregateException(exception, cleanupException));
+            }
+            if (exception is OperationCanceledException) throw;
             return ResultErr.CreateFromException(exception);
         }
-        finally { writer?.Dispose(); }
+        finally
+        {
+            // Auch Schliessen ist ein Plattenzugriff.
+            try { StorageLock.Run(() => { input?.Dispose(); output?.Dispose(); }); }
+            finally { writer?.Dispose(); }
+        }
     }
 
     public ResultErr DeleteFile(string? path) => StorageLock.Run(() => DeleteEntryStorageLocked(path, false));
@@ -752,6 +962,7 @@ internal sealed class FileService
 
     private ResultErr DeleteEntryStorageLocked(string? path, bool directory)
     {
+        operationToken.ThrowIfCancellationRequested();
         var resolved = ResolvePath(path);
         if (!resolved.IsOK()) return resolved.Status;
         try
@@ -778,6 +989,7 @@ internal sealed class FileService
 
     private ResultErr TouchStorageLocked(string? path)
     {
+        operationToken.ThrowIfCancellationRequested();
         var resolved = ResolvePath(path, creating: true);
         if (!resolved.IsOK()) return resolved.Status;
         bool registered = false;
@@ -805,6 +1017,7 @@ internal sealed class FileService
 
     private ResultObject<long> GetFileSizeStorageLocked(string? path)
     {
+        operationToken.ThrowIfCancellationRequested();
         var resolved = ResolvePath(path);
         if (!resolved.IsOK()) return ResultObjectFactory.CreateFailure<long>(resolved.Status);
         try
@@ -821,6 +1034,7 @@ internal sealed class FileService
 
     private ResultObject<(long TotalBytes, long AvailableBytes)> GetDiskSpaceStorageLocked(string? path)
     {
+        operationToken.ThrowIfCancellationRequested();
         var resolved = ResolvePath(path);
         if (!resolved.IsOK()) return ResultObjectFactory.CreateFailure<(long, long)>(resolved.Status);
         try
@@ -836,68 +1050,95 @@ internal sealed class FileService
 
     internal const int MaximumSearchEntries = 1024;
 
-    public ResultObject<FileEntry[]> FindEntries(string? path, string name = "") => StorageLock.Run(() => FindEntriesStorageLocked(path, name));
-
-    private ResultObject<FileEntry[]> FindEntriesStorageLocked(string? path, string name)
+    public ResultObject<FileEntry[]> FindEntries(string? path, string name = "")
     {
-        var resolved = ResolvePath(path);
-        if (!resolved.IsOK()) return ResultObjectFactory.CreateFailure<FileEntry[]>(resolved.Status);
         var pending = new Stack<string>();
         var found = new List<FileEntry>();
-        pending.Push(resolved.Value!);
         int visited = 0;
         try
         {
+            var resolved = StorageLock.Run(() => ResolvePath(path));
+            if (!resolved.IsOK()) return ResultObjectFactory.CreateFailure<FileEntry[]>(resolved.Status);
+            string root = resolved.Value!;
+            pending.Push(root);
             while (pending.Count > 0)
             {
+                PauseBetweenSections();
                 string directory = pending.Pop();
-                AuthorizeStorageLocked(directory, FilePermission.Read);
-                if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0)
-                    throw new NotSupportedException("Die Suche folgt keinen Verknuepfungen.");
-                // Schrittweise lesen: Auch unsichtbare Eintraege duerfen das Arbeitsbudget nicht umgehen.
-                foreach (string entryPath in Directory.EnumerateFileSystemEntries(directory))
+                int remaining = MaximumSearchEntries - visited;
+                foreach (string entryPath in StorageLock.Run(() => SearchNamesStorageLocked(directory, directory != root, remaining + 1)))
                 {
                     if (++visited > MaximumSearchEntries)
                         return ResultObjectFactory.CreateFailure<FileEntry[]>(ResultCode.InvalidArgument, "Suche auf 1024 Eintraege begrenzt.");
-                    // Vor GetAttributes: Cosmos folgt dort Symlinks.
-                    if (!Visible(entryPath)) continue;
-                    var attributes = File.GetAttributes(entryPath);
+                    PauseBetweenSections();
+                    if (StorageLock.Run(() => VisibleAttributesStorageLocked(entryPath)) is not { } attributes) continue;
                     if ((attributes & FileAttributes.ReparsePoint) != 0) continue;
                     var entry = new FileEntry(entryPath, (attributes & FileAttributes.Directory) != 0);
                     if (Path.GetFileName(entry.Path).Contains(name, StringComparison.OrdinalIgnoreCase)) found.Add(entry);
                     if (entry.IsDirectory) pending.Push(entry.Path);
                 }
             }
+
+            StorageLock.Run(() => RequireListableStorageLocked(root));
         }
         catch (Exception exception) when (FileErrors.IsFileError(exception))
         { return ResultObjectFactory.CreateFromException<FileEntry[]>(exception); }
         return ResultObjectFactory.CreateSuccess(found.ToArray());
     }
 
-    public ResultObject<long> GetDirectorySize(string? path) => StorageLock.Run(() => GetDirectorySizeStorageLocked(path));
-
-    private ResultObject<long> GetDirectorySizeStorageLocked(string? path)
+    /// <summary>Hoechstens <paramref name="maximum"/> Namen: Auch unsichtbare Eintraege duerfen das Arbeitsbudget nicht umgehen.</summary>
+    private List<string> SearchNamesStorageLocked(string directory, bool nested, int maximum)
     {
-        var resolved = ResolvePath(path);
-        if (!resolved.IsOK()) return ResultObjectFactory.CreateFailure<long>(resolved.Status);
+        var names = new List<string>();
+        // Ein Unterordner darf seit seinem Fund verschwunden sein, der Startordner nicht.
+        if (nested && VisibleAttributesStorageLocked(directory) == null) return names;
+        AuthorizeStorageLocked(directory, FilePermission.Read);
+        if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0)
+            throw new NotSupportedException("Die Suche folgt keinen Verknuepfungen.");
+        foreach (string entry in Directory.EnumerateFileSystemEntries(directory))
+        {
+            names.Add(entry);
+            if (names.Count >= maximum) break;
+        }
+
+        return names;
+    }
+
+    public ResultObject<long> GetDirectorySize(string? path)
+    {
         try
         {
-            AuthorizeStorageLocked(resolved.Value!, FilePermission.Read);
-            if ((File.GetAttributes(resolved.Value!) & FileAttributes.Directory) == 0) return GetFileSize(path);
+            var (resolved, isFile) = StorageLock.Run(() =>
+            {
+                operationToken.ThrowIfCancellationRequested();
+                var full = ResolvePath(path);
+                if (!full.IsOK()) return (full, false);
+                AuthorizeStorageLocked(full.Value!, FilePermission.Read);
+                return (full, (File.GetAttributes(full.Value!) & FileAttributes.Directory) == 0);
+            });
+            if (!resolved.IsOK()) return ResultObjectFactory.CreateFailure<long>(resolved.Status);
+            if (isFile) return GetFileSize(resolved.Value);
+            var entries = FindEntries(resolved.Value);
+            if (!entries.IsOK()) return ResultObjectFactory.CreateFailure<long>(entries.Status);
+            long size = 0;
+            foreach (var entry in entries.Value!)
+            {
+                if (entry.IsDirectory) continue;
+                PauseBetweenSections();
+                var length = StorageLock.Run(() =>
+                {
+                    var current = GetFileSizeStorageLocked(entry.Path);
+                    return current.IsOK() || VisibleAttributesStorageLocked(entry.Path) != null ? current : ResultObjectFactory.CreateSuccess(0L);
+                });
+                if (!length.IsOK()) return length;
+                size += length.Value;
+            }
+
+            StorageLock.Run(() => RequireListableStorageLocked(resolved.Value!));
+            return ResultObjectFactory.CreateSuccess(size);
         }
         catch (Exception exception) when (FileErrors.IsFileError(exception))
         { return ResultObjectFactory.CreateFromException<long>(exception); }
-        var entries = FindEntries(path);
-        if (!entries.IsOK()) return ResultObjectFactory.CreateFailure<long>(entries.Status);
-        long size = 0;
-        foreach (var entry in entries.Value!)
-        {
-            if (entry.IsDirectory) continue;
-            var length = GetFileSize(entry.Path);
-            if (!length.IsOK()) return length;
-            size += length.Value;
-        }
-        return ResultObjectFactory.CreateSuccess(size);
     }
 
     /// <summary>
@@ -962,15 +1203,20 @@ internal sealed class FileService
     private bool AuthorizeStorageLocked(string path, FilePermission permission, bool creating = false)
     {
         if (access == null) return false;
-        if (session == null || !access.Check(session, path, permission, creating).IsOK())
+        if (ActiveSession == null || !access.Check(ActiveSession, path, permission, creating).IsOK())
             throw new UnauthorizedAccessException("Zugriff verweigert.");
-        if (!creating || access.Contains(path)) return false;
+        if (!creating || access.IsTaken(path)) return false;
         // Vorhandene, auch ueber FAT-Kurznamen erreichbare Eintraege muessen explizit zugeordnet sein.
         if (File.Exists(path) || Directory.Exists(path))
             throw new UnauthorizedAccessException("Vorhandener Eintrag ohne Rechtezuordnung.");
-        if (!access.RegisterCreated(session, path).IsOK())
-            throw new UnauthorizedAccessException("Rechte konnten nicht gespeichert werden; Zugriff gesperrt.");
+        RequireSaved(access.RegisterCreated(ActiveSession, path));
         return true;
+    }
+
+    private static void RequireSaved(ResultErr saved)
+    {
+        if (FileAccessControl.FileIsUnchanged(saved)) throw new IOException(saved.Message);
+        if (!saved.IsOK()) throw new UnauthorizedAccessException("Rechte konnten nicht gespeichert werden; Zugriff gesperrt.");
     }
 
     internal void ResetDirectory(string directory) => CurrentDirectory = directory;
@@ -1013,7 +1259,7 @@ internal sealed class FileService
             count = -1;
             using var writer = access!.TryBeginWrite?.Invoke();
             if (access.TryBeginWrite != null && writer == null) return checkedRoot; // Aushängen oder Migration: beim nächsten Mal
-            var registered = access.RegisterAdopted(session!.UserId!, unassigned);
+            var registered = access.RegisterAdopted(ActiveSession!.UserId!, unassigned);
             if (registered.IsOK()) count = registered.Value;
             return checkedRoot;
         });
@@ -1023,19 +1269,19 @@ internal sealed class FileService
 
     private ResultErr AuthorizeProcessRootStorageLocked(string directory, List<string>? unassigned)
     {
-        if (access == null || session?.UserId == null) return FileAccessControl.Denied();
+        if (access == null || ActiveSession?.UserId == null) return FileAccessControl.Denied();
         var resolved = ResolvePath(directory);
         if (!resolved.IsOK()) return resolved.Status;
         string root = resolved.Value!;
         StringComparison rootComparison = access.Comparison;
         if (string.Equals(root, access.RootDirectory, rootComparison) || !access.IsManagedPath(root) || IsProcessRootForbidden(root))
             return ProcessRootDenied(root, "Verwaltungswurzel oder Systempfad");
-        if (!access.Check(session, root, FilePermission.Write).IsOK() || !Manages(root))
+        if (!access.Check(ActiveSession, root, FilePermission.Write).IsOK() || !Manages(root))
             return ProcessRootDenied(root, "Schreib- und Verwaltungsrecht fehlen");
 
         // Zugeordnet wird nur dem Eigentümer der Wurzel: Ein Administrator, der eine fremde Wurzel verwalten darf, bekäme sonst die
         // Dateien des anderen Kontos.
-        bool adopt = unassigned != null && access.IsOwner(root, session.UserId);
+        bool adopt = unassigned != null && access.IsOwner(root, ActiveSession.UserId);
         var pending = new Stack<(string Directory, bool Adopt)>();
         pending.Push((root, adopt));
         int visited = 0;
@@ -1057,7 +1303,7 @@ internal sealed class FileService
                     // (fremde Einträge, Grenze) wird darunter trotzdem.
                     // Unter einem Ordner, der schon einem anderen Konto zugeordnet ist (ein Administrator darf ihn verwalten), auch nicht.
                     bool adoptEntry = adoptHere && !Path.GetFileName(entry).StartsWith(".zehos", StringComparison.OrdinalIgnoreCase) &&
-                        (!access.Contains(entry) || access.IsOwner(entry, session.UserId));
+                        (!access.Contains(entry) || access.IsOwner(entry, ActiveSession.UserId));
                     if (adoptEntry && !access.Contains(entry) && access.IsManagedPath(entry) && unassigned!.Count < MaximumAdoptedEntries)
                         unassigned.Add(entry);
                     var attributes = File.GetAttributes(entry);
@@ -1074,7 +1320,7 @@ internal sealed class FileService
     }
 
     // Verwaltungsrecht wie bei Rechtevergabe (AccountService.Grant): Administrator oder Eigentümer des Eintrags.
-    private bool Manages(string path) => session!.IsAdministrator || access!.IsOwner(path, session.UserId!);
+    private bool Manages(string path) => ActiveSession!.IsAdministrator || access!.IsOwner(path, ActiveSession.UserId!);
 
     /// <summary>
     /// Systempfade, die nie Prozesswurzel werden: jede Komponente mit <c>.zehos</c> am Anfang (Legacy-Systemdaten unter /data) und,
@@ -1099,7 +1345,7 @@ internal sealed class FileService
 
     /// <summary>Ein Listeneintrag ist sichtbar nach Rechten, ohne Rechteverwaltung nach dem Pfadwaechter.</summary>
     private bool Visible(string entry) => access != null
-        ? access.Check(session!, entry, FilePermission.Read).IsOK()
+        ? access.Check(ActiveSession!, entry, FilePermission.Read).IsOK()
         : FileAccessControl.RunGuard(pathGuard, entry, false).IsOK();
 
     private static ResultErr TextTooLarge(int maximumLength)

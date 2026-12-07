@@ -14,7 +14,16 @@ internal sealed class LineEditor
     private int draftCursor;
 
     public string Text => text.Text;
-    public bool IsSecret { get; set; }
+    /// <summary>Verdeckte Eingabe. Faellt die Verdeckung weg, ohne dass die Zeile abgeschickt wurde, verfaellt der angefangene Text: Er kann ein Kennwort sein.</summary>
+    public bool IsSecret
+    {
+        get;
+        set
+        {
+            if (field && !value) SetText("");
+            field = value;
+        }
+    }
     /// <summary>Blendet wie fish den juengsten passenden Verlaufseintrag ein; Pfeil rechts am Zeilenende uebernimmt ihn.</summary>
     public bool Suggest { get; set; }
     public string? Suggestion
@@ -103,18 +112,30 @@ internal sealed class LineEditor
             }
         return false;
     }
-    /// <summary>Vervollstaendigt am Cursor und liefert bei mehreren Treffern deren Namen zur Anzeige.</summary>
-    public List<string> Complete(ProjektZeh.Shell.ShellService shell)
+    /// <summary>
+    /// Vervollstaendigt am Cursor und gibt mehrere Treffer an <paramref name="showAlternatives"/>. Pfade kommen spaeter (#926); das
+    /// Ergebnis gilt nur, wenn Text und Cursor bis dahin gleich geblieben sind.
+    /// </summary>
+    public void Complete(ProjektZeh.Shell.ShellService shell, Action<List<string>> showAlternatives)
     {
-        var alternatives = new List<string>();
-        if (IsSecret) return alternatives;
+        if (IsSecret) return;
         string previous = Text;
         int previousCursor = Cursor;
-        string completed = shell.Complete(previous, previousCursor, alternatives);
-        if (completed == previous) return alternatives;
-        SetText(completed);
-        text.MoveTo(previousCursor + completed.Length - previous.Length);
-        return alternatives;
+        shell.Complete(previous, previousCursor, (completed, alternatives) =>
+        {
+            if (IsSecret || Text != previous || Cursor != previousCursor) return;
+            if (alternatives.Count > 0) { showAlternatives(alternatives); return; }
+            SetText(completed);
+            text.MoveTo(previousCursor + completed.Length - previous.Length);
+        });
+    }
+
+    /// <summary>Strg+C: Mit dem Vorauspuffer kann die Verdeckung enden; ein halbes Kennwort verfaellt sofort, nicht erst in der naechsten Schleifenrunde.</summary>
+    public bool TryInterrupt(ProjektZeh.Shell.ShellService shell, ProjektZeh.Shell.ITextOutput output)
+    {
+        if (!shell.TryInterrupt(output)) return false;
+        IsSecret = shell.MasksInput;
+        return true;
     }
 
     private bool CanRemember(string command)

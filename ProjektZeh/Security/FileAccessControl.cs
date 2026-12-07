@@ -13,6 +13,8 @@ namespace ProjektZeh.Security;
 internal sealed class FileAccessControl
 {
     private const string Header = "ZEHOS-SECURITY-1";
+    // Nur unter StorageLock lesen und aendern (#926): Dateiauftraege laufen neben der Hauptschleife. Keine eigene Sperre, weil Persist auf
+    // die Platte schreibt und die Reihenfolge der beiden Sperren sich sonst umkehrte.
     private readonly Dictionary<string, FilePermissions> entries;
     // Etappe 3: Vergleich je Verwaltungswurzel (ext2 Ordinal, FAT OrdinalIgnoreCase) fuer jede Schluessel- und Praefixpruefung.
     private readonly StringComparison comparison;
@@ -22,7 +24,21 @@ internal sealed class FileAccessControl
     internal Func<string, bool, ResultErr>? PathGuard { get; }
     internal Func<IDisposable?>? TryBeginWrite { get; }
     public bool IsReady { get; private set; }
+    /// <summary>
+    /// Speichert Konten und Rechte. Ein Fehler, dessen Meldung mit <see cref="FullMessage"/> oder <see cref="UnsavedMessage"/> beginnt, sagt
+    /// zu, dass die Datei unveraendert ist (dann nimmt der Aufrufer nur seine Aenderung zurueck); jeder andere Fehler sperrt.
+    /// </summary>
     internal Func<ResultErr>? Persist { get; set; }
+
+    /// <summary>
+    /// Gibt es das Konto der Sitzung noch, mit denselben Administratorrechten? Ein Dateiauftrag (#926) arbeitet mit einer Momentaufnahme,
+    /// die ein Loeschen des Kontos nicht abmeldet; sein neuer Eintrag mit der alten Kennung machte die Kontendatei unladbar. Laeuft unter
+    /// StorageLock; null nur ohne Kontenverwaltung (Hosttests).
+    /// </summary>
+    internal Func<UserSession, bool>? IsCurrentAccount { get; set; }
+
+    /// <summary>Ist der Pfad das Home des Kontos mit dieser Kennung? Null nur ohne Kontenverwaltung (Hosttests).</summary>
+    internal Func<string, string, bool>? IsAccountHome { get; set; }
 
     /// <summary>
     /// Speichern fuer <see cref="RegisterAdopted"/>: wie <see cref="Persist"/>, sperrt aber auch bei einem Schreibfehler nicht
@@ -45,6 +61,7 @@ internal sealed class FileAccessControl
         RootDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(rootDirectory));
         this.comparison = comparison;
         entries = new(StringComparer.FromComparison(comparison));
+        CopyTargets = new(StringComparer.FromComparison(comparison));
         PathGuard = pathGuard;
         TryBeginWrite = tryBeginWrite;
     }
@@ -66,7 +83,7 @@ internal sealed class FileAccessControl
         }
     }
     internal void Initialize() { entries.Clear(); IsReady = true; }
-    internal void Lock() { IsReady = false; entries.Clear(); }
+    internal void Lock() { IsReady = false; entries.Clear(); unsaved = false; }
 
     public ResultErr Check(UserSession session, string path, FilePermission permission, bool creating = false)
     {
@@ -75,10 +92,11 @@ internal sealed class FileAccessControl
         if ((permission & FilePermission.Write) != 0 && TryBeginWrite != null && writer == null)
             return ResultErr.CreateFailure(ResultCode.Failure, MigrationWriteGate.BusyMessage);
         if (!IsReady || session.UserId == null || !IsManagedPath(path)) return Denied();
+        if (IsCurrentAccount?.Invoke(session) == false) return Denied();
         if (!Guard(path, creating).IsOK()) return Denied();
         if (entries.TryGetValue(path, out var rights))
         {
-            if (!session.IsAdministrator && !Passes(rights, session.UserId, path, permission)) return Denied();
+            if (!session.IsAdministrator && !Passes(rights, session.UserId, path, permission) && !(creating && IsOrphan(path))) return Denied();
         }
         else if (!creating) return Denied();
         string? parent = Path.GetDirectoryName(path);
@@ -126,27 +144,67 @@ internal sealed class FileAccessControl
         ((parts.Length >= 2 && string.Equals(parts[0], "etc", comparison) && string.Equals(parts[1], "zehos", comparison)) ||
          (parts.Length >= 3 && string.Equals(parts[0], "var", comparison) && string.Equals(parts[1], "lib", comparison) && string.Equals(parts[2], "zehos", comparison)));
 
-    internal void Assign(string path, string ownerId)
+    /// <returns>Der ersetzte (verwaiste) Eintrag fuer <see cref="Unassign"/>, sonst null.</returns>
+    internal FilePermissions? Assign(string path, string ownerId)
     {
         if (!IsReady || !IsManagedPath(path) || string.IsNullOrEmpty(ownerId)) throw new ArgumentException("Ungueltige Rechtezuordnung.");
+        entries.TryGetValue(path, out var replaced);
         entries[path] = new FilePermissions(ownerId);
+        return replaced;
     }
 
-    internal void Grant(string path, string userId, FilePermission permission) => entries[path].Grant(userId, permission);
+    internal FilePermission Grant(string path, string userId, FilePermission permission) => entries[path].Grant(userId, permission);
+    /// <summary>Nimmt <see cref="Assign"/> fuer einen neuen Pfad zurueck, ohne zu speichern.</summary>
+    internal void Unassign(string path, FilePermissions? replaced = null)
+    {
+        if (replaced == null) entries.Remove(path);
+        else entries[path] = replaced;
+    }
     internal bool IsOwner(string path, string userId) => entries.TryGetValue(path, out var rights) && rights.OwnerId == userId;
     internal bool Contains(string path) => entries.ContainsKey(path);
-    /// <summary>Gibt Eintraege eines geloeschten Kontos an den neuen Eigentuemer und entfernt seine Freigaben.</summary>
-    internal void RemoveUser(string userId, string newOwnerId)
+
+    /// <summary>Wie <see cref="Contains"/>, aber ohne verwaiste Eintraege: fuer alle Wege, die ein fehlendes Ziel anlegen.</summary>
+    internal bool IsTaken(string path) => entries.ContainsKey(path) && !IsOrphan(path);
+
+    /// <summary>Ziele laufender Kopien: Ihr Eintrag steht schon, die Datei entsteht erst am Ende. Nur unter StorageLock.</summary>
+    internal HashSet<string> CopyTargets { get; }
+
+    // Ein Eintrag ohne Datei bleibt nach rm, mv oder einem gescheiterten cp auf der Platte, wenn bis zum Stromausfall kein Speichern mehr
+    // gelang (#926). Beim Anlegen zaehlt er nicht, und der neue Eintrag ersetzt ihn samt Freigaben. Wurzel und home legt das System an;
+    // ihre Freigabe fuer alle muss bleiben. Nur ein sicher fehlender Pfad ist verwaist: File.Exists meldete auch bei Lesefehlern false.
+    private bool IsOrphan(string path)
     {
+        if (!entries.ContainsKey(path) || CopyTargets.Contains(path) || string.Equals(path, RootDirectory, comparison) ||
+            string.Equals(path, Path.Combine(RootDirectory, "home"), comparison)) return false;
+        try
+        {
+            _ = StorageLock.Run(() => File.GetAttributes(path));
+            return false;
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException) { return true; }
+        catch (Exception exception) when (FileErrors.IsFileError(exception)) { return false; }
+    }
+
+    /// <summary>
+    /// Gibt Eintraege eines geloeschten Kontos an den neuen Eigentuemer und entfernt seine Freigaben. Die Ruecknahme (nach gescheitertem
+    /// Speichern) setzt die ersetzten Eintraege wieder ein.
+    /// </summary>
+    internal Action RemoveUser(string userId, string newOwnerId)
+    {
+        var replaced = new List<(string Path, FilePermissions Rights)>();
         foreach (string path in new List<string>(entries.Keys))
         {
+            // Ersetzen statt aendern, damit die Ruecknahme den alten Eintrag unveraendert hat.
             var rights = entries[path];
-            if (rights.OwnerId != userId) { rights.Grant(userId, FilePermission.None); continue; }
-            var replacement = new FilePermissions(newOwnerId);
+            string owner = rights.OwnerId == userId ? newOwnerId : rights.OwnerId;
+            if (owner == rights.OwnerId && !rights.Grants.Any(grant => grant.Key == userId)) continue;
+            var replacement = new FilePermissions(owner);
             foreach (var grant in rights.Grants)
-                if (grant.Key != userId && grant.Key != newOwnerId) replacement.Grant(grant.Key, grant.Value);
+                if (grant.Key != userId && grant.Key != owner) replacement.Grant(grant.Key, grant.Value);
             entries[path] = replacement;
+            replaced.Add((path, rights));
         }
+        return () => { foreach (var (path, rights) in replaced) entries[path] = rights; };
     }
 
     internal bool ValidateUsers(HashSet<string> ids)
@@ -162,10 +220,12 @@ internal sealed class FileAccessControl
 
     internal ResultErr RegisterCreated(UserSession session, string path)
     {
-        if (Contains(path)) return ResultErr.CreateSuccess();
-        Assign(path, session.UserId!);
+        if (IsTaken(path)) return ResultErr.CreateSuccess();
+        // Ein verlorenes Home legt ein Administrator neu an; es gehoert weiter seinem Konto.
+        bool home = entries.TryGetValue(path, out var previous) && IsAccountHome?.Invoke(path, previous.OwnerId) == true;
+        var orphan = Assign(path, home ? previous!.OwnerId : session.UserId!);
         var result = Persist?.Invoke() ?? Denied();
-        if (IsFull(result)) entries.Remove(path);
+        if (FileIsUnchanged(result)) Unassign(path, orphan);
         else if (!result.IsOK()) Lock();
         return result;
     }
@@ -208,7 +268,12 @@ internal sealed class FileAccessControl
     private readonly Dictionary<string, PendingRoot> pending = new();
     private long pendingStamp;
     private int pendingRoots; // lockfreier Schnellweg für Check und die Hauptschleife
-    private bool revocationUnsaved; // strengerer Stand im Speicher, dessen Speichern scheiterte
+    // Strengerer Stand im Speicher, dessen Speichern scheiterte (Ruecknahme, rm, mv, gescheitertes cp); Energieaktion und Aushaengen holen
+    // es nach. Lock verwirft den Stand und damit auch das Kennzeichen.
+    private volatile bool unsaved;
+
+    /// <summary>Die Kontendatei enthaelt jetzt den Stand im Speicher.</summary>
+    internal void MarkSaved() => unsaved = false;
 
     private sealed class PendingRoot(IEqualityComparer<string> comparer)
     {
@@ -261,7 +326,8 @@ internal sealed class FileAccessControl
     }
 
     /// <summary>
-    /// Vor dem Aushängen und vor einer Energieaktion: verarbeitet und speichert offene Rücknahmen sofort. Die Menge lebt nur im Speicher;
+    /// Vor dem Aushängen und vor einer Energieaktion: verarbeitet und speichert offene Rücknahmen sofort, ebenso nach rm, mv oder
+    /// gescheitertem cp noch nicht gespeicherte Einträge (#926). Die Menge lebt nur im Speicher;
     /// ein Neustart mit ungesicherter Menge lüde die alte Freigabe für den neuen Inhalt. <paramref name="required"/> (Energieaktion):
     /// Lässt sich gerade nicht speichern, weil das Laufwerk fehlt oder die Verwaltung gesperrt ist, ist das ein Fehler. Ohne
     /// <paramref name="required"/> (Aushängen) darf es dann weitergehen: Die Menge bleibt im Speicher, und ein gesperrter Stand lässt sich
@@ -269,13 +335,14 @@ internal sealed class FileAccessControl
     /// </summary>
     internal ResultErr SavePendingRevocations(bool dataMounted, bool required)
     {
-        if (!HasPendingRevocations) return ResultErr.CreateSuccess();
+        if (!HasPendingRevocations && !unsaved) return ResultErr.CreateSuccess();
+        string what = HasPendingRevocations ? "Zurueckgenommene Freigaben in Downloads" : "Rechte geloeschter oder umbenannter Dateien";
         if (!IsReady || !dataMounted)
             return !required ? ResultErr.CreateSuccess() : ResultErr.CreateFailure(ResultCode.Failure,
-                "cause='RevocationsUnsaved' message='Zurueckgenommene Freigaben in Downloads sind noch nicht gespeichert; Datenlaufwerk einhaengen, anmelden und erneut versuchen.'");
+                $"cause='RevocationsUnsaved' message='{what} sind noch nicht gespeichert; Datenlaufwerk einhaengen, anmelden und erneut versuchen.'");
         var saved = ProcessPendingRevocations(out _);
         return saved.IsOK() ? saved : ResultErr.CreateFailure(ResultCode.Failure,
-            $"Zurueckgenommene Freigaben in Downloads liessen sich nicht speichern; Platz auf dem Datenlaufwerk schaffen oder eine laufende Migration abwarten und erneut versuchen. Ursache: {SplitCause(saved.Message).Text}");
+            $"{what} liessen sich nicht speichern; Platz auf dem Datenlaufwerk schaffen oder eine laufende Migration abwarten und erneut versuchen. Ursache: {SplitCause(saved.Message).Text}");
     }
 
     /// <summary>
@@ -323,7 +390,7 @@ internal sealed class FileAccessControl
         int count = 0;
         var result = StorageLock.Run(() =>
         {
-            if (!HasPendingRevocations) return ResultErr.CreateSuccess();
+            if (!HasPendingRevocations && !unsaved) return ResultErr.CreateSuccess();
             if (!IsReady) return Denied();
             using var writer = TryBeginWrite?.Invoke();
             if (TryBeginWrite != null && writer == null) return ResultErr.CreateFailure(ResultCode.Failure, MigrationWriteGate.BusyMessage);
@@ -348,11 +415,11 @@ internal sealed class FileAccessControl
                 }
             }
 
-            if (count > 0 || revocationUnsaved)
+            if (count > 0 || unsaved)
             {
                 var saved = (PersistAdopted ?? Persist)?.Invoke() ?? Denied();
-                if (!saved.IsOK()) { revocationUnsaved = true; return saved; }
-                revocationUnsaved = false;
+                if (!saved.IsOK()) { unsaved = IsReady; return saved; }
+                unsaved = false;
             }
 
             lock (pendingGate)
@@ -381,38 +448,45 @@ internal sealed class FileAccessControl
         return false;
     }
 
-    // Nimmt einen Eintrag zurueck, dessen Datei nie entstanden ist; ohne gespeicherte Rechte bleibt alles gesperrt.
+    // Nimmt einen Eintrag zurueck, dessen Datei nie entstanden ist. Scheitert das Speichern (ein zweites cp belegt den letzten Platz), sperrt
+    // das nicht: Auf der Platte bleibt bis zum naechsten Speichern (unsaved) nur ein Eintrag ohne Datei, der Stand im Speicher ist strenger.
     internal void ForgetCreated(string path)
     {
-        if (entries.Remove(path) && !(Persist?.Invoke() ?? Denied()).IsOK()) Lock();
+        if (entries.Remove(path) && (PersistAdopted ?? Persist)?.Invoke().IsOK() != true) unsaved = IsReady;
     }
 
     // Zielrechte vor der Umbenennung speichern: Nach einem Abbruch bleibt die Datei geschuetzt.
     internal ResultErr PrepareMove(string source, string target)
     {
-        if (!IsReady || !entries.TryGetValue(source, out var rights) || !IsManagedPath(target) || entries.ContainsKey(target)) return Denied();
+        if (!IsReady || !entries.TryGetValue(source, out var rights) || !IsManagedPath(target) || IsTaken(target)) return Denied();
         // Sind die Freigaben der Quelle schon zurückgenommen, aber noch nicht verarbeitet, wandern sie nicht an den neuen Namen mit
         // (dort wäre nichts vorgemerkt, und die alte Freigabe gälte wieder).
-        entries.Add(target, IsRevocationPending(source, out _) ? new FilePermissions(rights.OwnerId) : rights);
+        entries.TryGetValue(target, out var orphan);
+        entries[target] = IsRevocationPending(source, out _) ? new FilePermissions(rights.OwnerId) : rights;
         var result = Persist?.Invoke() ?? Denied();
-        if (IsFull(result)) entries.Remove(target);
+        if (FileIsUnchanged(result)) Unassign(target, orphan);
         else if (!result.IsOK()) Lock();
         return result;
     }
 
+    // Datei geloescht oder umbenannt: Der Eintrag bleibt auch dann weg, wenn nur der Platz zum Speichern fehlte, sonst sperrte rm auf einer
+    // vollen Platte alle Konten. Wie bei ForgetCreated steht er bis zum naechsten Speichern noch auf der Platte; der Speicher ist strenger.
     internal ResultErr RemoveEntry(string path)
     {
         if (!IsReady) return Denied();
         entries.Remove(path);
         var result = Persist?.Invoke() ?? Denied();
+        if (FileIsUnchanged(result)) { unsaved = true; return ResultErr.CreateSuccess(); }
         if (!result.IsOK()) Lock();
         return result;
     }
 
-    // Eine volle Rechtedatei ist ein erwarteter Grenzfall, kein Schaden: nur der neue Eintrag wird verworfen, die
-    // gespeicherte Fassung bleibt unveraendert und das System bedienbar.
-    internal const string FullMessage = "Rechtedatenbank voll; Datei nicht angelegt.";
-    private static bool IsFull(ResultErr result) => !result.IsOK() && result.Message == FullMessage;
+    // Volle Rechtedatei und voller Datentraeger sind erwartete Grenzfaelle, kein Schaden: nur die neue Aenderung wird verworfen, die
+    // gespeicherte Fassung ist nachweislich unveraendert (AccountService.Save) und das System bleibt bedienbar.
+    internal const string FullMessage = "Rechtedatenbank voll; Aenderung verworfen.";
+    internal const string UnsavedMessage = "Datentraeger voll oder nicht beschreibbar; Aenderung verworfen.";
+    internal static bool FileIsUnchanged(ResultErr result) => !result.IsOK() &&
+        (result.Message.StartsWith(FullMessage, StringComparison.Ordinal) || result.Message.StartsWith(UnsavedMessage, StringComparison.Ordinal));
 
     public string Serialize()
     {

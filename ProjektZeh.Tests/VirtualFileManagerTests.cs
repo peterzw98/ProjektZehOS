@@ -51,10 +51,10 @@ public sealed class VirtualFileManagerTests
     public void VirtualTreeIsAPlaceOutsideTheWorkingDirectory()
     {
         var app = Start();
-        Assert.IsTrue(app.LoadDirectory("/sys", true));
+        app.LoadDirectory("/sys", true);
         Assert.AreEqual("/sys", app.Location);
         Assert.AreEqual(directory, files.CurrentDirectory, "Das Arbeitsverzeichnis bleibt der letzte normale Ort.");
-        Assert.IsTrue(app.LoadDirectory("kernel", true));
+        app.LoadDirectory("kernel", true);
         Assert.AreEqual("/sys/kernel", app.Location);
     }
 
@@ -89,8 +89,8 @@ public sealed class VirtualFileManagerTests
     public void UnknownVirtualPathKeepsThePlaceAndReportsIt()
     {
         var app = Start();
-        Assert.IsFalse(app.LoadDirectory("/proc/version", true), "Eine Datei ist kein Ort.");
-        Assert.AreEqual(directory, app.Location);
+        app.LoadDirectory("/proc/version", true);
+        Assert.AreEqual(directory, app.Location, "Eine Datei ist kein Ort.");
         Assert.AreNotEqual(string.Empty, app.Status);
     }
 }

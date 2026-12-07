@@ -3,11 +3,11 @@ using System.Text;
 
 namespace ProjektZeh.Graphics;
 
-internal enum FramePhase { App, Sleep, Copy, Scale, Desktop, Display }
+internal enum FramePhase { App, Sleep, Copy, Scale, Desktop, Display, Loop }
 
 /// <summary>
 /// Zerlegt die Bildzeit von Paket-Apps in Anteile (Wasm-Rechnen bis present, sleep_ms der App, Bildkopie, Skalierung,
-/// Desktop, Canvas.Display).
+/// Desktop, Canvas.Display) und den Abstand zweier Schleifenrunden ("schleife", Anfang bis Anfang).
 /// Zur Laufzeit zuschaltbar; ausgeschaltet kostet eine Messstelle nur die Abfrage von <see cref="Enabled"/>, und
 /// pro Messung wird nie allokiert. Die Anteile laufen auf verschiedenen Threads, deshalb eine eigene Sperre.
 /// </summary>
@@ -16,7 +16,7 @@ internal sealed class FrameProfile
     // 100-us-Eimer bis 1 s (Doom erreicht p95 ueber 100 ms); laengere Dauern landen im letzten Eimer, das Maximum bleibt genau.
     private const int BucketMicroseconds = 100;
     private const int Buckets = 10_000;
-    private static readonly string[] Names = ["app", "schlaf", "kopie", "skalierung", "desktop", "anzeige"];
+    private static readonly string[] Names = ["app", "schlaf", "kopie", "skalierung", "desktop", "anzeige", "schleife"];
 
     // Nach Names: statische Felder werden in Textreihenfolge initialisiert.
     public static FrameProfile Shared { get; } = new();
@@ -25,6 +25,10 @@ internal sealed class FrameProfile
     private readonly int[] totals = new int[Names.Length];
     private readonly long[] maxima = new long[Names.Length];
     private volatile bool enabled;
+    private long lastLoopTicks;
+
+    /// <summary>Gibt beim Ausschalten die Zusammenfassung aus (Kernel: serielle Schnittstelle fuer Gasttests); die Bildschirmausgabe von frametimes sieht ein Skript nicht.</summary>
+    public static Action<string>? Report { get; set; }
 
     public bool Enabled => enabled;
 
@@ -34,11 +38,28 @@ internal sealed class FrameProfile
     /// <summary>Schaltet die Messung um; beide Richtungen beginnen mit leeren Werten.</summary>
     public void SetEnabled(bool value)
     {
+        string? summary = null;
         lock (gate)
         {
+            if (enabled && !value) summary = Describe();
             enabled = value;
+            lastLoopTicks = 0;
             Clear();
         }
+        if (summary is not null) Report?.Invoke("FRAMETIMES " + summary);
+    }
+
+    /// <summary>Am Anfang jeder Schleifenrunde; die erste Runde nach dem Einschalten liefert nur den Startwert.</summary>
+    public void RecordLoop(long nowTicks)
+    {
+        if (!enabled) return;
+        long previous;
+        lock (gate)
+        {
+            previous = lastLoopTicks;
+            lastLoopTicks = nowTicks;
+        }
+        if (previous != 0) Record(FramePhase.Loop, Microseconds(previous, nowTicks));
     }
 
     public void Record(FramePhase phase, long microseconds)

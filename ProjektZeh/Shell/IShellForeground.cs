@@ -13,6 +13,9 @@ internal interface IShellForeground
     /// <summary>true nach <see cref="Interrupt"/>, solange das Programm noch nicht beendet ist.</summary>
     bool IsInterrupted { get; }
 
+    /// <summary>false, wenn die Shell bis zum Ende belegt bleibt (Dateiauftrag: der Dateidienst ist solange in Benutzung).</summary>
+    bool CanDetach => true;
+
     /// <summary>Gibt eine Eingabezeile an das Programm (mit Zeilenende).</summary>
     void Submit(string line);
 

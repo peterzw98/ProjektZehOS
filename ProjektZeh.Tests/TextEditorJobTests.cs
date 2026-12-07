@@ -1,0 +1,323 @@
+using System;
+using System.IO;
+using System.Threading;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using ProjektZeh.Apps.TextEditor;
+using ProjektZeh.Graphics;
+using ProjektZeh.Input;
+using ProjektZeh.Scheduling;
+using ProjektZeh.Security;
+using ProjektZeh.Shared;
+using ProjektZeh.Storage;
+using ProjektZeh.UI;
+
+namespace ProjektZeh.Tests;
+
+/// <summary>Texteditor mit Dateiauftraegen (#926): Der Pfadwaechter haelt den Worker an, solange <see cref="release"/> nicht gesetzt ist.</summary>
+[TestClass]
+[DoNotParallelize]
+public sealed class TextEditorJobTests : IDisposable
+{
+    private readonly UiPainter painter = new(new byte[4096], 8, 16);
+    private readonly BackgroundTaskService tasks = new();
+    private readonly ManualResetEventSlim entered = new();
+    private readonly ManualResetEventSlim release = new(true);
+    private readonly WindowManager manager = new(1024, 712);
+    private readonly string directory = Directory.CreateTempSubdirectory("zehos-editor-").FullName;
+    private readonly string file;
+    private bool failWrites;
+
+    public TextEditorJobTests()
+    {
+        file = Path.Combine(directory, "text.txt");
+        File.WriteAllText(file, "alt");
+    }
+
+    public void Dispose()
+    {
+        release.Set();
+        tasks.StopAll(5000);
+        entered.Dispose();
+        release.Dispose();
+        Directory.Delete(directory, true);
+    }
+
+    [TestMethod]
+    public void OpeningBlocksEditingAndSavingUntilTheTextArrives()
+    {
+        Hold();
+        var editor = Open(file);
+        Entered();
+        Type(editor, "x");
+        Key(editor, PhysicalKey.F2);
+        Key(editor, PhysicalKey.F3);
+        Click(editor, 620, 80); // "Neu"
+        manager.Update(0);
+        Assert.IsFalse(editor.IsDirty);
+        Assert.IsFalse(editor.NeedsAnimation);
+
+        Release(editor);
+        Assert.IsTrue(editor.NeedsAnimation, "das Ergebnis muss ohne Eingabe sichtbar werden");
+        editor.Draw(new PixelSurface(800, 560, new int[800 * 560]), 0, 0, 796, 526, true);
+        Assert.IsFalse(editor.NeedsAnimation);
+        Assert.IsFalse(editor.IsDirty);
+        Assert.AreEqual("alt", File.ReadAllText(file));
+        Type(editor, "neu ");
+        Save(editor);
+        Assert.AreEqual("neu alt", File.ReadAllText(file));
+    }
+
+    [TestMethod]
+    public void TypingWhileSavingStaysUnsaved()
+    {
+        var editor = OpenLoaded();
+        Type(editor, "a");
+        Hold();
+        Key(editor, PhysicalKey.F2);
+        Entered();
+        Type(editor, "b");
+        Key(editor, PhysicalKey.F2); // laeuft schon: kein zweiter Auftrag
+        Release(editor);
+        Assert.AreEqual("aalt", File.ReadAllText(file));
+        Assert.IsTrue(editor.IsDirty);
+        Save(editor);
+        Assert.AreEqual("abalt", File.ReadAllText(file));
+        Assert.IsFalse(editor.IsDirty);
+    }
+
+    [TestMethod]
+    public void PathIsLockedWhileSaving()
+    {
+        string other = Path.Combine(directory, "text.txt2");
+        File.WriteAllText(other, "andere Datei");
+        var editor = OpenLoaded();
+        Type(editor, "a");
+        Hold();
+        Key(editor, PhysicalKey.F2);
+        Entered();
+        Click(editor, 780, 20);
+        Type(editor, "2");
+        Key(editor, PhysicalKey.F3);
+        Release(editor);
+        Save(editor);
+        Assert.AreEqual("andere Datei", File.ReadAllText(other), "der alte Text darf nicht unter dem neuen Pfad landen");
+        Assert.AreEqual("aalt", File.ReadAllText(file));
+    }
+
+    [TestMethod]
+    public void SaveAndCloseClosesOnlyAfterTheWrite()
+    {
+        var editor = OpenLoaded();
+        Type(editor, "a");
+        CloseWindow();
+        Assert.IsTrue(editor.CloseConfirmationVisible);
+        Hold();
+        Click(editor, 620, 150);
+        Entered();
+        Click(editor, 300, 150); // "Verwerfen" kommt zu spaet
+        manager.Update(0);
+        Assert.AreEqual(1, manager.Count);
+        release.Set();
+        Assert.IsTrue(SpinWait.SpinUntil(() => { manager.Update(0); return manager.Count == 0; }, 5000));
+        Assert.AreEqual("aalt", File.ReadAllText(file));
+    }
+
+    [TestMethod]
+    public void SaveAndCloseWithAnErrorKeepsWindowTextAndOriginal()
+    {
+        var editor = OpenLoaded();
+        Type(editor, "a");
+        CloseWindow();
+        failWrites = true;
+        Click(editor, 620, 150);
+        Finish(editor);
+        Assert.AreEqual(1, manager.Count);
+        Assert.IsTrue(editor.CloseConfirmationVisible);
+        Assert.IsTrue(editor.IsDirty);
+        Assert.AreEqual("alt", File.ReadAllText(file));
+
+        failWrites = false;
+        Click(editor, 30, 150); // "Zurueck"
+        Save(editor);
+        Assert.AreEqual("aalt", File.ReadAllText(file));
+        Assert.AreEqual(1, manager.Count, "der alte Schliesswunsch gilt nicht weiter");
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ClosingWhileSavingWaitsAndAsksAgainForNewerText(bool typeMore)
+    {
+        var editor = OpenLoaded();
+        Type(editor, "a");
+        Hold();
+        Key(editor, PhysicalKey.F2);
+        Entered();
+        CloseWindow();
+        Assert.AreEqual(1, manager.Count);
+        Assert.IsFalse(editor.CloseConfirmationVisible);
+        if (typeMore) Type(editor, "b");
+        release.Set();
+        Assert.IsTrue(SpinWait.SpinUntil(() => { manager.Update(0); return manager.Count == 0 || editor.CloseConfirmationVisible; }, 5000));
+        Assert.AreEqual(typeMore ? 1 : 0, manager.Count);
+        Assert.AreEqual("aalt", File.ReadAllText(file));
+    }
+
+    [TestMethod]
+    public void FailedSaveOfUnchangedTextKeepsTheWindowOpen()
+    {
+        var editor = OpenLoaded();
+        failWrites = true;
+        Hold();
+        Key(editor, PhysicalKey.F2);
+        Entered();
+        CloseWindow();
+        Release(editor);
+        Assert.AreEqual(1, manager.Count, "ohne Fenster bliebe der Fehler unbemerkt");
+        Assert.IsFalse(editor.CloseConfirmationVisible);
+        CloseWindow();
+        Assert.AreEqual(0, manager.Count);
+    }
+
+    [TestMethod]
+    public void ClosingWhileOpeningClosesAtOnce()
+    {
+        Hold();
+        Open(file);
+        Entered();
+        CloseWindow();
+        Assert.AreEqual(0, manager.Count);
+        release.Set();
+        Assert.IsTrue(SpinWait.SpinUntil(() => tasks.Snapshot()[0].State == BackgroundTaskState.Cancelled, 5000));
+        Assert.AreEqual("alt", File.ReadAllText(file));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ForcedCloseOrShutdownDoesNotDropAQueuedSave(bool shutdown)
+    {
+        Thread? worker = null;
+        var paused = new BackgroundTaskService(body =>
+        {
+            worker = new Thread(body) { IsBackground = true };
+            return ResultObjectFactory.CreateSuccess(worker);
+        });
+        var session = new UserSession("u1", "anna", false, directory);
+        string target = Path.Combine(directory, "entwurf.txt");
+        var editor = new TextEditorApp(new FileService(directory, session: session), painter, target, paused);
+        Click(editor, 20, 130);
+        Type(editor, "Entwurf");
+        Key(editor, PhysicalKey.F2);
+        // Abmeldung: Der Desktop schliesst alle Fenster ohne Rueckfrage, bevor der Worker anlaeuft.
+        if (shutdown) Assert.IsFalse(paused.StopAll(0), "Das Ausschalten wartet auf das Speichern.");
+        else
+        {
+            session.Logout();
+            editor.Close();
+        }
+        worker!.Start();
+        Assert.IsTrue(SpinWait.SpinUntil(() => paused.Snapshot()[0].State is BackgroundTaskState.Completed or BackgroundTaskState.Cancelled, 5000));
+        Assert.AreEqual("Entwurf", File.ReadAllText(target));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void FileWhoseLoadNeverRanIsNotOverwritten(bool cancelled)
+    {
+        // Threadstart scheitert oder der Auftrag wird beim Ausschalten abgebrochen: Der Editor ist leer, die Datei nicht.
+        Thread? worker = null;
+        bool refuse = !cancelled;
+        var limited = new BackgroundTaskService(body =>
+        {
+            if (refuse) return ResultObjectFactory.CreateFailure<Thread>(ResultCode.Failure, "kein Stack");
+            worker = new Thread(body) { IsBackground = true };
+            if (!cancelled) worker.Start();
+            return ResultObjectFactory.CreateSuccess(worker);
+        });
+        var editor = Open(file, limited);
+        if (cancelled)
+        {
+            limited.StopAll(0);
+            worker!.Start();
+            Finish(editor);
+        }
+        refuse = false;
+        Click(editor, 20, 130);
+        Type(editor, "x");
+        Save(editor);
+        Assert.IsTrue(editor.IsDirty);
+        Assert.AreEqual("alt", File.ReadAllText(file));
+    }
+
+    [TestMethod]
+    public void NewFileIsSavableAfterALoadThatNeverRan()
+    {
+        bool refuse = true;
+        var limited = new BackgroundTaskService(body =>
+        {
+            if (refuse) return ResultObjectFactory.CreateFailure<Thread>(ResultCode.Failure, "kein Stack");
+            var worker = new Thread(body) { IsBackground = true };
+            worker.Start();
+            return ResultObjectFactory.CreateSuccess(worker);
+        });
+        string target = Path.Combine(directory, "neu.txt");
+        var editor = Open(target, limited);
+        Key(editor, PhysicalKey.F3);
+        refuse = false;
+        Key(editor, PhysicalKey.F3);
+        Finish(editor);
+        Click(editor, 20, 130);
+        Type(editor, "x");
+        Save(editor);
+        Assert.IsFalse(editor.IsDirty);
+        Assert.AreEqual("x", File.ReadAllText(target));
+    }
+
+    private TextEditorApp Open(string path, BackgroundTaskService? service = null)
+    {
+        var files = new FileService(directory, (from, to, overwrite) =>
+        {
+            if (failWrites) throw new IOException("Schreibfehler");
+            File.Move(from, to, overwrite);
+        }, pathGuard: (_, _) =>
+        {
+            entered.Set();
+            release.Wait(CancellationToken.None);
+            return ResultErr.CreateSuccess();
+        });
+        var editor = new TextEditorApp(files, painter, path, service ?? tasks);
+        manager.Add(new Window("Editor", 20, 20, 800, 560, editor));
+        return editor;
+    }
+
+    private TextEditorApp OpenLoaded()
+    {
+        var editor = Open(file);
+        Finish(editor);
+        return editor;
+    }
+
+    private void Hold() { entered.Reset(); release.Reset(); }
+    private void Entered() => Assert.IsTrue(entered.Wait(5000));
+    private void Release(TextEditorApp editor) { release.Set(); Finish(editor); }
+
+    // NeedsAnimation zeigt ein abgeholtes Ergebnis an und gilt bis zum naechsten Zeichnen.
+    private void Finish(TextEditorApp editor)
+    {
+        editor.Draw(new PixelSurface(800, 560, new int[800 * 560]), 0, 0, 796, 526, true);
+        Assert.IsTrue(SpinWait.SpinUntil(() => { manager.Update(0); return editor.NeedsAnimation; }, 5000));
+    }
+
+    private void Save(TextEditorApp editor) { Key(editor, PhysicalKey.F2); Finish(editor); }
+    private void CloseWindow() => manager.RequestClose(manager.GetWindow(0));
+    private static void Key(TextEditorApp editor, PhysicalKey key) => editor.Handle(new(InputEventType.KeyDown, KeyCode: (byte)key));
+    private static void Type(TextEditorApp editor, string text)
+    { foreach (char character in text) editor.Handle(new(InputEventType.Text, Character: character)); }
+    private static void Click(TextEditorApp editor, int x, int y)
+    {
+        editor.Handle(new(InputEventType.PointerDown, X: x, Y: y, Button: PointerButtons.Left));
+        editor.Handle(new(InputEventType.PointerUp, X: x, Y: y, Button: PointerButtons.Left));
+    }
+}

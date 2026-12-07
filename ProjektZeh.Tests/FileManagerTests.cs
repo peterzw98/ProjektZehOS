@@ -112,6 +112,23 @@ public sealed class FileManagerTests
     }
 
     [TestMethod]
+    public void Delete_AsksAgainAfterNamingReplacedTheQuestion()
+    {
+        string target = Path.Combine(directory, "bleibt.txt");
+        File.WriteAllText(target, "x");
+        var app = Start(new FileService(directory));
+        Click(app, 300, FirstRowY);
+        Key(app, PhysicalKey.Delete);
+        Click(app, 400, ActionY);
+        Click(app, 400, ActionY);
+        Assert.AreEqual("Abgebrochen.", app.Status);
+        Key(app, PhysicalKey.Delete);
+        Assert.IsTrue(File.Exists(target), "Nach der Namenseingabe fragt Entf neu.");
+        Key(app, PhysicalKey.Delete);
+        Assert.IsFalse(File.Exists(target));
+    }
+
+    [TestMethod]
     public void Naming_IsCancelledBySelectionChangeOrSecondClick_AndKeepsRenameTarget()
     {
         File.WriteAllText(Path.Combine(directory, "a.txt"), "a");
