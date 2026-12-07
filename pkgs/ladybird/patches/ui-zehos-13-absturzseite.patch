@@ -1,8 +1,16 @@
 diff --git a/Libraries/LibWebView/WebUI/ApplicationWebUI.cpp b/Libraries/LibWebView/WebUI/ApplicationWebUI.cpp
-index 70f7f8c5..d535fac9 100644
+index 70f7f8c5..07426fc7 100644
 --- a/Libraries/LibWebView/WebUI/ApplicationWebUI.cpp
 +++ b/Libraries/LibWebView/WebUI/ApplicationWebUI.cpp
-@@ -65,6 +65,17 @@ bool ApplicationWebUI::consume_user_activation()
+@@ -6,6 +6,7 @@
+ 
+ #include <AK/HashMap.h>
+ #include <AK/NeverDestroyed.h>
++#include <LibWebView/ViewImplementation.h>
+ #include <LibWebView/WebContentClient.h>
+ #include <LibWebView/WebContentPage.h>
+ #include <LibWebView/WebUI/ApplicationWebUI.h>
+@@ -65,6 +66,17 @@ bool ApplicationWebUI::consume_user_activation()
      return page && page->consume_transient_user_activation();
  }
  
