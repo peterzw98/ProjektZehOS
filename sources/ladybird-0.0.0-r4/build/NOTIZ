@@ -1,0 +1,7 @@
+(Notiz des Bauplatzes, fuer die Veroeffentlichung bearbeitet: "result12-Bau" heisst hier Bau zu 0.0.0-r3, der Hinweis zur Uebergabe ist neu gefasst.)
+r4-Bau: sauber aus master 4765171d7 (enthaelt PR #977), Patches 0001-0009 + ui-zehos-1..13 (sort -V), ladybird-6fba5b78 (SHA-256 geprueft),
+ZEHOS_JS_JIT=1, N6_WITH_ZEHOS_FRONTEND=1, 10 Jobs, kein Download. vcpkg-Ports aus dem Binaercache des Baus zu 0.0.0-r3 (dort frisch gebaut).
+Builder-Image vorhanden (builder-image.txt). vcpkg-Werkzeug, Quellarchive, Cargo-Vendor, HSTS aus frueherem Bauplatz. nr3.json mit nr3.py.
+Hinweis zur Uebergabe: Beim Transport lag die Datei bin/WebContent (143523232 B ungestrippt, ueber der 100-MB-Grenze von GitHub) in zwei Teilen
+WebContent.part-00 und WebContent.part-01 (je hoechstens 95000000 B) vor und wurde mit "cat" zusammengesetzt. Das galt nur fuer die Uebergabe an die
+Paketvorbereitung. Hier und im Paket gibt es keine Teile; programme-ungestrippt.sha256 nennt die SHA-256 des zusammengesetzten WebContent.
