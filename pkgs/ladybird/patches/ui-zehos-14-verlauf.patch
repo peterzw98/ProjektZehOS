@@ -158,10 +158,10 @@ index 6da34c62..56cefae8 100644
      int m_menu_y { -1 };
 diff --git a/UI/ZehOS/ChromeHistory.h b/UI/ZehOS/ChromeHistory.h
 new file mode 100644
-index 00000000..661735be
+index 00000000..47481136
 --- /dev/null
 +++ b/UI/ZehOS/ChromeHistory.h
-@@ -0,0 +1,207 @@
+@@ -0,0 +1,209 @@
 +/* SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +
@@ -190,6 +190,8 @@ index 00000000..661735be
 +
 +class History {
 +public:
++    AK_ALLOC_WITH_KMALLOC;
++
 +    enum class Mode {
 +        Persistent,   // ~/.ladybird/History.db
 +        NoProfile,    // temporaeres oder fremdes Profil, kein HOME unter /home, --disable-sql-database
