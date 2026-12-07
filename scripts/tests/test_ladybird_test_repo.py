@@ -157,6 +157,8 @@ class LadybirdTestRepoTests(unittest.TestCase):
         self.assertEqual(resources[f"{destination}/about-pages/einstellungen.html"].name, "einstellungen.html")
         # ui-zehos-14: verlauf.html ersetzt Ladybirds about:history.
         self.assertEqual(resources[f"{destination}/about-pages/history.html"].name, "verlauf.html")
+        # ui-zehos-16: Suchfeld von "Neuer Tab" ueber about:suche.
+        self.assertEqual(resources[f"{destination}/about-pages/suche.html"].name, "suche.html")
         self.assertIn("Ladybird 6fba5b78 auf ZehOS", text)
         self.assertNotIn("@LADYBIRD_COMMIT@", text)
         self.assertNotIn("upstream", text)
