@@ -609,7 +609,7 @@ Die [offizielle Scheduler-Anleitung](https://cosmosos.github.io/articles/user/sc
 | QEMU KVM | wie TCG | Teil von 90/90 (smp.13, Kopf `7976c322c`); Aufteilung je Motor nicht im Kommentar genannt |
 | QEMU WHPX | `1`; `2`; `4` | teils bestanden, **`reboot` mit 2 und 4 CPUs fehlgeschlagen** (`5f8312cc8`, 7. Dezember 2026, Tabelle „WHPX“ unten) |
 | VMware | `numvcpus` 4 | bestanden (V3–V6, Gesamttest #610, Lars, `v0.6.150` `5e3c29c0`, smp.17, 26. November 2026) |
-| VMware | `numvcpus` 1, 2 | nicht geprüft (Thread-Probe dort sporadisch `FAIL`, #727) |
+| VMware | `numvcpus` 1, 2 und `coresPerSocket` 2 | Desktop, Thread-, SMP-Probe und Recovery bestanden am 7. Dezember 2026 auf `5f8312cc8` (smp.22); die Ring-3-Probe meldet FAIL, weil einzelne Fälle an QEMU gebunden sind, [Nachprüfung #925](#plattformmatrix-nachprüfung-vmware-925-7-dezember-2026); die sporadische Thread-Probe (#727) trat nicht mehr auf |
 | echte Hardware mit Hyperthreading | wie vorhanden | nicht geprüft (H1–H3, Gesamttest #610) |
 
 **WHPX (#925, #610 Zeile 6), 7. Dezember 2026, Kopf `5f8312cc8` (`master`).** Windows 11 Pro 10.0.26300, QEMU 10.2.2, `-accel whpx` ohne `-cpu`; ISOs in WSL mit Cosmos `3.0.97-zehos.6-smp.22` gebaut (normal, Thread-Probe, SMP-Probe, Recovery). Jeder Desktoplauf mit eigener neuer Wegwerfplatte. Zahlen: bestanden/Läufe.
@@ -636,7 +636,7 @@ Die [offizielle Scheduler-Anleitung](https://cosmosos.github.io/articles/user/sc
 - Eine andere Ausnahme, die bei fast vollem Heap geworfen wird, kann beim Anlegen ihres Stacktraces weiter anhalten (smp.10).
 - Thread und 8-MiB-Stack aufgegebener Wasm-Worker werden seit E6-G (#576) abgeräumt, die native Wasm-Instanz seit #582 (unter AOT nur nach einer Ausnahme im AOT-Code); den Ruhestand lösen nur noch Isolationen aus, die etwas belegt lassen. Auditbefunde zu Workern in E6-C (#390) offen.
 - Jeder Interrupt auf einem Vektor 8, 10–14, 17, 21, 29 oder 30, den nicht die CPU auslöst, verschiebt den Rahmen (Abschnitt PIC-Remap).
-- WHPX ist seit dem 7. Dezember 2026 geprüft (Abschnitt „Plattformmatrix“, Tabelle „WHPX“: `reboot` mit mehreren CPUs schlägt fehl). Zum Stand des Entwurfs galt: VMware, WHPX und echte Hardware sind für mehrere CPUs **nicht geprüft** (Zellen V1–V6, H1–H3 aus #398; sie laufen einmal im Gesamttest #610); QEMU TCG und KVM sind mit E7-A geprüft (90/90, Kopf `7976c322c`). Leistungsaussagen zu Hyperthreading nur für QEMU/KVM. Die GC-Messung (`e6-gc-pausen`) ist nicht gelaufen. Der Matrixlauf gilt für den Stand `7976c322c`; spätere Änderungen auf `task/mc-e5-smp` (inzwischen @55870f15, mit #655) sind damit nicht abgedeckt; #655 hat eigene Gastläufe (Kommentar in #655: `aotfault`, `aot`, `AOT_LOOP` KVM und TCG bestanden, Kopf `3974deb75`).
+- WHPX ist seit dem 7. Dezember 2026 geprüft (Abschnitt „Plattformmatrix“, Tabelle „WHPX“: `reboot` mit mehreren CPUs schlägt fehl), VMware ebenfalls ([Nachprüfung #925](#plattformmatrix-nachprüfung-vmware-925-7-dezember-2026)). Zum Stand des Entwurfs galt: VMware, WHPX und echte Hardware sind für mehrere CPUs **nicht geprüft** (Zellen V1–V6, H1–H3 aus #398; sie laufen einmal im Gesamttest #610); QEMU TCG und KVM sind mit E7-A geprüft (90/90, Kopf `7976c322c`). Leistungsaussagen zu Hyperthreading nur für QEMU/KVM. Die GC-Messung (`e6-gc-pausen`) ist nicht gelaufen. Der Matrixlauf gilt für den Stand `7976c322c`; spätere Änderungen auf `task/mc-e5-smp` (inzwischen @55870f15, mit #655) sind damit nicht abgedeckt; #655 hat eigene Gastläufe (Kommentar in #655: `aotfault`, `aot`, `AOT_LOOP` KVM und TCG bestanden, Kopf `3974deb75`).
 
 ## Referenzumgebung
 
@@ -668,6 +668,51 @@ Die Methoden und ihre Sichtbarkeit wurden an den installierten Assemblies der Ve
 
 Cosmos.Patcher 3.0.97 meldet einen Plug ohne passendes Ziel nur als Warnung `Target method not found` und beendet den Build erfolgreich; der Plug ist dann still wirkungslos. Dieselbe Warnung erscheint auch regulär, weil der Patcher Plugs gegen jede Assembly mit passendem Typnamen versucht. Die CI prüft deshalb mit `scripts/check-plug-binding.py` im Log von `cosmos build --verbose`, dass jede `[PlugMember]`-Methode aus `ProjektZeh/` mindestens einmal `Found matching method` erreicht.
 
+## Plattformmatrix: Nachprüfung VMware (#925, 7. Dezember 2026)
+
+**Aufbau.** `master` `5f8312cc8` (Pin `3.0.97-zehos.6-smp.22`), alle ISOs selbst gebaut (Release, `--no-incremental -warnaserror`, je 0 Warnungen, 0 Fehler; SHA-256-Anfang normal `4855eb93`, Thread `29bc9a1c`, SMP `7924aa97`, Recovery `deb8980f`, Ring 3 `2a8c85b7`/Gegenprobe `d4e22d75`). VMware Workstation 26.0.1 unter Linux (Manjaro, Kernel 7.3.4), Host **Intel** Core Ultra 9 185H, UEFI, 4096 MiB, sonst das `.vmx`-Profil aus `scripts/start-vmware.ps1`. Gefahren wurden die unveränderten Gastskripte; ein lokales Ersatzprogramm nahm ihre QEMU-Aufrufe entgegen, startete die VM mit `vmrun` und setzte QMP-Eingaben und Fotos auf VNC um. Meist liefen zwei bis vier VMs zugleich, die Dauern sind deshalb keine Messwerte. Zahlen: bestanden/Läufe.
+
+| Zelle (Skript) | 1 vCPU | 2 vCPUs | 2, `coresPerSocket` 2 | 4 vCPUs | 4, `coresPerSocket` 2 |
+| --- | --- | --- | --- | --- | --- |
+| Desktop mit Anmeldung, Terminal, `shutdown` (`test-desktop-guest.py`) | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 |
+| `THREAD_PROBE` und `MESSAGES_PROBE` (`test-thread-probe.py`) | 5/5 | 6/6 | 3/3 | 5/5 | 5/5 |
+| `SMP_PROBE` (`test-smp-probe.py`) | 1/1 (parallel, migrate, placement, smt SKIP) | 1/1 (dieselben SKIP) | 1/1 (dieselben SKIP) | 1/1 (smt SKIP, `speedup_permille` 2782) | 1/1 (smt SKIP, 2912) |
+| Recovery mit `reboot` und `shutdown` (`--recovery --power`) | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 |
+| Ring 3 und Adressräume (`test-user-mode-probe.py`) | 0/1, siehe unten | 0/1, siehe unten | 0/1, nur `device` | 0/1, siehe unten | nicht geprüft; mit `coresPerSocket` 4: 0/1, nur `device` |
+| Gegenprobe #PF im Kernelthread (`--negative`) | 1/1 | 1/1 | nicht geprüft | 1/1 | nicht geprüft |
+| Desktop 5,5 Minuten mit zwei `tasks start busy`, 29-mal 50 Zeichen tippen und Fenster ziehen (lokales Skript) | nicht geprüft | nicht geprüft | nicht geprüft | nicht geprüft | 1/1 (alle 29 Dateien zeichengenau, kein Panic) |
+
+Ein erster Desktoplauf je mit 1, 2 und 4 vCPUs scheiterte am Ersatzprogramm (VMware verwarf das erste VNC-Zeigerereignis) und zählt nicht. SKIP ist dort erwartet, wo weniger als zwei Worker-CPUs oder kein Hyperthreading vorhanden sind. Hyperthreading bietet VMware dem Gast nicht an.
+
+**Ring 3:** Das Skript meldet FAIL, weil zwei der 32 Fälle an QEMU gebunden sind; alle übrigen Fälle bestanden mit 1, 2 und 4 vCPUs (darunter `smep` und `umip` mit `offered=1`, `isolate`, `kernelread`, `churn`). `device` pingt fest `10.0.2.2` (QEMU-Nutzernetz), der Geräteteil ist damit unter VMware **nicht geprüft**. `nmi` schickt den NMI an „APIC-ID = CPU-Nummer“; VMware vergibt ohne `coresPerSocket` die IDs 0, 2, 4, 6. Mit einem Socket (2 vCPUs mit `coresPerSocket` 2, 4 mit 4) besteht `nmi`. Mit 1 vCPU braucht der Fall einen NMI von außen, den `vmrun` nicht kann: **nicht geprüft**. Die CPU ist ein Intel; für **AMD** belegt der Lauf nichts. Die Frage aus #733 zur Last ohne Obergrenze ist damit nicht entschieden.
+
+| Zelle | Plattform | Lauf und Ergebnis (`5f8312cc8`) |
+| --- | --- | --- |
+| Installer GPT/ext2, Plattenstart, Konto, Rückfall, G3 bis G5, G7 | VMware, 2 vCPUs | bestanden, 1 Lauf; G6-Ziele, G8, G9 nicht geprüft ([Einzelheiten](INSTALLER_UPDATES_TESTS.md#vmware-workstation-installation-update-und-rückfallstart-7-dezember-2026)) |
+| Update offline, `.bak`, Rückfall im Limine-Menü (P5) | VMware, 1 und 2 vCPUs | 1/1 und 1/1 |
+| Update über HTTP-Spiegel | VMware, 4 vCPUs | bestanden, 1 Lauf |
+| Ladybird 0.0.0-r4 aus dem öffentlichen Katalog installieren | VMware, 4 vCPUs | bestanden, 1 Lauf, 480 s (Katalog Generation 5) |
+| Ladybird-Fenster und Tabs (`test-ladybird-tabs-guest.py`, 6 Tabs, 3 Runden) | VMware, 2 und 4 vCPUs | je 1/1 ohne Absturz und ohne weißen Tab; **Namensauflösung fällt aus**, siehe unten |
+| Ladybird im normalen ISO, Startseite und Seiten | VMware, 1 und 4 vCPUs | Startseite 2/2; Seiten nur teilweise (Namensauflösung) |
+| Absturzseite `about:absturz#…` über die Adresszeile | VMware, 4 vCPUs | Seite erscheint, „Neu laden“ führt zur Startseite; der echte Renderer-Absturz braucht den Probebefehl `lbprobe` und ist **nicht geprüft** |
+| Handtest Zeile 1 (#610), automatisiert | QEMU/KVM, 4 CPUs | zwei `busy`, 6-mal 50 Zeichen zeichengenau, Fenster ziehen: bestanden, 1 Lauf. Ohne Doom: Das native Doom liegt nicht im Katalog. „Flüssig“ hat kein Mensch beurteilt |
+| WHPX mit 1, 2 und 4 CPUs | QEMU unter Windows | hier nicht gefahren; Ergebnis des anderen Teams auf demselben Kopf in der Tabelle „WHPX“ oben (`reboot` mit 2 und 4 CPUs fehlgeschlagen) |
+| Alle Zellen | VMware unter Windows, echte Hardware, AMD | **nicht geprüft** |
+
+**Befunde (1 und 2 offen, 3 behoben):**
+
+1. **Die VMware-USB-Maus fällt aus** (#989). Beim wiederholten Ziehen eines Fensters (25 Zeigerschritte je Zug, per VNC) bleibt der Zeiger nach einigen Zügen stehen und kommt nicht wieder; die Tastatur läuft weiter, eine neue VNC-Verbindung hilft nicht. In 8 von 11 Läufen mit Zeigerprüfung (lokales Skript) war der Zeiger nach 4 bis 107 Zügen tot, mit 1 und 4 vCPUs, auch ohne jede Last (1 vCPU: nach 4 Zügen, 4 vCPUs: nach 107). Ohne Ausfall blieben ein Lauf mit 2 vCPUs (120 Züge) und zwei mit 4 vCPUs (je 40). Gegenprobe QEMU/KVM mit USB-Tablet: 1 und 4 CPUs je 120 Züge, dazu dreimal 40, ohne Ausfall. Ob der xHCI-Weg im Gast oder das VMware-Gerät stehen bleibt, ist nicht eingegrenzt; mit der echten Maus im VMware-Fenster ist es nicht geprüft.
+2. **Ladybird: „Unable to resolve host“ unter VMware** (#990). In 4 von 4 Läufen mit dem DNS der VMware-NAT scheiterten 5 bis 26 Abrufe nach 5 s, im Lauf mit `net static` und DNS `1.1.1.1` 12 (dazu 10-mal „Unable to connect“). Unter QEMU/KVM mit demselben ISO und derselben Platte 0 in 3 Läufen. Seiten erscheinen dann als „Server nicht erreichbar“ oder ohne Stil. Das Tabskript wertet das nicht als Fehler. Auffällig: `E1000EDriver` meldet unter VMware `no line, polling every 10 ms` (QEMU: `line 11`) und hat 32 Empfangsdeskriptoren. Pings vom Host verlieren einzeln und mit 10 parallelen Strömen nichts, mit 30 Strömen 35 % und mit 60 Strömen 65 %. Ein überlaufender Empfangsring ist damit naheliegend, als Ursache der DNS-Ausfälle aber nicht bewiesen.
+3. **`scripts/start-vmware.ps1` lieferte kein Netz** (behoben: Das Skript setzt jetzt `ethernet0.virtualDev = "e1000e"`). Ohne `ethernet0.virtualDev` wählt VMware für `other-64` die Karte `vlance`; ZehOS meldet `Adapter=0`. Mit `ethernet0.virtualDev = "e1000e"` steht das Netz (`Adapter=1`, DHCP). So liefen alle Netzzellen oben und die Installationsläufe; Desktop, Thread, SMP und Recovery liefen mit dem Profil ohne diese Zeile.
+
+**Nutzbarer Speicher unter VMware** (größter zusammenhängender Block aus dem seriellen Protokoll, Recovery-ISO, `Heap size`): 1697 von 2048 MiB, 2209 von 2560, 2720 von 3072, 2720 von 4096, 3071 von 6144. Mit dem normalen ISO und 4096 MiB sind es 2714 MiB.
+
+**Was Menschen noch tun müssen:**
+
+- **Echte Hardware** (H1 bis H3 unten): normales, Thread- und Recovery-ISO auf einen USB-Stick schreiben, per UEFI ohne Secure Boot starten, CPU-Modell und Firmware notieren. Installer, Update und Rückfall nur auf einer **leeren** Platte; die Installation löscht sie. Danach Ladybird aus dem Katalog.
+- **AMD:** Ring-3-ISO (`-p:ZehOSUserModeProbe=true`) unter KVM auf einem AMD-Rechner mit `scripts/test-user-mode-probe.py --cpu host`, zusätzlich auf der Hardware selbst.
+- **Maus:** im VMware-Fenster mit der echten Maus ein Fenster mehrere Minuten ziehen (Befund 1). **Doom** für Zeile 1 aus `pkgs/doom` bauen und den Handtest mit Augenschein wiederholen.
+
 ## Mehrere CPUs: Plattformmatrix (E7-E, Zwischenstand 20. November 2026)
 
 **Zwischenstand:** Stand `task/mc-e5-smp` @13f775f2 (Cosmos 3.0.97-zehos.6-smp.11, enthält E6-G #576 und `master` #569), noch **ohne** E7-A (#564, wartet auf den Handtest) bis E7-D. Der Plan (E7-E) setzt `master` nach E7-A bis E7-D voraus; diese Tabelle ist die Vorabfahrt mit dem, was heute schon läuft. **Nach E7-A (und E7-D) folgt eine komplette Wiederholung der 80 Läufe** mit neu gebauten ISOs; die Zahlen unten gelten nur für diesen Stand. Block #398.
@@ -693,7 +738,7 @@ Umgebung: Linux, Rechner HPz, Host Intel Core Ultra 9 185H (22 Threads), QEMU 11
 | KVM `8,cores=4,threads=2` | 1/1 (+6/6 Wiederholung) | 1/1 | 2/2 | 1/1 | 4/4 |
 | TCG `1`, `2`, `4`, `4,cores=2,threads=2`, `8,cores=4,threads=2` | je 1/1 | je 1/1 | je 2/2 | je 1/1 | je 4/4 |
 | WHPX `2`, `4` | offen: braucht Windows-Benutzer (nachgeholt am 7. Dezember, Tabelle „WHPX“ oben) | offen | offen | offen | offen |
-| VMware `numvcpus` 1, 2, 4 | offen: Liste unten | offen | offen | offen | offen |
+| VMware `numvcpus` 1, 2, 4 | nicht auf diesem Stand; später: [Nachprüfung #925](#plattformmatrix-nachprüfung-vmware-925-7-dezember-2026) | siehe dort | entfallen (Wasm entfernt) | siehe dort | entfallen (Wasm entfernt) |
 | echte Hardware mit Hyperthreading | offen: Liste unten | offen | offen | offen | offen |
 
 Summe: **80/80 bestanden** (0 Fehlschläge, 0 Zeitüberschreitungen; Quelle `summary.json` des Suitelaufs). Die zusätzliche Wiederholung (`4-kvm-boot` und `8c4t2-kvm-boot` je 6 Läufe, 143 s, `--parallel 3`) bestand 12/12; die Boot-Zellen KVM 4 und 8 CPUs stehen damit bei 7/7 je Aufbau (vorher 2/4 und 1/4).

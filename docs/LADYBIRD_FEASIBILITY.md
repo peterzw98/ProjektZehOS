@@ -259,7 +259,7 @@ Rechner für alle neuen Zahlen: Intel Celeron J3455 (Goldmont, 4 CPUs), Linux 6.
 | QEMU/TCG, J3455, `-cpu max` | 1 | 3/3 | belegt | belegt, alle 5 Befehle | nicht gemessen (TCG-Zeiten sagen nichts) | offen |
 | QEMU/TCG, J3455, `-cpu max` | 4 | 3/3 | belegt | belegt, alle 5 Befehle | nicht gemessen | offen |
 | QEMU/KVM und TCG, MSI (Intel), frühere Stände | 1, 4 | KVM je 10/10, TCG je 3/3 (A6 #704, B4 #712; ohne `smep`/`umip`) | nicht geprüft | nicht geprüft | Doom, siehe A | B5: KVM 18/18 (zählt nicht als außerhalb von QEMU) |
-| VMware | – | **offen** | **offen** | **offen** | **offen** | **offen** |
+| VMware Workstation 26.0.1, Intel Core Ultra 9 185H (7. Dezember 2026, `5f8312cc8`, [#925](COSMOS_SUPPORT.md#plattformmatrix-nachprüfung-vmware-925-7-dezember-2026)) | 1, 2, 4 | je 1 Lauf: alle Fälle außer `device` (QEMU-Netz) und `nmi` (nur mit einem Socket bestanden, mit 1 CPU nicht geprüft) | belegt | belegt, alle 5 Befehle | **offen** | Desktop bestanden, Netz mit Ausfällen |
 | Echte Hardware (Intel) | – | **offen** | **offen** | **offen** | **offen** | **offen** |
 | AMD (Hardware oder QEMU) | – | **offen** | **offen** | **offen** | **offen** | **offen** |
 
