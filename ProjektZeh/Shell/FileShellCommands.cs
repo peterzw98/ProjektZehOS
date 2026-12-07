@@ -20,24 +20,24 @@ internal sealed class FileShellCommands
         Commands =
         [
             new("pwd", "pwd", "Zeigt das Arbeitsverzeichnis.", false, WriteWorkingDirectory),
-            new("cd", "cd <Pfad>", "Wechselt das Arbeitsverzeichnis.", true, ChangeDirectory),
-            new("ls", "ls [Pfad]", "Listet Dateien und Verzeichnisse.", true, ListEntries),
-            new("cat", "cat <Datei>", "Liest eine Textdatei.", true, ReadText),
-            new("mkdir", "mkdir <Pfad>", "Erstellt ein Verzeichnis.", true, CreateDirectory),
+            new("cd", "cd <Pfad>", "Wechselt das Arbeitsverzeichnis.", true, ChangeDirectory) { UsesFiles = true },
+            new("ls", "ls [Pfad]", "Listet Dateien und Verzeichnisse.", true, ListEntries) { UsesFiles = true },
+            new("cat", "cat <Datei>", "Liest eine Textdatei.", true, ReadText) { UsesFiles = true },
+            new("mkdir", "mkdir <Pfad>", "Erstellt ein Verzeichnis.", true, CreateDirectory) { UsesFiles = true },
             new("cp", "cp <Quelle> <Ziel>", "Kopiert eine Datei; bestehende Ziele werden abgelehnt.", true,
-                (args, _) => args.Length == 2 ? files.CopyFile(args[0], args[1]) : InvalidArguments("cp <Quelle> <Ziel>")),
+                (args, _) => args.Length == 2 ? files.CopyFile(args[0], args[1]) : InvalidArguments("cp <Quelle> <Ziel>")) { UsesFiles = true },
             new("mv", "mv <Quelle> <Ziel>", "Verschiebt eine Datei samt Rechten; kein Ueberschreiben.", true,
-                (args, _) => args.Length == 2 ? files.MoveFile(args[0], args[1]) : InvalidArguments("mv <Quelle> <Ziel>")),
+                (args, _) => args.Length == 2 ? files.MoveFile(args[0], args[1]) : InvalidArguments("mv <Quelle> <Ziel>")) { UsesFiles = true },
             new("rm", "rm <Datei>", "Loescht genau eine Datei, niemals rekursiv.", true,
-                (args, _) => args.Length == 1 && !args[0].StartsWith('-') ? files.DeleteFile(args[0]) : InvalidArguments("rm <Datei>")),
+                (args, _) => args.Length == 1 && !args[0].StartsWith('-') ? files.DeleteFile(args[0]) : InvalidArguments("rm <Datei>")) { UsesFiles = true },
             new("rmdir", "rmdir <Verzeichnis>", "Loescht ein leeres Verzeichnis.", true,
-                (args, _) => args.Length == 1 ? files.DeleteDirectory(args[0]) : InvalidArguments("rmdir <Verzeichnis>")),
+                (args, _) => args.Length == 1 ? files.DeleteDirectory(args[0]) : InvalidArguments("rmdir <Verzeichnis>")) { UsesFiles = true },
             new("touch", "touch <Datei>", "Erstellt eine leere Datei oder erhaelt vorhandenen Inhalt; Zeitstempel dateisystemabhaengig.", true,
-                (args, _) => args.Length == 1 ? files.Touch(args[0]) : InvalidArguments("touch <Datei>")),
-            new("find", "find [Pfad] [Teilname]", "Sucht lesbare Eintraege, maximal 1024; keine Verknuepfungen.", true, Find),
-            new("du", "du [Pfad]", "Summiert lesbare Dateiinhalte in Bytes (maximal 1024 Eintraege).", true, DiskUsage),
-            new("df", "df [Pfad]", "Zeigt tatsaechliche Gesamtkapazitaet und freien Platz in Bytes.", true, DiskFree),
-            new("write", "write <Datei> <Text>", "Ersetzt den Inhalt einer Textdatei.", true, WriteText)
+                (args, _) => args.Length == 1 ? files.Touch(args[0]) : InvalidArguments("touch <Datei>")) { UsesFiles = true },
+            new("find", "find [Pfad] [Teilname]", "Sucht lesbare Eintraege, maximal 1024; keine Verknuepfungen.", true, Find) { UsesFiles = true },
+            new("du", "du [Pfad]", "Summiert lesbare Dateiinhalte in Bytes (maximal 1024 Eintraege).", true, DiskUsage) { UsesFiles = true },
+            new("df", "df [Pfad]", "Zeigt tatsaechliche Gesamtkapazitaet und freien Platz in Bytes.", true, DiskFree) { UsesFiles = true },
+            new("write", "write <Datei> <Text>", "Ersetzt den Inhalt einer Textdatei.", true, WriteText) { UsesFiles = true }
         ];
     }
 

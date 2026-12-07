@@ -16,7 +16,8 @@ namespace ProjektZeh.Runtime;
 internal sealed class InteractiveSession(ShellService shell, Func<ShellService> createShell,
     Func<FileService> createFiles, ConsoleTextOutput output,
     Func<long> getElapsedMilliseconds, SystemLog systemLog, AccountService accounts, UserSession identity,
-    TaskManagerSection[] sections, Func<Apps.ExternalApplication[]>? listExternal = null, Func<NetworkStatus>? getNetwork = null)
+    TaskManagerSection[] sections, Func<Apps.ExternalApplication[]>? listExternal = null, Func<NetworkStatus>? getNetwork = null,
+    BackgroundTaskService? fileTasks = null)
 {
     private readonly CosmosInputService devices = new();
     private readonly LoginFlow login = new(accounts, shell, output);
@@ -44,16 +45,22 @@ internal sealed class InteractiveSession(ShellService shell, Func<ShellService> 
         if (startDesktop) ToggleGraphics(input);
         while (true)
         {
+            FrameProfile.Shared.RecordLoop(System.Diagnostics.Stopwatch.GetTimestamp());
 #if ZEHOS_LINUX_RUN
             // Review #862, Befund 21: Nach einem Paketlauf mit Home dessen neue Dateien dem Konto zuordnen (sonst zeigt der Dateimanager
-            // Downloads nicht). Hier, weil Konto und Rechteverwaltung nur auf dieser Schleife geändert werden.
+            // Downloads nicht). Hier, weil An- und Abmelden nur auf dieser Schleife laufen; die Rechteverwaltung schützt StorageLock.
             CosmosLinuxRun.PollFinishedHome();
 #endif
-            if (!graphics && shell.Poll(output)) { BeginLine(); dirty = true; }
+            string? pager = shell.PagerText;
+            if (!graphics && shell.Poll(output))
+            {
+                EndCommand(pager);
+                dirty = true;
+            }
             SyncSession();
-            editor.IsSecret = IsLocked ? login.IsSecret : shell.IsSecretInput;
+            editor.IsSecret = IsLocked ? login.IsSecret : shell.MasksInput;
             devices.Poll(input);
-            for (var count = 0; count < InputService.QueueCapacity && input.TryRead(out var value); count++)
+            for (var count = 0; count < InputService.QueueCapacity && ((!graphics && shell.TakePagerKey(out var value)) || input.TryRead(out value)); count++)
             {
                 if (value.Type == InputEventType.Reset) control = shift = false;
                 if (value.Type is InputEventType.KeyDown or InputEventType.KeyUp)
@@ -77,11 +84,12 @@ internal sealed class InteractiveSession(ShellService shell, Func<ShellService> 
                         catch (Exception exception) { FailGraphics("Eingabe", exception); }
                     }
                 }
-                else if (!IsLocked && control && !shift && value.Type == InputEventType.KeyDown && value.KeyCode == 46 && shell.TryInterrupt(output))
+                else if (!IsLocked && control && !shift && value.Type == InputEventType.KeyDown && value.KeyCode == 46 && editor.TryInterrupt(shell, output))
                 {
                     output.FollowOutput();
                     dirty = true;
                 }
+                else if (!IsLocked && !control && shell.HoldPagerKey(value)) { }
                 else if (!IsLocked && shell.PagerText != null)
                 {
                     HandlePager(value);
@@ -89,31 +97,24 @@ internal sealed class InteractiveSession(ShellService shell, Func<ShellService> 
                 else if (output.HandleScroll(value)) { }
                 else if (!IsLocked && !shell.IsBusy && value.Type == InputEventType.KeyDown && value.KeyCode == (byte)PhysicalKey.Tab)
                 {
-                    var alternatives = editor.Complete(shell);
                     // Wie im Terminalfenster: mehrdeutige Treffer unter der aktuellen Eingabe auflisten.
-                    if (alternatives.Count > 0)
+                    editor.Complete(shell, alternatives =>
                     {
                         output.WriteLine(line.Prompt + editor.Text);
                         foreach (string row in ShellService.FormatAlternatives(alternatives, Math.Max(1, Console.WindowWidth - 1))) output.WriteLine(row);
-                    }
+                    });
                     output.FollowOutput();
                 }
                 else if (!shell.IsBusy && editor.Handle(value, out string? command))
                 {
                     output.FollowOutput();
                     if (command == null) { dirty = true; continue; }
-                    output.WriteLine(line.Prompt + (editor.IsSecret ? "********" : command));
+                    // Vorausgetippte Zeilen gibt die Shell erst bei ihrer Ausfuehrung aus.
+                    if (IsLocked || !shell.WillQueue(command)) output.WriteLine(line.Prompt + (editor.IsSecret ? "********" : command));
                     var result = IsLocked ? login.Submit(command) : shell.ExecuteLine(command, output);
                     if (!result.IsOK()) output.WriteLine(result.Message);
-                    if (shell.ExitRequested)
-                    {
-                        shell.ResetExitRequest();
-                        output.WriteLine("Die Textshell bleibt als Wiederherstellungskonsole geoeffnet. F4: Desktop.");
-                    }
-                    SyncSession();
-                    editor.IsSecret = IsLocked ? login.IsSecret : shell.IsSecretInput;
-                    if (shell.PagerText != null) { pagerOffset = 0; DrawPager(); }
-                    else BeginLine();
+                    EndCommand(null);
+                    editor.IsSecret = IsLocked ? login.IsSecret : shell.MasksInput;
                 }
                 dirty = true;
             }
@@ -142,6 +143,7 @@ internal sealed class InteractiveSession(ShellService shell, Func<ShellService> 
                 {
                     output.StartInteractive(Math.Max(1, Console.WindowWidth - 1), Math.Max(1, Console.WindowHeight - 2));
                     line.Status(input, now);
+                    if (!IsLocked && shell.FileWorkPrompt is { } busy) line.Prompt = busy;
                     if (shell.PagerText == null || IsLocked) line.Draw(editor, output.Buffer, output.ScrollOffset);
                 }
                 dirty = false;
@@ -149,6 +151,20 @@ internal sealed class InteractiveSession(ShellService shell, Func<ShellService> 
             }
             CosmosMainLoopIdle.Wait();
         }
+    }
+
+    /// <summary>Nach einem Befehl, auch einem Dateiauftrag aus <see cref="ShellService.Poll"/>: exit, Kontowechsel, neuer Pager, sonst Prompt.</summary>
+    private void EndCommand(string? previousPager)
+    {
+        if (shell.ExitRequested)
+        {
+            shell.ResetExitRequest();
+            output.WriteLine("Die Textshell bleibt als Wiederherstellungskonsole geoeffnet. F4: Desktop.");
+        }
+        SyncSession();
+        // Ein schon offener Pager behaelt seine Stelle.
+        if (shell.PagerText != null && !ReferenceEquals(previousPager, shell.PagerText)) { pagerOffset = 0; DrawPager(); }
+        else BeginLine();
     }
 
     private void FailGraphics(string step, Exception exception)
@@ -164,7 +180,7 @@ internal sealed class InteractiveSession(ShellService shell, Func<ShellService> 
         if (graphics) { LeaveGraphics(); return; }
         try
         {
-            display ??= new DisplayService(createShell, createFiles, input, sections, new DesktopSession(accounts, shell, identity), listExternal, getNetwork);
+            display ??= new DisplayService(createShell, createFiles, input, sections, new DesktopSession(accounts, shell, identity), listExternal, getNetwork, fileTasks);
             Console.CursorVisible = false;
             graphics = true;
             systemLog.Information("Desktop", "Desktop ist bereit.");
@@ -216,6 +232,12 @@ internal sealed class InteractiveSession(ShellService shell, Func<ShellService> 
         editor = new() { HistoryFilter = shell.CanRemember };
         login.Reset();
         shell.CancelSecretInput();
+        // Im Desktop wird die Textshell nicht abgefragt; ihr Dateiauftrag muss trotzdem mit der Anmeldung enden.
+        _ = shell.SessionGeneration;
+        // Umgekehrt fragt in der Textshell niemand die Fenster ab: Ein cp dort liefe sonst bis zum naechsten F4 als altes Konto weiter.
+        if (graphics) return;
+        try { display?.CloseWindows(); }
+        catch (Exception exception) { systemLog.Error("Desktop", "Fenster liessen sich nicht schliessen: " + exception.Message); }
     }
 
     private void HandlePager(InputEvent value)

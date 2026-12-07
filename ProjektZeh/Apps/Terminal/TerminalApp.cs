@@ -18,6 +18,7 @@ internal sealed class TerminalApp(ShellService shell, byte[] font, int glyphWidt
     private bool control;
     private bool shift;
     private bool selecting;
+    private bool redraw;
     private bool scrolling;
     private int scrollGrab;
     private int selectionStart = -1;
@@ -39,6 +40,8 @@ internal sealed class TerminalApp(ShellService shell, byte[] font, int glyphWidt
     public bool IsCloseRequested => shell.ExitRequested;
     /// <summary>Esc bricht ein laufendes Programm ab (run), statt den Desktop zu verlassen.</summary>
     public bool CapturesEscape => shell.HasForeground;
+    /// <summary>Eingetroffene Ausgabe sofort zeigen statt erst mit dem naechsten Halbsekundenbild.</summary>
+    public bool NeedsAnimation => redraw;
     // Laeuft ein Programm, steht seine angefangene Zeile ("> ") an Stelle des Shellprompts.
     private string InputPrompt => shell.ForegroundPrompt ?? Prompt;
     private int CellWidth => glyphWidth * Zoom;
@@ -91,6 +94,7 @@ internal sealed class TerminalApp(ShellService shell, byte[] font, int glyphWidt
             ScrollOffset = 0;
             return;
         }
+        if (!control && shell.HoldPagerKey(value)) return;
         if (value.Type == InputEventType.KeyDown && !value.IsTextKey)
         {
             if (value.KeyCode == (byte)PhysicalKey.PageUp) { Scroll(-visibleRows); return; }
@@ -115,14 +119,13 @@ internal sealed class TerminalApp(ShellService shell, byte[] font, int glyphWidt
             }
             if (value.KeyCode == (byte)PhysicalKey.Tab && !shell.IsSecretInput && !shell.IsBusy && !shell.HasForeground)
             {
-                var alternatives = Editor.Complete(shell);
-                if (alternatives.Count > 0)
+                Editor.Complete(shell, alternatives =>
                 {
                     // Mehrdeutig: Treffer unter der unveraenderten Eingabe auflisten wie zsh.
                     Buffer.WriteLine(Prompt + Editor.Text);
                     foreach (string row in ShellService.FormatAlternatives(alternatives, Buffer.Columns)) Buffer.WriteLine(row);
                     ScrollOffset = 0;
-                }
+                });
                 return;
             }
         }
@@ -133,12 +136,13 @@ internal sealed class TerminalApp(ShellService shell, byte[] font, int glyphWidt
             return;
         }
         if (control) return;
-        Editor.IsSecret = shell.IsSecretInput;
+        Editor.IsSecret = shell.MasksInput;
         if (shell.IsBusy || !Editor.Handle(value, out string? command)) return;
         ScrollOffset = 0;
         cursorVisible = true;
         if (command == null) return;
-        Buffer.WriteLine(shell.HasForeground ? InputPrompt + command : Prompt + (Editor.IsSecret ? "********" : command));
+        // Vorausgetippte Zeilen gibt die Shell erst bei ihrer Ausfuehrung aus.
+        if (!shell.WillQueue(command)) Buffer.WriteLine(shell.HasForeground ? InputPrompt + command : Prompt + (Editor.IsSecret ? "********" : command));
         var result = shell.ExecuteLine(command, Buffer);
         if (!result.IsOK()) Buffer.WriteLine(result.Message);
         SyncPager();
@@ -166,9 +170,10 @@ internal sealed class TerminalApp(ShellService shell, byte[] font, int glyphWidt
     public void Update(long milliseconds)
     {
         SyncSession();
-        shell.Poll(Buffer);
-        Editor.IsSecret = shell.IsSecretInput;
+        redraw |= shell.Poll(Buffer);
+        Editor.IsSecret = shell.MasksInput;
         SyncPager();
+        while (shell.TakePagerKey(out var key)) Handle(key);
         cursorVisible = milliseconds / 500 % 2 == 0;
     }
 
@@ -303,6 +308,7 @@ internal sealed class TerminalApp(ShellService shell, byte[] font, int glyphWidt
 
     public void Draw(PixelSurface surface, int x, int y, int width, int height, bool active)
     {
+        redraw = false;
         SyncSession();
         Resize(width, height);
         SyncPager();

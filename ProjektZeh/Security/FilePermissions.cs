@@ -15,12 +15,15 @@ internal sealed class FilePermissions(string ownerId)
     public bool Allows(string userId, FilePermission permission) =>
         OwnerId == userId || (grants.TryGetValue(userId, out var actual) && (actual & permission) == permission);
 
-    public void Grant(string userId, FilePermission permission)
+    /// <summary>Liefert die bisherige Freigabe, damit der Aufrufer sie nach gescheitertem Speichern wieder setzen kann.</summary>
+    public FilePermission Grant(string userId, FilePermission permission)
     {
         ArgumentException.ThrowIfNullOrEmpty(userId);
         if ((permission & ~(FilePermission.Read | FilePermission.Write)) != 0)
             throw new ArgumentOutOfRangeException(nameof(permission));
+        grants.TryGetValue(userId, out var previous);
         if (permission == FilePermission.None) grants.Remove(userId);
         else grants[userId] = permission;
+        return previous;
     }
 }
