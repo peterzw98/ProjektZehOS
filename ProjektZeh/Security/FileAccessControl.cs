@@ -24,6 +24,10 @@ internal sealed class FileAccessControl
     internal Func<string, bool, ResultErr>? PathGuard { get; }
     internal Func<IDisposable?>? TryBeginWrite { get; }
     public bool IsReady { get; private set; }
+    /// <summary>
+    /// Speichert Konten und Rechte. Ein Fehler, dessen Meldung mit <see cref="FullMessage"/> oder <see cref="UnsavedMessage"/> beginnt, sagt
+    /// zu, dass die Datei unveraendert ist (dann nimmt der Aufrufer nur seine Aenderung zurueck); jeder andere Fehler sperrt.
+    /// </summary>
     internal Func<ResultErr>? Persist { get; set; }
 
     /// <summary>
@@ -142,21 +146,31 @@ internal sealed class FileAccessControl
         entries[path] = new FilePermissions(ownerId);
     }
 
-    internal void Grant(string path, string userId, FilePermission permission) => entries[path].Grant(userId, permission);
+    internal FilePermission Grant(string path, string userId, FilePermission permission) => entries[path].Grant(userId, permission);
+    /// <summary>Nimmt <see cref="Assign"/> fuer einen neuen Pfad zurueck, ohne zu speichern.</summary>
+    internal void Unassign(string path) => entries.Remove(path);
     internal bool IsOwner(string path, string userId) => entries.TryGetValue(path, out var rights) && rights.OwnerId == userId;
     internal bool Contains(string path) => entries.ContainsKey(path);
-    /// <summary>Gibt Eintraege eines geloeschten Kontos an den neuen Eigentuemer und entfernt seine Freigaben.</summary>
-    internal void RemoveUser(string userId, string newOwnerId)
+    /// <summary>
+    /// Gibt Eintraege eines geloeschten Kontos an den neuen Eigentuemer und entfernt seine Freigaben. Die Ruecknahme (nach gescheitertem
+    /// Speichern) setzt die ersetzten Eintraege wieder ein.
+    /// </summary>
+    internal Action RemoveUser(string userId, string newOwnerId)
     {
+        var replaced = new List<(string Path, FilePermissions Rights)>();
         foreach (string path in new List<string>(entries.Keys))
         {
+            // Ersetzen statt aendern, damit die Ruecknahme den alten Eintrag unveraendert hat.
             var rights = entries[path];
-            if (rights.OwnerId != userId) { rights.Grant(userId, FilePermission.None); continue; }
-            var replacement = new FilePermissions(newOwnerId);
+            string owner = rights.OwnerId == userId ? newOwnerId : rights.OwnerId;
+            if (owner == rights.OwnerId && !rights.Grants.Any(grant => grant.Key == userId)) continue;
+            var replacement = new FilePermissions(owner);
             foreach (var grant in rights.Grants)
-                if (grant.Key != userId && grant.Key != newOwnerId) replacement.Grant(grant.Key, grant.Value);
+                if (grant.Key != userId && grant.Key != owner) replacement.Grant(grant.Key, grant.Value);
             entries[path] = replacement;
+            replaced.Add((path, rights));
         }
+        return () => { foreach (var (path, rights) in replaced) entries[path] = rights; };
     }
 
     internal bool ValidateUsers(HashSet<string> ids)
@@ -175,7 +189,7 @@ internal sealed class FileAccessControl
         if (Contains(path)) return ResultErr.CreateSuccess();
         Assign(path, session.UserId!);
         var result = Persist?.Invoke() ?? Denied();
-        if (IsFull(result)) entries.Remove(path);
+        if (FileIsUnchanged(result)) entries.Remove(path);
         else if (!result.IsOK()) Lock();
         return result;
     }
@@ -406,24 +420,29 @@ internal sealed class FileAccessControl
         // (dort wäre nichts vorgemerkt, und die alte Freigabe gälte wieder).
         entries.Add(target, IsRevocationPending(source, out _) ? new FilePermissions(rights.OwnerId) : rights);
         var result = Persist?.Invoke() ?? Denied();
-        if (IsFull(result)) entries.Remove(target);
+        if (FileIsUnchanged(result)) entries.Remove(target);
         else if (!result.IsOK()) Lock();
         return result;
     }
 
+    // Datei geloescht oder umbenannt: Der Eintrag bleibt auch dann weg, wenn nur der Platz zum Speichern fehlte, sonst sperrte rm auf einer
+    // vollen Platte alle Konten. Wie bei ForgetCreated steht er bis zum naechsten Speichern noch auf der Platte; der Speicher ist strenger.
     internal ResultErr RemoveEntry(string path)
     {
         if (!IsReady) return Denied();
         entries.Remove(path);
         var result = Persist?.Invoke() ?? Denied();
+        if (FileIsUnchanged(result)) return ResultErr.CreateSuccess();
         if (!result.IsOK()) Lock();
         return result;
     }
 
-    // Eine volle Rechtedatei ist ein erwarteter Grenzfall, kein Schaden: nur der neue Eintrag wird verworfen, die
-    // gespeicherte Fassung bleibt unveraendert und das System bedienbar.
-    internal const string FullMessage = "Rechtedatenbank voll; Datei nicht angelegt.";
-    private static bool IsFull(ResultErr result) => !result.IsOK() && result.Message == FullMessage;
+    // Volle Rechtedatei und voller Datentraeger sind erwartete Grenzfaelle, kein Schaden: nur die neue Aenderung wird verworfen, die
+    // gespeicherte Fassung ist nachweislich unveraendert (AccountService.Save) und das System bleibt bedienbar.
+    internal const string FullMessage = "Rechtedatenbank voll; Aenderung verworfen.";
+    internal const string UnsavedMessage = "Datentraeger voll oder nicht beschreibbar; Aenderung verworfen.";
+    internal static bool FileIsUnchanged(ResultErr result) => !result.IsOK() &&
+        (result.Message.StartsWith(FullMessage, StringComparison.Ordinal) || result.Message.StartsWith(UnsavedMessage, StringComparison.Ordinal));
 
     public string Serialize()
     {

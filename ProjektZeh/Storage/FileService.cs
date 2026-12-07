@@ -35,7 +35,7 @@ internal sealed class FileService
     /// <summary>Grosse Lesepuffer (Bilder, App-Speicher bis 16 MiB) mit Null-Abwehr; Tests setzen eine Allokation, die null liefert.</summary>
     internal Func<int, byte[]?> AllocateBuffer { get; init; } = BufferAllocation.TryAllocate;
     /// <summary>Oeffnet die ungepufferte Temp-Datei; Tests liefern einen Stream, der Schreibzugriffe still kuerzt.</summary>
-    internal Func<string, FileStream>? OpenTemporary { get; init; }
+    internal Func<string, FileStream>? OpenTemporary { private get; set; }
     /// <summary>Lease fuer cp statt des allgemeinen Schreibrechts (Kernel: <see cref="AppStorageGate.TryBeginCopy"/>).</summary>
     internal Func<IDisposable?>? TryBeginCopy { get; init; }
     /// <summary>Tests: Umbenennen und Loeschen beim Ersetzen nachbilden (scheiternde Wiederherstellung, nicht loeschbare Sicherung).</summary>
@@ -712,6 +712,10 @@ internal sealed class FileService
         }
         catch (Exception exception) when (FileErrors.IsFileError(exception))
         {
+            // Cosmos legt beim Umbenennen erst den neuen Namen an und entfernt dann den alten: Bricht das dazwischen ab (Geraetefehler),
+            // teilen sich Ziel und Sicherung dieselben Datenbloecke, und das Ziel ist nicht mehr verlaesslich.
+            if (exception is not ReplaceException && File.Exists(backupPath))
+                throw new ReplaceException(ReplaceState.Unclear, $"Umbenennen unvollstaendig; die Originaldatei liegt auch unter '{backupPath}'.", exception);
             // Liegt das Original nach gescheiterter Wiederherstellung noch unter backupPath, bleibt die aeltere Sicherung unter ihrem Ausweichnamen.
             if (previousBackup != null && !File.Exists(backupPath))
             {
@@ -851,8 +855,7 @@ internal sealed class FileService
                     EnsureDirectoryEntryAvailableStorageLocked(to);
                 if (moving && access != null)
                 {
-                    if (!access.PrepareMove(from, to).IsOK())
-                        throw new UnauthorizedAccessException("Rechte konnten nicht gespeichert werden.");
+                    RequireSaved(access.PrepareMove(from, to));
                     registered = true;
                 }
                 else registered = AuthorizeStorageLocked(to, FilePermission.Write, true);
@@ -1200,9 +1203,14 @@ internal sealed class FileService
         // Vorhandene, auch ueber FAT-Kurznamen erreichbare Eintraege muessen explizit zugeordnet sein.
         if (File.Exists(path) || Directory.Exists(path))
             throw new UnauthorizedAccessException("Vorhandener Eintrag ohne Rechtezuordnung.");
-        if (!access.RegisterCreated(ActiveSession, path).IsOK())
-            throw new UnauthorizedAccessException("Rechte konnten nicht gespeichert werden; Zugriff gesperrt.");
+        RequireSaved(access.RegisterCreated(ActiveSession, path));
         return true;
+    }
+
+    private static void RequireSaved(ResultErr saved)
+    {
+        if (FileAccessControl.FileIsUnchanged(saved)) throw new IOException(saved.Message);
+        if (!saved.IsOK()) throw new UnauthorizedAccessException("Rechte konnten nicht gespeichert werden; Zugriff gesperrt.");
     }
 
     internal void ResetDirectory(string directory) => CurrentDirectory = directory;
