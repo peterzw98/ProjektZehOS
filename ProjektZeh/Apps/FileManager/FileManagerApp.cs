@@ -222,6 +222,7 @@ internal sealed class FileManagerApp : IApplication
     {
         next = null;
         status = "Abgebrochen.";
+        if (running == Work.Load) runningText = "Wird abgebrochen ...";
         StopReading();
         RefreshActions();
     }

@@ -186,6 +186,7 @@ public sealed class FileManagerJobTests : IDisposable
         app.LoadDirectory("b", true);
         Reached();
         Key(app, PhysicalKey.Escape);
+        Assert.AreEqual("Wird abgebrochen ...", app.Status);
         Release(app);
         Assert.AreEqual("Abgebrochen.", app.Status);
         Assert.AreEqual(root, app.Location);
