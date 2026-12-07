@@ -1,0 +1,132 @@
+{
+ "per_target": {
+  "AudioServer": {
+   "inputs": 36,
+   "lgpl": [
+    "libidn2.a",
+    "libunistring.a"
+   ],
+   "lgpl_count": 2
+  },
+  "Compositor": {
+   "inputs": 92,
+   "lgpl": [
+    "libavcodec-ladybird.a",
+    "libavutil-ladybird.a",
+    "libidn2.a",
+    "libswresample-ladybird.a",
+    "libunistring.a"
+   ],
+   "lgpl_count": 5
+  },
+  "Hub": {
+   "inputs": 89,
+   "lgpl": [
+    "libavcodec-ladybird.a",
+    "libavutil-ladybird.a",
+    "libidn2.a",
+    "libswresample-ladybird.a",
+    "libunistring.a"
+   ],
+   "lgpl_count": 5
+  },
+  "ImageDecoder": {
+   "inputs": 70,
+   "lgpl": [
+    "libidn2.a",
+    "libunistring.a"
+   ],
+   "lgpl_count": 2
+  },
+  "MediaServer": {
+   "inputs": 71,
+   "lgpl": [
+    "libavcodec-ladybird.a",
+    "libavutil-ladybird.a",
+    "libidn2.a",
+    "libswresample-ladybird.a",
+    "libunistring.a"
+   ],
+   "lgpl_count": 5
+  },
+  "RequestServer": {
+   "inputs": 42,
+   "lgpl": [
+    "libidn2.a",
+    "libunistring.a"
+   ],
+   "lgpl_count": 2
+  },
+  "SystemProbe": {
+   "inputs": 56,
+   "lgpl": [
+    "libidn2.a",
+    "libunistring.a"
+   ],
+   "lgpl_count": 2
+  },
+  "VideoDecoderServer": {
+   "inputs": 68,
+   "lgpl": [
+    "libavcodec-ladybird.a",
+    "libavutil-ladybird.a",
+    "libidn2.a",
+    "libswresample-ladybird.a",
+    "libunistring.a"
+   ],
+   "lgpl_count": 5
+  },
+  "WebContent": {
+   "inputs": 93,
+   "lgpl": [
+    "libavcodec-ladybird.a",
+    "libavutil-ladybird.a",
+    "libidn2.a",
+    "libswresample-ladybird.a",
+    "libunistring.a"
+   ],
+   "lgpl_count": 5
+  },
+  "WebDriver": {
+   "inputs": 74,
+   "lgpl": [
+    "libidn2.a",
+    "libunistring.a"
+   ],
+   "lgpl_count": 2
+  },
+  "WebRTCClient": {
+   "inputs": 24,
+   "lgpl": [],
+   "lgpl_count": 0
+  },
+  "js": {
+   "inputs": 90,
+   "lgpl": [],
+   "lgpl_count": 0
+  },
+  "ladybird-zehos": {
+   "inputs": 88,
+   "lgpl": [
+    "libavcodec-ladybird.a",
+    "libavutil-ladybird.a",
+    "libidn2.a",
+    "libswresample-ladybird.a",
+    "libunistring.a"
+   ],
+   "lgpl_count": 5
+  }
+ },
+ "unique_nonlgpl_files": 210,
+ "nonlgpl_raw_bytes": 1121516347,
+ "nonlgpl_strip_debug_bytes": 1006133290,
+ "unique_lgpl_files": 5,
+ "lgpl_raw_bytes": 22201412,
+ "lgpl_names": [
+  "libavcodec-ladybird.a",
+  "libavutil-ladybird.a",
+  "libidn2.a",
+  "libswresample-ladybird.a",
+  "libunistring.a"
+ ]
+}

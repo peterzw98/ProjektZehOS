@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Seite abgestürzt</title>
+<style>
+:root { color-scheme: light dark; --page:#fff; --text:#1c2025; --muted:#59626c; --field:#eef1f5; --accent:#0a5fd0; --on-accent:#fff; --danger:#b3261e; --line:#d3d9e0; }
+@media (prefers-color-scheme: dark) { :root { --page:#1f2227; --text:#e4e7eb; --muted:#a0a8b3; --field:#2b2e35; --accent:#6cb0ff; --on-accent:#0a1626; --danger:#ff9086; --line:#3b404a; } }
+html, body { margin:0; height:100%; background:var(--page); color:var(--text); font:15px/1.55 "DejaVu Sans", sans-serif; }
+a { color:var(--accent); }
+.act { display:inline-block; padding:8px 18px; border-radius:8px; background:var(--field); color:var(--text); text-decoration:none; font:700 13px/1.4 "DejaVu Sans", sans-serif; border:0; cursor:pointer; }
+.act.prim { background:var(--accent); color:var(--on-accent); }
+.act:focus { outline:2px solid var(--accent); outline-offset:2px; }
+.det { font:12px/1.6 "DejaVu Sans Mono", monospace; color:var(--muted); margin-top:28px; padding:12px 14px; background:var(--field); border-radius:8px; word-break:break-all; }
+</style>
+<style>
+.err { max-width:520px; margin:0 auto; padding:80px 16px 0; }
+.sym { width:56px; height:56px; border-radius:16px; background:var(--field); display:grid; place-items:center; margin-bottom:24px; color:var(--danger); }
+h2 { font-size:24px; line-height:1.25; margin:0 0 12px; }
+p { margin:0 0 12px; }
+ul { margin:0 0 12px; padding-left:20px; line-height:1.6; }
+.acts { display:flex; gap:10px; margin-top:24px; }
+</style>
+</head>
+<body>
+<div class="err">
+  <div class="sym" style="color:var(--muted)"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/></svg></div>
+  <h2>Seite abgestürzt</h2>
+  <p>Der Prozess dieser Seite wurde unerwartet beendet. Andere Tabs sind nicht betroffen.</p>
+  <div class="acts"><a class="act prim" id="neu" href="about:newtab">Neu laden</a></div>
+  <div class="det" id="url"></div>
+</div>
+<script>
+// Die fehlgeschlagene Adresse steht im Fragment (UI/ZehOS/main.cpp); nur bekannte Schemata werden angeboten.
+// Neu laden geht als WebUI-Nachricht an das Frontend (file: darf eine Seite nicht selbst ansteuern); ohne gueltige Adresse bleibt der Link auf den neuen Tab.
+var u = location.hash.slice(1);
+if (/^(https?|file):/i.test(u)) {
+  document.getElementById("url").textContent = u;
+  document.getElementById("neu").addEventListener("click", function (e) { e.preventDefault(); ladybird.sendMessage("neu_laden", { url: u }); });
+}
+</script>
+</body>
+</html>
