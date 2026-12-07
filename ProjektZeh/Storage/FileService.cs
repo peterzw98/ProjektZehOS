@@ -36,6 +36,8 @@ internal sealed class FileService
     internal Func<int, byte[]?> AllocateBuffer { get; init; } = BufferAllocation.TryAllocate;
     /// <summary>Oeffnet die ungepufferte Temp-Datei; Tests liefern einen Stream, der Schreibzugriffe still kuerzt.</summary>
     internal Func<string, FileStream>? OpenTemporary { get; init; }
+    /// <summary>Lease fuer cp statt des allgemeinen Schreibrechts (Kernel: <see cref="AppStorageGate.TryBeginCopy"/>).</summary>
+    internal Func<IDisposable?>? TryBeginCopy { get; init; }
     /// <summary>Tests: Umbenennen und Loeschen beim Ersetzen nachbilden (scheiternde Wiederherstellung, nicht loeschbare Sicherung).</summary>
     internal Action<string, string, bool> ReplaceMove { set => moveFile = value; }
     internal Action<string> ReplaceDelete { private get; set; } = File.Delete;
@@ -663,8 +665,10 @@ internal sealed class FileService
         RequireComplete(stream.Length, expected);
     }
 
-    private IDisposable? BeginWrite() => tryBeginWrite == null ? null :
-        tryBeginWrite() ?? throw new IOException(MigrationWriteGate.BusyMessage);
+    private IDisposable? BeginWrite() => Begin(tryBeginWrite);
+
+    private static IDisposable? Begin(Func<IDisposable?>? lease) => lease == null ? null :
+        lease() ?? throw new IOException(MigrationWriteGate.BusyMessage);
 
     private void ReplaceFileStorageLocked(string temporaryPath, string targetPath, bool keepBackup = false)
     {
@@ -827,7 +831,7 @@ internal sealed class FileService
                 if (!resolvedTarget.IsOK()) return resolvedTarget.Status;
                 from = resolvedSource.Value!;
                 to = resolvedTarget.Value!;
-                writer = BeginWrite();
+                writer = moving ? BeginWrite() : Begin(TryBeginCopy ?? tryBeginWrite);
                 AuthorizeStorageLocked(from, moving ? FilePermission.Read | FilePermission.Write : FilePermission.Read);
                 if (moving) AuthorizeStorageLocked(Path.GetDirectoryName(from)!, FilePermission.Write);
                 // Oeffnen prueft auch fehlende Quellen, bevor Zielrechte angelegt werden.

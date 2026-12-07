@@ -20,6 +20,7 @@ internal sealed class FileJob(FileService files, BackgroundTaskService? tasks, F
 
     private bool closed;
     private int taskId;
+    private bool cancellable;
     private int startedGeneration;
     // Einziges Feld, das der Worker schreibt, und erst nach dem Ende der Arbeit.
     private Action? finished;
@@ -30,7 +31,10 @@ internal sealed class FileJob(FileService files, BackgroundTaskService? tasks, F
     /// <paramref name="work"/> laeuft auf dem Worker, danach genau einmal <paramref name="done"/> oder <paramref name="failed"/> aus
     /// <see cref="Poll"/>. Beide duerfen sofort neu starten. Liefert Start einen Fehler, laeuft keiner der Rueckrufe.
     /// </summary>
-    public ResultErr Start<T>(string name, Func<T> work, Action<T> done, Action<ResultErr> failed)
+    /// <param name="cancellable">
+    /// false fuer angefordertes Speichern: Es laeuft auch nach Abbruch oder Kontowechsel und blockiert bis zum Ende die Energieaktion.
+    /// </param>
+    public ResultErr Start<T>(string name, Func<T> work, Action<T> done, Action<ResultErr> failed, bool cancellable = true)
     {
         if (closed) return ResultErr.CreateFailure(ResultCode.Failure, "Sitzung geschlossen.");
         if (IsBusy) return ResultErr.CreateFailure(ResultCode.Failure, "Eine Dateioperation laeuft bereits.");
@@ -44,12 +48,14 @@ internal sealed class FileJob(FileService files, BackgroundTaskService? tasks, F
         startedGeneration = CurrentGeneration();
         var started = tasks.Start(name, context => Volatile.Write(ref finished, Run(() =>
         {
-            files.BeginOperation(snapshot, context.Token);
-            context.Token.ThrowIfCancellationRequested();
+            var token = cancellable ? context.Token : CancellationToken.None;
+            files.BeginOperation(snapshot, token);
+            token.ThrowIfCancellationRequested();
             return work();
         }, done, failed)));
         if (!started.IsOK()) return started.Status;
         taskId = started.Value;
+        this.cancellable = cancellable;
         IsBusy = true;
         return ResultErr.CreateSuccess();
     }
@@ -76,7 +82,7 @@ internal sealed class FileJob(FileService files, BackgroundTaskService? tasks, F
     /// <summary>Kooperativ: War die Arbeit nicht mehr aufzuhalten, kommt ihr wirkliches Ergebnis ueber <c>done</c>.</summary>
     public void Cancel()
     {
-        if (IsBusy) tasks!.Cancel(taskId);
+        if (IsBusy && cancellable) tasks!.Cancel(taskId);
     }
 
     public void Close()

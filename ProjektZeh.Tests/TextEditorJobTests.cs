@@ -193,7 +193,9 @@ public sealed class TextEditorJobTests : IDisposable
     }
 
     [TestMethod]
-    public void ForcedCloseDoesNotDropAQueuedSave()
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ForcedCloseOrShutdownDoesNotDropAQueuedSave(bool shutdown)
     {
         Thread? worker = null;
         var paused = new BackgroundTaskService(body =>
@@ -208,10 +210,14 @@ public sealed class TextEditorJobTests : IDisposable
         Type(editor, "Entwurf");
         Key(editor, PhysicalKey.F2);
         // Abmeldung: Der Desktop schliesst alle Fenster ohne Rueckfrage, bevor der Worker anlaeuft.
-        session.Logout();
-        editor.Close();
+        if (shutdown) Assert.IsFalse(paused.StopAll(0), "Das Ausschalten wartet auf das Speichern.");
+        else
+        {
+            session.Logout();
+            editor.Close();
+        }
         worker!.Start();
-        Assert.IsTrue(SpinWait.SpinUntil(() => paused.Snapshot()[0].State == BackgroundTaskState.Completed, 5000));
+        Assert.IsTrue(SpinWait.SpinUntil(() => paused.Snapshot()[0].State is BackgroundTaskState.Completed or BackgroundTaskState.Cancelled, 5000));
         Assert.AreEqual("Entwurf", File.ReadAllText(target));
     }
 

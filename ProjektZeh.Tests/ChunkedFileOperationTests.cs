@@ -5,6 +5,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Threading;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using ProjektZeh.Scheduling;
 using ProjektZeh.Security;
 using ProjektZeh.Shared;
 using ProjektZeh.Storage;
@@ -178,6 +179,99 @@ public sealed class ChunkedFileOperationTests
         Assert.IsTrue(files.CopyFile("quelle", "kopie").IsOK());
         Assert.IsTrue(blocked.Count >= 3 && !blocked.Contains(true), "Aushaengen muss waehrend des Kopierens scheitern.");
         Assert.IsTrue(gate.TryBlock(), "Danach ist das Laufwerk frei.");
+    }
+
+    [DataTestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void CopyFile_WithoutGeneralWriteLease_StillBlocksUnmount(bool rootProfile)
+    {
+        CreateSource(2 * Block);
+        bool unmountable = false, rootLockable = false;
+        string busy = "";
+        var files = new FileService(root, access: access, session: new UserSession("alice", "alice", false, root))
+        {
+            TryBeginCopy = () => AppStorageGate.TryBeginCopy(rootProfile),
+            OpenTemporary = path => new BlockStream(path, _ =>
+            {
+                unmountable |= AppStorageGate.TryBlock();
+                if (rootProfile) rootLockable |= AppStorageGate.TryLockRoot();
+                busy = AppStorageGate.BusyDescription;
+                return true;
+            }),
+        };
+        try
+        {
+            Assert.IsTrue(files.CopyFile("quelle", "kopie").IsOK());
+            Assert.IsFalse(unmountable || rootLockable);
+            Assert.AreEqual("Kopieren", busy);
+            Assert.IsTrue(AppStorageGate.TryBlock(), "Danach ist das Laufwerk frei.");
+            // Ausgehaengte Zusatzplatte: Auf dem Root geht cp weiter, im Datenprofil nicht.
+            Assert.AreEqual(rootProfile, files.CopyFile("quelle", "zweite").IsOK());
+        }
+        finally
+        {
+            AppStorageGate.Release();
+            AppStorageGate.ReleaseRoot();
+        }
+    }
+
+    /// <summary>Der ganze Weg aus Auftrag, Dateidienst und Kontomomentaufnahme, angehalten im zweiten Block.</summary>
+    [DataTestMethod]
+    [DataRow("cancel")]
+    [DataRow("stopall")]
+    [DataRow("logout")]
+    [DataRow("switch")]
+    public void CopyJob_InterruptedInSecondBlock(string how)
+    {
+        byte[] data = CreateSource(4 * Block);
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var session = new UserSession("alice", "alice", false, root);
+        int last = 0;
+        var files = new FileService(root, access: access, session: session)
+        {
+            OpenTemporary = path => new BlockStream(path, block =>
+            {
+                last = block;
+                if (block != 2) return true;
+                entered.Set();
+                release.Wait(CancellationToken.None);
+                return true;
+            }),
+        };
+        var tasks = new BackgroundTaskService();
+        var job = new FileJob(files, tasks);
+        ResultErr? error = null;
+        Assert.IsTrue(job.Start("cp", () => files.CopyFile("quelle", "kopie"), _ => Assert.Fail("Abbruch erwartet"), failure => error = failure).IsOK());
+        Assert.IsTrue(entered.Wait(5000));
+        Assert.AreEqual((Block, 4L * Block), files.CopyProgress);
+        if (how == "cancel") job.Cancel();
+        else if (how == "stopall") Assert.IsFalse(tasks.StopAll(0), "Die Energieaktion wartet auf den laufenden Block.");
+        else
+        {
+            session.Logout();
+            if (how == "switch")
+            {
+                // Ohne Poll kein Abbruch: Der Auftrag laeuft als das alte Konto zu Ende.
+                session.Login("bob", "bob", false, root);
+                release.Set();
+                Assert.IsTrue(SpinWait.SpinUntil(() => tasks.Snapshot()[0].State == BackgroundTaskState.Completed, 5000));
+                Assert.IsFalse(job.Poll(), "Das Ergebnis gehoert dem alten Konto und verfaellt.");
+                Assert.IsTrue(access.IsOwner(Full("kopie"), "alice"));
+                CollectionAssert.AreEqual(data, File.ReadAllBytes(Full("kopie")));
+                return;
+            }
+            Assert.IsFalse(job.Poll());
+        }
+        release.Set();
+        Assert.IsTrue(SpinWait.SpinUntil(() => { job.Poll(); return !job.IsBusy; }, 5000));
+        Assert.AreEqual(2, last, "Nach dem laufenden Block ist Schluss.");
+        if (how == "logout") Assert.IsNull(error);
+        else Assert.AreSame(FileJob.Cancelled, error);
+        AssertNothingLeft(how);
+        Assert.AreEqual((0L, 0L), files.CopyProgress);
+        Assert.IsTrue(tasks.StopAll(0));
     }
 
     // Der Pfadwaechter laeuft je Eintrag unter der Sperre und dient hier als Zeitpunkt "waehrend des Auflistens".

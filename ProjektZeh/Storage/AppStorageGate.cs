@@ -33,6 +33,29 @@ internal static class AppStorageGate
     public static bool IsMigrationLocked => writes.IsMigrationLocked;
     public static IDisposable? TryBeginWrite() => writes.TryBeginWrite();
     public static IDisposable? TryBeginWrite(string activity) => writes.TryBeginWrite(activity);
+
+    /// <summary>
+    /// Lease fuer cp (#926), in jedem Bau: Es gibt die Speicher-Sperre zwischen den Bloecken frei und hielte sonst nichts, was ein Aushaengen
+    /// mit offenen Streams verhindert. Im Root-Profil zaehlen beide Sperren, weil Quelle oder Ziel auf einer Zusatzplatte liegen kann; ist
+    /// deren Sperre zu, ist sie ausgehaengt oder nur lesbar, und cp auf dem Root laeuft trotzdem.
+    /// </summary>
+    public static IDisposable? TryBeginCopy(bool rootProfile)
+    {
+        const string Activity = "Kopieren";
+        if (!rootProfile) return writes.TryBeginWrite(Activity);
+        var root = rootWrites.TryBeginWrite(Activity);
+        return root == null ? null : new CopyLease(root, writes.TryBeginWrite(Activity));
+    }
+
+    private sealed class CopyLease(IDisposable root, IDisposable? data) : IDisposable
+    {
+        public void Dispose()
+        {
+            data?.Dispose();
+            root.Dispose();
+        }
+    }
+
     public static string BusyDescription => writes.BusyDescription;
     public static IDisposable? TryLockSource() => writes.TryLockSource();
     public static bool TryBlock() => writes.TryBlock();

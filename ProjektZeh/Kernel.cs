@@ -423,7 +423,10 @@ public sealed class Kernel : Sys.Kernel
     {
         var files = new FileService(identity.HomeDirectory ?? systemPaths.StartDirectory, access: accounts.Access, session: identity,
             diskSpace: CosmosSystemInfo.DiskSpace, directoryEntryLimit: CosmosDirectoryEntryLimit.ForDirectory,
-            virtualSource: systemFiles.Produce, isRegularFile: CosmosSystemFiles.IsRegularFile);
+            virtualSource: systemFiles.Produce, isRegularFile: CosmosSystemFiles.IsRegularFile)
+        {
+            TryBeginCopy = () => AppStorageGate.TryBeginCopy(systemPaths.Profile == PathProfile.Root),
+        };
         var network = new NetworkShellCommands(networkService, tasks, () => accounts.IsAdmin(identity),
             text => Cosmos.Kernel.System.Diagnostics.Log.WriteString("NET " + text + "\n"), () => identity.Generation);
         var packageCommands = new PackageShellCommands(packages, packages2, url => new CosmosHttpsPackageSource(url), path => files.IsVirtualPath(path)

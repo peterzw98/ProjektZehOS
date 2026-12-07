@@ -158,7 +158,7 @@ internal sealed class TextEditorApp : IApplication
                 string.Equals(resolved, files.ResolvePath(unloaded).Value, StringComparison.OrdinalIgnoreCase))
                 return ResultErr.CreateFailure(ResultCode.Failure, "Datei wurde nicht geladen und bleibt unveraendert; unter anderem Pfad speichern.");
             return files.WriteText(target, ending == "\n" ? text : text.Replace("\n", ending, StringComparison.Ordinal));
-        }, result => FinishSave(result, text), error => FinishSave(error, text));
+        }, result => FinishSave(result, text), error => FinishSave(error, text), cancellable: false);
         if (!started.IsOK()) FinishSave(started, text);
     }
 
