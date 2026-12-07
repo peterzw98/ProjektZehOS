@@ -59,7 +59,24 @@ internal sealed class FileService
     }
 
     /// <summary>Auf der Ereignisschleife, nachdem die Arbeit beendet ist.</summary>
-    internal void EndOperation() => BeginOperation(null, CancellationToken.None);
+    internal void EndOperation()
+    {
+        BeginOperation(null, CancellationToken.None);
+        ReportCopied(0, 0);
+    }
+
+    private long copiedBytes;
+    private long copyTotalBytes;
+
+    /// <summary>Fortschritt des laufenden cp fuer die Anzeige auf der Ereignisschleife; (0, 0) ohne cp.</summary>
+    internal (long Copied, long Total) CopyProgress => (Volatile.Read(ref copiedBytes), Volatile.Read(ref copyTotalBytes));
+
+    /// <summary>Meldet der Kopierende nach jedem Block.</summary>
+    internal void ReportCopied(long copied, long total)
+    {
+        Volatile.Write(ref copiedBytes, copied);
+        Volatile.Write(ref copyTotalBytes, total);
+    }
 
     public FileService(string initialDirectory, Action<string, string, bool>? moveFile = null,
         FileAccessControl? access = null, UserSession? session = null,
@@ -129,6 +146,46 @@ internal sealed class FileService
                 return type != 0 ? type : string.Compare(left.Path, right.Path, StringComparison.Ordinal);
             });
             return ResultObjectFactory.CreateSuccess(entries);
+        }
+        catch (Exception exception) when (FileErrors.IsFileError(exception))
+        {
+            return ResultObjectFactory.CreateFromException<FileEntry[]>(exception);
+        }
+    }
+
+    internal const int MaximumCompletions = 4096;
+
+    /// <summary>
+    /// Sichtbare Eintraege von <paramref name="directory"/>, deren Name mit <paramref name="prefix"/> beginnt (Tab). Holt erst nur die
+    /// Namen: Rechte und Typ kosten unter Cosmos einige Millisekunden je Eintrag und werden deshalb nur fuer Treffer gefragt (#926).
+    /// </summary>
+    internal ResultObject<FileEntry[]> CompleteNames(string? directory, string prefix)
+    {
+        var resolved = StorageLock.Run(() => ResolvePath(directory));
+        if (!resolved.IsOK()) return ResultObjectFactory.CreateFailure<FileEntry[]>(resolved.Status);
+        try
+        {
+            string[] paths = StorageLock.Run(() =>
+            {
+                AuthorizeStorageLocked(resolved.Value!, FilePermission.Read);
+                return Directory.GetFileSystemEntries(resolved.Value!);
+            });
+            Array.Sort(paths, StringComparer.Ordinal);
+            var found = new List<FileEntry>();
+            foreach (string path in paths)
+            {
+                if (!Path.GetFileName(path.TrimEnd('/', '\\')).StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+                operationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    if (StorageLock.Run(() => Visible(path) ? new FileEntry(path, (File.GetAttributes(path) & FileAttributes.Directory) != 0) : (FileEntry?)null) is { } entry)
+                        found.Add(entry);
+                }
+                catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException) { } // inzwischen geloescht
+                if (found.Count > MaximumCompletions)
+                    return ResultObjectFactory.CreateFailure<FileEntry[]>(ResultCode.InvalidArgument, "Zu viele Treffer.");
+            }
+            return ResultObjectFactory.CreateSuccess(found.ToArray());
         }
         catch (Exception exception) when (FileErrors.IsFileError(exception))
         {

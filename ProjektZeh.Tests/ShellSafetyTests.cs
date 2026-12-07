@@ -148,7 +148,7 @@ public sealed class ShellSafetyTests
         editor.SetText("p do-not-record"); editor.Handle(new(InputEventType.KeyDown,(byte)PhysicalKey.Enter),out _);
         Assert.IsFalse(editor.SearchHistory());
         shell.BeginSecretInput(_=>()=>()=>ResultErr.CreateSuccess());
-        editor.IsSecret=true; editor.SetText("secret"); editor.Complete(shell);
+        editor.IsSecret=true; editor.SetText("secret"); editor.Complete(shell, _=>Assert.Fail());
         Assert.AreEqual("secret",editor.Text);
         Assert.IsFalse(editor.SearchHistory());
     }

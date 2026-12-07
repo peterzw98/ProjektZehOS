@@ -15,8 +15,8 @@ internal sealed partial class ShellService
     private readonly Func<string>? getDate;
     private readonly Func<string>? getMemory;
     private readonly Dictionary<string, string[]> aliases = new(StringComparer.OrdinalIgnoreCase);
-    private readonly List<string> history = [];
-    private string? pipelineInput;
+    // Wird beim Kontowechsel ersetzt statt geleert: history | grep liest auf dem Worker eine feste Liste.
+    private List<string> history = [];
     private readonly Func<int>? getSessionGeneration;
     private int sessionGeneration;
     public int SessionGeneration { get { SyncIdentity(); return sessionGeneration; } }
@@ -24,19 +24,19 @@ internal sealed partial class ShellService
     {
         int current = getSessionGeneration?.Invoke() ?? sessionGeneration;
         if (current == sessionGeneration) return;
-        sessionGeneration = current; history.Clear(); aliases.Clear(); DismissPager(); CancelSecretInput();
+        sessionGeneration = current; history = []; aliases.Clear(); DismissPager(); CancelSecretInput(); DropFileWork();
     }
     public IReadOnlyList<string> History { get { SyncIdentity(); return history.AsReadOnly(); } }
 
     private ShellCommand[] CreateFeatureCommands() =>
     [
-        new("head", "head [-n Anzahl] [Datei]", "Zeigt die ersten Zeilen (Standard: 10).", true, (a,o) => Filter("head",a,o)),
-        new("tail", "tail [-n Anzahl] [Datei]", "Zeigt die letzten Zeilen (Standard: 10).", true, (a,o) => Filter("tail",a,o)),
-        new("grep", "grep [-i] <Text> [Datei]", "Sucht Zeilen mit einem festen Teiltext.", true, (a,o) => Filter("grep",a,o)),
-        new("wc", "wc [-l|-w|-c] [Datei]", "Zaehlt Zeilen, Woerter und Zeichen (keine Bytes).", true, (a,o) => Filter("wc",a,o)),
-        new("sort", "sort [Datei]", "Sortiert Zeilen ordinal.", true, (a,o) => Filter("sort",a,o)),
-        new("uniq", "uniq [Datei]", "Entfernt benachbarte gleiche Zeilen.", true, (a,o) => Filter("uniq",a,o)),
-        new("less", "less [Datei]", "Pager: Pfeile/Bildtasten, Leertaste, q zum Schliessen.", true, (a,o) => Filter("less",a,o)),
+        new("head", "head [-n Anzahl] [Datei]", "Zeigt die ersten Zeilen (Standard: 10).", true, (a,o) => Filter("head",a,o)) { UsesFiles = true },
+        new("tail", "tail [-n Anzahl] [Datei]", "Zeigt die letzten Zeilen (Standard: 10).", true, (a,o) => Filter("tail",a,o)) { UsesFiles = true },
+        new("grep", "grep [-i] <Text> [Datei]", "Sucht Zeilen mit einem festen Teiltext.", true, (a,o) => Filter("grep",a,o)) { UsesFiles = true },
+        new("wc", "wc [-l|-w|-c] [Datei]", "Zaehlt Zeilen, Woerter und Zeichen (keine Bytes).", true, (a,o) => Filter("wc",a,o)) { UsesFiles = true },
+        new("sort", "sort [Datei]", "Sortiert Zeilen ordinal.", true, (a,o) => Filter("sort",a,o)) { UsesFiles = true },
+        new("uniq", "uniq [Datei]", "Entfernt benachbarte gleiche Zeilen.", true, (a,o) => Filter("uniq",a,o)) { UsesFiles = true },
+        new("less", "less [Datei]", "Pager: Pfeile/Bildtasten, Leertaste, q zum Schliessen.", true, (a,o) => Filter("less",a,o)) { UsesFiles = true },
         new("history", "history", "Zeigt den sitzungslokalen Verlauf (32 Befehle).", false, WriteHistory),
         new("alias", "alias [Name=Befehl ...]", "Definiert einen sitzungslokalen Argumentalias (32 Aliase).", true, SetAlias),
         new("date", "date", "Zeigt die Ortszeit (MEZ/MESZ) aus der UTC-Hardwareuhr.", false, (_,o) => o.WriteLine(getDate?.Invoke() ?? FormatLocalNow())),
@@ -82,16 +82,9 @@ internal sealed partial class ShellService
             var parsed = CommandLineParser.Parse(stage);
             if (!parsed.IsOK()) return parsed.Status;
             if (parsed.Value!.Length == 0) return Invalid("Leere Pipelinestufe.");
-            var tokens = parsed.Value;
-            var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            while (aliases.TryGetValue(tokens[0], out var replacement))
-            {
-                if (!visited.Add(tokens[0]) || visited.Count > 16) return Invalid("Aliaszyklus oder zu tiefe Verschachtelung.");
-                var next = new string[replacement.Length + tokens.Length - 1];
-                Array.Copy(replacement, next, replacement.Length);
-                Array.Copy(tokens, 1, next, replacement.Length, tokens.Length - 1);
-                tokens = next;
-            }
+            var resolved = ExpandAliases(parsed.Value);
+            if (!resolved.IsOK()) return resolved.Status;
+            var tokens = resolved.Value!;
             sensitive |= IsSensitiveCommand(tokens[0]);
             expanded.Add(tokens);
         }
@@ -111,10 +104,11 @@ internal sealed partial class ShellService
                 history.Add(line);
             }
         }
-        string? input = null;
-        for (int index = 0; index < expanded.Count; index++)
+        // Alle Stufen vor der ersten Ausfuehrung suchen und freigeben: danach laeuft die Kette eventuell neben der Ereignisschleife.
+        var commandStages = new List<(ShellCommand Command, string[] Arguments)>();
+        bool usesFiles = target != null;
+        foreach (var tokens in expanded)
         {
-            var tokens = expanded[index];
             ShellCommand? found = null;
             foreach (ShellCommand command in commands)
                 if (string.Equals(command.Name, tokens[0], StringComparison.OrdinalIgnoreCase)) { found = command; break; }
@@ -122,44 +116,71 @@ internal sealed partial class ShellService
                 $"cause='UnknownCommand' message='Unbekannter Befehl: {tokens[0]}. Hilfe: help.'");
             var allowed = authorize?.Invoke(found.Name) ?? ResultErr.CreateSuccess();
             if (!allowed.IsOK()) return allowed;
-            var args = new string[tokens.Length - 1]; Array.Copy(tokens, 1, args, 0, args.Length);
-            // Kennwortdialoge muessen ihr urspruengliches Ausgabeziel behalten.
-            if (sensitive) return found.Execute(args, output);
-            var captured = new BoundedOutput(expanded.Count == 1 && target == null ? output : null);
-            pipelineInput = input;
-            ResultErr result;
-            try { result = found.Execute(args, captured); }
-            finally { pipelineInput = null; }
+            usesFiles |= found.UsesFiles;
+            commandStages.Add((found, tokens[1..]));
+        }
+        // Kennwortdialoge muessen ihr urspruengliches Ausgabeziel behalten.
+        if (sensitive) return commandStages[0].Command.Execute(commandStages[0].Arguments, output);
+        if (usesFiles && runsFilesInBackground) return StartFileWork(commandStages, target, append, output);
+        var display = new BoundedOutput(output);
+        var result = RunStages(commandStages, target, append, display);
+        if (result.IsOK() && display.Pager != null) PagerText = display.Pager;
+        return result;
+    }
+
+    /// <summary>Fuehrt die Stufen aus; laeuft auch auf dem Datei-Worker und beruehrt deshalb weder Terminal noch Pager der Shell.</summary>
+    private ResultErr RunStages(List<(ShellCommand Command, string[] Arguments)> stages, string? target, bool append, BoundedOutput display)
+    {
+        string? input = null;
+        for (int index = 0; index < stages.Count; index++)
+        {
+            var captured = new BoundedOutput(stages.Count == 1 && target == null ? display : null, input);
+            var result = stages[index].Command.Execute(stages[index].Arguments, captured);
             if (!result.IsOK()) return result;
-            if (captured.Overflow) { DismissPager(); return Invalid("Ausgabe ist auf 65536 Zeichen begrenzt."); }
+            if (captured.Overflow) return Invalid("Ausgabe ist auf 65536 Zeichen begrenzt.");
             input = captured.Text;
-            if (index != expanded.Count - 1) continue;
-            if (target != null)
-            {
-                if (PagerText != null) { DismissPager(); return Invalid("less kann nicht umgeleitet werden."); }
-                // Nur /dev/null nimmt Umleitungen an (verworfen); /proc und /sys lehnt WriteNull als nur lesbar ab.
-                if (files!.IsVirtualPath(target)) return files.WriteNull(target);
-                if (append)
-                {
-                    var existing = files!.ReadText(target, true);
-                    if (!existing.IsOK()) return existing.Status;
-                    if ((existing.Value?.Length ?? 0) + input.Length > MaximumOutputLength) return Invalid("Datei ist zu gross.");
-                    input = existing.Value + input;
-                }
-                return files!.WriteText(target, input);
-            }
-            if (expanded.Count == 1 && target == null) return result;
-            if (captured.Cleared) output.Clear();
-            foreach (string item in captured.Lines) output.WriteLine(item);
+            if (index != stages.Count - 1) continue;
+            if (target != null) return Redirect(target, append, input);
+            display.Pager = captured.Pager;
+            if (stages.Count == 1) return result;
+            if (captured.Cleared) display.Clear();
+            foreach (string item in captured.Lines) display.WriteLine(item);
         }
         return ResultErr.CreateSuccess();
+    }
+
+    private ResultErr Redirect(string target, bool append, string input)
+    {
+        // Nur /dev/null nimmt Umleitungen an (verworfen); /proc und /sys lehnt WriteNull als nur lesbar ab.
+        if (files!.IsVirtualPath(target)) return files.WriteNull(target);
+        if (!append) return files.WriteText(target, input);
+        // Lesen und Schreiben am Stueck: Ein zweites Terminal, das an dieselbe Datei anhaengt, verloere sonst seine Zeile.
+        return StorageLock.Run(() =>
+        {
+            var existing = files.ReadText(target, true);
+            if (!existing.IsOK()) return existing.Status;
+            if ((existing.Value?.Length ?? 0) + input.Length > MaximumOutputLength) return Invalid("Datei ist zu gross.");
+            return files.WriteText(target, existing.Value + input);
+        });
+    }
+
+    private ResultObject<string[]> ExpandAliases(string[] tokens)
+    {
+        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        while (aliases.TryGetValue(tokens[0], out var replacement))
+        {
+            if (!visited.Add(tokens[0]) || visited.Count > 16)
+                return ResultObjectFactory.CreateFailure<string[]>(Invalid("Aliaszyklus oder zu tiefe Verschachtelung."));
+            tokens = [.. replacement, .. tokens[1..]];
+        }
+        return ResultObjectFactory.CreateSuccess(tokens);
     }
 
     public bool CanRemember(string line)
     {
         SyncIdentity();
         // Eingaben an ein laufendes Programm gehoeren nicht in den Shellverlauf.
-        if (IsSecretInput || IsBusy || foreground != null) return false;
+        if (MasksInput || IsBusy || foreground is { CanDetach: true }) return false;
         var remembered = new StringBuilder(line.Length);
         bool quoted = false;
         foreach (char character in line)
@@ -196,8 +217,12 @@ internal sealed partial class ShellService
         return false;
     }
 
-    private sealed class BoundedOutput(ITextOutput? forward = null) : IRawTextOutput
+    private sealed class BoundedOutput(ITextOutput? forward = null, string? input = null) : IRawTextOutput
     {
+        /// <summary>Ausgabe der vorigen Pipelinestufe; null ohne Pipe.</summary>
+        public string? Input { get; } = input;
+        /// <summary>Text fuer den Pager (less); die Ereignisschleife zeigt ihn erst nach Erfolg.</summary>
+        public string? Pager { get; set; }
         public List<string> Lines { get; } = [];
         public bool Overflow { get; private set; }
         public bool Cleared { get; private set; }
@@ -251,11 +276,14 @@ internal sealed partial class ShellService
 
     private void WriteHistory(string[] arguments, ITextOutput output)
     {
-        for (int i = 0; i < history.Count; i++) output.WriteLine($"{i + 1}  {history[i]}");
+        var lines = history;
+        for (int i = 0; i < lines.Count; i++) output.WriteLine($"{i + 1}  {lines[i]}");
     }
 
     private ResultErr Filter(string command, string[] arguments, ITextOutput output)
     {
+        // Filter laufen nur als Stufe von RunStages.
+        var stage = (BoundedOutput)output;
         int count = 10, position = 0; bool ignoreCase = false; string mode = ""; string pattern = "";
         if (command is "head" or "tail" && arguments.Length > 0 && arguments[0] == "-n")
         {
@@ -277,19 +305,19 @@ internal sealed partial class ShellService
         string text;
         if (position < arguments.Length)
         {
-            if (pipelineInput != null) return Invalid("Datei und Pipe nicht gleichzeitig verwenden.");
+            if (stage.Input != null) return Invalid("Datei und Pipe nicht gleichzeitig verwenden.");
             if (files == null) return Invalid("Dateidienst ist nicht verfuegbar.");
             var read = files.ReadTextOrVirtual(arguments[position]);
             if (!read.IsOK()) return read.Status;
             text = read.Value!;
         }
-        else if (pipelineInput != null) text = pipelineInput;
+        else if (stage.Input != null) text = stage.Input;
         else return Invalid("Eine Datei oder Pipeline als Eingabe fehlt.");
         if (text.Length > MaximumOutputLength) return Invalid("Eingabe ist zu gross.");
         string normalized = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
         // Nur den letzten Zeilentrenner entfernen: weitere leere Zeilen sind Nutzdaten.
         string[] lines = normalized.Length == 0 ? [] : (normalized.EndsWith('\n') ? normalized[..^1] : normalized).Split('\n');
-        if (command == "less") { PagerText = normalized; return ResultErr.CreateSuccess(); }
+        if (command == "less") { stage.Pager = normalized; return ResultErr.CreateSuccess(); }
         if (command == "wc")
         {
             int words = 0; bool inWord = false;
@@ -311,28 +339,31 @@ internal sealed partial class ShellService
         return ResultErr.CreateSuccess();
     }
 
-    /// <summary>Ergaenzt das Wort am Cursor; bei mehrdeutigem Rest fuellt es <paramref name="alternatives"/> mit allen Treffern.</summary>
-    public string Complete(string line, int cursor, List<string>? alternatives = null)
+    /// <summary>
+    /// Ergaenzt das Wort am Cursor. <paramref name="apply"/> bekommt die ergaenzte Zeile und bei mehrdeutigem Rest alle Treffer; fuer
+    /// Pfade kommt der Aufruf erst aus <see cref="Poll"/> (#926), bis dahin kann der Benutzer weitergetippt haben. Ohne Treffer kein Aufruf.
+    /// </summary>
+    public void Complete(string line, int cursor, Action<string, List<string>> apply)
     {
         SyncIdentity();
-        if (IsSecretInput || IsBusy || cursor < 0 || cursor > line.Length || line.Length > 66560) return line;
+        if (MasksInput || IsBusy || fileJob is { IsBusy: true } || cursor < 0 || cursor > line.Length || line.Length > 66560) return;
         string prefix = line[..cursor];
         var parsed = CommandLineParser.Parse(prefix);
         // Unvollstaendige Quotes werden nur fuer die Vervollstaendigung geschlossen.
         bool insideQuote = false;
         foreach (char c in prefix) if (c == '"') insideQuote = !insideQuote;
         if (insideQuote) parsed = CommandLineParser.Parse(prefix + '"');
-        if (!parsed.IsOK()) return line;
+        if (!parsed.IsOK()) return;
         if (parsed.Value!.Length > 0)
         {
             string name = parsed.Value[0];
             var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             while (aliases.TryGetValue(name, out var replacement))
             {
-                if (!visited.Add(name)) return line;
+                if (!visited.Add(name)) return;
                 name = replacement[0];
             }
-            if (IsSensitiveCommand(name)) return line;
+            if (IsSensitiveCommand(name)) return;
         }
         int start = 0; bool tokenQuote = false;
         for (int i = 0; i < cursor; i++)
@@ -354,42 +385,47 @@ internal sealed partial class ShellService
                     (authorize?.Invoke(command.Name).IsOK() ?? true)) candidates.Add(command.Name);
             foreach (string alias in aliases.Keys)
                 if (alias.StartsWith(fragment, StringComparison.OrdinalIgnoreCase)) candidates.Add(alias);
+            Finish();
         }
-        else if (files != null)
+        else if (fileJob != null)
         {
             int slash = Math.Max(fragment.LastIndexOf('/'), fragment.LastIndexOf('\\'));
             string directory = slash >= 0 ? fragment[..(slash + 1)] : "";
             string name = fragment[(slash + 1)..];
-            var listed = files.ListDirectory(directory.Length == 0 ? "." : directory);
-            if (!listed.IsOK() || listed.Value!.Length > 4096) return line;
-            foreach (var entry in listed.Value)
+            // Scheitert Start oder die Suche, bleibt die Zeile wie bei fehlenden Treffern unveraendert.
+            _ = fileJob.Start("Vervollstaendigung", () => files!.CompleteNames(directory.Length == 0 ? "." : directory, name),
+                found =>
+                {
+                    if (!found.IsOK()) return;
+                    foreach (var entry in found.Value!)
+                        candidates.Add(directory + Path.GetFileName(entry.Path.TrimEnd('/', '\\')) + (entry.IsDirectory ? "/" : ""));
+                    Finish();
+                }, _ => { });
+        }
+
+        void Finish()
+        {
+            if (candidates.Count == 0) return;
+            string common = candidates[0];
+            foreach (string candidate in candidates)
             {
-                string entryName = Path.GetFileName(entry.Path.TrimEnd('/', '\\'));
-                if (entryName.StartsWith(name, StringComparison.OrdinalIgnoreCase)) candidates.Add(directory + entryName + (entry.IsDirectory ? "/" : ""));
+                int length = 0;
+                while (length < common.Length && length < candidate.Length && char.ToUpperInvariant(common[length]) == char.ToUpperInvariant(candidate[length])) length++;
+                common = common[..length];
             }
-        }
-        if (candidates.Count == 0) return line;
-        string common = candidates[0];
-        foreach (string candidate in candidates)
-        {
-            int length = 0;
-            while (length < common.Length && length < candidate.Length && char.ToUpperInvariant(common[length]) == char.ToUpperInvariant(candidate[length])) length++;
-            common = common[..length];
-        }
-        if (common.Length <= fragment.Length)
-        {
-            if (candidates.Count > 1 && alternatives != null)
+            if (common.Length <= fragment.Length)
             {
+                if (candidates.Count == 1) return;
                 candidates.Sort(StringComparer.OrdinalIgnoreCase);
-                alternatives.AddRange(candidates);
+                apply(line, candidates);
+                return;
             }
-            return line;
+            if (!quoted && common.Contains(' ')) common = '"' + common + '"';
+            if (hadClosingQuote || (quoted && insideQuote && candidates.Count == 1 && !common.EndsWith('/') &&
+                (cursor == line.Length || line[cursor] != '"'))) common += '"';
+            string completed = line[..start] + common + line[cursor..];
+            if (completed.Length <= 66560) apply(completed, []);
         }
-        if (!quoted && common.Contains(' ')) common = '"' + common + '"';
-        if (hadClosingQuote || (quoted && insideQuote && candidates.Count == 1 && !common.EndsWith('/') &&
-            (cursor == line.Length || line[cursor] != '"'))) common += '"';
-        string completed = line[..start] + common + line[cursor..];
-        return completed.Length <= 66560 ? completed : line;
     }
 
     /// <summary>Ordnet Treffer spaltenweise wie bash/zsh an; sehr lange Listen werden gekuerzt.</summary>

@@ -21,6 +21,7 @@ internal sealed partial class ShellService
     public void ResetExitRequest() => ExitRequested = false;
     private readonly ShellCommand[] commands;
     private readonly FileJob? fileJob;
+    private readonly bool runsFilesInBackground;
     private readonly SystemLog? systemLog;
     private readonly Func<long?>? getUptimeMilliseconds;
     private readonly string? version;
@@ -61,7 +62,9 @@ internal sealed partial class ShellService
 
     public bool Poll(ITextOutput output)
     {
-        bool written = PollForeground(output);
+        SyncIdentity();
+        bool written = PollFiles(output);
+        written |= PollForeground(output);
         if (!closed && TakeJobProgress?.Invoke() is string progress)
         {
             if (output is IProgressOutput live) live.WriteProgress(progress);
@@ -90,7 +93,9 @@ internal sealed partial class ShellService
         if (closed) return;
         closed = true;
         CloseForeground();
-        history.Clear(); aliases.Clear(); DismissPager();
+        ClearQueue();
+        fileJob?.Close();
+        history = []; aliases.Clear(); DismissPager();
         secretInput = null;
         OnClose?.Invoke();
     }
@@ -108,6 +113,7 @@ internal sealed partial class ShellService
         sessionGeneration = getSessionGeneration?.Invoke() ?? 0;
         this.files = files;
         if (files != null) fileJob = new(files, fileTasks, getSessionGeneration);
+        runsFilesInBackground = files != null && fileTasks != null;
         this.getDate = getDate;
         this.getMemory = getMemory;
         this.authorize = authorize;
@@ -139,6 +145,7 @@ internal sealed partial class ShellService
     {
         SyncIdentity();
         if (closed || IsBusy) return ResultErr.CreateFailure(ResultCode.Failure, "Kennwortoperation laeuft oder Sitzung geschlossen.");
+        if (WillQueue(line ?? "")) return QueueLine(line ?? "");
         // Laeuft ein Programm im Vordergrund (run), ist die Zeile seine Eingabe, kein Befehl.
         if (foreground != null) { foreground.Submit(line ?? ""); return ResultErr.CreateSuccess(); }
         if (secretInput != null)
