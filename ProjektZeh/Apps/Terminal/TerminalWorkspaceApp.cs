@@ -92,6 +92,8 @@ internal sealed class TerminalWorkspaceApp : IApplication
     public bool CapturesEscape => !closed && tabs.Count > 0 && !menuOpen && !searchOpen && ActiveTerminal.CapturesEscape;
     public int Profile { get; private set; }
     public bool IsCloseRequested => closed;
+    // Nur der sichtbare Tab wird gezeichnet; ein verdeckter behielte seine Anforderung und zeichnete das Fenster dauernd neu.
+    public bool NeedsAnimation => !closed && tabs.Count > 0 && tabs[ActiveTabIndex].Leaves.Exists(leaf => leaf.Terminal!.NeedsAnimation);
 
     public void Start()
     {

@@ -337,6 +337,88 @@ public sealed class FileManagerJobTests : IDisposable
         Assert.AreEqual(In("a", "x"), app.Location);
     }
 
+    [TestMethod, Timeout(Limit, CooperativeCancellation = true)]
+    public void FinishedNamingLeavesThePathFieldAlone()
+    {
+        var app = Start();
+        Click(app, 400, ActionY);
+        Type(app, "neu");
+        Hold(In("neu"));
+        Key(app, PhysicalKey.Enter);
+        Reached();
+        Click(app, 300, 30);
+        TypePath(app, In("c")[..^1]);
+        Release(app);
+        Assert.AreEqual("Ordner angelegt: neu", app.Status);
+        for (int count = 0; count < 3; count++) app.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Delete));
+        Finish(app);
+        Assert.IsTrue(Directory.Exists(In("a")), "Entf gilt dem Pfadfeld");
+        Type(app, "c");
+        Key(app, PhysicalKey.Enter);
+        Finish(app);
+        Assert.AreEqual(In("c"), app.Location, app.Status);
+    }
+
+    [TestMethod, Timeout(Limit, CooperativeCancellation = true)]
+    public void NavigationEndingTheNamingLeavesThePathFieldAlone()
+    {
+        var app = Start();
+        Click(app, 400, ActionY);
+        Hold(In("a"));
+        app.LoadDirectory("a", true);
+        Reached();
+        Click(app, 300, 30);
+        TypePath(app, In("c")[..^1]);
+        Release(app);
+        Assert.AreEqual(In("a"), app.Location);
+        Type(app, "c");
+        Key(app, PhysicalKey.Enter);
+        Finish(app);
+        Assert.AreEqual(In("c"), app.Location, app.Status);
+    }
+
+    [TestMethod, Timeout(Limit, CooperativeCancellation = true)]
+    [DataRow(PhysicalKey.Delete)]
+    [DataRow(PhysicalKey.Backspace)]
+    public void KeyHeldInTheNameFieldDoesNotReachTheList(object key)
+    {
+        var app = Start();
+        Click(app, 400, ActionY);
+        Type(app, "neu");
+        Hold(In("neu"));
+        Key(app, PhysicalKey.Enter);
+        Reached();
+        Key(app, (PhysicalKey)key);
+        Release(app);
+        for (int count = 0; count < 3; count++) app.Handle(new(InputEventType.KeyDown, KeyCode: (byte)(PhysicalKey)key, IsRepeat: true));
+        Finish(app);
+        Assert.AreEqual(root, app.Location);
+        Assert.AreEqual("Ordner angelegt: neu", app.Status);
+        Assert.IsTrue(Directory.Exists(In("a")));
+        // Der Fokus steht trotzdem auf der Liste: Neue Tastendruecke fragen nach und loeschen.
+        Key(app, PhysicalKey.Delete);
+        Key(app, PhysicalKey.Delete);
+        Finish(app);
+        Assert.IsFalse(Directory.Exists(In("a")));
+    }
+
+    [TestMethod, Timeout(Limit, CooperativeCancellation = true)]
+    public void EntryChosenWhileWritingOrReloadingStaysSelected()
+    {
+        var app = Start();
+        Click(app, 300, FirstRowY);
+        Key(app, PhysicalKey.Delete);
+        Hold(In("a"));
+        Key(app, PhysicalKey.Delete);
+        Reached();
+        Key(app, PhysicalKey.Down);
+        Key(app, PhysicalKey.Down);
+        Release(app);
+        Assert.AreEqual("Geloescht: a", app.Status);
+        Key(app, PhysicalKey.Delete);
+        StringAssert.StartsWith(app.Status, "\"c\" wirklich loeschen?");
+    }
+
     private static void TypePath(FileManagerApp app, string path)
     {
         app.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Control));
