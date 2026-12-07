@@ -5,7 +5,8 @@ Braucht ISO mit -p:ZehOSLinuxRun=true und ein Testrepo mit --with-frontend (stat
 ELF mit ui-zehos-14. Das Skript startet selbst einen HTTP-Testserver (127.0.0.1:18081, im Gast 10.0.2.2:18081) mit drei Seiten.
 Ablauf: (1) drei http-Seiten ueber die Adresszeile besuchen (Server-GETs, kein Titelabgleich im Seriellprotokoll),
 Strg+H -> Titel "Verlauf"; die Seite zeigt drei Zeilen (Zaehlung der Knopfbaender in der Feldfarbe). (2) Fenster schliessen,
-neu starten, Strg+H: wieder vier Zeilen (Verlauf auf Platte). "Eintrag entfernen" -> drei. (3) Einstellungen (Strg+Komma),
+neu starten, Strg+H: wieder vier Zeilen (Verlauf auf Platte). Suche "Verlauftest" -> genau die drei Testseiten,
+"Eintrag entfernen" -> zwei (ohne Suche passt die Liste nicht ins Fenster: es gibt fuenf Eintraege, sichtbar sind vier). (3) Einstellungen (Strg+Komma),
 per Tab zu "Verlauf loeschen", Enter, Enter ("Wirklich loeschen?"); danach Verlaufsseite leer (ein Band = nur das Suchfeld);
 neu starten, Strg+H: weiter leer. about:-Seiten (Verlauf, Einstellungen) kommen nie als Zeile dazu.
 Grenzen: Titeltexte der Zeilen nur im Bild (verlauf-*.png), gezaehlt werden Zeilen; History.db nicht auf dem Host geprueft
@@ -157,12 +158,12 @@ def probe(guest, helpers, chrome, gets) -> None:
     def bands(f, origin):
         return len(band_list(f, origin))
 
-    def entry_button(f, origin):
-        """Punkt im linken Rand des ersten Knopfs im ersten Eintragsband (zweites Band, links Text ohne Feldgrund)."""
+    def entry_button(f, origin, band=1):
+        """Punkt im linken Rand des ersten Feldes im Band `band` (0 = Suchfeld, 1 = erster Eintrag: erster Knopf)."""
         found = band_list(f, origin)
-        if len(found) < 2:
-            raise RuntimeError("kein Eintragsband gefunden")
-        mid = sum(found[1]) // 2
+        if len(found) <= band:
+            raise RuntimeError(f"Band {band} nicht gefunden")
+        mid = sum(found[band]) // 2
         x, _ = origin
         width, _ = chrome.page_size()
         cells = f.row(mid, x, x + width)
@@ -210,28 +211,30 @@ def probe(guest, helpers, chrome, gets) -> None:
     if n != 5:
         raise RuntimeError(f"Neustart: {n} Baender statt 5")
     print("LADYBIRD_VERLAUF PASS neustart=4", flush=True)
-    bx, by = entry_button(f, origin)
+    # Lauf 7.12. (v11): Das Entfernen wirkte (Bild 44 -> 46: oberste Zeile weg), aber die Liste hat fuenf Eintraege (zehos-start.html
+    # und static.html heissen beide "static") und das Fenster zeigt nur vier; die Bandzahl blieb deshalb gleich.
+    # Die Suche nach dem Titelanfang "Verlauftest" laesst genau die drei Testseiten stehen.
     guest.qmp.click(origin[0] + 650, origin[1] + 60, sw, sh)  # Vorklick auf leere Stelle: der erste Klick in eine neue Seite wirkt nicht (wie Einstellungsprobe)
     time.sleep(1)
+    sx, sy = entry_button(f, origin, 0)
+    guest.qmp.click(sx + 20, sy, sw, sh)
+    time.sleep(1)
+    guest.qmp.text("Verlauftest")
+    guest.qmp.move(8, 8, sw, sh)
+    f = wait(lambda g: bands(g, origin) == 4, "Suche 'Verlauftest': drei Testseiten", 20)
+    bx, by = entry_button(f, origin)
     guest.qmp.move(bx, by, sw, sh)
     time.sleep(1)
     guest.qmp.click(bx, by, sw, sh)
     guest.qmp.move(8, 8, sw, sh)
     try:
-        f = wait(lambda g: bands(g, origin) == 4, "Eintrag entfernen: ein Eintrag weniger", 12)
-    except RuntimeError:
-        # Die Seite laedt die Liste sofort nach dem Senden neu (verlauf.html: send + laden): Race gegen das Loeschen? F5 klaert es.
-        print("LADYBIRD_VERLAUF Hinweis: Liste nach Klick nicht aktualisiert, F5", flush=True)
-        guest.qmp.tap("f5")
-        guest.qmp.move(8, 8, sw, sh)
-        try:
-            f = wait(lambda g: bands(g, origin) == 4, "Eintrag entfernen: ein Eintrag weniger (nach F5)", 20)
-        except RuntimeError as error:
-            # Befund melden, aber die Loeschprobe danach noch laufen lassen (Ergebnis am Ende FAIL).
-            print(f"LADYBIRD_VERLAUF FAIL eintrag-entfernt: {error}", flush=True)
-            failed.append("eintrag-entfernt")
+        f = wait(lambda g: bands(g, origin) == 3, "Eintrag entfernen: zwei Testseiten uebrig", 12)
+    except RuntimeError as error:
+        # Befund melden, aber die Loeschprobe danach noch laufen lassen (Ergebnis am Ende FAIL).
+        print(f"LADYBIRD_VERLAUF FAIL eintrag-entfernt: {error}", flush=True)
+        failed.append("eintrag-entfernt")
     if not failed:
-        print("LADYBIRD_VERLAUF PASS eintrag-entfernt=3", flush=True)
+        print("LADYBIRD_VERLAUF PASS eintrag-entfernt=2", flush=True)
 
     # 3. Einstellungen -> Verlauf loeschen (Tab-Folge: Startseitenfeld, Speichern, Zuruecksetzen, Suchmaschine, Verlauf loeschen).
     chord("ctrl", "comma")
@@ -252,6 +255,9 @@ def probe(guest, helpers, chrome, gets) -> None:
     print("LADYBIRD_VERLAUF PASS geloescht=1", flush=True)
     close(origin)
     start()
+    # Jeder Neustart kaskadiert weiter (Lauf 7.12. v11: zweites Fenster bei +28/+28 gegenueber dem ersten Neustart; der Schliessklick
+    # an der alten Stelle traf nicht, deshalb fehlte LINUXRUN END).
+    origin = (origin[0] + 28, origin[1] + 29)
     time.sleep(3)
     open_history(origin)
     wait(lambda g: bands(g, origin) == 2, "Neustart nach Loeschen: nur die neue Startseite", 40)  # der Neustart besucht die Startseite wieder
