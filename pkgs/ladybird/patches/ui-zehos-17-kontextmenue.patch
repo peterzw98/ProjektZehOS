@@ -28,7 +28,7 @@ index 4902694a..1e7245cd 100644
  }
  
 diff --git a/UI/ZehOS/Chrome.cpp b/UI/ZehOS/Chrome.cpp
-index 2abdeb39..b318e66e 100644
+index 2abdeb39..3382b33e 100644
 --- a/UI/ZehOS/Chrome.cpp
 +++ b/UI/ZehOS/Chrome.cpp
 @@ -144,6 +144,12 @@ bool Chrome::handle_key(Hub::View& view, Web::KeyEvent const& event)
@@ -61,7 +61,7 @@ index 2abdeb39..b318e66e 100644
          return;
      }
      if (!m_cache_valid || m_bar.redraw_pending() || m_cache_width != width) {
-@@ -373,10 +382,14 @@ void Chrome::paint(u32* pixels, int width, int rows, int stride) const
+@@ -373,10 +382,15 @@ void Chrome::paint(u32* pixels, int width, int rows, int stride) const
      paint_tabs(pixels, width, rows, stride);
      paint_downloads(pixels, width, rows, stride);
      paint_menu(pixels, width, rows, stride);
@@ -70,13 +70,14 @@ index 2abdeb39..b318e66e 100644
  
  void Chrome::update_tabs(std::vector<Tab> tabs, size_t active, bool can_add)
  {
-+    // ZehOS patch ui-zehos-17: Das Kontextmenue gehoert zur Seite des aktiven Tabs.
-+    if (active != m_active_tab)
++    // ZehOS patch ui-zehos-17: Das Kontextmenue gehoert zur Seite des aktiven Tabs. Tab hat keine Kennung; schliesst die Seite
++    // ihren Tab (window.close), rueckt bei gleichem Index ein anderer nach, daher auch bei geaenderter Anzahl schliessen.
++    if (active != m_active_tab || tabs.size() != m_tabs.size())
 +        close_context_menu();
      m_tabs = std::move(tabs);
      m_active_tab = active;
      m_can_add_tab = can_add;
-@@ -408,6 +421,7 @@ void Chrome::dismiss()
+@@ -408,6 +422,7 @@ void Chrome::dismiss()
      close_bookmark_menu();
      close_download_panel();
      close_menu();
@@ -84,7 +85,7 @@ index 2abdeb39..b318e66e 100644
  }
  
  bool Chrome::handle_tab_key(Web::KeyEvent const& event, TabCommand& command)
-@@ -1151,4 +1165,142 @@ void Chrome::paint_downloads(u32* pixels, int width, int rows, int stride) const
+@@ -1151,4 +1166,141 @@ void Chrome::paint_downloads(u32* pixels, int width, int rows, int stride) const
      }
  }
  
@@ -100,7 +101,7 @@ index 2abdeb39..b318e66e 100644
 +}
 +}
 +
-+void Chrome::open_context_menu(int x, int y, std::string link, bool can_go_back)
++void Chrome::open_context_menu(int x, int y, std::string link, bool can_open_link, bool can_go_back)
 +{
 +    if (m_bar.hidden() || m_bar.level() != ChromeLevel::P3)
 +        return;
@@ -112,9 +113,8 @@ index 2abdeb39..b318e66e 100644
 +    m_context_items.clear();
 +    m_context_link = std::move(link);
 +    if (!m_context_link.empty()) {
-+        // javascript: und data: oeffnet das Menue nicht in einem neuen Tab (kein Ziel, das der Nutzer lesen koennte).
-+        std::string_view link_view(m_context_link);
-+        if (!link_view.starts_with("javascript:") && !link_view.starts_with("data:"))
++        // Allowlist (http/https, file nur von file-Seiten) entscheidet main.cpp mit dem geparsten URL; alles andere nur kopieren.
++        if (can_open_link)
 +            m_context_items.push_back(ContextItem::OpenLink);
 +        m_context_items.push_back(ContextItem::CopyLink);
 +    }
@@ -228,7 +228,7 @@ index 2abdeb39..b318e66e 100644
 +
  }
 diff --git a/UI/ZehOS/Chrome.h b/UI/ZehOS/Chrome.h
-index 9906f18a..bcff9f71 100644
+index 9906f18a..5f3ae256 100644
 --- a/UI/ZehOS/Chrome.h
 +++ b/UI/ZehOS/Chrome.h
 @@ -10,7 +10,9 @@
@@ -241,19 +241,31 @@ index 9906f18a..bcff9f71 100644
  #include <utility>
  #include <Hub/View.h>
  #include <LibWebView/FileDownloader.h>
-@@ -46,6 +48,11 @@ public:
+@@ -30,7 +32,9 @@ public:
+     void update(Hub::ViewState const&);                                             // URL, Laden, Zurueck/Vor
+     bool handle_key(Hub::View&, Web::KeyEvent const&);                             // true: verbraucht, nicht an die Seite
+     bool handle_mouse(Hub::View&, int x, int y, u8 zehos_event_type, u8 buttons);  // true: y < height()
+-    bool editing() const { return m_bar.editing(); }                               // offene Zeile <=> Zeigerfang
++    // Offene Zeile <=> Zeigerfang: nur mit Fang gibt ZehOS das erste Esc an die Anwendung (README, N6-E3).
++    // ZehOS patch ui-zehos-17: auch bei offenem Kontextmenue, damit Esc es schliesst.
++    bool editing() const { return m_bar.editing() || context_menu_open(); }
+     bool take_redraw();
+     // N7-B Paket 6: Vollbild (F11) und Zwischenablage der Adresszeile. Ohne Leiste ist height() 0; main.cpp ruft nach set_hidden die Seitengroesse neu ab.
+     void set_hidden(bool);
+@@ -46,6 +50,12 @@ public:
      bool take_open_settings() { return std::exchange(m_open_settings, false); }  // Menue "Einstellungen" oder Strg+Komma
      bool take_open_history() { return std::exchange(m_open_history, false); }    // ZehOS patch ui-zehos-14: Strg+H
      void paint(u32* pixels, int width, int rows, int stride) const;                // Zeilen 0 .. height()-1, Sprechblase darunter
 +    // ZehOS patch ui-zehos-17: Kontextmenue der Seite. x/y im Fenster (Seite plus height()), link leer ohne Link.
-+    // "Link in neuem Tab" holt main.cpp mit take_open_link ab; Zurueck und Neu laden wirken auf die aktive View.
-+    void open_context_menu(int x, int y, std::string link, bool can_go_back);
++    // "Link in neuem Tab" (nur mit can_open_link, Allowlist in main.cpp) holt main.cpp mit take_open_link ab;
++    // Zurueck und Neu laden wirken auf die aktive View.
++    void open_context_menu(int x, int y, std::string link, bool can_open_link, bool can_go_back);
 +    std::string take_open_link() { return std::exchange(m_open_link, {}); }
 +    bool context_menu_open() const { return !m_context_items.empty(); }
  
      // Ergaenzungen zum Plan: Ladebalken weiterschalten (16-ms-Takt des Frontends) und Zeile schliessen (ZEHOS_EV_RESET).
      void tick();
-@@ -79,6 +86,11 @@ private:
+@@ -79,6 +89,11 @@ private:
      void close_bookmark_menu();
      void close_download_panel();
      void close_menu();
@@ -265,7 +277,7 @@ index 9906f18a..bcff9f71 100644
      bool handle_menu_mouse(int x, int y, u8 type, u8 button);
      void paint_menu(u32*, int width, int rows, int stride) const;
      Draw::Rect menu_button(int width) const;
-@@ -100,6 +112,13 @@ private:
+@@ -100,6 +115,13 @@ private:
      bool m_menu_open { false };
      int m_menu_x { -1 };
      int m_menu_y { -1 };
@@ -280,7 +292,7 @@ index 9906f18a..bcff9f71 100644
      int m_download_directory_error { 0 };
      size_t m_download_first { 0 };
 diff --git a/UI/ZehOS/main.cpp b/UI/ZehOS/main.cpp
-index b4e7ad82..5ff50815 100755
+index b4e7ad82..c71e9aca 100755
 --- a/UI/ZehOS/main.cpp
 +++ b/UI/ZehOS/main.cpp
 @@ -639,6 +639,13 @@ public:
@@ -297,37 +309,42 @@ index b4e7ad82..5ff50815 100755
      Optional<WebView::ViewImplementation&> open_blank_new_tab(Web::HTML::ActivateTab activate, WebView::ViewImplementation const* source) override
      {
          return on_open_blank_tab ? on_open_blank_tab(activate, source) : Optional<WebView::ViewImplementation&> {};
-@@ -1176,6 +1183,17 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+@@ -1176,6 +1183,21 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
          }
      };
      auto active_view = [&]() -> Hub::View& { return *views[active]; };
 +    host.on_context_menu = [&](WebView::ViewImplementation& view, Gfx::IntPoint position, Optional<URL::URL> const& link) {
 +        if (closing || views.is_empty() || views[active] != &view)
 +            return;
++        // Allowlist fuer "Link in neuem Tab": http/https, file nur von einer file-Seite; about:, blob:, view-source:,
++        // javascript: und data: aus Webseiten nie (privilegierte about-Seiten, Ziele ohne lesbare Adresse).
++        auto openable = link.has_value()
++            && (link->scheme().is_one_of("http"sv, "https"sv) || (link->scheme() == "file"sv && view.url().scheme() == "file"sv));
 +        std::string link_text;
 +        if (link.has_value()) {
 +            auto serialized = link->serialize();
 +            auto bytes = serialized.bytes_as_string_view();
 +            link_text.assign(bytes.characters_without_null_termination(), bytes.length());
 +        }
-+        chrome.open_context_menu(position.x(), position.y() + chrome.height(), std::move(link_text), views[active]->current_state().can_navigate_back);
++        chrome.open_context_menu(position.x(), position.y() + chrome.height(), std::move(link_text), openable, views[active]->current_state().can_navigate_back);
 +    };
      bool pointer_requested = false;
      auto watch_window = Core::Timer::create_repeating(AK::Duration::from_milliseconds(16), [&] {
          if (presentation.should_exit()) {
-@@ -1205,6 +1223,11 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+@@ -1205,6 +1227,12 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
              else if (auto url = URL::Parser::basic_parse(address); url.has_value() && !open_tab(*url))
                  active_view().load(*url);
          };
 +        // ZehOS patch ui-zehos-17: "Link in neuem Tab" aus dem Kontextmenue; bei acht Tabs laedt der aktive Tab den Link.
 +        if (auto link = chrome.take_open_link(); !link.empty()) {
-+            if (auto url = URL::Parser::basic_parse(StringView { link.data(), link.size() }); url.has_value() && !open_tab(*url))
++            // Zweite Pruefung: Chrome gibt nur Links aus der Allowlist in on_context_menu heraus (file dort nur von file-Seiten).
++            if (auto url = URL::Parser::basic_parse(StringView { link.data(), link.size() }); url.has_value() && url->scheme().is_one_of("http"sv, "https"sv, "file"sv) && !open_tab(*url))
 +                active_view().load(*url);
 +        }
          if (chrome.take_open_settings())
              open_internal_page("about:einstellungen"sv);
          if (chrome.take_open_history()) // ZehOS patch ui-zehos-14: Strg+H
-@@ -1290,6 +1313,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+@@ -1290,6 +1318,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
      host.set_presentation(nullptr);
      host.on_open_blank_tab = nullptr;
      host.on_history_cleared = nullptr;
