@@ -23,11 +23,13 @@ LADYBIRD_VERSION = "0.0.0"
 # (Startwert 1920 minus frei nachher 1620 im Dauerlauf, driftanfaellig); der groesste gepaart gemessene Wert ist 276 MiB (gaebe 414).
 # Die PSS-Spitze (168 MiB) enthaelt Seitentabellen, Kernelstacks und Puffer nicht und taugt allein nicht. Der Kernel wertet
 # memory-mib bei nativen Paketen derzeit nicht aus; Messung in docs/superpowers/plans/2026-12-02-ladybird-n6-h2-kennzahlen.md.
-MEMORY_MIB = 450
+# N7-B Paket 3c (Lead 6.12.): Manifest-Wert 1536: Cosmos nutzt nur den groessten Speicherblock (VM 4096 MiB = 2048 nutzbar, ~1994 frei);
+# mit 2048 kaeme die Warnung #966 immer.
+MEMORY_MIB = 1536
 LADYBIRD_COMMIT = "6fba5b78a1043fe93b3451204e04dcc0e3bd983a"  # pkgs/ladybird/README.md, Quelle und Patches
 # N7-B2b: deutsche Fehlerseiten; ui-zehos-6-seiten.patch waehlt sie in GeneratedPagesLoader.cpp nach Fehlerart.
 # Seiten und Bild der K5-Bildprobe; css.html lädt die Schriften aus fonts/, img.html das Bild probe.png.
-IMAGE_PAGES = ("css.html", "js.html", "img.html", "probe.png", "link.html")
+IMAGE_PAGES = ("css.html", "js.html", "img.html", "probe.png", "link.html", "fs.html")
 ERROR_PAGES = ("fehler-ungueltig.html", "fehler-zertifikat.html", "fehler-nicht-erreichbar.html")
 RUNTIME_PACKAGES = ("musl", "libcxx", "openssl", "libcurl", "ca-certificates")
 
@@ -91,6 +93,12 @@ def zehos_pages(pages: Path, temporary: Path) -> dict[str, Path]:
     newtab = temporary / "newtab.html"
     newtab.write_text(text.replace("@LADYBIRD_COMMIT@", LADYBIRD_COMMIT[:8]), encoding="utf-8", newline="")
     result[f"{lagom}/about-pages/newtab.html"] = newtab
+    # N7-B Paket 3: eigene Einstellungsseite, als about:einstellungen vom Frontend (ApplicationWebUI) beantwortet.
+    result[f"{lagom}/about-pages/einstellungen.html"] = pages / "einstellungen.html"
+    # ui-zehos-13: about:absturz, vom Frontend nach einem WebContent-Absturz geladen.
+    result[f"{lagom}/about-pages/absturz.html"] = pages / "absturz.html"
+    # ui-zehos-14: deutscher Verlauf; ersetzt Ladybirds history.html, die Gegenseite ist das Frontend (ChromeHistoryPage.h).
+    result[f"{lagom}/about-pages/history.html"] = pages / "verlauf.html"
     return result
 
 
@@ -146,7 +154,7 @@ def package_set(work: Path, dejavu: Path, temporary: Path, *, with_frontend: boo
     if with_frontend:
         entry = f"{APP}/bin/ladybird-zehos"
         programs[entry] = work / "build/bin/ladybird-zehos"
-        dependencies.append("libzehos>=1.0.0-r1")
+        dependencies.append("libzehos>=1.1.0-r1")
         links["usr/bin/ladybird"] = "../lib/ladybird/bin/ladybird-zehos"
     if strip:
         programs = strip_programs(programs, temporary / "stripped", debug)

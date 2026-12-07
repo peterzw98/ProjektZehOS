@@ -17,6 +17,10 @@ internal static partial class LinuxSyscalls
             MemfdCreate = 319;
     }
 
+    /// <summary>#967: Aufrufe, die Puffer des Programms füllen, oft frisch belegte ohne Frame; nur für sie macht der Kernel vorher Platz.</summary>
+    internal static bool FillsUserBuffer(long number) => number is FileNr.Read or FileNr.Readv or FileNr.Pread64 or FileNr.Preadv
+        or Recvfrom or Recvmsg or MetaNr.Getdents64 or Getrandom;
+
     private static class FileErr
     {
         public const long EBADF = 9, EFAULT = 14, EEXIST = 17, ENOTDIR = 20, EISDIR = 21, EINVAL = 22, ESPIPE = 29, ERANGE = 34, EIO = 5;

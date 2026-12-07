@@ -67,7 +67,8 @@ if ([string]::IsNullOrWhiteSpace($IsoPath)) {
 }
 $resolvedIso = (Resolve-Path -LiteralPath $IsoPath -ErrorAction Stop).Path
 $cosmos = Get-Command cosmos -ErrorAction Stop
-$runArguments = @('run', '--iso', $resolvedIso, '--arch', 'x64', '--disk', "$diskPath,ahci")
+# QEMU (q35) teilt den RAM ab rund 2,8 GiB auf, Cosmos nutzt nur den groessten Block: 6144 MiB ergeben 4096 MiB nutzbar, 4096 nur 2048.
+$runArguments = @('run', '--iso', $resolvedIso, '--arch', 'x64', '--memory', '6144', '--disk', "$diskPath,ahci")
 if ($WaitForDebugger) {
     $runArguments += '--debug'
 }

@@ -8,7 +8,7 @@ Stand: 6. Dezember 2026 (N5-K Stufe 2, #867). Apps sind **native Linux-Programme
 - **Grafische Apps** zeichnen über `/dev/zehos` (Fenster, Tasten, Zeiger; Bibliothek `libzehos`, Header `zehos.h`) oder über SDL3 (Abschnitt unten). Sie starten aus dem Startmenü. Konsolenprogramme starten mit `run --pkg <id>` im Terminal.
 - **Rezepte** liegen unter `pkgs/<id>/`: `package.toml` (Bauumgebung und Quellen), `manifest.toml` (Paketfelder), `build.sh`. Beispiele: `pkgs/doom` (doomgeneric mit `libzehos`), `pkgs/classicube`, `pkgs/netsurf`, `pkgs/rechner`, `pkgs/toybox`, `pkgs/sdl3-beispiele`; Bibliotheken wie `pkgs/musl`, `pkgs/libzehos`, `pkgs/openssl`.
 - **Fähigkeiten** (`capability=` im Manifest) gibt der Kernel nur auf Wunsch: `net` (Netzwerk), `storage` (eigener Ordner `/save`), `files` (Home des Kontos, `~/.<id>` und `~/Downloads`). Ohne sie sieht das Programm nichts davon. Einzelheiten: [PACKAGE_FORMAT.md](PACKAGE_FORMAT.md#manifest) und [LINUX_ABI.md](LINUX_ABI.md).
-- **Abhängigkeiten:** `depends=musl>=…` und weitere Pakete nennt das Manifest; `pkg install` zieht sie nach. `memory-mib` begrenzt den Speicher des Programms (1–4096).
+- **Abhängigkeiten:** `depends=musl>=…` und weitere Pakete nennt das Manifest; `pkg install` zieht sie nach. `memory-mib` nennt den Speicherbedarf des Programms (1–4096); liegt weniger frei, warnt ZehOS vor dem Start, begrenzt aber nichts.
 
 ## Was der Kernel bietet und was nicht
 

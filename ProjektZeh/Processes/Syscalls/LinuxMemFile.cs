@@ -74,7 +74,7 @@ internal sealed class LinuxSharedFrame
 
     /// <summary>
     /// N6-H1: Anzahl der Prozessseiten, die den Frame abbilden (Linux: mapcount), für PSS in /proc/&lt;pid&gt;/smaps_rollup. Ändert sich
-    /// unter der Sperre von <see cref="Owner"/> (<see cref="LinuxMemFile.Acquire(long, bool, out bool)"/> und
+    /// unter der Sperre von <see cref="Owner"/> (<see cref="LinuxMemFile.Acquire(long, bool, out bool, out bool)"/> und
     /// <see cref="LinuxMemFile.Release"/>); /proc liest ihn ohne diese Sperre als Momentwert wie Linux' smaps.
     /// </summary>
     public int Mapped { get; set; }
@@ -723,15 +723,17 @@ internal sealed class LinuxMemFile : ILinuxFile, IZehosPixelSource
     /// SIGBUS) oder ohne Speicher. Fehlt der Frame, kommt ein genullter neu in die Datei. <paramref name="writable"/> (V32-P2): Die
     /// Prozessseite wird beschreibbar abgebildet; der Frame gilt dann als geschrieben.
     /// </summary>
-    internal LinuxSharedFrame? Acquire(long index, bool writable = false) => Acquire(index, writable, out _);
+    internal LinuxSharedFrame? Acquire(long index, bool writable = false) => Acquire(index, writable, out _, out _);
 
     /// <summary>
     /// Wie <see cref="Acquire(long, bool)"/>; <paramref name="noFrame"/> (V43-Review P2) meldet bei null, dass kein Frame mehr kam (Grenze
     /// des Erzeugers oder Kernel-Reserve) und nicht das Dateiende oder ein Lesefehler: Linux beendet dann mit SIGKILL statt SIGBUS.
+    /// <paramref name="frameShort"/> (#967): Der Frame fehlte dem Kernel, nicht der Grenze des Erzeugers; nur dann hilft Speicher anderer.
     /// </summary>
-    internal LinuxSharedFrame? Acquire(long index, bool writable, out bool noFrame)
+    internal LinuxSharedFrame? Acquire(long index, bool writable, out bool noFrame, out bool frameShort)
     {
         noFrame = false;
+        frameShort = false;
         lock (_gate)
         {
             long size = SizeLocked();
@@ -740,7 +742,7 @@ internal sealed class LinuxMemFile : ILinuxFile, IZehosPixelSource
                 return null;
             }
 
-            LinuxSharedFrame? f = FrameLocked(index, out noFrame);
+            LinuxSharedFrame? f = FrameLocked(index, out noFrame, out frameShort);
             if (f != null)
             {
                 f.Refs++;
@@ -771,11 +773,12 @@ internal sealed class LinuxMemFile : ILinuxFile, IZehosPixelSource
         }
     }
 
-    private LinuxSharedFrame? FrameLocked(long index) => FrameLocked(index, out _);
+    private LinuxSharedFrame? FrameLocked(long index) => FrameLocked(index, out _, out _);
 
-    private LinuxSharedFrame? FrameLocked(long index, out bool noFrame)
+    private LinuxSharedFrame? FrameLocked(long index, out bool noFrame, out bool frameShort)
     {
         noFrame = false;
+        frameShort = false;
         if (_table.TryGetValue(index, out LinuxSharedFrame? f))
         {
             return f;
@@ -793,6 +796,7 @@ internal sealed class LinuxMemFile : ILinuxFile, IZehosPixelSource
         {
             _budget?.Uncharge();
             noFrame = true;
+            frameShort = true;
             return null;
         }
 

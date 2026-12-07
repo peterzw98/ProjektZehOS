@@ -1,0 +1,75 @@
+diff --git a/UI/ZehOS/main.cpp b/UI/ZehOS/main.cpp
+index fe3764e5..a5ceafef 100755
+--- a/UI/ZehOS/main.cpp
++++ b/UI/ZehOS/main.cpp
+@@ -933,6 +933,9 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+     // die Seite fragt es mit "laden" ab und loest mit "neu_laden" (ohne Adresse) aus. Adressen aus der Seite oder ihrem Fragment
+     // zaehlen nie: sonst koennte eine fremde Seite about:absturz#file:///... oeffnen und die Sperre Web->file umgehen.
+     HashMap<u64, URL::URL> crash_targets;
++    // ZehOS patch ui-zehos-15: Views, die about:absturz laden, bis die Seite uebernommen ist (Commit). Stirbt der Ersatzprozess
++    // vorher, liefert crash_overlay_failed_url() wieder die alte Adresse; ohne diesen Merker luede der Tab endlos neu.
++    HashTable<u64> crash_page_loading;
+     auto is_crash_page = [](URL::URL const& url) { return url.scheme() == "about"sv && url.serialize_path() == "absturz"sv; };
+     // Nur die Absturzseite selbst (oberste Ebene ihres Tabs) mit gemerktem Ziel bekommt eine Antwort.
+     auto crash_view_of = [&](u64 id) -> Hub::View* {
+@@ -955,8 +958,10 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+             state.set("url"sv, crash_targets.get(view->view_id())->serialize());
+             WebView::ApplicationWebUI::find(id)->send_to_page("absturz"_string, state);
+         } else if (name == "neu_laden"sv) {
+-            // Das Ziel gilt einmal; ein zweites "neu_laden" findet keine Absturzseite mit Ziel mehr.
+-            view->load(crash_targets.take(view->view_id()).release_value());
++            // ZehOS patch ui-zehos-15: Das Ziel bleibt, bis der Tab eine andere Seite uebernimmt (Commit); scheitert das Laden
++            // und die Absturzseite bleibt stehen, wirkt ein zweiter Klick.
++            URL::URL target = *crash_targets.get(view->view_id());
++            view->load(target);
+             repaint = true;
+         }
+     });
+@@ -1006,14 +1011,25 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+             // Die View erst nach dem WebContent-Callback aus dem Hub entfernen.
+             pending_closes.append(id);
+         };
+-        view.on_top_level_navigation_commit = [&] { refresh(); };
++        view.on_top_level_navigation_commit = [&, origin = &view] {
++            // ZehOS patch ui-zehos-15: Mit dem Commit ist die Absturzseite uebernommen (Merker weg); jede andere Seite beendet
++            // auch das Ziel, nicht erst on_load_finish.
++            auto id = origin->view_id();
++            crash_page_loading.remove(id);
++            if (!is_crash_page(origin->url()))
++                crash_targets.remove(id);
++            refresh();
++        };
+         view.on_browser_history_traversal_complete = [&] { refresh(); };
+         view.on_web_content_crashed = [&, origin = &view](auto) {
+             // ZehOS patch ui-zehos-13: deutsche Absturzseite statt weisser Flaeche. Stuerzt die Absturzseite selbst ab, bleibt
+             // der Tab stehen (kein erneutes Laden, sonst Endlosschleife). Neu laden bieten wir nur fuer http, https und file an.
+             auto failed_address = origin->crash_overlay_failed_url();
+             auto failed = URL::Parser::basic_parse(failed_address.bytes_as_string_view());
+-            if (failed.has_value() && is_crash_page(*failed)) {
++            // ZehOS patch ui-zehos-15: auch stehen bleiben, wenn der Prozess vor dem Commit von about:absturz starb.
++            auto crash_page_was_loading = crash_page_loading.remove(origin->view_id());
++            if (crash_page_was_loading || (failed.has_value() && is_crash_page(*failed))) {
++                crash_targets.remove(origin->view_id());
+                 refresh();
+                 repaint = true;
+                 return;
+@@ -1022,8 +1038,10 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+                 crash_targets.set(origin->view_id(), failed.release_value());
+             else
+                 crash_targets.remove(origin->view_id());
+-            if (auto page = URL::Parser::basic_parse("about:absturz"sv); page.has_value())
++            if (auto page = URL::Parser::basic_parse("about:absturz"sv); page.has_value()) {
++                crash_page_loading.set(origin->view_id());
+                 origin->load(*page);
++            }
+             refresh();
+             repaint = true;
+         };
+@@ -1125,6 +1143,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+             views.remove(command.index);
+             opener_ids.remove(closed->view_id());
+             crash_targets.remove(closed->view_id());
++            crash_page_loading.remove(closed->view_id());
+             if (command.index < active)
+                 --active;
+             application->destroy_view(closed->view_id());

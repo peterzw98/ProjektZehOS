@@ -44,10 +44,12 @@ namespace ProjektZeh.Tests
     [TestClass]
     public sealed class AppNetworkConnectorTests
     {
+        // Grosszuegige Obergrenze: der erste TLS-Handshake im Prozess (SChannel-Kaltstart) kann auf ausgelasteten CI-Runnern
+        // Sekunden dauern; ein Erfolg kehrt sofort zurueck, nur ein echter Fehler wartet so lange.
         private static void WaitFor(Func<bool> ready)
         {
             var clock = Stopwatch.StartNew();
-            while (!ready() && clock.ElapsedMilliseconds < 5000) Thread.Sleep(10);
+            while (!ready() && clock.ElapsedMilliseconds < 30000) Thread.Sleep(10);
             Assert.IsTrue(ready(), "Netzwerkzustand wurde nicht rechtzeitig erreicht.");
         }
 

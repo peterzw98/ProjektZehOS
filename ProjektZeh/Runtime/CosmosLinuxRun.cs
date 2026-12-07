@@ -30,13 +30,10 @@ namespace ProjektZeh.Runtime;
 /// </summary>
 internal static unsafe class CosmosLinuxRun
 {
-    /// <summary>Speicher je Programm (Frames), danach endet ein Seitenfehler mit Abbruch.</summary>
-    private const ulong MaxBytes = 512UL << 20;
-
     /// <summary>
     /// V43: Seiten, die Nutzer-Frames dem Kernel lassen (<see cref="UserPageTable.ReservedPages"/>): ein Achtel des Speichers,
     /// mindestens 64 MiB, höchstens 128 MiB. Ohne Reserve nahmen die Frames aller Programme (Ladybird: mehrere Prozesse je bis
-    /// <see cref="MaxBytes"/>) dem Kernel-Heap die letzte Seite, und der Kernel hielt mit OutOfMemoryException an; mit ihr
+    /// <see cref="LinuxRunLimits.ProcessMaxBytes"/>) dem Kernel-Heap die letzte Seite, und der Kernel hielt mit OutOfMemoryException an; mit ihr
     /// scheitert der Seitenfehler oder mmap des Programms.
     /// </summary>
     private const ulong ReserveMinPages = (64UL << 20) / AddressSpaceMap.PageSize;
@@ -430,7 +427,8 @@ internal static unsafe class CosmosLinuxRun
                 // Review 862 Punkt 16: Lesen und Hashen (bis 128 MiB) und Laden macht der Thread des Laufs, nicht die Shell auf der
                 // Ereignisschleife; Fehler dort erscheinen als Statuszeile der Sitzung.
                 HomeGrant? shellHome = PrepareHome(lease, exe, caller, out string? shellNotice);
-                ResultErr started = StartPackageForeground(lease, resolved.Value.Path, argv, envp, shellHome, PrepareSave(lease, exe, caller), shell, packages, shellNotice);
+                ResultErr started = StartPackageForeground(lease, resolved.Value.Path, argv, envp, shellHome, PrepareSave(lease, exe, caller), shell, packages,
+                    JoinNotices(MemoryNotice(lease, exe), shellNotice));
                 if (started.IsOK())
                 {
                     lease = null; // gehoert jetzt dem Lauf
@@ -447,9 +445,9 @@ internal static unsafe class CosmosLinuxRun
             }
 
             HomeGrant? home = PrepareHome(lease, exe, caller, out string? notice);
-            if (notice != null)
+            if (JoinNotices(MemoryNotice(lease, exe), notice) is string shown)
             {
-                output.WriteLine(notice);
+                output.WriteLine(shown);
             }
 
             ILinuxFileStore store = MountHome(packageRoot, home, ref envp);
@@ -848,6 +846,8 @@ internal static unsafe class CosmosLinuxRun
             // Auch der /save-Pfad des Aufrufers hier auf der Hauptschleife: Konto und Einhängezustand ändern sich nur dort. Im Lambda
             // liefe PrepareSave erst im Thread des Laufs, und eine Ausnahme dort ließe busy und die Bindung belegt.
             SavePlan? save = PrepareSave(owned, "/" + path, caller);
+            // Vor dem Start: danach gehört die Lease dem Lauf, und er belegt schon Speicher.
+            notice = JoinNotices(MemoryNotice(owned, "/" + path), notice);
             new Thread(() => LoadAndRun(owned, path, windows, home, save, packages)).Start();
             started = true;
             // Das Programm läuft ohne Home trotzdem; ein Text lässt das Menü offen und zeigt ihn in der Statuszeile (Befund 24).
@@ -1196,6 +1196,21 @@ internal static unsafe class CosmosLinuxRun
         return 0;
     }
 
+    /// <summary>#966: Warnung, wenn der freie Speicher ohne die Kernel-Reserve unter <c>memory-mib</c> des Pakets liegt; Hauptschleife, vor dem Start.</summary>
+    private static string? MemoryNotice(ProjektZeh.Packages.PackageIndexLease lease, string exePath)
+    {
+        ulong free = UserPageTable.FreePages, reserved = KernelReservePages;
+        return LinuxMemoryNotice.Low((free > reserved ? free - reserved : 0) * AddressSpaceMap.PageSize >> 20, PackageOf(exePath, lease)?.MemoryMiB);
+    }
+
+    private static ulong KernelReservePages => Math.Clamp(UserPageTable.TotalPages / 8, ReserveMinPages, ReserveMaxPages);
+
+    // Kinder erben den Wert (fork, vfork, execve).
+    private static ulong ProcessMaxBytes =>
+        LinuxRunLimits.ProcessMaxBytes(UserPageTable.TotalPages * AddressSpaceMap.PageSize, KernelReservePages * AddressSpaceMap.PageSize);
+
+    private static string? JoinNotices(string? first, string? second) => first == null ? second : second == null ? first : first + " " + second;
+
     /// <summary>Setzt die Kernel-Reserve (<see cref="ReserveMinPages"/>) beim ersten Programm; Threadkontext, vor jedem Prozess.</summary>
     private static void ReserveKernelPages()
     {
@@ -1204,11 +1219,11 @@ internal static unsafe class CosmosLinuxRun
             return;
         }
 
-        ulong pages = Math.Clamp(UserPageTable.TotalPages / 8, ReserveMinPages, ReserveMaxPages);
+        ulong pages = KernelReservePages;
         UserPageTable.ReservedPages = pages;
         Serial("[linux-run] Kernel-Reserve " + (pages * AddressSpaceMap.PageSize >> 20).ToString() + " MiB, frei "
             + (UserPageTable.FreePages * AddressSpaceMap.PageSize >> 20).ToString() + " von "
-            + (UserPageTable.TotalPages * AddressSpaceMap.PageSize >> 20).ToString() + " MiB");
+            + (UserPageTable.TotalPages * AddressSpaceMap.PageSize >> 20).ToString() + " MiB, Grenze je Prozess " + (ProcessMaxBytes >> 20).ToString() + " MiB");
     }
 
     /// <summary>Entfernt freigewordene Paketversionen. Ein Fehler oder eine Ausnahme laesst sie liegen und wird nur protokolliert: Der Start (auch im finally) darf daran nicht scheitern. Bekannte Grenze: Die Bereinigung ist nicht unterbrechbar; ein Strg+C waehrend sie laeuft, wird erst danach sichtbar (Pruefung von <c>Cancelled</c> nach dem Lesen).</summary>
@@ -1796,7 +1811,7 @@ internal static unsafe class CosmosLinuxRun
             return;
         }
 
-        var process = new LinuxUserProcess(new CosmosUserPages(table), run.Terminal, Pid, MaxBytes, Host, fileSystem)
+        var process = new LinuxUserProcess(new CosmosUserPages(table), run.Terminal, Pid, ProcessMaxBytes, Host, fileSystem)
         {
             ExePath = run.ExePath,
             StartPath = run.StartPath,
@@ -1954,7 +1969,14 @@ internal static unsafe class CosmosLinuxRun
             b.Start.Rsp = child.StackPointer;
         }
 
-        if (!TakeSlot(run, b))
+        // #967: Zwischen beiden Prüfungen kann ein anderer Thread den eben frei gewordenen Speicher nehmen; dann noch einmal Platz machen.
+        bool taken = false;
+        for (int i = 0; i < 3 && !taken && process.ReclaimForThread(KernelStackFits); i++)
+        {
+            taken = TakeSlot(run, b);
+        }
+
+        if (!taken)
         {
             return false;
         }
@@ -1986,8 +2008,7 @@ internal static unsafe class CosmosLinuxRun
     /// </summary>
     private static bool TakeSlot(Running run, Bridge b)
     {
-        ulong reserved = UserPageTable.ReservedPages;
-        if (reserved != 0 && UserPageTable.FreePages < reserved + KernelStackPages)
+        if (!KernelStackFits())
         {
             return false;
         }
@@ -2008,6 +2029,19 @@ internal static unsafe class CosmosLinuxRun
             Interlocked.Increment(ref run.KernelThreads);
             return true;
         }
+    }
+
+    private static bool KernelStackFits() => FreeAboveReserve(KernelStackPages);
+
+    /// <summary>#967: 1 MiB über der Reserve für die Seiten, in die ein Aufruf schreibt; die meisten brauchen höchstens ein paar.</summary>
+    private const ulong CallPages = (1UL << 20) / AddressSpaceMap.PageSize;
+
+    private static bool CallFits() => FreeAboveReserve(CallPages);
+
+    private static bool FreeAboveReserve(ulong pages)
+    {
+        ulong reserved = UserPageTable.ReservedPages;
+        return reserved == 0 || UserPageTable.FreePages >= reserved + pages;
     }
 
     private static void ReleaseSlot(Running run, Bridge b)
@@ -2210,6 +2244,12 @@ internal static unsafe class CosmosLinuxRun
             // für SIGPIPE und den Neustart. Kopie, weil Dispatch die Argumente ändern darf.
             SyscallArgs call = ToRegs(frame).ToSyscallArgs();
             var args = call;
+            me.Process.WaitForOomVictim(call.Number); // #967
+            if (!CallFits())
+            {
+                me.Process.MakeRoomForCall(call.Number, CallFits);
+            }
+
             long takenBefore = me.Process.SignalsTaken;
             long result = LinuxSyscalls.Dispatch(ref args, me.Process);
 #if ZEHOS_LINUX_RUN_PROBE
@@ -2423,6 +2463,15 @@ internal static unsafe class CosmosLinuxRun
         process.StartThread = child => StartChild(run, table, process, child);
         process.OnThreadExit = (_, code) => UserMode.LeaveCurrent((ulong)code);
         process.OnSignalPending = target => RequestSignalWork(run, process, target);
+        process.OnOomVictim = (victim, frames) => Serial("LINUXRUN OOM pid " + victim.Pid + " " + victim.ExePath + " "
+            + (frames * (long)AddressSpaceMap.PageSize >> 20) + " MiB privat, angefordert von pid " + process.Pid + " " + process.ExePath + ", frei "
+            + (UserPageTable.FreePages * AddressSpaceMap.PageSize >> 20) + " MiB, Reserve "
+            + (UserPageTable.ReservedPages * AddressSpaceMap.PageSize >> 20) + " MiB");
+        process.OnMemoryLimit = (frames, files) => Serial("LINUXRUN LIMIT pid " + process.Pid + " " + process.ExePath + " "
+            + (frames * (long)AddressSpaceMap.PageSize >> 20) + " MiB privat, " + (files * (long)AddressSpaceMap.PageSize >> 20)
+            + " MiB memfd, Grenze " + (process.MaxBytes >> 20) + " MiB je Prozess"
+            + ((ulong)(frames + files) * AddressSpaceMap.PageSize < process.MaxBytes ? ", erreicht vom Erzeuger einer fremden memfd" : "") + ", frei "
+            + (UserPageTable.FreePages * AddressSpaceMap.PageSize >> 20) + " MiB");
         process.StartVfork = (child, stack) => StartVfork(run, child, stack);
         process.CreatePages = () =>
         {
@@ -2754,7 +2803,8 @@ internal static unsafe class CosmosLinuxRun
 
         // Abbruch (Zeitlimit, Strg+C) während eines Fehlers: kein Handler mehr und keine Ausnahme melden, der Lauf endet als Abbruch (sonst
         // meldete Describe eine Ausnahme, etwa bei einem Handler, der den Befehl endlos wiederholt).
-        if (run.Cancelled)
+        // #967: Ebenso in einem Prozess, der schon beendet ist (etwa das Opfer des Speichermangels): sein Status steht fest.
+        if (run.Cancelled || (outOfMemory && me.Process.ExitCode != null))
         {
             return 0;
         }

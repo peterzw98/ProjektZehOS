@@ -97,10 +97,10 @@ class LadybirdTestRepoTests(unittest.TestCase):
         self.assertEqual(fields["entry"], entry)
         self.assertIn(entry, fields["exec"])
         self.assertIn(entry, programs)
-        self.assertIn("libzehos>=1.0.0-r1", fields["depends"])
+        self.assertIn("libzehos>=1.1.0-r1", fields["depends"])
         self.assertEqual(fields["link"]["usr/bin/ladybird"], "../lib/ladybird/bin/ladybird-zehos")
         self.assertEqual(fields["memory-mib"], self.builder.MEMORY_MIB)
-        self.assertEqual(self.builder.MEMORY_MIB, 450)
+        self.assertEqual(self.builder.MEMORY_MIB, 1536)
 
     def test_input_fixture_installs_form_and_link_target_together(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -142,6 +142,7 @@ class LadybirdTestRepoTests(unittest.TestCase):
             newtab = root / "source/Base/res/ladybird/about-pages/newtab.html"
             newtab.parent.mkdir(parents=True)
             newtab.write_text("upstream", encoding="utf-8")
+            (newtab.parent / "history.html").write_text("upstream", encoding="utf-8")
             for subdir in ("build", "web"):
                 (root / "build/vcpkg_installed/x64-linux/share/pdfjs" / subdir).mkdir(parents=True)
             package = self.builder.package_set(root, root, root)
@@ -153,6 +154,9 @@ class LadybirdTestRepoTests(unittest.TestCase):
                 self.assertEqual(page.name, f"fehler-{kind}.html")
                 self.assertTrue(page.is_file())
             text = resources[f"{destination}/about-pages/newtab.html"].read_text(encoding="utf-8")
+        self.assertEqual(resources[f"{destination}/about-pages/einstellungen.html"].name, "einstellungen.html")
+        # ui-zehos-14: verlauf.html ersetzt Ladybirds about:history.
+        self.assertEqual(resources[f"{destination}/about-pages/history.html"].name, "verlauf.html")
         self.assertIn("Ladybird 6fba5b78 auf ZehOS", text)
         self.assertNotIn("@LADYBIRD_COMMIT@", text)
         self.assertNotIn("upstream", text)

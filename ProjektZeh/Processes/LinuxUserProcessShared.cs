@@ -154,19 +154,20 @@ internal sealed partial class LinuxUserProcess : ILinuxSharedMemory
 
             // #735 Review P2-1: Der Frame kann schon da sein (kein AllocateFrame, das die Kernel-Reserve prüft), das Abbilden legt aber
             // vielleicht Seitentabellen an, die Cosmos ohne Reserve nimmt. Ist die Reserve erreicht, Speichermangel wie ohne Frame.
-            if (!TablesMayGrow())
+            if (!TablesMayGrow() || !EntryFits(_frames) || !EntryFits(_shared))
             {
                 return 0;
             }
 
             // V32-P2: beschreibbar abgebildet zählt als geschrieben (nur solche Seiten gehen in die Datei zurück).
-            LinuxSharedFrame? f = r.Mem.Acquire(r.FirstIndex + (long)((page - r.Start) / Page), access == MapAccess.ReadWrite, out bool noFrame);
+            LinuxSharedFrame? f = r.Mem.Acquire(r.FirstIndex + (long)((page - r.Start) / Page), access == MapAccess.ReadWrite,
+                out bool noFrame, out bool frameShort);
             if (f == null)
             {
                 // V43-Review P2: Ohne Frame (Grenze, Kernel-Reserve) SIGKILL wie bei privaten Seiten; nur hinter dem Dateiende oder bei
                 // einem Lesefehler SIGBUS (V30-P3).
                 _noFrame |= noFrame;
-                _frameShort |= noFrame;
+                _frameShort |= frameShort;
                 busError = !noFrame;
                 return 0;
             }

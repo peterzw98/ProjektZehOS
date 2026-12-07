@@ -99,10 +99,10 @@ Grenzen (Review V2, bewusst offen):
   (Frames und Abbildung). Beim Laden bekommen nur Seiten mit Dateibytes und der vorbereitete Teil des Stacks einen Frame; alle anderen (.bss, übriger Stack,
   `brk`, `mmap`) entstehen genullt beim ersten Zugriff (Seitenfehler oder Kernelzugriff über `IUserMemory`, der dieselben Rechte prüft und alles oder nichts kopiert).
   `mprotect` behält Frame und Inhalt (auch über `PROT_NONE`). `PROT_WRITE|PROT_EXEC` scheitert (W^X: `mmap` `-ENOMEM`, `mprotect` `-ENOMEM`; Abweichung von Linux, bewusst; ein JIT wie der von LibJS wechselt eine Abbildung per `mprotect` zwischen RW und RX, Abschnitt „W^X und ausführbarer Speicher (N7-A1)“).
-  Anonyme Abbildungen ab 16 TiB (`MmapBase`), `brk` wächst bis an die nächste Belegung; höchstens 512 MiB Frames je Prozess, darüber Abbruch.
-  Grenze (#735 P3-2, offen): Die Frames der Seitentabellen zählen nicht gegen die 512 MiB. Cosmos legt sie beim Abbilden selbst an (`PageTables`, ohne
+  Anonyme Abbildungen ab 16 TiB (`MmapBase`), `brk` wächst bis an die nächste Belegung; die Frames je Prozess sind begrenzt (nächster Punkt).
+  Grenze (#735 P3-2, offen): Die Frames der Seitentabellen zählen nicht gegen die Grenze je Prozess. Cosmos legt sie beim Abbilden selbst an (`PageTables`, ohne
   Kernel-Reserve) und gibt leere Tabellen erst mit der ganzen Tabelle am Prozessende frei. Dicht belegter Speicher braucht etwa 1/512 dazu; wer Seiten
-  verstreut abbildet (auch nach `munmap` an immer neuen Adressen), sammelt Tabellen ohne lebende Frames, die die 512 MiB nicht begrenzen. Gebremst werden
+  verstreut abbildet (auch nach `munmap` an immer neuen Adressen), sammelt Tabellen ohne lebende Frames, die sie nicht begrenzt. Gebremst werden
   sie nur durch die Kernel-Reserve (V43): Ein neuer Nutzer-Frame entsteht nur, solange mehr als die Reserve frei ist; ein Abbilden ohne neuen Frame
   (geteilter Frame von memfd oder Datei, Seitenfehler auf einen vorhandenen, nicht abgebildeten Frame, etwa im `fork`-Kind nach `PROT_NONE`, und
   `mprotect`) nur, solange mehr als die Reserve plus drei Seiten frei sind (#735 Review P2-1; sonst Seitenfehler als Speichermangel, SIGKILL, und
@@ -110,6 +110,42 @@ Grenzen (Review V2, bewusst offen):
   gleichzeitige Seitenfehler mehrerer Threads oder Prozesse können je bis zu drei Tabellen in die Reserve legen. Ob der Kernel nach dem Füllen bis an die
   Reserve bedienbar bleibt, ist nicht im Gast geprüft (kein Gastprogramm treibt Tabellen bis dorthin). Die Tabellen in die Grenze je Prozess einzurechnen
   braucht einen Cosmos-Patch.
+- Grenze je Prozess (#973, `LinuxRunLimits.ProcessMaxBytes`, Hosttests `LinuxThreadsTests` und `LinuxOomTests`): private Seiten und die Frames seiner memfds
+  zusammen höchstens die Hälfte des Speichers ohne Kernel-Reserve, mindestens 512 MiB. Das sind 512 MiB bis 1152 MiB nutzbarem Speicher (wie vor #973), 1196 MiB
+  bei 2521 und 1984 MiB bei 4096 MiB (QEMU q35 mit 6144 MiB). Kinder erben den Wert. Ein Seitenfehler darüber endet mit SIGKILL, auch bei freiem Speicher; davor steht einmal je
+  Prozess `LINUXRUN LIMIT pid …` mit Prozess, privaten Seiten, memfd-Frames, Grenze und freiem Speicher im seriellen Protokoll. Liegt der Prozess selbst darunter, nennt die
+  Zeile den Erzeuger einer fremden memfd als Grund; die Zahlen bleiben die des Anforderers. Schreibt der Kernel in
+  einem Aufruf in eine neue Seite, bekommt das Programm an der Grenze stattdessen `-EFAULT`, ohne diese Zeile.
+  Die Grenze bleibt neben Reserve und Opferauswahl (nächster Punkt), weil die Auswahl memfd-Frames nicht zählt und den ersten Prozess nie nimmt: Beide könnten sonst
+  zuerst alle anderen Prozesse des Laufs verdrängen. Mehrere Prozesse zusammen begrenzt sie nicht, dafür sind Reserve und Auswahl da.
+  Der Kernel führt die Seiten eines Prozesses in einer Liste, die sich beim Wachsen verdoppelt und dafür bei großen Prozessen zusammenhängende Blöcke von
+  vielen MiB braucht. Fehlt ein solcher Block, gilt das vor dem Belegen des Frames als Speichermangel (nächster Punkt), obwohl noch Frames frei sein können.
+  Gemessen mit Ladybird 0.0.0-r2 (6. Dezember 2026, QEMU/KVM, 4 vCPUs, 6144 MiB, maximiert, Diagnose in Schritten von 32 MiB), private Seiten von WebContent nach dem ersten Laden: test.de 191,
+  spiegel.de 287, en.wikipedia.org/wiki/Berlin 320, youtube.com 383 bis 415, de.wikipedia.org/wiki/Deutschland 384 MiB; die memfds zählen beim Compositor
+  (63 bis 66 MiB). Neuladen erhöht den Wert: Deutschland erreichte beim zweiten Mal 576 MiB und endete mit der alten Grenze bei 512 MiB, während 1669 MiB frei waren.
+- Speichermangel (#967, `LinuxOom.cs`, Hosttests `LinuxOomTests`): Bekommt ein Seitenfehler auch nach einer Speichersammlung keinen Frame, weil nur noch die
+  Kernel-Reserve frei ist, beendet der Kernel mit SIGKILL den Blattprozess des Laufs mit den meisten privaten Seiten (wie der OOM-Killer von Linux nach
+  Speicher). Der Anforderer schläft in Scheiben von 10 ms, bis dessen Speicher frei ist, und wiederholt den Seitenfehler; er hält dabei keine Sperre. Frei sind
+  die Frames erst, wenn alle Threads des Opfers den Ring 3 verlassen haben. Endet schon ein Prozess, wartet der Anforderer auf ihn, statt einen zweiten zu
+  beenden. Nie gewählt werden der erste Prozess (sein Ende beendet den Lauf) und Prozesse mit laufenden Kindern. Frames einer memfd zählen nicht mit: Sie leben
+  weiter, solange ein anderer Prozess sie hält. Die serielle Zeile `LINUXRUN OOM pid …` nennt Opfer, Anforderer, freien Speicher und Reserve.
+  Wie vorher endet der Anforderer selbst mit SIGKILL, wenn er der größte ist, wenn es kein Opfer gibt, wenn nach 500 Scheiben (mindestens 5 s) kein Frame da ist
+  oder wenn die Grenze des Prozesses (bei einer memfd die ihres Erzeugers) erreicht ist.
+  Gemessen mit Ladybird 0.0.0-r2 (6. Dezember 2026, QEMU/KVM, 4 vCPUs, 1 GiB, bis sechs Tabs, maximiert), private Seiten: WebContent mit Seite 150 bis 250 MiB, ohne
+  Seite etwa 40 MiB; Compositor höchstens 53, `ladybird-zehos` 60 (erster Prozess), RequestServer 19, ImageDecoder 7 MiB. Alle Dienste sind Kinder des ersten
+  Prozesses, die Größe allein unterscheidet also. Eine Zusage ist das nicht: Sind nur leere Tabs offen, kann der Compositor der größte sein.
+  Grenzen: `/proc/<pid>/oom_score_adj` gibt es nicht; Ladybird setzt es nicht. Von den Systemaufrufen machen nur
+  zwei Arten Platz, beide mit höchstens einem Opfer je Versuch und nie mit dem eigenen Prozess: `clone` für den Kernelstapel eines Threads (bis zu drei Versuche)
+  und Aufrufe, die Puffer des Programms füllen (`read`, `readv`, `pread64`, `preadv`, `recvfrom`, `recvmsg`, `getdents64`, `getrandom`), an ihrem Anfang, wenn
+  weniger als 1 MiB über der Reserve frei ist (`MakeRoomForCall`). Half eine Sammlung oder ein Opfer, macht für 250 ms kein Aufruf des Laufs mehr Platz; kam
+  niemand in Frage, pausiert dieser Prozess eine Sekunde. Ein Aufruf, der beginnt, während ein Prozess endet, wartet vorher auf dessen Speicher, außer
+  `munmap`, `madvise` und `exit`. Gibt der Prozess ihn nicht her, gilt die Frist von 500 Scheiben für ihn einmal, danach wartet kein Aufruf mehr auf ihn.
+  `-EFAULT` beim Schreiben in eine neue Seite bleibt möglich: bei allen anderen Aufrufen, in der Pause, wenn der Speicher erst während des Aufrufs ausgeht,
+  wenn der Aufruf mehr als den Abstand braucht oder es kein Opfer gibt; `fork` und `execve` können nahe der Reserve weiter mit `-EAGAIN` oder `-ENOMEM` scheitern.
+  `fork` kopiert jede private Seite sofort (kein Copy-on-write). Ein großer Prozess kann den Speicher damit bis an die Reserve füllen; braucht dann ein anderer Prozess eine
+  Seite, kann die Auswahl einen unbeteiligten treffen, auch wenn das `fork` danach scheitert. Mit der höheren Grenze je Prozess (#973) sind solche Kopien größer.
+  Mit 512 MiB bleibt Ladybird offen, aber ohne Nutzen: Es startet beendete WebContent-Prozesse neu, und sie werden wieder Opfer, solange der Browser offen
+  ist. Die Zahl wächst deshalb mit der Laufzeit (37 bis 89 Opfer in den ersten Minuten); alle Tabs blieben leer.
 - Deskriptoren 0–2: `TerminalDescriptor` schreibt zeilenweise ins Terminal (UTF-8 erst am Zeilenende, Zeilen über 4096 Bytes werden geteilt); weitere Nummern sind Dateien (V8).
   Lesen (fd 0) über `LinuxTerminalSession`: Enter-Zeilen des Fensters mit `\n`, Strg+D Eingabeende; ohne Sitzung (Gastprobe) leer wie `/dev/null`.
   Wartet das Programm auf Eingabe, wird die angefangene Zeile (`> `) zur Eingabeaufforderung im Fenster. Ausgabe: ANSI-Folgen fallen weg (auch ESC mit
