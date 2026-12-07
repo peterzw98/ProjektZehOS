@@ -22,8 +22,11 @@ internal sealed class AccountService
     private const int MaximumMetadataLength = 1024 * 1024;
     private static readonly string[] AdministrativeCommands = ["user", "security", "disk", "update", "chperm", "reboot", "shutdown"];
     private static readonly string[] UnrestrictableCommands = ["login", "logout", "chperm"];
-    private readonly Dictionary<string, bool> administratorCommands = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, Account> accounts = new(StringComparer.OrdinalIgnoreCase);
+    // Aendern und Speichern nur unter StorageLock (#926). Ein Dateiauftrag ausserhalb der Hauptschleife aendert beide nur ueber Lock
+    // (gescheitertes Speichern); Lock ersetzt sie deshalb, statt sie zu leeren, und die Hauptschleife liest ohne Sperre.
+    private Dictionary<string, bool> administratorCommands = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, Account> accounts = new(StringComparer.OrdinalIgnoreCase);
+    // Eigene innerste Sperre (lock (sessions)): Ein neues Terminal soll nicht auf die Platte warten.
     private readonly List<UserSession> sessions = [];
     private readonly FileService metadata;
     /// <summary>Tests: Ersetzen der Kontendatei mit scheiternden Dateioperationen (Review #862, Befund 4).</summary>
@@ -76,7 +79,8 @@ internal sealed class AccountService
 
     /// <summary>
     /// Nach jedem erfolgreichen Speichern der Kontendatei (Etappe 4.3: Root-Marker fresh wird danach auf ready gesetzt).
-    /// Fehler des Rueckrufs aendern das Speicherergebnis nicht; der Rueckruf meldet sie selbst.
+    /// Fehler des Rueckrufs aendern das Speicherergebnis nicht; der Rueckruf meldet sie selbst. Er laeuft unter StorageLock, auch auf dem
+    /// Thread eines Dateiauftrags, und darf dort auf keinen anderen Thread warten.
     /// </summary>
     public Action? Saved { get; set; }
 
@@ -115,20 +119,20 @@ internal sealed class AccountService
     public UserSession CreateSession()
     {
         var session = new UserSession();
-        sessions.Add(session);
+        lock (sessions) sessions.Add(session);
         return session;
     }
 
-    public void ReleaseSession(UserSession session) { session.Logout(); sessions.Remove(session); }
+    public void ReleaseSession(UserSession session) { lock (sessions) { session.Logout(); sessions.Remove(session); } }
 
-    public ResultErr Load()
+    public ResultErr Load() => StorageLock.Run(() =>
     {
         // Vorher und nachher: LoadCore ruft Lock() und kann den Einbindezustand (IsDataMounted) zwischendurch aendern.
         lockedReason = null;
         var result = LoadCore();
         lockedReason = null;
         return result;
-    }
+    });
 
     private ResultErr LoadCore()
     {
@@ -189,7 +193,7 @@ internal sealed class AccountService
         return () =>
         {
             var apply = work();
-            return () => NeedsSetup ? apply() : FileAccessControl.Denied();
+            return () => StorageLock.Run(() => NeedsSetup ? apply() : FileAccessControl.Denied());
         };
     }
 
@@ -201,7 +205,7 @@ internal sealed class AccountService
         return () =>
         {
             string encoded = hasher.Hash(password);
-            return () =>
+            return () => StorageLock.Run(() =>
             {
                 if (!IsReady || !accounts.TryGetValue(name, out var current) || !ReferenceEquals(current, account) ||
                     actor.UserId == null || (account.Id != actor.UserId && !IsAdmin(actor))) return FileAccessControl.Denied();
@@ -209,12 +213,12 @@ internal sealed class AccountService
                 if (tryBeginWrite != null && writer == null) return WriteBlocked();
                 accounts[name] = account with { PasswordHash = encoded };
                 return Save();
-            };
+            });
         };
     }
 
     /// <summary>Loescht ein fremdes Konto; seine Eintraege gehen an den ausfuehrenden Administrator.</summary>
-    public ResultErr DeleteUser(UserSession actor, string name)
+    public ResultErr DeleteUser(UserSession actor, string name) => StorageLock.Run(() =>
     {
         if (!IsAdmin(actor) || !accounts.TryGetValue(name, out var target)) return FileAccessControl.Denied();
         // Der Ausfuehrende ist selbst Administrator; damit bleibt immer mindestens einer erhalten.
@@ -224,10 +228,11 @@ internal sealed class AccountService
         if (tryBeginWrite != null && writer == null) return WriteBlocked();
         accounts.Remove(name);
         Access.RemoveUser(target.Id, actor.UserId!);
-        foreach (var session in sessions)
-            if (session.UserId == target.Id) session.Logout();
+        lock (sessions)
+            foreach (var session in sessions)
+                if (session.UserId == target.Id) session.Logout();
         return Save();
-    }
+    });
 
     /// <summary>
     /// Prueft die Befehlstabelle. Ohne geladene Konten bleiben Einrichtung, Recovery und Energieaktionen erreichbar;
@@ -240,7 +245,7 @@ internal sealed class AccountService
         return ResultErr.CreateFailure(ResultCode.Failure, $"{command}: Zugriff verweigert, nur fuer Administratoren.");
     }
 
-    public ResultErr SetCommandAccess(UserSession actor, string command, bool administrator)
+    public ResultErr SetCommandAccess(UserSession actor, string command, bool administrator) => StorageLock.Run(() =>
     {
         if (!IsAdmin(actor)) return FileAccessControl.Denied();
         foreach (string fixedCommand in UnrestrictableCommands)
@@ -250,7 +255,7 @@ internal sealed class AccountService
         if (tryBeginWrite != null && writer == null) return WriteBlocked();
         administratorCommands[command] = administrator;
         return SaveCommands();
-    }
+    });
 
     public Func<ResultErr> PrepareLogin(UserSession session, string name, string password)
         => LoginWork(session, name, password)();
@@ -266,13 +271,13 @@ internal sealed class AccountService
             // Unbekannte Namen rechnen gleich lange, damit die Antwortzeit keine Kontonamen verraet.
             bool matches = PasswordHasher.Verify(password, account?.PasswordHash ?? UnknownAccountHash);
             bool valid = account != null && matches;
-            return () =>
+            return () => StorageLock.Run(() =>
             {
                 if (!valid || !IsReady || !accounts.TryGetValue(name, out var current) || !ReferenceEquals(current, account) ||
                     session.Generation != generation) return FileAccessControl.Denied();
                 session.Login(account!.Id, account.Name, account.Administrator, Home(account.Name));
                 return ResultErr.CreateSuccess();
-            };
+            });
         };
     }
 
@@ -286,7 +291,7 @@ internal sealed class AccountService
         return () =>
         {
             string encoded = hasher.Hash(password);
-            return () =>
+            return () => StorageLock.Run(() =>
             {
             // Erst Rechte und Kontozustand erneut pruefen (ohne Dateisystemzugriff), dann die Home-Topologie vor jeder
             // Pruefung mit System.IO (folgt Links) und vor dem Speichern.
@@ -303,7 +308,7 @@ internal sealed class AccountService
             var saved = Save();
             if (!saved.IsOK()) return saved;
             return CreateHome(name);
-            };
+            });
         };
     }
 
@@ -316,7 +321,7 @@ internal sealed class AccountService
         return () =>
         {
             string encoded = hasher.Hash(password);
-            return () =>
+            return () => StorageLock.Run(() =>
             {
             // Vor jeder Mutation, auch wenn die Platte erst nach dem Boot (disk use) eingebunden wurde.
             using var writer = tryBeginWrite?.Invoke();
@@ -356,11 +361,11 @@ internal sealed class AccountService
             if (!created.IsOK()) return created;
             actor.Login(account.Id, name, true, Home(name));
             return ResultErr.CreateSuccess();
-            };
+            });
         };
     }
 
-    public ResultErr Grant(UserSession actor, string path, string name, FilePermission permission)
+    public ResultErr Grant(UserSession actor, string path, string name, FilePermission permission) => StorageLock.Run(() =>
     {
         if (!IsReady || actor.UserId == null || (!IsAdmin(actor) && !Access.IsOwner(path, actor.UserId)) ||
             !Access.Contains(path) || !accounts.TryGetValue(name, out var target)) return FileAccessControl.Denied();
@@ -368,9 +373,9 @@ internal sealed class AccountService
         if (tryBeginWrite != null && writer == null) return WriteBlocked();
         Access.Grant(path, target.Id, permission);
         return Save();
-    }
+    });
 
-    public ResultErr Adopt(UserSession actor, string path, string ownerName)
+    public ResultErr Adopt(UserSession actor, string path, string ownerName) => StorageLock.Run(() =>
     {
         if (!IsAdmin(actor) || !Access.IsManagedPath(path) || Access.Contains(path) || !accounts.TryGetValue(ownerName, out var owner)) return FileAccessControl.Denied();
         using var writer = tryBeginWrite?.Invoke();
@@ -380,7 +385,7 @@ internal sealed class AccountService
         { return ResultErr.CreateFromException(exception); }
         Access.Assign(path, owner.Id);
         return Save();
-    }
+    });
 
     public bool IsAdmin(UserSession actor) => IsReady && actor.IsAdministrator && actor.UserId != null;
 
@@ -405,15 +410,17 @@ internal sealed class AccountService
 
     private string? lockedReason;
 
-    public void Lock()
+    public void Lock() => StorageLock.Run(() =>
     {
         lockedReason = null;
         Access.Lock();
-        accounts.Clear();
-        administratorCommands.Clear();
-        foreach (string command in AdministrativeCommands) administratorCommands[command] = true;
-        foreach (var session in sessions) session.Logout();
-    }
+        accounts = new(StringComparer.OrdinalIgnoreCase);
+        var commands = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        foreach (string command in AdministrativeCommands) commands[command] = true;
+        administratorCommands = commands;
+        lock (sessions)
+            foreach (var session in sessions) session.Logout();
+    });
 
     private static ResultErr WriteBlocked() => ResultErr.CreateFailure(ResultCode.Failure, MigrationWriteGate.BusyMessage);
 
@@ -427,7 +434,7 @@ internal sealed class AccountService
     /// Aenderung bleibt (zurueck bleibt eine verwaiste .zehos-*.bak mit dem Altstand). Ist der Stand unklar (<see cref="ReplaceState.Unclear"/>,
     /// die Kontendatei kann fehlen), sperrt Save immer; die Meldung nennt den Pfad der Sicherung.
     /// </param>
-    private ResultErr Save(bool lockWhenFull = true, bool lockOnWriteFailure = true)
+    private ResultErr Save(bool lockWhenFull = true, bool lockOnWriteFailure = true) => StorageLock.Run(() =>
     {
         var text = new StringBuilder(Header);
         foreach (var account in accounts.Values)
@@ -452,7 +459,7 @@ internal sealed class AccountService
             Saved?.Invoke();
         }
         return result;
-    }
+    });
 
     private ResultErr SaveCommands()
     {

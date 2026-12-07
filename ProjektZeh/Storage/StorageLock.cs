@@ -28,6 +28,7 @@ namespace ProjektZeh.Storage;
 internal static class StorageLock
 {
     private static readonly object Gate = new();
+    private static int waiters;
 
     /// <summary>Ab dieser Warte- oder Haltezeit meldet die Sperre den Aufrufer (Diagnose, kein Abbruch).</summary>
     internal static TimeSpan SlowThreshold { get; set; } = TimeSpan.FromSeconds(2);
@@ -38,6 +39,23 @@ internal static class StorageLock
     /// <summary>Groesster Abschnitt je Sperre beim Lesen grosser Dateien; der Hauptthread wartet so hoechstens Millisekunden.</summary>
     public const int ChunkBytes = 1024 * 1024;
 
+    /// <summary>
+    /// Block je Sperre beim Kopieren (#926): 1 MiB liess den Desktop messbar laenger warten, 64 KiB brachte keinen Gewinn.
+    /// </summary>
+    public const int CopyChunkBytes = 256 * 1024;
+
+    /// <summary>Wartet gerade ein Thread auf die Sperre?</summary>
+    internal static bool HasWaiters => Volatile.Read(ref waiters) > 0;
+
+    /// <summary>
+    /// Zwischen zwei Abschnitten einer langen Operation: Die Sperre ist nicht fair, ohne diese Pause nimmt derselbe Thread sie sofort
+    /// wieder. Ruft ein Aufrufer die Operation unter gehaltener Sperre auf, geschieht nichts (Warten gaebe sie nicht frei).
+    /// </summary>
+    internal static void YieldToWaiters()
+    {
+        if (HasWaiters && !IsHeldByCurrentThread) Thread.Sleep(1);
+    }
+
     /// <summary>Haelt der aktuelle Thread die Sperre?</summary>
     public static bool IsHeldByCurrentThread => Monitor.IsEntered(Gate);
 
@@ -46,8 +64,10 @@ internal static class StorageLock
     {
         ArgumentNullException.ThrowIfNull(operation);
         long requested = Stopwatch.GetTimestamp();
+        Interlocked.Increment(ref waiters);
         lock (Gate)
         {
+            Interlocked.Decrement(ref waiters);
             long entered = Stopwatch.GetTimestamp();
             try
             {
@@ -78,7 +98,9 @@ internal static class StorageLock
     public static Scope Enter([CallerMemberName] string caller = "", [CallerFilePath] string file = "")
     {
         long requested = Stopwatch.GetTimestamp();
+        Interlocked.Increment(ref waiters);
         Monitor.Enter(Gate);
+        Interlocked.Decrement(ref waiters);
         return new Scope(requested, Stopwatch.GetTimestamp(), caller, file);
     }
 
