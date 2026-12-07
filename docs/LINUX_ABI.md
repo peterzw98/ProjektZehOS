@@ -120,6 +120,9 @@ Grenzen (Review V2, bewusst offen):
   zuerst alle anderen Prozesse des Laufs verdrängen. Mehrere Prozesse zusammen begrenzt sie nicht, dafür sind Reserve und Auswahl da.
   Der Kernel führt die Seiten eines Prozesses in einer Liste, die sich beim Wachsen verdoppelt und dafür bei großen Prozessen zusammenhängende Blöcke von
   vielen MiB braucht. Fehlt ein solcher Block, gilt das vor dem Belegen des Frames als Speichermangel (nächster Punkt), obwohl noch Frames frei sein können.
+  Dasselbe gilt für die Tabelle einer memfd (#974; `write` meldet dann `-ENOSPC` wie ohne Frame).
+  `munmap`, `mprotect`, `madvise` und das Verkleinern mit `brk` schlagen die Seiten kleiner Bereiche einzeln nach; erst ab 1/32 der Kapazität der Liste gehen sie
+  über alle Seiten des Prozesses (#974).
   Gemessen mit Ladybird 0.0.0-r2 (6. Dezember 2026, QEMU/KVM, 4 vCPUs, 6144 MiB, maximiert, Diagnose in Schritten von 32 MiB), private Seiten von WebContent nach dem ersten Laden: test.de 191,
   spiegel.de 287, en.wikipedia.org/wiki/Berlin 320, youtube.com 383 bis 415, de.wikipedia.org/wiki/Deutschland 384 MiB; die memfds zählen beim Compositor
   (63 bis 66 MiB). Neuladen erhöht den Wert: Deutschland erreichte beim zweiten Mal 576 MiB und endete mit der alten Grenze bei 512 MiB, während 1669 MiB frei waren.
@@ -129,8 +132,14 @@ Grenzen (Review V2, bewusst offen):
   die Frames erst, wenn alle Threads des Opfers den Ring 3 verlassen haben. Endet schon ein Prozess, wartet der Anforderer auf ihn, statt einen zweiten zu
   beenden. Nie gewählt werden der erste Prozess (sein Ende beendet den Lauf) und Prozesse mit laufenden Kindern. Frames einer memfd zählen nicht mit: Sie leben
   weiter, solange ein anderer Prozess sie hält. Die serielle Zeile `LINUXRUN OOM pid …` nennt Opfer, Anforderer, freien Speicher und Reserve.
-  Wie vorher endet der Anforderer selbst mit SIGKILL, wenn er der größte ist, wenn es kein Opfer gibt, wenn nach 500 Scheiben (mindestens 5 s) kein Frame da ist
-  oder wenn die Grenze des Prozesses (bei einer memfd die ihres Erzeugers) erreicht ist.
+  Kein Opfer ist ein Prozess mit weniger als 1 MiB privater Seiten (#974): Das ist weniger als der Abstand zur Reserve, unter dem Aufrufe Platz machen. Hat ein Opfer
+  seinen Speicher abgegeben, endet im ganzen Lauf 250 ms lang kein weiteres; Anforderer warten so lange und versuchen es weiter. Hängt ein Prozess beim Beenden, wartet
+  ein Anforderer 500 Scheiben (mindestens 5 s) auf ihn; danach zählt er für niemanden mehr, und die Auswahl nimmt den nächsten (#974).
+  Sind Frames frei und fehlt nur der zusammenhängende Block für eine Seitenliste oder memfd-Tabelle, endet je Seitenfehler höchstens ein anderer Prozess (#974): Was er
+  freigibt, sind verstreute Seiten; reichen die des größten nicht für den Block, reichen die eines kleineren erst recht kaum. Danach endet der Anforderer.
+  Das kann auch der erste Prozess sein und damit der Lauf.
+  Wie vorher endet der Anforderer selbst mit SIGKILL, wenn er der größte ist, wenn es kein Opfer gibt, wenn nach 1000 Scheiben (mindestens 10 s, eine Frist für einen
+  hängenden Prozess und eine für das nächste Opfer) kein Frame da ist oder wenn die Grenze des Prozesses (bei einer memfd die ihres Erzeugers) erreicht ist.
   Gemessen mit Ladybird 0.0.0-r2 (6. Dezember 2026, QEMU/KVM, 4 vCPUs, 1 GiB, bis sechs Tabs, maximiert), private Seiten: WebContent mit Seite 150 bis 250 MiB, ohne
   Seite etwa 40 MiB; Compositor höchstens 53, `ladybird-zehos` 60 (erster Prozess), RequestServer 19, ImageDecoder 7 MiB. Alle Dienste sind Kinder des ersten
   Prozesses, die Größe allein unterscheidet also. Eine Zusage ist das nicht: Sind nur leere Tabs offen, kann der Compositor der größte sein.

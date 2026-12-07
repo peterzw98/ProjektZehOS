@@ -161,13 +161,14 @@ internal sealed partial class LinuxUserProcess : ILinuxSharedMemory
 
             // V32-P2: beschreibbar abgebildet zählt als geschrieben (nur solche Seiten gehen in die Datei zurück).
             LinuxSharedFrame? f = r.Mem.Acquire(r.FirstIndex + (long)((page - r.Start) / Page), access == MapAccess.ReadWrite,
-                out bool noFrame, out bool frameShort);
+                out bool noFrame, out bool frameShort, out bool tableShort);
             if (f == null)
             {
                 // V43-Review P2: Ohne Frame (Grenze, Kernel-Reserve) SIGKILL wie bei privaten Seiten; nur hinter dem Dateiende oder bei
                 // einem Lesefehler SIGBUS (V30-P3).
                 _noFrame |= noFrame;
                 _frameShort |= frameShort;
+                _blockShort |= tableShort && TablesMayGrow();
                 busError = !noFrame;
                 return 0;
             }
