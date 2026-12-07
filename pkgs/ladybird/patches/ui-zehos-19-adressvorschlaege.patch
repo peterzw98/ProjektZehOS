@@ -1,5 +1,5 @@
 diff --git a/UI/ZehOS/Chrome.cpp b/UI/ZehOS/Chrome.cpp
-index 39d83d32..89856d5b 100644
+index ea0c6dff..00cbad43 100644
 --- a/UI/ZehOS/Chrome.cpp
 +++ b/UI/ZehOS/Chrome.cpp
 @@ -247,8 +247,12 @@ bool Chrome::handle_key(Hub::View& view, Web::KeyEvent const& event)
@@ -56,7 +56,7 @@ index 39d83d32..89856d5b 100644
  }
  
  bool Chrome::handle_tab_key(Web::KeyEvent const& event, TabCommand& command)
-@@ -1531,4 +1541,186 @@ void Chrome::paint_find(u32* pixels, int width, int rows, int stride) const
+@@ -1551,4 +1561,186 @@ void Chrome::paint_find(u32* pixels, int width, int rows, int stride) const
      Icons::draw(canvas, Icons::Icon::Close, close.x + 6, close.y + 6, theme.muted);
  }
  
@@ -244,7 +244,7 @@ index 39d83d32..89856d5b 100644
 +
  }
 diff --git a/UI/ZehOS/Chrome.h b/UI/ZehOS/Chrome.h
-index c8aed1a1..a85fde8a 100644
+index c7c8bac5..415bcfa9 100644
 --- a/UI/ZehOS/Chrome.h
 +++ b/UI/ZehOS/Chrome.h
 @@ -8,6 +8,7 @@

@@ -28,14 +28,14 @@ index 4902694a..1e7245cd 100644
  }
  
 diff --git a/UI/ZehOS/Chrome.cpp b/UI/ZehOS/Chrome.cpp
-index 2abdeb39..3382b33e 100644
+index 2abdeb39..88c33ded 100644
 --- a/UI/ZehOS/Chrome.cpp
 +++ b/UI/ZehOS/Chrome.cpp
 @@ -144,6 +144,12 @@ bool Chrome::handle_key(Hub::View& view, Web::KeyEvent const& event)
      // Im Vollbild gehoert die Tastatur der Seite.
      if (m_bar.hidden())
          return false;
-+    // ZehOS patch ui-zehos-17: Esc schliesst das Kontextmenue; jede andere Taste schliesst es und wirkt wie sonst.
++    // ZehOS patch ui-zehos-17: jede Taste schliesst das Kontextmenue; Esc (nur falls es ankommt) wird verbraucht, alle anderen wirken wie sonst.
 +    if (context_menu_open()) {
 +        close_context_menu();
 +        if (key == Key_Escape)
@@ -228,7 +228,7 @@ index 2abdeb39..3382b33e 100644
 +
  }
 diff --git a/UI/ZehOS/Chrome.h b/UI/ZehOS/Chrome.h
-index 9906f18a..5f3ae256 100644
+index 9906f18a..fcf52dde 100644
 --- a/UI/ZehOS/Chrome.h
 +++ b/UI/ZehOS/Chrome.h
 @@ -10,7 +10,9 @@
@@ -247,8 +247,8 @@ index 9906f18a..5f3ae256 100644
      bool handle_mouse(Hub::View&, int x, int y, u8 zehos_event_type, u8 buttons);  // true: y < height()
 -    bool editing() const { return m_bar.editing(); }                               // offene Zeile <=> Zeigerfang
 +    // Offene Zeile <=> Zeigerfang: nur mit Fang gibt ZehOS das erste Esc an die Anwendung (README, N6-E3).
-+    // ZehOS patch ui-zehos-17: auch bei offenem Kontextmenue, damit Esc es schliesst.
-+    bool editing() const { return m_bar.editing() || context_menu_open(); }
++    // ZehOS patch ui-zehos-17: das Kontextmenue faengt den Zeiger nicht (Fang versteckt den Mauszeiger), es schliesst per Klick daneben.
++    bool editing() const { return m_bar.editing(); }
      bool take_redraw();
      // N7-B Paket 6: Vollbild (F11) und Zwischenablage der Adresszeile. Ohne Leiste ist height() 0; main.cpp ruft nach set_hidden die Seitengroesse neu ab.
      void set_hidden(bool);
