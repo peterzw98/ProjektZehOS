@@ -697,9 +697,9 @@ Ein erster Desktoplauf je mit 1, 2 und 4 vCPUs scheiterte am Ersatzprogramm (VMw
 | WHPX mit 1, 2 und 4 CPUs | QEMU unter Windows | hier nicht gefahren; Ergebnis des anderen Teams auf demselben Kopf in der Tabelle „WHPX“ oben (`reboot` mit 2 und 4 CPUs fehlgeschlagen) |
 | Alle Zellen | VMware unter Windows, echte Hardware, AMD | **nicht geprüft** |
 
-**Befunde (1 und 2 offen, 3 behoben):**
+**Befunde (1 und 3 behoben, 2 offen):**
 
-1. **Die VMware-USB-Maus fällt aus** (#989). Beim wiederholten Ziehen eines Fensters (25 Zeigerschritte je Zug, per VNC) bleibt der Zeiger nach einigen Zügen stehen und kommt nicht wieder; die Tastatur läuft weiter, eine neue VNC-Verbindung hilft nicht. In 8 von 11 Läufen mit Zeigerprüfung (lokales Skript) war der Zeiger nach 4 bis 107 Zügen tot, mit 1 und 4 vCPUs, auch ohne jede Last (1 vCPU: nach 4 Zügen, 4 vCPUs: nach 107). Ohne Ausfall blieben ein Lauf mit 2 vCPUs (120 Züge) und zwei mit 4 vCPUs (je 40). Gegenprobe QEMU/KVM mit USB-Tablet: 1 und 4 CPUs je 120 Züge, dazu dreimal 40, ohne Ausfall. Ob der xHCI-Weg im Gast oder das VMware-Gerät stehen bleibt, ist nicht eingegrenzt; mit der echten Maus im VMware-Fenster ist es nicht geprüft.
+1. **Die VMware-USB-Maus fällt aus** (#989). Beim wiederholten Ziehen eines Fensters (25 Zeigerschritte je Zug, per VNC) bleibt der Zeiger nach einigen Zügen stehen und kommt nicht wieder; die Tastatur läuft weiter, eine neue VNC-Verbindung hilft nicht. In 8 von 11 Läufen mit Zeigerprüfung (lokales Skript) war der Zeiger nach 4 bis 107 Zügen tot, mit 1 und 4 vCPUs, auch ohne jede Last (1 vCPU: nach 4 Zügen, 4 vCPUs: nach 107). Ohne Ausfall blieben ein Lauf mit 2 vCPUs (120 Züge) und zwei mit 4 vCPUs (je 40). Gegenprobe QEMU/KVM mit USB-Tablet: 1 und 4 CPUs je 120 Züge, dazu dreimal 40, ohne Ausfall. **Behoben, Einzelheiten unter [xHCI: leerer Interrupt](#xhci-leerer-interrupt-hält-die-usb-maus-an-989-7-dezember-2026).** Mit der echten Maus im VMware-Fenster ist es nicht geprüft.
 2. **Ladybird: „Unable to resolve host“ unter VMware** (#990). In 4 von 4 Läufen mit dem DNS der VMware-NAT scheiterten 5 bis 26 Abrufe nach 5 s, im Lauf mit `net static` und DNS `1.1.1.1` 12 (dazu 10-mal „Unable to connect“). Unter QEMU/KVM mit demselben ISO und derselben Platte 0 in 3 Läufen. Seiten erscheinen dann als „Server nicht erreichbar“ oder ohne Stil. Das Tabskript wertet das nicht als Fehler. Auffällig: `E1000EDriver` meldet unter VMware `no line, polling every 10 ms` (QEMU: `line 11`) und hat 32 Empfangsdeskriptoren. Pings vom Host verlieren einzeln und mit 10 parallelen Strömen nichts, mit 30 Strömen 35 % und mit 60 Strömen 65 %. Ein überlaufender Empfangsring ist damit naheliegend, als Ursache der DNS-Ausfälle aber nicht bewiesen.
 3. **`scripts/start-vmware.ps1` lieferte kein Netz** (behoben: Das Skript setzt jetzt `ethernet0.virtualDev = "e1000e"`). Ohne `ethernet0.virtualDev` wählt VMware für `other-64` die Karte `vlance`; ZehOS meldet `Adapter=0`. Mit `ethernet0.virtualDev = "e1000e"` steht das Netz (`Adapter=1`, DHCP). So liefen alle Netzzellen oben und die Installationsläufe; Desktop, Thread, SMP und Recovery liefen mit dem Profil ohne diese Zeile.
 
@@ -710,6 +710,25 @@ Ein erster Desktoplauf je mit 1, 2 und 4 vCPUs scheiterte am Ersatzprogramm (VMw
 - **Echte Hardware** (H1 bis H3 unten): normales, Thread- und Recovery-ISO auf einen USB-Stick schreiben, per UEFI ohne Secure Boot starten, CPU-Modell und Firmware notieren. Installer, Update und Rückfall nur auf einer **leeren** Platte; die Installation löscht sie. Danach Ladybird aus dem Katalog.
 - **AMD:** Ring-3-ISO (`-p:ZehOSUserModeProbe=true`) unter KVM auf einem AMD-Rechner mit `scripts/test-user-mode-probe.py --cpu host`, zusätzlich auf der Hardware selbst.
 - **Maus:** im VMware-Fenster mit der echten Maus ein Fenster mehrere Minuten ziehen (Befund 1). **Doom** für Zeile 1 aus `pkgs/doom` bauen und den Handtest mit Augenschein wiederholen.
+
+## xHCI: leerer Interrupt hält die USB-Maus an (#989, 7. Dezember 2026)
+
+**Ursache (Cosmos 3.0.97-zehos.6-smp.22, Fehler im Treiber, nicht in VMware).** Mit jedem Interrupt setzt der xHCI-Controller Event Handler Busy (EHB, Bit 3 der ERDP) und meldet nichts mehr, bis der Treiber das Bit löscht. `XhciState.DrainEvents` schreibt die ERDP aber nur, wenn es Ereignisse fand (`if (consumed)`). Trifft ein Ereignis ein, während der Handler noch liest, nimmt dieser Durchlauf es mit, und der zugehörige Interrupt findet danach einen leeren Ring. EHB bleibt dann für immer gesetzt. Die Tastatur hängt am PS/2-Weg und läuft weiter.
+
+**Messung im Gast (VMware, Diagnosebau, Register und Ringe jede Sekunde).** Beim Ausfall: Controller läuft (`USBCMD=5`, `USBSTS=10`), Endpoint `Running`, keine Recovery, kein Transferfehler, im Event-Ring stehen unabgeholte Berichte, `IMAN.IP=0`, `EHB=1`, der Interruptzähler steht. VMware hat also weiter geliefert, der Gast wurde nur nicht mehr geweckt. Ein Zähler für leere Interrupts stand in den drei Läufen mit Ausfall (1 vCPU: Zug 107 und 108, 4 vCPUs: Zug 109) auf 1 und in den zwei Läufen ohne Ausfall (je 200 Züge) auf 0. EHB nach 20 s einmal von Hand gelöscht: Die wartenden Berichte kamen sofort an.
+
+**Umweg in ZehOS:** `CosmosXhciInterruptPlug` ersetzt `XhciState.OnInterrupt` und löscht EHB auch nach einem leeren Interrupt (Entscheidung in `XhciEventHandler`, Hosttest). Er gilt für jeden xHCI-Controller und kostet zwei Registerlesezugriffe je Interrupt. Vorschlag für den Branch `cosmos`: in `DrainEvents` die Bedingung zu `if (consumed || context is not null)` ändern, danach den Plug entfernen. Nicht gebaut und nicht gemessen.
+
+**Nachweis** (VMware Workstation 26.0.1, Linux, 4096 MiB, per VNC, Fenster ziehen mit 25 Schritten je Zug, meist fünf bis acht VMs zugleich):
+
+| Stand | 1 vCPU | 4 vCPUs |
+| --- | --- | --- |
+| ohne Korrektur (`master` `5f8312cc8` und Diagnosebauten), 120 oder 200 Züge | 4 von 6 Läufen mit Ausfall (Zug 107, 108, 136, 153) | 1 von 6 mit Ausfall (Zug 109) |
+| mit Korrektur, je 200 Züge | 5/5 ohne Ausfall | 5/5 ohne Ausfall |
+| mit Korrektur und Zähler, je 400 Züge | 1/1, darin 2 leere Interrupts überstanden | 1/1, 0 leere Interrupts |
+| Gegenprobe QEMU/KVM mit Korrektur, je 120 Züge und `test-desktop-guest.py` | 1/1 und 1/1 | 1/1 und 1/1 |
+
+Nicht geprüft: echte Maus im VMware-Fenster, VMware unter Windows, USB-Massenspeicher am xHCI, echte Hardware.
 
 ## Mehrere CPUs: Plattformmatrix (E7-E, Zwischenstand 20. November 2026)
 
