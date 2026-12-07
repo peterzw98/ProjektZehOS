@@ -1,0 +1,687 @@
+diff --git a/Services/Hub/Application.cpp b/Services/Hub/Application.cpp
+index 2a810adc..68789b80 100644
+--- a/Services/Hub/Application.cpp
++++ b/Services/Hub/Application.cpp
+@@ -379,6 +379,8 @@ void Application::did_clear_history_since(UnixDateTime since) const
+ {
+     if (auto* ui = ConnectionFromUI::the())
+         ui->async_app_did_clear_history_since(since);
++    else if (m_host) // ZehOS patch ui-zehos-14: clear_browsing_data loescht auch den Verlauf des Frontends.
++        m_host->did_clear_history_since(since);
+ }
+ 
+ void Application::quit_for_signal()
+diff --git a/Services/Hub/Application.h b/Services/Hub/Application.h
+index 86a5c1fe..2429aba8 100644
+--- a/Services/Hub/Application.h
++++ b/Services/Hub/Application.h
+@@ -10,6 +10,7 @@
+ #include <LibCore/Promise.h>
+ #include <LibMain/Main.h>
+ #include <LibWebView/Application.h>
++#include <LibWebView/HistoryVisitTransition.h>
+ #include <LibWebView/MicrophoneAuthorizer.h>
+ #include <LibWebView/NotificationBackend.h>
+ #include <LibWebView/PictureInPictureWindow.h>
+@@ -33,6 +34,10 @@ public:
+     // dann bleibt die prozessinterne Ablage.
+     virtual bool set_clipboard_text(StringView) { return false; }
+     virtual Optional<ByteString> clipboard_text() { return {}; }
++    // ZehOS patch ui-zehos-14: Verlauf fuer ein Frontend ohne UI-Prozess (sonst gehen Besuche verloren). Leer: kein Verlauf.
++    virtual void did_visit_page(URL::URL const&, Optional<String> const&, WebView::HistoryVisitTransition) { }
++    virtual void did_change_visited_page_title(URL::URL const&, String const&) { }
++    virtual void did_clear_history_since(UnixDateTime) { }
+     virtual Optional<String> ui_font_family() const = 0;
+     virtual Web::CSS::PreferredColorScheme interface_color_scheme() const = 0;
+     virtual Optional<String> system_font_family() const = 0;
+@@ -57,6 +62,8 @@ class Application final : public WebView::Application {
+ public:
+     // The host is going away, and takes no more calls.
+     void detach_from_host() { m_host = nullptr; }
++    // ZehOS patch ui-zehos-14: Die Views melden Besuche ohne UI-Prozess an den Host.
++    ApplicationHost* host() const { return m_host; }
+ 
+     View& create_view(View::InitialState, Optional<WebView::CanonicalTraversable&> = {});
+     void destroy_view(u64 view_id);
+diff --git a/Services/Hub/View.cpp b/Services/Hub/View.cpp
+index 44cb2d83..4902694a 100644
+--- a/Services/Hub/View.cpp
++++ b/Services/Hub/View.cpp
+@@ -793,12 +793,16 @@ void View::did_visit_page(URL::URL const& url, Optional<String> const& title, We
+ {
+     if (auto* ui = ConnectionFromUI::the())
+         ui->async_view_visited_page(view_id(), url, title, transition);
++    else if (auto* host = Application::the().host()) // ZehOS patch ui-zehos-14
++        host->did_visit_page(url, title, transition);
+ }
+ 
+ void View::did_change_visited_page_title(URL::URL const& url, String const& title)
+ {
+     if (auto* ui = ConnectionFromUI::the())
+         ui->async_view_visited_page_title_change(view_id(), url, title);
++    else if (auto* host = Application::the().host()) // ZehOS patch ui-zehos-14
++        host->did_change_visited_page_title(url, title);
+ }
+ 
+ }
+diff --git a/UI/ZehOS/CMakeLists.txt b/UI/ZehOS/CMakeLists.txt
+index d6f64b0d..ea9ef88b 100644
+--- a/UI/ZehOS/CMakeLists.txt
++++ b/UI/ZehOS/CMakeLists.txt
+@@ -2,4 +2,4 @@ find_library(ZEHOS_WINDOW_LIBRARY NAMES zehos REQUIRED)
+ find_package(Freetype REQUIRED)
+ add_executable(ladybird-zehos main.cpp Chrome.cpp)
+ target_include_directories(ladybird-zehos PRIVATE "${LADYBIRD_SOURCE_DIR}/Services")
+-target_link_libraries(ladybird-zehos PRIVATE hubservice LibCore LibGfx LibMain LibURL LibWebView Freetype::Freetype "${ZEHOS_WINDOW_LIBRARY}")
++target_link_libraries(ladybird-zehos PRIVATE hubservice LibCore LibDatabase LibGfx LibMain LibURL LibWebView Freetype::Freetype "${ZEHOS_WINDOW_LIBRARY}")
+diff --git a/UI/ZehOS/Chrome.cpp b/UI/ZehOS/Chrome.cpp
+index ea955078..43d3ca4c 100644
+--- a/UI/ZehOS/Chrome.cpp
++++ b/UI/ZehOS/Chrome.cpp
+@@ -18,9 +18,8 @@
+ 
+ namespace ZehOS {
+ 
+-namespace {
+-
+-std::string bookmark_home()
++// Profilordner fuer Lesezeichen, Einstellungen und Verlauf (ZehOS patch ui-zehos-14: gemeinsam, vorher bookmark_home).
++std::string profile_home()
+ {
+     auto const& profile = Hub::Application::profile();
+     if (profile.is_temporary() || profile.identifier() != WebView::DEFAULT_PROFILE_NAME)
+@@ -32,6 +31,8 @@ std::string bookmark_home()
+     return std::string(path);
+ }
+ 
++namespace {
++
+ std::string bookmark_url(URL::URL const& url)
+ {
+     auto serialized = url.serialize();
+@@ -60,11 +61,11 @@ protected:
+ }
+ 
+ Chrome::Chrome(ChromeLevel level)
+-    : m_bookmarks(bookmark_home(), [](std::string_view title, std::string_view url) {
++    : m_bookmarks(profile_home(), [](std::string_view title, std::string_view url) {
+         return Utf8View(StringView(title.data(), title.size())).validate()
+             && URL::Parser::basic_parse({ url.data(), url.size() }).has_value();
+     })
+-    , m_settings(bookmark_home())
++    , m_settings(profile_home())
+     , m_font([]() -> std::unique_ptr<Draw::Font> {
+         auto font = std::make_unique<Draw::FreeTypeFont>("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 13);
+         if (font->ok())
+@@ -169,6 +170,12 @@ bool Chrome::handle_key(Hub::View& view, Web::KeyEvent const& event)
+             m_open_settings = true;
+         return true;
+     }
++    // ZehOS patch ui-zehos-14: Strg+H oeffnet about:history (main.cpp).
++    if (m_bar.level() == ChromeLevel::P3 && key == Key_H && modifiers == Mod_Ctrl) {
++        if (!event.repeat)
++            m_open_history = true;
++        return true;
++    }
+     if (m_bar.level() == ChromeLevel::P3 && key == Key_D && modifiers == Mod_Ctrl) {
+         if (!event.repeat)
+             toggle_bookmark(view);
+diff --git a/UI/ZehOS/Chrome.h b/UI/ZehOS/Chrome.h
+index 6da34c62..56cefae8 100644
+--- a/UI/ZehOS/Chrome.h
++++ b/UI/ZehOS/Chrome.h
+@@ -18,6 +18,9 @@
+ 
+ namespace ZehOS {
+ 
++// HOME des Standardprofils unter /home/ (Lesezeichen, Einstellungen, Verlauf in ~/.ladybird); leer bei temporaerem oder fremdem Profil.
++std::string profile_home();
++
+ class Chrome : private WebView::FileDownloaderObserver {
+ public:
+     explicit Chrome(ChromeLevel);
+@@ -40,6 +43,7 @@ public:
+     bool settings_writable() const { return m_settings.writable(); }
+     Settings::Result set_setting(std::string_view key, std::string_view value);
+     bool take_open_settings() { return std::exchange(m_open_settings, false); }  // Menue "Einstellungen" oder Strg+Komma
++    bool take_open_history() { return std::exchange(m_open_history, false); }    // ZehOS patch ui-zehos-14: Strg+H
+     void paint(u32* pixels, int width, int rows, int stride) const;                // Zeilen 0 .. height()-1, Sprechblase darunter
+ 
+     // Ergaenzungen zum Plan: Ladebalken weiterschalten (16-ms-Takt des Frontends) und Zeile schliessen (ZEHOS_EV_RESET).
+@@ -91,6 +95,7 @@ private:
+     bool m_fullscreen_toggle { false };
+     bool m_dark { false };  // Einstellung "design"; Strg+Umschalt+D schaltet um und speichert
+     bool m_open_settings { false };
++    bool m_open_history { false };
+     bool m_menu_open { false };
+     int m_menu_x { -1 };
+     int m_menu_y { -1 };
+diff --git a/UI/ZehOS/ChromeHistory.h b/UI/ZehOS/ChromeHistory.h
+new file mode 100644
+index 00000000..661735be
+--- /dev/null
++++ b/UI/ZehOS/ChromeHistory.h
+@@ -0,0 +1,207 @@
++/* SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++
++// ZehOS patch ui-zehos-14: Verlauf im ZehOS-Frontend (= Hub-Prozess), Ablauf wie UI/Qt/Application.cpp (create_history_store),
++// aber in ~/.ladybird/History.db (XDG_DATA_HOME liegt im Arbeitsspeicher) und mit Rueckfall auf einen Verlauf je Sitzung.
++// Nur im Hauptthread benutzen (Hub-Ereignisschleife).
++
++#include "ChromeHistoryRules.h"
++#include <AK/ByteString.h>
++#include <AK/Format.h>
++#include <AK/NonnullOwnPtr.h>
++#include <AK/OwnPtr.h>
++#include <AK/RefPtr.h>
++#include <AK/Time.h>
++#include <LibDatabase/Database.h>
++#include <LibURL/URL.h>
++#include <LibWebView/FaviconStore.h>
++#include <LibWebView/HistoryStore.h>
++#include <cerrno>
++#include <initializer_list>
++#include <string>
++#include <sys/stat.h>
++#include <unistd.h>
++
++namespace ZehOS {
++
++class History {
++public:
++    enum class Mode {
++        Persistent,   // ~/.ladybird/History.db
++        NoProfile,    // temporaeres oder fremdes Profil, kein HOME unter /home, --disable-sql-database
++        Unavailable,  // Oeffnen, Migrieren oder Aufraeumen gescheitert, Schema einer neueren Ladybird-Version
++        TooLarge,     // History.db (+ -wal) ueber HistoryRules::max_database_bytes; Datei bleibt unangetastet
++    };
++
++    // home: Ergebnis von ZehOS::profile_home() (leer = kein dauerhaftes Profil).
++    History(std::string const& home, bool sql_enabled)
++    {
++        if (home.empty() || !sql_enabled) {
++            fall_back(Mode::NoProfile);
++            return;
++        }
++        m_directory = ByteString::formatted("{}/.ladybird", StringView(home.data(), home.size()));
++        auto database_path = ByteString::formatted("{}/History.db", m_directory);
++        auto wal_path = ByteString::formatted("{}-wal", database_path);
++        if (HistoryRules::too_large(file_size(database_path), file_size(wal_path))) {
++            dbgln("ZehOS: Verlauf {} ist groesser als {} Bytes; der Verlauf gilt nur fuer diese Sitzung", database_path, HistoryRules::max_database_bytes);
++            fall_back(Mode::TooLarge);
++            return;
++        }
++        if (auto result = open(); result.is_error() || !result.value()) {
++            if (result.is_error())
++                dbgln("ZehOS: Verlauf nicht verfuegbar: {}", result.error());
++            else
++                dbgln("ZehOS: Verlauf stammt von einer neueren Ladybird-Version; er gilt nur fuer diese Sitzung");
++            fall_back(Mode::Unavailable);
++            return;
++        }
++        m_mode = Mode::Persistent;
++    }
++
++    ~History()
++    {
++        // Zuerst die Stores (sie halten vorbereitete Anweisungen), dann die Datenbank.
++        m_history_store.clear();
++        m_favicon_store.clear();
++        m_database.clear();
++    }
++
++    bool is_persistent() const { return m_mode == Mode::Persistent; }
++    Mode mode() const { return m_mode; }
++    bool budget_exhausted() const { return m_budget.exhausted(); }
++    WebView::HistoryStore& store() { return *m_history_store; }
++
++    // Hinweis fuer about:history (leer: alles normal).
++    StringView notice() const
++    {
++        switch (m_mode) {
++        case Mode::Persistent:
++            return m_budget.exhausted() ? "Weitere Besuche dieser Sitzung werden nicht gespeichert (Speichergrenze erreicht)."sv : ""sv;
++        case Mode::NoProfile:
++            return "Der Verlauf wird in dieser Sitzung nicht gespeichert (kein dauerhaftes Profil)."sv;
++        case Mode::Unavailable:
++            return "Der Verlauf wird in dieser Sitzung nicht gespeichert (Datei ~/.ladybird/History.db nicht nutzbar)."sv;
++        case Mode::TooLarge:
++            return "Der Verlauf wird in dieser Sitzung nicht gespeichert: ~/.ladybird/History.db ist zu gross. „Verlauf löschen“ in den Einstellungen entfernt die Datei."sv;
++        }
++        VERIFY_NOT_REACHED();
++    }
++
++    void record_visit(URL::URL const& url, Optional<String> const& title, WebView::HistoryVisitTransition transition)
++    {
++        auto serialized = url.serialize();
++        if (serialized.bytes().size() > HistoryRules::max_url_bytes)
++            return;
++        Optional<String> stored_title;
++        if (title.has_value() && title->bytes().size() <= HistoryRules::max_title_bytes)
++            stored_title = title;
++        if (!take_budget(serialized.bytes().size() + (stored_title.has_value() ? stored_title->bytes().size() : 0)))
++            return;
++        m_history_store->record_visit(url, move(stored_title), UnixDateTime::now(), transition);
++    }
++
++    void update_title(URL::URL const& url, String const& title)
++    {
++        if (title.bytes().size() > HistoryRules::max_title_bytes)
++            return;
++        auto serialized = url.serialize();
++        if (serialized.bytes().size() > HistoryRules::max_url_bytes)
++            return;
++        if (!take_budget(serialized.bytes().size() + title.bytes().size()))
++            return;
++        m_history_store->update_title(url, title);
++    }
++
++    // Loescht alle Eintraege seit `since` (epoch: alles). Ist die Datei zu gross und deshalb nicht geoeffnet, wird sie entfernt,
++    // damit der naechste Start wieder dauerhaft speichert.
++    void clear_since(UnixDateTime since)
++    {
++        m_history_store->remove_entries_accessed_since(since);
++        if (m_mode == Mode::Persistent) {
++            checkpoint();
++        } else if (m_mode == Mode::TooLarge && since == UnixDateTime::epoch()) {
++            for (auto suffix : { ""sv, "-wal"sv, "-shm"sv }) {
++                auto path = ByteString::formatted("{}/History.db{}", m_directory, suffix);
++                if (unlink(path.characters()) < 0 && errno != ENOENT)
++                    dbgln("ZehOS: {} nicht entfernt: {}", path, Error::from_errno(errno));
++            }
++        }
++    }
++
++private:
++    static u64 file_size(ByteString const& path)
++    {
++        struct stat st {};
++        if (stat(path.characters(), &st) < 0 || !S_ISREG(st.st_mode))
++            return 0;
++        return static_cast<u64>(st.st_size);
++    }
++
++    // true: dauerhaft offen. false: Schema neuer als dieser Bau (Datei bleibt unveraendert).
++    ErrorOr<bool> open()
++    {
++        auto database = TRY(Database::Database::create(m_directory, "History"sv));
++        // Wie Qt: beide Schemata erst pruefen, dann anwenden, damit eine zu neue Datenbank unberuehrt bleibt.
++        auto favicons_outcome = TRY(WebView::FaviconStore::migrate_schema(database, Database::MigrationMode::CheckOnly));
++        auto history_outcome = TRY(WebView::HistoryStore::migrate_schema(database, Database::MigrationMode::CheckOnly));
++        if (favicons_outcome != Database::MigrationOutcome::Success || history_outcome != Database::MigrationOutcome::Success)
++            return false;
++        if (TRY(WebView::FaviconStore::migrate_schema(database)) != Database::MigrationOutcome::Success)
++            return false;
++        if (TRY(WebView::HistoryStore::migrate_schema(database)) != Database::MigrationOutcome::Success)
++            return false;
++        // Aufraeumen, bevor der HistoryStore schreibt. execute_raw meldet Fehler (auch SQLITE_FULL) zurueck statt abzubrechen.
++        auto now_ms = UnixDateTime::now().milliseconds_since_epoch();
++        auto prune = HistoryRules::prune_sql(now_ms);
++        TRY(database->transaction([&]() -> ErrorOr<void> {
++            return database->execute_raw(ByteString(prune.data(), prune.size()));
++        }));
++        TRY(database->execute_raw("PRAGMA wal_checkpoint(TRUNCATE);"));
++        auto favicon_store = TRY(WebView::FaviconStore::create(database));
++        auto history_store = TRY(WebView::HistoryStore::create(database));
++        m_database = move(database);
++        m_favicon_store = move(favicon_store);
++        m_history_store = move(history_store);
++        return true;
++    }
++
++    void fall_back(Mode mode)
++    {
++        m_mode = mode;
++        m_history_store.clear();
++        m_favicon_store.clear();
++        m_database.clear();
++        m_favicon_store = WebView::FaviconStore::create();
++        m_history_store = WebView::HistoryStore::create(*m_favicon_store);
++    }
++
++    bool take_budget(size_t bytes)
++    {
++        if (m_mode != Mode::Persistent)
++            return true; // im Speicher zaehlt nur die Grenze je Adresse
++        if (m_budget.take(bytes))
++            return true;
++        if (!m_budget_reported) {
++            m_budget_reported = true;
++            dbgln("ZehOS: Schreibbudget des Verlaufs ({} Bytes) erschoepft; weitere Besuche werden nicht gespeichert", HistoryRules::session_write_budget);
++        }
++        return false;
++    }
++
++    void checkpoint()
++    {
++        if (auto result = m_database->execute_raw("PRAGMA wal_checkpoint(TRUNCATE);"); result.is_error())
++            dbgln("ZehOS: wal_checkpoint des Verlaufs fehlgeschlagen: {}", result.error());
++    }
++
++    ByteString m_directory;
++    Mode m_mode { Mode::NoProfile };
++    RefPtr<Database::Database> m_database;
++    OwnPtr<WebView::FaviconStore> m_favicon_store;
++    OwnPtr<WebView::HistoryStore> m_history_store;
++    HistoryRules::WriteBudget m_budget;
++    bool m_budget_reported { false };
++};
++
++}
+diff --git a/UI/ZehOS/ChromeHistoryPage.h b/UI/ZehOS/ChromeHistoryPage.h
+new file mode 100644
+index 00000000..f33f77e9
+--- /dev/null
++++ b/UI/ZehOS/ChromeHistoryPage.h
+@@ -0,0 +1,93 @@
++/* SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++
++// ZehOS patch ui-zehos-14: Gegenseite von about:history (zehos-seiten/verlauf.html). Portierung von UI/Qt/HistoryPage.cpp
++// (Ladybird, BSD-2-Clause): gleiche Nachrichten und JSON-Felder, ohne Favicons, ergaenzt um "persistent" und "hinweis".
++
++#include "ChromeHistory.h"
++#include <AK/JsonArray.h>
++#include <AK/JsonObject.h>
++#include <AK/JsonValue.h>
++#include <LibURL/Parser.h>
++#include <LibWebView/WebUI/ApplicationWebUI.h>
++
++namespace ZehOS::HistoryPage {
++
++inline Optional<String> site_key_for_entry(WebView::HistoryEntry const& entry)
++{
++    auto parsed_url = URL::Parser::basic_parse(entry.url);
++    if (!parsed_url.has_value())
++        return {};
++    if (!parsed_url->host().has_value() || parsed_url->host()->is_empty_host())
++        return {};
++    if (auto registrable_domain = parsed_url->host()->registrable_domain(); registrable_domain.has_value())
++        return registrable_domain.release_value();
++    return MUST(String::from_utf8(parsed_url->serialized_host()));
++}
++
++inline JsonObject serialize_entry(WebView::HistoryEntry const& entry)
++{
++    JsonObject serialized;
++    serialized.set("url"sv, entry.url);
++    serialized.set("title"sv, entry.title.value_or(String {}));
++    serialized.set("visitCount"sv, entry.visit_count);
++    serialized.set("lastVisitedTime"sv, entry.last_visited_time.milliseconds_since_epoch());
++    serialized.set("siteKey"sv, site_key_for_entry(entry).value_or(String {}));
++    return serialized;
++}
++
++inline Optional<URL::URL> url_of(JsonValue const& data)
++{
++    if (!data.is_object())
++        return {};
++    auto url = data.as_object().get_string("url"sv);
++    if (!url.has_value())
++        return {};
++    return URL::Parser::basic_parse(*url);
++}
++
++// Eine Nachricht der Seite `id`. Unbekannte Namen und fehlerhafte Daten werden still verworfen (wie Qt).
++inline void handle(History& history, u64 id, String const& name, JsonValue const& data)
++{
++    auto* page = WebView::ApplicationWebUI::find(id);
++    if (!page)
++        return;
++    if (name == "loadHistoryEntries"sv) {
++        if (!data.is_object())
++            return;
++        auto const& object = data.as_object();
++        auto offset = object.get_integer<size_t>("offset"sv).value_or(0);
++        auto requested = object.get_integer<size_t>("limit"sv);
++        auto limit = HistoryRules::page_limit(requested.has_value(), requested.value_or(0));
++        auto request_id = object.get_integer<i64>("requestId"sv).value_or(0);
++        auto query = object.get_string("query"sv).value_or(String {});
++
++        auto entries = history.store().list_entries(query, offset, limit + 1);
++        auto has_more = entries.size() > limit;
++        if (has_more)
++            entries.resize(limit);
++
++        JsonArray serialized_entries;
++        serialized_entries.ensure_capacity(entries.size());
++        for (auto const& entry : entries)
++            serialized_entries.must_append(serialize_entry(entry));
++
++        JsonObject result;
++        result.set("requestId"sv, request_id);
++        result.set("query"sv, query);
++        result.set("offset"sv, offset);
++        result.set("hasMore"sv, has_more);
++        result.set("entries"sv, move(serialized_entries));
++        result.set("persistent"sv, history.is_persistent() && !history.budget_exhausted());
++        result.set("hinweis"sv, history.notice());
++        page->send_to_page("loadHistoryEntries"_string, move(result));
++    } else if (name == "removeHistoryEntry"sv) {
++        if (auto url = url_of(data); url.has_value())
++            history.store().remove_entry_for_url(*url, WebView::RemoveHistoryEntryEngagements::Yes);
++    } else if (name == "forgetHistorySite"sv) {
++        if (auto url = url_of(data); url.has_value())
++            history.store().remove_entries_for_same_site(*url);
++    }
++}
++
++}
+diff --git a/UI/ZehOS/ChromeHistoryRules.h b/UI/ZehOS/ChromeHistoryRules.h
+new file mode 100644
+index 00000000..08597990
+--- /dev/null
++++ b/UI/ZehOS/ChromeHistoryRules.h
+@@ -0,0 +1,75 @@
++/* SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++
++// ZehOS patch ui-zehos-14: Regeln des Verlaufs ohne Ladybird-Typen (Hosttest tests/chrome-draw/test-history.cpp).
++// Hintergrund: Jeder SQL-Fehler beim Schreiben (auch SQLITE_FULL am Kontingent von ~/.ladybird, 64 MiB Nettowachstum je Start)
++// beendet den Browser (LibDatabase/Database.cpp, VERIFY_NOT_REACHED). Deshalb bleibt die Datenbank klein: Aufraeumen beim Start,
++// Groessengrenze vor dem Oeffnen und ein Schreibbudget je Sitzung.
++
++#include <cstddef>
++#include <cstdint>
++#include <string>
++
++namespace ZehOS::HistoryRules {
++
++constexpr int64_t max_age_days = 90;                         // aeltere Eintraege loescht das Aufraeumen beim Start
++constexpr int64_t max_entries = 10000;                       // je Tabelle (History, OmniboxEngagements) die neuesten
++constexpr uint64_t max_database_bytes = 16ull * 1024 * 1024; // History.db + History.db-wal; darueber Speicher je Sitzung
++constexpr uint64_t session_write_budget = 8ull * 1024 * 1024; // Adressen und Titel je Sitzung; danach keine Schreibzugriffe mehr
++constexpr size_t max_url_bytes = 8192;                      // laengere Adressen werden nicht aufgezeichnet
++constexpr size_t max_title_bytes = 1024;                    // laengere Titel werden nicht gespeichert (Eintrag ohne Titel)
++constexpr size_t default_page_size = 50;                    // wie UI/Qt/HistoryPage.cpp
++constexpr size_t max_page_size = 100;
++
++constexpr int64_t day_ms = 24ll * 60 * 60 * 1000;
++
++inline size_t page_limit(bool has_limit, size_t requested)
++{
++    if (!has_limit)
++        return default_page_size;
++    return requested < max_page_size ? requested : max_page_size;
++}
++
++inline bool too_large(uint64_t database_bytes, uint64_t wal_bytes)
++{
++    return database_bytes > max_database_bytes || wal_bytes > max_database_bytes - database_bytes;
++}
++
++// Zeitgrenze des Aufraeumens in Millisekunden seit 1970 (Spalten last_visited_time und last_used_time).
++inline int64_t prune_cutoff_ms(int64_t now_ms)
++{
++    return now_ms - max_age_days * day_ms;
++}
++
++// Loescht Altes und alles ueber max_entries hinaus. Laeuft in einer Transaktion (Database::transaction); die Zahlen stammen
++// aus Konstanten, nie aus Eingaben. Tabellen und Spalten wie in LibWebView/HistoryStore.cpp (Schema-Version 4).
++inline std::string prune_sql(int64_t now_ms)
++{
++    auto cutoff = std::to_string(prune_cutoff_ms(now_ms));
++    auto limit = std::to_string(max_entries);
++    return "DELETE FROM History WHERE last_visited_time < " + cutoff + ";"
++        + "DELETE FROM History WHERE url NOT IN (SELECT url FROM History ORDER BY last_visited_time DESC, url LIMIT " + limit + ");"
++        + "DELETE FROM OmniboxEngagements WHERE last_used_time < " + cutoff + ";"
++        + "DELETE FROM OmniboxEngagements WHERE rowid NOT IN (SELECT rowid FROM OmniboxEngagements ORDER BY last_used_time DESC, rowid LIMIT " + limit + ");";
++}
++
++// Schreibbudget je Sitzung. take() liefert false, sobald das Budget erschoepft ist; dann bleibt es erschoepft.
++class WriteBudget {
++public:
++    bool take(size_t bytes)
++    {
++        if (m_exhausted || bytes > session_write_budget - m_used) {
++            m_exhausted = true;
++            return false;
++        }
++        m_used += bytes;
++        return true;
++    }
++    bool exhausted() const { return m_exhausted; }
++
++private:
++    uint64_t m_used { 0 };
++    bool m_exhausted { false };
++};
++
++}
+diff --git a/UI/ZehOS/main.cpp b/UI/ZehOS/main.cpp
+index 5f3f26a0..fe3764e5 100755
+--- a/UI/ZehOS/main.cpp
++++ b/UI/ZehOS/main.cpp
+@@ -3,6 +3,8 @@
+  */
+ #include "Chrome.h"
+ #include "ChromeDownloads.h"
++#include "ChromeHistory.h"
++#include "ChromeHistoryPage.h"
+ #include <AK/Function.h>
+ #include <AK/HashMap.h>
+ #include <AK/HashTable.h>
+@@ -616,6 +618,26 @@ public:
+         return ErrorOr<ByteString> { ByteString(StringView { directory.data(), directory.size() }) };
+     }
+     void set_chrome(Chrome* chrome) { m_chrome = chrome; }
++    // ZehOS patch ui-zehos-14: Besuche aus den Views (ohne UI-Prozess) in den Verlauf.
++    void set_history(ZehOS::History* history) { m_history = history; }
++    void did_visit_page(URL::URL const& url, Optional<String> const& title, WebView::HistoryVisitTransition transition) override
++    {
++        if (m_history)
++            m_history->record_visit(url, title, transition);
++    }
++    void did_change_visited_page_title(URL::URL const& url, String const& title) override
++    {
++        if (m_history)
++            m_history->update_title(url, title);
++    }
++    void did_clear_history_since(UnixDateTime since) override
++    {
++        if (m_history)
++            m_history->clear_since(since);
++        if (on_history_cleared)
++            on_history_cleared();
++    }
++    Function<void()> on_history_cleared;
+     Optional<WebView::ViewImplementation&> open_blank_new_tab(Web::HTML::ActivateTab activate, WebView::ViewImplementation const* source) override
+     {
+         return on_open_blank_tab ? on_open_blank_tab(activate, source) : Optional<WebView::ViewImplementation&> {};
+@@ -666,6 +688,7 @@ private:
+     }
+ 
+     Chrome* m_chrome { nullptr };
++    ZehOS::History* m_history { nullptr };
+     Presentation* m_presentation { nullptr };
+     bool m_clipboard_supported { false };
+     mutable HashTable<StringView> m_reported;
+@@ -683,6 +706,8 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+         zehos_arguments.append(argument);
+     arguments.strings = zehos_arguments.span();
+ 
++    // ZehOS patch ui-zehos-14: vor Host und Hub angelegt, damit der Verlauf beide ueberlebt (Destruktoren laufen umgekehrt).
++    OwnPtr<ZehOS::History> history;
+     ZehOSApplicationHost host;
+     auto application = TRY(Hub::Application::create(arguments, &host));
+     if (application->browser_is_unresponsive())
+@@ -709,6 +734,9 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+     Presentation presentation(fd);
+     Chrome chrome(ZehOS::ChromeLevel::P3);
+     host.set_chrome(&chrome);
++    // ZehOS patch ui-zehos-14: Verlauf in ~/.ladybird/History.db, sonst nur fuer diese Sitzung (ChromeHistory.h). Vor dem ersten Tab.
++    history = make<ZehOS::History>(ZehOS::profile_home(), Hub::Application::browser_options().disable_sql_database == WebView::DisableSQLDatabase::No);
++    host.set_history(history.ptr());
+     host.set_presentation(&presentation);
+     chrome.set_tab_area(size.width(), size.height());
+     // N7-B Paket 6: Adresszeile: Strg+C/X/V ueber dieselbe Ablage wie die Seite (Hub::Application, ZehOS-Kernel oder prozessintern).
+@@ -780,6 +808,13 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+                     break;
+                 }
+             }
++        } else if (name == "verlauf_loeschen"sv) {
++            // ZehOS patch ui-zehos-14: nur nach einem Klick in der Seite selbst (zweite Stufe "Wirklich löschen?").
++            auto* page = WebView::ApplicationWebUI::find(id);
++            if (!page || !page->consume_user_activation())
++                return;
++            host.did_clear_history_since(UnixDateTime::epoch());
++            notice = "Der Verlauf wurde gelöscht."sv;
+         } else if (name != "laden"sv) {
+             return;
+         }
+@@ -787,6 +822,20 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+         repaint = true;
+     });
+     WebView::WebUI::add_application_page("einstellungen"_string, "Einstellungen"_string);
++    // ZehOS patch ui-zehos-14: about:history (zehos-seiten/verlauf.html als about-pages/history.html).
++    web_pages.set("history"_string, [&](u64 id, String const& name, JsonValue const& data) {
++        ZehOS::HistoryPage::handle(*history, id, name, data);
++    });
++    WebView::WebUI::add_application_page("history"_string, "Verlauf"_string);
++    // Nach dem Loeschen laden offene Verlaufsseiten neu.
++    host.on_history_cleared = [&] {
++        for (auto const& page : open_pages) {
++            if (page.value != "history"sv)
++                continue;
++            if (auto* web_ui = WebView::ApplicationWebUI::find(page.key))
++                web_ui->send_to_page("verlaufGeleert"_string, JsonObject {});
++        }
++    };
+     WebView::ApplicationWebUI::set_callbacks({
+         .on_open = [&](u64 id, String const& host, WebView::IsPrivate) {
+             if (web_pages.contains(host))
+@@ -1106,14 +1155,18 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+         input.dispatch(batch, active_view, apply_command);
+         if (closing)
+             return;
+-        if (chrome.take_open_settings()) {
+-            // Ein vorhandener Einstellungs-Tab wird nur aktiviert; bei acht Tabs ersetzt die Seite den aktiven Tab (Zurueck fuehrt wieder hin).
+-            auto existing = std::find_if(views.begin(), views.end(), [](Hub::View* view) { return view->displayed_url().serialize() == "about:einstellungen"sv; });
++        // Ein vorhandener Tab der Seite wird nur aktiviert; bei acht Tabs ersetzt die Seite den aktiven Tab (Zurueck fuehrt wieder hin).
++        auto open_internal_page = [&](StringView address) {
++            auto existing = std::find_if(views.begin(), views.end(), [&](Hub::View* view) { return view->displayed_url().serialize() == address; });
+             if (existing != views.end())
+                 activate(static_cast<size_t>(existing - views.begin()));
+-            else if (auto url = URL::Parser::basic_parse("about:einstellungen"sv); url.has_value() && !open_tab(*url))
++            else if (auto url = URL::Parser::basic_parse(address); url.has_value() && !open_tab(*url))
+                 active_view().load(*url);
+-        }
++        };
++        if (chrome.take_open_settings())
++            open_internal_page("about:einstellungen"sv);
++        if (chrome.take_open_history()) // ZehOS patch ui-zehos-14: Strg+H
++            open_internal_page("about:history"sv);
+         if (chrome.take_fullscreen_toggle()) {
+             if (window_fullscreen) {
+                 user_fullscreen = false;
+@@ -1194,7 +1247,9 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+     host.set_chrome(nullptr);
+     host.set_presentation(nullptr);
+     host.on_open_blank_tab = nullptr;
++    host.on_history_cleared = nullptr;
+     WebView::ApplicationWebUI::set_callbacks({});
+     application->detach_from_host();
++    host.set_history(nullptr);
+     return result;
+ }

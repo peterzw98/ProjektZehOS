@@ -97,6 +97,8 @@ def zehos_pages(pages: Path, temporary: Path) -> dict[str, Path]:
     result[f"{lagom}/about-pages/einstellungen.html"] = pages / "einstellungen.html"
     # ui-zehos-13: about:absturz, vom Frontend nach einem WebContent-Absturz geladen.
     result[f"{lagom}/about-pages/absturz.html"] = pages / "absturz.html"
+    # ui-zehos-14: deutscher Verlauf; ersetzt Ladybirds history.html, die Gegenseite ist das Frontend (ChromeHistoryPage.h).
+    result[f"{lagom}/about-pages/history.html"] = pages / "verlauf.html"
     return result
 
 
