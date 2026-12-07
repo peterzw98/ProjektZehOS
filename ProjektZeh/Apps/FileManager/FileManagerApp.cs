@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using ProjektZeh.Graphics;
 using ProjektZeh.Input;
+using ProjektZeh.Scheduling;
 using ProjektZeh.Storage;
 using ProjektZeh.Storage.Virtual;
 using ProjektZeh.UI;
@@ -19,6 +20,7 @@ internal sealed class FileManagerApp : IApplication
     private const string ReadOnlyMessage = "/proc, /sys und /dev sind nur lesbar.";
     private enum NameMode { None, NewFolder, Rename }
     private readonly FileService files;
+    private readonly FileJob fileJob;
     private readonly Func<string, bool> edit;
     private readonly UiPainter painter;
     private readonly UiPanel panel = new();
@@ -53,9 +55,10 @@ internal sealed class FileManagerApp : IApplication
     private int width = 796;
     private int height = 526;
 
-    public FileManagerApp(FileService files, UiPainter painter, Func<string, bool> edit)
+    public FileManagerApp(FileService files, UiPainter painter, Func<string, bool> edit, BackgroundTaskService? fileTasks = null)
     {
         this.files = files;
+        fileJob = new(files, fileTasks);
         this.painter = painter;
         this.edit = edit;
         path = new UiTextBox(1024, painter: painter);

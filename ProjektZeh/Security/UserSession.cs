@@ -29,6 +29,14 @@ internal sealed class UserSession
         if (other.UserId != null) Login(other.UserId, other.UserName!, other.IsAdministrator, other.HomeDirectory!);
     }
 
+    /// <summary>Feste Kopie der Identitaet fuer Arbeit auf anderen Threads; ohne Anmeldung eine leere Sitzung.</summary>
+    internal UserSession Snapshot()
+    {
+        var copy = new UserSession();
+        copy.LoginAs(this);
+        return copy;
+    }
+
     public void Logout()
     {
         if (UserId == null) return;

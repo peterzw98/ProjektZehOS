@@ -20,6 +20,7 @@ internal sealed partial class ShellService
     public void DismissPager() => PagerText = null;
     public void ResetExitRequest() => ExitRequested = false;
     private readonly ShellCommand[] commands;
+    private readonly FileJob? fileJob;
     private readonly SystemLog? systemLog;
     private readonly Func<long?>? getUptimeMilliseconds;
     private readonly string? version;
@@ -100,11 +101,13 @@ internal sealed partial class ShellService
     }
 
     public ShellService(ShellCommand[] additionalCommands, SystemLog? systemLog = null,
-        Func<long?>? getUptimeMilliseconds = null, string? version = null, Func<string, ResultErr>? authorize = null, FileService? files = null, Func<string>? getDate = null, Func<string>? getMemory = null, Func<int>? getSessionGeneration = null)
+        Func<long?>? getUptimeMilliseconds = null, string? version = null, Func<string, ResultErr>? authorize = null, FileService? files = null, Func<string>? getDate = null, Func<string>? getMemory = null, Func<int>? getSessionGeneration = null,
+        BackgroundTaskService? fileTasks = null)
     {
         this.getSessionGeneration = getSessionGeneration;
         sessionGeneration = getSessionGeneration?.Invoke() ?? 0;
         this.files = files;
+        if (files != null) fileJob = new(files, fileTasks, getSessionGeneration);
         this.getDate = getDate;
         this.getMemory = getMemory;
         this.authorize = authorize;

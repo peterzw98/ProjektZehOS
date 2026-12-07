@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using ProjektZeh.Graphics;
 using ProjektZeh.Input;
+using ProjektZeh.Scheduling;
 using ProjektZeh.Storage;
 using ProjektZeh.UI;
 
@@ -10,6 +11,7 @@ namespace ProjektZeh.Apps.TextEditor;
 internal sealed class TextEditorApp : IApplication
 {
     private readonly FileService files;
+    private readonly FileJob fileJob;
     private readonly UiPainter painter;
     private readonly UiPanel panel = new();
     private readonly UiPanel confirmation = new();
@@ -32,9 +34,10 @@ internal sealed class TextEditorApp : IApplication
     public bool IsDirty => !string.Equals(document.Text, savedText, StringComparison.Ordinal);
     public bool CloseConfirmationVisible => closing;
 
-    public TextEditorApp(FileService files, UiPainter painter, string initialPath = "")
+    public TextEditorApp(FileService files, UiPainter painter, string initialPath = "", BackgroundTaskService? fileTasks = null)
     {
         this.files = files;
+        fileJob = new(files, fileTasks);
         this.painter = painter;
         path = new UiTextBox(1024, painter: painter);
         document = new UiTextBox(FileService.MaximumTextLength, true, painter: painter);

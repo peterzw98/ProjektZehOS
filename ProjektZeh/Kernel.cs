@@ -92,6 +92,14 @@ public sealed class Kernel : Sys.Kernel
         false;
 #endif
     private readonly BackgroundTaskService tasks = new();
+    // Dateiauftraege (#926) getrennt von tasks: net, pkg und messages duerfen einem ls keinen Platz nehmen. Klasse Normal, weil ein
+    // verdraengter Worker die Speicher-Sperre haelt. Installer und Recovery bleiben synchron (null), dort haengt nichts an Threads.
+    private readonly BackgroundTaskService? fileTasks =
+#if ZEHOS_INSTALLER || ZEHOS_RECOVERY
+        null;
+#else
+        new(body => ThreadStarter.TryStart(body, background: true, threadClass: ThreadClass.Normal, placement: ThreadPlacement.Workers));
+#endif
     private readonly CosmosNetworkService networkService = new();
     private readonly NetworkAutoConfiguration automaticNetwork;
     private CosmosClassScheduler scheduler = null!;
@@ -180,7 +188,7 @@ public sealed class Kernel : Sys.Kernel
                 diskSpace: CosmosSystemInfo.DiskSpace, directoryEntryLimit: CosmosDirectoryEntryLimit.ForDirectory,
                 virtualSource: systemFiles.Produce, isRegularFile: CosmosSystemFiles.IsRegularFile),
             output, GetElapsedMilliseconds, systemLog, accounts, desktopIdentity, new CosmosSystemInfo(storage, VersionText, topology).Sections,
-            ListNativeApplications, () => networkService.Status);
+            ListNativeApplications, () => networkService.Status, fileTasks);
     }
 
     /// <summary>
@@ -477,7 +485,8 @@ public sealed class Kernel : Sys.Kernel
 #endif
         ], systemLog, GetAvailableUptime,
             VersionText,
-            command => accounts.Authorize(identity, command), files: files, getMemory: CosmosSystemInfo.MemoryText, getSessionGeneration: () => identity.Generation);
+            command => accounts.Authorize(identity, command), files: files, getMemory: CosmosSystemInfo.MemoryText, getSessionGeneration: () => identity.Generation,
+            fileTasks: fileTasks);
         shell.TakeJobProgress = packageCommands.TakeProgress;
 #if ZEHOS_ROOT_MIGRATION
         shell.TakeJobResult = () => network.TakeResult() ?? packageCommands.TakeResult() ?? migration.TakeResult();
@@ -635,6 +644,8 @@ public sealed class Kernel : Sys.Kernel
 #endif
         // Worker fuer Hintergrundaufgaben jetzt anlegen: spaetere Thread-Starts scheitern nach Dateilast (nativer Heap zerstueckelt).
         LogWorkerStart($"{BackgroundTaskService.BootWorkers} Aufgaben-Worker", tasks.StartWorkers());
+        // Zwei genuegen fuer ein ls neben einem cp; mehr waechst bei Bedarf.
+        if (fileTasks != null) LogWorkerStart("2 Datei-Worker", fileTasks.StartWorkers(2));
         LogWorkerStart("Kennwort-Worker", ShellService.StartPasswordWorker());
 #if ZEHOS_LINUX_RUN
         // Langlaeufer beim Boot anlegen, solange der Heap noch frei von Netz- und App-Muell ist; spaeter nur wiederverwenden.
@@ -772,6 +783,14 @@ public sealed class Kernel : Sys.Kernel
             StartAutomaticNetwork();
 #endif
             return ResultErr.CreateFailure(ResultCode.Failure, "Hintergrundaufgaben laufen noch; Energieaktion abgebrochen.");
+        }
+        // Vor Ruecknahmen und Aushaengen; bis dahin startet nichts Neues, weil nur diese Schleife Dateiauftraege startet.
+        if (fileTasks?.StopAll(2000) == false)
+        {
+#if !ZEHOS_INSTALLER
+            StartAutomaticNetwork();
+#endif
+            return ResultErr.CreateFailure(ResultCode.Failure, "Dateioperation laeuft noch; erneut versuchen.");
         }
         bool forcedLoss = false; // --force hat ungesicherte Ruecknahmen uebergangen: das Aushaengen darf nicht noch einmal daran scheitern
         string? lostRevocations = null; // Ursache des Verlusts; gemeldet erst, wenn die Energieaktion danach wirklich vorbereitet ist
