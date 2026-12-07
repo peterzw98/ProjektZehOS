@@ -45,6 +45,10 @@ internal sealed class FileManagerApp : IApplication
     private int historyIndex = -1;
     // Verlaufsstelle des laufenden oder vorgemerkten Ladens, damit zweimal Zurueck auch waehrenddessen zwei Schritte geht; sonst historyIndex.
     private int wantedIndex = -1;
+    // Ort dazu: "Hoch" zaehlt ab hier, sonst ginge zweimal Hoch waehrend des Ladens nur eine Ebene.
+    private string wantedLocation;
+    // Stand des Pfadfelds beim Anfordern des Ladens; was seitdem getippt wurde, ueberschreibt das Ergebnis nicht.
+    private int pathRevision;
     // Letzter angezeigter normaler Ort. FileService.CurrentDirectory gehoert dem Auftrag und kann nach einem Abbruch schon weiter sein.
     private string directory;
     // Art und Text des laufenden Auftrags; gelten nur, solange fileJob belegt ist.
@@ -74,7 +78,7 @@ internal sealed class FileManagerApp : IApplication
     public FileManagerApp(FileService files, UiPainter painter, Func<string, bool> edit, BackgroundTaskService? fileTasks = null)
     {
         this.files = files;
-        directory = files.CurrentDirectory;
+        directory = wantedLocation = files.CurrentDirectory;
         fileJob = new(files, fileTasks);
         this.painter = painter;
         this.edit = edit;
@@ -169,21 +173,23 @@ internal sealed class FileManagerApp : IApplication
     {
         // Die Rueckfrage verschwindet mit der Statuszeile, also gilt sie auch nach einem Abbruch nicht mehr.
         pendingDelete = null;
+        pathRevision = path.Revision;
         int place = index >= 0 ? index : historyIndex;
+        string origin = destination == ".." ? wantedLocation : Location;
         // Hostpfade wie C:\... (Windows-Tests) sind nie virtuell und verlassen den Baum direkt.
         bool rooted = Path.IsPathRooted(destination);
         if ((virtualLocation != null || !string.IsNullOrWhiteSpace(destination)) && (!rooted || destination.StartsWith('/')))
         {
-            string target = VirtualTree.Normalize(destination, Location);
+            string target = VirtualTree.Normalize(destination, origin);
             if (VirtualTree.IsVirtualPath(target))
             {
-                Request(false, $"Lade {target} ...", () => LoadVirtual(target, remember, place), place);
+                Request(false, $"Lade {target} ...", () => LoadVirtual(target, remember, place), place, target);
                 return;
             }
         }
         // Relativ aus einem Baum heraus (etwa "Hoch" an /proc): zurueck zum letzten normalen Ort. Sonst schon jetzt aufloesen, weil das
         // Arbeitsverzeichnis des Dienstes bis zum Start ein anderes sein kann; die leere Eingabe meldet der Dienst.
-        if (!rooted) destination = virtualLocation != null ? directory : string.IsNullOrWhiteSpace(destination) ? "" : Path.GetFullPath(destination, directory);
+        if (!rooted) destination = VirtualTree.IsVirtualPath(origin) ? directory : string.IsNullOrWhiteSpace(destination) ? "" : Path.GetFullPath(destination, origin);
         string text = $"Lade {destination} ... (Esc bricht ab)";
         Request(false, text, () => Run(Work.Load, text, () => Fetch(destination), view =>
         {
@@ -191,15 +197,16 @@ internal sealed class FileManagerApp : IApplication
             if (next != null) return;
             if (view.IsOK()) Apply(view.Value!, false, remember, place);
             else LoadFailed(view.Status);
-        }, LoadFailed), place);
+        }, LoadFailed), place, destination.Length == 0 ? origin : destination);
     }
 
     /// <summary>Startet sofort oder merkt die Aktion hinter dem laufenden Auftrag vor; ein neues Ziel ersetzt das vorgemerkte.</summary>
-    private void Request(bool isWrite, string text, Action start, int place)
+    private void Request(bool isWrite, string text, Action start, int place, string location)
     {
         // Ein vorgemerktes Schreiben wurde schon bestaetigt und darf nicht durch einen Ordnerwechsel verschwinden.
         if (next is { IsWrite: true }) return;
         wantedIndex = place;
+        wantedLocation = location;
         if (fileJob.IsBusy)
         {
             next = (isWrite, text, start);
@@ -221,6 +228,7 @@ internal sealed class FileManagerApp : IApplication
     private void Abort()
     {
         next = null;
+        wantedLocation = Location;
         status = "Abgebrochen.";
         if (running == Work.Load) runningText = "Wird abgebrochen ...";
         StopReading();
@@ -238,7 +246,11 @@ internal sealed class FileManagerApp : IApplication
 
     private void RefreshActions()
     {
-        if (!Busy) wantedIndex = historyIndex;
+        if (!Busy)
+        {
+            wantedIndex = historyIndex;
+            wantedLocation = Location;
+        }
         back.Enabled = wantedIndex > 0;
         forward.Enabled = wantedIndex < history.Count - 1;
         editor.Enabled = virtualLocation == null;
@@ -297,7 +309,7 @@ internal sealed class FileManagerApp : IApplication
             if (history.Count > MaximumHistory) history.RemoveAt(0);
             historyIndex = history.Count - 1;
         }
-        path.SetText(view.Location);
+        if (path.Revision == pathRevision) path.SetText(view.Location);
         entries = view.Entries;
         sizes = view.Sizes;
         int folders = Array.FindAll(entries, entry => entry.IsDirectory).Length;
@@ -394,14 +406,20 @@ internal sealed class FileManagerApp : IApplication
     /// <summary>Anlegen, Umbenennen, Loeschen: danach neu laden, ausser es ist schon ein anderes Ziel vorgemerkt.</summary>
     private void Write(string text, string success, Func<ResultErr> work)
     {
-        Request(true, text, () => Run(Work.Write, text, work, Finish, Finish), historyIndex);
+        Request(true, text, () => Run(Work.Write, text, work, Finish, Finish), historyIndex, Location);
 
         void Finish(ResultErr result)
         {
             if (result.IsOK() && naming != NameMode.None) EndNaming("");
             outcome = result.IsOK() ? success : Describe(result);
             if (next != null) return;
-            if (result.IsOK()) { LoadDirectory(directory, false); return; }
+            if (result.IsOK())
+            {
+                LoadDirectory(directory, false);
+                // Der Ort bleibt gleich; ein waehrend des Schreibens getippter Pfad bleibt deshalb immer stehen.
+                pathRevision = -1;
+                return;
+            }
             status = outcome;
             outcome = "";
         }

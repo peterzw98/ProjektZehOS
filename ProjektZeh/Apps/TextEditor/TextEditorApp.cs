@@ -105,7 +105,8 @@ internal sealed class TextEditorApp : IApplication
         {
             if (!loaded.Result.IsOK())
             {
-                if (!loaded.Exists) unloadedPath = previous;
+                // Die Sperre eines frueheren, nicht gelaufenen Oeffnens derselben Datei ist damit erledigt: Es gibt nichts zu leeren.
+                if (!loaded.Exists) unloadedPath = previous == target ? null : previous;
                 status = loaded.Result.Status.Message;
                 return;
             }

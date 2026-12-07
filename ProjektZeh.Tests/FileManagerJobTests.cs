@@ -275,6 +275,77 @@ public sealed class FileManagerJobTests : IDisposable
     }
 
     [TestMethod, Timeout(Limit, CooperativeCancellation = true)]
+    public void PathTypedWhileLoadingOrWritingSurvivesTheResult()
+    {
+        var app = Start();
+        Click(app, 300, 30);
+        Hold(In("a"));
+        app.LoadDirectory("a", true);
+        Reached();
+        TypePath(app, In("b")[..^1]);
+        Release(app);
+        Assert.AreEqual(In("a"), app.Location);
+        Type(app, "b");
+        Key(app, PhysicalKey.Enter);
+        Finish(app);
+        Assert.AreEqual(In("b"), app.Location, app.Status);
+
+        // Ohne neue Eingabe zeigt das Feld wieder den geladenen Ort: Enter laedt ihn erneut.
+        Go(app, root);
+        Click(app, 300, 30);
+        Key(app, PhysicalKey.Enter);
+        Finish(app);
+        Assert.AreEqual(root, app.Location);
+
+        Click(app, 300, FirstRowY);
+        Key(app, PhysicalKey.Delete);
+        Hold(In("a"));
+        Key(app, PhysicalKey.Delete);
+        Reached();
+        Click(app, 300, 30);
+        TypePath(app, In("c")[..^1]);
+        Release(app);
+        Type(app, "c");
+        Key(app, PhysicalKey.Enter);
+        Finish(app);
+        Assert.AreEqual(In("c"), app.Location, app.Status);
+    }
+
+    [TestMethod, Timeout(Limit, CooperativeCancellation = true)]
+    public void UpCountsLevelsWhileLoading()
+    {
+        string deep = In("a", "x", "y");
+        Directory.CreateDirectory(deep);
+        var app = Start();
+        Go(app, deep);
+        Click(app, 300, 400);
+        Hold(In("a", "x"));
+        Key(app, PhysicalKey.Backspace);
+        Reached();
+        Key(app, PhysicalKey.Backspace);
+        Release(app);
+        Assert.AreEqual(In("a"), app.Location);
+
+        // Nach Esc zaehlt wieder der angezeigte Ort.
+        Go(app, deep);
+        Hold(In("a", "x"));
+        Key(app, PhysicalKey.Backspace);
+        Reached();
+        Key(app, PhysicalKey.Escape);
+        Key(app, PhysicalKey.Backspace);
+        Release(app);
+        Assert.AreEqual(In("a", "x"), app.Location);
+    }
+
+    private static void TypePath(FileManagerApp app, string path)
+    {
+        app.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Control));
+        app.Handle(new(InputEventType.KeyDown, KeyCode: 30));
+        app.Handle(new(InputEventType.KeyUp, KeyCode: (byte)PhysicalKey.Control));
+        Type(app, path);
+    }
+
+    [TestMethod, Timeout(Limit, CooperativeCancellation = true)]
     public void OnlyThePreviewOfTheLastSelectionAppears()
     {
         foreach (string name in new[] { "1", "2", "3" }) File.WriteAllText(In("a", name), "Inhalt " + name);
