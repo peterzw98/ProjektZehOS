@@ -251,6 +251,30 @@ public sealed class TextEditorJobTests : IDisposable
         Assert.AreEqual("alt", File.ReadAllText(file));
     }
 
+    [TestMethod]
+    public void NewFileIsSavableAfterALoadThatNeverRan()
+    {
+        bool refuse = true;
+        var limited = new BackgroundTaskService(body =>
+        {
+            if (refuse) return ResultObjectFactory.CreateFailure<Thread>(ResultCode.Failure, "kein Stack");
+            var worker = new Thread(body) { IsBackground = true };
+            worker.Start();
+            return ResultObjectFactory.CreateSuccess(worker);
+        });
+        string target = Path.Combine(directory, "neu.txt");
+        var editor = Open(target, limited);
+        Key(editor, PhysicalKey.F3);
+        refuse = false;
+        Key(editor, PhysicalKey.F3);
+        Finish(editor);
+        Click(editor, 20, 130);
+        Type(editor, "x");
+        Save(editor);
+        Assert.IsFalse(editor.IsDirty);
+        Assert.AreEqual("x", File.ReadAllText(target));
+    }
+
     private TextEditorApp Open(string path, BackgroundTaskService? service = null)
     {
         var files = new FileService(directory, (from, to, overwrite) =>
