@@ -23,8 +23,8 @@ namespace Cosmos.Kernel.Drivers.Pci.Bus.Xhci;
 /// by the waiting thread and the hot-plug thread. The lock
 /// guards the command ring, every transfer ring, the event ring consumer,
 /// the slot table and the pools, and is never held across a wait, a delay,
-/// a sleep or a kit call other than a report delivery on a polled
-/// controller. The three busy flags (<see cref="_commandBusy"/>, a slot's
+/// a sleep or a kit call other than a signal, a schedule or a report
+/// delivery from the drain. The three busy flags (<see cref="_commandBusy"/>, a slot's
 /// <see cref="XhciSlot.ControlBusy"/>, a bulk pipe's
 /// <see cref="XhciBulkPipe.Busy"/>) are claimed under the lock in a delay
 /// loop bounded by the operation's own timeout. The partials hold the
