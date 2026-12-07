@@ -1,0 +1,311 @@
+diff --git a/UI/ZehOS/Chrome.cpp b/UI/ZehOS/Chrome.cpp
+index 05ada064..3a21d3cb 100644
+--- a/UI/ZehOS/Chrome.cpp
++++ b/UI/ZehOS/Chrome.cpp
+@@ -247,8 +247,12 @@ bool Chrome::handle_key(Hub::View& view, Web::KeyEvent const& event)
+     else if (event.should_insert_text && event.code_point >= 32)
+         bar_key = Key::Text;
+ 
++    // ZehOS patch ui-zehos-19: Pfeil hoch/runter und Enter in der Vorschlagsliste.
++    if (handle_suggestion_key(view, event))
++        return true;
+     auto result = m_bar.handle_key(bar_key, event.code_point, event.repeat);
+     run(view, result.command);
++    update_suggestions();
+     return result.consumed;
+ }
+ 
+@@ -261,6 +265,8 @@ bool Chrome::handle_mouse(Hub::View& view, int x, int y, u8 zehos_event_type, u8
+             return true;
+         if (handle_find_mouse(view, x, y, zehos_event_type, buttons))
+             return true;
++        if (handle_suggestion_mouse(view, x, y, zehos_event_type, buttons))
++            return true;
+         if (handle_menu_mouse(x, y, zehos_event_type, buttons))
+             return true;
+         if (handle_download_mouse(x, y, zehos_event_type, buttons))
+@@ -285,6 +291,7 @@ bool Chrome::handle_mouse(Hub::View& view, int x, int y, u8 zehos_event_type, u8
+         return y >= 0 && y < height();
+     }
+     run(view, result.command);
++    update_suggestions();
+     return result.consumed;
+ }
+ 
+@@ -372,6 +379,7 @@ void Chrome::paint(u32* pixels, int width, int rows, int stride) const
+         paint_tabs(pixels, width, rows, stride);
+         paint_downloads(pixels, width, rows, stride);
+         paint_menu(pixels, width, rows, stride);
++        paint_suggestions(pixels, width, rows, stride);
+         paint_find(pixels, width, rows, stride);
+         paint_context_menu(pixels, width, rows, stride);
+         return;
+@@ -388,6 +396,7 @@ void Chrome::paint(u32* pixels, int width, int rows, int stride) const
+     paint_tabs(pixels, width, rows, stride);
+     paint_downloads(pixels, width, rows, stride);
+     paint_menu(pixels, width, rows, stride);
++    paint_suggestions(pixels, width, rows, stride);
+     paint_find(pixels, width, rows, stride);
+     paint_context_menu(pixels, width, rows, stride);
+ }
+@@ -433,6 +442,7 @@ void Chrome::dismiss()
+     close_menu();
+     close_context_menu();
+     m_find_focus = false;
++    clear_suggestions();
+ }
+ 
+ bool Chrome::handle_tab_key(Web::KeyEvent const& event, TabCommand& command)
+@@ -1531,4 +1541,169 @@ void Chrome::paint_find(u32* pixels, int width, int rows, int stride) const
+     Icons::draw(canvas, Icons::Icon::Close, close.x + 6, close.y + 6, theme.muted);
+ }
+ 
++// ZehOS patch ui-zehos-19: Vorschlaege unter dem Adressfeld. Quellen nur lokal: Lesezeichen (Titel oder Adresse enthaelt den
++// Text, ASCII ohne Gross/klein) und Ladybirds Verlauf (HistoryStore::autocomplete_entries ueber main.cpp). Keine Suchanbieter.
++namespace {
++constexpr size_t suggestion_limit = 6;
++constexpr size_t suggestion_bookmarks = 3;
++constexpr int suggestion_row_height = 44;
++
++std::string lower_ascii(std::string_view text)
++{
++    std::string out(text);
++    for (auto& c : out) {
++        if (c >= 'A' && c <= 'Z')
++            c = static_cast<char>(c - 'A' + 'a');
++    }
++    return out;
++}
++}
++
++void Chrome::clear_suggestions()
++{
++    m_suggest_query.clear();
++    m_suggest_selection = SIZE_MAX;
++    if (m_suggestions.empty())
++        return;
++    m_suggestions.clear();
++    m_tabs_redraw = true;
++}
++
++void Chrome::update_suggestions()
++{
++    if (m_bar.level() != ChromeLevel::P3 || !m_bar.field_editing() || m_bar.selected() || m_bar.text().empty()) {
++        clear_suggestions();
++        return;
++    }
++    if (m_bar.text() == m_suggest_query)
++        return;
++    m_suggest_query = m_bar.text();
++    m_suggest_selection = SIZE_MAX;
++    m_suggestions.clear();
++    m_tabs_redraw = true;
++    StringBuilder typed;
++    for (auto code_point : m_suggest_query)
++        typed.append_code_point(code_point);
++    std::string query(typed.string_view().characters_without_null_termination(), typed.string_view().length());
++    auto needle = lower_ascii(query);
++    auto known = [&](std::string const& url) {
++        return std::any_of(m_suggestions.begin(), m_suggestions.end(), [&](auto const& entry) { return entry.url == url; });
++    };
++    for (auto const& entry : m_bookmarks.entries()) {
++        if (m_suggestions.size() >= suggestion_bookmarks)
++            break;
++        if (lower_ascii(entry.url).find(needle) != std::string::npos || lower_ascii(entry.title).find(needle) != std::string::npos)
++            m_suggestions.push_back({ entry.title, entry.url });
++    }
++    if (on_history_suggestions) {
++        for (auto& entry : on_history_suggestions(query, suggestion_limit + 2)) {
++            if (m_suggestions.size() >= suggestion_limit)
++                break;
++            if (!entry.url.empty() && !known(entry.url))
++                m_suggestions.push_back(std::move(entry));
++        }
++    }
++}
++
++void Chrome::load_suggestion(Hub::View& view, size_t index)
++{
++    auto url = m_suggestions[index].url;
++    if (auto parsed = WebView::sanitize_url(StringView { url.data(), url.size() }); parsed.has_value()) {
++        m_bar.close();
++        clear_suggestions();
++        view.load(*parsed);
++    } else {
++        m_bar.reject(code_points("Keine gültige Adresse. Esc verwirft."sv));
++    }
++}
++
++bool Chrome::handle_suggestion_key(Hub::View& view, Web::KeyEvent const& event)
++{
++    using namespace Web::UIEvents;
++    if (m_suggestions.empty() || !m_bar.field_editing() || (event.modifiers & (Mod_Ctrl | Mod_Alt)))
++        return false;
++    if (event.key == Key_Down) {
++        m_suggest_selection = m_suggest_selection == SIZE_MAX ? 0 : std::min(m_suggest_selection + 1, m_suggestions.size() - 1);
++        m_tabs_redraw = true;
++        return true;
++    }
++    if (event.key == Key_Up) {
++        m_suggest_selection = m_suggest_selection == SIZE_MAX || m_suggest_selection == 0 ? SIZE_MAX : m_suggest_selection - 1;
++        m_tabs_redraw = true;
++        return true;
++    }
++    if (event.key == Key_Return && m_suggest_selection < m_suggestions.size()) {
++        if (!event.repeat)
++            load_suggestion(view, m_suggest_selection);
++        return true;
++    }
++    return false;
++}
++
++Draw::Rect Chrome::suggestion_panel(int width, int rows) const
++{
++    auto field = m_bar.part_rect(ChromeBar::Part::Field);
++    (void)width;
++    auto visible = std::min(m_suggestions.size(), static_cast<size_t>(std::max(0, rows - field.bottom() - 12) / suggestion_row_height));
++    return { field.x, field.bottom() + 4, field.w, static_cast<int>(visible) * suggestion_row_height + 8 };
++}
++
++bool Chrome::handle_suggestion_mouse(Hub::View& view, int x, int y, u8 type, u8 button)
++{
++    if (m_suggestions.empty() || !m_bar.field_editing())
++        return false;
++    auto panel = suggestion_panel(m_tab_width, m_tab_rows);
++    auto over = panel.contains(x, y);
++    if (type == ZEHOS_EV_POINTER_MOVE) {
++        if (over || m_suggest_hover_y >= 0) {
++            m_suggest_hover_x = x;
++            m_suggest_hover_y = over ? y : -1;
++            m_tabs_redraw = true;
++        }
++        return over;
++    }
++    if (!over)
++        return false;
++    if (type == ZEHOS_EV_BUTTON_UP)
++        (void)m_bar.handle_pointer(ChromeBar::Pointer::Up, x, -1, button);
++    if (type != ZEHOS_EV_BUTTON_DOWN || button != 1)
++        return true;
++    auto row = (y - panel.y - 4) / suggestion_row_height;
++    auto visible = static_cast<size_t>((panel.h - 8) / suggestion_row_height);
++    if (y >= panel.y + 4 && row >= 0 && static_cast<size_t>(row) < visible)
++        load_suggestion(view, static_cast<size_t>(row));
++    return true;
++}
++
++void Chrome::paint_suggestions(u32* pixels, int width, int rows, int stride) const
++{
++    if (m_suggestions.empty() || !m_bar.field_editing() || m_bar.level() != ChromeLevel::P3)
++        return;
++    auto panel = suggestion_panel(width, rows);
++    auto visible = static_cast<size_t>((panel.h - 8) / suggestion_row_height);
++    if (!visible || panel.w < 80 || panel.bottom() > rows)
++        return;
++    Draw::Canvas canvas(pixels, width, rows, stride);
++    auto const& theme = chrome_theme(m_dark);
++    auto label = [&](Draw::Rect box, std::string const& text, u32 color) {
++        if (box.w <= 0)
++            return;
++        auto points = code_points(StringView { text.data(), text.size() });
++        canvas.set_clip(box);
++        auto baseline = box.y + (box.h - m_font->line_height()) / 2 + m_font->ascent();
++        m_font->draw(canvas, box.x, baseline, points.data(), points.size(), color, box.w);
++        canvas.set_clip({ 0, 0, width, rows });
++    };
++    canvas.shadow(panel, 12, 4, 5, theme.shadow, 96);
++    canvas.fill_rounded_rect(panel, 12, theme.bar);
++    for (size_t i = 0; i < visible; ++i) {
++        Draw::Rect row { panel.x + 4, panel.y + 4 + static_cast<int>(i) * suggestion_row_height, panel.w - 8, suggestion_row_height };
++        if (i == m_suggest_selection || row.contains(m_suggest_hover_x, m_suggest_hover_y))
++            canvas.fill_rounded_rect(row, 6, i == m_suggest_selection ? theme.press : theme.hover);
++        auto const& entry = m_suggestions[i];
++        label({ row.x + 10, row.y + 3, row.w - 20, 20 }, entry.title.empty() ? entry.url : entry.title, theme.text);
++        label({ row.x + 10, row.y + 22, row.w - 20, 18 }, entry.url, theme.muted);
++    }
++}
++
+ }
+diff --git a/UI/ZehOS/Chrome.h b/UI/ZehOS/Chrome.h
+index 407cd102..bd4e8701 100644
+--- a/UI/ZehOS/Chrome.h
++++ b/UI/ZehOS/Chrome.h
+@@ -8,6 +8,7 @@
+ #include "ChromeBookmarks.h"
+ #include "ChromeSettings.h"
+ #include "ChromeTabs.h"
++#include <cstdint>
+ #include <functional>
+ #include <memory>
+ #include <string>
+@@ -56,6 +57,12 @@ public:
+     // ZehOS patch ui-zehos-18: Suche in der Seite (Strg+F). main.cpp meldet die Treffer des aktiven Tabs (on_find_in_page).
+     void set_find_result(size_t current, size_t total, bool total_known);
+     bool find_open() const { return m_find_open; }
++    // ZehOS patch ui-zehos-19: Vorschlaege unter dem Adressfeld aus Lesezeichen und Verlauf, ohne Netzanfragen.
++    struct Suggestion {
++        std::string title;
++        std::string url;
++    };
++    std::function<std::vector<Suggestion>(std::string_view query, size_t limit)> on_history_suggestions;
+ 
+     // Ergaenzungen zum Plan: Ladebalken weiterschalten (16-ms-Takt des Frontends) und Zeile schliessen (ZEHOS_EV_RESET).
+     void tick();
+@@ -101,6 +108,13 @@ private:
+     bool handle_find_mouse(Hub::View&, int x, int y, u8 type, u8 button);
+     void paint_find(u32*, int width, int rows, int stride) const;
+     Draw::Rect find_panel(int width) const;
++    void update_suggestions();
++    void clear_suggestions();
++    void load_suggestion(Hub::View&, size_t index);
++    bool handle_suggestion_key(Hub::View&, Web::KeyEvent const&);
++    bool handle_suggestion_mouse(Hub::View&, int x, int y, u8 type, u8 button);
++    void paint_suggestions(u32*, int width, int rows, int stride) const;
++    Draw::Rect suggestion_panel(int width, int rows) const;
+     bool handle_menu_mouse(int x, int y, u8 type, u8 button);
+     void paint_menu(u32*, int width, int rows, int stride) const;
+     Draw::Rect menu_button(int width) const;
+@@ -129,6 +143,11 @@ private:
+     int m_context_y { 0 };
+     int m_context_hover_x { -1 };
+     int m_context_hover_y { -1 };
++    std::vector<Suggestion> m_suggestions;
++    std::vector<uint32_t> m_suggest_query;
++    size_t m_suggest_selection { SIZE_MAX };  // SIZE_MAX: keine Zeile gewaehlt, Enter laedt den Text des Felds
++    int m_suggest_hover_x { -1 };
++    int m_suggest_hover_y { -1 };
+     bool m_find_open { false };
+     bool m_find_focus { false };  // Tastatur geht an die Suchzeile, nicht an die Seite
+     std::vector<uint32_t> m_find_text;
+diff --git a/UI/ZehOS/main.cpp b/UI/ZehOS/main.cpp
+index 56754ef8..3d68ee5f 100755
+--- a/UI/ZehOS/main.cpp
++++ b/UI/ZehOS/main.cpp
+@@ -745,6 +745,19 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+     // ZehOS patch ui-zehos-14: Verlauf in ~/.ladybird/History.db, sonst nur fuer diese Sitzung (ChromeHistory.h). Vor dem ersten Tab.
+     history = make<ZehOS::History>(ZehOS::profile_home(), Hub::Application::browser_options().disable_sql_database == WebView::DisableSQLDatabase::No);
+     host.set_history(history.ptr());
++    // ZehOS patch ui-zehos-19: Adressvorschlaege aus dem lokalen Verlauf (SQLite, kein Netz).
++    chrome.on_history_suggestions = [&](std::string_view query, size_t limit) {
++        std::vector<Chrome::Suggestion> result;
++        if (!history)
++            return result;
++        for (auto const& entry : history->store().autocomplete_entries(StringView { query.data(), query.size() }, limit)) {
++            auto url = entry.url.bytes_as_string_view();
++            auto title = entry.title.has_value() ? entry.title->bytes_as_string_view() : StringView {};
++            result.push_back({ std::string(title.characters_without_null_termination(), title.length()),
++                std::string(url.characters_without_null_termination(), url.length()) });
++        }
++        return result;
++    };
+     host.set_presentation(&presentation);
+     chrome.set_tab_area(size.width(), size.height());
+     // N7-B Paket 6: Adresszeile: Strg+C/X/V ueber dieselbe Ablage wie die Seite (Hub::Application, ZehOS-Kernel oder prozessintern).
+@@ -1325,6 +1338,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+     host.on_context_menu = nullptr;
+     WebView::ApplicationWebUI::set_callbacks({});
+     application->detach_from_host();
++    chrome.on_history_suggestions = nullptr;
+     host.set_history(nullptr);
+     return result;
+ }
