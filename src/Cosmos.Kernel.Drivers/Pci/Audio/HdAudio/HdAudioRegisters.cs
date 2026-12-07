@@ -183,6 +183,9 @@ internal static class HdAudioRegisters
     /// <summary>Global capabilities: shift of the output stream count.</summary>
     internal const int CapabilitiesOutputStreamsShift = 12;
 
+    /// <summary>Global capabilities, bit 0 (64OK): the controller takes 64-bit DMA addresses.</summary>
+    internal const uint Capabilities64Bit = 1;
+
     /// <summary>Global capabilities: shift of the input stream count.</summary>
     internal const int CapabilitiesInputStreamsShift = 8;
 

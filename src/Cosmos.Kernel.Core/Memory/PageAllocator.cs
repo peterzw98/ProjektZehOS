@@ -24,8 +24,19 @@ internal static unsafe class PageAllocator
     /// <summary>Bytes per kilobyte; applied once for KB and twice for MB conversions in diagnostics.</summary>
     private const ulong BytesPerKilobyte = 1024;
 
-    /// <summary>Number of RAT entries between progress messages while initializing the RAT.</summary>
-    private const ulong RatInitProgressInterval = 10000;
+    /// <summary>First physical address a device with 32-bit addresses cannot reach.</summary>
+    private const ulong FourGiB = 1UL << 32;
+
+    /// <summary>
+    /// Smallest region of the memory map that joins the largest one. Firmware leaves small usable
+    /// pieces between its tables and below 1 MiB; they bring next to nothing.
+    /// </summary>
+    // ZehOS patch ram-regionen, see PATCHES.md
+    private const ulong MinExtraRegionBytes = 16UL << 20;
+
+    /// <summary>The RAT takes at most this fraction of the largest region, which holds it.</summary>
+    // ZehOS patch ram-regionen, see PATCHES.md
+    private const ulong MaxRatShare = 16;
 
     /// <summary>Arbitrary marker byte written and read back to verify the RAT memory is writable.</summary>
     private const byte RatWriteTestValue = 123;
@@ -36,9 +47,9 @@ internal static unsafe class PageAllocator
     public static byte* RamStart;
 
     /// <summary>
-    /// Number of pages in the heap.
+    /// Number of pages in the heap: the usable regions together, the RAT's own pages included,
+    /// the holes between the regions not.
     /// </summary>
-    /// <remarks>Calculated from mSize.</remarks>
     public static ulong TotalPageCount;
 
     /// <summary>
@@ -50,8 +61,9 @@ internal static unsafe class PageAllocator
     /// Pointer to the RAT.
     /// </summary>
     /// <remarks>
-    /// Covers Data area only.
-    /// stored at the end of RAM
+    /// One entry per page from <see cref="RamStart"/> to <see cref="HeapEnd"/>, the holes between
+    /// the usable regions included (<see cref="PageType.Hole"/>).
+    /// Stored at the end of the largest region.
     /// </remarks>
     // We need a pointer as the RAT can move around in future with dynamic RAM etc.
     private static byte* s_mRAT;
@@ -62,24 +74,55 @@ internal static unsafe class PageAllocator
     public static ulong RatAddress => (ulong)s_mRAT;
 
     /// <summary>
-    /// Pointer to end of the heap
+    /// Number of RAT entries: the pages from the first usable region to the end of the last one,
+    /// holes included.
     /// </summary>
-    private static byte* s_heapEnd;
+    private static ulong s_ratEntries;
 
     /// <summary>
-    /// RAT index where the search for a single page or a small run starts: no page below it is
-    /// empty, as <see cref="AllocPages"/> moves it past the page (or the small run starting at it)
-    /// it takes and <see cref="Free(uint)"/> back to a page it frees.
+    /// Pointer to end of the heap, the end of its last usable region.
     /// </summary>
-    private static ulong s_singlePageHint;
+    public static byte* HeapEnd => RamStart + s_ratEntries * PageSize;
 
     /// <summary>
-    /// RAT index below which the search for a large run of pages (more than
-    /// <see cref="SmallRunPages"/>) starts: the first page of the last large run
-    /// taken, or above it when a run above it was freed since. Empty runs too short for a request
-    /// can lie above it, so a search that finds nothing below it scans the whole RAT.
+    /// A range of RAT entries with the starting points of its searches. A run never spans two zones.
     /// </summary>
-    private static ulong s_runHint;
+    // ZehOS patch ram-regionen, see PATCHES.md
+    private struct RatZone
+    {
+        /// <summary>First RAT index of the zone.</summary>
+        public ulong Start;
+
+        /// <summary>RAT index after the last one of the zone; equal to <see cref="Start"/> when it is empty.</summary>
+        public ulong End;
+
+        /// <summary>
+        /// RAT index where the search for a single page or a small run starts: no page of the zone
+        /// below it is empty, as <see cref="AllocPages"/> moves it past the page (or the small run
+        /// starting at it) it takes and <see cref="Free(uint)"/> back to a page it frees.
+        /// </summary>
+        public ulong SinglePageHint;
+
+        /// <summary>
+        /// RAT index below which the search for a large run of pages (more than
+        /// <see cref="SmallRunPages"/>) starts: the first page of the last large run
+        /// taken, or above it when a run above it was freed since. Empty runs too short for a request
+        /// can lie above it, so a search that finds nothing below it scans the whole zone.
+        /// </summary>
+        public ulong RunHint;
+    }
+
+    /// <summary>
+    /// The pages below 4 GiB. Used last, so that they stay free for devices with 32-bit addresses
+    /// as long as there is any other memory.
+    /// </summary>
+    private static RatZone s_lowZone;
+
+    /// <summary>
+    /// The pages from 4 GiB up. The hole below 4 GiB, where the devices have their windows, is in
+    /// neither zone: no search has to cross it.
+    /// </summary>
+    private static RatZone s_highZone;
 
     /// <summary>
     /// Largest run of pages that is taken from the bottom of the RAT, first fit, like single pages;
@@ -106,7 +149,7 @@ internal static unsafe class PageAllocator
     private static Scheduler.SpinLock s_ratLock;
 
     /// <summary>
-    /// Size of heap.
+    /// Size of heap: its pages without those of the RAT and without holes.
     /// </summary>
     public static ulong RamSize;
 
@@ -144,14 +187,32 @@ internal static unsafe class PageAllocator
     /// <summary>
     /// Whether the physical range that starts at <paramref name="physicalBase"/>
     /// and spans <paramref name="length"/> bytes overlaps the heap's pages, for
-    /// the driver kit to refuse a device window over kernel memory.
+    /// the driver kit to refuse a device window over kernel memory. A window in a
+    /// hole between two usable regions overlaps none.
     /// </summary>
     /// <param name="physicalBase">Physical address of the first byte.</param>
     /// <param name="length">Length in bytes.</param>
     public static bool OverlapsHeap(ulong physicalBase, ulong length)
     {
         ulong heapPhysical = VirtualToPhysical((ulong)RamStart);
-        return physicalBase < heapPhysical + RamSize && physicalBase + length > heapPhysical;
+        ulong heapPhysicalEnd = heapPhysical + s_ratEntries * PageSize;
+        if (physicalBase >= heapPhysicalEnd || physicalBase + length <= heapPhysical)
+        {
+            return false;
+        }
+
+        // ZehOS patch ram-regionen, see PATCHES.md
+        ulong first = (Math.Max(physicalBase, heapPhysical) - heapPhysical) / PageSize;
+        ulong end = (Math.Min(physicalBase + length, heapPhysicalEnd) - heapPhysical + PageSize - 1) / PageSize;
+        for (ulong i = first; i < end; i++)
+        {
+            if (s_mRAT[i] != (byte)PageType.Hole)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -453,42 +514,46 @@ internal static unsafe class PageAllocator
             Serial.WriteString(" bytes\n");
         }
 
-        // Calculate total pages and RAT size
-        // RAT needs 1 byte per page
-        TotalPageCount = usableSize / PageSize;
-        ulong xRatPageCount = (TotalPageCount - 1) / PageSize + 1;
+        // ZehOS patch ram-regionen, see PATCHES.md
+        // The heap spans every large usable region, not only the largest one; what lies between
+        // them stays a hole.
+        byte* spanStart = usableStart;
+        byte* spanEnd = usableStart + usableSize;
+#if !ARCH_ARM64
+        // x64 only: Limine's HHDM maps every region there, the identity map used on ARM64 need not.
+        for (ulong i = 0; i < Limine.MemoryMap.Response->EntryCount; i++)
+        {
+            if (!TryGetExtraRegion(i, out byte* regionStart, out byte* regionEnd))
+            {
+                continue;
+            }
+
+            byte* newStart = regionStart < spanStart ? regionStart : spanStart;
+            byte* newEnd = regionEnd > spanEnd ? regionEnd : spanEnd;
+
+            // A region far away makes the RAT longer by a byte per page of the gap: left out when
+            // it costs more than half of what it brings, or the RAT gets too large for its region.
+            ulong ratGrowth = ((ulong)(newEnd - newStart) - (ulong)(spanEnd - spanStart)) / PageSize;
+            if (ratGrowth <= (ulong)(regionEnd - regionStart) / 2 &&
+                (ulong)(newEnd - newStart) / PageSize <= usableSize / MaxRatShare)
+            {
+                spanStart = newStart;
+                spanEnd = newEnd;
+            }
+        }
+#endif
+
+        // RAT needs 1 byte per page of the span
+        s_ratEntries = (ulong)(spanEnd - spanStart) / PageSize;
+        ulong xRatPageCount = (s_ratEntries - 1) / PageSize + 1;
         ulong xRatTotalSize = xRatPageCount * PageSize;
 
-        Serial.WriteString("[PageAllocator] Total pages: ");
-        Serial.WriteNumber(TotalPageCount);
-        Serial.WriteString(", RAT pages: ");
-        Serial.WriteNumber(xRatPageCount);
-        Serial.WriteString(", RAT size: ");
-        Serial.WriteNumber(xRatTotalSize / BytesPerKilobyte);
-        Serial.WriteString(" KB\n");
-
-        // IMPORTANT: Following Cosmos OS structure, place RAT at the END of usable memory
-        // Heap: [RamStart ... s_heapEnd] [RAT]
+        // The RAT is at the end of the largest region
         s_mRAT = usableStart + usableSize - xRatTotalSize;
-        RamStart = usableStart;
-        RamSize = usableSize - xRatTotalSize;
-        s_heapEnd = s_mRAT;  // Heap ends where RAT begins
-
-        Serial.WriteString("[PageAllocator] Memory layout (Cosmos-style):\n");
-        Serial.WriteString("  RamStart (heap): 0x");
-        Serial.WriteHex((ulong)RamStart);
-        Serial.WriteString("\n  s_heapEnd: 0x");
-        Serial.WriteHex((ulong)s_heapEnd);
-        Serial.WriteString("\n  RAT location: 0x");
-        Serial.WriteHex((ulong)s_mRAT);
-        Serial.WriteString("\n  RAT end: 0x");
-        Serial.WriteHex((ulong)(s_mRAT + xRatTotalSize));
-        Serial.WriteString("\n  Heap size: ");
-        Serial.WriteNumber(RamSize / BytesPerKilobyte / BytesPerKilobyte);
-        Serial.WriteString(" MB\n");
+        RamStart = spanStart;
 
         // Sanity checks
-        if (s_mRAT < RamStart)
+        if (s_mRAT < usableStart)
         {
             throw new Exception("RAT is before heap start - invalid memory layout!");
         }
@@ -497,51 +562,53 @@ internal static unsafe class PageAllocator
             throw new Exception("RAT is not page-aligned!");
         }
 
-        // Initialize ALL RAT entries to Empty
-        Serial.WriteString("[PageAllocator] Initializing ");
-        Serial.WriteNumber(TotalPageCount);
-        Serial.WriteString(" RAT entries...\n");
-
-        // Test first write before loop
-        Serial.WriteString("[PageAllocator] Testing first RAT write at 0x");
-        Serial.WriteHex((ulong)s_mRAT);
-        Serial.WriteString("...\n");
-        s_mRAT[0] = (byte)PageType.Empty;
-        Serial.WriteString("[PageAllocator] First write successful, initializing all entries...\n");
-
-        for (ulong i = 0; i < TotalPageCount; i++)
+        // Everything is a hole until a usable region says otherwise
+        for (ulong i = 0; i < s_ratEntries; i++)
         {
-            s_mRAT[i] = (byte)PageType.Empty;
+            s_mRAT[i] = (byte)PageType.Hole;
+        }
 
-            // Progress indicator every 10000 pages to confirm loop is progressing
-            if (i > 0 && i % RatInitProgressInterval == 0)
+        TotalPageCount = 0;
+        AddRegion(usableStart, usableStart + usableSize);
+#if !ARCH_ARM64
+        for (ulong i = 0; i < Limine.MemoryMap.Response->EntryCount; i++)
+        {
+            if (TryGetExtraRegion(i, out byte* regionStart, out byte* regionEnd) &&
+                regionStart >= spanStart && regionEnd <= spanEnd && regionStart != usableStart)
             {
-                Serial.WriteString("[PageAllocator] Initialized ");
-                Serial.WriteNumber(i);
-                Serial.WriteString(" / ");
-                Serial.WriteNumber(TotalPageCount);
-                Serial.WriteString(" entries...\n");
+                AddRegion(regionStart, regionEnd);
             }
         }
-
-        Serial.WriteString("[PageAllocator] All RAT entries initialized.\n");
+#endif
 
         // Mark the RAT pages themselves as PageAllocator type
-        // RAT pages are at the END, so we mark the LAST xRatPageCount pages
-        ulong ratStartPage = TotalPageCount - xRatPageCount;
-        Serial.WriteString("[PageAllocator] Marking RAT pages (");
-        Serial.WriteNumber(xRatPageCount);
-        Serial.WriteString(" pages starting at index ");
-        Serial.WriteNumber(ratStartPage);
-        Serial.WriteString(")...\n");
-
-        for (ulong i = ratStartPage; i < TotalPageCount; i++)
+        ulong ratStartPage = (ulong)(s_mRAT - RamStart) / PageSize;
+        for (ulong i = 0; i < xRatPageCount; i++)
         {
-            s_mRAT[i] = (byte)PageType.PageAllocator;
+            s_mRAT[ratStartPage + i] = (byte)PageType.PageAllocator;
         }
+
+        InitializeZones();
 
         // Free page count is total minus RAT pages
         FreePageCount = TotalPageCount - xRatPageCount;
+        RamSize = FreePageCount * PageSize;
+
+        Serial.WriteString("[PageAllocator] Memory layout:\n  RamStart (heap): 0x");
+        Serial.WriteHex((ulong)RamStart);
+        Serial.WriteString("\n  Heap end: 0x");
+        Serial.WriteHex((ulong)HeapEnd);
+        Serial.WriteString("\n  RAT location: 0x");
+        Serial.WriteHex((ulong)s_mRAT);
+        Serial.WriteString(" (");
+        Serial.WriteNumber(xRatTotalSize / BytesPerKilobyte);
+        Serial.WriteString(" KB)\n  Pages below 4 GiB: ");
+        Serial.WriteNumber(s_lowZone.End - s_lowZone.Start);
+        Serial.WriteString(", above: ");
+        Serial.WriteNumber(s_highZone.End - s_highZone.Start);
+        Serial.WriteString(" (with small holes)\n  Heap size: ");
+        Serial.WriteNumber(RamSize / BytesPerKilobyte / BytesPerKilobyte);
+        Serial.WriteString(" MB\n");
 
         Serial.WriteString("[PageAllocator] Heap initialization complete!\n");
         Serial.WriteString("  Total pages: ");
@@ -569,8 +636,93 @@ internal static unsafe class PageAllocator
         SmallHeap.Init();
     }
 
+#if !ARCH_ARM64
     /// <summary>
-    /// Alloc a given number of pages, all of the same type.
+    /// The usable region of memory map entry <paramref name="index"/>, when it is large enough to
+    /// join the heap.
+    /// </summary>
+    /// <param name="index">Index of the memory map entry.</param>
+    /// <param name="start">Virtual address of the first page.</param>
+    /// <param name="end">Virtual address after the last page.</param>
+    /// <returns>
+    /// False when the entry is not usable memory, is smaller than <see cref="MinExtraRegionBytes"/>
+    /// or overlaps an entry that is not usable.
+    /// </returns>
+    // ZehOS patch ram-regionen, see PATCHES.md
+    private static bool TryGetExtraRegion(ulong index, out byte* start, out byte* end)
+    {
+        LimineMemmapEntry* region = Limine.MemoryMap.Response->Entries[index];
+        ulong physStart = ((ulong)region->Base + PageSize - 1) / PageSize * PageSize;
+        ulong physEnd = ((ulong)region->Base + region->Length) / PageSize * PageSize;
+        start = (byte*)(physStart + DefaultHhdmOffset);
+        end = (byte*)(physEnd + DefaultHhdmOffset);
+        if (region->Type != LimineMemmapType.Usable || physEnd < physStart + MinExtraRegionBytes)
+        {
+            return false;
+        }
+
+        for (ulong i = 0; i < Limine.MemoryMap.Response->EntryCount; i++)
+        {
+            LimineMemmapEntry* other = Limine.MemoryMap.Response->Entries[i];
+            if (other->Type != LimineMemmapType.Usable &&
+                (ulong)other->Base < physEnd && (ulong)other->Base + other->Length > physStart)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+#endif
+
+    /// <summary>Turns the pages of a usable region from holes into empty pages.</summary>
+    /// <param name="start">Virtual address of the first page.</param>
+    /// <param name="end">Virtual address after the last page.</param>
+    // ZehOS patch ram-regionen, see PATCHES.md
+    private static void AddRegion(byte* start, byte* end)
+    {
+        Serial.WriteString("[PageAllocator] Heap region: 0x");
+        Serial.WriteHex((ulong)start);
+        Serial.WriteString(" - 0x");
+        Serial.WriteHex((ulong)end);
+        Serial.WriteString("\n");
+
+        ulong first = (ulong)(start - RamStart) / PageSize;
+        ulong count = (ulong)(end - start) / PageSize;
+        for (ulong i = 0; i < count; i++)
+        {
+            s_mRAT[first + i] = (byte)PageType.Empty;
+        }
+
+        TotalPageCount += count;
+    }
+
+    /// <summary>Splits the RAT at 4 GiB into the two zones and leaves the hole between them out of both.</summary>
+    // ZehOS patch ram-regionen, see PATCHES.md
+    private static void InitializeZones()
+    {
+        ulong physicalStart = VirtualToPhysical((ulong)RamStart);
+        ulong split = physicalStart >= FourGiB ? 0 : Math.Min((FourGiB - physicalStart) / PageSize, s_ratEntries);
+
+        ulong lowEnd = split;
+        while (lowEnd > 0 && s_mRAT[lowEnd - 1] == (byte)PageType.Hole)
+        {
+            lowEnd--;
+        }
+
+        ulong highStart = split;
+        while (highStart < s_ratEntries && s_mRAT[highStart] == (byte)PageType.Hole)
+        {
+            highStart++;
+        }
+
+        s_lowZone = new RatZone { Start = 0, End = lowEnd, SinglePageHint = 0, RunHint = lowEnd };
+        s_highZone = new RatZone { Start = highStart, End = s_ratEntries, SinglePageHint = highStart, RunHint = s_ratEntries };
+    }
+
+    /// <summary>
+    /// Alloc a given number of pages, all of the same type. The pages follow each other in physical
+    /// memory: a run never reaches over a hole.
     /// </summary>
     /// <param name="aType">A type of pages to alloc.</param>
     /// <param name="aPageCount">Number of pages to alloc. (default = 1)</param>
@@ -580,8 +732,9 @@ internal static unsafe class PageAllocator
     /// Checked under the lock, so callers that pass it never take the last
     /// <paramref name="aKeepFree"/> pages, while callers that pass 0 still can.
     /// </param>
+    /// <param name="aBelow4GiB">When true, only pages below 4 GiB will do, for a device with 32-bit addresses.</param>
     /// <returns>A pointer to the first page on success, null on failure.</returns>
-    public static void* AllocPages(PageType aType, ulong aPageCount = 1, bool zero = false, ulong aKeepFree = 0)
+    public static void* AllocPages(PageType aType, ulong aPageCount = 1, bool zero = false, ulong aKeepFree = 0, bool aBelow4GiB = false)
     {
         byte* pageAddress;
 
@@ -596,39 +749,11 @@ internal static unsafe class PageAllocator
                 return null;
             }
 
-            // Alloc single pages and small runs at bottom, large runs at top to help reduce
-            // fragmentation (ZehOS patch page-alloc-split, see PATCHES.md).
-            // Each search starts where the last one of its kind ended, and scans the whole
-            // RAT before it fails: starting from the bottom (or the top) every time scanned
-            // every page allocated so far, which made filling the memory take time in the
-            // square of its size.
-            byte* startPage;
-            if (aPageCount == 1)
+            // ZehOS patch ram-regionen, see PATCHES.md
+            byte* startPage = aBelow4GiB ? null : TakeRun(ref s_highZone, aPageCount);
+            if (startPage == null)
             {
-                startPage = FindEmptyPage(s_mRAT + s_singlePageHint);
-                if (startPage == null && s_singlePageHint != 0)
-                {
-                    startPage = FindEmptyPage(s_mRAT);
-                }
-            }
-            else if (aPageCount <= SmallRunPages)
-            {
-                // ZehOS patch page-alloc-split, see PATCHES.md
-                // First fit from the lowest empty page: no page below s_singlePageHint is empty,
-                // so no run starts there either.
-                startPage = FindEmptyRunUpwards(s_mRAT + s_singlePageHint, aPageCount);
-                if (startPage == null && s_singlePageHint != 0)
-                {
-                    startPage = FindEmptyRunUpwards(s_mRAT, aPageCount);
-                }
-            }
-            else
-            {
-                startPage = FindEmptyRun(s_mRAT + s_runHint, aPageCount);
-                if (startPage == null && s_runHint != TotalPageCount)
-                {
-                    startPage = FindEmptyRun(s_mRAT + TotalPageCount, aPageCount);
-                }
+                startPage = TakeRun(ref s_lowZone, aPageCount);
             }
 
             if (startPage == null)
@@ -637,31 +762,6 @@ internal static unsafe class PageAllocator
             }
 
             long offset = startPage - s_mRAT;
-            if ((ulong)offset >= TotalPageCount)
-            {
-                return null;
-            }
-
-            if (aPageCount == 1)
-            {
-                s_singlePageHint = (ulong)offset + 1;
-            }
-            else if (aPageCount <= SmallRunPages)
-            {
-                // ZehOS patch page-alloc-split, see PATCHES.md
-                // A small run that starts at the lowest empty page leaves no empty page below its
-                // end, so the next search may start there. Without this, a series of small runs
-                // with no single page between them scanned every run taken before it again.
-                if ((ulong)offset == s_singlePageHint)
-                {
-                    s_singlePageHint = (ulong)offset + aPageCount;
-                }
-            }
-            else
-            {
-                s_runHint = (ulong)offset;
-            }
-
             s_mRAT[offset] = (byte)aType;
 
             for (ulong i = 1; i < aPageCount; i++)
@@ -690,13 +790,89 @@ internal static unsafe class PageAllocator
     }
 
     /// <summary>
+    /// Finds a run of empty pages in a zone and moves the zone's hints past it. The caller holds the
+    /// lock and marks the run.
+    /// </summary>
+    /// <param name="zone">The zone to search.</param>
+    /// <param name="aPageCount">The number of pages of the run.</param>
+    /// <returns>The entry of the first page of the run, or <c>null</c> when the zone has none.</returns>
+    private static byte* TakeRun(ref RatZone zone, ulong aPageCount)
+    {
+        // Alloc single pages and small runs at bottom, large runs at top to help reduce
+        // fragmentation (ZehOS patch page-alloc-split, see PATCHES.md).
+        // Each search starts where the last one of its kind ended, and scans the whole
+        // zone before it fails: starting from the bottom (or the top) every time scanned
+        // every page allocated so far, which made filling the memory take time in the
+        // square of its size.
+        byte* zoneStart = s_mRAT + zone.Start;
+        byte* zoneEnd = s_mRAT + zone.End;
+        byte* startPage;
+        if (aPageCount == 1)
+        {
+            startPage = FindEmptyPage(s_mRAT + zone.SinglePageHint, zoneEnd);
+            if (startPage == null && zone.SinglePageHint != zone.Start)
+            {
+                startPage = FindEmptyPage(zoneStart, zoneEnd);
+            }
+        }
+        else if (aPageCount <= SmallRunPages)
+        {
+            // ZehOS patch page-alloc-split, see PATCHES.md
+            // First fit from the lowest empty page: no page below the hint is empty,
+            // so no run starts there either.
+            startPage = FindEmptyRunUpwards(s_mRAT + zone.SinglePageHint, zoneEnd, aPageCount);
+            if (startPage == null && zone.SinglePageHint != zone.Start)
+            {
+                startPage = FindEmptyRunUpwards(zoneStart, zoneEnd, aPageCount);
+            }
+        }
+        else
+        {
+            startPage = FindEmptyRun(zoneStart, s_mRAT + zone.RunHint, aPageCount);
+            if (startPage == null && zone.RunHint != zone.End)
+            {
+                startPage = FindEmptyRun(zoneStart, zoneEnd, aPageCount);
+            }
+        }
+
+        if (startPage == null)
+        {
+            return null;
+        }
+
+        ulong offset = (ulong)(startPage - s_mRAT);
+        if (aPageCount == 1)
+        {
+            zone.SinglePageHint = offset + 1;
+        }
+        else if (aPageCount <= SmallRunPages)
+        {
+            // ZehOS patch page-alloc-split, see PATCHES.md
+            // A small run that starts at the lowest empty page leaves no empty page below its
+            // end, so the next search may start there. Without this, a series of small runs
+            // with no single page between them scanned every run taken before it again.
+            if (offset == zone.SinglePageHint)
+            {
+                zone.SinglePageHint = offset + aPageCount;
+            }
+        }
+        else
+        {
+            zone.RunHint = offset;
+        }
+
+        return startPage;
+    }
+
+    /// <summary>
     /// Scans the RAT upwards from <paramref name="from"/> for an empty page.
     /// </summary>
     /// <param name="from">The RAT entry to start at.</param>
+    /// <param name="end">The RAT entry after the last one to look at.</param>
     /// <returns>The entry of the empty page, or <c>null</c> when there is none from there.</returns>
-    private static byte* FindEmptyPage(byte* from)
+    private static byte* FindEmptyPage(byte* from, byte* end)
     {
-        for (byte* ptr = from; ptr < s_mRAT + TotalPageCount; ptr++)
+        for (byte* ptr = from; ptr < end; ptr++)
         {
             if ((PageType)(*ptr) == PageType.Empty)
             {
@@ -711,14 +887,14 @@ internal static unsafe class PageAllocator
     /// Scans the RAT upwards from <paramref name="from"/> for the first run of empty pages.
     /// </summary>
     /// <param name="from">The RAT entry to start at.</param>
+    /// <param name="end">The RAT entry after the last one to look at.</param>
     /// <param name="aPageCount">The number of pages of the run.</param>
     /// <returns>The entry of the first page of the run, or <c>null</c> when there is none from there.</returns>
     // ZehOS patch page-alloc-split, see PATCHES.md
-    private static byte* FindEmptyRunUpwards(byte* from, ulong aPageCount)
+    private static byte* FindEmptyRunUpwards(byte* from, byte* end, ulong aPageCount)
     {
         ulong xCount = 0;
-        byte* ratEnd = s_mRAT + TotalPageCount;
-        for (byte* ptr = from; ptr < ratEnd; ptr++)
+        for (byte* ptr = from; ptr < end; ptr++)
         {
             if (*ptr == (byte)PageType.Empty)
             {
@@ -739,16 +915,17 @@ internal static unsafe class PageAllocator
     /// <summary>
     /// Scans the RAT downwards from below <paramref name="end"/> for a run of empty pages.
     /// </summary>
+    /// <param name="start">The lowest RAT entry to look at.</param>
     /// <param name="end">The RAT entry above the first one to look at.</param>
     /// <param name="aPageCount">The number of pages of the run.</param>
     /// <returns>The entry of the first page of the run, or <c>null</c> when there is none below <paramref name="end"/>.</returns>
-    private static byte* FindEmptyRun(byte* end, ulong aPageCount)
+    private static byte* FindEmptyRun(byte* start, byte* end, ulong aPageCount)
     {
         ulong xCount = 0;
 
         // This loop will FAIL if s_mRAT is ever 0. This should be impossible though
         // so we don't bother to account for such a case. xPos would also have issues.
-        for (byte* ptr = end - 1; ptr >= s_mRAT; ptr--)
+        for (byte* ptr = end - 1; ptr >= start; ptr--)
         {
             if (*ptr == (byte)PageType.Empty)
             {
@@ -798,16 +975,17 @@ internal static unsafe class PageAllocator
     /// Get the page type pointed by a pointer to the RAT entry.
     /// </summary>
     /// <param name="aPtr">A pointer to the page to get the type of.</param>
-    /// <returns>byte value.</returns>
+    /// <returns>The type, or <see cref="PageType.Empty"/> for an address in no page of the heap.</returns>
     /// <exception cref="Exception">Thrown if page type is not found.</exception>
     public static PageType GetPageType(void* aPtr)
     {
-        if (aPtr < RamStart || aPtr > s_heapEnd)
+        if (aPtr < RamStart || aPtr >= HeapEnd)
         {
             return PageType.Empty;
         }
 
-        return (PageType)s_mRAT[GetFirstPageAllocatorIndex(aPtr)];
+        var type = (PageType)s_mRAT[GetFirstPageAllocatorIndex(aPtr)];
+        return type == PageType.Hole ? PageType.Empty : type;
     }
 
     /// <summary>
@@ -823,13 +1001,13 @@ internal static unsafe class PageAllocator
     /// <param name="aPtr">Any address.</param>
     /// <param name="aStart">The first page of the run, or <c>null</c> when the address is in none.</param>
     /// <returns>
-    /// The type of the run, or <see cref="PageType.Empty"/> for an address outside the heap or in a
-    /// free page.
+    /// The type of the run, or <see cref="PageType.Empty"/> for an address outside the heap, in a
+    /// hole or in a free page.
     /// </returns>
     public static PageType GetAllocation(void* aPtr, out byte* aStart)
     {
         aStart = null;
-        if (aPtr < RamStart || aPtr >= RamStart + TotalPageCount * PageSize)
+        if (aPtr < RamStart || aPtr >= HeapEnd)
         {
             return PageType.Empty;
         }
@@ -841,7 +1019,7 @@ internal static unsafe class PageAllocator
         }
 
         var type = (PageType)(*entry);
-        if (type == PageType.Empty || type == PageType.Extension)
+        if (type == PageType.Empty || type == PageType.Extension || type == PageType.Hole)
         {
             return PageType.Empty;
         }
@@ -861,7 +1039,7 @@ internal static unsafe class PageAllocator
         using (s_ratLock.AcquireCollectorLock())
         {
             byte* p = s_mRAT + aPageIdx;
-            byte* ratEnd = s_mRAT + TotalPageCount;
+            byte* ratEnd = s_mRAT + s_ratEntries;
             *p = (byte)PageType.Empty;
             FreePageCount++;
 
@@ -874,15 +1052,21 @@ internal static unsafe class PageAllocator
             }
 
             // The searches of AllocPages find the pages again
-            if (aPageIdx < s_singlePageHint)
+            ref RatZone zone = ref s_lowZone;
+            if (aPageIdx >= s_highZone.Start)
             {
-                s_singlePageHint = aPageIdx;
+                zone = ref s_highZone;
+            }
+
+            if (aPageIdx < zone.SinglePageHint)
+            {
+                zone.SinglePageHint = aPageIdx;
             }
 
             ulong runEnd = (ulong)(p - s_mRAT);
-            if (runEnd > s_runHint)
+            if (runEnd > zone.RunHint)
             {
-                s_runHint = runEnd;
+                zone.RunHint = runEnd;
             }
         }
     }
@@ -907,12 +1091,13 @@ internal static unsafe class PageAllocator
     /// <param name="aType">A type of pages to alloc.</param>
     /// <param name="aPageCount">Number of pages to alloc, at most the 4 GiB a block describes.</param>
     /// <param name="zero">When true, the pages are cleared before they are returned.</param>
+    /// <param name="aBelow4GiB">When true, only pages below 4 GiB will do, for a device with 32-bit addresses.</param>
     /// <returns>The block over the pages on success, null on failure.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="aPageCount"/> spans more than a block describes.</exception>
-    public static MemoryBlock? AllocBlock(PageType aType, ulong aPageCount, bool zero = false)
+    public static MemoryBlock? AllocBlock(PageType aType, ulong aPageCount, bool zero = false, bool aBelow4GiB = false)
     {
         ArgumentOutOfRangeException.ThrowIfGreaterThan(aPageCount, uint.MaxValue / PageSize);
-        void* pages = AllocPages(aType, aPageCount, zero);
+        void* pages = AllocPages(aType, aPageCount, zero, aBelow4GiB: aBelow4GiB);
         return pages == null ? null : new MemoryBlock((ulong)pages, (uint)(aPageCount * PageSize));
     }
 
@@ -926,7 +1111,7 @@ internal static unsafe class PageAllocator
     }
 
     /// <summary>
-    /// Fills out per-PageType counts by scanning the RAT. Returns zeros when
+    /// Fills out per-PageType counts by scanning the RAT, holes left out. Returns zeros when
     /// the heap is not yet initialized. Used by the live-debug snapshot so
     /// the host VS Code extension can show RAT composition without pausing.
     /// </summary>
@@ -951,8 +1136,17 @@ internal static unsafe class PageAllocator
             return;
         }
 
-        for (ulong i = 0; i < TotalPageCount; i++)
+        for (ulong i = 0; i < s_ratEntries; i++)
         {
+            if (i == s_lowZone.End)
+            {
+                i = s_highZone.Start;
+                if (i == s_ratEntries)
+                {
+                    break;
+                }
+            }
+
             byte b = s_mRAT[i];
             switch ((PageType)b)
             {
@@ -966,6 +1160,7 @@ internal static unsafe class PageAllocator
                 case PageType.PageAllocator: pageAllocator++; break;
                 case PageType.SMT: smt++; break;
                 case PageType.Extension: extension++; break;
+                case PageType.Hole: break;
                 default: unknown++; break;
             }
         }

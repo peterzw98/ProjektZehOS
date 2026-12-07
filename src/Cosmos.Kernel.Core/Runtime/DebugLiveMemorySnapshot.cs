@@ -90,7 +90,7 @@ internal static unsafe class DebugLiveMemorySnapshot
         *(ulong*)(buf + 40) = PageAllocator.TotalPageCount;
         *(ulong*)(buf + 48) = PageAllocator.FreePageCount;
         *(ulong*)(buf + 56) = PageAllocator.RatAddress;
-        *(ulong*)(buf + 64) = ramStart + ramSize;
+        *(ulong*)(buf + 64) = (ulong)PageAllocator.HeapEnd;
 
         PageAllocator.GetPageCountsByType(
             out ulong empty,

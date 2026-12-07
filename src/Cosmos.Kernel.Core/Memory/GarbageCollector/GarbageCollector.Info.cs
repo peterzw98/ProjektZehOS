@@ -275,24 +275,15 @@ internal static unsafe partial class GarbageCollector
         }
 
         // Check page-based heaps (small/medium/large/SMT)
-        byte* ramStart = PageAllocator.RamStart;
-        if (p >= ramStart && p < ramStart + PageAllocator.RamSize)
+        switch (PageAllocator.GetPageType(p))
         {
-            ulong pageIdx = (ulong)(p - ramStart) / PageAllocator.PageSize;
-            if (pageIdx < PageAllocator.TotalPageCount)
-            {
-                PageType type = PageAllocator.GetPageType(ramStart + pageIdx * PageAllocator.PageSize);
-                switch (type)
-                {
-                    case PageType.HeapSmall:
-                    case PageType.HeapMedium:
-                    case PageType.HeapLarge:
-                    case PageType.SMT:
-                        return 0;
-                    default:
-                        break;
-                }
-            }
+            case PageType.HeapSmall:
+            case PageType.HeapMedium:
+            case PageType.HeapLarge:
+            case PageType.SMT:
+                return 0;
+            default:
+                break;
         }
 
         // Not recognized as managed generation (example: if it's frozen)
