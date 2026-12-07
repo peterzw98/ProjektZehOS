@@ -85,7 +85,7 @@ public class Kernel : Sys.Kernel
         // VirtioNetDriver over either transport, PCI on both arches and MMIO on
         // arm64, through the VirtioPciTransportDriver or VirtioMmioTransportDriver
         // node above it.
-        TR.Start("Network Tests", expectedTests: 28);
+        TR.Start("Network Tests", expectedTests: 29);
 
         // Network initialization tests
         TR.Run("Network_DeviceDetected", TestNetworkDeviceDetected);
@@ -121,6 +121,7 @@ public class Kernel : Sys.Kernel
         TR.Run("TCP_ServerAccept", TestTCPServerAccept);
         TR.Run("TCP_CloseNoPeerFin", TestTCPCloseWithoutPeerFin);
         TR.Run("TCP_ConnectRefused", TestTCPConnectRefused);
+        TR.Run("TCP_PeerClosesFirst", TestTCPPeerClosesFirst);
 
         // DNS tests
         TR.Run("DNS_ClientCreate", TestDNSClientCreate);
@@ -1421,6 +1422,55 @@ public class Kernel : Sys.Kernel
         {
             Log.WriteString("[Test] Connect threw something other than SocketException\n");
             Assert.True(false, "Connect to a closed port should throw SocketException(ConnectionRefused), not time out");
+        }
+    }
+
+    // ZehOS patch tcp-passives-fin, see PATCHES.md: the peer closes first. The
+    // kernel can still send, its FIN follows on Close() behind all of it, and
+    // the peer accepts that FIN. A second connection asks the peer what it
+    // saw: "no FIN" before the patch, which left the peer's socket in
+    // CLOSE-WAIT.
+    private static void TestTCPPeerClosesFirst()
+    {
+        if (!NetworkManager.Ready)
+        {
+            Assert.True(false, "Network device not ready");
+            return;
+        }
+
+        if (!s_networkConfigured)
+        {
+            TestDHCPConfiguration();
+        }
+
+        try
+        {
+            byte[] buffer = new byte[64];
+            using (Socket first = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
+            {
+                first.ReceiveTimeout = 5000;
+                first.Connect(IPAddress.Parse("10.0.2.2"), TcpClientPort);
+                first.Send(Encoding.ASCII.GetBytes("COSMOS_CLOSE_FIRST"), 0, 18, SocketFlags.None);
+                Assert.True(first.Receive(buffer, 0, buffer.Length, SocketFlags.None) == 0, "The peer's FIN should end the stream");
+
+                // Three segments, sent after the peer's FIN.
+                first.Send(new byte[1500], 0, 1500, SocketFlags.None);
+            }
+
+            using Socket second = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            second.ReceiveTimeout = 5000;
+            second.Connect(IPAddress.Parse("10.0.2.2"), TcpClientPort);
+            second.Send(Encoding.ASCII.GetBytes("COSMOS_CLOSE_RESULT"), 0, 19, SocketFlags.None);
+            int count = second.Receive(buffer, 0, buffer.Length, SocketFlags.None);
+            string result = Encoding.ASCII.GetString(buffer, 0, count);
+            Log.WriteString("[Test] Bytes the peer saw before our FIN: ");
+            Log.WriteString(result);
+            Log.WriteString("\n");
+            Assert.True(result == "1500", "The peer should see all 1500 bytes and then our FIN");
+        }
+        catch (Exception)
+        {
+            Assert.True(false, "TCP peer-closes-first test failed with exception");
         }
     }
 

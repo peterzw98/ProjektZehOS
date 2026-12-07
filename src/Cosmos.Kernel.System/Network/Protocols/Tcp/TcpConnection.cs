@@ -595,14 +595,17 @@ internal class TcpConnection : IDisposable
             // gap would be appended as if it came next. Every segment is
             // acknowledged, which moves the peer's window on and, after a gap,
             // has it resend from RcvNxt.
+            // ZehOS patch tcp-passives-fin, see PATCHES.md: so is a FIN, with
+            // data or alone. One after a gap ended the stream early and
+            // acknowledged a byte that never came.
+            if ((packet.TcpDataLength > 0 || packet._fin) && packet.SequenceNumber != TCB.RcvNxt)
+            {
+                SendEmptyPacket(TcpFlags.ACK);
+                return;
+            }
+
             if (packet.TcpDataLength > 0)
             {
-                if (packet.SequenceNumber != TCB.RcvNxt)
-                {
-                    SendEmptyPacket(TcpFlags.ACK);
-                    return;
-                }
-
                 // ZehOS patch tcp-receive-window, see PATCHES.md: a segment
                 // the buffer has no room for is not taken. The window check
                 // above already keeps it out while RcvWnd follows the buffer;
@@ -625,18 +628,7 @@ internal class TcpConnection : IDisposable
 
                 if (packet._fin)
                 {
-                    Serial.WriteString("[TCP] Data+FIN received, closing\n");
-                    TCB.RcvNxt++;
-
-                    SendEmptyPacket(TcpFlags.ACK);
-
-                    Status = Status.CLOSE_WAIT;
-
-                    SimpleWait(300);
-
-                    SendEmptyPacket(TcpFlags.FIN);
-
-                    Status = Status.LAST_ACK;
+                    EnterCloseWait();
                 }
                 else
                 {
@@ -646,13 +638,7 @@ internal class TcpConnection : IDisposable
             }
             else if (packet._fin)
             {
-                Serial.WriteString("[TCP] FIN received, closing connection\n");
-                TCB.RcvNxt++;
-
-                SendEmptyPacket(TcpFlags.ACK);
-
-                WaitAndClose();
-
+                EnterCloseWait();
                 return;
             }
         }
@@ -664,18 +650,22 @@ internal class TcpConnection : IDisposable
         }
         else if (packet._fin)
         {
-            TCB.RcvNxt++;
-
-            SendEmptyPacket(TcpFlags.ACK);
-
-            Status = Status.CLOSE_WAIT;
-
-            SimpleWait(300);
-
-            SendEmptyPacket(TcpFlags.FIN);
-
-            Status = Status.LAST_ACK;
+            EnterCloseWait();
         }
+    }
+
+    /// <summary>
+    /// ZehOS patch tcp-passives-fin, see PATCHES.md: takes the peer's FIN and
+    /// acknowledges it. The peer is done sending, this side is not: our FIN
+    /// goes out when the owner closes the socket (<see cref="SendFin"/>), so
+    /// what it still sends comes before it. It was sent here before, without
+    /// the ACK bit the peer needs to accept it, or not at all.
+    /// </summary>
+    private void EnterCloseWait()
+    {
+        TCB.RcvNxt++;
+        Status = Status.CLOSE_WAIT;
+        SendEmptyPacket(TcpFlags.ACK);
     }
 
     /// <summary>
@@ -741,13 +731,28 @@ internal class TcpConnection : IDisposable
     }
 
     /// <summary>
-    /// Process Close_WAIT Status.
+    /// Process CLOSE_WAIT and LAST_ACK Status.
     /// </summary>
     public void ProcessCloseWait(TcpPacket packet)
     {
-        if (packet._ack)
+        // ZehOS patch tcp-passives-fin, see PATCHES.md: in CLOSE_WAIT an ACK
+        // is for data still being sent, and in LAST_ACK only the one that
+        // covers our FIN ends the connection. Any ACK closed it before.
+        if (packet._rst)
         {
             Status = Status.CLOSED;
+        }
+        else if (packet._ack)
+        {
+            if (TCB.SndUna < packet.AckNumber && packet.AckNumber <= TCB.SndNxt)
+            {
+                TCB.SndUna = packet.AckNumber;
+            }
+
+            if (Status == Status.LAST_ACK && packet.AckNumber == TCB.SndNxt)
+            {
+                Status = Status.CLOSED;
+            }
         }
     }
 
@@ -849,6 +854,56 @@ internal class TcpConnection : IDisposable
         }
 
         NetworkStack.Update();
+    }
+
+    /// <summary>
+    /// ZehOS patch tcp-passives-fin, see PATCHES.md: closes this side with
+    /// one FIN|ACK, from ESTABLISHED to FIN_WAIT1 or, where the peer closed
+    /// first, from CLOSE_WAIT to LAST_ACK. In any other state our FIN is out
+    /// already or there is nothing to close, and nothing is sent. The status
+    /// and the FIN are one step under the stack's lock: the receive path, a
+    /// second close and <see cref="TryQueueData"/> see both or neither.
+    /// </summary>
+    public void SendFin()
+    {
+        using (NetworkStackLock.Enter())
+        {
+            if (Status is not (Status.ESTABLISHED or Status.CLOSE_WAIT))
+            {
+                return;
+            }
+
+            Status = Status == Status.ESTABLISHED ? Status.FIN_WAIT1 : Status.LAST_ACK;
+            QueuePacket(new TcpPacket(LocalEndPoint.Address, RemoteEndPoint.Address, LocalEndPoint.Port, RemoteEndPoint.Port,
+                TCB.SndNxt, TCB.RcvNxt, 20, (byte)(TcpFlags.FIN | TcpFlags.ACK), (ushort)TCB.RcvWnd, 0));
+        }
+
+        NetworkStack.Update();
+    }
+
+    /// <summary>
+    /// ZehOS patch tcp-passives-fin, see PATCHES.md: queues one data segment,
+    /// unless our FIN is out or the connection is gone. Checked under the
+    /// stack's lock for every segment, so none of a send under way takes a
+    /// sequence number behind the FIN. The caller pumps the queue.
+    /// </summary>
+    /// <returns>False when the connection takes no more data; nothing was queued.</returns>
+    public bool TryQueueData(byte[] data, TcpFlags flags)
+    {
+        using (NetworkStackLock.Enter())
+        {
+            if (Status is not (Status.ESTABLISHED or Status.CLOSE_WAIT))
+            {
+                return false;
+            }
+
+            QueuePacket(new TcpPacket(LocalEndPoint.Address, RemoteEndPoint.Address, LocalEndPoint.Port, RemoteEndPoint.Port,
+                TCB.SndNxt, TCB.RcvNxt, 20, (byte)flags, (ushort)TCB.RcvWnd, 0, data));
+
+            // Before the caller's NetworkStack.Update(), as in QueuePacket.
+            TCB.SndNxt += (uint)data.Length;
+            return true;
+        }
     }
 
     /// <summary>

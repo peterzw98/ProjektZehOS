@@ -562,7 +562,9 @@ public static class SocketPlug
             Log.WriteString("[SocketPlug] Must establish a default remote host by calling Connect().\n");
             throw new InvalidOperationException("Must establish a default remote host by calling Connect() before using this Send() overload");
         }
-        if (sm.Status != Status.ESTABLISHED)
+        // ZehOS patch tcp-passives-fin, see PATCHES.md: CLOSE_WAIT too, the
+        // peer closed its side only and Poll reports the socket writable.
+        if (sm.Status is not (Status.ESTABLISHED or Status.CLOSE_WAIT))
         {
             Log.WriteString("[SocketPlug] Client must be connected before sending data.\n");
             throw new Exception("Client must be connected before sending data.");
@@ -581,16 +583,7 @@ public static class SocketPlug
 
             for (int i = 0; i < chunks.Length; i++)
             {
-                // The segment is built from the TCB and queued under the
-                // stack's lock, which the receive path updates the TCB under.
-                using (NetworkStackLock.Enter())
-                {
-                    TcpPacket packet = new(sm.LocalEndPoint.Address, sm.RemoteEndPoint.Address, sm.LocalEndPoint.Port, sm.RemoteEndPoint.Port, sm.TCB.SndNxt, sm.TCB.RcvNxt, 20, i == chunks.Length - 1 ? (byte)(TcpFlags.PSH | TcpFlags.ACK) : (byte)TcpFlags.ACK, (ushort)sm.TCB.RcvWnd, 0, chunks[i]);
-                    packet.Network.Enqueue();
-
-                    // Increment SndNxt BEFORE NetworkStack.Update() so incoming packets see the correct value
-                    sm.TCB.SndNxt += (uint)chunks[i].Length;
-                }
+                QueueData(sm, chunks[i], i == chunks.Length - 1 ? TcpFlags.PSH | TcpFlags.ACK : TcpFlags.ACK);
 
                 bytesSent += chunks[i].Length;
 
@@ -606,15 +599,7 @@ public static class SocketPlug
             byte[] data = new byte[size];
             buffer.AsSpan(offset, size).CopyTo(data);
 
-            // Built and queued under the stack's lock, as each chunk above is.
-            using (NetworkStackLock.Enter())
-            {
-                TcpPacket packet = new(sm.LocalEndPoint.Address, sm.RemoteEndPoint.Address, sm.LocalEndPoint.Port, sm.RemoteEndPoint.Port, sm.TCB.SndNxt, sm.TCB.RcvNxt, 20, (byte)(TcpFlags.PSH | TcpFlags.ACK), (ushort)sm.TCB.RcvWnd, 0, data);
-                packet.Network.Enqueue();
-
-                // Increment SndNxt BEFORE NetworkStack.Update() so incoming packets see the correct value
-                sm.TCB.SndNxt += (uint)size;
-            }
+            QueueData(sm, data, TcpFlags.PSH | TcpFlags.ACK);
 
             bytesSent = size;
 
@@ -631,6 +616,17 @@ public static class SocketPlug
         }
 
         return bytesSent;
+    }
+
+    // ZehOS patch tcp-passives-fin, see PATCHES.md: a connection reset or
+    // closed while a send is under way fails the send. The rest went out
+    // behind our FIN before, and the send reported it as sent.
+    private static void QueueData(TcpConnection sm, byte[] data, TcpFlags flags)
+    {
+        if (!sm.TryQueueData(data, flags))
+        {
+            throw new SocketException((int)SocketError.ConnectionReset);
+        }
     }
 
     internal static void WaitAck(TcpConnection sm)
@@ -917,7 +913,7 @@ public static class SocketPlug
             Log.WriteString("[SocketPlug] CloseTcp: cleanup done\n");
             return;
         }
-        else if (sm.Status == Status.CLOSING || sm.Status == Status.CLOSE_WAIT)
+        else if (sm.Status == Status.CLOSING)
         {
             sm.WaitStatus(Status.CLOSED, timeout);
             if (!RemoveOrDetach(sm))
@@ -939,22 +935,15 @@ public static class SocketPlug
             TcpConnection.RemoveConnection(sm);
             s_tcpStateMachines.Remove(id);
         }
-        else if (sm.Status == Status.ESTABLISHED)
+        else if (sm.Status is Status.ESTABLISHED or Status.CLOSE_WAIT)
         {
-            // Set status BEFORE sending the FIN — same race as ConnectTcp:
-            // SendEmptyPacket pumps NetworkStack.Update, which can process the
-            // peer's immediate FIN|ACK inline. Under ESTABLISHED that runs the
-            // passive close all the way to CLOSED, and an assignment after the
-            // send would overwrite CLOSED with FIN_WAIT1 and hang the close.
-            // The check and the assignment are one step under the stack's lock
-            // for the same reason: the kit worker can take the peer's FIN
-            // between them and run the passive close, which sends our FIN
-            // itself, and whose LAST_ACK or CLOSED the assignment would
-            // overwrite.
-            if (TryChangeStatus(sm, Status.ESTABLISHED, Status.FIN_WAIT1))
-            {
-                sm.SendEmptyPacket(TcpFlags.FIN | TcpFlags.ACK);
-            }
+            // ZehOS patch tcp-passives-fin, see PATCHES.md: SendFin picks the
+            // next status from the current one under the stack's lock, since
+            // the kit worker can take the peer's FIN right after the check
+            // above. Where the peer closed first that is LAST_ACK, which the
+            // wait below passes at once: the final ACK is left to the
+            // background, as for a peer that has not closed yet.
+            sm.SendFin();
 
             // Wait for the peer to ACK our FIN. Once it is ACKed the close has
             // succeeded from the caller's point of view — the peer may hold
@@ -980,10 +969,9 @@ public static class SocketPlug
         }
         else
         {
-            // Our FIN is out already: LAST_ACK, where the peer's FIN came with its last data (as
-            // an HTTP server answering Connection: close sends it), FIN_WAIT1, FIN_WAIT2 or
-            // TIME_WAIT. The connection finishes on its own and TcpConnection reaps it once CLOSED; it was
-            // left in the table before, with its receive buffer, once for every such response.
+            // Our FIN is out already: LAST_ACK, FIN_WAIT1, FIN_WAIT2 or TIME_WAIT. The connection
+            // finishes on its own and TcpConnection reaps it once CLOSED; it was left in the table
+            // before, with its receive buffer.
             RemoveOrDetach(sm);
             s_tcpStateMachines.Remove(id);
         }
@@ -991,24 +979,6 @@ public static class SocketPlug
         _endpoints.Remove(id);
         _localEndPoints.Remove(id);
         _remoteEndPoints.Remove(id);
-    }
-
-    // Moves the connection to status unless the kit worker moved it away from
-    // expected first. One step under the stack's lock: the worker changes the
-    // status from segments, under the same lock, and could otherwise do so
-    // between the check and the write.
-    private static bool TryChangeStatus(TcpConnection sm, Status expected, Status status)
-    {
-        using (NetworkStackLock.Enter())
-        {
-            bool changed = sm.Status == expected;
-            if (changed)
-            {
-                sm.Status = status;
-            }
-
-            return changed;
-        }
     }
 
     // Removes a closed connection, or detaches one still closing for TcpConnection to
