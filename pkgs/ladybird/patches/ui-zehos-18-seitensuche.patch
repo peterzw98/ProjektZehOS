@@ -1,0 +1,394 @@
+diff --git a/UI/ZehOS/Chrome.cpp b/UI/ZehOS/Chrome.cpp
+index 88c33ded..ea0c6dff 100644
+--- a/UI/ZehOS/Chrome.cpp
++++ b/UI/ZehOS/Chrome.cpp
+@@ -150,6 +150,9 @@ bool Chrome::handle_key(Hub::View& view, Web::KeyEvent const& event)
+         if (key == Key_Escape)
+             return true;
+     }
++    // ZehOS patch ui-zehos-18: Strg+F und die Suchzeile vor allen anderen Kuerzeln.
++    if (bool consumed = false; handle_find_key(view, event, consumed))
++        return consumed;
+     // N7-B Paket 6: Strg+C/X/V in der offenen Adresszeile; sonst bearbeitet die Seite (LibWeb) die Zwischenablage selbst.
+     if (modifiers == Mod_Ctrl && (key == Key_C || key == Key_X || key == Key_V) && m_bar.field_editing()) {
+         if (event.repeat)
+@@ -256,6 +259,8 @@ bool Chrome::handle_mouse(Hub::View& view, int x, int y, u8 zehos_event_type, u8
+     if (m_bar.level() == ChromeLevel::P3) {
+         if (handle_context_mouse(view, x, y, zehos_event_type, buttons))
+             return true;
++        if (handle_find_mouse(view, x, y, zehos_event_type, buttons))
++            return true;
+         if (handle_menu_mouse(x, y, zehos_event_type, buttons))
+             return true;
+         if (handle_download_mouse(x, y, zehos_event_type, buttons))
+@@ -367,6 +372,7 @@ void Chrome::paint(u32* pixels, int width, int rows, int stride) const
+         paint_tabs(pixels, width, rows, stride);
+         paint_downloads(pixels, width, rows, stride);
+         paint_menu(pixels, width, rows, stride);
++        paint_find(pixels, width, rows, stride);
+         paint_context_menu(pixels, width, rows, stride);
+         return;
+     }
+@@ -382,6 +388,7 @@ void Chrome::paint(u32* pixels, int width, int rows, int stride) const
+     paint_tabs(pixels, width, rows, stride);
+     paint_downloads(pixels, width, rows, stride);
+     paint_menu(pixels, width, rows, stride);
++    paint_find(pixels, width, rows, stride);
+     paint_context_menu(pixels, width, rows, stride);
+ }
+ 
+@@ -391,6 +398,9 @@ void Chrome::update_tabs(std::vector<Tab> tabs, size_t active, bool can_add)
+     // ihren Tab (window.close), rueckt bei gleichem Index ein anderer nach, daher auch bei geaenderter Anzahl schliessen.
+     if (active != m_active_tab || tabs.size() != m_tabs.size())
+         close_context_menu();
++    // ZehOS patch ui-zehos-18: Die Suche gehoert zum Tab; main.cpp beendet sie in der alten View (activate, Schliessen davor).
++    if (active != m_active_tab)
++        close_find(nullptr);
+     m_tabs = std::move(tabs);
+     m_active_tab = active;
+     m_can_add_tab = can_add;
+@@ -423,6 +433,7 @@ void Chrome::dismiss()
+     close_download_panel();
+     close_menu();
+     close_context_menu();
++    m_find_focus = false;
+ }
+ 
+ bool Chrome::handle_tab_key(Web::KeyEvent const& event, TabCommand& command)
+@@ -1303,4 +1314,241 @@ void Chrome::paint_context_menu(u32* pixels, int width, int rows, int stride) co
+     }
+ }
+ 
++// ZehOS patch ui-zehos-18: Suche in der Seite. Schwebende Zeile rechts unter der Leiste; Ladybird sucht (find_in_page) und
++// markiert alle Treffer. Enter: naechster, Umschalt+Enter: voriger, Esc: schliessen.
++namespace {
++constexpr size_t find_max_length = 256;
++constexpr int find_button = 28;
++}
++
++Draw::Rect Chrome::find_panel(int width) const
++{
++    auto w = std::max(0, std::min(380, width - 16));
++    return { width - w - 8, height() + 6, w, 40 };
++}
++
++void Chrome::set_find_result(size_t current, size_t total, bool total_known)
++{
++    if (!m_find_open)
++        return;
++    m_find_current = current;
++    m_find_total = total;
++    m_find_total_known = total_known;
++    m_tabs_redraw = true;
++}
++
++void Chrome::open_find(Hub::View& view)
++{
++    m_bar.close();
++    close_tab_menu();
++    close_bookmark_menu();
++    close_download_panel();
++    close_menu();
++    close_context_menu();
++    auto was_open = std::exchange(m_find_open, true);
++    m_find_focus = true;
++    m_tabs_redraw = true;
++    if (!was_open && !m_find_text.empty())
++        run_find(view);
++}
++
++void Chrome::close_find(Hub::View* view)
++{
++    if (!std::exchange(m_find_open, false))
++        return;
++    m_find_focus = false;
++    m_find_total_known = false;
++    m_find_total = m_find_current = 0;
++    if (view)
++        view->find_in_page_end();
++    m_tabs_redraw = true;
++}
++
++void Chrome::run_find(Hub::View& view)
++{
++    StringBuilder query;
++    for (auto code_point : m_find_text)
++        query.append_code_point(code_point);
++    m_find_total_known = false;
++    m_find_total = m_find_current = 0;
++    if (m_find_text.empty())
++        view.find_in_page_end();
++    else
++        view.find_in_page(Utf16String::from_utf8(query.string_view()), CaseSensitivity::CaseInsensitive, true);
++    m_tabs_redraw = true;
++}
++
++bool Chrome::handle_find_key(Hub::View& view, Web::KeyEvent const& event, bool& consumed)
++{
++    using namespace Web::UIEvents;
++    consumed = true;
++    if (m_bar.level() != ChromeLevel::P3)
++        return false;
++    // Strg+F schaltet um: offen mit Tastatur schliesst, sonst oeffnen bzw. Tastatur zurueckholen.
++    // Ohne Zeigerfang kommt Esc nicht an (ZehOS gibt es der Textshell), deshalb ist Strg+F der Tastenweg zum Schliessen.
++    if (event.key == Key_F && event.modifiers == Mod_Ctrl) {
++        if (!event.repeat) {
++            if (m_find_open && m_find_focus && !m_bar.editing())
++                close_find(&view);
++            else
++                open_find(view);
++        }
++        return true;
++    }
++    if (!m_find_open || !m_find_focus || m_bar.editing())
++        return false;
++    // Strg, Alt, AltGr oder Umschalt allein (Taste gedrueckt, noch kein Kuerzel): Fokus bleibt bei der Suchzeile.
++    switch (event.key) {
++    case Key_LeftControl:
++    case Key_RightControl:
++    case Key_LeftAlt:
++    case Key_RightAlt:
++    case Key_AltGr:
++    case Key_LeftShift:
++    case Key_RightShift:
++        return true;
++    default:
++        break;
++    }
++    // Esc kommt nur an, falls ZehOS es durchreicht; dann schliesst es wie x.
++    if (event.key == Key_Escape) {
++        close_find(&view);
++        return true;
++    }
++    if (event.key == Key_Return) {
++        if (!m_find_text.empty()) {
++            if (event.modifiers & Mod_Shift)
++                view.find_in_page_previous_match();
++            else
++                view.find_in_page_next_match();
++        }
++        return true;
++    }
++    // Andere Kuerzel (Strg+L, Strg+T, Alt+Pfeil ...) wirken wie sonst; die Tastatur geht dann wieder an die Seite.
++    if (event.modifiers & (Mod_Ctrl | Mod_Alt)) {
++        m_find_focus = false;
++        m_tabs_redraw = true;
++        return false;
++    }
++    if (event.key == Key_Backspace) {
++        if (!m_find_text.empty()) {
++            m_find_text.pop_back();
++            run_find(view);
++        }
++        return true;
++    }
++    if (event.should_insert_text && event.code_point >= 32 && event.code_point != 127) {
++        if (m_find_text.size() < find_max_length) {
++            m_find_text.push_back(event.code_point);
++            run_find(view);
++        }
++        return true;
++    }
++    // Pfeile, Bild auf/ab, F-Tasten: die Seite rollt weiter.
++    return false;
++}
++
++bool Chrome::handle_find_mouse(Hub::View& view, int x, int y, u8 type, u8 button)
++{
++    if (!m_find_open)
++        return false;
++    auto panel = find_panel(m_tab_width);
++    auto over = panel.contains(x, y);
++    if (type == ZEHOS_EV_POINTER_MOVE) {
++        if (over || m_find_hover_y >= 0) {
++            m_find_hover_x = x;
++            m_find_hover_y = over ? y : -1;
++            m_tabs_redraw = true;
++        }
++        return over;
++    }
++    if (type != ZEHOS_EV_BUTTON_DOWN)
++        return over;
++    if (!over) {
++        // Klick in die Seite: Zeile bleibt offen, Tastatur geht an die Seite.
++        if (std::exchange(m_find_focus, false))
++            m_tabs_redraw = true;
++        return false;
++    }
++    if (button != 1)
++        return true;
++    Draw::Rect close { panel.right() - 6 - find_button, panel.y + 6, find_button, find_button };
++    Draw::Rect next { close.x - find_button - 2, close.y, find_button, find_button };
++    Draw::Rect previous { next.x - find_button - 2, close.y, find_button, find_button };
++    if (close.contains(x, y)) {
++        close_find(&view);
++        return true;
++    }
++    m_find_focus = true;
++    m_tabs_redraw = true;
++    if (!m_find_text.empty() && next.contains(x, y))
++        view.find_in_page_next_match();
++    else if (!m_find_text.empty() && previous.contains(x, y))
++        view.find_in_page_previous_match();
++    return true;
++}
++
++void Chrome::paint_find(u32* pixels, int width, int rows, int stride) const
++{
++    if (!m_find_open || m_bar.level() != ChromeLevel::P3)
++        return;
++    auto panel = find_panel(width);
++    if (panel.w < 3 * find_button + 80 || panel.bottom() > rows)
++        return;
++    Draw::Canvas canvas(pixels, width, rows, stride);
++    auto const& theme = chrome_theme(m_dark);
++    canvas.shadow(panel, 12, 4, 5, theme.shadow, 96);
++    canvas.fill_rounded_rect(panel, 12, theme.bar);
++    Draw::Rect close { panel.right() - 6 - find_button, panel.y + 6, find_button, find_button };
++    Draw::Rect next { close.x - find_button - 2, close.y, find_button, find_button };
++    Draw::Rect previous { next.x - find_button - 2, close.y, find_button, find_button };
++    auto text = [&](Draw::Rect box, std::vector<uint32_t> const& points, u32 color, bool keep_end) {
++        if (box.w <= 0)
++            return 0;
++        canvas.set_clip(box);
++        auto text_width = m_font->measure(points.data(), points.size());
++        // Langer Suchtext: das Ende bleibt sichtbar (dort wird getippt).
++        auto x = keep_end && text_width > box.w ? box.right() - text_width : box.x;
++        auto baseline = box.y + (box.h - m_font->line_height()) / 2 + m_font->ascent();
++        auto end = m_font->draw(canvas, x, baseline, points.data(), points.size(), color, 0);
++        canvas.set_clip({ 0, 0, width, rows });
++        return end;
++    };
++    // Zaehler rechts im Feld: "3/12", "0/0" (rot) oder "…" bis Ladybird antwortet.
++    std::vector<uint32_t> counter;
++    if (!m_find_text.empty()) {
++        auto value = m_find_total_known
++            ? (m_find_total ? ByteString::formatted("{}/{}", m_find_current + 1, m_find_total) : ByteString("0/0"sv))
++            : ByteString("…"sv);
++        counter = code_points(value.view());
++    }
++    auto counter_width = counter.empty() ? 0 : m_font->measure(counter.data(), counter.size()) + 12;
++    Draw::Rect field { panel.x + 6, panel.y + 6, previous.x - 4 - panel.x - 6, find_button };
++    canvas.fill_rounded_rect(field, 6, m_find_focus ? theme.field_edit : theme.field);
++    if (m_find_focus)
++        canvas.fill_rect({ field.x + 6, field.bottom() - 2, field.w - 12, 2 }, theme.accent);
++    Icons::draw(canvas, Icons::Icon::Search, field.x + 4, field.y + 6, theme.muted);
++    Draw::Rect input { field.x + 26, field.y, field.w - 30 - counter_width, field.h };
++    if (m_find_text.empty() && !m_find_focus) {
++        text(input, code_points("In der Seite suchen"sv), theme.muted, false);
++    } else {
++        auto end = text(input, m_find_text, theme.text, true);
++        if (m_find_focus && input.w > 0)
++            canvas.fill_rect({ std::min(end, input.right() - 1), field.y + 6, 1, field.h - 12 }, theme.text);
++    }
++    if (!counter.empty())
++        text({ field.right() - counter_width + 4, field.y, counter_width - 8, field.h }, counter,
++            m_find_total_known && !m_find_total ? theme.danger : theme.muted, false);
++    auto button = [&](Draw::Rect rect, uint32_t symbol, bool enabled) {
++        if (enabled && rect.contains(m_find_hover_x, m_find_hover_y))
++            canvas.fill_rounded_rect(rect, 6, theme.hover);
++        text({ rect.x + 8, rect.y, rect.w - 8, rect.h }, { symbol }, enabled ? theme.text : theme.line, false);
++    };
++    button(previous, 0x25b2, !m_find_text.empty());
++    button(next, 0x25bc, !m_find_text.empty());
++    if (close.contains(m_find_hover_x, m_find_hover_y))
++        canvas.fill_rounded_rect(close, 6, theme.hover);
++    Icons::draw(canvas, Icons::Icon::Close, close.x + 6, close.y + 6, theme.muted);
++}
++
+ }
+diff --git a/UI/ZehOS/Chrome.h b/UI/ZehOS/Chrome.h
+index fcf52dde..c7c8bac5 100644
+--- a/UI/ZehOS/Chrome.h
++++ b/UI/ZehOS/Chrome.h
+@@ -35,6 +35,7 @@ public:
+     // Offene Zeile <=> Zeigerfang: nur mit Fang gibt ZehOS das erste Esc an die Anwendung (README, N6-E3).
+     // ZehOS patch ui-zehos-17: das Kontextmenue faengt den Zeiger nicht (Fang versteckt den Mauszeiger), es schliesst per Klick daneben.
+     bool editing() const { return m_bar.editing(); }
++    // ZehOS patch ui-zehos-18: die Suchzeile faengt den Zeiger ebenfalls nicht; sie schliesst per x oder Strg+F.
+     bool take_redraw();
+     // N7-B Paket 6: Vollbild (F11) und Zwischenablage der Adresszeile. Ohne Leiste ist height() 0; main.cpp ruft nach set_hidden die Seitengroesse neu ab.
+     void set_hidden(bool);
+@@ -56,6 +57,9 @@ public:
+     void open_context_menu(int x, int y, std::string link, bool can_open_link, bool can_go_back);
+     std::string take_open_link() { return std::exchange(m_open_link, {}); }
+     bool context_menu_open() const { return !m_context_items.empty(); }
++    // ZehOS patch ui-zehos-18: Suche in der Seite (Strg+F). main.cpp meldet die Treffer des aktiven Tabs (on_find_in_page).
++    void set_find_result(size_t current, size_t total, bool total_known);
++    bool find_open() const { return m_find_open; }
+ 
+     // Ergaenzungen zum Plan: Ladebalken weiterschalten (16-ms-Takt des Frontends) und Zeile schliessen (ZEHOS_EV_RESET).
+     void tick();
+@@ -94,6 +98,13 @@ private:
+     bool handle_context_mouse(Hub::View&, int x, int y, u8 type, u8 button);
+     void paint_context_menu(u32*, int width, int rows, int stride) const;
+     Draw::Rect context_menu_rect(int width, int rows) const;
++    void open_find(Hub::View&);
++    void close_find(Hub::View*);
++    void run_find(Hub::View&);
++    bool handle_find_key(Hub::View&, Web::KeyEvent const&, bool& consumed);
++    bool handle_find_mouse(Hub::View&, int x, int y, u8 type, u8 button);
++    void paint_find(u32*, int width, int rows, int stride) const;
++    Draw::Rect find_panel(int width) const;
+     bool handle_menu_mouse(int x, int y, u8 type, u8 button);
+     void paint_menu(u32*, int width, int rows, int stride) const;
+     Draw::Rect menu_button(int width) const;
+@@ -122,6 +133,14 @@ private:
+     int m_context_y { 0 };
+     int m_context_hover_x { -1 };
+     int m_context_hover_y { -1 };
++    bool m_find_open { false };
++    bool m_find_focus { false };  // Tastatur geht an die Suchzeile, nicht an die Seite
++    std::vector<uint32_t> m_find_text;
++    size_t m_find_current { 0 };
++    size_t m_find_total { 0 };
++    bool m_find_total_known { false };
++    int m_find_hover_x { -1 };
++    int m_find_hover_y { -1 };
+     bool m_download_panel_open { false };
+     int m_download_directory_error { 0 };
+     size_t m_download_first { 0 };
+diff --git a/UI/ZehOS/main.cpp b/UI/ZehOS/main.cpp
+index c71e9aca..a0264134 100755
+--- a/UI/ZehOS/main.cpp
++++ b/UI/ZehOS/main.cpp
+@@ -935,6 +935,9 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+         if (index != active) {
+             auto& previous = *views[active];
+             input.release_delivered(previous);
++            // ZehOS patch ui-zehos-18: Die Suche endet mit dem Tabwechsel (Markierungen weg); update_tabs schliesst die Zeile.
++            if (chrome.find_open())
++                previous.find_in_page_end();
+             previous.set_has_system_focus(false);
+             previous.set_system_visibility_state(Web::HTML::VisibilityState::Hidden);
+         }
+@@ -1017,6 +1020,11 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+             outln("ZEHOS_TITLE {}", title);
+         };
+         view.on_loading_state_change = [&](bool) { refresh(); };
++        // ZehOS patch ui-zehos-18: Treffer der Suche in der Seite, nur fuer den sichtbaren Tab.
++        view.on_find_in_page = [&, id = view.view_id()](size_t current, Optional<size_t> const& total) {
++            if (!closing && !views.is_empty() && views[active]->view_id() == id)
++                chrome.set_find_result(current, total.value_or(0), total.has_value());
++        };
+         // N7-B Paket 6: Nur der sichtbare Tab geht ins Vollbild (wie Qt); ohne Kernelunterstuetzung lehnt der Browser ab.
+         view.on_fullscreen_window = [&, origin = &view] {
+             if (closing || origin != views[active] || (!window_fullscreen && presentation.set_fullscreen(true) < 0)) {
+@@ -1170,6 +1178,9 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+                 }
+                 activate(next);
+             }
++            // ZehOS patch ui-zehos-18: Rueckt der aktive Tab nach vorn, schliesst update_tabs die Suchzeile; Markierungen mit weg.
++            if (command.index < active && chrome.find_open())
++                views[active]->find_in_page_end();
+             views.remove(command.index);
+             opener_ids.remove(closed->view_id());
+             crash_targets.remove(closed->view_id());
+@@ -1304,6 +1315,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+         view->on_load_finish = nullptr;
+         view->on_url_change = nullptr;
+         view->on_title_change = nullptr;
++        view->on_find_in_page = nullptr;
+         view->on_loading_state_change = nullptr;
+         view->on_close = nullptr;
+         view->on_top_level_navigation_commit = nullptr;
