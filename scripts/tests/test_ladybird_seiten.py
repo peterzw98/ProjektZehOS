@@ -149,6 +149,16 @@ class SeitenTests(unittest.TestCase):
         self.assertNotIn('innerHTML', text)
         self.assertIn('/^(https?|file):\\/\\//i', text)
 
+    def test_einstellungen_ohne_auswahlfeld(self):
+        # Das ZehOS-Frontend zeichnet kein <select>-Popup (on_request_select_dropdown ist nicht gesetzt);
+        # die Suchmaschine wird deshalb ueber Radioknoepfe gewaehlt, gebaut aus "suchmaschinen" per textContent.
+        text = self.lies('einstellungen.html')
+        self.assertNotRegex(text, r'(?i)<select\b')
+        self.assertIn('o.type = "radio"', text)
+        self.assertIn('o.name = "suche"', text)
+        self.assertIn('set("suche", o.value)', text)
+        self.assertNotIn('innerHTML', text)
+
     def test_einstellungen_loescht_verlauf_zweistufig(self):
         text = self.lies('einstellungen.html')
         self.assertIn('send("verlauf_loeschen")', text)
