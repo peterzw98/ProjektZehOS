@@ -57,3 +57,7 @@ Die Hostprüfungen des Helfers decken die vollständige Clusterkette, Dateierhal
 python3 -m unittest discover -s scripts/tests -v
 dotnet test ProjektZeh.Tests/ProjektZeh.Tests.csproj --configuration Release -warnaserror
 ```
+
+## Desktop-Schleife bei großen Dateioperationen (#926)
+
+`frametimes on` misst seit #926 den Anteil `schleife` (Abstand zweier Schleifenrunden); `frametimes off` schreibt die Zusammenfassung zusätzlich auf die serielle Schnittstelle (`FRAMETIMES Anteile ...`). `scripts/test-desktop-storage-guest.py --iso <ISO> --accel kvm [--steps 1,3]` belegt je Schritt eine eigene Wegwerfplatte und prüft für `schleife` p95 ≤ 25 ms und Maximum ≤ 150 ms (mit `ZEHOS_QEMU_SMP=1` und `4`). Die Schritte 2, 3, 6 und 7 sind erst mit der Auslagerung der Dateioperationen (Teile C und D des Plans) erfüllbar; auf master schlägt Schritt 1 an (Schleife steht während `cp` von 64 MiB etwa 18 s). Schritt 2 (Dateimanager) bedient den Pfad über Strg+L; diese Bedienung ist ungeprüft.
