@@ -732,7 +732,9 @@ Ein erster Desktoplauf je mit 1, 2 und 4 vCPUs scheiterte am Ersatzprogramm (VMw
 
 Dass die Korrektur greift, ist direkt nur mit 1 vCPU belegt (2 überstandene leere Interrupts). Mit 4 vCPUs fiel schon ohne Korrektur nur 1 von 6 Läufen aus; fünf gute Läufe beweisen dort für sich wenig.
 
-Nicht geprüft: echte Maus im VMware-Fenster, VMware unter Windows, USB-Massenspeicher am xHCI, echte Hardware.
+Plattformmatrix mit Korrektur (zusammen mit #990): Desktop, Thread-Probe, `SMP_PROBE` und Recovery mit 1 und 4 CPUs, KVM und TCG, 16 von 16 Zellen in je einem Lauf.
+
+Nicht geprüft: echte Maus im VMware-Fenster, VMware unter Windows, USB-Massenspeicher am xHCI, echte Hardware, Matrixzellen mit 2 und 8 CPUs und mit Hyperthreading.
 
 ## VMware-NAT ohne DNS: fehlendes FIN beim passiven Schließen (#990, 7. Dezember 2026)
 
