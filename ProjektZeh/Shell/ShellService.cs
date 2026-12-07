@@ -52,6 +52,13 @@ internal sealed partial class ShellService
             InterruptForeground(output);
             return true;
         }
+        // Zeilen warten auch ohne Vordergrund: unter dem Pager, auf eine Tab-Suche oder einen Auftrag der vorigen Anmeldung.
+        if (!closed && queuedLines.Count > 0)
+        {
+            ClearQueue();
+            output.WriteLine("^C");
+            return true;
+        }
         return !closed && !IsSecretInput && InterruptJob?.Invoke(output) == true;
     }
 

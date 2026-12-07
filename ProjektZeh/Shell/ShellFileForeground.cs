@@ -25,6 +25,9 @@ internal sealed class ShellFileForeground(FileService files, FileJob job, string
         return text + (waiting > 0 ? $" ({waiting} wartend) " : " ");
     }
 
+    /// <summary>Der Auftrag endet mit less: Was jetzt getippt wird, gehoert dem Pager.</summary>
+    public bool OpensPager { get; init; }
+
     public bool IsInterrupted { get; private set; }
     public bool CanDetach => false;
     public bool RawInput => false;

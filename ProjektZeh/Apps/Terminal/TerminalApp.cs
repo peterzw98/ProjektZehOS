@@ -91,6 +91,7 @@ internal sealed class TerminalApp(ShellService shell, byte[] font, int glyphWidt
             ScrollOffset = 0;
             return;
         }
+        if (!control && shell.HoldPagerKey(value)) return;
         if (value.Type == InputEventType.KeyDown && !value.IsTextKey)
         {
             if (value.KeyCode == (byte)PhysicalKey.PageUp) { Scroll(-visibleRows); return; }
@@ -169,6 +170,7 @@ internal sealed class TerminalApp(ShellService shell, byte[] font, int glyphWidt
         shell.Poll(Buffer);
         Editor.IsSecret = shell.MasksInput;
         SyncPager();
+        while (shell.TakePagerKey(out var key)) Handle(key);
         cursorVisible = milliseconds / 500 % 2 == 0;
     }
 

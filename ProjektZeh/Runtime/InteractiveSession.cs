@@ -60,7 +60,7 @@ internal sealed class InteractiveSession(ShellService shell, Func<ShellService> 
             SyncSession();
             editor.IsSecret = IsLocked ? login.IsSecret : shell.MasksInput;
             devices.Poll(input);
-            for (var count = 0; count < InputService.QueueCapacity && input.TryRead(out var value); count++)
+            for (var count = 0; count < InputService.QueueCapacity && ((!graphics && shell.TakePagerKey(out var value)) || input.TryRead(out value)); count++)
             {
                 if (value.Type == InputEventType.Reset) control = shift = false;
                 if (value.Type is InputEventType.KeyDown or InputEventType.KeyUp)
@@ -84,11 +84,12 @@ internal sealed class InteractiveSession(ShellService shell, Func<ShellService> 
                         catch (Exception exception) { FailGraphics("Eingabe", exception); }
                     }
                 }
-                else if (!IsLocked && control && !shift && value.Type == InputEventType.KeyDown && value.KeyCode == 46 && shell.TryInterrupt(output))
+                else if (!IsLocked && control && !shift && value.Type == InputEventType.KeyDown && value.KeyCode == 46 && editor.TryInterrupt(shell, output))
                 {
                     output.FollowOutput();
                     dirty = true;
                 }
+                else if (!IsLocked && !control && shell.HoldPagerKey(value)) { }
                 else if (!IsLocked && shell.PagerText != null)
                 {
                     HandlePager(value);
