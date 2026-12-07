@@ -448,6 +448,8 @@ internal sealed class FileManagerApp : IApplication
     {
         if (virtualLocation != null) { status = ReadOnlyMessage; return; }
         if (Busy) return;
+        // Die Namenseingabe ueberschreibt die Loeschrueckfrage in der Statuszeile, also gilt diese nicht mehr.
+        pendingDelete = null;
         // Ein zweiter Klick auf dieselbe Schaltflaeche bricht ab.
         if (naming == mode) { EndNaming("Abgebrochen."); panel.Focus(list); return; }
         if (mode == NameMode.Rename && Selected is not { IsDirectory: false }) { status = "Eine Datei zum Umbenennen auswaehlen."; return; }
