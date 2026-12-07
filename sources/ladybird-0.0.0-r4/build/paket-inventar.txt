@@ -1,0 +1,469 @@
+ELF- und Lizenzinventar zu ladybird 0.0.0-r4
+
+Ergaenzung zu elf-und-lizenzen.txt (Ausgabe von check-headless.sh am Bauplatz, ungestrippte Programme):
+Mit readelf, dem musl-Loader und den Bibliotheken der Katalogpakete (musl 1.2.6-r3, libcxx 15.2.0-r5, openssl 3.5.9-r2,
+libcurl 8.23.0-r2, libzehos 1.1.0-r1) an den ausgelieferten, gestrippten Programmen geprueft; die Archivlisten stammen aus nr3/linkline-*.txt.
+
+== AudioServer ==
+ungestrippt b750cfef1bc15c6a7047a064afd87a13ef7806da575eeaccab56602ea8697f88
+ausgeliefert 5de5a7bb673cd1858c59d39db847cdf795e76eaa5c4c6ba0fc7c51399797a4a0
+      [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
+	/lib/ld-musl-x86_64.so.1
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1
+	libgcc_s.so.1 => /usr/lib/libgcc_s.so.1
+	libstdc++.so.6 => /usr/lib/libstdc++.so.6
+
+== Compositor ==
+ungestrippt 9b7ac2b9fce960dde68be9e4e6c932e04f11ab3c3e1278221d09866cce0000ab
+ausgeliefert dd6a6f3344a0bd082081bfb01b7861ab6c23f0824a054a82d4805f9b35067c0f
+      [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
+	/lib/ld-musl-x86_64.so.1
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1
+	libgcc_s.so.1 => /usr/lib/libgcc_s.so.1
+	libstdc++.so.6 => /usr/lib/libstdc++.so.6
+
+== Hub ==
+ungestrippt 7894cb4acd4e8f99822d591684a9a3f30922317846ce0d3b38cc15bd9afbb7fc
+ausgeliefert 07733311b557a239c537b1c109f0f0c51212b3608aa3ae592c3011090e85e1a2
+      [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
+	/lib/ld-musl-x86_64.so.1
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1
+	libcrypto.so.3 => /usr/lib/libcrypto.so.3
+	libgcc_s.so.1 => /usr/lib/libgcc_s.so.1
+	libstdc++.so.6 => /usr/lib/libstdc++.so.6
+
+== ImageDecoder ==
+ungestrippt 6ad759cef537a1ecd7ec5f600d0670350d061869d9b1d23bfe8d543609f82c7e
+ausgeliefert 0950bf9b1b0fa99cc39b2dd30817d6db574c20de8d310b7e9f55a9a2e98dcbf9
+      [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
+	/lib/ld-musl-x86_64.so.1
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1
+	libgcc_s.so.1 => /usr/lib/libgcc_s.so.1
+	libstdc++.so.6 => /usr/lib/libstdc++.so.6
+
+== MediaServer ==
+ungestrippt f4e112bff2a0b503f538436ac2ec0364f14e1785592f60ffe25a6ce249918f04
+ausgeliefert ea6f85cd952ed15200a164b4b0836bbcc218b48453962aadb8449a6bee268c8f
+      [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
+	/lib/ld-musl-x86_64.so.1
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1
+	libgcc_s.so.1 => /usr/lib/libgcc_s.so.1
+	libstdc++.so.6 => /usr/lib/libstdc++.so.6
+
+== RequestServer ==
+ungestrippt e98aaac10d6c6617675df8f29c1b4ecc83079233306fd7c93829ec1466301d78
+ausgeliefert 32515cc8789b45bc0862d30e97a81f0bc60d3f372bd3156b72f194a52cc87ad3
+      [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
+	/lib/ld-musl-x86_64.so.1
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1
+	libcrypto.so.3 => /usr/lib/libcrypto.so.3
+	libcurl.so.4 => /usr/lib/libcurl.so.4
+	libgcc_s.so.1 => /usr/lib/libgcc_s.so.1
+	libssl.so.3 => /usr/lib/libssl.so.3
+	libstdc++.so.6 => /usr/lib/libstdc++.so.6
+
+== SystemProbe ==
+ungestrippt d08f0d10a699374648ce5fb7d16e95f845828b600c756bd0969e43c86bc23ebe
+ausgeliefert e381ec7739f172532e9a6851f10c6f6e92395dc6e575dd35a5d856489d5da756
+      [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
+	/lib/ld-musl-x86_64.so.1
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1
+	libgcc_s.so.1 => /usr/lib/libgcc_s.so.1
+	libstdc++.so.6 => /usr/lib/libstdc++.so.6
+
+== VideoDecoderServer ==
+ungestrippt 2d1935524d486dd52df4fbd255f7fbe795fd3ff6c706ec4fcc6cffa0b9969377
+ausgeliefert 12e64d33d0c78e7297fedd2b8d92228e1279b4517c19024c36728552bba94a2c
+      [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
+	/lib/ld-musl-x86_64.so.1
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1
+	libgcc_s.so.1 => /usr/lib/libgcc_s.so.1
+	libstdc++.so.6 => /usr/lib/libstdc++.so.6
+
+== WebContent ==
+ungestrippt 96a4c275ed3b9cd497bc0eb2b8788da894910b50f1cd4b2208d7deef632a76df
+ausgeliefert 1707651002a81120e4e334f115dc8506dad6219e3168ced4635d200a037f6ca3
+      [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
+	/lib/ld-musl-x86_64.so.1
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1
+	libcrypto.so.3 => /usr/lib/libcrypto.so.3
+	libgcc_s.so.1 => /usr/lib/libgcc_s.so.1
+	libstdc++.so.6 => /usr/lib/libstdc++.so.6
+
+== WebDriver ==
+ungestrippt 147ae43804a635906fee76bb7a7d89c2c50c881dd184201bef6047d223371463
+ausgeliefert c691824e71f16778e45c77cd2ef3a794b86ca56000edc9d19164b1fc4734d635
+      [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
+	/lib/ld-musl-x86_64.so.1
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1
+	libcrypto.so.3 => /usr/lib/libcrypto.so.3
+	libgcc_s.so.1 => /usr/lib/libgcc_s.so.1
+	libstdc++.so.6 => /usr/lib/libstdc++.so.6
+
+== WebRTCClient ==
+ungestrippt 2a57651cc06c296e021190def4b30041ec8e7a23c4afd6cceb079d7c4d13716e
+ausgeliefert 5f4b6fd66edfb8327454d3595db2d9edc52b39edfee175278016bc51b04879ef
+      [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
+	/lib/ld-musl-x86_64.so.1
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1
+	libgcc_s.so.1 => /usr/lib/libgcc_s.so.1
+	libstdc++.so.6 => /usr/lib/libstdc++.so.6
+
+== js ==
+ungestrippt 1e91bc1ac85c0f579f63c9e6d95ebd6c2ce74a44ab2cb549da00aa9ef596c294
+ausgeliefert 03154471bfe74d38130b648bb7004905ac20f625aa7c0940bae82c6bd8d1eb04
+      [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
+	/lib/ld-musl-x86_64.so.1
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1
+	libgcc_s.so.1 => /usr/lib/libgcc_s.so.1
+	libstdc++.so.6 => /usr/lib/libstdc++.so.6
+
+== ladybird-zehos ==
+ungestrippt 6849eae8a06191ed6c9ac1cf9eab56235a281bf5ca6cef4143bf4effd3ae11f5
+ausgeliefert 045dbe698451dc70ab1798f18704f6a6ee489ecaa27b1564d6b8d71b34796823
+      [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
+	/lib/ld-musl-x86_64.so.1
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1
+	libcrypto.so.3 => /usr/lib/libcrypto.so.3
+	libgcc_s.so.1 => /usr/lib/libgcc_s.so.1
+	libstdc++.so.6 => /usr/lib/libstdc++.so.6
+	libzehos.so.1 => /usr/lib/libzehos.so.1
+
+Statische vcpkg-Archive je Ziel (aus den Linkzeilen)
+AudioServer	lib/libicudata.a
+AudioServer	lib/libicui18n.a
+AudioServer	lib/libicuuc.a
+AudioServer	lib/libidn2.a
+AudioServer	lib/libmimalloc-secure.a
+AudioServer	lib/libpsl.a
+AudioServer	lib/libsimdutf.a
+AudioServer	lib/libunistring.a
+AudioServer	lib/libzmij.a
+Compositor	lib/ANGLE.a
+Compositor	lib/libEGL_angle.a
+Compositor	lib/libGLESv2_angle.a
+Compositor	lib/libavcodec-ladybird.a
+Compositor	lib/libavutil-ladybird.a
+Compositor	lib/libbrotlicommon.a
+Compositor	lib/libbrotlidec.a
+Compositor	lib/libbz2.a
+Compositor	lib/libdav1d.a
+Compositor	lib/libexpat.a
+Compositor	lib/libfontconfig.a
+Compositor	lib/libfreetype.a
+Compositor	lib/libharfbuzz.a
+Compositor	lib/libicudata.a
+Compositor	lib/libicui18n.a
+Compositor	lib/libicuuc.a
+Compositor	lib/libidn2.a
+Compositor	lib/libjpeg.a
+Compositor	lib/libmimalloc-secure.a
+Compositor	lib/libopus.a
+Compositor	lib/libpng16.a
+Compositor	lib/libpsl.a
+Compositor	lib/libsimdutf.a
+Compositor	lib/libskia.a
+Compositor	lib/libsqlite3.a
+Compositor	lib/libswresample-ladybird.a
+Compositor	lib/libunistring.a
+Compositor	lib/libwoff2common.a
+Compositor	lib/libwoff2dec.a
+Compositor	lib/libz.a
+Compositor	lib/libzmij.a
+Hub	lib/libavcodec-ladybird.a
+Hub	lib/libavutil-ladybird.a
+Hub	lib/libbrotlicommon.a
+Hub	lib/libbrotlidec.a
+Hub	lib/libbz2.a
+Hub	lib/libdav1d.a
+Hub	lib/libexpat.a
+Hub	lib/libfontconfig.a
+Hub	lib/libfreetype.a
+Hub	lib/libharfbuzz.a
+Hub	lib/libicudata.a
+Hub	lib/libicui18n.a
+Hub	lib/libicuuc.a
+Hub	lib/libidn2.a
+Hub	lib/libjpeg.a
+Hub	lib/libmimalloc-secure.a
+Hub	lib/libopus.a
+Hub	lib/libpng16.a
+Hub	lib/libpsl.a
+Hub	lib/libsimdutf.a
+Hub	lib/libsqlite3.a
+Hub	lib/libswresample-ladybird.a
+Hub	lib/libunistring.a
+Hub	lib/libwoff2common.a
+Hub	lib/libwoff2dec.a
+Hub	lib/libz.a
+Hub	lib/libzmij.a
+ImageDecoder	lib/libavif.a
+ImageDecoder	lib/libbrotlicommon.a
+ImageDecoder	lib/libbrotlidec.a
+ImageDecoder	lib/libbz2.a
+ImageDecoder	lib/libdav1d.a
+ImageDecoder	lib/libexpat.a
+ImageDecoder	lib/libfontconfig.a
+ImageDecoder	lib/libfreetype.a
+ImageDecoder	lib/libharfbuzz.a
+ImageDecoder	lib/libicudata.a
+ImageDecoder	lib/libicui18n.a
+ImageDecoder	lib/libicuuc.a
+ImageDecoder	lib/libidn2.a
+ImageDecoder	lib/libjpeg.a
+ImageDecoder	lib/libmimalloc-secure.a
+ImageDecoder	lib/libpng16.a
+ImageDecoder	lib/libpsl.a
+ImageDecoder	lib/libsimdutf.a
+ImageDecoder	lib/libunistring.a
+ImageDecoder	lib/libwebp.a
+ImageDecoder	lib/libwebpdecoder.a
+ImageDecoder	lib/libwebpdemux.a
+ImageDecoder	lib/libwebpmux.a
+ImageDecoder	lib/libwoff2common.a
+ImageDecoder	lib/libwoff2dec.a
+ImageDecoder	lib/libyuv.a
+ImageDecoder	lib/libz.a
+ImageDecoder	lib/libzmij.a
+MediaServer	lib/libavcodec-ladybird.a
+MediaServer	lib/libavutil-ladybird.a
+MediaServer	lib/libbrotlicommon.a
+MediaServer	lib/libbrotlidec.a
+MediaServer	lib/libbz2.a
+MediaServer	lib/libdav1d.a
+MediaServer	lib/libexpat.a
+MediaServer	lib/libfontconfig.a
+MediaServer	lib/libfreetype.a
+MediaServer	lib/libharfbuzz.a
+MediaServer	lib/libicudata.a
+MediaServer	lib/libicui18n.a
+MediaServer	lib/libicuuc.a
+MediaServer	lib/libidn2.a
+MediaServer	lib/libjpeg.a
+MediaServer	lib/libmimalloc-secure.a
+MediaServer	lib/libopus.a
+MediaServer	lib/libpng16.a
+MediaServer	lib/libpsl.a
+MediaServer	lib/libsimdutf.a
+MediaServer	lib/libswresample-ladybird.a
+MediaServer	lib/libunistring.a
+MediaServer	lib/libwoff2common.a
+MediaServer	lib/libwoff2dec.a
+MediaServer	lib/libz.a
+MediaServer	lib/libzmij.a
+RequestServer	lib/libicudata.a
+RequestServer	lib/libicui18n.a
+RequestServer	lib/libicuuc.a
+RequestServer	lib/libidn2.a
+RequestServer	lib/libmimalloc-secure.a
+RequestServer	lib/libpsl.a
+RequestServer	lib/libsimdutf.a
+RequestServer	lib/libsqlite3.a
+RequestServer	lib/libunistring.a
+RequestServer	lib/libzmij.a
+SystemProbe	lib/libbrotlicommon.a
+SystemProbe	lib/libbrotlidec.a
+SystemProbe	lib/libbz2.a
+SystemProbe	lib/libexpat.a
+SystemProbe	lib/libfontconfig.a
+SystemProbe	lib/libfreetype.a
+SystemProbe	lib/libharfbuzz.a
+SystemProbe	lib/libicudata.a
+SystemProbe	lib/libicui18n.a
+SystemProbe	lib/libicuuc.a
+SystemProbe	lib/libidn2.a
+SystemProbe	lib/libjpeg.a
+SystemProbe	lib/libmimalloc-secure.a
+SystemProbe	lib/libpng16.a
+SystemProbe	lib/libpsl.a
+SystemProbe	lib/libsimdutf.a
+SystemProbe	lib/libunistring.a
+SystemProbe	lib/libwoff2common.a
+SystemProbe	lib/libwoff2dec.a
+SystemProbe	lib/libz.a
+SystemProbe	lib/libzmij.a
+VideoDecoderServer	lib/libavcodec-ladybird.a
+VideoDecoderServer	lib/libavutil-ladybird.a
+VideoDecoderServer	lib/libbrotlicommon.a
+VideoDecoderServer	lib/libbrotlidec.a
+VideoDecoderServer	lib/libbz2.a
+VideoDecoderServer	lib/libdav1d.a
+VideoDecoderServer	lib/libexpat.a
+VideoDecoderServer	lib/libfontconfig.a
+VideoDecoderServer	lib/libfreetype.a
+VideoDecoderServer	lib/libharfbuzz.a
+VideoDecoderServer	lib/libicudata.a
+VideoDecoderServer	lib/libicui18n.a
+VideoDecoderServer	lib/libicuuc.a
+VideoDecoderServer	lib/libidn2.a
+VideoDecoderServer	lib/libjpeg.a
+VideoDecoderServer	lib/libmimalloc-secure.a
+VideoDecoderServer	lib/libopus.a
+VideoDecoderServer	lib/libpng16.a
+VideoDecoderServer	lib/libpsl.a
+VideoDecoderServer	lib/libsimdutf.a
+VideoDecoderServer	lib/libswresample-ladybird.a
+VideoDecoderServer	lib/libunistring.a
+VideoDecoderServer	lib/libwoff2common.a
+VideoDecoderServer	lib/libwoff2dec.a
+VideoDecoderServer	lib/libz.a
+VideoDecoderServer	lib/libzmij.a
+WebContent	lib/libavcodec-ladybird.a
+WebContent	lib/libavutil-ladybird.a
+WebContent	lib/libbrotlicommon.a
+WebContent	lib/libbrotlidec.a
+WebContent	lib/libbz2.a
+WebContent	lib/libdav1d.a
+WebContent	lib/libexpat.a
+WebContent	lib/libfontconfig.a
+WebContent	lib/libfreetype.a
+WebContent	lib/libharfbuzz.a
+WebContent	lib/libicudata.a
+WebContent	lib/libicui18n.a
+WebContent	lib/libicuuc.a
+WebContent	lib/libidn2.a
+WebContent	lib/libjpeg.a
+WebContent	lib/libmimalloc-secure.a
+WebContent	lib/libopus.a
+WebContent	lib/libpng16.a
+WebContent	lib/libpsl.a
+WebContent	lib/libsimdutf.a
+WebContent	lib/libsqlite3.a
+WebContent	lib/libswresample-ladybird.a
+WebContent	lib/libunistring.a
+WebContent	lib/libwoff2common.a
+WebContent	lib/libwoff2dec.a
+WebContent	lib/libz.a
+WebContent	lib/libzmij.a
+WebDriver	lib/libbrotlicommon.a
+WebDriver	lib/libbrotlidec.a
+WebDriver	lib/libbz2.a
+WebDriver	lib/libexpat.a
+WebDriver	lib/libfontconfig.a
+WebDriver	lib/libfreetype.a
+WebDriver	lib/libharfbuzz.a
+WebDriver	lib/libicudata.a
+WebDriver	lib/libicui18n.a
+WebDriver	lib/libicuuc.a
+WebDriver	lib/libidn2.a
+WebDriver	lib/libjpeg.a
+WebDriver	lib/libmimalloc-secure.a
+WebDriver	lib/libpng16.a
+WebDriver	lib/libpsl.a
+WebDriver	lib/libsimdutf.a
+WebDriver	lib/libsqlite3.a
+WebDriver	lib/libunistring.a
+WebDriver	lib/libwoff2common.a
+WebDriver	lib/libwoff2dec.a
+WebDriver	lib/libz.a
+WebDriver	lib/libzmij.a
+WebRTCClient	lib/libicudata.a
+WebRTCClient	lib/libicui18n.a
+WebRTCClient	lib/libicuuc.a
+WebRTCClient	lib/libmimalloc-secure.a
+WebRTCClient	lib/libsimdutf.a
+WebRTCClient	lib/libzmij.a
+js	lib/libedit.a
+js	lib/libicudata.a
+js	lib/libicui18n.a
+js	lib/libicuuc.a
+js	lib/libmimalloc-secure.a
+js	lib/libsimdutf.a
+js	lib/libzmij.a
+ladybird-zehos	lib/libavcodec-ladybird.a
+ladybird-zehos	lib/libavutil-ladybird.a
+ladybird-zehos	lib/libbrotlicommon.a
+ladybird-zehos	lib/libbrotlidec.a
+ladybird-zehos	lib/libbz2.a
+ladybird-zehos	lib/libdav1d.a
+ladybird-zehos	lib/libexpat.a
+ladybird-zehos	lib/libfontconfig.a
+ladybird-zehos	lib/libfreetype.a
+ladybird-zehos	lib/libharfbuzz.a
+ladybird-zehos	lib/libicudata.a
+ladybird-zehos	lib/libicui18n.a
+ladybird-zehos	lib/libicuuc.a
+ladybird-zehos	lib/libidn2.a
+ladybird-zehos	lib/libjpeg.a
+ladybird-zehos	lib/libmimalloc-secure.a
+ladybird-zehos	lib/libopus.a
+ladybird-zehos	lib/libpng16.a
+ladybird-zehos	lib/libpsl.a
+ladybird-zehos	lib/libsimdutf.a
+ladybird-zehos	lib/libsqlite3.a
+ladybird-zehos	lib/libswresample-ladybird.a
+ladybird-zehos	lib/libunistring.a
+ladybird-zehos	lib/libwoff2common.a
+ladybird-zehos	lib/libwoff2dec.a
+ladybird-zehos	lib/libz.a
+ladybird-zehos	lib/libzmij.a
+
+Lizenztexte der vcpkg-Ports (usr/share/licenses/ladybird-libs/<port>/copyright, SHA-256)
+abseil	c79a7fea0e3cac04cd43f20e7b648e5a0ff8fa5344e644b0ee09ca1162b62747
+angle	bf4da21bd20bcfb5b60b7ecc67fa864a79be049e21d6178076887f178dd6c71a
+brotli	3d180008e36922a4e8daec11c34c7af264fed5962d07924aea928c38e8663c94
+bzip2	c6dbbf828498be844a89eaa3b84adbab3199e342eb5cb2ed2f0d4ba7ec0f38a3
+cpptrace	8ac69cb836d165edd51212074441c1794b1f6712783d59014b773eeed133d4d3
+curl	9a0c0f323fa5527be79263bcf62b33de111cf30bf67194879b42b988550a9541
+dav1d	745cb608b17aad62d71dcc954cf4fa54fe7737dd832920d804fabadecc440a7e
+dbus	150e5d08e1cb5e62b65967d7931acad2c42d98ec1bbb584bebb01921cbc853c2
+egl-registry	5d77554ffc974ce346430a01a30be8176ca5c46fb1b53a7233291195ded592d3
+expat	879c5a7f59550cf804117eb2fc7002062dcfe6da5b58b1ec9fa848d1d5f02992
+fast-float	74213f8924304b9cd11991bd4604cd93fb3eb90a36d8ff1bdef92b77a94da33e
+ffmpeg	9013ac9b07268553442ba4184d8c6eaebd40e7241a9df9023bcdd5909ae31fe8
+ffmpeg-bin2c	da86e3e381f69d5e081b6cbc5a3a882843138fab9bd530a6c6083cb5f9d57f7b
+fontconfig	51a51aa9823704fd90bccc616cdd17ebabb5b2b3e9cbde886ca02c7002288067
+freetype	57e6b185071cbb481589e17b654752d03d731600db0faf3cd07ae9ad8ea435b3
+giflib	ed5d90cb4a041bddad679470a071302ab05ae5d0ec2cf8f9c97ad7b2708751e6
+gperf	8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903
+harfbuzz	ba8f810f2455c2f08e2d56bb49b72f37fcf68f1f4fade38977cfd7372050ad64
+icu	e55522d81edc687a341a4411e0776e54ca654e90147f354a90458aaced4116af
+libavif	165abf92cc04b39e80d29cadea7a6a7e8fddf59407d4ad2616507a7ebe8216f9
+libdwarf	7219a6cf762aa542b14906d3b28e2c6a412caa79ad32cfaf199fe7943de7a88b
+libedit	9da6c9c74987a36c84302982799d17d2f748ba1c1c0c471425716173c1d07649
+libidn2	a8848695029544c9f07fba7f3af742e44cc85d0efea58d87020670b8c997a50a
+libjpeg-turbo	ba6bceebcba0fdd35488477c2cca8c4632ce82c74dbfbc87d886ce6fc4433579
+liblzma	616a3ad264ce29b8f1cb97e53037b139d406899ca8d1f799651e17bfa09830b8
+libpng	bdb0a645ea18c60507d0368379b1ac5474b92255fcc2d115e07486a7672ba526
+libproxy	dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551
+libpsl	e7c9f0d8498d28a360a7e8293ea70fd7bd952955b636938322c13d60a03b5a45
+libspng	e6b332bb61b9710c7309a30cc3abd24b893c4726bb81dac469e11fea672444f1
+libunistring	f4df901146181c0c5df07a6eb067a233a0f187f5c5284dcad23fd4b446cdc000
+libuuid	18a4a3931b5b703202793f7ec14b07639dd6b502162049f66250aa6445032ae3
+libwebp	7806e0de568ec6ca764d6e52a3765fb81ee838ca190ad7c5263ac45be782f6eb
+libyuv	2b2cc1180c7e6988328ad2033b04b80117419db9c4c584918bbb3cfec7e9364f
+llvm-libc	ebcd9bbf783a73d05c53ba4d586b8d5813dcdf3bbec50265860ccc885e606f47
+mimalloc	82ade5d7d9b029044b5fbbc326207fc47c2d44ee4dd71e8a559c36d728217de9
+opengl-registry	c56ffb0cc40bd972c1b2d4759828b89f7860471f5ba52eedde7a4ddb4664cef5
+openssl	7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a
+opus	01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551
+pdfjs	6f971af8767379176af6837bfc99f31ca52d4d836279ea9a57039b5fe6e0ed53
+pkgconf	dd6b23a2856f36fd4f089687d1cb54e9b3bcb6501ef793685b329921de824918
+sdl3	b5e0d50fac3bd61ab6f2a60cab1c2a54d82def7ada3fd63a8d490dcdb8d0703c
+simdjson	c5fc51b6e2312690f5d1a6e0543e1fd8b610bb12368bdffe8916af2edf8619dd
+simdutf	7a06ef984e0089fa81578d28bd3c05cb2f6c283a36c58f8e55002268f3394d91
+skia	50f273dd7f9dc052a8b92811ddffe6b6fff102d3d3997bbd7496d9b59d130686
+sqlite3	1472ec10e27c62157cebd95d9186e8912a75a1a829fe3a612611710da2992ed5
+tiff	0e27c2382d7b8147972bbb746e04059a1152c8d0fda9d03ef1399d1a433c4ade
+vcpkg-cmake	1ee376fc340e0aa6ad6a3581c94126e741468705096ac92263048a21daa86460
+vcpkg-cmake-config	04b60f99a43bfd7fefdc8364b24aac704a2160cef969b75ba6a38b62dc4c4b70
+vcpkg-cmake-get-vars	1ee376fc340e0aa6ad6a3581c94126e741468705096ac92263048a21daa86460
+vcpkg-get-python-packages	16e3c9cdb4fa14a8627bc4b5ef0237773a79c3ad1d012c288f37e29573e116cc
+vcpkg-make	be3035bc85008f76b42ccb76677269fb1a6916d669abf2c79b63c604a4ef2365
+vcpkg-pkgconfig-get-modules	1ee376fc340e0aa6ad6a3581c94126e741468705096ac92263048a21daa86460
+vcpkg-tool-meson	1ee376fc340e0aa6ad6a3581c94126e741468705096ac92263048a21daa86460
+vulkan-headers	2abf5aa60e9593f4a16c4d27ce61986a2c5066430d0b693c9f7bb7ae2b7449b6
+vulkan-memory-allocator	52df2c03d6cfc9ffec13c9d3626c530fc9ce0cbe41d5ea3d10cd46edeb1aeb38
+woff2	d42a3e363d99da22b860ab760faa37dfa9781d74c9f3ed634d05109081616513
+wuffs	f8ac2c75e7f629a87565c80d61ff9fe5aa15cdea0bda997d52a4dc13fdbd19cb
+zlib	e32ff4e00d9d94930537635291da39e7e612703334bf6fde8c7f1686fe8a45a2
+zmij	a69b36adb8d116376bcd580772fa45f08fffecc17833cb9822532f4e4f5ec372
+zstd	ae73833b0ceb843626baec97a749ebc5c4df2bd4c09c3866a62ef263ce666a22
+
+FFmpeg-Konfiguration (Zeichenkette im Programm WebContent; keine Schalter --enable-gpl, --enable-version3, --enable-nonfree)
+--prefix=/work/source/Build/distribution/vcpkg-deps/ffmpeg/packages/ffmpeg_x64-linux --enable-pic --disable-doc --enable-runtime-cpudetect --disable-autodetect --build-suffix=-ladybird --target-os=linux --enable-pthreads --cc=gcc --cxx=g++ --nm=nm --ar=ar --ranlib=ranlib --strip=strip --disable-ffmpeg --disable-ffplay --disable-ffprobe --enable-avcodec --disable-avdevice --enable-avformat --disable-avfilter --enable-swresample --disable-everything --disable-network --enable-decoder='vp8,vp9,libdav1d,theora,vorbis,opus,flac,mp3float,pcm_u8,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_alaw,pcm_mulaw' --enable-parser='vp8,vp9,av1,mpegaudio' --enable-encoder=libopus --disable-swscale --disable-alsa --disable-amf --disable-libaom --disable-libass --disable-avisynth --disable-bzlib --enable-libdav1d --disable-libsvtav1 --disable-libfdk-aac --disable-libfontconfig --disable-libharfbuzz --disable-libfreetype --disable-libfribidi --disable-iconv --disable-libilbc --disable-lzma --disable-libmp3lame --disable-libmodplug --disable-cuda --disable-nvenc --disable-nvdec --disable-cuvid --disable-ffnvcodec --disable-opencl --disable-opengl --disable-libopenh264 --disable-libopenjpeg --disable-libopenmpt --disable-openssl --enable-libopus --disable-sdl2 --disable-libsnappy --disable-libsoxr --disable-libspeex --disable-libssh --disable-libtensorflow --disable-libtesseract --disable-libtheora --disable-libtwolame --disable-libvorbis --disable-libvpx --disable-vulkan --disable-libwebp --disable-libx264 --disable-libx265 --disable-libxml2 --enable-zlib --disable-libsrt --disable-libvpl --disable-vaapi --disable-libzmq --disable-librubberband --enable-cross-compile --pkg-config=/usr/bin/pkg-config --pkg-config-flags=--static --enable-optimizations --extra-ldflags=-L/work/source/Build/distribution/vcpkg-deps/ffmpeg/vcpkg_installed/x64-linux/lib --arch=x86_64 --enable-asm --enable-x86asm
+libavcodec license: LGPL version 2.1 or later
+libavutil license: LGPL version 2.1 or later
+
+Rust-Crates: Cargo.lock und Libraries/LibJS/Flap/Cargo.lock unveraendert gegenueber r2; Liste mit Lizenzen in
+../../ladybird-0.0.0-r2/build/elf-und-lizenzen.txt.

@@ -1,0 +1,51 @@
+Quellen zu ladybird 0.0.0-r4 und ladybird-libs 0.0.0-r3 (catalog2 Generation 5), Bau-Kopf ZehOS 4765171d7e371dbde5759ffdb1e5700de069309a
+
+Dieser Ordner enthaelt, was sich gegenueber 0.0.0-r3 (sources/ladybird-0.0.0-r3/) geaendert hat, und die Bauunterlagen zu r4. Die unveraenderten
+Quellarchive liegen im selben Paketrepository unter sources/ladybird-0.0.0-r2/ und gehoeren zu diesem Quellsatz; jener Ordner darf nicht entfernt
+werden, solange ladybird 0.0.0-r4 angeboten wird. Pruefsummen dieses Ordners: SHA256SUMS. Neubau, auch mit geaenderter LGPL-Bibliothek: REBUILD.md.
+
+ladybird 0.0.0-r4 (BSD-2-Clause)
+  Quelle: ../ladybird-0.0.0-r2/ladybird/ladybird-6fba5b78a1043fe93b3451204e04dcc0e3bd983a.tar.gz
+          SHA-256 28adad1c17dc31c0d1b7f6e95dc86e572c8863238a26f47823269498a688e4f5
+          (derselbe Upstream-Commit wie r2 und r3; die Pruefung dieser Quelle vor dem Bau nennt build/NOTIZ)
+  ZehOS-Patches 0001 bis 0009 (unveraendert gegenueber r2) und ui-zehos-1 bis ui-zehos-13 (angewendet in Versionsreihenfolge, sort -V),
+  Bauskripte, Builder: pkgs/ladybird in rezept/pkgs-4765171d7.tar.gz. Gegenueber r3 geaendert ist nur ui-zehos-13-absturzseite.patch
+  (Absturzseite, ZehOS-Pull-Request 977); die Programme Hub, WebContent und ladybird-zehos wurden dadurch anders, die uebrigen zehn sind
+  bytegleich mit r3.
+  Statisch eingebunden unter LGPL, vcpkg-Baseline 8f363bdc11359ede4bc51e5eb32a2617538049c8 (wie r2 und r3, build/vcpkg-commit.txt):
+    FFmpeg n9.0.2      LGPL-2.1-or-later  ../ladybird-0.0.0-r2/lgpl/ffmpeg-ffmpeg-n9.0.2.tar.gz
+                       SHA-256 6e374ed621e48faa40639307dff48ba6fe574a509977956d2cce9669b7cc27e9
+                       (Compositor, Hub, MediaServer, VideoDecoderServer, WebContent, ladybird-zehos)
+    libidn2 2.3.7      LGPL-3.0-or-later  ../ladybird-0.0.0-r2/lgpl/libidn2-2.3.7.tar.gz
+                       SHA-256 4c21a791b610b9519b9d0e12b8097bf2f359b12f8dd92647611a929e6bfd7d64
+                       (AudioServer, Compositor, Hub, ImageDecoder, MediaServer, RequestServer, SystemProbe,
+                       VideoDecoderServer, WebContent, WebDriver, ladybird-zehos)
+    libunistring 1.2   LGPL-3.0-or-later  ../ladybird-0.0.0-r2/lgpl/libunistring-1.2.tar.xz
+                       SHA-256 632bd65ed74a881ca8a0309a1001c428bd1cbd5cd7ddbf8cedcd2e65f4dcdc44
+                       (wie libidn2)
+    Portrezepte samt Patches: ../ladybird-0.0.0-r2/ports/ (das Rezept ffmpeg ist gleich dem Overlay-Port der gepatchten r4-Quelle; libidn2 und
+    libunistring stammen aus der vcpkg-Registry beim Commit der Baseline). Die vcpkg-Ports dieses Baus wurden nicht neu gebaut, sondern kamen
+    aus dem Binaercache des Baus zu 0.0.0-r3 (build/NOTIZ); die Quellen sind daher die von r3, und die LGPL-Archive im Link sind dieselben wie
+    dort (nr3.json: lgpl_raw_bytes gleich r3). Die drei Quellarchive passen zu den SHA-512-Werten der Portrezepte, die vcpkg beim Bau von r3 geprueft
+    hat. Eigene Pruefsummen der beim Bau benutzten Archive liegen nicht vor.
+  build/: NOTIZ des Bauplatzes (bearbeitet), Builder-Image (builder-image.txt, dasselbe wie bei r3), vcpkg-Commit, SHA-256 der ungestrippten Programme
+          (programme-ungestrippt.sha256), Linkzeile je Programm (nr3/linkline-*.txt, Container-Pfade unter /work, bytegleich mit r2 und r3),
+          nr3.json mit dem Erzeuger nr3.py, ELF- und Lizenzinventar des Bauplatzes (elf-und-lizenzen.txt), Inventar der ausgelieferten Programme
+          (paket-inventar.txt), Ergebnis der Relink-Probe am Bauplatz fuer diesen Bau (relink.txt: elf Programme geprueft; js und WebRTCClient
+          enthalten keinen LGPL-Anteil).
+  js und WebRTCClient enthalten keinen LGPL-Anteil.
+  Ausgeliefert sind Kopien nach "strip --strip-unneeded" (GNU Binutils 2.47).
+
+ladybird-libs 0.0.0-r3 (BSD-2-Clause; Lizenztexte der Ports im Paket)
+  Inhalt wie ladybird-libs 0.0.0-r2; geaendert ist nur about-pages/absturz.html (aus zehos-seiten/absturz.html des Bau-Kopfs).
+  Ressourcen: Base/res derselben Ladybird-Quelle.
+  ZehOS-Seiten: pkgs/ladybird/zehos-seiten in rezept/pkgs-4765171d7.tar.gz. start.html liegt mit eingesetztem Commit zweimal im Paket:
+  als about-pages/newtab.html (about:newtab) und als zehos-start.html (diese Datei laedt das Fenster beim Start und in neuen Tabs).
+  pdf.js 6.5.438 (Apache-2.0): https://github.com/mozilla/pdf.js/releases/download/v6.5.438/pdfjs-6.5.438-dist.zip mit dem Patch
+  Meta/CMake/vcpkg/overlay-ports/pdfjs/0001-ladybird-embed.patch der Ladybird-Quelle. Fuer r2 aus dem Archiv und dem Patch nach dem
+  Portrezept zusammengestellt, bytegleich mit ladybird-libs 0.0.0-r1; in r3 unveraendert uebernommen.
+  Lizenztexte der vcpkg-Ports: aus ladybird-libs 0.0.0-r1 uebernommen (gleiche Quelle, Ports und Baseline); der Bauordner lag nicht vor.
+  Zusammenstellung: rezept/paketieren.py.
+
+Alle uebrigen Pakete bleiben unveraendert und behalten ihre Quellsaetze: sources/ladybird-0.0.0-r2/ (musl, libcxx mit gcc, openssl, libcurl,
+ca-certificates, icu-data, fonts-dejavu), sources/sdl3-3.4.22-r1/ und sources/libzehos-1.1.0-r1/.
