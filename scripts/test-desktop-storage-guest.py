@@ -6,15 +6,16 @@ p95 <= 25 ms und Maximum <= 150 ms. Gelesen wird die serielle Zeile "FRAMETIMES 
 Auf einem Stand ohne Auslagerung (master) steht die Schleife waehrend `cp` 12 s und der Lauf schlaegt an.
 
 Schritte (jeder auf eigener Wegwerfplatte und eigener VM; --steps 1,3 waehlt aus, Standard alle):
-  1 frametimes on, cp gross kopie, zweites Terminal mit echo und ls, frametimes off; Grenze.
-  2 Dateimanager auf dem Ordner mit 500 Dateien, gleiche Grenze.            [erst mit Teil D (Dateimanager) erfuellbar]
-  3 Strg+C waehrend cp: keine kopie, keine .tmp (Platte danach vom Host).    [erst mit Teil C (FileJob, Abbruch)]
-  4 volle Platte: Kopien bis zum Fehler, danach echo, Original unveraendert.
+  1 zweimal cp 64 MiB, waehrenddessen zweites Terminal mit echo und ls; gemessen wird genau bis zum Ende des zweiten cp; Grenze.
+  2 Dateimanager auf dem Ordner mit 500 Dateien, waehrenddessen Terminal; gleiche Grenze.
+  3 Strg+C waehrend cp: keine kopie, keine .tmp.
+  4 volle Platte: Kopien bis zum Fehler, danach echo; Original und fertige Kopien unveraendert, keine .tmp.
   5 ohne Laufwerk (--nodisk-Ablauf): Terminal bedienbar, echo antwortet.
-  6 disk unmount waehrend cp, danach shutdown (hoechstens zwei Versuche).     [erst mit Teil C]
-  7 Abmelden waehrend cp, neu anmelden, kein Ziel.                            [erst mit Teil C]
-  8 nach dem Ausschalten: fsck.fat -n und SHA-256 der Kopie (Teil von Schritt 1 und 4).
-Die gekennzeichneten Schritte laufen auf master mit, schlagen dort aber an, weil sie die Auslagerung brauchen.
+  6 disk unmount aus einem zweiten Terminal waehrend cp wird abgelehnt (die Kopie ist danach vollstaendig); dann shutdown waehrend
+    eines weiteren cp (hoechstens zwei Versuche): kein zweites Ziel, keine .tmp.
+  7 Abmelden in der Textshell waehrend cp in einem Fenster, neu anmelden, kein Ziel.
+Nach jedem Schritt mit Laufwerk ausser 2: fsck.fat -n und SHA-256 auf dem Host.
+Ein Stand ohne Auslagerung (master vor #926) schlaegt bei 1, 2, 3, 6 und 7 an.
 Platte: Wegwerfkopie (qcow2 unter .tools/desktop-storage-guest/<zufaellig>/); vorhandene Images werden nie beschrieben.
 Nur QEMU (ZEHOS_QEMU_SMP=1 und 4, --accel kvm); VMware und echte Hardware sind damit nicht geprueft.
 """
@@ -41,8 +42,11 @@ LIMIT_P95_MS = 25.0
 LIMIT_MAX_MS = 150.0
 BIG_MIB = 64
 MANY_FILES = 500
-# So lange laeuft cp 64 MiB hoechstens (Plan 1.2: 5-17 s, auf master 12-18 s); danach `frametimes off`.
-COPY_WINDOW = 40
+COPY_TIMEOUT = 180
+COPIES = ("kopie", "kopie2")  # zwei, weil eine (4-7 s) beim Oeffnen des zweiten Terminals fast vorbei ist
+COPIES_UNTIL_FULL = 9  # Platte etwa 504 MiB
+LIST_SECONDS = 20
+VISIBLE_FILES = 5
 HOME = f"/data/home/{tools.TEST_USER}"
 LOOP = re.compile(r"schleife=(\d+(?:\.\d)?)/(\d+(?:\.\d)?)/(\d+(?:\.\d)?) n=(\d+)")
 STEPS = (1, 2, 3, 4, 5, 6, 7)
@@ -158,22 +162,26 @@ class StorageRun(base.Run):
         self.guest.qmp.line(line)
         time.sleep(pause)
 
-    def measure(self, actions, window: float = COPY_WINDOW) -> str:
-        """frametimes on, actions(), window Sekunden warten, frametimes off; liefert die serielle Zusammenfassung."""
-        self.type("frametimes on")
-        mark = self.guest.mark()
-        actions()
-        time.sleep(window)
-        self.type("frametimes off")
-        # Auf master steht die Schleife bis zum Ende von cp; die getippte Zeile wird erst danach gelesen.
-        deadline = time.monotonic() + 180
+    def wait_frametimes(self, mark: int, during=lambda: time.sleep(1)) -> str:
+        """Wartet auf die serielle Zusammenfassung von `frametimes off`; during laeuft, solange sie fehlt."""
+        deadline = time.monotonic() + COPY_TIMEOUT
         while time.monotonic() < deadline:
             line = last_frametimes(self.serial(), mark)
-            if line:
+            if line and "schleife=" in line:
                 self.guest.log(line)
                 return line
-            time.sleep(1)
+            during()
         raise AssertionError("Keine FRAMETIMES-Zeile im seriellen Protokoll (frametimes off blieb unbeantwortet)")
+
+    def start_copies(self, *names: str) -> tuple[int, float]:
+        """Tippt cp und gleich dahinter `frametimes off`: Die vorausgetippte Zeile laeuft erst nach dem letzten cp und meldet dessen Ende."""
+        self.type("frametimes on")
+        mark, started = self.guest.mark(), 0.0
+        for name in names:
+            self.type(f"cp /data/gross {HOME}/{name}", 0.1)
+            started = started or time.monotonic()
+        self.type("frametimes off", 0.1)
+        return mark, started
 
     def require_limit(self, line: str) -> None:
         problems = loop_problems(line)
@@ -181,9 +189,9 @@ class StorageRun(base.Run):
             raise AssertionError("Grenze fuer die Desktop-Schleife verletzt: " + "; ".join(problems))
 
     def to_textshell(self) -> None:
-        """Ein Esc, dann bis zu 120 s warten: Steht die Schleife (master, cp), wird das Esc erst nach dem Stillstand gelesen."""
+        """F4 statt Esc: Esc braeche im Terminal einen laufenden Dateibefehl ab."""
         mark = self.guest.mark()
-        self.guest.qmp.tap("esc")
+        self.guest.qmp.tap("f4")
         self.guest.wait("Textshell aktiv.", 120, mark)
         self.guest.qmp.tap("ret")
 
@@ -204,39 +212,48 @@ class StorageRun(base.Run):
 
     def step1(self) -> None:
         self.start()
-        line = self.measure(lambda: self.cp_and_second_terminal())
-        self.require_limit(line)
+        mark, started = self.start_copies(*COPIES)
+        # Ohne Bildvergleich, damit moeglichst die ganze Kopierzeit unter Eingabe liegt.
+        self.guest.launch("Terminal")
+        time.sleep(1)
+        rounds = 0
 
-    def cp_and_second_terminal(self) -> None:
-        self.type(f"cp /data/gross {HOME}/kopie", 1)
-        self.terminal("terminal2")
-        self.type("echo zweites")
-        self.type("ls /data/viele")
-        self.type("echo drittes")
+        def load() -> None:
+            nonlocal rounds
+            self.type("echo zweites" if rounds % 2 == 0 else "ls /data/viele", 0.2)
+            rounds += 1
+
+        line = self.wait_frametimes(mark, load)
+        self.guest.log(f"{len(COPIES)} x cp {BIG_MIB} MiB: {time.monotonic() - started:.1f} s, {rounds} Zeilen im zweiten Terminal")
+        self.screen("nach-cp")
+        if rounds < 2:
+            raise AssertionError("cp endete, bevor im zweiten Terminal getippt wurde; die Messung belegt nichts")
+        self.require_limit(line)
+        self.shutdown()
 
     def step2(self) -> None:
         self.start()
+        # Nur zugeordnete Eintraege erscheinen in der Liste; die uebrigen prueft der Dateimanager trotzdem einzeln.
+        for index in range(VISIBLE_FILES):
+            self.type(f"security adopt /data/viele/d{index:03d}.txt {tools.TEST_USER}", 1)
         self.type("frametimes on")
         mark = self.guest.mark()
-        before = self.screen("vor-dateien", keep=False)
         self.guest.launch("Dateien")
-        self.changed("dateien", before)
-        # Ordner mit 500 Dateien oeffnen: Adressfeld des Dateimanagers (Strg+L) und Pfad; Bedienung ungeprueft.
-        self.guest.qmp.tap("ctrl", "l")
+        time.sleep(1)
+        # Pfadfeld des mittig geoeffneten Fensters (1100 x 700, Desktop.OpenFiles).
+        width, height = self.guest.size
+        self.guest.qmp.click((width - 1100) // 2 + 500, (height - 56 - 700) // 2 + 68, width, height)
+        self.guest.qmp.tap("ctrl", "a")
         self.guest.qmp.line("/data/viele")
-        time.sleep(COPY_WINDOW / 2)
-        self.guest.qmp.tap("alt", "f1")  # Fokus zurueck auf den Desktop; Bildvergleich zeigt das Terminal
-        self.guest.qmp.tap("esc")
-        self.guest.qmp.tap("f4")
+        self.screen("laden")
+        self.guest.launch("Terminal")
+        time.sleep(1)
+        self.type("echo waehrend-des-ladens")
+        self.screen("terminal-waehrend-laden")
+        time.sleep(LIST_SECONDS)
         self.type("frametimes off")
-        deadline = time.monotonic() + 180
-        while time.monotonic() < deadline:
-            line = last_frametimes(self.serial(), mark)
-            if line:
-                self.require_limit(line)
-                return
-            time.sleep(1)
-        raise AssertionError("Keine FRAMETIMES-Zeile")
+        self.require_limit(self.wait_frametimes(mark))
+        self.shutdown()
 
     def step3(self) -> None:
         self.start()
@@ -248,11 +265,10 @@ class StorageRun(base.Run):
 
     def step4(self) -> None:
         self.start()
-        # Kopien bis zum Fehler (Platte hat 504 MiB); danach muss die Eingabe antworten.
-        for index in range(1, 10):
-            self.type(f"cp /data/gross {HOME}/k{index}", 1)
-        time.sleep(COPY_WINDOW * 4)
-        before = self.screen("voll-vorher", keep=False)
+        # Kopien bis zum Fehler; danach muss die Eingabe antworten.
+        mark, _ = self.start_copies(*(f"k{index}" for index in range(1, COPIES_UNTIL_FULL + 1)))
+        self.wait_frametimes(mark)
+        before = self.screen("voll-vorher")
         self.type("echo nach-voll", 3)
         self.changed("voll-nachher", before, 30)
         self.shutdown()
@@ -263,10 +279,15 @@ class StorageRun(base.Run):
 
     def step6(self) -> None:
         self.start()
-        self.type(f"cp /data/gross {HOME}/kopie", 2)
+        mark, _ = self.start_copies(*COPIES)
+        self.guest.launch("Terminal")
+        time.sleep(1)
         self.type("disk unmount")
-        time.sleep(5)
+        if last_frametimes(self.serial(), mark):
+            raise AssertionError("cp endete vor disk unmount; der Schritt belegt nichts")
         self.screen("unmount-waehrend-cp")
+        self.wait_frametimes(mark)
+        self.type(f"cp /data/gross {HOME}/zweite", 1)
         self.shutdown()
 
     def step7(self) -> None:
@@ -287,13 +308,21 @@ def check_disk(disk: Path, step: int, digest: bytes) -> None:
     fsck(disk)
     if disk_sha256(disk, "gross") != digest.hex():
         raise AssertionError("Die Datei 'gross' ist nach dem Lauf veraendert oder fehlt")
-    home = disk_files(disk, f"home/{tools.TEST_USER}")
-    if step == 1:
-        if disk_sha256(disk, f"home/{tools.TEST_USER}/kopie") != digest.hex():
-            raise AssertionError("Die Kopie ist nicht bitgleich zur Quelle")
-    elif step in (3, 7):
-        if re.search(r"kopie|\.tmp", home, re.IGNORECASE):
-            raise AssertionError("Nach dem Abbruch liegen Ziel oder .tmp auf der Platte:\n" + home)
+    folder = f"home/{tools.TEST_USER}"
+    home = disk_files(disk, folder)
+    if step in (1, 6):
+        for name in COPIES:
+            if disk_sha256(disk, f"{folder}/{name}") != digest.hex():
+                raise AssertionError(f"{name} fehlt oder ist nicht bitgleich zur Quelle:\n" + home)
+    if re.search(r"\.tmp|zehos-" + (r"|kopie" if step in (3, 7) else r"|zweite" if step == 6 else ""), home, re.IGNORECASE):
+        raise AssertionError("Nach dem Lauf liegen ein abgebrochenes Ziel oder .tmp auf der Platte:\n" + home)
+    if step == 4:
+        copies = [f"k{index}" for index in range(1, COPIES_UNTIL_FULL + 1) if re.search(rf"\sk{index}\s*$", home, re.MULTILINE)]
+        if not 0 < len(copies) < COPIES_UNTIL_FULL:
+            raise AssertionError(f"{len(copies)} Kopien: Die Platte wurde nicht voll oder keine Kopie gelang\n" + home)
+        for name in copies:
+            if disk_sha256(disk, f"{folder}/{name}") != digest.hex():
+                raise AssertionError(f"{name} ist nicht bitgleich zur Quelle")
 
 
 def run_step(step: int, iso: Path, accel: str, boot_timeout: float) -> None:
