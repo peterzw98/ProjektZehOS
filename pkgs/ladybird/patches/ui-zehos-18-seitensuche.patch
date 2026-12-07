@@ -1,5 +1,5 @@
 diff --git a/UI/ZehOS/Chrome.cpp b/UI/ZehOS/Chrome.cpp
-index 3382b33e..39d83d32 100644
+index 88c33ded..ea0c6dff 100644
 --- a/UI/ZehOS/Chrome.cpp
 +++ b/UI/ZehOS/Chrome.cpp
 @@ -150,6 +150,9 @@ bool Chrome::handle_key(Hub::View& view, Web::KeyEvent const& event)
@@ -55,7 +55,7 @@ index 3382b33e..39d83d32 100644
  }
  
  bool Chrome::handle_tab_key(Web::KeyEvent const& event, TabCommand& command)
-@@ -1303,4 +1314,221 @@ void Chrome::paint_context_menu(u32* pixels, int width, int rows, int stride) co
+@@ -1303,4 +1314,241 @@ void Chrome::paint_context_menu(u32* pixels, int width, int rows, int stride) co
      }
  }
  
@@ -129,13 +129,33 @@ index 3382b33e..39d83d32 100644
 +    consumed = true;
 +    if (m_bar.level() != ChromeLevel::P3)
 +        return false;
++    // Strg+F schaltet um: offen mit Tastatur schliesst, sonst oeffnen bzw. Tastatur zurueckholen.
++    // Ohne Zeigerfang kommt Esc nicht an (ZehOS gibt es der Textshell), deshalb ist Strg+F der Tastenweg zum Schliessen.
 +    if (event.key == Key_F && event.modifiers == Mod_Ctrl) {
-+        if (!event.repeat)
-+            open_find(view);
++        if (!event.repeat) {
++            if (m_find_open && m_find_focus && !m_bar.editing())
++                close_find(&view);
++            else
++                open_find(view);
++        }
 +        return true;
 +    }
 +    if (!m_find_open || !m_find_focus || m_bar.editing())
 +        return false;
++    // Strg, Alt, AltGr oder Umschalt allein (Taste gedrueckt, noch kein Kuerzel): Fokus bleibt bei der Suchzeile.
++    switch (event.key) {
++    case Key_LeftControl:
++    case Key_RightControl:
++    case Key_LeftAlt:
++    case Key_RightAlt:
++    case Key_AltGr:
++    case Key_LeftShift:
++    case Key_RightShift:
++        return true;
++    default:
++        break;
++    }
++    // Esc kommt nur an, falls ZehOS es durchreicht; dann schliesst es wie x.
 +    if (event.key == Key_Escape) {
 +        close_find(&view);
 +        return true;
@@ -278,16 +298,14 @@ index 3382b33e..39d83d32 100644
 +
  }
 diff --git a/UI/ZehOS/Chrome.h b/UI/ZehOS/Chrome.h
-index 5f3ae256..c8aed1a1 100644
+index fcf52dde..c7c8bac5 100644
 --- a/UI/ZehOS/Chrome.h
 +++ b/UI/ZehOS/Chrome.h
-@@ -34,7 +34,8 @@ public:
-     bool handle_mouse(Hub::View&, int x, int y, u8 zehos_event_type, u8 buttons);  // true: y < height()
+@@ -35,6 +35,7 @@ public:
      // Offene Zeile <=> Zeigerfang: nur mit Fang gibt ZehOS das erste Esc an die Anwendung (README, N6-E3).
-     // ZehOS patch ui-zehos-17: auch bei offenem Kontextmenue, damit Esc es schliesst.
--    bool editing() const { return m_bar.editing() || context_menu_open(); }
-+    // ZehOS patch ui-zehos-18: auch solange die Suchzeile die Tastatur hat, sonst erreicht Esc sie nie.
-+    bool editing() const { return m_bar.editing() || context_menu_open() || (m_find_open && m_find_focus); }
+     // ZehOS patch ui-zehos-17: das Kontextmenue faengt den Zeiger nicht (Fang versteckt den Mauszeiger), es schliesst per Klick daneben.
+     bool editing() const { return m_bar.editing(); }
++    // ZehOS patch ui-zehos-18: die Suchzeile faengt den Zeiger ebenfalls nicht; sie schliesst per x oder Strg+F.
      bool take_redraw();
      // N7-B Paket 6: Vollbild (F11) und Zwischenablage der Adresszeile. Ohne Leiste ist height() 0; main.cpp ruft nach set_hidden die Seitengroesse neu ab.
      void set_hidden(bool);
