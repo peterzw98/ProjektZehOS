@@ -46,7 +46,7 @@ internal sealed partial class LinuxUserProcess
     /// <summary>Beendet, aber der Speicher ist noch belegt: Seine Frames kommen bald, ein weiteres Opfer wäre zu viel.</summary>
     private bool EndsWithMemory => (_oomVictim || ExitCode != null || IsAborted) && !_memoryReleased;
 
-    // Die Frist für diesen endenden Prozess ist um (WaitForOomVictim): Kein Aufruf wartet noch einmal auf ihn.
+    // Ein Anforderer hat eine ganze Frist auf diesen endenden Prozess gewartet: Niemand wartet noch einmal auf ihn, und er sperrt die Auswahl nicht mehr (#974).
     private volatile bool _oomWaitExpired;
 
     /// <summary>
@@ -83,6 +83,18 @@ internal sealed partial class LinuxUserProcess
     private long _callPauseUntilNanos;
     private const long RunPauseNanos = 250_000_000;
     private const long OwnPauseNanos = 1_000_000_000;
+
+    /// <summary>
+    /// #974: Nur im ersten Prozess, für den ganzen Lauf: vorher kein neues Opfer. Gesetzt, wenn ein Opfer seinen Speicher abgegeben hat. Bei kleinen
+    /// Prozessen ist er gleich wieder weg, und ohne Pause endete in wenigen Millisekunden einer nach dem anderen.
+    /// </summary>
+    private long _nextVictimNanos;
+
+    /// <summary>
+    /// #974: Unter 1 MiB privater Seiten ist ein Prozess kein Opfer: Sein Ende brächte weniger als den Abstand zur Reserve, unter dem schon jeder
+    /// Aufruf Platz macht (CallPages in CosmosLinuxRun). Gelesen wird der Wert des ersten Prozesses; nur Hosttests setzen einen kleineren.
+    /// </summary>
+    internal long MinVictimFrames { get; set; } = (1L << 20) / (long)Page;
 
     /// <summary>
     /// Am Anfang eines Aufrufs, ohne Sperre, wenn <paramref name="enough"/> nicht gilt: macht Platz für die Seiten, in die er schreibt, denn mitten
@@ -125,29 +137,44 @@ internal sealed partial class LinuxUserProcess
             return true;
         }
 
-        long releases = Volatile.Read(ref memoryReleases);
-        if (enough())
+        // Mehr als ein Durchgang nur, solange die Pause nach einem Opfer läuft oder gerade Speicher frei wurde.
+        for (int i = 0; i < OomSlices; i++)
         {
-            return true;
+            long releases = Volatile.Read(ref memoryReleases);
+            if (enough())
+            {
+                return true;
+            }
+
+            if (!ReclaimFromRun(releases, out LinuxUserProcess? ending, mayEndSelf: false))
+            {
+                return false;
+            }
+
+            if (ending != null)
+            {
+                WaitForOomVictim();
+                return true;
+            }
+
+            SleepNanos(OomSliceNanos);
         }
 
-        if (!ReclaimFromRun(releases, mayEndSelf: false))
-        {
-            return false;
-        }
-
-        WaitForOomVictim();
-        return true;
+        return false;
     }
 
     /// <summary>
     /// Nach einem Seitenfehler ohne freien Frame, ohne Sperre gerufen. true: gleich noch einmal versuchen, denn Speicher wurde oder wird frei
-    /// (ein Prozess des Laufs endet schon oder ist jetzt das Opfer). false: kein anderer Prozess kommt in Frage, der Aufrufer endet wie bisher.
+    /// (ein Prozess des Laufs endet schon oder ist jetzt das Opfer), oder die Pause nach dem letzten Opfer läuft noch. false: kein anderer Prozess
+    /// kommt in Frage, der Aufrufer endet wie bisher.
     /// </summary>
     /// <param name="seenReleases"><see cref="memoryReleases"/> vor dem erfolglosen Versuch.</param>
+    /// <param name="ending">Bei true der Prozess, auf dessen Speicher zu warten ist; null, wenn schon welcher frei wurde oder die Pause läuft.</param>
     /// <param name="mayEndSelf">false, wenn der Aufrufer bei false weiterläuft: Dann ist er auch als größter Prozess kein Opfer.</param>
-    private bool ReclaimFromRun(long seenReleases, bool mayEndSelf = true)
+    /// <param name="mayChoose">false: auf endende Prozesse warten, aber niemanden mehr beenden.</param>
+    private bool ReclaimFromRun(long seenReleases, out LinuxUserProcess? ending, bool mayEndSelf = true, bool mayChoose = true)
     {
+        ending = null;
         LinuxUserProcess? victim = null;
         long frames = 0;
         lock (OomGate)
@@ -171,15 +198,16 @@ internal sealed partial class LinuxUserProcess
                 {
                     if (p._oomWaitExpired)
                     {
-                        return mayEndSelf; // Aufrufe haben schon eine Frist gewartet; ein Seitenfehler wartet seine eigene, denn sonst endet er
+                        continue; // hängt beim Beenden: kein Opfer mehr, aber auch kein Grund, auf ihn zu warten
                     }
 
+                    ending = p;
                     Volatile.Write(ref dyingVictim, p); // auch ein Prozess, der von selbst endet: Aufrufe warten auf seinen Speicher
                     return true;
                 }
 
                 long held = p.PrivateFrames;
-                if (held > frames && !ReferenceEquals(p, root) && !HasLiveChild(p))
+                if (held > frames && held >= root.MinVictimFrames && !ReferenceEquals(p, root) && !HasLiveChild(p))
                 {
                     victim = p;
                     frames = held;
@@ -192,11 +220,17 @@ internal sealed partial class LinuxUserProcess
                 return true;
             }
 
-            if (victim == null || (!mayEndSelf && ReferenceEquals(victim, this)))
+            if (!mayChoose || victim == null || (!mayEndSelf && ReferenceEquals(victim, this)))
             {
                 return false;
             }
 
+            if (MonotonicNanos < Volatile.Read(ref root._nextVictimNanos))
+            {
+                return true;
+            }
+
+            ending = victim;
             victim._oomVictim = true;
             Volatile.Write(ref dyingVictim, victim);
         }
