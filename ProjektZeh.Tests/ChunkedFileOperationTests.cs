@@ -128,12 +128,13 @@ public sealed class ChunkedFileOperationTests
     [DataRow(2 * Block)]
     public void CopyFile_SourceChangesLength_Fails(int newLength)
     {
+        if (OperatingSystem.IsWindows()) Assert.Inconclusive("Windows sperrt die offene Quelle gegen Schreiben (FileShare.Read); der Fall entsteht dort nicht.");
         CreateSource(3 * Block);
         var files = Service(block =>
         {
             if (block == 2)
             {
-                // FileShare.ReadWrite umgeht die Hostsperre; Cosmos kennt keine.
+                // FileShare.ReadWrite umgeht die Hostsperre unter Linux; Cosmos kennt keine.
                 using var change = new FileStream(Full("quelle"), FileMode.Open, FileAccess.Write, FileShare.ReadWrite);
                 change.SetLength(newLength);
             }
