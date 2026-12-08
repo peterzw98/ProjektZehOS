@@ -110,6 +110,7 @@ internal sealed class HdAudioCodec
     private const uint WidgetTypeAudioOutput = 0x0;
     private const uint WidgetTypeAudioMixer = 0x2;
     private const byte ParameterOutputAmplifierCapabilities = 0x12;
+    private const byte ParameterInputAmplifierCapabilities = 0x0D;
     private const ushort AmplifierSetInput = 1 << 14;
 
     /// <summary>Widget type: a pin complex, where a jack or a speaker hangs.</summary>
@@ -569,9 +570,8 @@ internal sealed class HdAudioCodec
         }
     }
 
-    /// <summary>Opens a node's output amplifier to full gain on both channels, when it has one.</summary>
-    // ZehOS-Patch vmware-hda-corbrp: Bei VMware haengt der Pin an einem Mischer vor dem Wandler,
-    // dessen Eingaenge ab Reset stumm sind. Nur dieser eine Mischer wird geoeffnet.
+    // ZehOS patch vmware-hda-corbrp, see PATCHES.md: on VMware the pin sits behind a mixer
+    // whose inputs are muted after reset. Only that one mixer is opened, at 0 dB.
     private void UnmuteMixerBetween(byte codec, byte pin, byte converter)
     {
         if (!TryGetParameter(codec, pin, ParameterConnectionListLength, out uint length))
@@ -603,10 +603,12 @@ internal sealed class HdAudioCodec
                 }
 
                 TryCommand(codec, pin, VerbSetConnectionSelect, (byte)index, out _);
-                TryCommandWide(codec, node, VerbSetAmplifierGain, (ushort)(AmplifierSetInput | AmplifierSetLeft | AmplifierSetRight | (input << 8)), out _);
+                // The amplifier index is four bits wide; the low seven bits of the capabilities
+                // name the 0 dB step.
+                TryGetParameter(codec, node, ParameterInputAmplifierCapabilities, out uint inputAmplifier);
+                TryCommandWide(codec, node, VerbSetAmplifierGain, (ushort)(AmplifierSetInput | AmplifierSetLeft | AmplifierSetRight | ((input & 0xF) << 8) | (int)(inputAmplifier & AmplifierGainMask)), out _);
                 if ((capabilities & WidgetCapabilityOutputAmplifier) != 0 && TryGetParameter(codec, node, ParameterOutputAmplifierCapabilities, out uint amplifier))
                 {
-                    // Die unteren sieben Bit nennen die Stufe fuer 0 dB.
                     TryCommandWide(codec, node, VerbSetAmplifierGain, (ushort)(AmplifierSetOutput | AmplifierSetLeft | AmplifierSetRight | (amplifier & AmplifierGainMask)), out _);
                 }
 
@@ -615,7 +617,7 @@ internal sealed class HdAudioCodec
         }
     }
 
-    // Kurzform der Verbindungsliste: vier Knoten je Antwort, ein Byte je Eintrag.
+    // Short form of the connection list: four nodes per response, one byte each.
     private byte ConnectionAt(byte codec, byte node, int index)
     {
         return TryCommand(codec, node, VerbGetConnectionList, (byte)(index & ~3), out uint list)
@@ -623,6 +625,7 @@ internal sealed class HdAudioCodec
             : (byte)0;
     }
 
+    /// <summary>Opens a node's output amplifier to full gain on both channels, when it has one.</summary>
     private void Unmute(byte codec, byte node, bool hasAmplifier)
     {
         if (!hasAmplifier)

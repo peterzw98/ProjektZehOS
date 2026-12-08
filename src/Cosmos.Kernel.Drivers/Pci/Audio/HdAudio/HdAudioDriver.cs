@@ -151,7 +151,7 @@ public sealed class HdAudioDriver : Driver
         }
 
         HdAudioCodec codec = new(binding, registers, corb, rirb);
-        // ZehOS-Patch vmware-hda-corbrp, siehe PATCHES.md: Das getestete VMware-HDA löscht CORBRP selbst.
+        // ZehOS patch vmware-hda-corbrp, see PATCHES.md: the tested VMware HDA clears CORBRP by itself.
         bool corbResetSelfClears = identity is { VendorId: 0x15AD, DeviceId: 0x1977 };
         if (!codec.Start(corbResetSelfClears))
         {
