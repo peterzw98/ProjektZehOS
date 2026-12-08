@@ -6,17 +6,17 @@ using ProjektZeh.Shared;
 namespace ProjektZeh.Shell;
 
 /// <summary>Befehl <c>audio</c> (AUD-4): zeigt Gerät, Lautstärke, Stumm und Ströme, ändert Lautstärke/Stumm und spielt den Testton. Nur der laufende Wert; gespeichert wird in den Einstellungen.</summary>
-internal sealed class AudioShellCommands(AudioService audio)
+internal sealed class AudioShellCommands(AudioService audio, Action<string> log)
 {
     private const string Usage = "audio [status | volume <0-100> | mute on|off | test]";
 
     public ShellCommand[] Commands { get; } =
     [
         new("audio", Usage, "Zeigt den Audiostatus (Gerät, Lautstärke, Stumm, Ströme); volume setzt die Lautstärke, mute schaltet stumm, test spielt einen Testton.", true,
-            (arguments, output) => Execute(audio, arguments, output))
+            (arguments, output) => Execute(audio, log, arguments, output))
     ];
 
-    private static ResultErr Execute(AudioService audio, string[] arguments, ITextOutput output)
+    private static ResultErr Execute(AudioService audio, Action<string> log, string[] arguments, ITextOutput output)
     {
         string verb = arguments.Length == 0 ? "status" : arguments[0].ToLowerInvariant();
         switch (verb)
@@ -25,7 +25,11 @@ internal sealed class AudioShellCommands(AudioService audio)
                 return Status(audio, output);
             case "test" when arguments.Length == 1:
                 var played = audio.PlayTestTone();
-                if (played.IsOK()) output.WriteLine("Testton gespielt.");
+                if (played.IsOK())
+                {
+                    output.WriteLine("Testton gespielt.");
+                    log("Testton gespielt."); // serieller Beleg fuer test-audio-guest.py
+                }
                 return played;
             case "volume" when arguments.Length == 2
                 && int.TryParse(arguments[1], NumberStyles.None, CultureInfo.InvariantCulture, out int volume) && volume <= 100:

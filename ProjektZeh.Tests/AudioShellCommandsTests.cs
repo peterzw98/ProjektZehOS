@@ -24,7 +24,7 @@ public sealed class AudioShellCommandsTests
         mock.SetupGet(target => target.IsPlaying).Returns(true);
         var audio = new AudioService(new AudioMixer(), mock.Object);
         if (start) audio.Start();
-        return (new ShellService(new AudioShellCommands(audio).Commands), audio);
+        return (new ShellService(new AudioShellCommands(audio, _ => { }).Commands), audio);
     }
 
     [DataTestMethod]

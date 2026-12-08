@@ -111,8 +111,11 @@ def main() -> int:
     def size() -> int:
         return max(wav.stat().st_size - HEADER, 0) if wav.exists() else 0
 
-    def run(line: str) -> None:
+    def run(line: str, expected: str | None = None) -> None:
+        mark = guest.mark()
         guest.qmp.line(line)
+        if expected:
+            guest.wait(expected, 30, mark)  # Beleg, dass der Befehl lief; sonst RuntimeError/TimeoutError = FAIL
         time.sleep(SETTLE)
 
     try:
@@ -121,11 +124,11 @@ def main() -> int:
         guest.login(first=True)
         guest.shell()
         marks = [size()]
-        run("audio test")                       # 1
+        run("audio test", "Testton gespielt.")  # 1
         marks.append(size())
         run("audio volume 0")
         marks.append(size())
-        run("audio test")                       # 2
+        run("audio test", "Testton gespielt.")  # 2
         marks.append(size())
         run("audio volume 80")
         guest.pkg("update --from /data/repo1", "Katalog geladen (Generation 1,", 300)
