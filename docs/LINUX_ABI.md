@@ -1017,6 +1017,22 @@ nimmt dem ersten den Fokus (dort `-EAGAIN` ohne `POLLOUT`, das Programm läuft w
 `libzehos` bietet NOWAIT noch nicht an (die Probe ruft den ioctl mit eigenem memfd). `POLLOUT` und die Flanke für `EPOLLET` (`EdgeSeq`) nur in Hosttests
 des Geräts (`LinuxZehosDeviceTests`); `epoll` auf `/dev/zehos` ist weder im Host noch im Gast geprüft.
 
+## Ton über /dev/dsp (AUD-3)
+
+Anlass: native Programme (SDL3 mit OSS-Treiber, ClassiCube) spielen PCM ohne eigenen Treiber. Vertrag im Audio-Plan (`docs/superpowers/plans/2026-12-08-audio-plan.md`,
+Abschnitt „Vertrag /dev/dsp“). Plattformunabhängig in `DspProtocol.cs` (Nummern, `audio_buf_info`), `LinuxDspDevice.cs` (Gerät je `open`, ein Strom des Mischers),
+`LinuxFileSystem.cs` (Eintrag); den Mischer gibt `CosmosLinuxRun.Audio` an jeden Lauf. Hosttests `DspProtocolTests`, `LinuxDspDeviceTests`, `LinuxDspOpenTests`.
+
+| Nr. | Aufruf | Verhalten |
+| --- | --- | --- |
+| 2, 257 | `open("/dev/dsp")` | Zeichengerät (`rdev` makedev(14, 3)), in `/dev` aufgelistet. Nur `O_WRONLY`; mit Lesezugriff (`O_RDONLY`, `O_RDWR`) `-EACCES`. Ohne Audiogerät `-ENODEV`, über 16 Ströme je Prozess `-EMFILE`, über 32 insgesamt `-EBUSY`. Strom im Mischer mit PID und Paket-`id` (sonst Programmname) |
+| 1 | `write` | nur ganze Frames (s16 LE); blockierend bis alles im Ring liegt (abbrechbar, `-EINTR`), mit `O_NONBLOCK` Teilzahl oder `-EAGAIN`; weniger als ein Frame `-EINVAL` |
+| 0 | `read` | `-EBADF` (nur zum Schreiben offen) |
+| 7 | `poll` | `POLLOUT` ab einem freien Frame; das Gerät prüft alle 10 ms (der Mischer weckt nicht) |
+| 16 | `ioctl` | `SNDCTL_DSP_RESET`, `SYNC`, `SPEED` (8000..48000), `SETFMT`/`GETFMTS` (immer `AFMT_S16_LE`), `CHANNELS` (1, sonst 2), `SETFRAGMENT` (ohne Wirkung), `GETOSPACE`, `GETODELAY`; Nummern gegen musl `sys/soundcard.h` geprüft. `SPEED`/`CHANNELS` verwerfen einen nicht leeren Ring zuerst. Andere Nummern `-ENOTTY` vor dem Argument |
+
+Gast: `scripts/test-audio-guest.py` (AUD-4, `pkgs/audio-test`), SDL3-Beispiel `ton` (AUD-11) und ClassiCube (AUD-9, `--audio`); `fstat` meldet seit AUD-11 ein Zeichengerät. Nicht geprüft: `epoll` auf `/dev/dsp` (keine Flanke),
+
 ## W^X und ausführbarer Speicher (N7-A1)
 
 Anlass: der JIT von LibJS (N7-A-Plan `docs/superpowers/plans/2026-12-02-ladybird-n7a-jit.md`, Befund B6; der Plan liegt auf `docs/lb-n7-plan`). Er hält Code in anonymen RX-Abbildungen und schaltet für jeden

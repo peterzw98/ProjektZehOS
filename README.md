@@ -56,6 +56,10 @@ Die ZehOS-Version entsteht beim Bau aus Git: `<ZehOSVersionPrefix>.<ZehOSPatchBa
 
 Der erste Befehl erzeugt `ProjektZeh\output-x64\ProjektZeh.iso`. Für einen Start ohne grafisches QEMU-Fenster kann `cosmos run` vor `--` mit `--headless` ausgeführt werden. Die eigentliche Konsole wird dann nicht angezeigt, weil sie auf dem Framebuffer gezeichnet wird.
 
+### Ton
+
+Der Kernel spielt über Intel HDA (`HdAudioDriver`). `scripts/start-qemu.ps1` hängt `intel-hda` und `hda-duplex` an jeden Start; hörbar wird es mit `-AudioBackend` (unter Windows `dsound`), sonst bleibt QEMU stumm. Ohne Audiogerät startet ZehOS ohne Ton und meldet das im Systemlog. Bedienung: Lautsprechersymbol in der Taskleiste (Regler und „Stumm“, Rechtsklick öffnet Einstellungen → Ton), dort auch „Testton“ und die Lautstärke je Programm; in der Shell `audio [status | volume <0-100> | mute on|off | test]`. Native Programme erreichen den Ton über `/dev/dsp` und SDL3 ([PAKETE_ERSTELLEN](docs/PAKETE_ERSTELLEN.md#ton)). **VMware:** noch ohne Ton ([#1093](https://github.com/peterzw98/ProjektZehOS/issues/1093)); `start-vmware.ps1` setzt `hdaudio`, ein Lauf ist nicht belegt. Gastprobe: `scripts/test-audio-guest.py`.
+
 ### Gastproben
 
 Proben bauen den Kernel mit einer Konstante und melden Ergebnisse seriell; die Skripte unter `scripts/` starten das ISO plattenlos unter QEMU. Die SMP-Probe (E6-D) prüft auf mehreren CPUs Zähler, Parallelität, Migration, Sperren, Warten mit Frist (`timedwait`), GC und Threadstart/-ende:

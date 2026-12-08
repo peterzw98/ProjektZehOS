@@ -80,7 +80,7 @@ Gastabnahme und Veröffentlichung folgen in eigenen Arbeitsschritten.
 
 ## Native Programme mit SDL3
 
-Native Programme (Format 2) können SDL3 oder, über `sdl2-compat`, die SDL2-API nutzen. Es gibt nur Fenster mit Software-Bild: kein Audio, keine GPU
+Native Programme (Format 2) können SDL3 oder, über `sdl2-compat`, die SDL2-API nutzen. Es gibt Fenster mit Software-Bild und Ton über `/dev/dsp` (siehe „Ton“ unten), keine GPU
 (OpenGL, Vulkan), keine Gamepads oder Joysticks, keine Kamera. Die Pakete sind `sdl3`, `sdl3-dev`, `sdl2-compat` und `sdl2-compat-dev` (Rezepte unter
 `pkgs/`, Beispiele unter `pkgs/sdl3-beispiele/`).
 
@@ -98,7 +98,7 @@ Native Programme (Format 2) können SDL3 oder, über `sdl2-compat`, die SDL2-API
   gemeinsame Dateien (`libzehos.c`, `zehos.h`, Patches) in beiden Ordnern; `scripts/tests/test_sdl3_pkg.py` und `scripts/tests/test_sdl2_compat_pkg.py`
   prüfen, dass die Kopien gleich sind. Dein eigenes Paket mit `-dev`-Teil folgt diesem Muster.
 - **Rezeptregeln:** Quellen kommen mit `sha256` aus `[[source]]` in `package.toml`; Patches liegen unter `patches/` und laufen in Namensreihenfolge; nicht
-  gebrauchte Backends sind **ausdrücklich** abgeschaltet (`-DSDL_AUDIO=OFF`, `-DSDL_X11=OFF` …), damit ein späteres Image nichts still einschaltet. Die
+  gebrauchte Backends sind **ausdrücklich** abgeschaltet (`-DSDL_X11=OFF`, `-DSDL_WAYLAND=OFF` …; bei Audio sind nur `OSS` und `DUMMYAUDIO` an, alle anderen Backends `OFF`), damit ein späteres Image nichts still einschaltet. Die
   Links `libSDL3.so.0` und `libSDL3.so` stehen im Manifest unter `[link]`, nicht in der Bauausgabe. Die Lizenztexte (auch der eingebetteten Teile) kommen
   unter `usr/share/licenses/<id>/` mit.
 - **Eigenes Programm bauen:** gegen `sdl3-dev` beziehungsweise `sdl2-compat-dev` (mit musl-dev und libzehos-dev) in einem Sysroot, dynamisch gelinkt
@@ -143,9 +143,23 @@ nennen nur den Inhalt des jeweiligen Pakets, nicht `libzehos`.
 
 Tastaturbelegung ist die deutsche Tastatur des Kernels (Spalten Normal, Shift, AltGr); AltGr meldet SDL als `SDLK_MODE` mit `SDL_KMOD_MODE`.
 
+### Ton
+
+Programme spielen über das Zeichengerät `/dev/dsp` (OSS-Teilmenge, nur Ausgabe). SDL3 ab `sdl3` 3.4.22-r2 nutzt es als Treiber `oss` (Beispiel `pkgs/sdl3-beispiele/ton.c`); ohne SDL genügt `open`, `ioctl`, `write`. Das Vorbild ohne SDL ist `pkgs/audio-test/dsptone.c` (22050 Hz mono, 660 Hz, `SNDCTL_DSP_SYNC` am Ende).
+
+| Aufruf | Verhalten |
+| --- | --- |
+| `open("/dev/dsp", O_WRONLY)` | ein Strom im Mischer je `open`; Lesezugriff `-EACCES`, ohne Audiogerät `-ENODEV`, über 16 Ströme je Prozess `-EMFILE`, über 32 insgesamt `-EBUSY`; keine `capability` nötig |
+| `ioctl` `SPEED` / `CHANNELS` / `SETFMT` | 8000 bis 48000 Hz (geklemmt) / 1 oder 2 (sonst 2) / immer `AFMT_S16_LE`; der tatsächliche Wert wird zurückgeschrieben, prüfen |
+| `write` | ganze Frames s16 LE; blockiert, bis alles im Ring liegt; mit `O_NONBLOCK` Teilzahl oder `-EAGAIN` |
+| `poll` | `POLLOUT` ab einem freien Frame (Prüfung alle 10 ms) |
+| `ioctl` `SYNC`, `RESET`, `GETOSPACE`, `GETODELAY` | warten bis leer, verwerfen, freier Platz, Rückstand |
+
+Grenzen: kein Eingang (Aufnahme), nur 16 Bit; der Mischer mischt alle Programme und wendet Gesamtlautstärke, „Stumm“ und die Lautstärke je Programm an (Einstellungen → Ton, Taskleiste, Shell `audio`). Ohne Audiogerät (QEMU ohne `-device intel-hda`) liefert `open` `-ENODEV`: Das Programm muss weiterlaufen und den Fehler melden. Die genauen Nummern und Fehlerfälle stehen in [LINUX_ABI.md](LINUX_ABI.md#ton-über-devdsp-aud-3).
+
 ### Grenzen
 
-- **Kein Audio, keine GPU, keine Gamepads:** Audio, Joystick, Haptik und Kamera sind beim Bau ausgeschaltet; ein Programm initialisiert nur `SDL_INIT_VIDEO | SDL_INIT_EVENTS`.
+- **Keine GPU, keine Gamepads:** Joystick, Haptik und Kamera sind beim Bau ausgeschaltet; ein Programm initialisiert `SDL_INIT_VIDEO | SDL_INIT_EVENTS` und für Ton zusätzlich `SDL_INIT_AUDIO` (Treiber OSS, siehe „Ton“).
   OpenGL-, Vulkan- und GPU-Fenster gibt es nicht (nur Software-Surface oder Software-Renderer).
 - **Mehrere Fenster und Bildabgabe:** `SDL_UpdateWindowSurface` wartet im Kernel (`PRESENT`), solange das Fenster verdeckt oder nicht aktiv ist oder
   länger als 250 ms nicht gezeichnet wurde. Ein Fenster **ohne Fokus nimmt keine Bilder an**: Ein Thread, der ein hinteres Fenster neu zeichnet, hält

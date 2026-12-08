@@ -1,7 +1,7 @@
-# SDL 3.4.22 ohne X11, Wayland, Audio, OpenGL, Vulkan, GPU, Joystick, Haptik und Kamera; Videotreiber zehos (libzehos), dummy und offscreen.
+# SDL 3.4.22 mit OSS- und Dummy-Audio; ohne X11, Wayland, OpenGL, Vulkan, GPU, Joystick, Haptik und Kamera; Videotreiber zehos (libzehos), dummy und offscreen.
 id = "sdl3"
 version = "3.4.22"
-release = 1
+release = 2
 runtime = "linux-x64-v1"
 # Lizenz gilt fuer den Inhalt dieses Pakets. libSDL3 linkt dynamisch gegen libzehos (Paket libzehos, eigene Lizenz
 # LGPL-2.1-or-later ab libzehos 1.0.0-r2): Wer ein SDL3-Programm weitergibt, beachtet auch die Lizenz von libzehos.

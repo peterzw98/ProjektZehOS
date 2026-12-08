@@ -17,7 +17,7 @@ internal sealed class InteractiveSession(ShellService shell, Func<ShellService> 
     Func<FileService> createFiles, ConsoleTextOutput output,
     Func<long> getElapsedMilliseconds, SystemLog systemLog, AccountService accounts, UserSession identity,
     TaskManagerSection[] sections, Func<Apps.ExternalApplication[]>? listExternal = null, Func<NetworkStatus>? getNetwork = null,
-    BackgroundTaskService? fileTasks = null, Func<ProjektZeh.Shared.ResultErr>? shutdown = null, Action<byte[]>? fillRandom = null)
+    BackgroundTaskService? fileTasks = null, ProjektZeh.Audio.AudioService? audio = null, Func<ProjektZeh.Shared.ResultErr>? shutdown = null, Action<byte[]>? fillRandom = null)
 {
     private readonly CosmosInputService devices = new();
     private readonly LoginFlow login = new(accounts, shell, output);
@@ -180,7 +180,7 @@ internal sealed class InteractiveSession(ShellService shell, Func<ShellService> 
         if (graphics) { LeaveGraphics(); return; }
         try
         {
-            display ??= new DisplayService(createShell, createFiles, input, sections, new DesktopSession(accounts, shell, identity, shutdown, fillRandom), listExternal, getNetwork, fileTasks);
+            display ??= new DisplayService(createShell, createFiles, input, sections, new DesktopSession(accounts, shell, identity, shutdown, fillRandom), listExternal, getNetwork, fileTasks, audio);
             Console.CursorVisible = false;
             graphics = true;
             systemLog.Information("Desktop", "Desktop ist bereit.");

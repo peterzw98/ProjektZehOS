@@ -275,4 +275,133 @@ public sealed class DesktopRedesignTests
         var surface = new PixelSurface(1024, 768, new int[1024 * 768]);
         desktop.Render(surface, 0, 0, 0, PointerButtons.None);
     }
+
+    private (Desktop Desktop, ProjektZeh.Audio.AudioService Audio) CreateAudioDesktop(bool device = true, int glyphWidth = 8, int glyphHeight = 16, bool network = false)
+    {
+        var audio = new ProjektZeh.Audio.AudioService(new ProjektZeh.Audio.AudioMixer(), new DesktopSettingsTests.SilentOutput { Available = device });
+        if (device) Assert.IsTrue(audio.Start().IsOK());
+        return (new Desktop(1920, 1080, new byte[4096], glyphWidth, glyphHeight, () => new ShellService(), () => new FileService(directory), audio: audio, getNetwork: network ? () => new NetworkStatus(true, true, "10.0.2.15") : null), audio);
+    }
+
+    private static void OpenVolume(Desktop desktop) => Click(desktop, desktop.SpeakerBounds.X + 10, 1050);
+
+    [TestMethod]
+    public void Taskbar_HidesSpeakerWithoutDevice()
+    {
+        var (desktop, _) = CreateAudioDesktop(false);
+        Assert.AreEqual(0, desktop.SpeakerBounds.Width + 4);
+        var plain = CreateDesktop();
+        Assert.AreEqual(plain.PagerBounds(0).X, desktop.PagerBounds(0).X);
+        var (withDevice, _) = CreateAudioDesktop();
+        Assert.IsTrue(withDevice.PagerBounds(0).X < plain.PagerBounds(0).X);
+    }
+
+    [TestMethod]
+    public void Taskbar_SpeakerClick_OpensVolumePopup()
+    {
+        var (desktop, _) = CreateAudioDesktop();
+        var pixels = new int[1920 * 1080];
+        var surface = new PixelSurface(1920, 1080, pixels);
+        desktop.Render(surface, 0, 0, 0, PointerButtons.None);
+        int closed = pixels[(1080 - Desktop.BarHeight - 60) * 1920 + 1700];
+        OpenVolume(desktop);
+        desktop.Render(surface, 0, 0, 0, PointerButtons.None);
+        Assert.AreNotEqual(closed, pixels[(1080 - Desktop.BarHeight - 60) * 1920 + 1700]);
+        // Rechtsklick oeffnet die Einstellungen auf der Seite Ton.
+        desktop.Handle(new(InputEventType.PointerDown, X: desktop.SpeakerBounds.X + 10, Y: 1050, Button: PointerButtons.Right));
+        Assert.IsTrue(desktop.Windows.ActiveWindow?.Application is SettingsApp { Page: SettingsApp.SoundPage });
+    }
+
+    [TestMethod]
+    public void VolumePopup_SliderChangesVolumeAndSaves()
+    {
+        var (desktop, audio) = CreateAudioDesktop();
+        OpenVolume(desktop);
+        int sliderY = 1080 - Desktop.BarHeight - 120 + 40 + 12, right = desktop.SpeakerBounds.X + desktop.SpeakerBounds.Width - 16 - 1;
+        Click(desktop, right - 100, sliderY);
+        Assert.AreNotEqual(80, audio.Mixer.MasterVolume);
+        Assert.AreEqual(audio.Mixer.MasterVolume, desktop.Preferences.Settings.Volume);
+        // Stumm-Schaltflaeche darunter.
+        Click(desktop, right - 100, 1080 - Desktop.BarHeight - 120 + 72 + 16);
+        Assert.IsTrue(audio.Mixer.Muted);
+        Assert.IsTrue(desktop.Preferences.Settings.Muted);
+    }
+
+    [TestMethod]
+    public void VolumePopup_ClickOutside_Closes()
+    {
+        var (desktop, audio) = CreateAudioDesktop();
+        OpenVolume(desktop);
+        Click(desktop, 100, 100);
+        // Geschlossen: ein Klick an die Stelle des Reglers aendert nichts mehr.
+        int before = audio.Mixer.MasterVolume;
+        Click(desktop, desktop.SpeakerBounds.X + desktop.SpeakerBounds.Width - 30, 1080 - Desktop.BarHeight - 120 + 52);
+        Assert.AreEqual(before, audio.Mixer.MasterVolume);
+        OpenVolume(desktop);
+        Assert.IsTrue(desktop.HandleEscape(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Escape)));
+        Click(desktop, desktop.SpeakerBounds.X + desktop.SpeakerBounds.Width - 30, 1080 - Desktop.BarHeight - 120 + 52);
+        Assert.AreEqual(before, audio.Mixer.MasterVolume);
+    }
+
+    [TestMethod]
+    public void Taskbar_MutedShowsMutedIcon()
+    {
+        var (desktop, audio) = CreateAudioDesktop();
+        var pixels = new int[1920 * 1080];
+        var surface = new PixelSurface(1920, 1080, pixels);
+        desktop.Render(surface, 0, 0, 0, PointerButtons.None);
+        var b = desktop.SpeakerBounds;
+        int Hash() { int h = 0; for (int y = 1030; y < 1070; y++) for (int x = b.X; x < b.X + b.Width; x++) h = h * 31 + pixels[(y) * 1920 + x]; return h; }
+        int loud = Hash();
+        desktop.Preferences.Apply(desktop.Preferences.Settings with { Muted = true });
+        desktop.Update(600);
+        desktop.Render(surface, 600, 0, 0, PointerButtons.None);
+        Assert.AreNotEqual(loud, Hash());
+    }
+
+    [TestMethod]
+    public void VolumePopup_NetworkClick_ClosesVolume()
+    {
+        var (desktop, audio) = CreateAudioDesktop(network: true);
+        OpenVolume(desktop);
+        Click(desktop, desktop.TrayBounds.X + 10, 1050);
+        int before = audio.Mixer.MasterVolume;
+        Click(desktop, desktop.SpeakerBounds.X + desktop.SpeakerBounds.Width - 30, 1080 - Desktop.BarHeight - 120 + 52);
+        Assert.AreEqual(before, audio.Mixer.MasterVolume);
+    }
+
+    [TestMethod]
+    public void VolumePopup_CloseWhileDragging_SavesAndEndsDrag()
+    {
+        var (desktop, audio) = CreateAudioDesktop();
+        OpenVolume(desktop);
+        int sliderY = 1080 - Desktop.BarHeight - 120 + 40 + 12, right = desktop.SpeakerBounds.X + desktop.SpeakerBounds.Width - 16 - 1;
+        desktop.Handle(new(InputEventType.PointerDown, X: right - 100, Y: sliderY, Button: PointerButtons.Left));
+        int dragged = audio.Mixer.MasterVolume;
+        Assert.IsTrue(desktop.HandleEscape(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Escape)));
+        Assert.AreEqual(dragged, desktop.Preferences.Settings.Volume);
+        OpenVolume(desktop);
+        desktop.Handle(new(InputEventType.PointerMove, X: right - 10, Y: sliderY));
+        Assert.AreEqual(dragged, audio.Mixer.MasterVolume);
+    }
+
+    [TestMethod]
+    public void Taskbar_Speaker_Fits16x32()
+    {
+        var (desktop, audio) = CreateAudioDesktop(true, 16, 32, true);
+        var speaker = desktop.SpeakerBounds;
+        Assert.IsTrue(speaker.X + speaker.Width <= desktop.TrayBounds.X);
+        Assert.IsTrue(speaker.X + speaker.Width <= desktop.PagerBounds(0).X || desktop.PagerBounds(WindowManager.WorkspaceCount - 1).X + desktop.PagerBounds(0).Width <= speaker.X);
+        OpenVolume(desktop);
+        Click(desktop, speaker.X + speaker.Width - 16 - 1 - 100, 1080 - Desktop.BarHeight - 120 + 40 + 12);
+        Assert.AreNotEqual(80, audio.Mixer.MasterVolume);
+    }
+
+    [TestMethod]
+    public void VolumePopup_HeaderFits16x32()
+    {
+        // "Lautstaerke 100" bei 16 px Zeichenbreite muss in die Textbreite (Breite - 32) passen
+        var (desktop, _) = CreateAudioDesktop(true, 16, 32, true);
+        Assert.IsTrue("Lautstaerke 100".Length * 16 <= desktop.VolumeBounds.Width - 32);
+    }
 }

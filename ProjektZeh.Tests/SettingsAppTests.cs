@@ -35,6 +35,110 @@ public sealed class SettingsAppTests
         return (app, display);
     }
 
+    private (SettingsApp App, ProjektZeh.Audio.AudioService Audio, DesktopPreferences Preferences) CreateSoundApp(bool device = true)
+    {
+        var audio = new ProjektZeh.Audio.AudioService(new ProjektZeh.Audio.AudioMixer(), new DesktopSettingsTests.SilentOutput { Available = device });
+        if (device) Assert.IsTrue(audio.Start().IsOK());
+        var preferences = new DesktopPreferences(new FileService(root));
+        var app = new SettingsApp(Golden.Painter(), preferences, null, () => 0, audio: audio);
+        Press(app, PhysicalKey.Tab);
+        Press(app, PhysicalKey.Down);
+        Press(app, PhysicalKey.Down);
+        Assert.AreEqual(SettingsApp.SoundPage, app.Page);
+        app.Draw(new PixelSurface(1024, 655, new int[1024 * 655]), 0, 0, 1024, 655, true);
+        return (app, audio, preferences);
+    }
+
+    private static void Pointer(SettingsApp app, UiRect bounds, int x)
+    {
+        int y = bounds.Y + bounds.Height / 2;
+        app.Handle(new(InputEventType.PointerDown, X: x, Y: y, Button: PointerButtons.Left));
+        app.Handle(new(InputEventType.PointerUp, X: x, Y: y, Button: PointerButtons.Left));
+    }
+
+    [TestMethod]
+    public void SoundPage_SliderChangesMasterVolume()
+    {
+        var (app, audio, preferences) = CreateSoundApp();
+        var b = app.volume.Bounds;
+        Pointer(app, b, b.X + b.Width / 4);
+        Assert.IsTrue(audio.Mixer.MasterVolume is > 20 and < 30, $"Lautstaerke {audio.Mixer.MasterVolume}");
+        Assert.AreEqual(audio.Mixer.MasterVolume, preferences.Settings.Volume, "Nach dem Loslassen gespeichert.");
+        Assert.AreEqual(audio.Mixer.MasterVolume, DesktopSettings.Parse(File.ReadAllText(SettingsFile)).Volume);
+    }
+
+    [TestMethod]
+    public void SoundPage_MuteTogglesMixer()
+    {
+        var (app, audio, preferences) = CreateSoundApp();
+        var b = app.mute.Bounds;
+        Pointer(app, b, b.X + 4);
+        Assert.IsTrue(audio.Mixer.Muted);
+        Assert.IsTrue(preferences.Settings.Muted);
+        Pointer(app, b, b.X + 4);
+        Assert.IsFalse(audio.Mixer.Muted);
+        Assert.IsFalse(preferences.Settings.Muted);
+    }
+
+    [TestMethod]
+    public void SoundPage_WithoutDevice_DisablesControls()
+    {
+        var (app, audio, _) = CreateSoundApp(false);
+        Assert.IsFalse(app.volume.Enabled || app.mute.Enabled || app.testTone.Enabled);
+        var b = app.volume.Bounds;
+        Pointer(app, b, b.X + b.Width / 2);
+        Assert.AreEqual(80, audio.Mixer.MasterVolume);
+    }
+
+    [TestMethod]
+    public void SoundPage_ListsStreamOwnersOnce()
+    {
+        var (app, audio, prefs) = CreateSoundApp();
+        var first = audio.Mixer.Open(7, "ClassiCube")!;
+        var second = audio.Mixer.Open(7, "ClassiCube")!;
+        app.Draw(new PixelSurface(1024, 655, new int[1024 * 655]), 0, 0, 1024, 655, true);
+        Assert.IsTrue(app.ownerVolumes[0].Enabled);
+        Assert.IsFalse(app.ownerVolumes[1].Enabled, "Zwei Straeme desselben Besitzers sind eine Zeile.");
+        var b = app.ownerVolumes[0].Bounds;
+        Pointer(app, b, b.X);
+        Assert.AreEqual(0, first.Volume);
+        Assert.AreEqual(0, second.Volume);
+        Assert.AreEqual(80, audio.Mixer.MasterVolume, "Programmwerte beruehren die Gesamtlautstaerke nicht.");
+        Assert.AreEqual(80, prefs.Settings.Volume);
+    }
+
+    [TestMethod]
+    public void SoundPage_TestToneOwnerNotListed()
+    {
+        var (app, audio, _) = CreateSoundApp();
+        Assert.IsTrue(audio.PlayTestTone().IsOK());
+        app.Draw(new PixelSurface(1024, 655, new int[1024 * 655]), 0, 0, 1024, 655, true);
+        Assert.IsFalse(app.ownerVolumes[0].Enabled);
+    }
+
+    [TestMethod]
+    public void SoundPage_AllControlsAboveStatusLine_At16x32()
+    {
+        var (app, audio, _) = CreateSoundApp();
+        for (int owner = 1; owner <= 7; owner++) audio.Mixer.Open(owner, "Programm" + owner);
+        foreach (var (w, h) in new[] { (1000, 607), (1024, 655), (800, 607) })
+        {
+            app.Draw(new PixelSurface(w, h, new int[w * h]), 0, 0, w, h, true);
+            if (w == 1000) Golden.Check("einstellungen-ton", w, h, new PixelSurfaceCapture(app, w, h).Pixels);
+            foreach (var b in app.SoundControlBounds())
+            {
+                Assert.IsTrue(b.X >= 0 && b.X + b.Width <= w, $"{w}x{h}: {b} ragt seitlich heraus.");
+                Assert.IsTrue(b.Y >= 0 && b.Y + b.Height <= app.StatusTop, $"{w}x{h}: {b} nicht ueber der Statuszeile ({app.StatusTop}).");
+            }
+        }
+    }
+
+    private sealed class PixelSurfaceCapture
+    {
+        public int[] Pixels { get; }
+        public PixelSurfaceCapture(SettingsApp app, int w, int h) { Pixels = new int[w * h]; app.Draw(new PixelSurface(w, h, Pixels), 0, 0, w, h, true); }
+    }
+
     private static void Press(SettingsApp app, PhysicalKey key) => app.Handle(new(InputEventType.KeyDown, KeyCode: (byte)key));
 
     private static void PressShiftTab(SettingsApp app)

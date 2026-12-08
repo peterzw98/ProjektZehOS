@@ -111,6 +111,8 @@
     <Compile Include="..\ProjektZeh\Processes\Syscalls\LinuxEpoll.cs" Link="Processes\Syscalls\LinuxEpoll.cs" />
     <Compile Include="..\ProjektZeh\Processes\Syscalls\ZehosDeviceProtocol.cs" Link="Processes\Syscalls\ZehosDeviceProtocol.cs" />
     <Compile Include="..\ProjektZeh\Processes\Syscalls\LinuxZehosDevice.cs" Link="Processes\Syscalls\LinuxZehosDevice.cs" />
+    <Compile Include="..\ProjektZeh\Processes\Syscalls\DspProtocol.cs" Link="Processes\Syscalls\DspProtocol.cs" />
+    <Compile Include="..\ProjektZeh\Processes\Syscalls\LinuxDspDevice.cs" Link="Processes\Syscalls\LinuxDspDevice.cs" />
     <Compile Include="..\ProjektZeh\Processes\Syscalls\LinuxTimerFd.cs" Link="Processes\Syscalls\LinuxTimerFd.cs" />
     <Compile Include="..\ProjektZeh\Processes\Syscalls\LinuxSyscallsSoft.cs" Link="Processes\Syscalls\LinuxSyscallsSoft.cs" />
     <Compile Include="..\ProjektZeh\Processes\Vfs\*.cs" Exclude="..\ProjektZeh\Processes\Vfs\Cosmos*.cs" Link="Processes\Vfs\%(Filename)%(Extension)" />
@@ -166,6 +168,8 @@
     <Compile Include="..\ProjektZeh\Storage\StorageDeviceInfo.cs" Link="Storage\StorageDeviceInfo.cs" />
     <Compile Include="..\ProjektZeh\Installer\SetupWizard.cs" Link="Installer\SetupWizard.cs" />
     <Compile Include="..\ProjektZeh\Messaging\**\*.cs" Link="Messaging\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="..\ProjektZeh\Audio\AudioMixer.cs" Link="Audio\AudioMixer.cs" />
+    <Compile Include="..\ProjektZeh\Audio\AudioService.cs" Link="Audio\AudioService.cs" />
     <!-- Dasselbe Wurzelbundle wie im Kernel, damit TlsRoots.Load auf dem Host die ausgelieferte Datei liest. -->
     <EmbeddedResource Include="..\ProjektZeh\ThirdParty\CosmosHttp\cacert.pem" LogicalName="ZehOS.TlsRoots" Link="ThirdParty\cacert.pem" />
     <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />

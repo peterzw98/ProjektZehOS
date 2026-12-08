@@ -84,11 +84,11 @@ internal static partial class LinuxSyscalls
 
         // V19/V29: die wenigen /proc-Pfade (LinuxProcFiles.cs); alles andere geht an das Dateisystem.
         r = LinuxProcFiles.TryOpen(p, path, flags, out ILinuxFile? file);
-        bool zehos = false;
+        var device = ProjektZeh.Processes.Vfs.LinuxFileSystem.LocArea.Store;
         if (r == LinuxProcFiles.NotProc)
         {
             r = f.FileSystem is ProjektZeh.Processes.Vfs.LinuxFileSystem lfs
-                ? lfs.Open(path, flags, mode & 0xfff, out file, out zehos)
+                ? lfs.Open(path, flags, mode & 0xfff, out file, out device)
                 : f.FileSystem.Open(path, flags, mode & 0xfff, out file);
         }
 
@@ -97,9 +97,14 @@ internal static partial class LinuxSyscalls
             return r;
         }
 
-        if (zehos)
+        if (device == ProjektZeh.Processes.Vfs.LinuxFileSystem.LocArea.DevZehos)
         {
             return OpenZehos(p, f, flags);
+        }
+
+        if (device == ProjektZeh.Processes.Vfs.LinuxFileSystem.LocArea.DevDsp)
+        {
+            return OpenDsp(p, f, flags);
         }
 
         if (file is null)
@@ -142,6 +147,39 @@ internal static partial class LinuxSyscalls
         if (fd < 0)
         {
             device!.Close(); // -EMFILE der Tabelle: ohne Nummer gäbe niemand Fenster und Zähler frei
+            return fd;
+        }
+
+        MarkCloseOnExec(f, fd, (flags & FileOCloexec) != 0);
+        return fd;
+    }
+
+    /// <summary>
+    /// AUD-3: open von <c>/dev/dsp</c> (nur zum Schreiben, das prüft das Dateisystem). Je open ein Strom des Mischers für den Prozess; ohne
+    /// Mischer -ENODEV, über der Grenze je Prozess -EMFILE, über der Gesamtgrenze -EBUSY. Das Gerät gehört der Deskriptortabelle wie eventfd.
+    /// </summary>
+    private static long OpenDsp(ILinuxProcess p, ILinuxFiles f, int flags)
+    {
+        var fs = f.FileSystem as ProjektZeh.Processes.Vfs.LinuxFileSystem;
+        ProjektZeh.Audio.AudioMixer? mixer = fs?.Audio;
+        if (mixer is null)
+        {
+            return -ProjektZeh.Processes.Vfs.LinuxErrno.ENODEV;
+        }
+
+        ProjektZeh.Audio.AudioMixerStream? stream = mixer.Open(p.Pid, fs!.AudioOwner);
+        if (stream is null)
+        {
+            // Open sagt nicht, welche Grenze griff; die Gesamtzahl entscheidet (Fehlerweg, die Allokation stört hier nicht).
+            int open = mixer.CopyStreams(new ProjektZeh.Audio.AudioStreamInfo[ProjektZeh.Audio.AudioMixer.MaxStreams]);
+            return open >= ProjektZeh.Audio.AudioMixer.MaxStreams ? -ProjektZeh.Processes.Vfs.LinuxErrno.EBUSY : -ProjektZeh.Processes.Vfs.LinuxErrno.EMFILE;
+        }
+
+        var device = new LinuxDspDevice(mixer, stream, (flags & LinuxPipeEnd.ONonblock) != 0, fs.DspStat());
+        int fd = f.AddDescriptor(device, 0);
+        if (fd < 0)
+        {
+            device.Close(); // -EMFILE der Tabelle: ohne Nummer gäbe niemand den Strom frei
             return fd;
         }
 

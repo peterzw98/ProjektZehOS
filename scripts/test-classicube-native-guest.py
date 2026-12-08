@@ -29,6 +29,10 @@ den groessten Wert aller Starts aus (Grundlage fuer memory-mib).
 Mit --messen SEKUNDEN (N5-I) statt der Schritte 2-6: ClassiCube ohne Eingabe im Stand am Spawnpunkt (wie
 measure-wasm-frametimes.py) so lange laufen lassen, dann die Messzeilen der Testfassung (alle 5 s "fps, je Bild: Raster,
 Mesh, Present, Rest", stdout ueber LINUXRUN OUT) ausgeben; gewertet werden die 12 Berichte (60 s) vor dem letzten.
+Mit --audio (AUD-9) haengt QEMU intel-hda mit WAV-Aufnahme an; im ersten Start folgt nach Block setzen der Tonschritt:
+Block abbauen muss innerhalb von 2 s neue Aufnahmedaten mit Spitze ueber 1000 bringen, nach Sounds-Lautstaerke 0 (Pausenmenue,
+Options..., Misc options...) nicht mehr. Ohne --audio muss die Testfassung genau einmal "ZEHOS_AUDIO kein Audiogeraet" melden
+(Chatzeile "Kein Audiogeraet", das Spiel laeuft stumm).
 Protokolle und Bildschirmfotos unter .tools/classicube-native-guest/. CPU-Zahl ueber ZEHOS_QEMU_SMP (etwa 1 und 4).
 """
 import argparse
@@ -41,6 +45,7 @@ import struct
 import subprocess
 import sys
 import time
+import tomllib
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -83,6 +88,7 @@ def main() -> int:
     parser.add_argument("--wasm-package", type=Path, help="Dateien der Wasm-Fassung v1 fuer Schritt 6 (Speicherstand)")
     parser.add_argument("--messen", type=int, default=0, metavar="SEKUNDEN",
                         help="nur Messung: ein Start, ohne Eingabe am Spawnpunkt, Messzeilen ausgeben (mindestens 70, 130 wie measure-wasm-frametimes.py)")
+    parser.add_argument("--audio", action="store_true", help="AUD-9: intel-hda mit WAV-Aufnahme, Tonschritt im ersten Start")
     args = parser.parse_args()
     if args.wasm_package:
         # N5-K Stufe 2 (#867): pkg installiert keine Wasm-Pakete mehr (install-local entfaellt); der v1-Teil ist nicht mehr pruefbar.
@@ -112,6 +118,11 @@ def main() -> int:
     vm_dir.mkdir(parents=True)
     tools.create_disk(work / "seed", vm_dir / "data.qcow2")
     port = tools.free_port()
+    wav = vm_dir / "audio.wav"
+    if args.audio:
+        # Wie Cosmos (QemuLauncher) und AUD-0: HDA mit Ausgang in eine WAV-Datei (s16); Geraete gehen nur in diesen Lauf ein.
+        tools.MACHINE = [*tools.MACHINE, "-audiodev", f"wav,id=a0,path={wav}", "-device", "intel-hda",
+                         "-device", "hda-duplex,audiodev=a0"]
     vm = tools.start_qemu(args.iso.resolve(), vm_dir / "data.qcow2", vm_dir, port, args.accel, None)
     guest = tools.Guest(vm_dir, port, "", time.monotonic(), accel=args.accel)
     step = 0
@@ -474,6 +485,49 @@ def main() -> int:
             (vm_dir / "server-events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in server.events),
                                                         encoding="utf-8")
 
+    def wav_peak(offset: int) -> int:
+        """Groesster Betrag der s16-Daten ab offset (QEMU schreibt in Pausen nichts; ab dem Kopf 44 Byte auf 4 Byte ausgerichtet)."""
+        data = wav.read_bytes()[offset - offset % 4:]
+        data = data[:len(data) - len(data) % 2]
+        return max((abs(v) for v in struct.unpack(f"<{len(data) // 2}h", data)), default=0)
+
+    def dig_sound(run: int, state: bytes, name: str) -> tuple[bytes, int]:
+        """Block setzen, warten, Groesse merken, Block abbauen; Spitze der neuen Aufnahmedaten nach 2 s."""
+        button("right")
+        state = changed(state, f"{name}-gesetzt", "Rechtsklick setzt keinen Block", run)
+        time.sleep(3)
+        offset = wav.stat().st_size
+        button("left")
+        time.sleep(2)
+        peak = wav_peak(offset)
+        return changed(state, f"{name}-abgebaut", "Linksklick entfernt keinen Block", run), peak
+
+    def sounds_off(run: int) -> None:
+        """Pausenmenue > Options... > Misc options... > Sounds volume = 0, dann zurueck ins Spiel."""
+        centre_x, centre_y = 399, 259
+        guest.qmp.tap("esc")
+        time.sleep(2)
+        click(run, centre_x - 160, centre_y - 50)
+        time.sleep(1)
+        click(run, centre_x - 160, centre_y - 100)
+        time.sleep(1)
+        click(run, centre_x - 160, centre_y)
+        time.sleep(1)
+        capture("ton-eingabe")
+        guest.qmp.tap("end")
+        for _ in range(5):
+            guest.qmp.tap("backspace")
+        guest.qmp.tap("0")
+        guest.qmp.tap("ret")
+        time.sleep(1)
+        capture("ton-null")
+        # Zurueck ueber den Knopf unten statt Esc (Esc bei freiem Zeiger schaltet der Desktop auf die Textshell):
+        # "Done" (Misc options), "Done" (Options), "Back to game" (Spielmenue) liegen an derselben Stelle.
+        for name in ("ton-done-misc", "ton-done-options", "ton-zurueck"):
+            click(run, centre_x, centre_y + 213)
+            time.sleep(1)
+            capture(name)
+
     def measure(run: int) -> int:
         """N5-I: ein Start ohne Eingabe, Messzeilen der Testfassung aus stdout; Mittel ueber die letzten 60 s."""
         mark = start(run)
@@ -513,7 +567,9 @@ def main() -> int:
             guest.shell()
             base = 1
         guest.pkg("update --from /data/repo1", "Katalog geladen (Generation 1, 2 Pakete).", 300)
-        guest.pkg("install --from /data/repo1 classicube", "classicube 2.0.0-r1 installiert (nativ, mit musl 1.2.6-r3).", 300)
+        built = tomllib.loads((args.build / "classicube/manifest.toml").read_text(encoding="utf-8"))
+        guest.pkg("install --from /data/repo1 classicube",
+                  f"classicube {built['version']}-r{built['release']} installiert (nativ, mit musl 1.2.6-r3).", 300)
         guest.desktop()
 
         if args.messen:
@@ -543,11 +599,29 @@ def main() -> int:
                 button("left")
                 changed(state, "block-entfernt", "Linksklick entfernt keinen Block", run)
                 guest.log("Bewegung, Mausblick, Block setzen und entfernen")
+                if args.audio:
+                    state, peak = dig_sound(run, view(capture("vor-ton"), run), "ton-an")
+                    if peak <= 1000:
+                        raise RuntimeError(f"Block abbauen: kein Ton in der Aufnahme (Spitze {peak})")
+                    sounds_off(run)
+                    # Nach dem Menue ist der Zeiger frei; Klick in die Mitte faengt ihn wieder.
+                    guest.qmp.click(LEFT + CASCADE * (run % 3) + 399, TOP + CASCADE * (run % 3) + 259, *guest.size)
+                    time.sleep(2)
+                    _, silent = dig_sound(run, view(capture("vor-stumm"), run), "ton-aus")
+                    if silent > 1000:
+                        raise RuntimeError(f"Sounds-Lautstaerke 0: trotzdem Ton (Spitze {silent})")
+                    guest.log(f"Ton: Abbauen Spitze {peak}, mit Lautstaerke 0 Spitze {silent}")
             # Esc gibt den Zeiger frei und oeffnet das Pausenmenue; danach ist das X erreichbar.
             guest.qmp.tap("esc")
             time.sleep(3)
             capture(f"pausenmenue-{run}")
             seconds = close_window(run, mark)
+            if run == base and not args.audio:
+                # stdout erst nach dem Ende vollstaendig (musl puffert); genau eine Meldung je Start.
+                lines = linuxrun_text(serial_since(mark)).count("ZEHOS_AUDIO kein Audiogeraet")
+                if lines != 1:
+                    raise RuntimeError(f"ohne Audiogeraet {lines}x ZEHOS_AUDIO statt einmal")
+                guest.log("Ohne Audiogeraet: stumm, eine Meldung")
             guest.log(f"Start {run - base + 1}: ueber X beendet (exit 0, {seconds:.1f} s, kein Signal)")
         following = base + args.starts
         if args.wasm_package:
