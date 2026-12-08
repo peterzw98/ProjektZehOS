@@ -13,6 +13,7 @@
 #include <sys/soundcard.h>
 #include <unistd.h>
 #include "Chat.h"
+#include "Platform.h"
 
 struct AudioContext {
 	int count; /* _AudioBase.h (AudioPool_Play): 0 = Kontext noch nicht geoeffnet */
@@ -48,6 +49,8 @@ cc_result Audio_Init(struct AudioContext* ctx, int buffers) {
 		/* Einmal je Programmlauf; das Spiel laeuft stumm weiter (Lautstaerke-Option bleibt). 0x84 = ae in Codepage 437. */
 		noDeviceReported = true;
 		Chat_AddRaw("&eKein Audioger\x84t");
+		/* Auch auf stdout (LINUXRUN OUT), damit die Gastprobe die Meldung ohne Bildauswertung belegt. */
+		Platform_LogConst("ZEHOS_AUDIO kein Audiogeraet");
 	}
 	ctx->count         = buffers;
 	ctx->fd            = fd;
