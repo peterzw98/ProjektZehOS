@@ -1031,7 +1031,7 @@ Abschnitt „Vertrag /dev/dsp“). Plattformunabhängig in `DspProtocol.cs` (Num
 | 7 | `poll` | `POLLOUT` ab einem freien Frame; das Gerät prüft alle 10 ms (der Mischer weckt nicht) |
 | 16 | `ioctl` | `SNDCTL_DSP_RESET`, `SYNC`, `SPEED` (8000..48000), `SETFMT`/`GETFMTS` (immer `AFMT_S16_LE`), `CHANNELS` (1, sonst 2), `SETFRAGMENT` (ohne Wirkung), `GETOSPACE`, `GETODELAY`; Nummern gegen musl `sys/soundcard.h` geprüft. `SPEED`/`CHANNELS` verwerfen einen nicht leeren Ring zuerst. Andere Nummern `-ENOTTY` vor dem Argument |
 
-Nicht geprüft: Gast (AUD-4), `epoll` auf `/dev/dsp` (keine Flanke), `fstat` auf dem offenen Gerät meldet eine anon-Datei wie `/dev/zehos`.
+Gast: `scripts/test-audio-guest.py` (AUD-4, `pkgs/audio-test`), SDL3-Beispiel `ton` (AUD-11) und ClassiCube (AUD-9, `--audio`); `fstat` meldet seit AUD-11 ein Zeichengerät. Nicht geprüft: `epoll` auf `/dev/dsp` (keine Flanke),
 
 ## W^X und ausführbarer Speicher (N7-A1)
 
