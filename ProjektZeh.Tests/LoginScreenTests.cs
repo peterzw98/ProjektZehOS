@@ -206,6 +206,18 @@ public sealed class LoginScreenTests
     }
 
     [TestMethod]
+    public void LoginScreen_Small640x464_ClockVisibleAndMessagesInside()
+    {
+        Setup("alice", "bob");
+        var screen = Screen(640, 464);
+        var surface = new PixelSurface(640, 464, new int[640 * 464]);
+        screen.Render(surface, 0);
+        Assert.IsTrue(screen.WidgetBounds.Height >= 2 * Golden.Painter().GlyphHeight + 24, $"Uhr passt: {screen.WidgetBounds}");
+        Assert.IsTrue(screen.TextWidth <= 640 - 48, "Meldungsbreite innerhalb des Rands");
+        Assert.IsTrue(screen.FieldBounds.Y + screen.FieldBounds.Height + 8 + 3 * (Golden.Painter().GlyphHeight + 2) <= screen.UsersBounds.Y, "drei Meldungszeilen vor der Liste");
+    }
+
+    [TestMethod]
     public void LoginScreen_UsesLoginWallpaper_NotUserWallpaper()
     {
         Setup();

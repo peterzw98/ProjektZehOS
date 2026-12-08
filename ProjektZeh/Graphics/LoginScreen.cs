@@ -22,6 +22,7 @@ internal sealed class LoginScreen
     private const int SecondaryText = unchecked((int)0xffa0afc1);
     private const int Margin = 24;
     private const int Badge = 96;
+    private const int MessageLines = 3;
     private const int FieldWidth = 320;
     private readonly DesktopSession session;
     private readonly LoginFlow login;
@@ -38,7 +39,7 @@ internal sealed class LoginScreen
     private int width, height;
     private UiRect bounds;
     private UiRect widgetArea;
-    private int badgeTop;
+    private int badgeTop, badge = Badge, textWidth = 680;
 
     public LoginScreen(DesktopSession session, UiPainter painter, int width, int height, Func<DateTime> getUtcNow,
         LoginPreferences? preferences = null, Func<NetworkStatus?>? getNetwork = null)
@@ -48,7 +49,7 @@ internal sealed class LoginScreen
         this.getUtcNow = getUtcNow;
         this.preferences = preferences;
         this.getNetwork = getNetwork ?? (() => null);
-        messages = new(680 / painter.GlyphWidth, 8);
+        messages = new(Math.Max(1, Math.Min(680, width - 2 * Margin) / painter.GlyphWidth), 8);
         login = new(session.Accounts, session.Shell, messages);
         input = new(128, painter: painter) { Focused = true };
         Resize(width, height);
@@ -63,6 +64,8 @@ internal sealed class LoginScreen
     internal int MessageCount => messages.Count;
     internal UiRect UsersBounds => users.Bounds;
     internal UiRect FieldBounds => Field;
+    internal UiRect WidgetBounds => widgetArea;
+    internal int TextWidth => textWidth;
 
     private bool ShowsUsers => login.IsActive && !session.Accounts.NeedsSetup;
 
@@ -71,18 +74,25 @@ internal sealed class LoginScreen
         this.width = width;
         this.height = height;
         int line = painter.GlyphHeight;
-        bounds = new((width - 720) / 2, (height - 7 * line - 56) / 2, 720, 7 * line + 56);
+        // Text und Feld nie breiter als das Bild abzueglich Rand (640 Breite: 592 statt 680).
+        textWidth = Math.Max(1, Math.Min(680, width - 2 * Margin));
+        messages.Reflow(Math.Max(1, textWidth / painter.GlyphWidth));
+        bounds = new((width - textWidth - 40) / 2, (height - 7 * line - 56) / 2, textWidth + 40, 7 * line + 56);
         // Karte mit Namenseingabe (Einrichtung): Feld in der Karte.
-        input.Bounds = new(bounds.X + 20, bounds.Y + 3 * line + 24, 680, line + 12);
+        input.Bounds = new(bounds.X + 20, bounds.Y + 3 * line + 24, textWidth, line + 12);
         // Benutzerauswahl: Block aus Kreis, Name, Feld und Meldung knapp ueber der Mitte, Widgets darueber, Liste links unten.
-        int block = Badge + 12 + line + 12 + (line + 12) + 8 + 2 * (line + 2);
+        // Die Uhr (zwei Zeilen + 24 px) muss immer passen: Der Kreis wird bei Platzmangel kleiner, nicht die Uhr weggelassen.
+        int clock = 2 * line + 24, rest = Margin / 2 + clock + 12 + 12 + line + 12 + (line + 12) + 8 + MessageLines * (line + 2) + Margin + 12 + (line + 12);
+        badge = Math.Clamp(height - rest, 48, Badge);
+        int block = badge + 12 + line + 12 + (line + 12) + 8 + MessageLines * (line + 2);
         // Hoechstens so tief, dass darunter noch eine Listenzeile mit Rand passt (grosse Schrift auf 640 x 464).
         badgeTop = Math.Clamp(height * 3 / 10, Margin, Math.Max(Margin, height - Margin - 12 - (line + 12) - block));
         int x = (width - FieldWidth) / 2;
-        int field = badgeTop + Badge + 12 + line + 12;
+        int field = badgeTop + badge + 12 + line + 12;
         int listTop = badgeTop + block + 12;
         int rows = Math.Max(1, Math.Min(Math.Max(1, names.Length), (height - Margin - listTop - 8) / (line + 4)));
-        widgetArea = new(width - Margin - LoginWidget.Width, Margin, LoginWidget.Width, Math.Max(0, badgeTop - Margin - 12));
+        int widgetTop = badgeTop - 12 - clock >= Margin ? Margin : Margin / 2;
+        widgetArea = new(width - Margin - LoginWidget.Width, widgetTop, LoginWidget.Width, Math.Max(0, badgeTop - widgetTop - 12));
         users.Bounds = new(Margin, Math.Max(listTop, height - Margin - (rows * (line + 4) + 8)), 220, rows * (line + 4) + 8);
         useField = new(x, field, FieldWidth, line + 12);
     }
@@ -186,10 +196,10 @@ internal sealed class LoginScreen
         users.Draw(surface, painter, 0, 0, true);
         string name = shown >= 0 ? names[shown] : "";
         int centre = width / 2;
-        UiPainter.RoundRect(surface, centre - Badge / 2, badgeTop, Badge, Badge, Badge / 2, UiPainter.Accent);
+        UiPainter.RoundRect(surface, centre - badge / 2, badgeTop, badge, badge, badge / 2, UiPainter.Accent);
         if (name.Length > 0)
-            painter.Text(surface, stackalloc char[] { char.ToUpperInvariant(name[0]) }, centre - painter.GlyphWidth / 2, badgeTop + (Badge - line) / 2, painter.GlyphWidth, UiPainter.AccentText);
-        int nameTop = badgeTop + Badge + 12;
+            painter.Text(surface, stackalloc char[] { char.ToUpperInvariant(name[0]) }, centre - painter.GlyphWidth / 2, badgeTop + (badge - line) / 2, painter.GlyphWidth, UiPainter.AccentText);
+        int nameTop = badgeTop + badge + 12;
         painter.Text(surface, name, centre - Math.Min(name.Length * painter.GlyphWidth, FieldWidth) / 2, nameTop, FieldWidth, UiPainter.Foreground);
         input.Bounds = useField;
         input.Masked = true;
@@ -197,36 +207,36 @@ internal sealed class LoginScreen
         string status = login.IsBusy ? "Kennwort wird geprueft ..." : "";
         int top = useField.Y + useField.Height + 8;
         // Meldungen duerfen breiter sein als das Feld; zentriert, damit zwei Zeilen im Puffer lesbar bleiben.
-        int first = Math.Max(0, messages.Count - 2);
-        if (status.Length > 0) painter.Text(surface, status, centre - status.Length * painter.GlyphWidth / 2, top, 680, SecondaryText);
+        int first = Math.Max(0, messages.Count - MessageLines);
+        if (status.Length > 0) painter.Text(surface, status, centre - status.Length * painter.GlyphWidth / 2, top, textWidth, SecondaryText);
         else
             for (int index = first; index < messages.Count; index++)
             {
                 string text = messages.GetLine(index).Trim();
-                painter.Text(surface, text, centre - Math.Min(text.Length * painter.GlyphWidth, 680) / 2, top + (index - first) * (line + 2), 680, SecondaryText);
+                painter.Text(surface, text, centre - Math.Min(text.Length * painter.GlyphWidth, textWidth) / 2, top + (index - first) * (line + 2), textWidth, SecondaryText);
             }
     }
 
     private void RenderCard(PixelSurface surface)
     {
-        input.Bounds = new(bounds.X + 20, bounds.Y + 3 * painter.GlyphHeight + 24, 680, painter.GlyphHeight + 12);
+        input.Bounds = new(bounds.X + 20, bounds.Y + 3 * painter.GlyphHeight + 24, textWidth, painter.GlyphHeight + 12);
         int line = painter.GlyphHeight;
         int x = bounds.X + 20;
         UiPainter.Frame(surface, bounds, 0, 0, true);
         if (!login.IsActive)
         {
-            painter.Text(surface, "ZehOS - Konten gesperrt", x, bounds.Y + 16, 680);
-            painter.Text(surface, session.Accounts.LockedReason, x, bounds.Y + 16 + line, 680, SecondaryText);
-            painter.Text(surface, "Esc: Textshell, log zeigt die Ursache.", x, bounds.Y + 16 + 2 * line, 680, SecondaryText);
+            painter.Text(surface, "ZehOS - Konten gesperrt", x, bounds.Y + 16, textWidth);
+            painter.Text(surface, session.Accounts.LockedReason, x, bounds.Y + 16 + line, textWidth, SecondaryText);
+            painter.Text(surface, "Esc: Textshell, log zeigt die Ursache.", x, bounds.Y + 16 + 2 * line, textWidth, SecondaryText);
             return;
         }
         input.Masked = login.IsSecret;
-        painter.Text(surface, $"ZehOS - {login.Title}", x, bounds.Y + 16, 680);
-        if (session.Accounts.NeedsSetup) painter.Text(surface, "Noch kein Benutzer vorhanden.", x, bounds.Y + 16 + line, 680, SecondaryText);
-        painter.Text(surface, login.IsBusy ? "Kennwort wird geprueft ..." : login.Prompt, x, bounds.Y + 2 * line + 20, 680);
+        painter.Text(surface, $"ZehOS - {login.Title}", x, bounds.Y + 16, textWidth);
+        if (session.Accounts.NeedsSetup) painter.Text(surface, "Noch kein Benutzer vorhanden.", x, bounds.Y + 16 + line, textWidth, SecondaryText);
+        painter.Text(surface, login.IsBusy ? "Kennwort wird geprueft ..." : login.Prompt, x, bounds.Y + 2 * line + 20, textWidth);
         input.Draw(surface, painter, 0, 0, true);
         // Lange Meldungen umbrechen im Puffer; die letzten zwei Zeilen zeigen das Ergebnis.
         for (int index = System.Math.Max(0, messages.Count - 2); index < messages.Count; index++)
-            painter.Text(surface, messages.GetLine(index), x, bounds.Y + (4 + index - System.Math.Max(0, messages.Count - 2)) * line + 44, 680, SecondaryText);
+            painter.Text(surface, messages.GetLine(index), x, bounds.Y + (4 + index - System.Math.Max(0, messages.Count - 2)) * line + 44, textWidth, SecondaryText);
     }
 }
