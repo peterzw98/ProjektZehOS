@@ -237,6 +237,15 @@ public sealed class DesktopSettingsTests
             Directory.Delete(dir, true); // Schreiben schlaegt fehl, solange das Verzeichnis fehlt
             Click(app, app.loginWallpapers[1]);
             Assert.AreEqual(0, login.Settings.Wallpaper, "Ohne erfolgreiches Schreiben gilt der neue Wert nicht.");
+            var painter = Golden.Painter();
+            var surface = new PixelSurface(1000, 607, new int[1000 * 607]);
+            var failing = new SettingsApp(painter, new DesktopPreferences(new FileService(dir)), null, () => 0, login, admin);
+            failing.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Tab));
+            for (int page = 0; page < 2; page++) failing.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Down));
+            failing.Draw(surface, 0, 0, 1000, 607, true);
+            Click(failing, failing.loginWallpapers[1]);
+            Assert.IsTrue(failing.LoginErrorShown, "Die Fehleranzeige muss erscheinen.");
+            Assert.IsTrue(failing.LoginStatusText.StartsWith("Speichern fehlgeschlagen", StringComparison.Ordinal), failing.LoginStatusText);
         }
         finally { Directory.CreateDirectory(dir); Directory.Delete(dir, true); }
     }
@@ -254,6 +263,31 @@ public sealed class DesktopSettingsTests
             var next = new LoginPreferences(accounts);
             next.Load();
             Assert.AreEqual(3, next.Settings.Wallpaper);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [TestMethod]
+    public void LoginPage_AllControlsAboveStatusLineAndInWindow()
+    {
+        var (dir, accounts, admin, _) = LoginSetup();
+        try
+        {
+            var painter = Golden.Painter();
+            foreach (var (w, h) in new[] { (1000, 607), (1024, 655), (800, 607) })
+            {
+                var app = new SettingsApp(painter, new DesktopPreferences(new FileService(dir)), null, () => 0, new LoginPreferences(accounts), admin);
+                app.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Tab));
+                for (int page = 0; page < 2; page++) app.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Down));
+                var pixels = new int[w * h];
+                app.Draw(new PixelSurface(w, h, pixels), 0, 0, w, h, true);
+                foreach (var b in app.LoginControlBounds())
+                {
+                    Assert.IsTrue(b.X >= 0 && b.X + b.Width <= w, $"{w}x{h}: {b} ragt seitlich heraus.");
+                    Assert.IsTrue(b.Y >= 0 && b.Y + b.Height <= app.StatusTop, $"{w}x{h}: {b} liegt nicht ueber der Statuszeile ({app.StatusTop}).");
+                }
+                if (w == 1000) Golden.Check("einstellungen-anmeldebildschirm", w, h, pixels);
+            }
         }
         finally { Directory.Delete(dir, true); }
     }

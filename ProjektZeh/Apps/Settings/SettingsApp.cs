@@ -79,7 +79,7 @@ internal sealed class SettingsApp : IApplication
         {
             string id = LoginWidget.All[index].Id;
             widgetToggles[index] = new(LoginWidget.All[index].Title, () => ToggleWidget(id));
-            widgetUp[index] = new("Nach oben", () => MoveWidgetUp(id));
+            widgetUp[index] = new("Hoch", () => MoveWidgetUp(id));
         }
         greeting = new UiTextBox(LoginSettings.MaximumGreeting, painter: painter);
         greeting.SetText(Login.Greeting);
@@ -248,7 +248,7 @@ internal sealed class SettingsApp : IApplication
         else if (Page == LoginPage) DrawLogin(surface, x, y, left, inner, active);
         else DrawPersonalization(surface, x, y, left, inner, active);
         bool onLogin = Page == LoginPage, error = onLogin ? loginError : preferences.StatusIsError;
-        painter.Paragraph(surface, onLogin ? loginStatus : preferences.Status, left, y + height - 2 * (painter.GlyphHeight + 4) - 12, inner,
+        painter.Paragraph(surface, onLogin ? loginStatus : preferences.Status, left, y + StatusTop, inner,
             error ? UiPainter.Danger : UiPainter.Secondary);
     }
 
@@ -310,21 +310,20 @@ internal sealed class SettingsApp : IApplication
 
     private void DrawLogin(PixelSurface surface, int x, int y, int left, int inner, bool active)
     {
-        int line = painter.GlyphHeight + 8;
-        painter.Text(surface, "Gilt fuer alle Benutzer auf dem Anmeldebildschirm", left, y + loginLight.Bounds.Y - line, inner, UiPainter.Secondary);
+        int line = painter.GlyphHeight + 4;
         loginLight.Draw(surface, painter, x, y, active);
         loginDark.Draw(surface, painter, x, y, active);
         painter.Text(surface, "Akzentfarbe: " + UiPainter.AccentNames[Login.Accent], left, y + loginAccents[0].Bounds.Y - line, inner, UiPainter.Secondary);
         foreach (var button in loginAccents) button.Draw(surface, painter, x, y, active);
         painter.Text(surface, "Hintergrund", left, y + loginWallpapers[0].Bounds.Y - line, inner, UiPainter.Secondary);
         foreach (var button in loginWallpapers) button.Draw(surface, painter, x, y, active);
-        painter.Text(surface, "Widgets (Reihenfolge von oben nach unten)", left, y + widgetToggles[0].Bounds.Y - line, inner, UiPainter.Secondary);
+        painter.Text(surface, "Widgets und Reihenfolge", left, y + widgetToggles[0].Bounds.Y - line, inner, UiPainter.Secondary);
         for (int index = 0; index < widgetToggles.Length; index++)
         {
             widgetToggles[index].Draw(surface, painter, x, y, active);
             widgetUp[index].Draw(surface, painter, x, y, active);
         }
-        painter.Text(surface, "Begruessung (hoechstens 80 Zeichen)", left, y + greeting.Bounds.Y - line, inner, UiPainter.Secondary);
+        painter.Text(surface, "Begruessung (max. 80 Zeichen)", left, y + greeting.Bounds.Y - line, inner, UiPainter.Secondary);
         greeting.Draw(surface, painter, x, y, active);
         saveGreeting.Draw(surface, painter, x, y, active);
     }
@@ -373,31 +372,46 @@ internal sealed class SettingsApp : IApplication
         int button = Math.Min(160, inner / 3);
         imagePath.Bounds = new(left, imageTop, inner - button - 12, control);
         loadImage.Bounds = new(left + inner - button, imageTop, button, control);
-        LayoutLogin(left, inner, top, line, control);
+        LayoutLogin(left, inner, line, control);
     }
 
-    private void LayoutLogin(int left, int inner, int top, int line, int control)
+    // Kompakt: Steuerelemente nur eine Zeile hoch, Widgets zweispaltig, damit alles ueber der Statuszeile (StatusTop) bleibt.
+    private void LayoutLogin(int left, int inner, int line, int control)
     {
-        loginLight.Bounds = new(left, top, Math.Min(200, (inner - 12) / 2), control);
-        loginDark.Bounds = new(left + loginLight.Bounds.Width + 12, top, loginLight.Bounds.Width, control);
-        int swatchTop = top + control + 8 + line;
-        int swatch = Math.Min(control, (inner - 5 * 12) / loginAccents.Length);
+        int row = painter.GlyphHeight + 8, gap = 4, label = painter.GlyphHeight + 4;
+        int top = 20 + painter.GlyphHeight + 8;
+        loginLight.Bounds = new(left, top, Math.Min(200, (inner - 12) / 2), row);
+        loginDark.Bounds = new(left + loginLight.Bounds.Width + 12, top, loginLight.Bounds.Width, row);
+        int swatchTop = top + row + gap + label;
+        int swatch = Math.Min(row, (inner - 5 * 12) / loginAccents.Length);
         for (int index = 0; index < loginAccents.Length; index++) loginAccents[index].Bounds = new(left + index * (swatch + 12), swatchTop, swatch, swatch);
-        int wallTop = swatchTop + swatch + 8 + line;
+        int wallTop = swatchTop + swatch + gap + label;
         int cell = Math.Min(192, (inner - 3 * 12) / loginWallpapers.Length);
-        for (int index = 0; index < loginWallpapers.Length; index++) loginWallpapers[index].Bounds = new(left + index * (cell + 12), wallTop, cell, control);
-        int rowTop = wallTop + control + 8 + line;
-        int toggle = Math.Min(260, inner / 2), up = Math.Min(160, inner / 3);
+        for (int index = 0; index < loginWallpapers.Length; index++) loginWallpapers[index].Bounds = new(left + index * (cell + 12), wallTop, cell, row);
+        int rowTop = wallTop + row + gap + label;
+        int column = (inner - 12) / 2, up = Math.Min(column / 3, 4 * painter.GlyphWidth + 24), toggle = column - up - 8;
         for (int index = 0; index < widgetToggles.Length; index++)
         {
-            int rowY = rowTop + index * (control + 4);
-            widgetToggles[index].Bounds = new(left, rowY, toggle, control);
-            widgetUp[index].Bounds = new(left + toggle + 12, rowY, up, control);
+            int cx = left + index % 2 * (column + 12), rowY = rowTop + index / 2 * (row + gap);
+            widgetToggles[index].Bounds = new(cx, rowY, toggle, row);
+            widgetUp[index].Bounds = new(cx + toggle + 8, rowY, up, row);
         }
-        int greetingTop = rowTop + widgetToggles.Length * (control + 4) + 4 + line;
+        int greetingTop = rowTop + (widgetToggles.Length + 1) / 2 * (row + gap) + label;
         int button = Math.Min(160, inner / 3);
-        greeting.Bounds = new(left, greetingTop, inner - button - 12, control);
-        saveGreeting.Bounds = new(left + inner - button, greetingTop, button, control);
+        greeting.Bounds = new(left, greetingTop, inner - button - 12, row);
+        saveGreeting.Bounds = new(left + inner - button, greetingTop, button, row);
+    }
+
+    // Oberkante der Statuszeile; Bedienelemente muessen darueber enden.
+    internal bool LoginErrorShown => loginError;
+    internal string LoginStatusText => loginStatus;
+    internal int StatusTop => height - 2 * (painter.GlyphHeight + 4) - 12;
+
+    internal System.Collections.Generic.IEnumerable<UiRect> LoginControlBounds()
+    {
+        var all = new System.Collections.Generic.List<UiControl> { loginLight, loginDark, greeting, saveGreeting };
+        all.AddRange(loginAccents); all.AddRange(loginWallpapers); all.AddRange(widgetToggles); all.AddRange(widgetUp);
+        foreach (var control in all) yield return control.Bounds;
     }
 
     public void Close() => panel.Handle(new(InputEventType.Reset));
