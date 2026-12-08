@@ -27,6 +27,7 @@
     <DefineConstants Condition="'$(ZehOSNetworkProbe)' == 'true'">$(DefineConstants);ZEHOS_NETWORK_PROBE</DefineConstants>
     <DefineConstants Condition="'$(ZehOSRecovery)' == 'true'">$(DefineConstants);ZEHOS_RECOVERY</DefineConstants>
     <DefineConstants Condition="'$(ZehOSThreadProbe)' == 'true'">$(DefineConstants);ZEHOS_THREAD_PROBE</DefineConstants>
+    <DefineConstants Condition="'$(ZehOSAudioProbe)' == 'true'">$(DefineConstants);ZEHOS_AUDIO_PROBE</DefineConstants>
     <!-- Nur Diagnose (E5-I): ohne ZehOS-Klassenscheduler laeuft der Upstream-Stride, zum Vergleich der Policies. -->
     <DefineConstants Condition="'$(ZehOSStrideScheduler)' == 'true'">$(DefineConstants);ZEHOS_STRIDE_SCHEDULER</DefineConstants>
     <DefineConstants Condition="'$(ZehOSSmpProbe)' == 'true'">$(DefineConstants);ZEHOS_SMP_PROBE</DefineConstants>
