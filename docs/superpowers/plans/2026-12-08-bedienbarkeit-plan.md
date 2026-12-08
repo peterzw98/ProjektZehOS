@@ -1,10 +1,27 @@
-# Bedienbarkeit: Übersicht und festgelegter Umfang (Entwurf)
+# Bedienbarkeit: Übersicht und festgelegter Umfang
 
 Stand 8. Dezember 2026, gelesen auf `origin/feature/anmeldebildschirm` (PR #1031) und `origin/feature/konto-seite` (#1032).
 Auftrag Peter (Terminal, 8.12.): ZehOS näher an Windows/KDE bringen, Einstellungen erweitern. Nichts gebaut, nichts im Gast geprüft.
 Die Vorschlagsliste wurde blockweise von einem unabhängigen Opus-Agenten gegen den Code geprüft; diese Datei hält das Ergebnis fest.
 
-**Unfertig:** Die vier Plandateien je Paketgruppe (Signaturen, Tests, Dateien, Parallelitätstabelle) fehlen noch. Diese Datei ist nur der Umfang.
+Pläne je Gruppe mit Vertrag (Signaturen), benannten Tests, Dateien und Parallelitätstabelle:
+[G Grundlagen](2026-12-08-bedienbarkeit-g-grundlagen.md), [S Einstellungen](2026-12-08-bedienbarkeit-s-einstellungen.md),
+[D Desktop und Fenster](2026-12-08-bedienbarkeit-d-desktop.md), [F Dateien, Editor, Shell](2026-12-08-bedienbarkeit-f-dateien-editor-shell.md).
+Status: Entwurf, von Peter nicht bestätigt; die Umsetzung ist nicht beauftragt.
+
+## Reihenfolge und Abhängigkeiten zwischen den Gruppen
+
+| Schritt | Pakete | Voraussetzung |
+| --- | --- | --- |
+| 1 | G0, dann G1, G3, G4, G5, G6, G7 nebeneinander, G2 nach G1; sofort daneben F1, F14 | #1031 gemergt |
+| 2 | S0 (allein); D0 (allein); F0 | S0: G3, G4, G6 und #1032 gemergt; D0: G1, G2; F0: G2 |
+| 3 | S1–S11, D1–D9, F2–F13 laut Tabellen der Gruppen | je Gruppe ihr Paket 0 |
+| 4 | G8 (Umlaute) allein | kein anderes Paket mit Oberflächentexten offen |
+| 5 | Handbuch und Gastprüfung je Gruppe (SE, DE, FE), unabhängiges Review, PR je Gruppe | – |
+
+Dateien, die mehrere Gruppen berühren: `Graphics/Desktop.cs` (G1, G2, S0, S9, S10, D0, F12; nach D0 arbeiten die D-Pakete in eigenen
+Teildateien), `Graphics/DesktopSettings.cs` (alle neuen Felder in S0), `UI/UiTextBox.cs` und `Input/TextBuffer.cs` (G7, dann F7, F8, F9),
+`UI/UiPanel.cs` (G7, F8), `Kernel.cs` (S0, S3), `docs/handbuch/BEDIENUNG.md` (je Gruppe ein Paket), `Apps/Settings/ShortcutList.cs` (S11, danach DE und FE).
 
 ## Befunde der Gegenprüfung, die den Umfang ändern
 
@@ -27,6 +44,7 @@ Die Vorschlagsliste wurde blockweise von einem unabhängigen Opus-Agenten gegen 
 
 | Paket | Inhalt | Größe |
 | --- | --- | --- |
+| G0 | Vertrag: leere Hüllen der neuen Bausteine | S |
 | G1 | Rückfrage vor Abmelden, Neustart, Herunterfahren: alle Fenster über `RequestClose()` fragen, bei Nein abbrechen und Fenster nach vorn | M |
 | G2 | `UiPopupMenu` aus `Desktop` herauslösen (`UI/`), Desktop nutzt es selbst; Golden `menue-*` bleiben bitgleich | S |
 | G3 | `UiJob`: lange Aktionen einer Seite im Hintergrund nach dem Muster von `FileJob.Poll` | S–M |
@@ -49,7 +67,7 @@ Die Vorschlagsliste wurde blockweise von einem unabhängigen Opus-Agenten gegen 
 | S6 | Seite „Apps“: installierte Pakete, entfernen | M |
 | S7 | Seite „Apps“: Katalog, installieren, aktualisieren mit Fortschritt | L |
 | S8 | Seite „Updates“: prüfen, installieren mit Rückfrage und Neustarthinweis | S–M |
-| S9 | Seite „Bedienhilfen“: hoher Kontrast, großer Zeiger | S |
+| S9 | Seite „Bedienhilfen“: hoher Kontrast | S |
 | S10 | Seite „Desktop & Taskleiste“: angeheftete Apps | S–M |
 | S11 | Seite „Tastenkürzel“: Liste zum Nachlesen | S |
 
@@ -59,40 +77,42 @@ Konto (#1032) und Ton (AUD-6) laufen in eigenen Plänen und werden nach S0 nur e
 
 | Paket | Inhalt | Größe |
 | --- | --- | --- |
-| D1 | Andocken links/rechts/oben per Ziehen an den Rand und Win+Pfeil | S–M |
-| D2 | Win öffnet Start, Win+E Dateien, Win+D Desktop zeigen; Alt+F1 bleibt | S |
+| D0 | Vertrag: Einhängepunkte im Desktop, Text unter dem Zeiger, Meldungsweg | S–M |
+| D1 | Andocken links/rechts/oben per Ziehen an den Rand; „Desktop zeigen“ | S–M |
+| D2 | Win öffnet Start, Win+E Dateien, Win+D Desktop zeigen, Win+I Einstellungen, Win+Pfeil dockt an; Alt+F1 bleibt | S |
 | D3 | Tooltips in der Taskleiste | S |
 | D4 | Rechtsklickmenü auf Desktop (Hintergrund, Einstellungen) und Taskleiste (Schließen, Anheften) | S–M |
 | D5 | Netzwerk-Flyout verlinkt die Netzwerkseite | S |
-| D6 | Meldung statt stillem Scheitern bei vollem Fensterlimit | S |
+| D6 | Meldung statt stillem Scheitern bei vollem Fensterlimit (in D0 und D7 aufgegangen) | S |
 | D7 | Benachrichtigungen: Einblendung für Netzwerkwechsel, fertige oder fehlgeschlagene Hintergrundaufträge | M |
-| D8 | Bildschirmfoto als BMP ins Benutzerverzeichnis (Win+Umschalt+S) | S |
+| D8 | Bildschirmfoto als BMP ins Benutzerverzeichnis (Strg+Alt+P) | S |
 | D9 | Einführung beim ersten Anmelden (einmalig, abschaltbar) | S |
 
 ### Gruppe F – Dateien, Editor, Shell
 
 | Paket | Inhalt | Größe |
 | --- | --- | --- |
+| F0 | Vertrag: Rechtsklickmenü und Einhängepunkte im Dateimanager | S |
 | F1 | Rekursives, abbrechbares Kopieren und Löschen im `FileService` (ein Baustein für GUI und Shell) | M |
 | F2 | Shell: `rm -r`, `cp -r` | S |
 | F3 | Dateimanager: Kopieren/Ausschneiden/Einfügen | S–M |
 | F4 | Dateimanager: Papierkorb für Dateien | M |
-| F5 | Dateimanager: neue Datei, Sortieren, Ordnergröße | S |
+| F5 | Dateimanager: neue Datei, Sortieren, Eigenschaften mit Ordnergröße | S |
 | F6 | Dateimanager: nicht leere Ordner löschen mit Rückfrage und Anzahl | S–M |
 | F7 | Editor: Strg+S/O, Zeile/Spalte | S |
 | F8 | Editor: Rückgängig/Wiederholen | M |
 | F9 | Editor: Suchen | S–M |
 | F10 | Dateidialog (`FilePicker`) für Editor und Hintergrundbild | M |
-| F11 | Bildbetrachter für BMP | S |
-| F12 | Hilfe: Handbuch als eingebettete Ressource, lesbar im Editor | S–M |
-| F13 | Shell: `help <Befehl>`; Aliase und Startdatei je Benutzer | S–M |
+| F11 | BMP in der Vorschau des Dateimanagers (kein eigenes Programm) | S |
+| F12 | Hilfe: Handbuch als eingebettete Ressource unter `/sys/doc`, lesbar im Editor | S–M |
+| F13 | Shell: `help <Befehl>`, `unalias`, dauerhafte Aliase je Benutzer | S–M |
 | F14 | Taskmanager: „Beenden erzwingen“ für hängende native Programme (erst im Gast prüfen) | S |
 
 ## Umfang: gestrichen
 
 Standard-Apps und „Öffnen mit“ (nur ein Öffner, Paket-Apps lesen keine fremden Dateien); Seite „Maus“ (wirkungslos mit USB-Tablet);
 Zwischenablage-Verlauf; Kalender und Timer im Kernel; eigene Skriptsprache; Alt+F4 (bricht die F4-Recovery-Regel);
-Suche in den Einstellungen; 12/24 Stunden; Zahl der Arbeitsflächen; Rechnername; Viertel-Andocken; Zeilennummern.
+Suche in den Einstellungen; 12/24 Stunden; Zahl der Arbeitsflächen; Rechnername; Viertel-Andocken; Zeilennummern; großer Zeiger; Verlauf und Startdatei der Shell; Ersetzen im Editor.
 
 ## Umfang: zurückgestellt
 
@@ -106,6 +126,10 @@ Suche in den Einstellungen; 12/24 Stunden; Zahl der Arbeitsflächen; Rechnername
 
 ## Offen (entscheidet Peter)
 
-1. S7 als Seite in den Einstellungen (hier angenommen) oder eigene App „Store“?
-2. D2: Die Win-Taste fängt ein Windows-Host teilweise selbst ab; reicht das zusätzlich zu Alt+F1?
-3. Reihenfolge nach G: zuerst S (Einstellungen) oder D/F?
+| Nr. | Frage | Angenommen | Blockiert |
+| --- | --- | --- | --- |
+| 1 | Katalog und Installieren als Seite „Apps“ oder als eigenes Programm? | Seite (SE6) | S7 |
+| 2 | Reicht die Win-Taste zusätzlich zu Alt+F1, obwohl ein Windows-Host sie teilweise abfängt? | ja (DE1) | D2 |
+| 3 | BMP-Vorschau und Handbuch im vorhandenen Dateimanager und Editor statt als neue Programme? | ja (FE6) | F11, F12 |
+| 4 | Shellbefehle `logout`, `reboot`, `shutdown` verwerfen Entwürfe weiter ohne Rückfrage; reicht der Hinweis im Handbuch? | ja (GE2) | G1 |
+| 5 | Reihenfolge nach G: S, D und F nebeneinander oder zuerst S? | nebeneinander | Besetzung |
