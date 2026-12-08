@@ -134,6 +134,11 @@
     <Compile Include="..\ProjektZeh\Runtime\FrameTiming.cs" Link="Runtime\FrameTiming.cs" />
     <Compile Include="..\ProjektZeh\Runtime\LoginFlow.cs" Link="Runtime\LoginFlow.cs" />
     <Compile Include="..\ProjektZeh\Graphics\LoginScreen.cs" Link="Graphics\LoginScreen.cs" />
+    <!-- Anmeldebildschirm-Plan (2026-12-08): Dateien der Pakete V und A; CoinFlip/CoinPanel als Muster, bis Paket A sie anlegt. -->
+    <Compile Include="..\ProjektZeh\Graphics\LoginSettings.cs" Link="Graphics\LoginSettings.cs" />
+    <Compile Include="..\ProjektZeh\Graphics\LoginWidgets\*.cs" Link="Graphics\LoginWidgets\%(Filename)%(Extension)" />
+    <Compile Include="..\ProjektZeh\Graphics\CoinPanel*.cs" Link="Graphics\%(Filename)%(Extension)" />
+    <Compile Include="..\ProjektZeh\Runtime\CoinFlip*.cs" Link="Runtime\%(Filename)%(Extension)" />
     <Compile Include="..\ProjektZeh\Storage\FileEntry.cs" Link="Storage\FileEntry.cs" />
     <Compile Include="..\ProjektZeh\Storage\FileErrors.cs" Link="Storage\FileErrors.cs" />
     <Compile Include="..\ProjektZeh\Storage\FileJob.cs" Link="Storage\FileJob.cs" />

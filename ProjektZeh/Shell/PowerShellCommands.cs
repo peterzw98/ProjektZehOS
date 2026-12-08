@@ -18,6 +18,10 @@ internal sealed class PowerShellCommands(Func<bool, Action<string>, ResultErr> p
             (arguments, output) => Execute("shutdown [--force]", arguments, prepare, restore, shutdown, "ZehOS wird ausgeschaltet.", output))
     ];
 
+    /// <summary>Ausschalten ohne Befehlsrechtepruefung, fuer den verlorenen Muenzwurf; gleiche Vorbereitung wie <c>shutdown</c>.</summary>
+    public ResultErr ShutdownNow(ITextOutput output) =>
+        Execute("shutdown", [], prepare, restore, shutdown, "ZehOS wird ausgeschaltet.", output);
+
     private static ResultErr Execute(string usage, string[] arguments, Func<bool, Action<string>, ResultErr> prepare, Func<ResultErr>? restore,
         Action powerAction, string message, ITextOutput output)
     {

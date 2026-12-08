@@ -192,7 +192,22 @@ public sealed class Kernel : Sys.Kernel
                 diskSpace: CosmosSystemInfo.DiskSpace, directoryEntryLimit: CosmosDirectoryEntryLimit.ForDirectory,
                 virtualSource: systemFiles.Produce, isRegularFile: CosmosSystemFiles.IsRegularFile),
             output, GetElapsedMilliseconds, systemLog, accounts, desktopIdentity, new CosmosSystemInfo(storage, VersionText, topology).Sections,
-            ListNativeApplications, () => networkService.Status, fileTasks);
+            ListNativeApplications, () => networkService.Status, fileTasks
+#if !ZEHOS_INSTALLER && !ZEHOS_RECOVERY
+            // Muenzwurf am Anmeldebildschirm: nur im Standardbau (Recovery und Installer bekommen keinen Weg zum Ausschalten).
+            , () => Power.ShutdownNow(new DiscardOutput()), CosmosSaltSource.Fill
+#endif
+            );
+    }
+
+    private PowerShellCommands? powerCommands;
+    private PowerShellCommands Power => powerCommands ??=
+        new(PreparePowerAction, Sys.Power.Reboot, Sys.Power.Shutdown, RestoreAfterPowerAction);
+
+    private sealed class DiscardOutput : ITextOutput
+    {
+        public void WriteLine(string text) { }
+        public void Clear() { }
     }
 
     /// <summary>
@@ -464,7 +479,7 @@ public sealed class Kernel : Sys.Kernel
 #endif
             .. new TaskShellCommands(tasks, DescribeScheduler).Commands,
             .. new MessageShellCommands(messages).Commands,
-            .. new PowerShellCommands(PreparePowerAction, Sys.Power.Reboot, Sys.Power.Shutdown, RestoreAfterPowerAction).Commands,
+            .. Power.Commands,
 #if ZEHOS_ROOT_MIGRATION
             .. migration.Commands,
 #endif

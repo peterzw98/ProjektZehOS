@@ -29,7 +29,10 @@ internal sealed class AccountService
     // Eigene innerste Sperre (lock (sessions)): Ein neues Terminal soll nicht auf die Platte warten.
     private readonly List<UserSession> sessions = [];
     private readonly FileService metadata;
-    /// <summary>Tests: Ersetzen der Kontendatei mit scheiternden Dateioperationen (Review #862, Befund 4).</summary>
+    /// <summary>
+    /// Dateidienst des Sicherheitsverzeichnisses ohne Rechtepruefung: fuer Tests (Review #862, Befund 4) und fuer Systemdateien
+    /// neben der Kontendatei, etwa .zehos-login.conf der Anmeldeeinstellungen.
+    /// </summary>
     internal FileService MetadataFiles => metadata;
     // Zuletzt geladener oder gespeicherter Inhalt beider Dateien (null: fehlt); Vergleich nach einem gescheiterten Speichern (WriteFailed).
     private string? storedAccounts;
@@ -429,6 +432,33 @@ internal sealed class AccountService
         foreach (var account in accounts.Values) result.Add($"{account.Name} {account.Id} {(account.Administrator ? "admin" : "user")}");
         return result.ToArray();
     }
+
+    /// <summary>Kontonamen fuer die Auswahl im Anmeldefenster, ohne Anmeldung lesbar; keine Ids, keine Rollen.</summary>
+    /// <remarks>
+    /// Entscheidung E1 des Anmeldebildschirm-Plans: Am Desktop entfaellt damit der Schutz vor dem Erraten von Namen, den
+    /// LoginWork fuer die Textshell weiter bietet. Liest wie die Hauptschleife ohne Sperre; Lock ersetzt das Woerterbuch nur.
+    /// </remarks>
+    public string[] LoginNames()
+    {
+        if (!IsReady) return [];
+        var current = accounts;
+        var names = new List<string>(current.Count);
+        foreach (var account in current.Values) names.Add(account.Name);
+        names.Sort(StringComparer.OrdinalIgnoreCase);
+        return names.ToArray();
+    }
+
+    /// <summary>Ob dieses Konto den Muenzwurf anbieten darf (E3 b: kein Administrator).</summary>
+    public bool AllowsCoinLogin(string name) => IsReady && accounts.TryGetValue(name, out var account) && !account.Administrator;
+
+    /// <summary>Meldet nach gewonnenem Muenzwurf ohne Kennwort an; verweigert alles, was AllowsCoinLogin verweigert.</summary>
+    /// <remarks>Wie der letzte Schritt von LoginWork unter StorageLock, damit ein gleichzeitiges Sperren oder Loeschen gewinnt.</remarks>
+    public ResultErr CoinLogin(UserSession session, string name) => StorageLock.Run(() =>
+    {
+        if (session.UserId != null || !AllowsCoinLogin(name) || !accounts.TryGetValue(name, out var account)) return FileAccessControl.Denied();
+        session.Login(account.Id, account.Name, account.Administrator, Home(account.Name));
+        return ResultErr.CreateSuccess();
+    });
 
     /// <summary>
     /// Kurzer Grund fuer die Anzeige gesperrter Konten, einmal je Load/Lock ausgewertet (kein Speichersperre-Zugriff je Bild).

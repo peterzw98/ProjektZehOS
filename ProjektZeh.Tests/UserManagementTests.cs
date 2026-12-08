@@ -426,7 +426,7 @@ public sealed class UserManagementTests
         // Die Terminal-Schaltflaeche der Leiste bleibt ohne Anmeldung wirkungslos.
         desktop.Handle(new(InputEventType.PointerDown, X: 240, Y: 740, Button: PointerButtons.Left));
         Assert.AreEqual(0, desktop.Windows.Count);
-        foreach (string line in new[] { "admin", AdminPassword })
+        foreach (string line in new[] { AdminPassword })
         {
             foreach (char character in line) desktop.Handle(new(InputEventType.Text, Character: character));
             desktop.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Enter));
@@ -468,8 +468,8 @@ public sealed class UserManagementTests
         Assert.IsNull(desktop.Render(surface, 100, 300, 200, PointerButtons.None));
         Assert.AreNotEqual(12345, pixels[0]);
 
-        foreach (char character in "dmin") desktop.Handle(new(InputEventType.Text, Character: character));
-        desktop.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Enter));
+        // Der Name steht in der Liste; getippt wird nur das Kennwort.
+        desktop.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Backspace));
         foreach (char character in AdminPassword) desktop.Handle(new(InputEventType.Text, Character: character));
         desktop.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Enter));
         desktop.Render(surface, 100, 300, 200, PointerButtons.None);

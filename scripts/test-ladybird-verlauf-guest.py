@@ -7,7 +7,7 @@ Ablauf: (1) drei http-Seiten ueber die Adresszeile besuchen (Server-GETs, kein T
 Strg+H -> Titel "Verlauf"; die Seite zeigt drei Zeilen (Zaehlung der Knopfbaender in der Feldfarbe). (2) Fenster schliessen,
 neu starten, Strg+H: wieder vier Zeilen (Verlauf auf Platte). Suche "Verlauftest" -> genau die drei Testseiten,
 "Eintrag entfernen" -> zwei (ohne Suche passt die Liste nicht ins Fenster: es gibt fuenf Eintraege, sichtbar sind vier). (3) Einstellungen (Strg+Komma),
-per Tab zu "Verlauf loeschen", Enter, Enter ("Wirklich loeschen?"); danach Verlaufsseite leer (ein Band = nur das Suchfeld);
+nach unten rollen, "Verlauf loeschen" zweimal klicken ("Wirklich loeschen?"); danach Verlaufsseite leer (ein Band = nur das Suchfeld);
 neu starten, Strg+H: weiter leer. about:-Seiten (Verlauf, Einstellungen) kommen nie als Zeile dazu.
 Grenzen: Titeltexte der Zeilen nur im Bild (verlauf-*.png), gezaehlt werden Zeilen; History.db nicht auf dem Host geprueft
 (kein sqlite3-Zugriff auf das Gastimage); helles Design; feste Punkte auf 1920x1080; Fensterversatz +28/+29 wie bei den Einstellungen.
@@ -236,20 +236,25 @@ def probe(guest, helpers, chrome, gets) -> None:
     if not failed:
         print("LADYBIRD_VERLAUF PASS eintrag-entfernt=2", flush=True)
 
-    # 3. Einstellungen -> Verlauf loeschen (Tab-Folge: Startseitenfeld, Speichern, Zuruecksetzen, Suchmaschine, Verlauf loeschen).
+    # 3. Einstellungen -> Verlauf loeschen (Seite bis unten rollen, Knopf zweimal klicken: "Wirklich loeschen?").
     chord("ctrl", "comma")
     wait_title("Einstellungen")
     time.sleep(2)
     wx, wy = chrome.window(origin)
     guest.qmp.click(wx + 400, wy + 300, sw, sh)  # Vorklick auf leere Stelle (Erst-Klick-Befund)
     time.sleep(1)
-    guest.qmp.click(wx + 289, wy + 497, sw, sh)  # Startseitenfeld (wie Einstellungsprobe)
-    for _ in range(4):
-        guest.qmp.tap("tab")
-    guest.qmp.tap("ret")  # "Wirklich loeschen?"
-    time.sleep(1)
-    guest.qmp.tap("ret")
+    for _ in range(10):
+        for down in (True, False):
+            guest.qmp.command("input-send-event", {"events": [{"type": "btn", "data": {"down": down, "button": "wheel-down"}}]})
+        time.sleep(0.15)
     time.sleep(2)
+    frame()
+    guest.qmp.click(wx + 153, wy + 376, sw, sh)
+    time.sleep(1.5)
+    frame()
+    guest.qmp.click(wx + 153, wy + 376, sw, sh)
+    time.sleep(2)
+    frame()
     chord("ctrl", "h")
     f = wait(lambda g: bands(g, origin) == 1, "Verlauf nach Loeschen leer", 40)
     print("LADYBIRD_VERLAUF PASS geloescht=1", flush=True)
