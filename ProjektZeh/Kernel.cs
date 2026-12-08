@@ -930,8 +930,10 @@ public sealed class Kernel : Sys.Kernel
     private void StartAudio()
     {
         var started = audio.Start();
-        if (started.IsOK()) systemLog.Information("Audio", $"Audiogerät {audio.DeviceName}: 48 kHz Stereo 16 Bit, Mischer läuft.");
-        else systemLog.Warning("Audio", started.Message);
+        // Das serielle Protokoll kommt als Latin-1 an, die Pruefskripte lesen UTF-8: Protokollzeilen deshalb ohne Umlaute.
+        if (started.IsOK()) systemLog.Information("Audio", $"Audiogeraet {audio.DeviceName}: 48 kHz Stereo 16 Bit, Mischer laeuft.");
+        else if (started.Code == ResultCode.NotFound) systemLog.Warning("Audio", "Kein Audiogeraet.");
+        else systemLog.Warning("Audio", "Audioausgabe nicht gestartet: " + started.Message.Replace("ä", "ae"));
     }
 
     private void LogWorkerStart(string name, ResultErr started)
