@@ -648,10 +648,9 @@ internal class TcpConnection : IDisposable
 
             Serial.WriteString("[TCP] Connection reset!\n");
         }
-        else if (packet._fin)
-        {
-            EnterCloseWait();
-        }
+
+        // ZehOS patch tcp-passives-fin, see PATCHES.md: a FIN without ACK is
+        // dropped (RFC 9293 section 3.10.7.4), it was taken even after a gap.
     }
 
     /// <summary>

@@ -135,7 +135,9 @@ internal static class IPv4OutgoingBuffer
     /// </summary>
     private static void SendPass()
     {
-        for (int e = s_queue.Count - 1; e >= 0; e--)
+        // ZehOS patch tcp-passives-fin, see PATCHES.md: oldest first. From the
+        // back, a FIN queued behind data left before it.
+        for (int e = 0; e < s_queue.Count; e++)
         {
             BufferEntry entry = s_queue[e];
             if (entry.Status == BufferEntry.EntryStatus.Added)
@@ -146,7 +148,7 @@ internal static class IPv4OutgoingBuffer
                     entry.NextHop = nextHop;
                     if (nextHop is null)
                     {
-                        s_queue.RemoveAt(e);
+                        s_queue.RemoveAt(e--);
                         continue;
                     }
 
@@ -155,7 +157,7 @@ internal static class IPv4OutgoingBuffer
                     {
                         entry.Packet.DestinationMac = nextHopMac;
                         entry.NIC.Send(entry.Packet.RawData, entry.Packet.RawData.Length);
-                        s_queue.RemoveAt(e);
+                        s_queue.RemoveAt(e--);
                     }
                     else
                     {
@@ -177,7 +179,7 @@ internal static class IPv4OutgoingBuffer
                 {
                     entry.Packet.DestinationMac = cachedMac;
                     entry.NIC.Send(entry.Packet.RawData, entry.Packet.RawData.Length);
-                    s_queue.RemoveAt(e);
+                    s_queue.RemoveAt(e--);
                 }
                 else
                 {
@@ -205,7 +207,7 @@ internal static class IPv4OutgoingBuffer
                 {
                     entry.Packet.DestinationMac = repliedMac;
                     entry.NIC.Send(entry.Packet.RawData, entry.Packet.RawData.Length);
-                    s_queue.RemoveAt(e);
+                    s_queue.RemoveAt(e--);
                 }
             }
             else if (entry.Status == BufferEntry.EntryStatus.RouteArpSent)
@@ -215,18 +217,18 @@ internal static class IPv4OutgoingBuffer
                 {
                     entry.Packet.DestinationMac = routedMac;
                     entry.NIC.Send(entry.Packet.RawData, entry.Packet.RawData.Length);
-                    s_queue.RemoveAt(e);
+                    s_queue.RemoveAt(e--);
                 }
             }
             else if (entry.Status == BufferEntry.EntryStatus.DhcpRequest)
             {
                 entry.NIC.Send(entry.Packet.RawData, entry.Packet.RawData.Length);
-                s_queue.RemoveAt(e);
+                s_queue.RemoveAt(e--);
             }
             else if (entry.Status == BufferEntry.EntryStatus.JustSend)
             {
                 entry.NIC.Send(entry.Packet.RawData, entry.Packet.RawData.Length);
-                s_queue.RemoveAt(e);
+                s_queue.RemoveAt(e--);
             }
         }
     }

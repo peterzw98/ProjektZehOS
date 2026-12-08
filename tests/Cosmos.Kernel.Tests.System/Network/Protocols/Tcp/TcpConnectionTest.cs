@@ -378,6 +378,30 @@ public class TcpConnectionTest
                 (OwnSequence + 30, PeerSequence + 1, FinAck));
         }
 
+        // Ein anderer Thread pumpt gerade: Daten und FIN liegen zusammen in der
+        // Warteschlange und muessen in ihrer Reihenfolge hinaus.
+        [Test]
+        public void DataAndFinQueuedTogether_LeaveInOrder()
+        {
+            Assert.That(_target.TryQueueData(new byte[10], TcpFlags.ACK), Is.True);
+            Assert.That(_target.TryQueueData(new byte[20], TcpFlags.ACK), Is.True);
+            _target.SendFin();
+
+            AssertSent(
+                (OwnSequence, PeerSequence, TcpFlags.ACK),
+                (OwnSequence + 10, PeerSequence, TcpFlags.ACK),
+                (OwnSequence + 30, PeerSequence, FinAck));
+        }
+
+        [Test]
+        public void AFinWithoutAck_IsDropped()
+        {
+            Receive(PeerSequence, 0, TcpFlags.FIN);
+
+            Assert.That(_target.Status, Is.EqualTo(Status.ESTABLISHED));
+            Assert.That(_device.Sent, Is.Empty);
+        }
+
         // FIN der Gegenstelle ohne ACK-Bit: CLOSING; mit ACK beendet der Zweig
         // ueber Serial, das nur im Kernel laeuft.
         [Test]
