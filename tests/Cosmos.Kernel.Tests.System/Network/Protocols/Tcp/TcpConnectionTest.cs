@@ -1,7 +1,9 @@
 // This code is licensed under the BSD 3-Clause license (see LICENSE for details)
 
 using System.Reflection;
+using Cosmos.Kernel.HAL.Devices.Network;
 using Cosmos.Kernel.System.Network;
+using Cosmos.Kernel.System.Network.Protocols.Arp;
 using Cosmos.Kernel.System.Network.Protocols.Tcp;
 using NUnit.Framework;
 
@@ -271,6 +273,189 @@ public class TcpConnectionTest
 
             Assert.That(_target.DataLength, Is.EqualTo(TcpConnection.ReceiveBufferLimit - 100));
             Assert.That(_target.TCB.RcvNxt, Is.EqualTo(PeerSequence));
+        }
+    }
+
+    // ZehOS patch tcp-passives-fin: wer wann sein FIN schickt. Eine Netzkarte
+    // aus dem Test nimmt die Segmente ab; geprueft wird, was auf der Leitung laege.
+    [TestFixture]
+    public class Close : TcpConnectionTest
+    {
+        private const uint PeerSequence = 1000;
+        private const uint OwnSequence = 500;
+        private const TcpFlags FinAck = TcpFlags.FIN | TcpFlags.ACK;
+
+        private static readonly Address4 s_local = new(10, 0, 2, 15);
+        private static readonly Address4 s_peer = new(10, 0, 2, 2);
+
+        private CapturingDevice _device = null!;
+
+        [SetUp]
+        public void Established()
+        {
+            _device = new CapturingDevice();
+            NetworkStack.AddressMap[s_local] = _device;
+            IPConfig.Set(_device, new IPConfig(s_local, new Address4(255, 255, 255, 0), s_peer));
+            ArpCache.Update(s_peer, _device.MacAddress);
+
+            _target = TcpConnection.CreateConnection(50000, 80, s_local, s_peer);
+            _target.Status = Status.ESTABLISHED;
+            _target.TCB.RcvNxt = PeerSequence;
+            _target.TCB.SndUna = OwnSequence;
+            _target.TCB.SndNxt = OwnSequence;
+            _target.TCB.RcvWnd = TcpConnection.TcpWindowSize;
+        }
+
+        [TearDown]
+        public void RemoveDevice()
+        {
+            TcpConnection.RemoveConnection(_target);
+            NetworkStack.RemoveAllConfigIP();
+            ArpCache.Cache?.Remove(s_peer);
+        }
+
+        private void Receive(uint sequenceNumber, uint ackNumber, TcpFlags flags, int length = 0)
+        {
+            TcpPacket built = length == 0
+                ? new(s_peer, s_local, 80, 50000, sequenceNumber, ackNumber, 20, (byte)flags, TcpConnection.TcpWindowSize, 0)
+                : new(s_peer, s_local, 80, 50000, sequenceNumber, ackNumber, 20, (byte)flags, TcpConnection.TcpWindowSize, 0, new byte[length]);
+            _target.ReceiveData(new TcpPacket(built.Network));
+        }
+
+        private void AssertSent(params (uint Sequence, uint Ack, TcpFlags Flags)[] expected)
+        {
+            Assert.That(_device.Sent.Select(p => (p.SequenceNumber, p.AckNumber, (TcpFlags)p.FlagBits)), Is.EqualTo(expected));
+        }
+
+        [TestCase(0)]
+        [TestCase(100)]
+        public void WhenThePeerClosesFirst_OurFinGoesOutOnClose_OnceAndWithAck(int length)
+        {
+            uint rcvNxt = PeerSequence + (uint)length + 1;
+
+            Receive(PeerSequence, OwnSequence, FinAck, length);
+
+            Assert.That(_target.Status, Is.EqualTo(Status.CLOSE_WAIT));
+            Assert.That(_target.DataLength, Is.EqualTo(length));
+            AssertSent((OwnSequence, rcvNxt, TcpFlags.ACK));
+
+            _target.SendFin();
+            _target.SendFin();
+
+            Assert.That(_target.Status, Is.EqualTo(Status.LAST_ACK));
+            AssertSent((OwnSequence, rcvNxt, TcpFlags.ACK), (OwnSequence, rcvNxt, FinAck));
+
+            // Ein ACK, das unser FIN noch nicht deckt, beendet nichts.
+            Receive(rcvNxt, OwnSequence, TcpFlags.ACK);
+            Assert.That(_target.Status, Is.EqualTo(Status.LAST_ACK));
+
+            Receive(rcvNxt, OwnSequence + 1, TcpFlags.ACK);
+            Assert.That(_target.Status, Is.EqualTo(Status.CLOSED));
+            Assert.That(_device.Sent, Has.Count.EqualTo(2));
+        }
+
+        [Test]
+        public void DataOfASendUnderWay_GoesBeforeOurFin_NeverBehindIt()
+        {
+            Assert.That(_target.TryQueueData(new byte[10], TcpFlags.ACK), Is.True);
+            NetworkStack.Update();
+            Receive(PeerSequence, OwnSequence, FinAck);
+
+            Assert.That(_target.TryQueueData(new byte[20], TcpFlags.ACK), Is.True);
+            NetworkStack.Update();
+            Receive(PeerSequence + 1, OwnSequence + 30, TcpFlags.ACK);
+            Assert.That(_target.Status, Is.EqualTo(Status.CLOSE_WAIT));
+            Assert.That(_target.TCB.SndUna, Is.EqualTo(OwnSequence + 30));
+
+            _target.SendFin();
+            Assert.That(_target.TryQueueData(new byte[30], TcpFlags.ACK), Is.False);
+            NetworkStack.Update();
+
+            AssertSent(
+                (OwnSequence, PeerSequence, TcpFlags.ACK),
+                (OwnSequence + 10, PeerSequence + 1, TcpFlags.ACK),
+                (OwnSequence + 10, PeerSequence + 1, TcpFlags.ACK),
+                (OwnSequence + 30, PeerSequence + 1, FinAck));
+        }
+
+        // Ein anderer Thread pumpt gerade: Daten und FIN liegen zusammen in der
+        // Warteschlange und muessen in ihrer Reihenfolge hinaus.
+        [Test]
+        public void DataAndFinQueuedTogether_LeaveInOrder()
+        {
+            Assert.That(_target.TryQueueData(new byte[10], TcpFlags.ACK), Is.True);
+            Assert.That(_target.TryQueueData(new byte[20], TcpFlags.ACK), Is.True);
+            _target.SendFin();
+
+            AssertSent(
+                (OwnSequence, PeerSequence, TcpFlags.ACK),
+                (OwnSequence + 10, PeerSequence, TcpFlags.ACK),
+                (OwnSequence + 30, PeerSequence, FinAck));
+        }
+
+        [Test]
+        public void AFinWithoutAck_IsDropped()
+        {
+            Receive(PeerSequence, 0, TcpFlags.FIN);
+
+            Assert.That(_target.Status, Is.EqualTo(Status.ESTABLISHED));
+            Assert.That(_device.Sent, Is.Empty);
+        }
+
+        // FIN der Gegenstelle ohne ACK-Bit: CLOSING; mit ACK beendet der Zweig
+        // ueber Serial, das nur im Kernel laeuft.
+        [Test]
+        public void WhenBothCloseAtOnce_OnlyOneFinGoesOut()
+        {
+            _target.SendFin();
+            Assert.That(_target.Status, Is.EqualTo(Status.FIN_WAIT1));
+
+            Receive(PeerSequence, 0, TcpFlags.FIN);
+            _target.SendFin();
+
+            Assert.That(_target.Status, Is.EqualTo(Status.CLOSING));
+            AssertSent((OwnSequence, PeerSequence, FinAck), (OwnSequence + 1, PeerSequence + 1, TcpFlags.ACK));
+        }
+
+        [Test]
+        public void AFinAfterAGap_IsNotTaken()
+        {
+            Receive(PeerSequence + 100, OwnSequence, FinAck);
+
+            Assert.That(_target.Status, Is.EqualTo(Status.ESTABLISHED));
+            AssertSent((OwnSequence, PeerSequence, TcpFlags.ACK));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AResetWhileClosing_ClosesTheConnection(bool finSent)
+        {
+            _target.Status = finSent ? Status.LAST_ACK : Status.CLOSE_WAIT;
+
+            Receive(PeerSequence, 0, TcpFlags.RST);
+
+            Assert.That(_target.Status, Is.EqualTo(Status.CLOSED));
+            Assert.That(_device.Sent, Is.Empty);
+        }
+
+        private sealed class CapturingDevice : INetworkDevice
+        {
+            public List<TcpPacket> Sent { get; } = [];
+            public MacAddress MacAddress { get; } = new([0x52, 0x54, 0, 1, 2, 3]);
+            public bool LinkUp => true;
+            public bool Ready => true;
+            public string Name => "test";
+            public PacketReceivedHandler? OnPacketReceived { get; set; }
+
+            public bool Send(byte[] data, int length)
+            {
+                Sent.Add(new TcpPacket(data.AsSpan(0, length).ToArray()));
+                return true;
+            }
+
+            public void Initialize() { }
+            public void Enable() { }
+            public void Disable() { }
         }
     }
 #pragma warning restore COSMOS0002
