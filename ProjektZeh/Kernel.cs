@@ -154,6 +154,8 @@ public sealed class Kernel : Sys.Kernel
             CosmosPathGuard.For(systemPaths.AdminRoot), CosmosDirectoryEntryLimit.ForDirectory, systemPaths.SecurityDirectory, SourceWrites)
         {
             MutationBlockedReason = MutationBlockedReason,
+            RenameBlockedReason = RenameBlockedReason,
+            MountBelow = MountBelow,
         };
         // Die Ersteinrichtung setzt ein tatsaechlich eingebundenes /data voraus (nicht nur eine fehlende Datei).
         accounts.IsDataMounted = () => StorageLock.Run(() => VfsManager.TryGetMount(systemPaths.AdminRoot, out _));
@@ -246,6 +248,47 @@ public sealed class Kernel : Sys.Kernel
         return [.. apps];
     }
 #endif
+
+    /// <summary>
+    /// #1032: Umbenennen nur ohne laufendes Linux-Programm (es haelt /data und eingehaengte Ordner im alten Benutzerverzeichnis) und ohne
+    /// offenen Dateiauftrag (er arbeitet mit Pfaden von vorher). Beide starten nur auf der Hauptschleife, auf der auch diese Pruefung laeuft.
+    /// </summary>
+    private string? RenameBlockedReason()
+    {
+#if ZEHOS_LINUX_RUN
+        if (CosmosLinuxRun.DataHeld) return "Ein Linux-Programm laeuft.";
+#endif
+        if (fileTasks != null)
+            foreach (var task in fileTasks.Snapshot())
+                if (task.State is BackgroundTaskState.Ready or BackgroundTaskState.Running or BackgroundTaskState.Waiting)
+                    return "Ein Dateiauftrag laeuft (" + task.Name + ").";
+        return null;
+    }
+
+    /// <summary>
+    /// Review #1032 P2 (b): erster Mountpunkt auf oder unter <paramref name="folder"/>, sonst null. Ohne Ruecksicht auf
+    /// Gross-/Kleinschreibung (FAT unter /data), im Zweifel also eher gesperrt. Cosmos ersetzt das Array bei Mountaenderungen.
+    /// </summary>
+    /// <summary>Review #1032 P2: offene Vormerkung eines Umbenennens nach dem Laden als Fehler protokollieren (Text fuer die Konsole).</summary>
+    private string? ReportRenameNotice()
+    {
+        string? notice = accounts.RenameNotice;
+        if (notice != null) systemLog.Error("Accounts", notice);
+        return notice;
+    }
+
+    private static string? MountBelow(string folder) => StorageLock.Run(() =>
+    {
+        var mounts = VfsManager.Mounts;
+        for (int index = 0; index < mounts.Count; index++)
+        {
+            string point = mounts[index].MountPoint;
+            if (string.Equals(point, folder, StringComparison.OrdinalIgnoreCase) ||
+                point.StartsWith(folder + "/", StringComparison.OrdinalIgnoreCase))
+                return point;
+        }
+        return (string?)null;
+    });
 
     /// <summary>
     /// Sperrgrund vor jeder Kontenmutation (7a): mit Profilwahl zuerst deren Grund, der fuer die ganze Sitzung gilt
@@ -469,7 +512,7 @@ public sealed class Kernel : Sys.Kernel
 #else
             .. new UpdateShellCommands(updates, () => accounts.IsAdmin(identity)).Commands,
 #endif
-            .. new StorageShellCommands(storage, () => SecurityRecovery || accounts.IsAdmin(identity), () => { accounts.SetupBlockedReason = null; accounts.Load(); ReconcilePackages(); systemLog.Information("Storage", "Laufwerksaenderung abgeschlossen."); }, text => systemLog.Information("Storage", "Befehl: " + text)).Commands,
+            .. new StorageShellCommands(storage, () => SecurityRecovery || accounts.IsAdmin(identity), () => { accounts.SetupBlockedReason = null; accounts.Load(); ReportRenameNotice(); ReconcilePackages(); systemLog.Information("Storage", "Laufwerksaenderung abgeschlossen."); }, text => systemLog.Information("Storage", "Befehl: " + text)).Commands,
             .. new AccountShellCommands(accounts, identity, files, prepare => shell!.BeginSecretInput(prepare), SecurityRecovery,
                 name => shell!.HasCommand(name)).Commands,
             .. network.Commands,
@@ -633,6 +676,7 @@ public sealed class Kernel : Sys.Kernel
         accounts.SetupWindowOpen = true;
         var security = accounts.Load();
         accounts.SetupWindowOpen = false;
+        if (ReportRenameNotice() is { } renameNotice) output.WriteLine("WARNUNG Konten: " + renameNotice);
 #if ZEHOS_GPT_GUEST_PROBE
         // Der Gasttest braucht den Identitaetszustand und das Ergebnis der Boot-Ersteinrichtung ohne Bildschirm-OCR.
         var guestIdentity = CosmosInstalledIdentity.EvaluateData();

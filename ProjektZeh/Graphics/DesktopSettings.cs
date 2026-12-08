@@ -61,12 +61,38 @@ internal sealed record DesktopSettings
         // Alte Dateien enthalten auch ungefragt gespeicherte Standardaufloesungen und gelten daher nicht als bestaetigt.
         return confirmed && DisplayMode.IsSupportedSize(width, height) ? value with { Width = width, Height = height, DisplayConfirmed = true } : value;
     }
+
+    /// <summary>
+    /// #1032, Umbenennen eines Kontos: Das eigene Hintergrundbild steht mit absolutem Pfad in der Datei. Liegt es im alten
+    /// Benutzerverzeichnis, zeigt die Zeile danach in das neue; alle anderen Zeilen bleiben Zeichen fuer Zeichen. Ergebnis null: nichts zu
+    /// aendern. Fehler, wenn der neue Pfad laenger als <see cref="MaximumImageLength"/> wuerde (Parse verwuerfe ihn sonst still).
+    /// </summary>
+    public static ResultObject<string?> RebaseImage(string text, string oldHome, string newHome, StringComparison comparison)
+    {
+        string[] lines = text.Split('\n');
+        bool changed = false;
+        for (int i = 0; i < lines.Length; i++)
+        {
+            int separator = lines[i].IndexOf('=');
+            if (separator < 0 || lines[i][..separator].Trim() != "image") continue;
+            string image = lines[i][(separator + 1)..].Trim();
+            bool inside = string.Equals(image, oldHome, comparison) || image.StartsWith(oldHome + "/", comparison);
+            if (!inside) continue;
+            string rebased = newHome + image[oldHome.Length..];
+            if (rebased.Length > MaximumImageLength)
+                return ResultObjectFactory.CreateFailure<string?>(ResultCode.InvalidArgument,
+                    "Der Pfad des Hintergrundbilds wuerde mit dem neuen Namen zu lang; anderes Bild waehlen oder kuerzeren Namen nehmen.");
+            lines[i] = "image=" + rebased;
+            changed = true;
+        }
+        return ResultObjectFactory.CreateSuccess<string?>(changed ? string.Join('\n', lines) : null);
+    }
 }
 
 internal sealed class DesktopPreferences
 {
     public const int MaximumImageBytes = 16 * 1024 * 1024;
-    private const string FileName = "zehos-desktop.conf";
+    public const string FileName = "zehos-desktop.conf";
     private readonly FileService files;
     public DesktopSettings Settings { get; private set; } = new();
     public WallpaperImage? CustomImage { get; private set; }

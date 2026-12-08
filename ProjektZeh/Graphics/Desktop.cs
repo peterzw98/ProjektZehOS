@@ -10,6 +10,7 @@ using ProjektZeh.Apps.TextEditor;
 using ProjektZeh.Input;
 using ProjektZeh.Network;
 using ProjektZeh.Scheduling;
+using ProjektZeh.Shared;
 using ProjektZeh.Shell;
 using ProjektZeh.Storage;
 using ProjektZeh.SystemServices;
@@ -240,7 +241,52 @@ internal sealed class Desktop
         return OpenApplication(app.Name, AppIcon.Pong, created, 640, 400 + Window.TitleHeight, 680, 440 + Window.TitleHeight);
     }
     public bool OpenSettings() => ActivateExisting<SettingsApp>() || Windows.Count < MaximumWindows && OpenApplication("Einstellungen",
-        AppIcon.Settings, new SettingsApp(painter, Preferences, display, () => now, LoginPreferences, session?.Identity, audio), 640, 440, 1200, 820);
+        AppIcon.Settings, new SettingsApp(painter, Preferences, display, () => now, LoginPreferences, session?.Identity, audio, CreateKonto()), 640, 440, 1200, 820);
+    /// <summary>Seite „Konto“: Arbeit laeuft ueber die Shell-Sitzung, also im Kennwort-Worker mit dessen Grenzen und Fehlertexten.</summary>
+    private KontoDienst? CreateKonto()
+    {
+        if (session is not { Identity.UserId: not null } s) return null;
+        var line = new LastLine();
+        return new KontoDienst(() => s.Accounts.OwnName(s.Identity), () => s.Accounts.OwnHome(s.Identity), s.Identity.IsAdministrator,
+            (old, next) => s.Accounts.ChangeOwnPasswordWork(s.Identity, old, next), (name, pw) => s.Accounts.RenameSelfWork(s.Identity, name, pw),
+            work =>
+            {
+                s.Shell.BeginSecretInput(_ => work);
+                var started = s.Shell.ExecuteLine("", line);
+                if (!started.IsOK()) s.Shell.CancelSecretInput();
+                else { kontoPoll = () => PollKonto(s, line); kontoResult = null; }
+                return started;
+            },
+            () => { var r = kontoResult; kontoResult = null; return r; },
+            () => login!.Logout());
+    }
+
+    // Der Desktop pollt, solange ein Auftrag offen ist, auch wenn das Einstellungsfenster geschlossen wurde.
+    private Func<ResultErr?>? kontoPoll;
+    private ResultErr? kontoResult;
+
+    private static ResultErr? PollKonto(DesktopSession s, LastLine line)
+    {
+        line.Text = null;
+        s.Shell.Poll(line);
+        return line.Text == null ? null : line.Text == "Vorgang abgeschlossen." ? ResultErr.CreateSuccess() : ResultErr.CreateFailure(ResultCode.Failure, line.Text);
+    }
+
+    internal void PollKontoJob()
+    {
+        if (kontoPoll == null || kontoPoll() is not { } r) return;
+        kontoResult = r;
+        kontoPoll = null;
+        sceneDirty = true;
+    }
+
+    private sealed class LastLine : ITextOutput
+    {
+        public string? Text;
+        public void WriteLine(string text) => Text = text;
+        public void Clear() { }
+    }
+
     public bool OpenTaskManager() => ActivateExisting<TaskManagerApp>() || Windows.Count < MaximumWindows && OpenApplication("Taskmanager",
         AppIcon.Tasks, new TaskManagerApp(painter, Windows, System, Metrics, systemSections), 640, 440, 1200, 860);
 
@@ -748,6 +794,7 @@ internal sealed class Desktop
             sceneDirty = true;
         }
         SyncSession();
+        PollKontoJob();
         if (IsLocked)
         {
             // Nur abgeschlossene Kennwortpruefungen veraendern die Anzeige; Eingaben invalidieren bereits Handle.
@@ -793,6 +840,7 @@ internal sealed class Desktop
     {
         if (session == null || session.Identity.Generation == generation) return;
         generation = session.Identity.Generation;
+        kontoPoll = null; kontoResult = null; // Alt-Auftrag darf keine Shell-Ausgabe der neuen Sitzung schlucken
         CloseNetworkFlyout();
         CloseMenu();
         Windows.CloseAll();

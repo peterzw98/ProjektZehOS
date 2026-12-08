@@ -313,8 +313,8 @@ internal sealed class CosmosNetworkService : INetworkService
         }
         catch (Exception exception) { failure = exception; }
         // Kein close_notify: Eine gelesene Antwort ist laengengeprueft (HttpUpdateResponse), nach einem Fehler wird die
-        // Verbindung verworfen. Hat der Server schon geschlossen, meldet Cosmos den Socket nie als schreibbar;
-        // PollingStream.Write wartete bis zum 10-s-Zeitlimit, und Fetch scheiterte danach mit internal_error(80).
+        // Verbindung verworfen. Bis Pin smp.22 war der Socket nach dem FIN des Servers nie schreibbar: PollingStream.Write
+        // wartete bis zum 10-s-Zeitlimit, und Fetch scheiterte mit internal_error(80).
         try { socket.Close(0); } catch (Exception exception) { failure = CleanupFailure(failure, "TCP", exception); }
         if (failure != null) throw failure;
         return result;

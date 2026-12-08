@@ -185,7 +185,7 @@ public sealed class DesktopSettingsTests
     }
 
     // Desktop mit Sitzung; Benutzer "admin" hat 20/stumm, "alice" 30/laut gespeichert.
-    private (string Dir, AccountService Accounts, UserSession Identity, UserSession Admin, UserSession Alice, Desktop Desktop, ProjektZeh.Audio.AudioService Audio) SessionDesktop()
+    private static (string Dir, AccountService Accounts, UserSession Identity, UserSession Admin, UserSession Alice, Desktop Desktop, ProjektZeh.Audio.AudioService Audio) SessionDesktop()
     {
         var (dir, accounts, admin, alice) = LoginSetup();
         File.WriteAllText(Path.Combine(admin.HomeDirectory!, "zehos-desktop.conf"), "volume=20\nmuted=True\n");
