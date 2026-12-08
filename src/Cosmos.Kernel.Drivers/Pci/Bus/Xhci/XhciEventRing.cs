@@ -9,7 +9,7 @@ namespace Cosmos.Kernel.Drivers.Pci.Bus.Xhci;
 /// The event ring of interrupter 0 (xHCI 1.2 section 4.9.4): one segment
 /// page the controller produces into and software consumes, described to
 /// the controller by a one-entry Event Ring Segment Table in a second page.
-/// Consumed under the controller's lock or in its handler.
+/// Consumed under the controller's lock, by its handler too.
 /// </summary>
 internal sealed class XhciEventRing
 {

@@ -1446,7 +1446,7 @@ public class Kernel : Sys.Kernel
 
     // ==================== USB host controllers ====================
     //
-    // One test per shipped host driver, each on the cells whose bus carries
+    // One bound test per shipped host driver, each on the cells whose bus carries
     // its function: the node bound by the right driver and holding its
     // registers, the hot-plug thread running, the events taken from the
     // interrupt where the platform routes one, and the bus numbered as the
@@ -1494,20 +1494,21 @@ public class Kernel : Sys.Kernel
 
         const uint NoOpCommandType = 23;
         uint noOp = XhciTrb.TypeField((XhciTrbType)NoOpCommandType);
-        int before = state.InterruptCount;
-        bool taken = false;
+        int before;
+        ulong command;
+        XhciTrb taken = default;
         using (state.Lock.Acquire())
         {
-            CommandRing(state)!.Enqueue(0, 0, noOp);
+            before = state.InterruptCount;
+            command = CommandRing(state)!.Enqueue(0, 0, noOp);
             RingDoorbell(state, 0, 0);
             long deadline = Stopwatch.GetTimestamp() + Stopwatch.Frequency;
-            while (!taken && Stopwatch.GetTimestamp() < deadline)
+            while (!EventRing(state)!.TryDequeue(out taken) && Stopwatch.GetTimestamp() < deadline)
             {
-                taken = EventRing(state)!.TryDequeue(out _);
             }
         }
 
-        Assert.True(taken, "the first No Op should complete");
+        Assert.True(taken.Type == XhciTrbType.CommandCompletionEvent && taken.Parameter == command, "the event taken should be the first No Op's completion");
         Assert.True(WaitUntil(() => state.InterruptCount > before), "the first No Op should interrupt");
 
         int afterEmpty = state.InterruptCount;

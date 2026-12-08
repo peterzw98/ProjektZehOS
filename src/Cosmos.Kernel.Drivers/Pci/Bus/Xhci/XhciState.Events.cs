@@ -17,22 +17,22 @@ internal sealed partial class XhciState
 {
     /// <summary>
     /// The message interrupt's handler: acknowledges USBSTS.EINT and
-    /// IMAN.IP (both RW1C; IE written back as set), counts the interrupt
-    /// and drains the event ring under the lock: a holder disables the
+    /// IMAN.IP (both RW1C; IE written back as set), then drains the event
+    /// ring and counts the interrupt under the lock: a holder disables the
     /// interrupts of its own CPU only, and while the binding detaches a
-    /// thread on another one may be draining. Interrupt context;
-    /// allocation-free.
+    /// thread on another one may be draining. Counted last, so a counted
+    /// interrupt has cleared EHB. Interrupt context; allocation-free.
     /// </summary>
     /// <param name="context">What a handler may do.</param>
     internal void OnInterrupt(InterruptContext context)
     {
         WriteOperational(XhciProtocol.UsbSts, XhciProtocol.UsbStsEventInterrupt);
         WriteInterrupter(XhciProtocol.Iman, XhciProtocol.ImanInterruptEnable | XhciProtocol.ImanInterruptPending);
-        _interruptCount++;
         // ZehOS patch xhci-leerer-interrupt, see PATCHES.md
         using (Lock.Acquire())
         {
             DrainEvents(context);
+            _interruptCount++;
         }
     }
 
