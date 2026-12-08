@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ProjektZeh.Graphics;
 using ProjektZeh.Input;
+using ProjektZeh.Network;
 using ProjektZeh.Security;
 using ProjektZeh.Shared;
 using ProjektZeh.Shell;
@@ -51,7 +52,7 @@ public sealed class LoginScreenTests
         foreach (string user in users) Assert.IsTrue(accounts.PrepareCreateUser(admin, user, false, Password)().IsOK(), user);
     }
 
-    private LoginScreen Screen(int width = 1024, int height = 768)
+    private LoginScreen Screen(int width = 1024, int height = 768, NetworkStatus? network = null, LoginPreferences? preferences = null)
     {
         identity = accounts.CreateSession();
         var files = new FileService(root, access: accounts.Access, session: identity);
@@ -62,7 +63,7 @@ public sealed class LoginScreenTests
             authorize: command => accounts.Authorize(identity, command));
         var painter = Golden.Painter();
         return new LoginScreen(new DesktopSession(accounts, shell, identity), painter, width, height,
-            () => DesktopScenario.FixedUtc, new LoginPreferences(accounts));
+            () => DesktopScenario.FixedUtc, preferences ?? new LoginPreferences(accounts), () => network);
     }
 
     private Desktop NewDesktop(int width = 1024, int height = 768)
@@ -215,6 +216,32 @@ public sealed class LoginScreenTests
         Assert.IsTrue(screen.WidgetBounds.Height >= 2 * Golden.Painter().GlyphHeight + 24, $"Uhr passt: {screen.WidgetBounds}");
         Assert.IsTrue(screen.TextWidth <= 640 - 48, "Meldungsbreite innerhalb des Rands");
         Assert.IsTrue(screen.FieldBounds.Y + screen.FieldBounds.Height + 8 + 3 * (Golden.Painter().GlyphHeight + 2) <= screen.UsersBounds.Y, "drei Meldungszeilen vor der Liste");
+    }
+
+    [DataTestMethod]
+    [DataRow(1024, 768)]
+    [DataRow(1920, 1080)]
+    public void LoginScreen_AllFiveWidgets_VisibleWithoutOverlap(int width, int height)
+    {
+        Setup("alice", "bob", "carol", "dave");
+        var preferences = new LoginPreferences(accounts);
+        Assert.IsTrue(preferences.Apply(admin, new LoginSettings { Widgets = ["clock", "date", "network", "system", "greeting"], Greeting = "Hallo, willkommen zurueck bei ZehOS" }).IsOK());
+        var screen = Screen(width, height, new NetworkStatus(true, true, "10.0.2.15"), preferences);
+        var painter = Golden.Painter();
+        int line = painter.GlyphHeight;
+        // Worst case: alle fuenf Widgets, Netz und Gruss zweizeilig.
+        int needed = 2 * line + 24 + 4 * (2 * line + 20) + 4 * 12;
+        var area = screen.WidgetBounds;
+        Assert.IsTrue(area.Height >= needed, $"Spalte {area} braucht {needed}");
+        var field = screen.FieldBounds;
+        Assert.IsTrue(area.X >= field.X + field.Width + 12, $"Spalte rechts vom Feld: {area} {field}");
+        Assert.IsTrue(area.X >= screen.MessageRight + 12, $"Spalte rechts von den Meldungen: {area}");
+        Assert.IsTrue(area.X >= screen.UsersBounds.X + screen.UsersBounds.Width, "Spalte rechts von der Liste");
+        Assert.IsTrue(area.Y + area.Height <= height, "Spalte im Bild");
+        var pixels = new int[width * height];
+        Array.Fill(pixels, unchecked((int)0xff000000));
+        screen.Render(new PixelSurface(width, height, pixels), 0);
+        Golden.Check($"anmeldebildschirm-{width}x{height}", width, height, pixels);
     }
 
     [TestMethod]
