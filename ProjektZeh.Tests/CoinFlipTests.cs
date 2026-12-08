@@ -216,4 +216,74 @@ public sealed class CoinFlipTests
         }
         Assert.IsTrue(Covered(50) > Covered(5), "Die Muenze dreht sich: Mitte des Halbtakts breiter als sein Anfang.");
     }
+
+    [TestMethod]
+    public void Panel_Wrap_BreaksAtSpaces_AtMostThreeLines()
+    {
+        CollectionAssert.AreEqual(new[] { "Falsch. ZehOS wird", "ausgeschaltet." }, CoinPanel.Wrap("Falsch. ZehOS wird ausgeschaltet.", 19));
+        CollectionAssert.AreEqual(new[] { "Richtig!" }, CoinPanel.Wrap("Richtig!", 19));
+        CollectionAssert.AreEqual(Array.Empty<string>(), CoinPanel.Wrap("", 19));
+
+        var lines = CoinPanel.Wrap("Kein Muenzwurf: eine sehr lange Fehlermeldung, die auf keinen Fall in drei Zeilen passt.", 19);
+        Assert.AreEqual(3, lines.Length);
+        foreach (string line in lines) Assert.IsTrue(line.Length <= 19, line);
+        Assert.IsTrue(lines[2].EndsWith('~'), "Gekappter Rest ist markiert: " + lines[2]);
+    }
+
+    /// <summary>Zeichnet mit der echten 16x32-Kernelschrift und liefert die Zeilen, in denen Pixel der Farbe <paramref name="color"/> liegen.</summary>
+    private static (int First, int Last) RowsWithColor(CoinPanel panel, long time, int color, out int[] pixels)
+    {
+        pixels = new int[640 * 400];
+        panel.Render(new PixelSurface(640, 400, pixels), time);
+        int first = -1, last = -1;
+        for (int y = 0; y < 400; y++)
+            for (int x = 0; x < 640; x++)
+                if (pixels[y * 640 + x] == color)
+                {
+                    if (first < 0) first = y;
+                    last = y;
+                    break;
+                }
+        return (first, last);
+    }
+
+    [TestMethod]
+    public void Panel_KernelFont_LostMessageWrapsAboveButtons()
+    {
+        var coin = new CoinFlip(new FixedRandom(0x01).Fill);
+        var painter = Golden.Painter();
+        Assert.AreEqual(16, painter.GlyphWidth, "Der Test gilt fuer die 16x32-Kernelschrift.");
+        var panel = new CoinPanel(coin, painter) { Bounds = new UiRect(100, 50, 320, 200) };
+        panel.Handle(new InputEvent(InputEventType.Text, Character: 'k'), 0);
+        coin.Update(CoinFlip.FlipMilliseconds);
+        Assert.AreEqual(CoinState.Lost, coin.State);
+
+        var (_, last) = RowsWithColor(panel, CoinFlip.FlipMilliseconds, UiPainter.Danger, out _);
+        CollectionAssert.AreEqual(new[] { "Falsch. ZehOS wird", "ausgeschaltet." }, panel.TextLines);
+        Assert.IsTrue(last >= 0 && last < panel.KopfBounds.Y, $"Meldung endet bei {last}, Knoepfe beginnen bei {panel.KopfBounds.Y}.");
+        Assert.IsTrue(last >= panel.KopfBounds.Y - painter.GlyphHeight - 8, $"Zweite Zeile fehlt: letzte rote Zeile {last}.");
+    }
+
+    [TestMethod]
+    public void Panel_KernelFont_HintAndRandomErrorWrapAboveButtons()
+    {
+        var painter = Golden.Painter();
+        var hintPanel = new CoinPanel(new CoinFlip(new FixedRandom(0x00).Fill), painter) { Bounds = new UiRect(100, 50, 320, 200) };
+        RowsWithColor(hintPanel, 0, UiPainter.Foreground, out _);
+        CollectionAssert.AreEqual(new[] { "Kopf oder Zahl?", "(Taste K oder Z)" }, hintPanel.TextLines);
+
+        var coin = new CoinFlip(_ => throw new CryptographicException("Keine Hardware-Zufallsquelle verfuegbar"));
+        var panel = new CoinPanel(coin, painter) { Bounds = new UiRect(100, 50, 320, 200) };
+        panel.Handle(new InputEvent(InputEventType.Text, Character: 'z'), 0);
+
+        // Im Zustand Choosing ist nur die Fehlermeldung rot, der Ring nicht.
+        var (first, last) = RowsWithColor(panel, 0, UiPainter.Danger, out var pixels);
+        Assert.AreEqual(3, panel.TextLines.Length, string.Join(" | ", panel.TextLines));
+        Assert.IsTrue(first >= 50 && last < panel.KopfBounds.Y, $"Meldung {first}..{last}, Knoepfe ab {panel.KopfBounds.Y}.");
+        Assert.IsTrue(last - first >= 2 * (painter.GlyphHeight + 4) - 4 - 8, $"Drei Zeilen erwartet, rot nur {first}..{last}.");
+        for (int y = 0; y < 400; y++)
+            for (int x = 0; x < 640; x++)
+                if (pixels[y * 640 + x] == UiPainter.Danger)
+                    Assert.IsTrue(x >= 108 && x < 412, $"Meldung ragt an {x},{y} in den Rand.");
+    }
 }

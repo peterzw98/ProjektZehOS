@@ -11,7 +11,11 @@ namespace ProjektZeh.Graphics;
 /// </summary>
 internal sealed class CoinPanel
 {
-    private const int CoinSize = 96;
+    private const int MaxCoinSize = 96;
+    // Mit der 16x32-Kernelschrift brauchen drei Zeilen 104 px; dann bleibt fuer die Muenze nur noch dieses Mass.
+    private const int MinCoinSize = 32;
+    private const int Gap = 6;
+    private const int MaxLines = 3;
     private const int ButtonWidth = 120;
     private const int ButtonHeight = 32;
     private const int ButtonGap = 16;
@@ -22,6 +26,10 @@ internal sealed class CoinPanel
     private UiRect bounds;
     // Zeit des gerade behandelten Ereignisses; die Knopfaktionen kennen sie sonst nicht.
     private long now;
+    // Umbruch des zuletzt gezeigten Textes; der Text wechselt selten, gezeichnet wird jedes Bild.
+    private string wrappedText = "";
+    private int wrappedColumns;
+    private string[] lines = [];
 
     public CoinPanel(CoinFlip coin, UiPainter painter)
     {
@@ -47,6 +55,8 @@ internal sealed class CoinPanel
 
     internal UiRect KopfBounds => kopf.Bounds;
     internal UiRect ZahlBounds => zahl.Bounds;
+    /// <summary>Zeilen der Meldung im zuletzt gezeichneten Bild (Tests).</summary>
+    internal string[] TextLines => lines;
 
     /// <summary>Fehlermeldung des letzten Tipps, etwa ohne Zufallsquelle; leer, wenn geworfen wurde.</summary>
     public string Message { get; private set; } = "";
@@ -96,18 +106,6 @@ internal sealed class CoinPanel
     {
         var state = coin.State;
         if (state == CoinState.Choosing) kopf.Selected = zahl.Selected = false;
-        // Drehung als schmaler werdende Scheibe; Breite 0 beim Seitenwechsel bleibt als Strich sichtbar.
-        int width = Math.Max(4, CoinSize * coin.WidthPercent(milliseconds) / 100);
-        int centerX = bounds.X + bounds.Width / 2;
-        int top = bounds.Y + 12;
-        int ring = state switch { CoinState.Won => UiPainter.Success, CoinState.Lost => UiPainter.Danger, _ => UiPainter.Accent };
-        UiPainter.RoundFrame(surface, centerX - width / 2, top, width, CoinSize, CoinSize / 2, 3, ring, UiPainter.Muted);
-        if (width >= painter.GlyphWidth + 8)
-        {
-            string face = coin.Face(milliseconds) == CoinSide.Kopf ? "K" : "Z";
-            painter.Text(surface, face, centerX - painter.GlyphWidth / 2, top + (CoinSize - painter.GlyphHeight) / 2, painter.GlyphWidth);
-        }
-
         string text = state switch
         {
             CoinState.Flipping => "Die Muenze faellt ...",
@@ -116,12 +114,73 @@ internal sealed class CoinPanel
             _ => Message.Length > 0 ? Message : "Kopf oder Zahl? (Taste K oder Z)"
         };
         int color = state == CoinState.Lost || state == CoinState.Choosing && Message.Length > 0 ? UiPainter.Danger : UiPainter.Foreground;
-        int textWidth = Math.Min(bounds.Width - 16, text.Length * painter.GlyphWidth);
-        painter.Text(surface, text, centerX - textWidth / 2, top + CoinSize + 10, bounds.Width - 16, color);
+        int columns = Math.Max(1, (bounds.Width - 16) / painter.GlyphWidth);
+        if (!ReferenceEquals(text, wrappedText) || columns != wrappedColumns)
+        {
+            lines = Wrap(text, columns);
+            wrappedText = text;
+            wrappedColumns = columns;
+        }
+        int lineHeight = painter.GlyphHeight + 4;
+        int textHeight = lines.Length * lineHeight - 4;
+
+        // Muenze und Meldung teilen sich den Platz ueber den Knoepfen; mehr Zeilen machen die Muenze kleiner.
+        int free = kopf.Bounds.Y - bounds.Y - 3 * Gap - textHeight;
+        int coinSize = Math.Clamp(free, MinCoinSize, MaxCoinSize);
+        int top = bounds.Y + Gap + Math.Max(0, free - coinSize) / 2;
+        int centerX = bounds.X + bounds.Width / 2;
+
+        // Drehung als schmaler werdende Scheibe; Breite 0 beim Seitenwechsel bleibt als Strich sichtbar.
+        int width = Math.Max(4, coinSize * coin.WidthPercent(milliseconds) / 100);
+        int ring = state switch { CoinState.Won => UiPainter.Success, CoinState.Lost => UiPainter.Danger, _ => UiPainter.Accent };
+        UiPainter.RoundFrame(surface, centerX - width / 2, top, width, coinSize, coinSize / 2, 3, ring, UiPainter.Muted);
+        if (width >= painter.GlyphWidth + 8)
+        {
+            string face = coin.Face(milliseconds) == CoinSide.Kopf ? "K" : "Z";
+            painter.Text(surface, face, centerX - painter.GlyphWidth / 2, top + (coinSize - painter.GlyphHeight) / 2, painter.GlyphWidth);
+        }
+
+        int y = top + coinSize + Gap;
+        foreach (string line in lines)
+        {
+            painter.Text(surface, line, centerX - line.Length * painter.GlyphWidth / 2, y, bounds.Width - 16, color);
+            y += lineHeight;
+        }
 
         bool choosing = state == CoinState.Choosing;
         kopf.Enabled = zahl.Enabled = choosing;
         kopf.Draw(surface, painter, 0, 0, choosing);
         zahl.Draw(surface, painter, 0, 0, choosing);
+    }
+
+    /// <summary>
+    /// Bricht an Leerzeichen um wie <see cref="UiPainter.Paragraph"/>, aber hoechstens in <see cref="MaxLines"/> Zeilen;
+    /// passt der Rest nicht, endet die letzte Zeile auf "~".
+    /// </summary>
+    internal static string[] Wrap(string text, int columns)
+    {
+        columns = Math.Max(1, columns);
+        var result = new string[MaxLines];
+        int count = 0;
+        int start = 0;
+        while (start < text.Length && count < MaxLines)
+        {
+            int end = Math.Min(text.Length, start + columns);
+            if (end < text.Length)
+            {
+                int space = text.LastIndexOf(' ', end, end - start);
+                if (space > start) end = space;
+            }
+            result[count++] = text[start..end];
+            start = end;
+            while (start < text.Length && text[start] == ' ') start++;
+        }
+        if (start < text.Length)
+        {
+            string last = result[count - 1];
+            result[count - 1] = (last.Length >= columns ? last[..(columns - 1)] : last) + "~";
+        }
+        Array.Resize(ref result, count);
+        return result;
     }
 }
