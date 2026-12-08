@@ -152,6 +152,7 @@ public sealed class Kernel : Sys.Kernel
             CosmosPathGuard.For(systemPaths.AdminRoot), CosmosDirectoryEntryLimit.ForDirectory, systemPaths.SecurityDirectory, SourceWrites)
         {
             MutationBlockedReason = MutationBlockedReason,
+            RenameBlockedReason = RenameBlockedReason,
         };
         // Die Ersteinrichtung setzt ein tatsaechlich eingebundenes /data voraus (nicht nur eine fehlende Datei).
         accounts.IsDataMounted = () => StorageLock.Run(() => VfsManager.TryGetMount(systemPaths.AdminRoot, out _));
@@ -248,6 +249,22 @@ public sealed class Kernel : Sys.Kernel
         return [.. apps];
     }
 #endif
+
+    /// <summary>
+    /// #1032: Umbenennen nur ohne laufendes Linux-Programm (es haelt /data und eingehaengte Ordner im alten Benutzerverzeichnis) und ohne
+    /// offenen Dateiauftrag (er arbeitet mit Pfaden von vorher). Beide starten nur auf der Hauptschleife, auf der auch diese Pruefung laeuft.
+    /// </summary>
+    private string? RenameBlockedReason()
+    {
+#if ZEHOS_LINUX_RUN
+        if (CosmosLinuxRun.DataHeld) return "Ein Linux-Programm laeuft.";
+#endif
+        if (fileTasks != null)
+            foreach (var task in fileTasks.Snapshot())
+                if (task.State is BackgroundTaskState.Ready or BackgroundTaskState.Running or BackgroundTaskState.Waiting)
+                    return "Ein Dateiauftrag laeuft (" + task.Name + ").";
+        return null;
+    }
 
     /// <summary>
     /// Sperrgrund vor jeder Kontenmutation (7a): mit Profilwahl zuerst deren Grund, der fuer die ganze Sitzung gilt
