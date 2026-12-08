@@ -47,7 +47,6 @@ public sealed class DesktopE2ETests
     public void Login_WrongThenRightPassword_ShowsDesktop()
     {
         using var scenario = new DesktopScenario(withLogin: true);
-        scenario.Line("admin");
         scenario.Line("falsch-falsch-123");
         scenario.WaitForPassword();
         Assert.IsNull(scenario.Identity!.UserId);
@@ -55,7 +54,6 @@ public sealed class DesktopE2ETests
         Assert.IsFalse(scenario.Desktop.CloseMenu(), "Ohne Anmeldung oeffnet sich das Startmenue nicht.");
         scenario.Check("login-fehler");
 
-        scenario.Line("admin");
         scenario.Line(DesktopScenario.AdminPassword);
         scenario.WaitForPassword();
         Assert.AreEqual("admin", scenario.Identity.UserName);

@@ -1,6 +1,7 @@
 using System;
 using ProjektZeh.Graphics;
 using ProjektZeh.Input;
+using ProjektZeh.Security;
 using ProjektZeh.UI;
 
 namespace ProjektZeh.Apps.Settings;
@@ -9,6 +10,8 @@ internal sealed class SettingsApp : IApplication
 {
     public const int DisplayPage = 0;
     public const int PersonalizationPage = 1;
+    /// <summary>Nur in der Liste, wenn ein Administrator die Einstellungen oeffnet.</summary>
+    public const int LoginPage = 2;
     private const int SidebarWidth = 320;
     private const int PreviewWidth = 192;
     private const int PreviewHeight = 108;
@@ -16,6 +19,18 @@ internal sealed class SettingsApp : IApplication
     private readonly DesktopPreferences preferences;
     private readonly DisplaySettings? display;
     private readonly Func<long> clock;
+    private readonly LoginPreferences? loginPreferences;
+    private readonly UserSession? actor;
+    private readonly UiButton loginLight;
+    internal readonly UiButton loginDark;
+    private readonly UiButton[] loginAccents = new UiButton[UiPainter.AccentNames.Length];
+    internal readonly UiButton[] loginWallpapers = new UiButton[WallpaperImage.BuiltInNames.Length];
+    internal readonly UiButton[] widgetToggles = new UiButton[LoginWidget.All.Length];
+    internal readonly UiButton[] widgetUp = new UiButton[LoginWidget.All.Length];
+    private readonly UiTextBox greeting;
+    private readonly UiButton saveGreeting;
+    private string loginStatus = "";
+    private bool loginError;
     private readonly UiPanel panel = new();
     private readonly UiList pages = new() { RowPadding = 12, Framed = false };
     private readonly UiList modes = new();
@@ -37,13 +52,39 @@ internal sealed class SettingsApp : IApplication
     private string displayError = "";
     private DisplayMode? shownMode;
 
-    public SettingsApp(UiPainter painter, DesktopPreferences preferences, DisplaySettings? display, Func<long> clock)
+    public SettingsApp(UiPainter painter, DesktopPreferences preferences, DisplaySettings? display, Func<long> clock,
+        LoginPreferences? loginPreferences = null, UserSession? actor = null)
     {
         this.painter = painter;
         this.preferences = preferences;
         this.display = display;
         this.clock = clock;
-        pages.SetItems(["Anzeige", "Personalisierung"]);
+        this.loginPreferences = loginPreferences;
+        this.actor = actor;
+        bool loginPage = loginPreferences != null && actor != null && loginPreferences.CanEdit(actor);
+        pages.SetItems(loginPage ? ["Anzeige", "Personalisierung", "Anmeldebildschirm"] : ["Anzeige", "Personalisierung"]);
+        loginLight = new("Hell", () => ChangeLogin(Login with { Dark = false }));
+        loginDark = new("Dunkel", () => ChangeLogin(Login with { Dark = true }));
+        for (int index = 0; index < loginAccents.Length; index++)
+        {
+            int accent = index;
+            loginAccents[index] = new(UiPainter.AccentNames[index], () => ChangeLogin(Login with { Accent = accent }));
+        }
+        for (int index = 0; index < loginWallpapers.Length; index++)
+        {
+            int wallpaper = index;
+            loginWallpapers[index] = new(WallpaperImage.BuiltInNames[index], () => ChangeLogin(Login with { Wallpaper = wallpaper }));
+        }
+        for (int index = 0; index < widgetToggles.Length; index++)
+        {
+            string id = LoginWidget.All[index].Id;
+            widgetToggles[index] = new(LoginWidget.All[index].Title, () => ToggleWidget(id));
+            widgetUp[index] = new("Hoch", () => MoveWidgetUp(id));
+        }
+        greeting = new UiTextBox(LoginSettings.MaximumGreeting, painter: painter);
+        greeting.SetText(Login.Greeting);
+        saveGreeting = new("Uebernehmen", () => ChangeLogin(Login with { Greeting = greeting.Text }));
+        greeting.Submitted = () => ChangeLogin(Login with { Greeting = greeting.Text });
         apply = new("Uebernehmen", ApplyMode) { Primary = true };
         keep = new("Beibehalten", KeepMode) { Primary = true };
         revert = new("Zuruecknehmen", () => display?.Revert());
@@ -77,6 +118,11 @@ internal sealed class SettingsApp : IApplication
         foreach (var control in wallpapers) panel.Add(control);
         panel.Add(imagePath);
         panel.Add(loadImage);
+        foreach (var control in new UiControl[] { loginLight, loginDark, greeting, saveGreeting }) panel.Add(control);
+        foreach (var control in loginAccents) panel.Add(control);
+        foreach (var control in loginWallpapers) panel.Add(control);
+        foreach (var control in widgetToggles) panel.Add(control);
+        foreach (var control in widgetUp) panel.Add(control);
         Layout(width, height);
         UpdateState();
     }
@@ -95,6 +141,32 @@ internal sealed class SettingsApp : IApplication
     }
 
     private void Change(DesktopSettings settings) => preferences.Apply(settings);
+
+    private LoginSettings Login => loginPreferences?.Settings ?? new LoginSettings();
+
+    private void ChangeLogin(LoginSettings settings)
+    {
+        if (loginPreferences == null || actor == null) return;
+        var result = loginPreferences.Apply(actor, settings);
+        loginError = !result.IsOK();
+        loginStatus = loginError ? "Speichern fehlgeschlagen: " + result.Message : "Gespeichert.";
+    }
+
+    private void ToggleWidget(string id)
+    {
+        var list = new System.Collections.Generic.List<string>(Login.Widgets);
+        if (!list.Remove(id)) list.Add(id);
+        ChangeLogin(Login with { Widgets = list.ToArray() });
+    }
+
+    private void MoveWidgetUp(string id)
+    {
+        var list = new System.Collections.Generic.List<string>(Login.Widgets);
+        int at = list.IndexOf(id);
+        if (at <= 0) return;
+        (list[at - 1], list[at]) = (list[at], list[at - 1]);
+        ChangeLogin(Login with { Widgets = list.ToArray() });
+    }
 
     private void ApplyMode()
     {
@@ -118,7 +190,7 @@ internal sealed class SettingsApp : IApplication
             modes.Select(Array.IndexOf(display.Modes, display.Current));
             shownMode = display.Current;
         }
-        bool displayPage = Page == DisplayPage, personal = Page == PersonalizationPage;
+        bool displayPage = Page == DisplayPage, personal = Page == PersonalizationPage, onLogin = Page == LoginPage;
         bool pending = display?.Pending == true;
         modes.Enabled = displayPage && display?.CanSwitch == true && !pending;
         apply.Enabled = modes.Enabled;
@@ -138,6 +210,28 @@ internal sealed class SettingsApp : IApplication
             wallpapers[index].Enabled = personal;
             wallpapers[index].Selected = settings.Wallpaper == index;
         }
+        var login = Login;
+        loginLight.Enabled = loginDark.Enabled = greeting.Enabled = saveGreeting.Enabled = onLogin;
+        loginLight.Selected = !login.Dark;
+        loginDark.Selected = login.Dark;
+        for (int index = 0; index < loginAccents.Length; index++)
+        {
+            loginAccents[index].Enabled = onLogin;
+            loginAccents[index].Selected = login.Accent == index;
+            loginAccents[index].Swatch = UiPainter.AccentPreview(index);
+        }
+        for (int index = 0; index < loginWallpapers.Length; index++)
+        {
+            loginWallpapers[index].Enabled = onLogin;
+            loginWallpapers[index].Selected = login.Wallpaper == index;
+        }
+        for (int index = 0; index < widgetToggles.Length; index++)
+        {
+            int order = Array.IndexOf(login.Widgets, LoginWidget.All[index].Id);
+            widgetToggles[index].Enabled = onLogin;
+            widgetToggles[index].Selected = order >= 0;
+            widgetUp[index].Enabled = onLogin && order > 0;
+        }
     }
 
     public void Draw(PixelSurface surface, int x, int y, int newWidth, int newHeight, bool active)
@@ -149,11 +243,12 @@ internal sealed class SettingsApp : IApplication
         surface.FillRectangle(x + SidebarWidth + 1, y, width - SidebarWidth - 1, height, UiPainter.Background);
         pages.Draw(surface, painter, x, y, active);
         int left = x + SidebarWidth + 24, inner = width - SidebarWidth - 48;
-        painter.Text(surface, Page == DisplayPage ? "Anzeige" : "Personalisierung", left, y + 20, inner, UiPainter.Accent);
+        painter.Text(surface, Page == DisplayPage ? "Anzeige" : Page == LoginPage ? "Anmeldebildschirm" : "Personalisierung", left, y + 20, inner, UiPainter.Accent);
         if (Page == DisplayPage) DrawDisplay(surface, x, y, left, inner, active);
+        else if (Page == LoginPage) DrawLogin(surface, x, y, left, inner, active);
         else DrawPersonalization(surface, x, y, left, inner, active);
-        bool error = preferences.StatusIsError;
-        painter.Paragraph(surface, preferences.Status, left, y + height - 2 * (painter.GlyphHeight + 4) - 12, inner,
+        bool onLogin = Page == LoginPage, error = onLogin ? loginError : preferences.StatusIsError;
+        painter.Paragraph(surface, onLogin ? loginStatus : preferences.Status, left, y + StatusTop, inner,
             error ? UiPainter.Danger : UiPainter.Secondary);
     }
 
@@ -213,6 +308,26 @@ internal sealed class SettingsApp : IApplication
         loadImage.Draw(surface, painter, x, y, active);
     }
 
+    private void DrawLogin(PixelSurface surface, int x, int y, int left, int inner, bool active)
+    {
+        int line = painter.GlyphHeight + 4;
+        loginLight.Draw(surface, painter, x, y, active);
+        loginDark.Draw(surface, painter, x, y, active);
+        painter.Text(surface, "Akzentfarbe: " + UiPainter.AccentNames[Login.Accent], left, y + loginAccents[0].Bounds.Y - line, inner, UiPainter.Secondary);
+        foreach (var button in loginAccents) button.Draw(surface, painter, x, y, active);
+        painter.Text(surface, "Hintergrund", left, y + loginWallpapers[0].Bounds.Y - line, inner, UiPainter.Secondary);
+        foreach (var button in loginWallpapers) button.Draw(surface, painter, x, y, active);
+        painter.Text(surface, "Widgets und Reihenfolge", left, y + widgetToggles[0].Bounds.Y - line, inner, UiPainter.Secondary);
+        for (int index = 0; index < widgetToggles.Length; index++)
+        {
+            widgetToggles[index].Draw(surface, painter, x, y, active);
+            widgetUp[index].Draw(surface, painter, x, y, active);
+        }
+        painter.Text(surface, "Begruessung (max. 80 Zeichen)", left, y + greeting.Bounds.Y - line, inner, UiPainter.Secondary);
+        greeting.Draw(surface, painter, x, y, active);
+        saveGreeting.Draw(surface, painter, x, y, active);
+    }
+
     // Vorschauen nur bei Theme-/Groessenwechsel neu berechnen, nicht pro Bild.
     private void PreparePreviews()
     {
@@ -257,6 +372,54 @@ internal sealed class SettingsApp : IApplication
         int button = Math.Min(160, inner / 3);
         imagePath.Bounds = new(left, imageTop, inner - button - 12, control);
         loadImage.Bounds = new(left + inner - button, imageTop, button, control);
+        LayoutLogin(left, inner, line, control);
+    }
+
+    // Kompakt: Steuerelemente nur eine Zeile hoch, Widgets zweispaltig, damit alles ueber der Statuszeile (StatusTop) bleibt.
+    private void LayoutLogin(int left, int inner, int line, int control)
+    {
+        int row = painter.GlyphHeight + 8, gap = 4, label = painter.GlyphHeight + 4;
+        int top = 20 + painter.GlyphHeight + 8;
+        loginLight.Bounds = new(left, top, Math.Min(200, (inner - 12) / 2), row);
+        loginDark.Bounds = new(left + loginLight.Bounds.Width + 12, top, loginLight.Bounds.Width, row);
+        int swatchTop = top + row + gap + label;
+        int swatch = Math.Min(row, (inner - 5 * 12) / loginAccents.Length);
+        for (int index = 0; index < loginAccents.Length; index++) loginAccents[index].Bounds = new(left + index * (swatch + 12), swatchTop, swatch, swatch);
+        int wallTop = swatchTop + swatch + gap + label;
+        int wallX = left, wallText = 0, wallGaps = (loginWallpapers.Length - 1) * 12;
+        foreach (var name in WallpaperImage.BuiltInNames) wallText += name.Length * painter.GlyphWidth + 24;
+        for (int index = 0; index < loginWallpapers.Length; index++)
+        {
+            // Breite nach Beschriftung (Text + 2 x 12 px Rand); nur bei zu schmalem Fenster anteilig verkleinert (shortcut: dann gekuerzt).
+            int w = WallpaperImage.BuiltInNames[index].Length * painter.GlyphWidth + 24;
+            if (wallText + wallGaps > inner) w = w * (inner - wallGaps) / wallText;
+            loginWallpapers[index].Bounds = new(wallX, wallTop, w, row);
+            wallX += w + 12;
+        }
+        int rowTop = wallTop + row + gap + label;
+        int column = (inner - 12) / 2, up = Math.Min(column / 3, 4 * painter.GlyphWidth + 24), toggle = column - up - 8;
+        for (int index = 0; index < widgetToggles.Length; index++)
+        {
+            int cx = left + index % 2 * (column + 12), rowY = rowTop + index / 2 * (row + gap);
+            widgetToggles[index].Bounds = new(cx, rowY, toggle, row);
+            widgetUp[index].Bounds = new(cx + toggle + 8, rowY, up, row);
+        }
+        int greetingTop = rowTop + (widgetToggles.Length + 1) / 2 * (row + gap) + label;
+        int button = Math.Max(Math.Min(160, inner / 3), "Uebernehmen".Length * painter.GlyphWidth + 24);
+        greeting.Bounds = new(left, greetingTop, inner - button - 12, row);
+        saveGreeting.Bounds = new(left + inner - button, greetingTop, button, row);
+    }
+
+    // Oberkante der Statuszeile; Bedienelemente muessen darueber enden.
+    internal bool LoginErrorShown => loginError;
+    internal string LoginStatusText => loginStatus;
+    internal int StatusTop => height - 2 * (painter.GlyphHeight + 4) - 12;
+
+    internal System.Collections.Generic.IEnumerable<UiRect> LoginControlBounds()
+    {
+        var all = new System.Collections.Generic.List<UiControl> { loginLight, loginDark, greeting, saveGreeting };
+        all.AddRange(loginAccents); all.AddRange(loginWallpapers); all.AddRange(widgetToggles); all.AddRange(widgetUp);
+        foreach (var control in all) yield return control.Bounds;
     }
 
     public void Close() => panel.Handle(new(InputEventType.Reset));

@@ -182,4 +182,35 @@ public sealed class PowerShellCommandsTests
         Assert.IsFalse(refused.ExecuteLine("reboot --force", failing.Object).IsOK());
         failing.VerifyNoOtherCalls();
     }
+
+    [TestMethod]
+    public void ShutdownNow_PreparesThenPowersOff()
+    {
+        var calls = new List<string>();
+        var commands = new PowerShellCommands((force, _) => { calls.Add("prepare" + force); return ResultErr.CreateSuccess(); },
+            () => Assert.Fail("Neustart wurde nicht angefordert."), () => calls.Add("shutdown"));
+
+        commands.ShutdownNow(new Mock<ITextOutput>().Object);
+        CollectionAssert.AreEqual(new[] { "prepareFalse", "shutdown" }, calls);
+    }
+
+    [TestMethod]
+    public void ShutdownNow_PreparationFails_DoesNotPowerOff()
+    {
+        var commands = new PowerShellCommands((_, _) => ResultErr.CreateFailure(ResultCode.Failure, "PowerBusy"),
+            () => Assert.Fail("Neustart"), () => Assert.Fail("Ausschalten trotz fehlgeschlagener Vorbereitung."));
+
+        Assert.IsFalse(commands.ShutdownNow(new Mock<ITextOutput>().Object).IsOK());
+    }
+
+    [TestMethod]
+    public void ShutdownNow_PowerActionReturns_RestoresAndFails()
+    {
+        var calls = new List<string>();
+        var commands = new PowerShellCommands((_, _) => ResultErr.CreateSuccess(), () => Assert.Fail("Neustart"),
+            () => calls.Add("shutdown"), () => { calls.Add("restore"); return ResultErr.CreateSuccess(); });
+
+        Assert.IsFalse(commands.ShutdownNow(new Mock<ITextOutput>().Object).IsOK());
+        CollectionAssert.AreEqual(new[] { "shutdown", "restore" }, calls);
+    }
 }
