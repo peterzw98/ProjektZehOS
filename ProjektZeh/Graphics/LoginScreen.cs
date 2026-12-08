@@ -8,7 +8,8 @@ using ProjektZeh.UI;
 namespace ProjektZeh.Graphics;
 
 /// <summary>Verbindet den Desktop mit der Identitaet und Shell der Textkonsole.</summary>
-internal sealed record DesktopSession(AccountService Accounts, ShellService Shell, UserSession Identity);
+internal sealed record DesktopSession(AccountService Accounts, ShellService Shell, UserSession Identity,
+    System.Func<ProjektZeh.Shared.ResultErr>? Shutdown = null, System.Action<byte[]>? FillRandom = null);
 
 /// <summary>
 /// Anmeldefenster des Desktops; verwendet denselben Ablauf wie die Textshell.
