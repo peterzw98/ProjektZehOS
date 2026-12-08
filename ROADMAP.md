@@ -8,9 +8,11 @@ Die empfohlene Reihenfolge lautet: **Grundlage prüfen → Textshell → Ereigni
 
 Im Repository steht bisher ein kleiner C#-Kernel auf Basis von Cosmos Gen3 3.0.94, .NET 10 und x64. `ProjektZeh/Kernel.cs` gibt eine Startmeldung aus, liest mit `Console.ReadLine()` eine Zeile und gibt sie wieder aus. Eine eigene Shell, ein Fenstersystem und Anwendungen sind noch zu entwickeln.
 
-Build und Start über QEMU sowie ein VMware-Startskript sind dokumentiert. Das VMware-Skript erzeugt derzeit eine VM ohne Festplatte und mit deaktiviertem Sound. Für dauerhafte Dateien muss später ein virtuelles Datenlaufwerk dazukommen.
+Build und Start über QEMU sowie ein VMware-Startskript sind dokumentiert. Das VMware-Skript erzeugt derzeit eine VM ohne Festplatte und ohne belegten Ton (`hdaudio` ist gesetzt, [#1093](https://github.com/peterzw98/ProjektZehOS/issues/1093)). Für dauerhafte Dateien muss später ein virtuelles Datenlaufwerk dazukommen.
 
 **Aktueller Stand am 12. November 2026:** Der normale Boot öffnet einen Desktop mit zwei unabhängigen Terminalfenstern. Fenster lassen sich aktivieren, verschieben und schließen; ein Starter öffnet weitere Terminals. Textshell-Recovery, Diagnose sowie die bereits vorhandenen Datei- und Energiekommandos bleiben erhalten. Die folgenden datierten Abschnitte dokumentieren die einzelnen Entwicklungsstände.
+
+**Stand am 8. Dezember 2026 (Ton, Vorhaben `feature/audio`):** Erledigt und im Gast unter QEMU/KVM geprüft: Treiber und Mischer, `/dev/dsp`, Shellbefehl `audio`, Taskleiste und Einstellungen → Ton, SDL3 mit OSS-Treiber, ClassiCube-Geräusche (Pakete in [PAKETE_ERSTELLEN](docs/PAKETE_ERSTELLEN.md#ton)). Offen: Ton unter VMware ([#1093](https://github.com/peterzw98/ProjektZehOS/issues/1093)), Latenz nach Gehör, Musik in ClassiCube, Aufnahme (Eingang). Der Branch `feature/audio` ist noch nicht in `master`.
 
 **Stand am 6. Dezember 2026:** ZehOS 0.8.0 (v0.8.0, 5. Dezember 2026) enthält den Ladybird-Merge ([#862](https://github.com/peterzw98/ProjektZehOS/pull/862)), den Multicore-Stand aus Version 0.7 (Cosmos-Pin aus dem Branch `cosmos`) und native Linux-Pakete mit Ring 3. Die Roadmap wurde am 6. Dezember 2026 gegen Issues und gemergte PRs abgeglichen; was dabei nur durch eine Entscheidung eines Projektbenutzers zu klären war, steht ausdrücklich als solches in den jeweiligen Abschnitten.
 
