@@ -69,6 +69,12 @@ internal static unsafe class CosmosLinuxRun
     /// </summary>
     public static readonly string[] Environment = LinuxRunEnvironment.Defaults;
 
+    /// <summary>
+    /// AUD-3: Mischer für <c>/dev/dsp</c> der Läufe; null ohne Audiogerät (open liefert dann -ENODEV). Setzt der Boot nach dem Start des
+    /// Audiodienstes (AUD-2), danach nur gelesen.
+    /// </summary>
+    internal static ProjektZeh.Audio.AudioMixer? Audio { get; set; }
+
     private static int busy;
 
     // Review #862, Befunde 3 und 4: Ein Lauf mit Paketbindung (Paketdateien, /save, Home) oder Datenwurzel hält /data über
@@ -1839,6 +1845,13 @@ internal static unsafe class CosmosLinuxRun
         {
             // Alle Prozesse des Laufs teilen dieses Dateisystem (fork, spawn): ein Hub, eine Fenstergrenze je Prozess.
             withDevice.ZehosHub = run.Hub;
+        }
+
+        if (Audio != null && process.FileSystem is LinuxFileSystem withAudio)
+        {
+            // AUD-3: /dev/dsp für Shell- und Menüläufe; die Ströme tragen die Paket-id (sonst den Programmnamen).
+            withAudio.AudioOwner = PackageOf(run.ExePath, run.Lease)?.Id ?? System.IO.Path.GetFileName(run.ExePath ?? "linux");
+            withAudio.Audio = Audio;
         }
 
         // V37: Standardordner der Umgebung (TMPDIR, XDG_*) beschreibbar anlegen; ein vorhandener Ordner bleibt, wie er ist.

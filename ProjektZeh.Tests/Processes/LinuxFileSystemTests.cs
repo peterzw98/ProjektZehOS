@@ -19,7 +19,7 @@ public sealed class LinuxFileSystemTests
     private static readonly string[] ShortNameDisk = [".zehos-security.db", "langdir", "langername", "langlink", "neu"];
     private static readonly string[] DevOnlyListing = [".", "..", "dev"];
     private static readonly string[] DotsOnly = [".", ".."];
-    private static readonly string[] DevListing = [".", "..", "null", "tty", "zero", "zehos"];
+    private static readonly string[] DevListing = [".", "..", "null", "tty", "zero", "zehos", "dsp"];
     private static readonly string[] ShadowListing = [".", "..", "dev", "z"];
     private static readonly string[] DiskListing = [".", "..", "dev", "abs", "e", "lf", "rel", "up"];
     private static readonly string[] DiskOutside = ["geheim", "root"];
