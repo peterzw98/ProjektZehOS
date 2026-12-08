@@ -134,6 +134,25 @@ public sealed class PowerShellCommandsTests
         StringAssert.Contains(result.Message, "Root schreibgesperrt", StringComparison.Ordinal);
     }
 
+    // Zweitreview AUD-2 P2: Kehrt die Energieaktion zurueck, muss restore laufen (Kernel: audio.Resume in jedem Bau);
+    // ein erfolgreiches restore laesst die Fehlermeldung der Energieaktion unveraendert.
+    [DataTestMethod]
+    [DataRow("reboot")]
+    [DataRow("shutdown")]
+    public void ExecuteLine_PowerActionReturns_RestoresAndReportsReturn(string input)
+    {
+        var calls = new List<string>();
+        var shell = new ShellService(new PowerShellCommands((_, _) => ResultErr.CreateSuccess(),
+            () => calls.Add("reboot"), () => calls.Add("shutdown"),
+            () => { calls.Add("restore"); return ResultErr.CreateSuccess(); }).Commands);
+
+        var result = shell.ExecuteLine(input, new Mock<ITextOutput>().Object);
+
+        CollectionAssert.AreEqual(new[] { input, "restore" }, calls);
+        Assert.IsFalse(result.IsOK());
+        StringAssert.Contains(result.Message, "PowerActionReturned", StringComparison.Ordinal);
+    }
+
     [TestMethod]
     public void ExecuteLine_PreparationFails_DoesNotRestore()
     {
@@ -181,5 +200,36 @@ public sealed class PowerShellCommandsTests
             () => Assert.Fail("Kein Neustart."), () => Assert.Fail("Kein Ausschalten.")).Commands);
         Assert.IsFalse(refused.ExecuteLine("reboot --force", failing.Object).IsOK());
         failing.VerifyNoOtherCalls();
+    }
+
+    [TestMethod]
+    public void ShutdownNow_PreparesThenPowersOff()
+    {
+        var calls = new List<string>();
+        var commands = new PowerShellCommands((force, _) => { calls.Add("prepare" + force); return ResultErr.CreateSuccess(); },
+            () => Assert.Fail("Neustart wurde nicht angefordert."), () => calls.Add("shutdown"));
+
+        commands.ShutdownNow(new Mock<ITextOutput>().Object);
+        CollectionAssert.AreEqual(new[] { "prepareFalse", "shutdown" }, calls);
+    }
+
+    [TestMethod]
+    public void ShutdownNow_PreparationFails_DoesNotPowerOff()
+    {
+        var commands = new PowerShellCommands((_, _) => ResultErr.CreateFailure(ResultCode.Failure, "PowerBusy"),
+            () => Assert.Fail("Neustart"), () => Assert.Fail("Ausschalten trotz fehlgeschlagener Vorbereitung."));
+
+        Assert.IsFalse(commands.ShutdownNow(new Mock<ITextOutput>().Object).IsOK());
+    }
+
+    [TestMethod]
+    public void ShutdownNow_PowerActionReturns_RestoresAndFails()
+    {
+        var calls = new List<string>();
+        var commands = new PowerShellCommands((_, _) => ResultErr.CreateSuccess(), () => Assert.Fail("Neustart"),
+            () => calls.Add("shutdown"), () => { calls.Add("restore"); return ResultErr.CreateSuccess(); });
+
+        Assert.IsFalse(commands.ShutdownNow(new Mock<ITextOutput>().Object).IsOK());
+        CollectionAssert.AreEqual(new[] { "shutdown", "restore" }, calls);
     }
 }

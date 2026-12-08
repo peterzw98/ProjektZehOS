@@ -212,7 +212,7 @@ def disk_cache_option() -> str:
 
 
 def start_qemu(iso: Path, disk: Path, work: Path, port: int, accel: str, loadvm: str | None,
-               memory: str | None = None) -> subprocess.Popen:
+               memory: str | None = None, extra: list[str] | None = None) -> subprocess.Popen:
     qemu = qemu_tool("qemu-system-x86_64")
     # memory ersetzt nur den Wert hinter -m; Snapshots (loadvm) brauchen den Standard aus MACHINE.
     if memory is not None and loadvm:
@@ -234,6 +234,7 @@ def start_qemu(iso: Path, disk: Path, work: Path, port: int, accel: str, loadvm:
                  *(["-loadvm", loadvm] if loadvm else [])]
     if os.environ.get("ZEHOS_QEMU_SMP"):
         arguments.extend(["-smp", os.environ["ZEHOS_QEMU_SMP"]])
+    arguments.extend(extra or [])
     with (work / "stderr.log").open("w") as stderr:
         return subprocess.Popen(arguments, stdout=subprocess.DEVNULL, stderr=stderr)
 

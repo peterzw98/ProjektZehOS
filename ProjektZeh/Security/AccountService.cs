@@ -29,7 +29,12 @@ internal sealed class AccountService
     // Eigene innerste Sperre (lock (sessions)): Ein neues Terminal soll nicht auf die Platte warten.
     private readonly List<UserSession> sessions = [];
     private readonly FileService metadata;
-    /// <summary>Tests: Ersetzen der Kontendatei mit scheiternden Dateioperationen (Review #862, Befund 4).</summary>
+    /// <summary>Eigener Dateidienst fuer die Vormerkung beim Umbenennen, damit Fehler beim Ersetzen der Kontendatei sie nicht treffen.</summary>
+    private readonly FileService renameMarker;
+    /// <summary>
+    /// Dateidienst des Sicherheitsverzeichnisses ohne Rechtepruefung: fuer Tests (Review #862, Befund 4) und fuer Systemdateien
+    /// neben der Kontendatei, etwa .zehos-login.conf der Anmeldeeinstellungen.
+    /// </summary>
     internal FileService MetadataFiles => metadata;
     // Zuletzt geladener oder gespeicherter Inhalt beider Dateien (null: fehlt); Vergleich nach einem gescheiterten Speichern (WriteFailed).
     private string? storedAccounts;
@@ -111,11 +116,13 @@ internal sealed class AccountService
         Access = new FileAccessControl(root, comparison, pathGuard, tryBeginWrite) { IsCurrentAccount = IsCurrentAccount, IsAccountHome = IsAccountHome };
         this.securityDirectory = securityDirectory ?? Access.RootDirectory;
         metadata = new FileService(this.securityDirectory, pathGuard: pathGuard, directoryEntryLimit: directoryEntryLimit, tryBeginWrite: tryBeginWrite);
+        renameMarker = new FileService(this.securityDirectory, pathGuard: pathGuard, directoryEntryLimit: directoryEntryLimit, tryBeginWrite: tryBeginWrite);
         this.hasher = hasher;
         Access.Persist = () => Save();
         // Review #862, Befund 21: Die Zuordnung nach einem Programmlauf loest ein Programm aus, kein Benutzer. Auch ein Schreibfehler
         // (volle Platte) sperrt dabei nicht; FileAccessControl nimmt die neuen Eintraege zurueck (siehe Save).
         Access.PersistAdopted = () => Save(lockOnWriteFailure: false);
+        HomeFiles = home => new FileService(home, pathGuard: pathGuard, directoryEntryLimit: directoryEntryLimit, tryBeginWrite: tryBeginWrite);
     }
 
     public UserSession CreateSession()
@@ -140,6 +147,7 @@ internal sealed class AccountService
     {
         Lock();
         NeedsSetup = false;
+        RenameNotice = null;
         var read = metadata.ReadText(MetadataFile, allowMissing: true, MaximumMetadataLength);
         if (!read.IsOK()) return read.Status;
         if (read.Value == null)
@@ -180,6 +188,7 @@ internal sealed class AccountService
             if (commands.Value != null) RestoreCommands(commands.Value);
             storedAccounts = text;
             storedCommands = commands.Value;
+            ReconcileRename();
             return ResultErr.CreateSuccess();
         }
         catch (Exception exception) when (exception is FormatException or ArgumentException)
@@ -220,6 +229,373 @@ internal sealed class AccountService
             });
         };
     }
+
+    /// <summary>Name des angemeldeten Kontos fuer die Seite „Konto“ (#1032); null ohne Anmeldung oder ohne geladene Konten.</summary>
+    /// <remarks>Liest wie <see cref="LoginNames"/> ohne Sperre; Lock ersetzt das Woerterbuch nur.</remarks>
+    public string? OwnName(UserSession actor) => Own(actor)?.Name;
+
+    /// <summary>Benutzerverzeichnis des angemeldeten Kontos (#1032); null ohne Anmeldung oder ohne geladene Konten.</summary>
+    public string? OwnHome(UserSession actor) => Own(actor) is { } account ? Home(account.Name) : null;
+
+    /// <summary>Gesetzt (Kernel): Grund, aus dem ein Umbenennen gerade nicht geht (laufendes Programm, Dateiauftrag), sonst null.</summary>
+    /// <remarks>
+    /// Wird auf der Hauptschleife vor StorageLock gerufen, wo auch Programme und Dateiauftraege starten; zwischen Pruefung und Umzug
+    /// startet deshalb keiner. Ein laufendes Programm haelt Pfade im alten Verzeichnis offen (eingehaengtes ~/Downloads); nach dem Umzug
+    /// legte es unter dem alten Namen neue Ordner an. Eine Ausnahme sperrt (fail-closed).
+    /// </remarks>
+    public Func<string?>? RenameBlockedReason { get; set; }
+
+    /// <summary>Verschiebt ein Verzeichnis; fuer Tests ersetzbar (Fehler beim Umzug und beim Zurueckholen nachstellen).</summary>
+    internal Action<string, string> MoveDirectory { get; set; } = (from, to) => StorageLock.Run(() => Directory.Move(from, to));
+
+    /// <summary>Dateidienst ohne Rechtepruefung fuer Einstellungsdateien im Benutzerverzeichnis; fuer Tests ersetzbar.</summary>
+    internal Func<string, FileService> HomeFiles { get; set; }
+
+    private Account? Own(UserSession actor)
+    {
+        if (!IsReady || actor.UserId is not { } id) return null;
+        foreach (var account in accounts.Values)
+            if (account.Id == id) return account;
+        return null;
+    }
+
+    /// <summary>
+    /// Eigenes Kennwort aendern (#1032): prueft das alte Kennwort im Hintergrund wie <see cref="LoginWork"/> und rechnet den neuen Hash;
+    /// die Uebernahme laeuft unter StorageLock wie bei <see cref="PasswordWork"/>.
+    /// </summary>
+    public Func<Func<ResultErr>> ChangeOwnPasswordWork(UserSession actor, string oldPassword, string newPassword)
+    {
+        if (Own(actor) is not { } account) return () => FileAccessControl.Denied;
+        int generation = actor.Generation;
+        return () =>
+        {
+            if (!PasswordHasher.Verify(oldPassword, account.PasswordHash)) return WrongPassword;
+            string encoded;
+            try { encoded = hasher.Hash(newPassword); }
+            catch (ArgumentException exception)
+            {
+                string message = exception.Message;
+                return () => ResultErr.CreateFailure(ResultCode.InvalidArgument, message);
+            }
+            return () => StorageLock.Run(() =>
+            {
+                if (!StillSame(actor, account, generation)) return FileAccessControl.Denied();
+                using var writer = tryBeginWrite?.Invoke();
+                if (tryBeginWrite != null && writer == null) return WriteBlocked();
+                accounts[account.Name] = account with { PasswordHash = encoded };
+                return SaveOrUndo(() => accounts[account.Name] = account);
+            });
+        };
+    }
+
+    /// <summary>
+    /// Eigenes Konto umbenennen (#1032): Kennwort pruefen im Hintergrund, Umzug des Benutzerverzeichnisses, der Rechte und der Einstellungen
+    /// unter StorageLock. Jeder gescheiterte Schritt stellt den alten Stand her; nach Erfolg sind alle Sitzungen des Kontos abgemeldet.
+    /// </summary>
+    /// <remarks>
+    /// Der letzte Schritt (Rueckgabe des zweiten Delegaten) gehoert auf die Hauptschleife (<see cref="RenameBlockedReason"/>). Reihenfolge:
+    /// (1) Hintergrundbild in zehos-desktop.conf auf den neuen Pfad, (2) Verzeichnis umbenennen (nie Kopieren und Loeschen), (3) Konto und
+    /// Rechte im Speicher umstellen und die Kontendatei speichern. Erst (3) macht den Umzug gueltig; scheitert ein Schritt, werden die
+    /// vorigen rueckwaerts zurueckgenommen. Andere Daten tragen den Namen nicht: Rechte, App-Speicher (/save) und Freigaben haengen an der
+    /// Kennung, die bleibt.
+    /// </remarks>
+    public Func<Func<ResultErr>> RenameSelfWork(UserSession actor, string newName, string password)
+    {
+        if (Own(actor) is not { } account) return () => FileAccessControl.Denied;
+        if (CheckNewName(account, newName) is { } rejected) return () => () => rejected;
+        int generation = actor.Generation;
+        return () =>
+        {
+            if (!PasswordHasher.Verify(password, account.PasswordHash)) return WrongPassword;
+            return () =>
+            {
+                string? busy;
+                try { busy = RenameBlockedReason?.Invoke(); }
+                catch (Exception exception) { busy = "Pruefung laufender Programme fehlgeschlagen: " + exception.GetType().Name; }
+                if (busy != null) return ResultErr.CreateFailure(ResultCode.Failure, "Umbenennen gerade nicht moeglich: " + busy);
+                return StorageLock.Run(() => RenameLocked(actor, account, newName, generation));
+            };
+        };
+    }
+
+    private const string SettingsFile = ProjektZeh.Graphics.DesktopPreferences.FileName;
+
+    private ResultErr RenameLocked(UserSession actor, Account account, string newName, int generation)
+    {
+        if (!StillSame(actor, account, generation)) return FileAccessControl.Denied();
+        if (CheckNewName(account, newName) is { } rejected) return rejected;
+        using var writer = tryBeginWrite?.Invoke();
+        if (tryBeginWrite != null && writer == null) return WriteBlocked();
+        string oldHome = Home(account.Name), newHome = Home(newName);
+        // Offene Ruecknahmen und laufende Kopien tragen Pfade im alten Verzeichnis, die beim Umschluesseln verloren gingen.
+        if (Access.HasPendingRevocations || Access.CopiesInto(oldHome))
+            return ResultErr.CreateFailure(ResultCode.Failure, "Umbenennen gerade nicht moeglich: Dateivorgaenge sind noch offen. Spaeter erneut versuchen.");
+
+        // Topologie wie bei der Anlage: home und beide Verzeichnisse nur echte Verzeichnisse oder fehlend, nichts ueber Links oder Mounts.
+        var homes = DirectoryOrMissing(Path.Combine(Access.RootDirectory, "home"));
+        if (!homes.IsOK()) return homes.Status;
+        var source = DirectoryOrMissing(oldHome);
+        if (!source.IsOK()) return source.Status;
+        var target = DirectoryOrMissing(newHome);
+        if (!target.IsOK() || target.Value || Access.IsTaken(newHome))
+            return ResultErr.CreateFailure(ResultCode.InvalidArgument, $"cause='TargetExists' message='Es gibt schon einen Eintrag {newHome}; nichts geaendert.'");
+        bool moveHome = source.Value;
+        // Review #1032 P2 (b): Ein Mount auf oder unter dem alten Verzeichnis (z. B. ein eingehaengter Ordner) haengt am alten Pfad;
+        // nach dem Umbenennen zeigte er ins Leere oder legte den alten Pfad neu an. Der Pfadwaechter prueft nur home und die beiden
+        // Verzeichnisse selbst, nicht was darunter eingehaengt ist.
+        if (moveHome && (MountBelow?.Invoke(oldHome) ?? MountBelow?.Invoke(newHome)) is { } mount)
+            return ResultErr.CreateFailure(ResultCode.Failure, $"Umbenennen gerade nicht moeglich: {mount} ist eingehaengt; nichts geaendert.");
+
+        // Review #1032 P2 (a): Vormerkung vor dem ersten Schreiben im Verzeichnis. Faellt der Strom zwischen Schritt 1 und dem
+        // Speichern in Schritt 3 aus, gleicht Load mit ihr ab (ReconcileRename). Ohne Verzeichnis gibt es nichts abzugleichen:
+        // Schritt 3 allein ersetzt die Kontendatei als Ganzes.
+        if (moveHome)
+        {
+            var marked = renameMarker.WriteText(RenameMarkerFile, RenameMarkerHeader + account.Id + "|" + account.Name + "|" + newName + "\n");
+            if (!marked.IsOK())
+            {
+                DropRenameMarker();
+                return marked;
+            }
+        }
+
+        // Schritt 1: Hintergrundbild. Die Datei liegt im alten Verzeichnis und zieht in Schritt 2 mit.
+        string? settingsBefore = null;
+        FileService? settings = null;
+        if (moveHome)
+        {
+            settings = HomeFiles(oldHome);
+            var read = settings.ReadText(SettingsFile, allowMissing: true);
+            if (!read.IsOK()) return Unmarked(read.Status);
+            if (read.Value != null)
+            {
+                var rebased = ProjektZeh.Graphics.DesktopSettings.RebaseImage(read.Value, oldHome, newHome, Access.Comparison);
+                if (!rebased.IsOK()) return Unmarked(rebased.Status);
+                if (rebased.Value != null)
+                {
+                    var written = settings.WriteText(SettingsFile, rebased.Value, FileService.MaximumTextLength, out ReplaceState state);
+                    if (!written.IsOK() && state != ReplaceState.Committed)
+                    {
+                        if (state != ReplaceState.Unchanged) RestoreSettings(settings, read.Value);
+                        return Unmarked(written);
+                    }
+                    settingsBefore = read.Value;
+                }
+            }
+        }
+
+        // Schritt 2: Verzeichnis umbenennen.
+        if (moveHome)
+        {
+            try { MoveDirectory(oldHome, newHome); }
+            catch (Exception exception) when (FileErrors.IsFileError(exception))
+            {
+                string undone = settingsBefore == null ? "" : RestoreSettings(settings!, settingsBefore);
+                DropRenameMarker();
+                return ResultErr.CreateFailure(ResultCode.Failure,
+                    $"cause='HomeMoveFailed' message='Verzeichnis nicht umbenannt ({exception.GetType().Name}); nichts geaendert.{undone}'");
+            }
+        }
+
+        // Schritt 3: Konto und Rechte umstellen und speichern; erst das macht den Umzug gueltig.
+        string? fileBefore = storedAccounts;
+        accounts.Remove(account.Name);
+        accounts.Add(newName, account with { Name = newName });
+        Action undoRights = Access.MoveTree(oldHome, newHome);
+        var saved = Save();
+        if (!saved.IsOK())
+        {
+            // Sauber gescheitert (Verwaltung offen): Speicher zuruecknehmen. Sonst hat Save gesperrt; dann zaehlt, was auf der Platte steht.
+            bool unchanged = Access.IsReady;
+            if (unchanged)
+            {
+                undoRights();
+                accounts.Remove(newName);
+                accounts.Add(account.Name, account);
+            }
+            else
+            {
+                var read = metadata.ReadText(MetadataFile, allowMissing: true, MaximumMetadataLength);
+                unchanged = read.IsOK() && string.Equals(read.Value, fileBefore, StringComparison.Ordinal);
+            }
+            if (!unchanged)
+                return ResultErr.CreateFailure(saved.Code, saved.Message +
+                    $" Kontendatei unklar; das Verzeichnis liegt unter {(moveHome ? newHome : oldHome)}. Konten gesperrt, Recovery noetig.");
+            if (moveHome)
+            {
+                try { MoveDirectory(newHome, oldHome); }
+                catch (Exception exception) when (FileErrors.IsFileError(exception))
+                {
+                    // Die Kontendatei nennt weiter den alten Namen, das Verzeichnis liegt unter dem neuen: Daten bleiben, aber nicht erreichbar.
+                    Lock();
+                    return ResultErr.CreateFailure(ResultCode.Failure, saved.Message +
+                        $" Zurueckbenennen gescheitert ({exception.GetType().Name}); Daten liegen unter {newHome}. Konten gesperrt.");
+                }
+                if (settingsBefore != null)
+                {
+                    string undone = RestoreSettings(HomeFiles(oldHome), settingsBefore);
+                    DropRenameMarker();
+                    return ResultErr.CreateFailure(saved.Code, saved.Message + undone);
+                }
+            }
+            DropRenameMarker();
+            return saved;
+        }
+        // Gespeichert: Die Kontendatei nennt den neuen Namen. Bleibt die Vormerkung liegen (Loeschen scheitert), erkennt Load das.
+        DropRenameMarker();
+
+        // Alle Sitzungen dieses Kontos tragen Name und Verzeichnis von vorher.
+        lock (sessions)
+            foreach (var session in sessions)
+                if (session.UserId == account.Id) session.Logout();
+        if (actor.UserId == account.Id) actor.Logout();
+        return ResultErr.CreateSuccess();
+    }
+
+    /// <summary>Vormerkung eines Umbenennens (Review #1032 P2 a) neben der Kontendatei: Kennung, alter und neuer Name.</summary>
+    internal const string RenameMarkerFile = ".zehos-rename.pending";
+    private const string RenameMarkerHeader = "ZEHOS-RENAME-1\n";
+
+    /// <summary>Gesetzt (Kernel): erster Mountpunkt auf oder unter dem Pfad, sonst null. Nur unter StorageLock.</summary>
+    public Func<string, string?>? MountBelow { get; set; }
+
+    private ResultErr Unmarked(ResultErr result)
+    {
+        DropRenameMarker();
+        return result;
+    }
+
+    /// <summary>Scheitert das Loeschen, bleibt die Vormerkung; Load gleicht sie dann gegen den gespeicherten Stand ab (harmlos).</summary>
+    private void DropRenameMarker() => renameMarker.DeleteFile(RenameMarkerFile);
+
+    /// <summary>
+    /// Review #1032 P2 (a), beim Laden nach Stromausfall: Massgeblich ist die Kontendatei. Nennt sie fuer die Kennung schon den neuen
+    /// Namen, war das Umbenennen fertig. Nennt sie den alten, wird zurueckgerollt: das Verzeichnis unter dem neuen Namen wieder unter
+    /// den alten (nur wenn der alte fehlt und kein Recht am neuen Pfad haengt) und das Hintergrundbild zurueck auf den alten Pfad.
+    /// Liegen beide Verzeichnisse vor, bleibt alles stehen: Das FAT-Umbenennen in Cosmos legt erst den neuen Eintrag an und loescht
+    /// dann den alten (FatInodeOperations.Rename); nach Ausfall dazwischen zeigen beide auf dieselben Cluster, und Loeschen eines der
+    /// beiden zerstoerte die Daten. Die Vormerkung bleibt dann fuer die Hand des Administrators liegen, RenameNotice warnt davor, und
+    /// ein neues Umbenennen auf den Namen scheitert an der Zielpruefung. Bleibt die Vormerkung aus anderem Grund liegen (Sperre,
+    /// E/A-Fehler), steht der Grund ebenfalls in RenameNotice. Nur unter StorageLock, nach erfolgreichem Laden.
+    /// </summary>
+    private void ReconcileRename()
+    {
+        RenameNotice = null;
+        var read = renameMarker.ReadText(RenameMarkerFile, allowMissing: true);
+        if (!read.IsOK())
+        {
+            RenameNotice = $"Vormerkung {RenameMarkerFile} nicht lesbar ({read.Status.Message}); Umbenennen nicht abgeglichen.";
+            return;
+        }
+        if (read.Value == null) return;
+        string[] parts = read.Value.StartsWith(RenameMarkerHeader, StringComparison.Ordinal)
+            ? read.Value[RenameMarkerHeader.Length..].TrimEnd('\n').Split('|') : [];
+        Account? account = null;
+        if (parts.Length == 3 && ValidName(parts[1]) && ValidName(parts[2]))
+            foreach (var candidate in accounts.Values)
+                if (candidate.Id == parts[0]) account = candidate;
+        if (account == null || !string.Equals(account.Name, parts[1], StringComparison.Ordinal))
+        {
+            // Unlesbar, Konto weg oder schon unter dem neuen Namen gespeichert: nichts zurueckzunehmen.
+            DropRenameMarker();
+            return;
+        }
+        string oldHome = Home(parts[1]), newHome = Home(parts[2]);
+        string pending = $"Umbenennen {parts[1]} -> {parts[2]} nicht abgeglichen";
+        // Review #1032 P3: dieselben Sperren wie jede andere Mutation; der Abgleich holt das beim naechsten Laden nach.
+        if (MutationBlocked() is { } blocked)
+        {
+            RenameNotice = $"{pending}: {blocked}";
+            return;
+        }
+        using var writer = tryBeginWrite?.Invoke();
+        if (tryBeginWrite != null && writer == null)
+        {
+            RenameNotice = pending + ": Schreiben gerade gesperrt; naechstes Laden versucht es erneut.";
+            return;
+        }
+        var source = DirectoryOrMissing(oldHome);
+        var target = DirectoryOrMissing(newHome);
+        if (!source.IsOK() || !target.IsOK())
+        {
+            RenameNotice = $"{pending}: {(source.IsOK() ? target.Status.Message : source.Status.Message)}";
+            return;
+        }
+        if (source.Value && target.Value)
+        {
+            // Review #1032 P2: Auf FAT ist das kein Doppel, sondern ein zweiter Verzeichniseintrag auf dieselben Cluster. Loeschen
+            // eines der beiden Namen gibt die Cluster frei und zerstoert die Daten des Kontos. Ohne Cosmos-Funktion, die nur einen
+            // Eintrag entfernt, ohne Cluster freizugeben, gibt es keine sichere Aufloesung; deshalb nur laut melden.
+            RenameNotice = $"{oldHome} und {newHome} sind nach einem Stromausfall beim Umbenennen moeglicherweise DERSELBE Ordner " +
+                $"(FAT-Alias, Konto {parts[1]}). {newHome} NICHT loeschen und nicht leeren: das loescht die Daten von {parts[1]}. " +
+                $"Vormerkung {RenameMarkerFile} bleibt; Aufloesung nur von Hand nach Sicherung.";
+            return;
+        }
+        if (target.Value)
+        {
+            if (Access.IsTaken(newHome) || MountBelow?.Invoke(newHome) != null)
+            {
+                RenameNotice = $"{pending}: {newHome} ist vergeben oder eingehaengt; Daten von {parts[1]} liegen unter {newHome}.";
+                return;
+            }
+            try { MoveDirectory(newHome, oldHome); }
+            catch (Exception exception) when (FileErrors.IsFileError(exception))
+            {
+                RenameNotice = $"{pending}: Zurueckbenennen gescheitert ({exception.GetType().Name}); Daten von {parts[1]} liegen unter {newHome}.";
+                return;
+            }
+        }
+        else if (!source.Value)
+        {
+            DropRenameMarker();
+            return;
+        }
+        // Schritt 1 zuruecknehmen; RebaseImage aendert nur ein Bild, das unter dem neuen Pfad liegt.
+        var settings = HomeFiles(oldHome);
+        var text = settings.ReadText(SettingsFile, allowMissing: true);
+        string? failed = text.IsOK() ? null : text.Status.Message;
+        if (failed == null && text.Value != null)
+        {
+            var rebased = ProjektZeh.Graphics.DesktopSettings.RebaseImage(text.Value, newHome, oldHome, Access.Comparison);
+            if (rebased.IsOK() && rebased.Value != null && settings.WriteText(SettingsFile, rebased.Value) is { } written && !written.IsOK())
+                failed = written.Message;
+        }
+        if (failed != null)
+        {
+            RenameNotice = $"{pending}: zehos-desktop.conf von {parts[1]} nicht zurueckgesetzt ({failed}); Daten liegen unter {oldHome}.";
+            return;
+        }
+        DropRenameMarker();
+    }
+
+    /// <summary>
+    /// Review #1032 P2: Ergebnis des letzten Abgleichs, wenn eine Vormerkung offen bleibt (sonst null). Der Kernel schreibt es nach
+    /// jedem Laden als Fehler ins Systemprotokoll, beim Boot zusaetzlich auf die Konsole; `user list` zeigt es Administratoren.
+    /// </summary>
+    public string? RenameNotice { get; private set; }
+
+    /// <summary>Schreibt die alte Einstellungsdatei zurueck; liefert einen Zusatz fuer die Meldung, wenn das nicht gelingt.</summary>
+    private static string RestoreSettings(FileService settings, string text) =>
+        settings.WriteText(SettingsFile, text).IsOK() ? "" :
+            " Hinweis: zehos-desktop.conf zeigt auf den neuen Pfad; das eigene Hintergrundbild muss neu gewaehlt werden.";
+
+    private bool StillSame(UserSession actor, Account account, int generation) =>
+        IsReady && actor.UserId == account.Id && actor.Generation == generation &&
+        accounts.TryGetValue(account.Name, out var current) && ReferenceEquals(current, account);
+
+    /// <summary>Gueltig, nicht vergeben (ohne Ruecksicht auf Gross-/Kleinschreibung wie bei der Anlage), Platz fuer das Konto.</summary>
+    private ResultErr? CheckNewName(Account account, string newName)
+    {
+        if (!ValidName(newName))
+            return ResultErr.CreateFailure(ResultCode.InvalidArgument, "Ungueltiger Name: 1 bis 32 Zeichen aus A-Z, a-z, 0-9, _ und -.");
+        if (string.Equals(newName, account.Name, StringComparison.OrdinalIgnoreCase))
+            return ResultErr.CreateFailure(ResultCode.InvalidArgument, "Der neue Name muss sich nicht nur in Gross-/Kleinschreibung unterscheiden.");
+        if (accounts.ContainsKey(newName))
+            return ResultErr.CreateFailure(ResultCode.InvalidArgument, "Der Name ist schon vergeben.");
+        return null;
+    }
+
+    private static ResultErr WrongPassword() => ResultErr.CreateFailure(ResultCode.Failure, "Kennwort falsch; nichts geaendert.");
 
     /// <summary>Loescht ein fremdes Konto; seine Eintraege gehen an den ausfuehrenden Administrator.</summary>
     public ResultErr DeleteUser(UserSession actor, string name) => StorageLock.Run(() =>
@@ -427,8 +803,36 @@ internal sealed class AccountService
         if (!IsAdmin(actor)) return [];
         var result = new List<string>();
         foreach (var account in accounts.Values) result.Add($"{account.Name} {account.Id} {(account.Administrator ? "admin" : "user")}");
+        if (RenameNotice != null) result.Add("WARNUNG: " + RenameNotice);
         return result.ToArray();
     }
+
+    /// <summary>Kontonamen fuer die Auswahl im Anmeldefenster, ohne Anmeldung lesbar; keine Ids, keine Rollen.</summary>
+    /// <remarks>
+    /// Entscheidung E1 des Anmeldebildschirm-Plans: Am Desktop entfaellt damit der Schutz vor dem Erraten von Namen, den
+    /// LoginWork fuer die Textshell weiter bietet. Liest wie die Hauptschleife ohne Sperre; Lock ersetzt das Woerterbuch nur.
+    /// </remarks>
+    public string[] LoginNames()
+    {
+        if (!IsReady) return [];
+        var current = accounts;
+        var names = new List<string>(current.Count);
+        foreach (var account in current.Values) names.Add(account.Name);
+        names.Sort(StringComparer.OrdinalIgnoreCase);
+        return names.ToArray();
+    }
+
+    /// <summary>Ob dieses Konto den Muenzwurf anbieten darf (E3 b: kein Administrator).</summary>
+    public bool AllowsCoinLogin(string name) => IsReady && accounts.TryGetValue(name, out var account) && !account.Administrator;
+
+    /// <summary>Meldet nach gewonnenem Muenzwurf ohne Kennwort an; verweigert alles, was AllowsCoinLogin verweigert.</summary>
+    /// <remarks>Wie der letzte Schritt von LoginWork unter StorageLock, damit ein gleichzeitiges Sperren oder Loeschen gewinnt.</remarks>
+    public ResultErr CoinLogin(UserSession session, string name) => StorageLock.Run(() =>
+    {
+        if (session.UserId != null || !AllowsCoinLogin(name) || !accounts.TryGetValue(name, out var account)) return FileAccessControl.Denied();
+        session.Login(account.Id, account.Name, account.Administrator, Home(account.Name));
+        return ResultErr.CreateSuccess();
+    });
 
     /// <summary>
     /// Kurzer Grund fuer die Anzeige gesperrter Konten, einmal je Load/Lock ausgewertet (kein Speichersperre-Zugriff je Bild).

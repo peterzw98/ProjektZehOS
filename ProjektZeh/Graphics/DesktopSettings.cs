@@ -17,11 +17,14 @@ internal sealed record DesktopSettings
     public int Width { get; init; }
     public int Height { get; init; }
     public bool DisplayConfirmed { get; init; }
+    /// <summary>Gesamtlautstaerke 0..100 und Stumm (Seite "Ton").</summary>
+    public int Volume { get; init; } = 80;
+    public bool Muted { get; init; }
     public const int MaximumShortcuts = 32;
     /// <summary>Namen der Desktopverknuepfungen; <see langword="null"/> bedeutet die eingebaute Standardauswahl.</summary>
     public string[]? Shortcuts { get; init; }
 
-    public string Serialize() => $"version=2\ndark={Dark}\naccent={Accent}\nwallpaper={Wallpaper}\nimage={Image}\n" +
+    public string Serialize() => $"version=2\ndark={Dark}\naccent={Accent}\nwallpaper={Wallpaper}\nimage={Image}\nvolume={Volume}\nmuted={Muted}\n" +
         (DisplayConfirmed && DisplayMode.IsSupportedSize(Width, Height) ? $"displayConfirmed=True\nwidth={Width}\nheight={Height}\n" : "") +
         (Shortcuts == null ? "" : $"shortcuts={string.Join('|', Shortcuts)}\n");
 
@@ -44,6 +47,8 @@ internal sealed record DesktopSettings
                 case "wallpaper" when int.TryParse(data, out int wallpaper) && wallpaper is >= 0 and <= CustomWallpaper:
                     value = value with { Wallpaper = wallpaper }; break;
                 case "image" when data.Length <= MaximumImageLength: value = value with { Image = data }; break;
+                case "volume" when int.TryParse(data, out int volume) && volume is >= 0 and <= 100: value = value with { Volume = volume }; break;
+                case "muted" when bool.TryParse(data, out bool muted): value = value with { Muted = muted }; break;
                 case "width" when int.TryParse(data, out int parsed): width = parsed; break;
                 case "height" when int.TryParse(data, out int parsed): height = parsed; break;
                 case "displayConfirmed" when bool.TryParse(data, out bool parsed): confirmed = parsed; break;
@@ -56,12 +61,38 @@ internal sealed record DesktopSettings
         // Alte Dateien enthalten auch ungefragt gespeicherte Standardaufloesungen und gelten daher nicht als bestaetigt.
         return confirmed && DisplayMode.IsSupportedSize(width, height) ? value with { Width = width, Height = height, DisplayConfirmed = true } : value;
     }
+
+    /// <summary>
+    /// #1032, Umbenennen eines Kontos: Das eigene Hintergrundbild steht mit absolutem Pfad in der Datei. Liegt es im alten
+    /// Benutzerverzeichnis, zeigt die Zeile danach in das neue; alle anderen Zeilen bleiben Zeichen fuer Zeichen. Ergebnis null: nichts zu
+    /// aendern. Fehler, wenn der neue Pfad laenger als <see cref="MaximumImageLength"/> wuerde (Parse verwuerfe ihn sonst still).
+    /// </summary>
+    public static ResultObject<string?> RebaseImage(string text, string oldHome, string newHome, StringComparison comparison)
+    {
+        string[] lines = text.Split('\n');
+        bool changed = false;
+        for (int i = 0; i < lines.Length; i++)
+        {
+            int separator = lines[i].IndexOf('=');
+            if (separator < 0 || lines[i][..separator].Trim() != "image") continue;
+            string image = lines[i][(separator + 1)..].Trim();
+            bool inside = string.Equals(image, oldHome, comparison) || image.StartsWith(oldHome + "/", comparison);
+            if (!inside) continue;
+            string rebased = newHome + image[oldHome.Length..];
+            if (rebased.Length > MaximumImageLength)
+                return ResultObjectFactory.CreateFailure<string?>(ResultCode.InvalidArgument,
+                    "Der Pfad des Hintergrundbilds wuerde mit dem neuen Namen zu lang; anderes Bild waehlen oder kuerzeren Namen nehmen.");
+            lines[i] = "image=" + rebased;
+            changed = true;
+        }
+        return ResultObjectFactory.CreateSuccess<string?>(changed ? string.Join('\n', lines) : null);
+    }
 }
 
 internal sealed class DesktopPreferences
 {
     public const int MaximumImageBytes = 16 * 1024 * 1024;
-    private const string FileName = "zehos-desktop.conf";
+    public const string FileName = "zehos-desktop.conf";
     private readonly FileService files;
     public DesktopSettings Settings { get; private set; } = new();
     public WallpaperImage? CustomImage { get; private set; }

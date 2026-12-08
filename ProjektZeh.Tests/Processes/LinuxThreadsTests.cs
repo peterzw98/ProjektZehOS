@@ -200,7 +200,7 @@ public sealed class LinuxThreadsTests
     [DataRow(1152UL, 128UL, 512UL, DisplayName = "genau an der Untergrenze")]
     [DataRow(1154UL, 128UL, 513UL, DisplayName = "erster Wert darüber")]
     [DataRow(2521UL, 128UL, 1196UL, DisplayName = "VM mit 2560 MiB")]
-    [DataRow(4096UL, 128UL, 1984UL, DisplayName = "VM mit 6144 MiB, 4096 nutzbar")]
+    [DataRow(4096UL, 128UL, 1984UL, DisplayName = "4096 MiB nutzbar")]
     [DataRow(65536UL, 128UL, 32704UL, DisplayName = "64 GiB")]
     [DataRow(0UL, 0UL, 512UL, DisplayName = "kein Speicher gemeldet")]
     [DataRow(64UL, 64UL, 512UL, DisplayName = "nur Reserve")]

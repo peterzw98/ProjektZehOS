@@ -56,6 +56,10 @@ Die ZehOS-Version entsteht beim Bau aus Git: `<ZehOSVersionPrefix>.<ZehOSPatchBa
 
 Der erste Befehl erzeugt `ProjektZeh\output-x64\ProjektZeh.iso`. Für einen Start ohne grafisches QEMU-Fenster kann `cosmos run` vor `--` mit `--headless` ausgeführt werden. Die eigentliche Konsole wird dann nicht angezeigt, weil sie auf dem Framebuffer gezeichnet wird.
 
+### Ton
+
+Der Kernel spielt über Intel HDA (`HdAudioDriver`). `scripts/start-qemu.ps1` hängt `intel-hda` und `hda-duplex` an jeden Start; hörbar wird es mit `-AudioBackend` (unter Windows `dsound`), sonst bleibt QEMU stumm. Ohne Audiogerät startet ZehOS ohne Ton und meldet das im Systemlog. Bedienung: Lautsprechersymbol in der Taskleiste (Regler und „Stumm“, Rechtsklick öffnet Einstellungen → Ton), dort auch „Testton“ und die Lautstärke je Programm; in der Shell `audio [status | volume <0-100> | mute on|off | test]`. Native Programme erreichen den Ton über `/dev/dsp` und SDL3 ([PAKETE_ERSTELLEN](docs/PAKETE_ERSTELLEN.md#ton)). **VMware:** noch ohne Ton ([#1093](https://github.com/peterzw98/ProjektZehOS/issues/1093)); `start-vmware.ps1` setzt `hdaudio`, ein Lauf ist nicht belegt. Gastprobe: `scripts/test-audio-guest.py`.
+
 ### Gastproben
 
 Proben bauen den Kernel mit einer Konstante und melden Ergebnisse seriell; die Skripte unter `scripts/` starten das ISO plattenlos unter QEMU. Die SMP-Probe (E6-D) prüft auf mehreren CPUs Zähler, Parallelität, Migration, Sperren, Warten mit Frist (`timedwait`), GC und Threadstart/-ende:
@@ -82,7 +86,7 @@ Erwartet werden mindestens fünf `tick`-Zeilen vor dem Fehler, danach `System ha
 
 > **Entwurf zu E7-F (#399).** Gilt nur für den Integrationsbranch `task/mc-e5-smp` (Cosmos-Pin `3.0.97-zehos.6-smp.13`), nicht für `master`. E7-A (#564), E7-E (#566, #657) und der Pin smp.13 (#678) sind dort gemergt; offen bleiben die Handtests (VMware, WHPX, echte Hardware), die einmal als Gesamttest in #610 laufen.
 
-- **Parameter der VM:** `ZEHOS_QEMU_SMP` (z. B. `4`, `4,cores=2,threads=2`) setzt `-smp` für `scripts/start-qemu.ps1` (dort auch `-Smp`) und die Testskripte; leer bleibt die QEMU-Vorgabe. VMware: `scripts/start-vmware.ps1 -Cpus <n>` (Standard 1).
+- **Parameter der VM:** `ZEHOS_QEMU_SMP` (z. B. `4`, `4,cores=2,threads=2`) setzt `-smp` für `scripts/start-qemu.ps1` (dort auch `-Smp`) und die Testskripte; leer bleibt die QEMU-Vorgabe. Unter Windows beschleunigt `start-qemu.ps1` ohne `-Smp` und ohne `-WaitForDebugger` mit WHPX (sonst Software-Nachbildung). VMware: `scripts/start-vmware.ps1 -Cpus <n>` (Standard 1).
 - **Kernel-Schalter** `zehos.cpus=<n>` und `zehos.smt=off` stehen in der [Entwicklungsanleitung](docs/handbuch/ENTWICKLUNG.md#kommandozeilenschalter-des-kernels). Seit E7-A (#564, gemergt auf `task/mc-e5-smp`) laufen auch Oberfläche und Hauptschleife auf den Compute-CPUs (Doom `full` mit `2`, `4`, `4,cores=2,threads=2` und `8,cores=4,threads=2` bestanden, Quelle PR #564); ohne `-smp` oder mit `zehos.cpus=1` bleibt alles auf CPU 0, der Recovery-Pfad bleibt auf CPU 0.
 - **Diagnose:** `tasks scheduler` und der Taskmanager (Abschnitt System) zeigen die CPU-Topologie; die Bootzeile nennt `CPUs online=<n>` und den Hyperthreading-Zustand. Mit E7-A nennt die Bootzeile zusätzlich „Oberflaeche und Worker auf CPU …“ (Quelle PR #564). `Environment.ProcessorCount` wird von CoreLib vor jedem ZehOS-Code gelesen und bleibt dabei: Anzahl der CPUs ohne CPU 0 (4 CPUs: 3, 1 CPU: 1; Probe zu Issue #662).
 - **Gastproben:** `SMP_PROBE` (Abschnitt Gastproben oben); Doom, Isolation, Netz und Speicher laufen mit `ZEHOS_QEMU_SMP=4` (Zahlen in [COSMOS_SUPPORT](docs/COSMOS_SUPPORT.md#mehrere-cpus-smp-stand-und-grenzen-entwurf-e7-f-25-november-2026)).

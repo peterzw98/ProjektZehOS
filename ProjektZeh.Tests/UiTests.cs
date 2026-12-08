@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ProjektZeh.Graphics;
 using ProjektZeh.Input;
@@ -241,5 +242,111 @@ public sealed class UiTests
         (string first, string second) = UiTileGrid.Wrap("Es laeuft bereits eine Paket-App; zuerst beenden.", 34);
         Assert.AreEqual("Es laeuft bereits eine Paket-App;", first);
         Assert.AreEqual("zuerst beenden.", second);
+    }
+
+    private static (UiPanel Panel, UiSlider Slider, List<int> Changes) Slider(int value = 0, bool enabled = true)
+    {
+        var slider = new UiSlider { Bounds = new(10, 10, 101, 20), Value = value, Enabled = enabled };
+        var changes = new List<int>();
+        slider.Changed = changes.Add;
+        var panel = new UiPanel(); panel.Add(slider); panel.Focus(slider);
+        return (panel, slider, changes);
+    }
+
+    [TestMethod]
+    public void Slider_KnobAtZeroAndHundred_StaysInsideBounds()
+    {
+        foreach (int value in new[] { 0, 100 })
+        {
+            var (_, slider, _) = Slider(value);
+            var pixels = new int[130 * 40];
+            slider.Draw(new PixelSurface(130, 40, pixels), new UiPainter(new byte[4096], 8, 16), 0, 0, false);
+            for (int y = 0; y < 40; y++)
+                for (int x = 0; x < 130; x++)
+                    if (pixels[y * 130 + x] != 0)
+                        Assert.IsTrue(x >= 10 && x < 111, $"Wert {value}: Pixel bei x={x} liegt ausserhalb von 10..110.");
+        }
+    }
+
+    private static InputEvent Key(PhysicalKey key) => new(InputEventType.KeyDown, KeyCode: (byte)key);
+
+    [TestMethod]
+    public void Slider_ClickMiddle_Sets50()
+    {
+        var (panel, slider, changes) = Slider();
+        panel.Handle(new(InputEventType.PointerDown, X: 60, Y: 20, Button: PointerButtons.Left));
+        panel.Handle(new(InputEventType.PointerUp, X: 60, Y: 20, Button: PointerButtons.Left));
+        Assert.AreEqual(50, slider.Value);
+        CollectionAssert.AreEqual(new[] { 50 }, changes);
+    }
+
+    [TestMethod]
+    public void Slider_DragBeyondRight_Clamps100()
+    {
+        var (panel, slider, changes) = Slider();
+        panel.Handle(new(InputEventType.PointerDown, X: 10, Y: 20, Button: PointerButtons.Left));
+        panel.Handle(new(InputEventType.PointerMove, X: 35, Y: 50));
+        Assert.AreEqual(25, slider.Value);
+        panel.Handle(new(InputEventType.PointerMove, X: 500, Y: 50));
+        panel.Handle(new(InputEventType.PointerUp, X: 500, Y: 50, Button: PointerButtons.Left));
+        Assert.AreEqual(100, slider.Value);
+        panel.Handle(new(InputEventType.PointerMove, X: 10, Y: 20));
+        Assert.AreEqual(100, slider.Value);
+        CollectionAssert.AreEqual(new[] { 25, 100 }, changes);
+    }
+
+    [TestMethod]
+    public void Slider_ArrowRight_Adds5()
+    {
+        var (panel, slider, _) = Slider(40);
+        panel.Handle(Key(PhysicalKey.Right));
+        Assert.AreEqual(45, slider.Value);
+        slider.Focused = false;
+        slider.Handle(Key(PhysicalKey.Right));
+        Assert.AreEqual(45, slider.Value);
+    }
+
+    [TestMethod]
+    public void Slider_ArrowLeftAtZero_StaysZero()
+    {
+        var (panel, slider, changes) = Slider(3);
+        panel.Handle(Key(PhysicalKey.Left));
+        panel.Handle(Key(PhysicalKey.Left));
+        Assert.AreEqual(0, slider.Value);
+        CollectionAssert.AreEqual(new[] { 0 }, changes);
+    }
+
+    [TestMethod]
+    public void Slider_HomeEnd()
+    {
+        var (panel, slider, _) = Slider(40);
+        panel.Handle(Key(PhysicalKey.End));
+        Assert.AreEqual(100, slider.Value);
+        panel.Handle(Key(PhysicalKey.Home));
+        Assert.AreEqual(0, slider.Value);
+    }
+
+    [TestMethod]
+    public void Slider_Disabled_Ignores()
+    {
+        var (_, slider, changes) = Slider(40, enabled: false);
+        slider.Focused = true;
+        slider.Handle(new(InputEventType.PointerDown, X: 60, Y: 20, Button: PointerButtons.Left));
+        slider.Handle(new(InputEventType.PointerMove, X: 100, Y: 20));
+        slider.Handle(Key(PhysicalKey.End));
+        Assert.AreEqual(40, slider.Value);
+        Assert.AreEqual(0, changes.Count);
+    }
+
+    [TestMethod]
+    public void Slider_SameValue_DoesNotRaiseChanged()
+    {
+        var (panel, slider, changes) = Slider(100);
+        slider.Value = 100;
+        slider.Value = 250;
+        panel.Handle(Key(PhysicalKey.End));
+        panel.Handle(new(InputEventType.PointerDown, X: 110, Y: 20, Button: PointerButtons.Left));
+        Assert.AreEqual(100, slider.Value);
+        Assert.AreEqual(0, changes.Count);
     }
 }

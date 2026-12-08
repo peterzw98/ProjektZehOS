@@ -207,6 +207,40 @@ internal sealed class FileAccessControl
         return () => { foreach (var (path, rights) in replaced) entries[path] = rights; };
     }
 
+    /// <summary>
+    /// #1032, Umbenennen eines Kontos: schluesselt den Eintrag von <paramref name="folder"/> und alle darunter auf <paramref name="target"/>
+    /// um (Eigentuemer und Freigaben bleiben, sie haengen an Kennungen, nicht an Namen). Eintraege auf oder unter dem Ziel koennen nur
+    /// verwaist sein, weil der Aufrufer vorher prueft, dass das Ziel fehlt; sie werden ersetzt. Speichert nicht. Die Ruecknahme stellt
+    /// beide Mengen wieder her.
+    /// </summary>
+    internal Action MoveTree(string folder, string target)
+    {
+        var displaced = new List<(string Path, FilePermissions Rights)>();
+        var moved = new List<(string Path, FilePermissions Rights)>();
+        foreach (string path in new List<string>(entries.Keys))
+            if (IsOrIsBelow(path, target)) { displaced.Add((path, entries[path])); entries.Remove(path); }
+        foreach (string path in new List<string>(entries.Keys))
+            if (IsOrIsBelow(path, folder)) { moved.Add((path, entries[path])); entries.Remove(path); }
+        foreach (var (path, rights) in moved) entries[target + path[folder.Length..]] = rights;
+        return () =>
+        {
+            foreach (var (path, _) in moved) entries.Remove(target + path[folder.Length..]);
+            foreach (var (path, rights) in moved) entries[path] = rights;
+            foreach (var (path, rights) in displaced) entries[path] = rights;
+        };
+    }
+
+    /// <summary>Gibt es Kopien, deren Ziel auf oder unter <paramref name="folder"/> liegt? Nur unter StorageLock.</summary>
+    internal bool CopiesInto(string folder)
+    {
+        foreach (string path in CopyTargets)
+            if (IsOrIsBelow(path, folder)) return true;
+        return false;
+    }
+
+    private bool IsOrIsBelow(string path, string folder) =>
+        string.Equals(path, folder, comparison) || path.StartsWith(folder + Path.DirectorySeparatorChar, comparison);
+
     internal bool ValidateUsers(HashSet<string> ids)
     {
         foreach (var entry in entries.Values)

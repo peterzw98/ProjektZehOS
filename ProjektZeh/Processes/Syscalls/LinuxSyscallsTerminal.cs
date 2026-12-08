@@ -99,6 +99,11 @@ internal static partial class LinuxSyscalls
             return DoZehosIoctl(p, zehos, request, arg);
         }
 
+        if (d is LinuxDspDevice dsp)
+        {
+            return DoDspIoctl(p, dsp, request, arg);
+        }
+
         if (d is not ILinuxTerminal tty || !tty.IsTerminal)
         {
             return -ENOTTY;
@@ -207,6 +212,33 @@ internal static partial class LinuxSyscalls
         }
 
         return device.Ioctl((uint)request, bytes, fd => p.GetDescriptor(fd) as IZehosPixelSource, p as ILinuxAbort, p.Memory);
+    }
+
+    /// <summary>
+    /// AUD-3: ioctl auf <c>/dev/dsp</c>. Unbekannte Nummern -ENOTTY vor dem Lesen des Arguments; die Richtungsbits der Nummer (<c>_IOW</c>,
+    /// <c>_IOR</c>) bestimmen, ob das Argument gelesen und danach zurückgeschrieben wird. Die Größe steht in der Nummer (höchstens 16 Byte).
+    /// </summary>
+    private static long DoDspIoctl(ILinuxProcess p, LinuxDspDevice device, ulong request, ulong arg)
+    {
+        if (!DspProtocol.KnownRequest(request))
+        {
+            return -ENOTTY;
+        }
+
+        uint req = (uint)request;
+        var bytes = new byte[DspProtocol.ArgSize(req)];
+        if (bytes.Length > 0 && (req & (1u << 30)) != 0 && !p.Memory.TryRead(arg, bytes))
+        {
+            return -EFAULT;
+        }
+
+        long r = device.Ioctl(req, bytes, p as ILinuxAbort);
+        if (r >= 0 && bytes.Length > 0 && (req & (1u << 31)) != 0 && !p.Memory.TryWrite(arg, bytes))
+        {
+            return -EFAULT;
+        }
+
+        return r;
     }
 
     private static long DoIoctlNonBlocking(ILinuxProcess p, ILinuxDescriptor d, ulong arg)

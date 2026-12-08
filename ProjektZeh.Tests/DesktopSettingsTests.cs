@@ -1,8 +1,11 @@
 using System;
 using System.IO;
+using System.Security.Cryptography;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ProjektZeh.Graphics;
+using ProjektZeh.Apps.Settings;
 using ProjektZeh.Input;
+using ProjektZeh.Security;
 using ProjektZeh.Shared;
 using ProjektZeh.Shell;
 using ProjektZeh.Storage;
@@ -137,5 +140,264 @@ public sealed class DesktopSettingsTests
             Assert.IsTrue(missing.StatusIsError);
         }
         finally { Directory.Delete(directory, true); }
+    }
+
+    [TestMethod]
+    public void Parse_ReadsVolumeAndMuted()
+    {
+        var settings = DesktopSettings.Parse("volume=30\nmuted=True\n");
+        Assert.AreEqual(30, settings.Volume);
+        Assert.IsTrue(settings.Muted);
+        Assert.AreEqual(80, DesktopSettings.Parse("").Volume);
+    }
+
+    [TestMethod]
+    public void Parse_InvalidVolume_KeepsDefault()
+    {
+        Assert.AreEqual(80, DesktopSettings.Parse("volume=140").Volume);
+        Assert.AreEqual(80, DesktopSettings.Parse("volume=x").Volume);
+        Assert.AreEqual(80, DesktopSettings.Parse("volume=-1").Volume);
+        Assert.IsFalse(DesktopSettings.Parse("muted=vielleicht").Muted);
+    }
+
+    [TestMethod]
+    public void Serialize_RoundTripsSound()
+    {
+        var parsed = DesktopSettings.Parse((new DesktopSettings { Volume = 0, Muted = true }).Serialize());
+        Assert.AreEqual(0, parsed.Volume);
+        Assert.IsTrue(parsed.Muted);
+    }
+
+    [TestMethod]
+    public void Login_AppliesSavedVolume()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "zehos-volume-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "zehos-desktop.conf"), "volume=30\nmuted=True\n");
+            var audio = new ProjektZeh.Audio.AudioService(new ProjektZeh.Audio.AudioMixer(), new SilentOutput());
+            _ = new Desktop(1024, 768, new byte[4096], 8, 16, () => new ShellService(), () => new FileService(dir), audio: audio);
+            Assert.AreEqual(30, audio.Mixer.MasterVolume);
+            Assert.IsTrue(audio.Mixer.Muted);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    // Desktop mit Sitzung; Benutzer "admin" hat 20/stumm, "alice" 30/laut gespeichert.
+    private static (string Dir, AccountService Accounts, UserSession Identity, UserSession Admin, UserSession Alice, Desktop Desktop, ProjektZeh.Audio.AudioService Audio) SessionDesktop()
+    {
+        var (dir, accounts, admin, alice) = LoginSetup();
+        File.WriteAllText(Path.Combine(admin.HomeDirectory!, "zehos-desktop.conf"), "volume=20\nmuted=True\n");
+        File.WriteAllText(Path.Combine(alice.HomeDirectory!, "zehos-desktop.conf"), "volume=30\n");
+        var identity = accounts.CreateSession();
+        identity.LoginAs(admin);
+        var audio = new ProjektZeh.Audio.AudioService(new ProjektZeh.Audio.AudioMixer(), new SilentOutput());
+        var desktop = new Desktop(1024, 768, new byte[4096], 8, 16, () => new ShellService(),
+            () => new FileService(identity.HomeDirectory ?? dir), session: new DesktopSession(accounts, new ShellService(), identity), audio: audio);
+        return (dir, accounts, identity, admin, alice, desktop, audio);
+    }
+
+    [TestMethod]
+    public void SessionChange_AppliesVolumeOfNewUser_AndKeepsItWhenLocked()
+    {
+        var (dir, _, identity, admin, alice, desktop, audio) = SessionDesktop();
+        try
+        {
+            Assert.AreEqual(20, audio.Mixer.MasterVolume);
+            Assert.IsTrue(audio.Mixer.Muted);
+            // Benutzerwechsel (LoginAs): Werte des neuen Benutzers.
+            identity.LoginAs(alice);
+            desktop.Update(1000);
+            Assert.AreEqual(30, audio.Mixer.MasterVolume);
+            Assert.IsFalse(audio.Mixer.Muted);
+            // Abmelden: keine Vorgaben des gesperrten Kontos, Lautstaerke bleibt.
+            identity.Logout();
+            desktop.Update(2000);
+            Assert.AreEqual(30, audio.Mixer.MasterVolume);
+            Assert.IsFalse(audio.Mixer.Muted);
+            // Wieder anmelden: Werte des Administrators.
+            identity.LoginAs(admin);
+            desktop.Update(3000);
+            Assert.AreEqual(20, audio.Mixer.MasterVolume);
+            Assert.IsTrue(audio.Mixer.Muted);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [TestMethod]
+    public void CoinLogin_AppliesVolumeOfCoinUser()
+    {
+        var (dir, accounts, identity, _, _, desktop, audio) = SessionDesktop();
+        try
+        {
+            identity.Logout();
+            desktop.Update(1000);
+            // Muenz-Anmeldung wie LoginScreen: Login auf derselben Sitzung.
+            Assert.IsTrue(accounts.CoinLogin(identity, "alice").IsOK());
+            desktop.Update(2000);
+            Assert.AreEqual(30, audio.Mixer.MasterVolume);
+            Assert.IsFalse(audio.Mixer.Muted);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    internal sealed class SilentOutput : ProjektZeh.Audio.IAudioOutputDevice
+    {
+        public bool Available { get; set; } = true;
+        public string? DeviceName => Available ? "hda" : null;
+        public bool IsPlaying { get; private set; }
+        public bool Start(ProjektZeh.Audio.AudioMixer mixer) { IsPlaying = Available; return Available; }
+        public bool Stop() { IsPlaying = false; return true; }
+    }
+
+    private const string LoginPassword = "login-page-password-1";
+
+    // Konten mit Administrator "admin" und normalem Benutzer "alice"; liefert die Einstellungen und beide Sitzungen.
+    private static (string Dir, AccountService Accounts, UserSession Admin, UserSession User) LoginSetup()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "zehos-loginpage-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var accounts = new AccountService(dir, new PasswordHasher(bytes => RandomNumberGenerator.Fill(bytes))) { IsDataMounted = () => true, SetupWindowOpen = true };
+        accounts.Load();
+        var admin = accounts.CreateSession();
+        Assert.IsTrue(accounts.SetupWork(admin, "admin", LoginPassword)()().IsOK());
+        Assert.IsTrue(accounts.PrepareCreateUser(admin, "alice", false, LoginPassword)().IsOK());
+        var user = accounts.CreateSession();
+        Assert.IsTrue(accounts.CoinLogin(user, "alice").IsOK());
+        return (dir, accounts, admin, user);
+    }
+
+    private static SettingsApp LoginApp(string dir, LoginPreferences login, UserSession actor)
+    {
+        var app = new SettingsApp(new UiPainter(new byte[4096], 8, 16), new DesktopPreferences(new FileService(dir)), null, () => 0, login, actor);
+        app.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Tab));
+        for (int page = 0; page < 3; page++) app.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Down));
+        return app;
+    }
+
+    private static void Click(SettingsApp app, UiButton button)
+    {
+        var b = button.Bounds;
+        app.Handle(new(InputEventType.PointerDown, X: b.X + 2, Y: b.Y + 2, Button: PointerButtons.Left));
+        app.Handle(new(InputEventType.PointerUp, X: b.X + 2, Y: b.Y + 2, Button: PointerButtons.Left));
+    }
+
+    [TestMethod]
+    public void LoginPage_HiddenForNormalUser()
+    {
+        var (dir, accounts, admin, user) = LoginSetup();
+        try
+        {
+            var login = new LoginPreferences(accounts);
+            var normal = LoginApp(dir, login, user);
+            normal.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Down));
+            Assert.AreEqual(SettingsApp.SoundPage, normal.Page, "Die vierte Seite darf es nicht geben.");
+            Assert.AreEqual(SettingsApp.LoginPage, LoginApp(dir, login, admin).Page);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [TestMethod]
+    public void LoginPage_Administrator_ChangesWallpaperAndSaves()
+    {
+        var (dir, accounts, admin, _) = LoginSetup();
+        try
+        {
+            var login = new LoginPreferences(accounts);
+            var app = LoginApp(dir, login, admin);
+            Click(app, app.loginWallpapers[2]);
+            Click(app, app.loginDark);
+            Assert.AreEqual(2, login.Settings.Wallpaper);
+            var reloaded = new LoginPreferences(accounts);
+            reloaded.Load();
+            Assert.AreEqual(2, reloaded.Settings.Wallpaper);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [TestMethod]
+    public void LoginPage_ToggleWidget_UpdatesOrder()
+    {
+        var (dir, accounts, admin, _) = LoginSetup();
+        try
+        {
+            var login = new LoginPreferences(accounts);
+            var app = LoginApp(dir, login, admin);
+            CollectionAssert.AreEqual(new[] { "clock", "date" }, login.Settings.Widgets);
+            Click(app, app.widgetToggles[Array.FindIndex(LoginWidget.All, w => w.Id == "greeting")]);
+            CollectionAssert.AreEqual(new[] { "clock", "date", "greeting" }, login.Settings.Widgets);
+            Click(app, app.widgetUp[Array.FindIndex(LoginWidget.All, w => w.Id == "greeting")]);
+            CollectionAssert.AreEqual(new[] { "clock", "greeting", "date" }, login.Settings.Widgets);
+            Click(app, app.widgetToggles[Array.FindIndex(LoginWidget.All, w => w.Id == "clock")]);
+            CollectionAssert.AreEqual(new[] { "greeting", "date" }, login.Settings.Widgets);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [TestMethod]
+    public void LoginPage_SaveFails_ShowsError()
+    {
+        var (dir, accounts, admin, _) = LoginSetup();
+        try
+        {
+            var login = new LoginPreferences(accounts);
+            var app = LoginApp(dir, login, admin);
+            Directory.Delete(dir, true); // Schreiben schlaegt fehl, solange das Verzeichnis fehlt
+            Click(app, app.loginWallpapers[1]);
+            Assert.AreEqual(0, login.Settings.Wallpaper, "Ohne erfolgreiches Schreiben gilt der neue Wert nicht.");
+            var painter = Golden.Painter();
+            var surface = new PixelSurface(1000, 607, new int[1000 * 607]);
+            var failing = new SettingsApp(painter, new DesktopPreferences(new FileService(dir)), null, () => 0, login, admin);
+            failing.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Tab));
+            for (int page = 0; page < 3; page++) failing.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Down));
+            failing.Draw(surface, 0, 0, 1000, 607, true);
+            Click(failing, failing.loginWallpapers[1]);
+            Assert.IsTrue(failing.LoginErrorShown, "Die Fehleranzeige muss erscheinen.");
+            Assert.IsTrue(failing.LoginStatusText.StartsWith("Speichern fehlgeschlagen", StringComparison.Ordinal), failing.LoginStatusText);
+        }
+        finally { Directory.CreateDirectory(dir); Directory.Delete(dir, true); }
+    }
+
+    [TestMethod]
+    public void LoginPage_AfterLogout_LoginScreenShowsNewSettings()
+    {
+        var (dir, accounts, admin, _) = LoginSetup();
+        try
+        {
+            var login = new LoginPreferences(accounts);
+            var app = LoginApp(dir, login, admin);
+            Click(app, app.loginWallpapers[3]);
+            admin.Logout();
+            var next = new LoginPreferences(accounts);
+            next.Load();
+            Assert.AreEqual(3, next.Settings.Wallpaper);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [TestMethod]
+    public void LoginPage_AllControlsAboveStatusLineAndInWindow()
+    {
+        var (dir, accounts, admin, _) = LoginSetup();
+        try
+        {
+            var painter = Golden.Painter();
+            foreach (var (w, h) in new[] { (1000, 607), (1024, 655), (800, 607) })
+            {
+                var app = new SettingsApp(painter, new DesktopPreferences(new FileService(dir)), null, () => 0, new LoginPreferences(accounts), admin);
+                app.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Tab));
+                for (int page = 0; page < 3; page++) app.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Down));
+                var pixels = new int[w * h];
+                app.Draw(new PixelSurface(w, h, pixels), 0, 0, w, h, true);
+                foreach (var b in app.LoginControlBounds())
+                {
+                    Assert.IsTrue(b.X >= 0 && b.X + b.Width <= w, $"{w}x{h}: {b} ragt seitlich heraus.");
+                    Assert.IsTrue(b.Y >= 0 && b.Y + b.Height <= app.StatusTop, $"{w}x{h}: {b} liegt nicht ueber der Statuszeile ({app.StatusTop}).");
+                }
+                if (w == 1000) Golden.Check("einstellungen-anmeldebildschirm", w, h, pixels);
+            }
+        }
+        finally { Directory.Delete(dir, true); }
     }
 }
