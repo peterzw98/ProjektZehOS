@@ -1,5 +1,5 @@
 #!/bin/sh
-# ZehOS-Pakete sdl3 und sdl3-dev: SDL 3.4.22 ohne Grafik-, Audio-, Joystick- und Kamera-Backends (SDL3-Plan, SDL-0).
+# ZehOS-Pakete sdl3 und sdl3-dev: SDL 3.4.22 mit OSS- und Dummy-Audio, ohne externe Grafik-, Joystick- und Kamera-Backends (SDL3-Plan, SDL-0).
 # Eingebaut bleibt die Linux-Eingabe ueber evdev und die Konsole (SDL_INPUT_LINUXEV/LINUXKD, Videotreiber "evdev"), weil
 # linux/input.h im Image liegt; sie oeffnet /dev/input erst, wenn ein Programm diesen Treiber waehlt.
 # Dieselbe Datei liegt in pkgs/sdl3 und pkgs/sdl3-dev (ein Rezept sieht nur sich selbst; scripts/tests/test_sdl3_pkg.py
@@ -25,7 +25,7 @@ cd /tmp
 tar -xzf /sources/SDL3-3.4.22.tar.gz
 # Patches in Namensreihenfolge (0001 Treiber zehos, SDL-1; 0002 Ereignisse, SDL-2).
 for p in /recipe/patches/*.patch; do patch -d SDL3-3.4.22 -p1 --no-backup-if-mismatch < "$p"; done
-# Alles, was X11, Wayland, Audio, OpenGL, Vulkan, GPU, Joystick, Haptik, Kamera, D-Bus oder udev braeuchte, ist ausdruecklich
+# Alles, was X11, Wayland, weitere Audio-Bibliotheken, OpenGL, Vulkan, GPU, Joystick, Haptik, Kamera, D-Bus oder udev braeuchte, ist ausdruecklich
 # aus: Das Image hat diese Bibliotheken nicht, und ausdruecklich aus heisst, ein spaeteres Image schaltet nichts still ein.
 # Video bleibt an mit dem Treiber zehos (Patch 0001, vor dummy und offscreen, die nur auf Hinweis laufen); SDL_ZEHOS=ON
 # ausdruecklich, damit ein fehlender Header den Bau abbricht. SDL_UNIX_CONSOLE_BUILD
@@ -37,10 +37,14 @@ cmake -G Ninja -S SDL3-3.4.22 -B /tmp/b -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTA
     "-DCMAKE_C_FLAGS=-g0 -ffile-prefix-map=/tmp/SDL3-3.4.22=/sdl3-src -I/tmp/zehos/include" -DCMAKE_SHARED_LINKER_FLAGS=-L/tmp/zehos/lib \
     -DSDL_SHARED=ON -DSDL_STATIC=ON -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DSDL_INSTALL_DOCS=OFF \
     -DSDL_DEPS_SHARED=OFF -DSDL_RPATH=OFF \
-    -DSDL_AUDIO=OFF -DSDL_GPU=OFF -DSDL_CAMERA=OFF -DSDL_JOYSTICK=OFF -DSDL_HAPTIC=OFF -DSDL_HIDAPI=OFF \
+    -DSDL_AUDIO=ON -DSDL_OSS=ON -DSDL_DUMMYAUDIO=ON -DSDL_DISKAUDIO=OFF \
+    -DSDL_ALSA=OFF -DSDL_JACK=OFF -DSDL_PULSEAUDIO=OFF -DSDL_SNDIO=OFF \
+    -DSDL_GPU=OFF -DSDL_CAMERA=OFF -DSDL_JOYSTICK=OFF -DSDL_HAPTIC=OFF -DSDL_HIDAPI=OFF \
     -DSDL_X11=OFF -DSDL_WAYLAND=OFF -DSDL_KMSDRM=OFF -DSDL_OPENGL=OFF -DSDL_OPENGLES=OFF -DSDL_VULKAN=OFF \
     -DSDL_PIPEWIRE=OFF -DSDL_DBUS=OFF -DSDL_IBUS=OFF -DSDL_LIBUDEV=OFF -DSDL_LIBURING=OFF \
     -DSDL_ZEHOS=ON -DSDL_DUMMYVIDEO=ON -DSDL_OFFSCREEN=ON -DSDL_UNIX_CONSOLE_BUILD=ON
+grep -q '^#define SDL_AUDIO_DRIVER_OSS 1' /tmp/b/include-config-release/build_config/SDL_build_config.h ||
+    { echo 'Baufehler: OSS-Audiotreiber fehlt; sys/soundcard.h aus musl-dev pruefen.' >&2; exit 1; }
 cmake --build /tmp/b
 DESTDIR=/tmp/stage cmake --install /tmp/b >/dev/null
 

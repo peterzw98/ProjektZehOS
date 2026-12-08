@@ -1,4 +1,4 @@
-/* mkzip: legt texpacks/default.zip fuer ClassiCube an (N5-F). Der Builder hat weder zip noch Python; ClassiCube liest
+/* mkzip: legt texpacks/default.zip (N5-F) und audio/default.zip (AUD-9) fuer ClassiCube an. Der Builder hat weder zip noch Python; ClassiCube liest
    ungepackte Eintraege (Methode 0, Deflate.c). Feste Zeitstempel halten das Archiv bytegleich.
    Aufruf: mkzip <ziel.zip> <datei>...; Eintragsname ist der Dateiname ohne Ordner.
    SPDX-License-Identifier: GPL-2.0-or-later */
@@ -7,7 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MAX_FILES 32
+#define MAX_FILES 64 /* audio/default.zip (AUD-9) hat 36 Eintraege; ClassiCube liest bis zu 128 je Archiv */
 #define DOS_TIME 0x0000u /* 00:00:00 */
 #define DOS_DATE 0x5D70u /* 16.11.2026 wie build.py der Wasm-Fassung */
 

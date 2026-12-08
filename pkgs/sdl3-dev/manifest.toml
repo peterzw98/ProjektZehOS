@@ -1,12 +1,12 @@
 # SDL3-Header, CMake-Config, pkg-config-Datei, statisches libSDL3.a (braucht -lzehos, steht in sdl3.pc und der CMake-Config) und Linkername libSDL3.so.
 id = "sdl3-dev"
 version = "3.4.22"
-release = 1
+release = 2
 runtime = "linux-x64-v1"
 # Lizenz gilt fuer den Inhalt dieses Pakets. libSDL3 linkt dynamisch gegen libzehos (Paket libzehos, eigene Lizenz
 # LGPL-2.1-or-later ab libzehos 1.0.0-r2): Wer ein SDL3-Programm weitergibt, beachtet auch die Lizenz von libzehos.
 license = "Zlib AND BSD-3-Clause AND SunPro"
-depends = ["sdl3>=3.4.22-r1", "musl-dev>=1.2.6-r3", "libzehos-dev>=1.0.0-r1"]
+depends = ["sdl3>=3.4.22-r2", "musl-dev>=1.2.6-r3", "libzehos-dev>=1.0.0-r1"]
 
 # Die CMake-Config (build.sh) und der Linkername zeigen auf den Soname-Link libSDL3.so.0 aus sdl3 (Kette erlaubt),
 # damit sdl3-dev auch mit einem neueren sdl3 (depends kennt nur >=) gueltig bleibt.

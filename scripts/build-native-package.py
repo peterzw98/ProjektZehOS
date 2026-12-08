@@ -56,11 +56,14 @@ def read_recipe(path: Path) -> tuple[str, list[dict[str, str]], list[str]]:
     if image.endswith('@sha256:' + '0' * 64):
         # Platzhalter in den Rezepten bis zum ersten Image-Bau; podman meldet sonst nur "image not known".
         raise package2.PackageError('Image-Digest ist der Platzhalter aus Nullen: lokalen Digest des Builder-Images eintragen.')
-    if not isinstance(local, list) or not all(isinstance(name, str) and SOURCE_NAME.fullmatch(name) for name in local):
-        raise package2.PackageError('local erwartet lokale Dateinamen ohne Unterordner.')
+    # Hoechstens eine Ordnerebene (AUD-9: audio/<name>.wav); jeder Teil wie ein Quellname, also ohne '..' und ohne Pfadanfang.
+    if not isinstance(local, list) or not all(isinstance(name, str) and 1 <= len(name.split('/')) <= 2
+                                              and all(SOURCE_NAME.fullmatch(part) for part in name.split('/')) for name in local):
+        raise package2.PackageError('local erwartet lokale Dateinamen, hoechstens mit einem Unterordner.')
     local_names = {name.lower() for name in local}
-    if local_names & {'package.toml', 'manifest.toml', 'build.sh', 'patches'} or len(local_names) != len(local):
-        raise package2.PackageError('local erwartet eindeutige lokale Dateinamen ohne Unterordner.')
+    if ({name.split('/')[0] for name in local_names} & {'package.toml', 'manifest.toml', 'build.sh', 'patches'}
+            or len(local_names) != len(local)):
+        raise package2.PackageError('local erwartet eindeutige lokale Dateinamen, hoechstens mit einem Unterordner.')
     if not isinstance(sources, list):
         raise package2.PackageError('Quellen als [[source]] angeben.')
     names = set()
@@ -126,6 +129,12 @@ def snapshot_recipe(recipe: Path, snapshot: Path) -> tuple[str, list[dict[str, s
         (snapshot / 'patches').mkdir()
         local = local + [path.relative_to(recipe).as_posix() for path in sorted(patches.glob('*.patch'))]
     for name in ['manifest.toml', 'build.sh', *local]:
+        if '/' in name and not (snapshot / name).parent.is_dir():
+            folder = name.split('/')[0]
+            # Wie patches: nur ein echtes Verzeichnis, kein symbolischer Link aus dem Rezept hinaus.
+            if not os.path.lexists(recipe / folder) or not stat.S_ISDIR((recipe / folder).lstat().st_mode):
+                raise package2.PackageError(f'{folder} muss ein echtes Verzeichnis sein.')
+            (snapshot / folder).mkdir()
         budget = package2.MAX_SPEC if name in ('manifest.toml', 'build.sh') else package2.MAX_CONTENT
         _, hashes[name] = package2.copy_hashed(recipe / name, snapshot / name, budget)
     return image, sources, hashes

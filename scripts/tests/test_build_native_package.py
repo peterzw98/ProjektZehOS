@@ -3,6 +3,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -136,6 +137,36 @@ class BuildNativePackageTests(unittest.TestCase):
                     with self.assertRaises(native.package2.PackageError):
                         native.build(self.recipe, self.root / 'output', 'podman')
         download.assert_not_called()
+
+    def test_local_file_in_one_subfolder_is_copied(self):
+        # AUD-9: audio/<name>.wav; der Ordner landet mit genau den genannten Dateien im Rezept-Snapshot.
+        (self.recipe / 'audio').mkdir()
+        (self.recipe / 'audio' / 'dig_wood1.wav').write_bytes(b'RIFF')
+        (self.recipe / 'audio' / 'nicht-genannt.wav').write_bytes(b'RIFF')
+        self.write_recipe()
+        recipe_file = self.recipe / 'package.toml'
+        recipe_file.write_text(recipe_file.read_text(encoding='utf-8').replace(
+            'local = ["hello.S"]', 'local = ["hello.S", "audio/dig_wood1.wav"]'), encoding='utf-8')
+        snapshot = self.root / 'snap'
+        _, _, hashes = native.snapshot_recipe(self.recipe, snapshot)
+        self.assertEqual(sorted(p.name for p in (snapshot / 'audio').iterdir()), ['dig_wood1.wav'])
+        self.assertEqual(hashes['audio/dig_wood1.wav'], hashlib.sha256(b'RIFF').hexdigest())
+
+    def test_local_deeper_or_escaping_or_symlinked_folder_is_rejected(self):
+        outside = self.root / 'draussen'
+        outside.mkdir()
+        (outside / 'x.wav').write_bytes(b'RIFF')
+        (self.recipe / 'link').symlink_to(outside, target_is_directory=True)
+        for name in ('a/b/c.wav', '../draussen/x.wav', 'audio/../hello.S', '/abs.wav', 'patches/x.patch', 'link/x.wav'):
+            with self.subTest(name=name):
+                self.write_recipe()
+                recipe_file = self.recipe / 'package.toml'
+                recipe_file.write_text(recipe_file.read_text(encoding='utf-8').replace(
+                    'local = ["hello.S"]', f'local = ["hello.S", "{name}"]'), encoding='utf-8')
+                snapshot = self.root / 'snap'
+                with self.assertRaises(native.package2.PackageError):
+                    native.snapshot_recipe(self.recipe, snapshot)
+                shutil.rmtree(snapshot, ignore_errors=True)
 
     def test_placeholder_digest_is_rejected_with_clear_message(self):
         self.write_recipe(image='localhost/zehos-native-builder@sha256:' + '0' * 64)

@@ -23,7 +23,7 @@ public sealed class LinuxDspDeviceTests
     private LinuxDspDevice Open(bool nonBlocking = true)
     {
         _stream = _mixer.Open(7, "probe")!;
-        return new LinuxDspDevice(_mixer, _stream, nonBlocking);
+        return new LinuxDspDevice(_mixer, _stream, nonBlocking, default);
     }
 
     private static byte[] Int(int value)
