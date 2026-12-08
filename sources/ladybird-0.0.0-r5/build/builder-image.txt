@@ -1,0 +1,2 @@
+localhost/zehos-ladybird-builder@sha256:30be9f96d8da21ce2bfdb3045ddcb2702e5ee0aac86d0cfbabd838ee08c9545d
+localhost/zehos-native-builder@sha256:cae2b04a116eef4ca3d83e9e7fda9d1a2c3fbf43ca9ecdd0f4a1af4bed491ca1

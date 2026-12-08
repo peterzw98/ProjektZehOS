@@ -1,0 +1,8 @@
+r5-Bau (8.12.2026): sauber aus master 02797dfa0, ausgepackt aus den Archiven in rezept/. Patches 0001-0009 + ui-zehos-1..19 (29 Dateien, sort -V),
+ladybird-6fba5b78 (SHA-256 geprueft), ZEHOS_JS_JIT=1, N6_WITH_ZEHOS_FRONTEND=1, 12 Jobs, Docker statt podman, 2817 Ninja-Schritte in 40:40 min.
+Neu gebaut: beide Builder-Images (builder-image.txt, ohne Cache), Laufzeitpakete des Sysroots, alle 67 vcpkg-Ports (netzlos, ohne Binaercache).
+vcpkg-Programm SHA-256 a47694e8a09c49991e8689b0e1e11daf6459353b7f8e38870211b5681bbd68a7 (wie in pkgs/ladybird/README.md).
+Quellarchive von ffmpeg, libidn2 und libunistring: SHA-256 gleich den Dateien in ../ladybird-0.0.0-r2/lgpl/ (port-quellen.sha256 nennt alle Portquellen).
+Bezugsweg: musl.libc.org war nicht erreichbar, musl-1.2.6.tar.gz kam mit gleicher SHA-256 aus diesem Repository (sources/sdl3-3.4.22-r1/quellen).
+Angehalten und nach Nachladen fortgesetzt: der Portbau zweimal bei angle (fehlende Quellen, siehe REBUILD.md Schritt 3); fertige Ports blieben dabei erhalten.
+Am Rezept (pkgs/ladybird, build-headless.sh, Patches) wurde nichts geaendert; in den package.toml der Laufzeitpakete nur Image-Digest und die musl-URL.
