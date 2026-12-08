@@ -102,6 +102,8 @@ public sealed class Kernel : Sys.Kernel
         new(body => ThreadStarter.TryStart(body, background: true, threadClass: ThreadClass.Normal, placement: ThreadPlacement.Workers));
 #endif
     private readonly CosmosNetworkService networkService = new();
+    // AUD-2: besteht in jedem Bau, damit Shell und Desktop ihn bekommen können; gestartet wird er in Run (nicht im Recovery-Build).
+    private readonly Audio.AudioService audio = new(new Audio.AudioMixer(), new Audio.CosmosAudioOutput());
     private readonly NetworkAutoConfiguration automaticNetwork;
     private CosmosClassScheduler scheduler = null!;
     private readonly MessageDemoService messages;
@@ -657,6 +659,10 @@ public sealed class Kernel : Sys.Kernel
         // Den Netzworker teilen alle Connectoren der Paketlaeufe (LinuxInetRemote).
         LogWorkerStart("App-Netzworker", Network.CosmosAppNetworkConnector.StartWorker());
 #endif
+#if !ZEHOS_RECOVERY
+        // Braucht den laufenden Scheduler (AudioPlayback startet einen Kernelthread); ohne Gerät eine Zeile, der Boot läuft weiter.
+        StartAudio();
+#endif
 #if ZEHOS_NETWORK_PROBE
         if (!CosmosNetworkProbe.Run(tasks)) { Stop(); return; }
 #endif
@@ -921,6 +927,13 @@ public sealed class Kernel : Sys.Kernel
 #endif
 
 #pragma warning disable COSMOS0001
+    private void StartAudio()
+    {
+        var started = audio.Start();
+        if (started.IsOK()) systemLog.Information("Audio", $"Audiogerät {audio.DeviceName}: 48 kHz Stereo 16 Bit, Mischer läuft.");
+        else systemLog.Warning("Audio", started.Message);
+    }
+
     private void LogWorkerStart(string name, ResultErr started)
     {
         if (started.IsOK()) systemLog.Information("Scheduler", $"{name} gestartet.");
