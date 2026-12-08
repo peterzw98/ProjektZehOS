@@ -464,11 +464,7 @@ public sealed class Kernel : Sys.Kernel
 #endif
             .. new TaskShellCommands(tasks, DescribeScheduler).Commands,
             .. new MessageShellCommands(messages).Commands,
-#if ZEHOS_ROOT_PROFILE
             .. new PowerShellCommands(PreparePowerAction, Sys.Power.Reboot, Sys.Power.Shutdown, RestoreAfterPowerAction).Commands,
-#else
-            .. new PowerShellCommands(PreparePowerAction, Sys.Power.Reboot, Sys.Power.Shutdown).Commands,
-#endif
 #if ZEHOS_ROOT_MIGRATION
             .. migration.Commands,
 #endif
@@ -773,9 +769,8 @@ public sealed class Kernel : Sys.Kernel
     /// <param name="reportLoss">Bekommt den Satz fuer die Shell, wenn dabei etwas verloren geht.</param>
     private ResultErr PreparePowerAction(bool force = false, Action<string>? reportLoss = null)
     {
-        // Review AUD-2 P3a: vor shutdown/reboot die Audioausgabe anhalten, sonst spielt das Geraet den Ring weiter, falls die
-        // Energieaktion zurueckkehrt oder haengt. Jeder Abbruch startet sie wieder.
-        audio.Suspend();
+        // Review AUD-2 P3a: PreparePowerActionCore haelt die Audioausgabe vor dem Aushaengen an. Jeder Abbruch startet sie wieder;
+        // Resume ohne vorheriges Suspend (Verweigerung vorher) tut nichts.
         var prepared = PreparePowerActionCore(force, reportLoss);
         if (!prepared.IsOK()) audio.Resume();
         return prepared;
@@ -852,6 +847,9 @@ public sealed class Kernel : Sys.Kernel
 #endif
             return revocations;
         }
+        // Zweitreview AUD-2 P3: erst nach allen Verweigerungen, sonst setzte jedes abgelehnte shutdown den Ton bis 500 ms aus.
+        // Vor dem Aushaengen, sonst spielt das Geraet den Ring weiter, falls die Energieaktion zurueckkehrt oder haengt.
+        audio.Suspend();
         ResultErr unmounted;
 #if ZEHOS_ROOT_MIGRATION
         // Nach gescheitertem Zurueckhaengen haengt /data hoechstens ueber den Lese-Wrapper; dort ist nichts zu schreiben, und
@@ -894,14 +892,15 @@ public sealed class Kernel : Sys.Kernel
         finally { storage.BeforeUnmount = hook; }
     }
 
-#if ZEHOS_ROOT_PROFILE
     /// <summary>
-    /// Cosmos kehrte aus Reboot/Shutdown zurueck: erst s_state = 0 (Reopen), dann Schreiber und Mounts wieder frei, sonst
-    /// stuende ein sauberes Kennzeichen ueber einem weiter beschriebenen Root (Spec 7b §2, Zeile 8). Legacy bleibt unveraendert.
+    /// Cosmos kehrte aus Reboot/Shutdown zurueck. In jedem Bau startet die Audioausgabe wieder (Zweitreview AUD-2 P2: sonst bliebe
+    /// sie aus und /dev/dsp haenge). Root-Profil: erst s_state = 0 (Reopen), dann Schreiber und Mounts wieder frei, sonst
+    /// stuende ein sauberes Kennzeichen ueber einem weiter beschriebenen Root (Spec 7b §2, Zeile 8). Legacy bleibt sonst unveraendert.
     /// </summary>
     private ResultErr RestoreAfterPowerAction()
     {
         audio.Resume();
+#if ZEHOS_ROOT_PROFILE
         if (rootPower == null || layout?.RootVolume == null) return ResultErr.CreateSuccess();
         var restored = rootPower.Restore();
         if (!restored.IsOK()) systemLog.Error("Storage", restored.Message);
@@ -909,8 +908,12 @@ public sealed class Kernel : Sys.Kernel
         StartAutomaticNetwork();
 #endif
         return restored;
+#else
+        return ResultErr.CreateSuccess();
+#endif
     }
 
+#if ZEHOS_ROOT_PROFILE
     private string? RunningAppReason() => packages?.RunningPackage is { } id ? $"Paket-App {id} laeuft;"
 #if ZEHOS_LINUX_RUN
         : Runtime.CosmosLinuxRun.DataHeld ? "Linux-Programm laeuft;"
