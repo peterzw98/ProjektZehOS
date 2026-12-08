@@ -1,5 +1,7 @@
+using System;
 using ProjektZeh.Apps.Terminal;
 using ProjektZeh.Input;
+using ProjektZeh.Network;
 using ProjektZeh.Runtime;
 using ProjektZeh.Security;
 using ProjektZeh.Shell;
@@ -12,43 +14,112 @@ internal sealed record DesktopSession(AccountService Accounts, ShellService Shel
     System.Func<ProjektZeh.Shared.ResultErr>? Shutdown = null, System.Action<byte[]>? FillRandom = null);
 
 /// <summary>
-/// Anmeldefenster des Desktops; verwendet denselben Ablauf wie die Textshell.
+/// Anmeldebild des Desktops; verwendet denselben Ablauf wie die Textshell. Bei bereiten Konten waehlt der Benutzer seinen Namen
+/// aus einer Liste (Entscheidung E1), Ersteinrichtung und gesperrte Konten behalten die Karte mit Namenseingabe.
 /// </summary>
 internal sealed class LoginScreen
 {
     private const int SecondaryText = unchecked((int)0xffa0afc1);
+    private const int Margin = 24;
+    private const int Badge = 96;
+    private const int FieldWidth = 320;
     private readonly DesktopSession session;
     private readonly LoginFlow login;
     private readonly TerminalBuffer messages;
     private readonly UiPainter painter;
     private readonly UiTextBox input;
+    private readonly UiList users = new() { Framed = false };
+    private readonly System.Func<DateTime> getUtcNow;
+    private readonly LoginPreferences? preferences;
+    private readonly System.Func<NetworkStatus?> getNetwork;
+    private string[] names = [];
+    private string? lastUser;
+    private int shown = -1;
+    private int width, height;
     private UiRect bounds;
+    private UiRect widgetArea;
+    private int badgeTop;
 
-    public LoginScreen(DesktopSession session, UiPainter painter, int width, int height)
+    public LoginScreen(DesktopSession session, UiPainter painter, int width, int height, Func<DateTime> getUtcNow,
+        LoginPreferences? preferences = null, Func<NetworkStatus?>? getNetwork = null)
     {
         this.session = session;
         this.painter = painter;
+        this.getUtcNow = getUtcNow;
+        this.preferences = preferences;
+        this.getNetwork = getNetwork ?? (() => null);
         messages = new(680 / painter.GlyphWidth, 8);
         login = new(session.Accounts, session.Shell, messages);
         input = new(128, painter: painter) { Focused = true };
         Resize(width, height);
         input.Submitted = Submit;
+        ReadNames();
     }
+
+    // Fuer Tests: sichtbarer Zustand ohne Pixelvergleich.
+    internal string? SelectedName => ShowsUsers && shown >= 0 ? names[shown] : null;
+    internal string Prompt => login.Prompt;
+    internal bool IsBusy => login.IsBusy;
+    internal int MessageCount => messages.Count;
+    internal UiRect UsersBounds => users.Bounds;
+    internal UiRect FieldBounds => Field;
+
+    private bool ShowsUsers => login.IsActive && !session.Accounts.NeedsSetup;
 
     public void Resize(int width, int height)
     {
+        this.width = width;
+        this.height = height;
         int line = painter.GlyphHeight;
         bounds = new((width - 720) / 2, (height - 7 * line - 56) / 2, 720, 7 * line + 56);
+        // Karte mit Namenseingabe (Einrichtung): Feld in der Karte.
         input.Bounds = new(bounds.X + 20, bounds.Y + 3 * line + 24, 680, line + 12);
+        // Benutzerauswahl: Block aus Kreis, Name, Feld und Meldung knapp ueber der Mitte, Widgets darueber, Liste links unten.
+        int block = Badge + 12 + line + 12 + (line + 12) + 8 + 2 * (line + 2);
+        // Hoechstens so tief, dass darunter noch eine Listenzeile mit Rand passt (grosse Schrift auf 640 x 464).
+        badgeTop = Math.Clamp(height * 3 / 10, Margin, Math.Max(Margin, height - Margin - 12 - (line + 12) - block));
+        int x = (width - FieldWidth) / 2;
+        int field = badgeTop + Badge + 12 + line + 12;
+        int listTop = badgeTop + block + 12;
+        int rows = Math.Max(1, Math.Min(Math.Max(1, names.Length), (height - Margin - listTop - 8) / (line + 4)));
+        widgetArea = new(width - Margin - LoginWidget.Width, Margin, LoginWidget.Width, Math.Max(0, badgeTop - Margin - 12));
+        users.Bounds = new(Margin, Math.Max(listTop, height - Margin - (rows * (line + 4) + 8)), 220, rows * (line + 4) + 8);
+        useField = new(x, field, FieldWidth, line + 12);
     }
+
+    private UiRect useField;
+
+    private UiRect Field => ShowsUsers ? useField : input.Bounds;
 
     public void Handle(InputEvent value)
     {
-        if (login.IsActive && !login.IsBusy) input.Handle(value);
+        if (!login.IsActive || login.IsBusy) return;
+        if (ShowsUsers)
+        {
+            bool key = value.Type == InputEventType.KeyDown && !value.IsTextKey &&
+                (PhysicalKey)value.KeyCode is PhysicalKey.Up or PhysicalKey.Down or PhysicalKey.PageUp or PhysicalKey.PageDown;
+            bool pointer = value.Type is InputEventType.PointerDown or InputEventType.PointerScroll && users.Bounds.Contains(value.X, value.Y);
+            if (key || pointer)
+            {
+                users.Handle(value);
+                SelectionChanged();
+                return;
+            }
+        }
+        input.Handle(value);
+    }
+
+    private void SelectionChanged()
+    {
+        if (users.SelectedIndex == shown) return;
+        shown = users.SelectedIndex;
+        login.Reset();
+        input.SetText("");
+        messages.Clear();
     }
 
     /// <summary>Uebernimmt fertige Kennwortpruefungen und meldet, ob sich die Anzeige dadurch geaendert hat.</summary>
-    public bool Update() => session.Shell.Poll(messages);
+    public bool Update(long milliseconds) => session.Shell.Poll(messages);
 
     /// <summary>
     /// Meldet direkt ab, damit eine laufende oder offene Kennwortabfrage der Textshell das Abmelden nicht verhindert.
@@ -62,20 +133,83 @@ internal sealed class LoginScreen
 
     public void Reset()
     {
+        if (session.Identity.UserName is { } user) lastUser = user;
         login.Reset();
         input.SetText("");
         messages.Clear();
+        ReadNames();
+    }
+
+    // Die Liste kommt aus dem Konto: Reset laeuft bei jedem Identitaetswechsel, der Konstruktor beim Start.
+    private void ReadNames()
+    {
+        names = session.Accounts.LoginNames();
+        users.SetItems(names);
+        int index = lastUser == null ? -1 : Array.FindIndex(names, name => string.Equals(name, lastUser, StringComparison.OrdinalIgnoreCase));
+        if (index > 0) users.Select(index);
+        shown = users.SelectedIndex;
+        Resize(width, height);
     }
 
     private void Submit()
     {
-        var result = login.Submit(input.Text);
+        if (ShowsUsers)
+        {
+            if (shown < 0) return;
+            string password = input.Text;
+            input.SetText("");
+            messages.Clear();
+            login.Reset();
+            var named = login.Submit(names[shown]);
+            var result = named.IsOK() ? login.Submit(password) : named;
+            if (!result.IsOK()) messages.WriteLine(result.Message);
+            return;
+        }
+        var step = login.Submit(input.Text);
         input.SetText("");
-        if (!result.IsOK()) messages.WriteLine(result.Message);
+        if (!step.IsOK()) messages.WriteLine(step.Message);
     }
 
-    public void Render(PixelSurface surface)
+    public void Render(PixelSurface surface, long milliseconds)
     {
+        if (ShowsUsers) RenderUsers(surface, milliseconds);
+        else RenderCard(surface);
+    }
+
+    private void RenderUsers(PixelSurface surface, long milliseconds)
+    {
+        int line = painter.GlyphHeight;
+        var settings = preferences?.Settings ?? new LoginSettings();
+        var context = new LoginWidgetContext(getUtcNow(), milliseconds, getNetwork(), settings.Greeting);
+        LoginWidget.DrawColumn(surface, painter, widgetArea, settings.Widgets, context);
+        users.Focused = false;
+        users.Draw(surface, painter, 0, 0, true);
+        string name = shown >= 0 ? names[shown] : "";
+        int centre = width / 2;
+        UiPainter.RoundRect(surface, centre - Badge / 2, badgeTop, Badge, Badge, Badge / 2, UiPainter.Accent);
+        if (name.Length > 0)
+            painter.Text(surface, stackalloc char[] { char.ToUpperInvariant(name[0]) }, centre - painter.GlyphWidth / 2, badgeTop + (Badge - line) / 2, painter.GlyphWidth, UiPainter.AccentText);
+        int nameTop = badgeTop + Badge + 12;
+        painter.Text(surface, name, centre - Math.Min(name.Length * painter.GlyphWidth, FieldWidth) / 2, nameTop, FieldWidth, UiPainter.Foreground);
+        input.Bounds = useField;
+        input.Masked = true;
+        input.Draw(surface, painter, 0, 0, true);
+        string status = login.IsBusy ? "Kennwort wird geprueft ..." : "";
+        int top = useField.Y + useField.Height + 8;
+        // Meldungen duerfen breiter sein als das Feld; zentriert, damit zwei Zeilen im Puffer lesbar bleiben.
+        int first = Math.Max(0, messages.Count - 2);
+        if (status.Length > 0) painter.Text(surface, status, centre - status.Length * painter.GlyphWidth / 2, top, 680, SecondaryText);
+        else
+            for (int index = first; index < messages.Count; index++)
+            {
+                string text = messages.GetLine(index).Trim();
+                painter.Text(surface, text, centre - Math.Min(text.Length * painter.GlyphWidth, 680) / 2, top + (index - first) * (line + 2), 680, SecondaryText);
+            }
+    }
+
+    private void RenderCard(PixelSurface surface)
+    {
+        input.Bounds = new(bounds.X + 20, bounds.Y + 3 * painter.GlyphHeight + 24, 680, painter.GlyphHeight + 12);
         int line = painter.GlyphHeight;
         int x = bounds.X + 20;
         UiPainter.Frame(surface, bounds, 0, 0, true);
