@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 WIN = runpy.run_path(str(ROOT / "scripts/test-ladybird-window-guest.py"))
 LINK_URL = "file:///usr/lib/ladybird/share/Lagom/ladybird/link.html"
 PLUS, MINUS = "bracket_right", "slash"  # deutsches Layout des Gasts (guest_keys.py)
-PILL = (730, 62)  # Mitte der Zoom-Pille im 798 px breiten P3-Fenster (zoom_rect: x 704..756, y 50..74)
+PILL = (690, 62)  # Mitte der Zoom-Pille im 798 px breiten P3-Fenster (rechts daneben liegt der Lesezeichenstern)
 LINK = (100, 56)  # Mitte des Links in link.html, relativ zur Seite
 
 
