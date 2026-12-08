@@ -140,4 +140,20 @@ public sealed class KontoPageTests
         Assert.IsFalse(scenario.LoginShell!.IsBusy, "Ohne Fenster muss der Desktop die Arbeit uebernehmen.");
         Assert.IsTrue(scenario.Desktop.Windows.Count == 0 || scenario.Desktop.Windows.ActiveWindow?.Application is not SettingsApp);
     }
+
+    [TestMethod]
+    public void IdentityChangeDropsOpenPasswordJobPoll()
+    {
+        using var scenario = new DesktopScenario(withLogin: true);
+        scenario.Line(DesktopScenario.AdminPassword);
+        scenario.WaitForPassword();
+        const System.Reflection.BindingFlags f = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        var poll = typeof(Desktop).GetField("kontoPoll", f)!;
+        var result = typeof(Desktop).GetField("kontoResult", f)!;
+        poll.SetValue(scenario.Desktop, new Func<ResultErr?>(() => ResultErr.CreateSuccess()));
+        scenario.Identity!.LoginAs(scenario.Identity);
+        scenario.Frame();
+        Assert.IsNull(poll.GetValue(scenario.Desktop));
+        Assert.IsNull(result.GetValue(scenario.Desktop), "Alt-Auftrag darf nach Sitzungswechsel kein Ergebnis liefern.");
+    }
 }

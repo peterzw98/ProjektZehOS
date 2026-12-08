@@ -812,6 +812,7 @@ internal sealed class Desktop
     {
         if (session == null || session.Identity.Generation == generation) return;
         generation = session.Identity.Generation;
+        kontoPoll = null; kontoResult = null; // Alt-Auftrag darf keine Shell-Ausgabe der neuen Sitzung schlucken
         CloseNetworkFlyout();
         CloseMenu();
         Windows.CloseAll();
