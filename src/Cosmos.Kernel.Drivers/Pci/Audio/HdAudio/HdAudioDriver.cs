@@ -136,8 +136,14 @@ public sealed class HdAudioDriver : Driver
         }
 
         // 6. The command and response rings, then the codec walk over them.
-        DmaBuffer corb = binding.AllocateDma(HdAudioCodec.CorbBytes, HdAudioCodec.RingAlignment);
-        DmaBuffer rirb = binding.AllocateDma(HdAudioCodec.RirbBytes, HdAudioCodec.RingAlignment);
+        //    ZehOS patch ram-regionen, see PATCHES.md: a 32-bit controller gets memory it reaches.
+        DmaConstraints reach = (capabilities & HdAudioRegisters.Capabilities64Bit) != 0 ? DmaConstraints.None : DmaConstraints.Addressable32Bit;
+        if (!binding.TryAllocateDma(HdAudioCodec.CorbBytes, HdAudioCodec.RingAlignment, reach, out DmaBuffer? corb)
+            || !binding.TryAllocateDma(HdAudioCodec.RirbBytes, HdAudioCodec.RingAlignment, reach, out DmaBuffer? rirb))
+        {
+            return ProbeResult.Declined("no DMA memory the controller reaches");
+        }
+
         HdAudioCodec codec = new(binding, registers, corb, rirb);
         if (!codec.Start())
         {
@@ -150,8 +156,11 @@ public sealed class HdAudioDriver : Driver
         }
 
         // 7. The cyclic frame buffer and the descriptor list over it.
-        DmaBuffer ring = binding.AllocateDma(HdAudioState.RingBytes, HdAudioState.RingAlignment);
-        DmaBuffer bdl = binding.AllocateDma(HdAudioState.BdlBytes, HdAudioState.BdlAlignment);
+        if (!binding.TryAllocateDma(HdAudioState.RingBytes, HdAudioState.RingAlignment, reach, out DmaBuffer? ring)
+            || !binding.TryAllocateDma(HdAudioState.BdlBytes, HdAudioState.BdlAlignment, reach, out DmaBuffer? bdl))
+        {
+            return ProbeResult.Declined("no DMA memory the controller reaches");
+        }
 
         HdAudioState state = new(binding, registers, codec, ring, bdl, streamBase, path);
         binding.DriverState = state;

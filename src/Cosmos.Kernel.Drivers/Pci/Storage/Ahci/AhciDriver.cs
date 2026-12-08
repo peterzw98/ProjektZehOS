@@ -114,8 +114,13 @@ public sealed class AhciDriver : Driver
         pci.EnableBusMastering(true);
 
         // 3. The command region: page aligned, which satisfies the 1 KiB,
-        //    256-byte and 128-byte alignments of its three areas.
-        DmaBuffer region = binding.AllocateDma(AhciProtocol.CommandRegionBytes, AhciProtocol.CommandRegionAlignment);
+        //    256-byte and 128-byte alignments of its three areas. Below 4 GiB
+        //    where possible: what the HBA reaches is only known in step 6.
+        // ZehOS patch ram-regionen, see PATCHES.md
+        if (!binding.TryAllocateDma(AhciProtocol.CommandRegionBytes, AhciProtocol.CommandRegionAlignment, DmaConstraints.Addressable32Bit, out DmaBuffer? region))
+        {
+            region = binding.AllocateDma(AhciProtocol.CommandRegionBytes, AhciProtocol.CommandRegionAlignment);
+        }
 
         // 4. AHCI mode, then the registers.
         uint ghc = registers.Read32(AhciProtocol.Ghc);

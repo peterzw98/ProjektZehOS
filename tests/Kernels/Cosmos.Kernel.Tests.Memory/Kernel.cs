@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Text;
+using Cosmos.Kernel.Core.IO;
 using Cosmos.Kernel.Core.Memory;
 using Cosmos.TestRunner.Framework;
 using Sys = Cosmos.Kernel.System;
@@ -12,7 +13,7 @@ namespace Cosmos.Kernel.Tests.Memory;
 public unsafe class Kernel : Sys.Kernel
 {
     /// <summary>Number of test cases registered with the TestRunner in BeforeRun.</summary>
-    private const int ExpectedTestCount = 77;
+    private const int ExpectedTestCount = 82;
 
     /// <summary>Expected argv length: argv[0] ("cosmos") plus the 3 args passed by limine.conf.</summary>
     private const int ExpectedArgvLength = 4;
@@ -97,6 +98,18 @@ public unsafe class Kernel : Sys.Kernel
 
     /// <summary>Base of the top-2GiB kernel image window where NativeAOT places code and statics.</summary>
     private const ulong KernelImageWindowBase = 0xFFFF_FFFF_8000_0000;
+
+    /// <summary>Pages of a small run, taken from the bottom of the memory.</summary>
+    private const ulong SmallRunPages = 16;
+
+    /// <summary>Pages of a large run (1 MiB and a page), taken from the top of the memory.</summary>
+    private const ulong LargeRunPages = 257;
+
+    /// <summary>Pages the fill tests leave to the rest of the kernel (16 MiB).</summary>
+    private const ulong FillKeepFreePages = 4096;
+
+    /// <summary>First physical address above the reach of 32-bit DMA.</summary>
+    private const ulong FourGiB = 1UL << 32;
 
     protected override void BeforeRun()
     {
@@ -203,6 +216,13 @@ public unsafe class Kernel : Sys.Kernel
         TR.Run("V2P_HhdmAlias_Translates", TestV2PHhdmAliasTranslates);
         TR.Run("V2P_PhysicalValue_PassesThrough", TestV2PPhysicalPassesThrough);
         TR.Run("V2P_KernelImageAddress_Rejected", TestV2PKernelImageRejected);
+
+        // The page allocator over every usable region (ZehOS patch ram-regionen)
+        TR.Run("PageAllocator_SinglePages_FillAllMemory", () => TestFillMemory(1, below4GiB: false));
+        TR.Run("PageAllocator_SmallRuns_StayInOneRegion", () => TestFillMemory(SmallRunPages, below4GiB: false));
+        TR.Run("PageAllocator_LargeRuns_StayInOneRegion", () => TestFillMemory(LargeRunPages, below4GiB: false));
+        TR.Run("PageAllocator_Below4GiB", () => TestFillMemory(LargeRunPages, below4GiB: true));
+        TR.Run("PageAllocator_HoleIsNoHeap", TestHoleIsNoHeap);
 
         TR.Finish();
     }
@@ -1363,6 +1383,130 @@ public unsafe class Kernel : Sys.Kernel
 
     private static unsafe ulong V2PProbeAddress()
         => (ulong)Unsafe.AsPointer(ref s_v2pImageProbe);
+
+    // ==================== Page allocator over all regions ====================
+
+    // Takes all memory in runs of the given length, writes every word of every run, and only then
+    // reads everything back: a page handed out twice, or one that is no RAM, loses its pattern.
+    // Every run must lie in one usable entry of the memory map.
+    private static unsafe void TestFillMemory(ulong runPages, bool below4GiB)
+    {
+        ulong freeBefore = PageAllocator.FreePageCount;
+        ulong words = runPages * PageAllocator.PageSize / sizeof(ulong);
+        ulong* last = null;
+        ulong lowRuns = 0;
+        ulong highRuns = 0;
+        ulong outside = 0;
+        while (true)
+        {
+            ulong* run = (ulong*)PageAllocator.AllocPages(PageType.Unmanaged, runPages, aKeepFree: FillKeepFreePages, aBelow4GiB: below4GiB);
+            if (run == null)
+            {
+                break;
+            }
+
+            ulong physical = PageAllocator.VirtualToPhysical((ulong)run);
+            ulong end = physical + runPages * PageAllocator.PageSize;
+            if (end <= FourGiB)
+            {
+                lowRuns++;
+            }
+            else
+            {
+                highRuns++;
+            }
+
+            if (!IsInUsableEntry(physical, end))
+            {
+                // Not written: it may be a device.
+                outside++;
+                break;
+            }
+
+            // Word 0 links the runs, the others hold their own address, inverted.
+            run[0] = (ulong)last;
+            for (ulong i = 1; i < words; i++)
+            {
+                run[i] = ~(ulong)(run + i);
+            }
+
+            last = run;
+        }
+
+        ulong wrong = 0;
+        while (last != null)
+        {
+            for (ulong i = 1; i < words; i++)
+            {
+                if (last[i] != ~(ulong)(last + i))
+                {
+                    wrong++;
+                }
+            }
+
+            ulong* previous = (ulong*)last[0];
+            PageAllocator.Free(last);
+            last = previous;
+        }
+
+        ulong freeAfter = PageAllocator.FreePageCount;
+        Serial.WriteString("[FillMemory] run pages ");
+        Serial.WriteNumber(runPages);
+        Serial.WriteString(", MiB below 4 GiB ");
+        Serial.WriteNumber(lowRuns * runPages * PageAllocator.PageSize >> 20);
+        Serial.WriteString(", above ");
+        Serial.WriteNumber(highRuns * runPages * PageAllocator.PageSize >> 20);
+        Serial.WriteString(", total pages ");
+        Serial.WriteNumber(PageAllocator.TotalPageCount);
+        Serial.WriteString(", free before ");
+        Serial.WriteNumber(freeBefore);
+        Serial.WriteString(", after ");
+        Serial.WriteNumber(freeAfter);
+        Serial.WriteString("\n");
+
+        Assert.True(outside == 0, "a run left the usable memory");
+        Assert.True(wrong == 0, "a word lost its value");
+        Assert.True(lowRuns + highRuns > 0, "no run was allocated");
+        Assert.True(!below4GiB || highRuns == 0, "a run for 32-bit devices lies above 4 GiB");
+        Assert.True(freeAfter + FillKeepFreePages >= freeBefore, "the pages did not come back");
+        if (runPages == 1 && !below4GiB)
+        {
+            // Single pages reach all of the memory, whatever its holes.
+            Assert.True(lowRuns + highRuns + FillKeepFreePages + FillKeepFreePages >= freeBefore, "single pages did not reach all free memory");
+        }
+    }
+
+    private static unsafe bool IsInUsableEntry(ulong physical, ulong end)
+    {
+        Cosmos.Kernel.Boot.Limine.LimineMemmapResponse* map = Cosmos.Kernel.Boot.Limine.Limine.MemoryMap.Response;
+        for (ulong i = 0; i < map->EntryCount; i++)
+        {
+            Cosmos.Kernel.Boot.Limine.LimineMemmapEntry* entry = map->Entries[i];
+            if (entry->Type == Cosmos.Kernel.Boot.Limine.LimineMemmapType.Usable
+                && physical >= (ulong)entry->Base && end <= (ulong)entry->Base + entry->Length)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // The window of the IOAPIC and the local APIC lies between the RAM below and above 4 GiB: a
+    // device window, never heap. A page that was handed out is heap.
+    private static unsafe void TestHoleIsNoHeap()
+    {
+        Assert.True(!PageAllocator.OverlapsHeap(0xFEC0_0000, 0x40_0000), "the APIC window must not count as heap");
+        Assert.True(PageAllocator.GetPageType((void*)(0xFEC0_0000 + HhdmOffset())) == PageType.Empty, "a hole has no page type");
+        Assert.True(PageAllocator.GetAllocation((void*)(0xFEC0_0000 + HhdmOffset()), out _) == PageType.Empty, "a hole is in no allocation");
+
+        // A request for no page fails and must not block the requests after it.
+        Assert.True(PageAllocator.AllocPages(PageType.Unmanaged, 0) == null, "no page, no allocation");
+        void* page = PageAllocator.AllocPages(PageType.Unmanaged, 1);
+        Assert.True(page != null, "page allocation must succeed");
+        Assert.True(PageAllocator.OverlapsHeap(PageAllocator.VirtualToPhysical((ulong)page), 1), "an allocated page is heap");
+        PageAllocator.Free(page);
+    }
 
     // Single try/catch in its own helper (arm64 EH inlining quirk).
     private static bool V2PRejects(ulong virtualAddress)
