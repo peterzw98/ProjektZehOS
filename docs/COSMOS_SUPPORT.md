@@ -719,7 +719,7 @@ Ein erster Desktoplauf je mit 1, 2 und 4 vCPUs scheiterte am Ersatzprogramm (VMw
 
 **Messung im Gast (VMware, Diagnosebau, Register und Ringe jede Sekunde).** Beim Ausfall: Controller läuft (`USBCMD=5`, `USBSTS=10`), Endpoint `Running`, keine Recovery, kein Transferfehler, im Event-Ring stehen unabgeholte Berichte, `IMAN.IP=0`, `EHB=1`, der Interruptzähler steht. VMware hat also weiter geliefert, der Gast wurde nur nicht mehr geweckt. Ein Zähler für leere Interrupts stand in den drei Läufen mit Ausfall (1 vCPU: Zug 107 und 108, 4 vCPUs: Zug 109) auf 1 und in den zwei Läufen ohne Ausfall (je 200 Züge) auf 0. EHB nach 20 s einmal von Hand gelöscht: Die wartenden Berichte kamen sofort an.
 
-**Korrektur:** zuerst ein Plug in ZehOS (`CosmosXhciInterruptPlug`, PR #994), seit dem Probepin für `smp.23` der Cosmos-Patch `xhci-leerer-interrupt`: Der Handler schreibt die ERDP auch nach einem leeren Interrupt und leert den Ring unter der `DeviceLock`. Der Plug ist entfernt. Die Tabelle unten gilt für den Plug; der Patch steht im Abschnitt [Probepin für `smp.23`](#probepin-für-smp23-ram-aus-allen-blöcken-xhci-und-tcp-fin-in-cosmos-995-996-8-dezember-2026).
+**Korrektur:** zuerst ein Plug in ZehOS (`CosmosXhciInterruptPlug`, PR #994), seit Pin `smp.23` der Cosmos-Patch `xhci-leerer-interrupt`: Der Handler schreibt die ERDP auch nach einem leeren Interrupt und leert den Ring unter der `DeviceLock`. Der Plug ist entfernt. Die Tabelle unten gilt für den Plug; der Patch steht im Abschnitt [Probepin für `smp.23`](#pin-3097-zehos6-smp23-ram-aus-allen-blöcken-xhci-und-tcp-fin-in-cosmos-995-996-8-dezember-2026).
 
 **Nachweis** (VMware Workstation 26.0.1, Linux, 4096 MiB, per VNC, Fenster ziehen mit 25 Schritten je Zug, meist fünf bis acht VMs zugleich):
 
@@ -744,7 +744,7 @@ Nicht geprüft: echte Maus im VMware-Fenster, VMware unter Windows, USB-Massensp
 
 **Messung im Gast** (VMware, 4 vCPUs, Leerlauf, jede Runde drei UDP-Anfragen, 17 Runden): an den Host im selben Netz 17 von 17 beantwortet, an den DNS der NAT 0, über die NAT an `1.1.1.1` 3. Die Karte zählte dabei genau die Frames, die der Treiber auslieferte. Die Kernelauflösung wiederholt eine Anfrage nach 2 s einmal; das hilft nicht, wenn die NAT nicht vermittelt.
 
-**Korrektur.** Zuerst ein Plug in ZehOS (`CosmosTcpClosePlug`, PR #993), seit dem Probepin für `smp.23` der Cosmos-Patch `tcp-passives-fin`; der Plug ist entfernt. Der Patch bestätigt das FIN der Gegenstelle, geht nach `CLOSE_WAIT` und schickt genau ein FIN mit ACK, wenn der Besitzer den Socket schließt. Grenzen: Ein verlorenes FIN wird nicht wiederholt; wer den Socket nach dem Ende des Datenstroms offen lässt, hält ihn beim Vermittler in `CLOSE-WAIT` (der Plug schickte das FIN sofort); eine VM, die hart ausgeschaltet wird, lässt ihre offenen Verbindungen weiter in der NAT zurück. Die Tabelle gilt für den Plug.
+**Korrektur.** Zuerst ein Plug in ZehOS (`CosmosTcpClosePlug`, PR #993), seit Pin `smp.23` der Cosmos-Patch `tcp-passives-fin`; der Plug ist entfernt. Der Patch bestätigt das FIN der Gegenstelle, geht nach `CLOSE_WAIT` und schickt genau ein FIN mit ACK, wenn der Besitzer den Socket schließt. Grenzen: Ein verlorenes FIN wird nicht wiederholt; wer den Socket nach dem Ende des Datenstroms offen lässt, hält ihn beim Vermittler in `CLOSE-WAIT` (der Plug schickte das FIN sofort); eine VM, die hart ausgeschaltet wird, lässt ihre offenen Verbindungen weiter in der NAT zurück. Die Tabelle gilt für den Plug.
 
 | Prüfung | vorher | mit Korrektur |
 | --- | --- | --- |
@@ -1032,9 +1032,9 @@ Bis `3.0.97-zehos.6-smp.9` gaben die Allokationshelfer von Cosmos (`RhpNewFast`,
 
 Pin `3.0.97-zehos.6-smp.22`, QEMU 10.2.2 q35 mit KVM, Probe `-p:ZehOSStorageRootProbe=true`, `test-storage-ext2-root.py --size 2 --memory 512M`, 1 und 4 CPUs: Läufe 1 bis 5 je einmal bestanden (Lauf 1 PASS=29, Lauf 2 PASS=11, Abbruch nach 0,3/2/7/20 s, Reparatur mit `e2fsck -fy` Exit 1 und danach Exit 0, Lauf 4 Image unverändert, Lauf 5 PASS=7, `e2fsck -fn` Exit 0). Davor Lauf 1 allein: 512 MiB je dreimal (die Protokolle der ersten vier gingen verloren), 384, 256 und 192 MiB je einmal, alle PASS=29. Der Fehler von `smp.10` und `smp.11` (Allokation scheitert in `g` oder `l2`) tritt nicht mehr auf. Wahrscheinliche, nicht bewiesene Ursache der Besserung: `ext2-inode-cache-evict` (#670, seit `smp.13`); die Zwischenstände wurden nicht getestet. Mindestspeicher: Für diese Probe sind 512 MiB belegt; 192 MiB sind nur im Lauf 1 bestanden und kein Produktprofil. Tabelle und Grenzen: [STORAGE_3_0_97_FINDINGS.md](STORAGE_3_0_97_FINDINGS.md#e40-mit-512-mib-auf-pin-smp22-7-dezember-2026-927). Nicht geprüft: VMware, echte Hardware, Dauerlast, größere Roots.
 
-## Probepin für `smp.23`: RAM aus allen Blöcken, xHCI und TCP-FIN in Cosmos (#995, #996, 8. Dezember 2026)
+## Pin `3.0.97-zehos.6-smp.23`: RAM aus allen Blöcken, xHCI und TCP-FIN in Cosmos (#995, #996, 8. Dezember 2026)
 
-**Vorläufig.** `3.0.97-zehos.0.g5be8a2e` ist ein Probebau des Branches `task/cosmos-smp23-probe` (`5be8a2e3b`), nicht des Branches `cosmos`. Nach den Squash-Merges der drei Patches ersetzt ihn `3.0.97-zehos.6-smp.23` mit dem endgültigen Commit; Bau und Gastprüfung sind dann zu wiederholen. Gegenüber `smp.22` kommen hinzu:
+Cosmos `87aea0553` (cosmos PRs #1025, #1026 und #1027) bringt gegenüber `smp.22` drei Patches. Die Messungen unten liefen mit dem Probebau `5be8a2e3b`, der denselben Quellbaum hat:
 
 - `ram-regionen`: Der Seitenallokator verwaltet alle nutzbaren Blöcke ab 16 MiB statt nur des größten. Gewöhnliche Anforderungen nehmen zuerst Speicher ab 4 GiB, der untere bleibt möglichst für Geräte mit 32-Bit-DMA frei. Nur x64.
 - `xhci-leerer-interrupt`: ersetzt `CosmosXhciInterruptPlug` (#989).
@@ -1042,7 +1042,7 @@ Pin `3.0.97-zehos.6-smp.22`, QEMU 10.2.2 q35 mit KVM, Probe `-p:ZehOSStorageRoot
 
 Nutzbarer Speicher in ZehOS (`Usable heap`, MiB, 1/4 CPUs):
 
-| RAM | `smp.22` | Probepin |
+| RAM | `smp.22` | `smp.23` |
 | --- | --- | --- |
 | QEMU/KVM 512 | 476/473 | 476/473 |
 | QEMU/KVM 2560 | 2524/2521 | 2524/2521 |
@@ -1056,7 +1056,9 @@ Geprüft, je ein Lauf, wenn nichts anderes steht: Hosttests 2792/2792 (`--no-inc
 
 Cosmos-Suiten auf demselben Stand ohne Fehler: Memory, Network und Drivers mit 512 und 6144 MiB, GarbageCollector und Storage mit 512 MiB.
 
-Nicht geprüft: Ladybird und DNS unter VMware (#990), Speicherlast in ZehOS über die alte Grenze hinaus, Matrix mit mehr als 512 MiB, Matrixzellen mit 2 und 8 CPUs, UEFI-Start unter QEMU auf diesem Stand, VMware unter Windows, echte Hardware.
+Lasttest über der alten Grenze (QEMU/KVM, 6144 MiB, 1 und 4 CPUs, je 15 Runden): bis 5859 MiB belegt, jedes Wort geprüft, 0 Fehler. Bei Speichermangel (etwa 5970 MiB, je 6 Runden) wurden nur die vorgesehenen Prozesse beendet. Ladybird mit acht Tabs und rund 5,5 GiB neben laufendem `cp`: keine Datenfehler, kein Kernelabsturz. Mit `smp.22` kostet dieselbe Last drei Tabs. **Offener Befund:** Mit 1 CPU stand der Desktop in 1 von 30 `cp`-Messungen über 4096 MiB 8,7 s still. In 11 weiteren Läufen mit diesem Stand kam das nicht wieder vor; Ursache unbekannt (#1034).
+
+Nicht geprüft: Ladybird und DNS unter VMware (#990), Matrix mit mehr als 512 MiB, Matrixzellen mit 2 und 8 CPUs, UEFI-Start unter QEMU auf diesem Stand, VMware unter Windows, echte Hardware.
 
 ## Pin `3.0.97-zehos.6-smp.22`: Threadregister mit 512 Einträgen (#945, 6. Dezember 2026)
 
