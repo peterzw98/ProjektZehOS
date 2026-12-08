@@ -175,7 +175,7 @@ internal static partial class LinuxSyscalls
             return open >= ProjektZeh.Audio.AudioMixer.MaxStreams ? -ProjektZeh.Processes.Vfs.LinuxErrno.EBUSY : -ProjektZeh.Processes.Vfs.LinuxErrno.EMFILE;
         }
 
-        var device = new LinuxDspDevice(mixer, stream, (flags & LinuxPipeEnd.ONonblock) != 0);
+        var device = new LinuxDspDevice(mixer, stream, (flags & LinuxPipeEnd.ONonblock) != 0, fs.DspStat());
         int fd = f.AddDescriptor(device, 0);
         if (fd < 0)
         {

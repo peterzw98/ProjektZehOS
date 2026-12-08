@@ -112,6 +112,11 @@ internal static partial class LinuxSyscalls
             // V16: Socket (S_IFSOCK, 0777 wie Linux bei socketpair), Größe 0.
             st = new LinuxStat { Mode = 0xC000 | 0x1FF, Nlink = 1, BlockSize = 4096 };
         }
+        else if (d is LinuxDspDevice dsp)
+        {
+            // OSS sucht nach Zeichengeräten über fstat, auch wenn der Deskriptor intern wie eine anonyme Datei lebt.
+            st = dsp.Metadata;
+        }
         else if (d is ILinuxAnonFile)
         {
             // V20: eventfd und inotify sind bei Linux anon_inode-Dateien: Modus 0600 ohne Dateityp, Größe 0.
