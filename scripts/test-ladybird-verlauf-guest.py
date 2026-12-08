@@ -7,7 +7,7 @@ Ablauf: (1) drei http-Seiten ueber die Adresszeile besuchen (Server-GETs, kein T
 Strg+H -> Titel "Verlauf"; die Seite zeigt drei Zeilen (Zaehlung der Knopfbaender in der Feldfarbe). (2) Fenster schliessen,
 neu starten, Strg+H: wieder vier Zeilen (Verlauf auf Platte). Suche "Verlauftest" -> genau die drei Testseiten,
 "Eintrag entfernen" -> zwei (ohne Suche passt die Liste nicht ins Fenster: es gibt fuenf Eintraege, sichtbar sind vier). (3) Einstellungen (Strg+Komma),
-per Tab zu "Verlauf loeschen", Enter, Enter ("Wirklich loeschen?"); danach Verlaufsseite leer (ein Band = nur das Suchfeld);
+nach unten rollen, "Verlauf loeschen" zweimal klicken ("Wirklich loeschen?"); danach Verlaufsseite leer (ein Band = nur das Suchfeld);
 neu starten, Strg+H: weiter leer. about:-Seiten (Verlauf, Einstellungen) kommen nie als Zeile dazu.
 Grenzen: Titeltexte der Zeilen nur im Bild (verlauf-*.png), gezaehlt werden Zeilen; History.db nicht auf dem Host geprueft
 (kein sqlite3-Zugriff auf das Gastimage); helles Design; feste Punkte auf 1920x1080; Fensterversatz +28/+29 wie bei den Einstellungen.
