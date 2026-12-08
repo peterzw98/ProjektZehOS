@@ -40,6 +40,14 @@ internal sealed class LoginScreen
     private UiRect bounds;
     private UiRect widgetArea;
     private int badgeTop, badge = Badge, textWidth = 680;
+    // Muenzwurf (Paket D): Knopf unten rechts, dort liegt weder Liste noch Widgetspalte; das Feld ersetzt Kreis, Kennwortfeld und Meldungen.
+    private readonly UiButton coinButton;
+    private UiRect coinArea;
+    private CoinFlip? coin;
+    private CoinPanel? coinPanel;
+    // Ausgeschaltet wird erst, nachdem ein Bild mit "Falsch" gezeichnet wurde (Render vor dem naechsten Update), und nur einmal je Wurf.
+    private bool lostShown, shutdownCalled;
+    private long now;
 
     public LoginScreen(DesktopSession session, UiPainter painter, int width, int height, Func<DateTime> getUtcNow,
         LoginPreferences? preferences = null, Func<NetworkStatus?>? getNetwork = null)
@@ -52,6 +60,7 @@ internal sealed class LoginScreen
         messages = new(Math.Max(1, Math.Min(680, width - 2 * Margin) / painter.GlyphWidth), 8);
         login = new(session.Accounts, session.Shell, messages);
         input = new(128, painter: painter) { Focused = true };
+        coinButton = new("Muenzwurf", OpenCoin);
         Resize(width, height);
         input.Submitted = Submit;
         ReadNames();
@@ -66,8 +75,20 @@ internal sealed class LoginScreen
     internal UiRect FieldBounds => Field;
     internal UiRect WidgetBounds => widgetArea;
     internal int TextWidth => textWidth;
+    internal bool CoinOffered => coinPanel == null && OffersCoin;
+    internal UiRect CoinButtonBounds => coinButton.Bounds;
+    internal CoinPanel? CoinPanel => coinPanel;
+    internal CoinState? CoinPhase => coin?.State;
+    internal string LastMessage => messages.Count == 0 ? "" : messages.GetLine(messages.Count - 1).Trim();
 
     private bool ShowsUsers => login.IsActive && !session.Accounts.NeedsSetup;
+
+    // Entscheidung E3: nur bei Konten ohne Administratorrechte, und nur wenn Kernel Ausschalten und Zufall mitgibt (nicht in Recovery-Builds).
+    private bool OffersCoin => ShowsUsers && !login.IsBusy && session.Shutdown != null && session.FillRandom != null &&
+        shown >= 0 && session.Accounts.AllowsCoinLogin(names[shown]);
+
+    /// <summary>Waehrend des Wurfs und bis zum Ausschalten braucht jeder Durchlauf ein neues Bild.</summary>
+    public bool NeedsAnimation => coin != null && (coin.State == CoinState.Flipping || coin.State == CoinState.Lost && !shutdownCalled);
 
     public void Resize(int width, int height)
     {
@@ -95,6 +116,12 @@ internal sealed class LoginScreen
         widgetArea = new(width - Margin - LoginWidget.Width, widgetTop, LoginWidget.Width, Math.Max(0, badgeTop - widgetTop - 12));
         users.Bounds = new(Margin, Math.Max(listTop, height - Margin - (rows * (line + 4) + 8)), 220, rows * (line + 4) + 8);
         useField = new(x, field, FieldWidth, line + 12);
+        // Muenzfeld unter dem Namen, so hoch wie der Block ohne Name (hoechstens 200 px); die Muenze steht an Stelle des Kreises.
+        int coinTop = badgeTop + line + 12;
+        coinArea = new(x, coinTop, FieldWidth, Math.Min(200, badgeTop + block - coinTop));
+        if (coinPanel != null) coinPanel.Bounds = coinArea;
+        int buttonWidth = "Muenzwurf".Length * painter.GlyphWidth + 32;
+        coinButton.Bounds = new(width - Margin - buttonWidth, height - Margin - (line + 12), buttonWidth, line + 12);
     }
 
     private UiRect useField;
@@ -111,12 +138,54 @@ internal sealed class LoginScreen
             bool pointer = value.Type is InputEventType.PointerDown or InputEventType.PointerScroll && users.Bounds.Contains(value.X, value.Y);
             if (key || pointer)
             {
+                // Benutzerwechsel schliesst das Muenzfeld, aber nur vor dem Wurf: Ein geworfenes Ergebnis gilt fuer diesen Namen.
+                if (coin != null && coin.State != CoinState.Choosing) return;
+                CloseCoin();
                 users.Handle(value);
                 SelectionChanged();
                 return;
             }
+            if (coinPanel != null)
+            {
+                coinPanel.Handle(value, now);
+                return;
+            }
+            // Nur Zeiger: Enter und Leertaste loesen UiButton sonst ohne Fokus aus und gehoeren dem Kennwortfeld.
+            if (OffersCoin && value.Type is InputEventType.PointerDown or InputEventType.PointerUp or InputEventType.PointerMove)
+            {
+                coinButton.Handle(value);
+                if (coinPanel != null) return;
+            }
         }
         input.Handle(value);
+    }
+
+    /// <summary>
+    /// Esc im Muenzfeld fuehrt vor dem Wurf zum Kennwortfeld zurueck; nach dem Wurf wird es verschluckt, damit niemand dem Ergebnis
+    /// in die Textshell ausweicht. Ohne Muenzfeld falsch: Esc wechselt wie bisher zur Textshell.
+    /// </summary>
+    public bool HandleEscape()
+    {
+        if (coin == null) return false;
+        if (coin.State == CoinState.Choosing) CloseCoin();
+        return true;
+    }
+
+    private void OpenCoin()
+    {
+        if (!OffersCoin) return;
+        // Je Oeffnen ein neuer Wurf; CoinFlip.Reset nur nach Lost oder Fehler, nie nach Won (das waere ein zweiter Wurf).
+        coin = new CoinFlip(session.FillRandom!);
+        coinPanel = new CoinPanel(coin, painter) { Bounds = coinArea };
+        lostShown = shutdownCalled = false;
+        input.SetText("");
+        messages.Clear();
+    }
+
+    private void CloseCoin()
+    {
+        coin = null;
+        coinPanel = null;
     }
 
     private void SelectionChanged()
@@ -129,7 +198,41 @@ internal sealed class LoginScreen
     }
 
     /// <summary>Uebernimmt fertige Kennwortpruefungen und meldet, ob sich die Anzeige dadurch geaendert hat.</summary>
-    public bool Update(long milliseconds) => session.Shell.Poll(messages);
+    public bool Update(long milliseconds)
+    {
+        now = milliseconds;
+        bool changed = session.Shell.Poll(messages);
+        return UpdateCoin(milliseconds) || changed;
+    }
+
+    private bool UpdateCoin(long milliseconds)
+    {
+        if (coin == null) return false;
+        if (coin.State == CoinState.Lost)
+        {
+            // Erst zeichnen lassen: Das Bild "Falsch. ZehOS wird ausgeschaltet." muss vor dem Ausschalten auf dem Schirm stehen.
+            if (!lostShown) return true;
+            if (shutdownCalled) return false;
+            shutdownCalled = true;
+            var result = session.Shutdown!();
+            // Erfolg kehrt im Kernel nicht zurueck; tut er es doch (Tests), bleibt das Verloren-Bild ohne zweiten Versuch stehen.
+            if (result.IsOK()) return false;
+            coin.Reset();
+            CloseCoin();
+            messages.Clear();
+            messages.WriteLine(result.Message);
+            return true;
+        }
+        if (!coin.Update(milliseconds)) return false;
+        if (coin.State == CoinState.Won)
+        {
+            // Gewonnen: anmelden; der Desktop entsperrt ueber den Generationswechsel und ruft Reset.
+            var result = session.Accounts.CoinLogin(session.Identity, names[shown]);
+            CloseCoin();
+            if (!result.IsOK()) messages.WriteLine(result.Message);
+        }
+        return true;
+    }
 
     /// <summary>
     /// Meldet direkt ab, damit eine laufende oder offene Kennwortabfrage der Textshell das Abmelden nicht verhindert.
@@ -144,6 +247,7 @@ internal sealed class LoginScreen
     public void Reset()
     {
         if (session.Identity.UserName is { } user) lastUser = user;
+        CloseCoin();
         login.Reset();
         input.SetText("");
         messages.Clear();
@@ -196,6 +300,14 @@ internal sealed class LoginScreen
         users.Draw(surface, painter, 0, 0, true);
         string name = shown >= 0 ? names[shown] : "";
         int centre = width / 2;
+        if (coinPanel != null)
+        {
+            painter.Text(surface, name, centre - Math.Min(name.Length * painter.GlyphWidth, FieldWidth) / 2, badgeTop, FieldWidth, UiPainter.Foreground);
+            coinPanel.Render(surface, milliseconds);
+            if (coin!.State == CoinState.Lost) lostShown = true;
+            return;
+        }
+        if (OffersCoin) coinButton.Draw(surface, painter, 0, 0, true);
         UiPainter.RoundRect(surface, centre - badge / 2, badgeTop, badge, badge, badge / 2, UiPainter.Accent);
         if (name.Length > 0)
             painter.Text(surface, stackalloc char[] { char.ToUpperInvariant(name[0]) }, centre - painter.GlyphWidth / 2, badgeTop + (badge - line) / 2, painter.GlyphWidth, UiPainter.AccentText);
