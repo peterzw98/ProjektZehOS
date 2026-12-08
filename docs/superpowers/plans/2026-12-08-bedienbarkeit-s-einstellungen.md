@@ -242,7 +242,7 @@ Story-Branch `feature/bedienbarkeit-s` von `feature/bedienbarkeit-g` (nach G3, G
 | S7 | Seite Apps: Katalog, installieren, aktualisieren | `Packages/PackageOperations.cs`, `Shell/PackageShellCommands.cs`, `Pages/AppsPage.cs`, Tests wie S6 | S6 | alle S |
 | S8 | Seite Updates | `Pages/UpdatesPage.cs`, `Update/UpdateController.cs`, neu `ProjektZeh.Tests/UpdatesPageTests.cs`, vorhandene Updatetests | S0, G5 | alle S |
 | S9 | Seite Bedienhilfen: hoher Kontrast | `Pages/AccessibilityPage.cs`, `UI/UiControl.cs` (`SetTheme`), `Graphics/DesktopSettings.cs` (Aufrufer in `DesktopPreferences`), neu `ProjektZeh.Tests/AccessibilityPageTests.cs`, neues Golden `einstellungen-kontrast` | S0 | alle S |
-| S10 | Seite Desktop & Taskleiste: angeheftete Apps | `Pages/TaskbarPage.cs`, `Graphics/Desktop.cs` (`pinned`), neu `ProjektZeh.Tests/TaskbarPageTests.cs`, `ProjektZeh.Tests/DesktopTests.cs` | S0; nach D0, falls D0 schon läuft (gleiche Datei) | alle S |
+| S10 | Seite Desktop & Taskleiste: angeheftete Apps | `Pages/TaskbarPage.cs`, `Graphics/Desktop.cs` (`pinned`), neu `ProjektZeh.Tests/TaskbarPageTests.cs`, `ProjektZeh.Tests/DesktopTests.cs` S0, D0 (gleiche Datei; Reihenfolge an `Desktop.cs`: G1, G2, S0, D0, S10) | alle S |
 | S11 | Seite Tastenkürzel | `Pages/ShortcutsPage.cs`, neu `Apps/Settings/ShortcutList.cs`, neu `ProjektZeh.Tests/ShortcutsPageTests.cs` | S0 | alle S |
 | SE | Handbuch und Gastprüfung | `docs/handbuch/BEDIENUNG.md` | Doku je Seite, Gast nach allen | – |
 | SR | unabhängiges Review, dann PR | – | SE | – |

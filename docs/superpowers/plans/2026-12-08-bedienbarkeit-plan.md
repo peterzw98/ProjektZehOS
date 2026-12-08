@@ -13,15 +13,26 @@ Status: Entwurf, von Peter nicht bestätigt; die Umsetzung ist nicht beauftragt.
 
 | Schritt | Pakete | Voraussetzung |
 | --- | --- | --- |
-| 1 | G0, dann G1, G3, G4, G5, G6, G7 nebeneinander, G2 nach G1; sofort daneben F1, F14 | #1031 gemergt |
-| 2 | S0 (allein); D0 (allein); F0 | S0: G3, G4, G6 und #1032 gemergt; D0: G1, G2; F0: G2 |
+| 1 | G0, dann G1, G3, G4, G5, G7 nebeneinander; G2 nach G1, G6 nach G7; sofort daneben F1, F14 | #1031 gemergt |
+| 2 | S0 (allein), dann SK und D0 (jeweils allein an ihren Dateien); F0 | S0: G3, G4, G6 und #1032 gemergt; D0: G1, G2, S0; F0: G2 |
 | 3 | S1–S11, D1–D9, F2–F13 laut Tabellen der Gruppen | je Gruppe ihr Paket 0 |
 | 4 | G8 (Umlaute) allein | kein anderes Paket mit Oberflächentexten offen |
 | 5 | Handbuch und Gastprüfung je Gruppe (SE, DE, FE), unabhängiges Review, PR je Gruppe | – |
 
-Dateien, die mehrere Gruppen berühren: `Graphics/Desktop.cs` (G1, G2, S0, S9, S10, D0, F12; nach D0 arbeiten die D-Pakete in eigenen
-Teildateien), `Graphics/DesktopSettings.cs` (alle neuen Felder in S0), `UI/UiTextBox.cs` und `Input/TextBuffer.cs` (G7, dann F7, F8, F9),
-`UI/UiPanel.cs` (G7, F8), `Kernel.cs` (S0, S3), `docs/handbuch/BEDIENUNG.md` (je Gruppe ein Paket), `Apps/Settings/ShortcutList.cs` (S11, danach DE und FE).
+Dateien, die mehrere Gruppen berühren, und ihre feste Reihenfolge:
+
+| Datei | Reihenfolge |
+| --- | --- |
+| `Graphics/Desktop.cs` | G1 → G2 → S0 → D0 → S10 → D9 → F12; nach D0 arbeiten die übrigen D-Pakete in eigenen Teildateien. Konstruktorparameter: `(…, fileTasks, settings, introduce)` |
+| `Kernel.cs` | S0 → SK; die Seitenpakete ändern den Kernel nicht |
+| `Graphics/DesktopSettings.cs` | S0 (alle neuen Felder) → S9 |
+| `Input/TextBuffer.cs`, `UI/UiTextBox.cs` | G7 → F7 → F8 → F9 |
+| `UI/UiPanel.cs` | G7 → G6 → F8 |
+| `Graphics/WindowManager.cs` | G1 → D0 → D1 |
+| `Shell/PackageShellCommands.cs` | S6 → S7 |
+| `docs/handbuch/BEDIENUNG.md` | je Paket nur sein Abschnitt; Konflikte löst, wer zuletzt mergt |
+| `Apps/Settings/ShortcutList.cs` | S11, danach die Pakete, die Kürzel einführen |
+| Golden-Bilder | G8 erneuert fast alle; `einstellungen-*` ändern S1, S2, S9, S10, S11; `menue-*` ändert D9 |
 
 ## Befunde der Gegenprüfung, die den Umfang ändern
 
