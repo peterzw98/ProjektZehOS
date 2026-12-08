@@ -119,4 +119,25 @@ public sealed class KontoPageTests
         Click(app, app.Konto!.logout);
         Assert.IsTrue(loggedOut);
     }
+
+    [TestMethod]
+    public void DesktopPollsPasswordJobAfterSettingsWindowClosed()
+    {
+        using var scenario = new DesktopScenario(withLogin: true);
+        scenario.Line(DesktopScenario.AdminPassword);
+        scenario.WaitForPassword();
+        Assert.IsTrue(scenario.Desktop.OpenSettings());
+        var window = scenario.Desktop.Windows.ActiveWindow!;
+        var app = OnKonto((SettingsApp)window.Application);
+        var konto = app.Konto!;
+        Draw(app, new int[1024 * 720], 1024, 720);
+        Click(app, konto.toPassword);
+        konto.oldPassword.SetText(DesktopScenario.AdminPassword); konto.newPassword.SetText("neues-kennwort-123"); konto.repeat.SetText("neues-kennwort-123");
+        Click(app, konto.savePassword);
+        scenario.Desktop.Windows.RequestClose(window);
+        scenario.WaitForPassword();
+        scenario.Frame();
+        Assert.IsFalse(scenario.LoginShell!.IsBusy, "Ohne Fenster muss der Desktop die Arbeit uebernehmen.");
+        Assert.IsTrue(scenario.Desktop.Windows.Count == 0 || scenario.Desktop.Windows.ActiveWindow?.Application is not SettingsApp);
+    }
 }

@@ -36,7 +36,7 @@ internal sealed class KontoPage
         savePassword = new("Speichern", SavePassword) { Primary = true };
         next = new("Weiter", NextRename) { Primary = true };
         confirm = new("Umbenennen und abmelden", Rename) { Primary = true };
-        back = new("Zurueck", () => Show(View.Overview));
+        back = new("Zurueck", Back);
         oldPassword = Secret(); newPassword = Secret(); repeat = Secret(); renamePassword = Secret();
         newName = new UiTextBox(32, painter: painter);
         repeat.Submitted = SavePassword;
@@ -63,6 +63,15 @@ internal sealed class KontoPage
     {
         foreach (var box in new[] { oldPassword, newPassword, repeat, renamePassword }) box.SetText("");
         if (view != View.Confirm) newName.SetText("");
+    }
+
+    private void Back()
+    {
+        if (view != View.Confirm) { Show(View.Overview); return; }
+        if (busy) return;
+        view = View.Rename; // Name bleibt stehen, das Kennwort muss neu eingegeben werden.
+        renamePassword.SetText("");
+        statusText = ""; IsError = false;
     }
 
     private void Fail(string text) { statusText = text; IsError = true; }
@@ -124,6 +133,8 @@ internal sealed class KontoPage
 
     public void UpdateState(bool on)
     {
+        // Seitenwechsel: Eingaben verwerfen, sonst bleiben Kennwoerter unsichtbar stehen.
+        if (!on && !busy && (view != View.Overview || oldPassword.Text.Length + newPassword.Text.Length + repeat.Text.Length + renamePassword.Text.Length + newName.Text.Length > 0)) Close();
         bool ov = on && view == View.Overview, pw = on && view == View.Password, rn = on && view == View.Rename, cf = on && view == View.Confirm;
         toPassword.Enabled = toRename.Enabled = logout.Enabled = ov && !busy;
         oldPassword.Enabled = newPassword.Enabled = repeat.Enabled = savePassword.Enabled = pw && !busy;

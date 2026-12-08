@@ -244,15 +244,30 @@ internal sealed class Desktop
                 s.Shell.BeginSecretInput(_ => work);
                 var started = s.Shell.ExecuteLine("", line);
                 if (!started.IsOK()) s.Shell.CancelSecretInput();
+                else { kontoPoll = () => PollKonto(s, line); kontoResult = null; }
                 return started;
             },
-            () =>
-            {
-                line.Text = null;
-                s.Shell.Poll(line);
-                return line.Text == null ? null : line.Text == "Vorgang abgeschlossen." ? ResultErr.CreateSuccess() : ResultErr.CreateFailure(ResultCode.Failure, line.Text);
-            },
+            () => { var r = kontoResult; kontoResult = null; return r; },
             () => login!.Logout());
+    }
+
+    // Der Desktop pollt, solange ein Auftrag offen ist, auch wenn das Einstellungsfenster geschlossen wurde.
+    private Func<ResultErr?>? kontoPoll;
+    private ResultErr? kontoResult;
+
+    private static ResultErr? PollKonto(DesktopSession s, LastLine line)
+    {
+        line.Text = null;
+        s.Shell.Poll(line);
+        return line.Text == null ? null : line.Text == "Vorgang abgeschlossen." ? ResultErr.CreateSuccess() : ResultErr.CreateFailure(ResultCode.Failure, line.Text);
+    }
+
+    internal void PollKontoJob()
+    {
+        if (kontoPoll == null || kontoPoll() is not { } r) return;
+        kontoResult = r;
+        kontoPoll = null;
+        sceneDirty = true;
     }
 
     private sealed class LastLine : ITextOutput
@@ -754,6 +769,7 @@ internal sealed class Desktop
             sceneDirty = true;
         }
         SyncSession();
+        PollKontoJob();
         if (IsLocked)
         {
             // Nur abgeschlossene Kennwortpruefungen veraendern die Anzeige; Eingaben invalidieren bereits Handle.
