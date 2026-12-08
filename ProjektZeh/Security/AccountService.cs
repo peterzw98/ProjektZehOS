@@ -224,6 +224,26 @@ internal sealed class AccountService
         };
     }
 
+    /// <summary>Name des angemeldeten Kontos fuer die Seite „Konto“ (#1032); null ohne Anmeldung oder ohne geladene Konten.</summary>
+    public string? OwnName(UserSession actor) => throw new NotImplementedException();
+
+    /// <summary>Benutzerverzeichnis des angemeldeten Kontos (#1032); null ohne Anmeldung oder ohne geladene Konten.</summary>
+    public string? OwnHome(UserSession actor) => throw new NotImplementedException();
+
+    /// <summary>
+    /// Eigenes Kennwort aendern (#1032): prueft das alte Kennwort im Hintergrund wie <see cref="LoginWork"/> und rechnet den neuen Hash;
+    /// die Uebernahme laeuft unter StorageLock wie bei <see cref="PasswordWork"/>.
+    /// </summary>
+    public Func<Func<ResultErr>> ChangeOwnPasswordWork(UserSession actor, string oldPassword, string newPassword) =>
+        throw new NotImplementedException();
+
+    /// <summary>
+    /// Eigenes Konto umbenennen (#1032): Kennwort pruefen im Hintergrund, Umzug des Benutzerverzeichnisses, der Rechte und der Einstellungen
+    /// unter StorageLock. Jeder gescheiterte Schritt stellt den alten Stand her; nach Erfolg sind alle Sitzungen des Kontos abgemeldet.
+    /// </summary>
+    public Func<Func<ResultErr>> RenameSelfWork(UserSession actor, string newName, string password) =>
+        throw new NotImplementedException();
+
     /// <summary>Loescht ein fremdes Konto; seine Eintraege gehen an den ausfuehrenden Administrator.</summary>
     public ResultErr DeleteUser(UserSession actor, string name) => StorageLock.Run(() =>
     {
