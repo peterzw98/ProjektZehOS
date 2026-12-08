@@ -13,7 +13,7 @@ Status: Entwurf, von Peter nicht bestätigt; die Umsetzung ist nicht beauftragt.
 
 | Schritt | Pakete | Voraussetzung |
 | --- | --- | --- |
-| 1 | G0, dann G1, G3, G4, G5, G7 nebeneinander; G2 nach G1, G6 nach G7; sofort daneben F1, F14 | #1031 gemergt |
+| 1 | G0, dann G1, G3, G4, G5, G7 nebeneinander; G2 nach G1, G6 nach G7; sofort daneben F1 | #1031 gemergt |
 | 2 | S0 (allein), dann SK und D0 (jeweils allein an ihren Dateien); F0 | S0: G3, G4, G6 und #1032 gemergt; D0: G1, G2, S0; F0: G2 |
 | 3 | S1–S11, D1–D9, F2–F13 laut Tabellen der Gruppen | je Gruppe ihr Paket 0 |
 | 4 | G8 (Umlaute) allein | kein anderes Paket mit Oberflächentexten offen |
@@ -49,6 +49,20 @@ Dateien, die mehrere Gruppen berühren, und ihre feste Reihenfolge:
 | Hintergrundarbeit: `BackgroundTaskService` (8 Plätze) und `FileJob` reichen als Vorbild | `Scheduling/BackgroundTaskService.cs`, `Storage/FileJob.cs` |
 | Seiten können nicht scrollen; bei 1024×768 wird es eng | `UiPanel.cs`, `SettingsApp.LayoutLogin` |
 
+Die Prüfung der vier Pläne gegen den Code hat darüber hinaus Folgendes ergeben (Belege in den Plänen):
+
+| Befund | Folge im Plan |
+| --- | --- |
+| `RequestClose()` hat Nebenwirkungen (beendet native Programme) | G1 fragt über eine neue Eigenschaft `HasUnsavedWork` |
+| Esc erreicht den Desktop im Betrieb über `HandleEscape`, nicht über `Handle` | Menüs, Verlauf und Rückfragen schließen dort (G5, D0) |
+| Kennwortberechnungen laufen über einen gemeinsamen Worker mit Grenze und sperren Energieaktionen | eigener Baustein `PasswordJobs` (SK) statt Hintergrundauftrag der Seite |
+| Aus- und Einhängen der Datenplatte meldet alle Benutzer ab und schließt alle Fenster | S5 fragt vorher die Fenster und sagt es in der Rückfrage |
+| Die Administratorprüfung für `net`, `pkg`, `disk`, `update` steht im Shellbefehl, nicht im Dienst | jede Seitenaktion prüft Befehlsrecht und Administrator (SE1) |
+| Jeder neue Dateieintrag schreibt die ganze Rechtedatei neu | rekursive Aufträge auf 500 Einträge begrenzt, Platz wird vorab geprüft (F1) |
+| Namen mit `.zehos-` kann die Shell nicht schreiben | Aliasdatei heißt `.aliases` (F13) |
+| Schließen beendet ein hängendes natives Programm schon (SIGTERM nach 5 s, SIGKILL nach weiteren 2 s) | F14 entfällt |
+| Mindestbreite 640 px bei Dateien, Editor, Einstellungen | Andocken geht bei 1024 px nur für Terminal und native Fenster (DE9) |
+
 ## Umfang: bleibt
 
 ### Gruppe G – Grundlagen (zuerst; danach laufen S, D und F nebeneinander)
@@ -56,7 +70,7 @@ Dateien, die mehrere Gruppen berühren, und ihre feste Reihenfolge:
 | Paket | Inhalt | Größe |
 | --- | --- | --- |
 | G0 | Vertrag: leere Hüllen der neuen Bausteine | S |
-| G1 | Rückfrage vor Abmelden, Neustart, Herunterfahren: alle Fenster über `RequestClose()` fragen, bei Nein abbrechen und Fenster nach vorn | M |
+| G1 | Rückfrage vor Abmelden, Neustart, Herunterfahren: Fenster mit ungespeicherter Arbeit (`HasUnsavedWork`) nach vorn holen und abbrechen | M |
 | G2 | `UiPopupMenu` aus `Desktop` herauslösen (`UI/`), Desktop nutzt es selbst; Golden `menue-*` bleiben bitgleich | S |
 | G3 | `UiJob`: lange Aktionen einer Seite im Hintergrund nach dem Muster von `FileJob.Poll` | S–M |
 | G4 | `SetupCheckBox` nach `UI/UiCheckBox` heben | S |
@@ -69,8 +83,9 @@ Dateien, die mehrere Gruppen berühren, und ihre feste Reihenfolge:
 
 | Paket | Inhalt | Größe |
 | --- | --- | --- |
-| S0 | Gerüst: Seiten als eigene Klassen hinter einem Seiteninterface; bestehende drei Seiten umziehen, Bilder bleiben gleich | M |
-| S1 | Seite „System“: Version, Commit, Speicher, Laufzeit, CPU-Zahl, Lizenzhinweise | S |
+| S0 | Gerüst: Seiten als eigene Klassen, bestehende Seiten umziehen, gesamte Verdrahtung der Dienste vom Kernel bis zur Seite | M–L |
+| SK | Kennwortbaustein `PasswordJobs` aus der Shell herauslösen (für die Seiten Benutzer und Konto) | M |
+| S1 | Seite „System“: Version, Laufzeit, CPU, Arbeitsspeicher | S |
 | S2 | Seite „Benutzer“ (Admin): anlegen, löschen, Rolle; dazu typisierte Kontenliste und `SetRole` im `AccountService` | M |
 | S3 | Seite „Netzwerk“: Status, DHCP oder feste Adresse, DNS; dazu gespeicherte Konfiguration und typisierter Abruf | M |
 | S4 | Seite „Datum & Zeit“: Uhr, Zeitserver, „Jetzt abgleichen“ | S |
@@ -92,10 +107,10 @@ Konto (#1032) und Ton (AUD-6) laufen in eigenen Plänen und werden nach S0 nur e
 | D1 | Andocken links/rechts/oben per Ziehen an den Rand; „Desktop zeigen“ | S–M |
 | D2 | Win öffnet Start, Win+E Dateien, Win+D Desktop zeigen, Win+I Einstellungen, Win+Pfeil dockt an; Alt+F1 bleibt | S |
 | D3 | Tooltips in der Taskleiste | S |
-| D4 | Rechtsklickmenü auf Desktop (Hintergrund, Einstellungen) und Taskleiste (Schließen, Anheften) | S–M |
+| D4 | Rechtsklickmenü auf Desktop (Hintergrund, Einstellungen, Terminal), Desktopsymbol und Taskleiste (Minimieren, Schließen) | S–M |
 | D5 | Netzwerk-Flyout verlinkt die Netzwerkseite | S |
 | D6 | Meldung statt stillem Scheitern bei vollem Fensterlimit (in D0 und D7 aufgegangen) | S |
-| D7 | Benachrichtigungen: Einblendung für Netzwerkwechsel, fertige oder fehlgeschlagene Hintergrundaufträge | M |
+| D7 | Benachrichtigungen: Einblendung für Netzwerkwechsel, Fensterlimit, fehlgeschlagene Energieaktion und Paketstarts; Verlauf hinter der Uhr | M |
 | D8 | Bildschirmfoto als BMP ins Benutzerverzeichnis (Strg+Alt+P) | S |
 | D9 | Einführung beim ersten Anmelden (einmalig, abschaltbar) | S |
 
@@ -104,7 +119,7 @@ Konto (#1032) und Ton (AUD-6) laufen in eigenen Plänen und werden nach S0 nur e
 | Paket | Inhalt | Größe |
 | --- | --- | --- |
 | F0 | Vertrag: Rechtsklickmenü und Einhängepunkte im Dateimanager | S |
-| F1 | Rekursives, abbrechbares Kopieren und Löschen im `FileService` (ein Baustein für GUI und Shell) | M |
+| F1 | Rekursives, abbrechbares Kopieren und Löschen im `FileService` (ein Baustein für GUI und Shell, höchstens 500 Einträge) | M |
 | F2 | Shell: `rm -r`, `cp -r` | S |
 | F3 | Dateimanager: Kopieren/Ausschneiden/Einfügen | S–M |
 | F4 | Dateimanager: Papierkorb für Dateien | M |
@@ -117,10 +132,12 @@ Konto (#1032) und Ton (AUD-6) laufen in eigenen Plänen und werden nach S0 nur e
 | F11 | BMP in der Vorschau des Dateimanagers (kein eigenes Programm) | S |
 | F12 | Hilfe: Handbuch als eingebettete Ressource unter `/sys/doc`, lesbar im Editor | S–M |
 | F13 | Shell: `help <Befehl>`, `unalias`, dauerhafte Aliase je Benutzer | S–M |
-| F14 | Taskmanager: „Beenden erzwingen“ für hängende native Programme (erst im Gast prüfen) | S |
+
+Zusammen 45 Pakete: G0–G8 (9), S0, SK, S1–S11 (13), D0–D5 und D7–D9 (9), F0–F13 (14), dazu je Gruppe Handbuch, Gastprüfung und unabhängiges Review.
 
 ## Umfang: gestrichen
 
+„Beenden erzwingen“ im Taskmanager (das Schließen beendet hängende native Programme schon);
 Standard-Apps und „Öffnen mit“ (nur ein Öffner, Paket-Apps lesen keine fremden Dateien); Seite „Maus“ (wirkungslos mit USB-Tablet);
 Zwischenablage-Verlauf; Kalender und Timer im Kernel; eigene Skriptsprache; Alt+F4 (bricht die F4-Recovery-Regel);
 Suche in den Einstellungen; 12/24 Stunden; Zahl der Arbeitsflächen; Rechnername; Viertel-Andocken; Zeilennummern; großer Zeiger; Verlauf und Startdatei der Shell; Ersetzen im Editor.
@@ -143,4 +160,6 @@ Suche in den Einstellungen; 12/24 Stunden; Zahl der Arbeitsflächen; Rechnername
 | 2 | Reicht die Win-Taste zusätzlich zu Alt+F1, obwohl ein Windows-Host sie teilweise abfängt? | ja (DE1) | D2 |
 | 3 | BMP-Vorschau und Handbuch im vorhandenen Dateimanager und Editor statt als neue Programme? | ja (FE6) | F11, F12 |
 | 4 | Shellbefehle `logout`, `reboot`, `shutdown` verwerfen Entwürfe weiter ohne Rückfrage; reicht der Hinweis im Handbuch? | ja (GE2) | G1 |
-| 5 | Reihenfolge nach G: S, D und F nebeneinander oder zuerst S? | nebeneinander | Besetzung |
+| 5 | Andocken bei 1024 px nur für Terminal und native Fenster hinnehmen, oder Mindestbreite von Dateien, Editor und Einstellungen senken? | hinnehmen (DE9) | D1 |
+| 6 | Papierkorb als sichtbarer Ordner `.Papierkorb` im Benutzerverzeichnis, höchstens 400 Dateien, keine Ordner? | ja (FE4) | F4 |
+| 7 | Reihenfolge nach G: F sofort daneben, D erst nach S0 (wegen `Desktop.cs`); so einverstanden? | ja | Besetzung |

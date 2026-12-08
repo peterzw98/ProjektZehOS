@@ -128,6 +128,8 @@ internal sealed record SettingsServices
     public Func<string, ResultObject<(long TotalBytes, long AvailableBytes)>>? DiskSpace { get; init; }
     public PackageOperations? Packages { get; init; }             // S6; null ohne ZEHOS_PACKAGES
     public UpdateController? Updates { get; init; }
+    public Func<FileService>? CreateFiles { get; init; }          // für den Dateidialog der Seite Personalisierung (F10)
+    public BackgroundTaskService? FileTasks { get; init; }        // Kernel: fileTasks; nur für Dateiaufträge
     // Vom Desktop in OpenSettings ergänzt (services with { … }), nicht vom Kernel:
     public Func<string, bool>? RunPower { get; init; }            // Desktop.RunPower mit der Rückfrage aus G1
     public Func<bool>? Logout { get; init; }                      // Desktop.RequestLogout
