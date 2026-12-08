@@ -450,9 +450,9 @@ public sealed class GptInstallTests
         var wizard = ReachConfirm(service, gptEnabled: true);
 
         // Leere Platte: ohne GPT-Haken keine Loeschbestaetigung; der Fokus bleibt wie bisher auf Installieren.
-        for (int guard = 0; wizard.FocusedControl is not SetupCheckBox { Label: "GPT mit ext2-Root (32 bis 128 GiB)" }; guard++)
+        for (int guard = 0; wizard.FocusedControl is not UiCheckBox { Label: "GPT mit ext2-Root (32 bis 128 GiB)" }; guard++)
         {
-            Assert.IsFalse(wizard.FocusedControl is SetupCheckBox { Label: "Alle Daten auf min loeschen" }, "Loeschbestaetigung erst mit GPT-Haken.");
+            Assert.IsFalse(wizard.FocusedControl is UiCheckBox { Label: "Alle Daten auf min loeschen" }, "Loeschbestaetigung erst mit GPT-Haken.");
             Assert.IsTrue(guard < 8);
             Press(wizard, PhysicalKey.Tab);
         }
@@ -462,7 +462,7 @@ public sealed class GptInstallTests
         Assert.AreEqual(0, service.Calls.Count);
 
         Press(wizard, PhysicalKey.Tab);
-        for (int guard = 0; wizard.FocusedControl is not SetupCheckBox { Label: "Alle Daten auf min loeschen" }; guard++)
+        for (int guard = 0; wizard.FocusedControl is not UiCheckBox { Label: "Alle Daten auf min loeschen" }; guard++)
         {
             Assert.IsTrue(guard < 8, "Mit GPT-Haken erscheint die Loeschbestaetigung.");
             Press(wizard, PhysicalKey.Tab);
@@ -493,7 +493,7 @@ public sealed class GptInstallTests
 
         for (int index = 0; index < 8; index++)
         {
-            Assert.IsFalse(wizard.FocusedControl is SetupCheckBox { Label: "GPT mit ext2-Root (32 bis 128 GiB)" });
+            Assert.IsFalse(wizard.FocusedControl is UiCheckBox { Label: "GPT mit ext2-Root (32 bis 128 GiB)" });
             Press(wizard, PhysicalKey.Tab);
         }
     }

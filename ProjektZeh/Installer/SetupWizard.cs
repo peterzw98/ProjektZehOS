@@ -62,11 +62,11 @@ internal sealed class SetupWizard
     private readonly UiButton refresh;
     private readonly UiButton yes;
     private readonly UiButton no;
-    private readonly SetupCheckBox accept;
-    private readonly SetupCheckBox erase;
+    private readonly UiCheckBox accept;
+    private readonly UiCheckBox erase;
     // GPT-Weg (Spec 7a-S4) nur mit injizierter Freischaltung; ungeeignete Platten zeigen statt des Kaestchens den Grund.
     private readonly bool gptEnabled;
-    private readonly SetupCheckBox gpt = new("GPT mit ext2-Root (32 bis 128 GiB)");
+    private readonly UiCheckBox gpt = new("GPT mit ext2-Root (32 bis 128 GiB)");
     private readonly SetupTextView license;
     private readonly SetupDiskList disks;
     private readonly UiPanel promptPanel = new();
@@ -560,7 +560,7 @@ internal sealed class SetupWizard
         surface.FillRectangle(box.X + 1, box.Y + 1, box.Width - 2, box.Height - 2,
             destructive ? UiPainter.Mix(UiPainter.Warning, UiPainter.Background, 12) : UiPainter.Muted);
         if (destructive) WarningIcon(surface, box.X + 16, box.Y + 14 + (painter.GlyphHeight - 24) / 2);
-        else CheckMark(surface, box.X + 18, box.Y + 14 + (painter.GlyphHeight - 24) / 2, UiPainter.Success);
+        else UiCheckBox.CheckMark(surface, box.X + 18, box.Y + 14 + (painter.GlyphHeight - 24) / 2, UiPainter.Success);
         Paragraph(surface, painter, ConfirmWarningText(), box.X + 52, box.Y + 14, box.Width - 68, UiPainter.Foreground);
     }
 
@@ -581,7 +581,7 @@ internal sealed class SetupWizard
         {
             int rowY = y + index * (glyph + 8);
             int iconY = rowY + (glyph - 24) / 2;
-            if (index < stage) CheckMark(surface, contentX + 2, iconY, UiPainter.Success);
+            if (index < stage) UiCheckBox.CheckMark(surface, contentX + 2, iconY, UiPainter.Success);
             else if (index == stage)
             {
                 // Pfeil auf die laufende Phase wie in der Statusliste von Windows Setup.
@@ -616,7 +616,7 @@ internal sealed class SetupWizard
     private void DrawDone(PixelSurface surface)
     {
         Title(surface, "Installation abgeschlossen");
-        CheckMark(surface, contentX + 2, bodyTop + (painter.GlyphHeight - 24) / 2, UiPainter.Success);
+        UiCheckBox.CheckMark(surface, contentX + 2, bodyTop + (painter.GlyphHeight - 24) / 2, UiPainter.Success);
         Paragraph(surface, painter,
             $"ZehOS {service.ProductVersion} wurde auf {target?.Name} installiert.\n\nEntfernen Sie das Installationsmedium und starten Sie den Computer neu. Im Bootmenue erscheint der Eintrag ZehOS.",
             contentX + 40, bodyTop, contentWidth - 40, UiPainter.Foreground);
@@ -645,15 +645,6 @@ internal sealed class SetupWizard
         for (int row = 0; row < 24; row++) surface.FillRectangle(x + 13 - row / 2 - 1, y + row, row + 2, 1, UiPainter.Warning);
         surface.FillRectangle(x + 12, y + 8, 2, 9, UiPainter.Background);
         surface.FillRectangle(x + 12, y + 19, 2, 2, UiPainter.Background);
-    }
-
-    internal static void CheckMark(PixelSurface surface, int x, int y, int color)
-    {
-        for (int offset = 0; offset < 3; offset++)
-        {
-            surface.DrawLine(x + 2, y + 12 + offset, x + 8, y + 18 + offset, color);
-            surface.DrawLine(x + 8, y + 18 + offset, x + 20, y + 4 + offset, color);
-        }
     }
 
     private static string Capitalize(string text) => char.ToUpperInvariant(text[0]) + text[1..];
@@ -696,50 +687,6 @@ internal sealed class SetupWizard
             start = end + 1;
         }
         return line;
-    }
-}
-
-/// <summary>Kontrollkaestchen; die gemeinsamen Steuerelemente kennen keines.</summary>
-internal sealed class SetupCheckBox(string label) : UiControl
-{
-    private bool pressed;
-    public string Label { get; set; } = label;
-    public bool Checked { get; set; }
-
-    public override void Handle(InputEvent value)
-    {
-        if (value.Type == InputEventType.Reset) { pressed = false; return; }
-        if (value.Type == InputEventType.PointerDown && value.Button == PointerButtons.Left)
-            pressed = Bounds.Contains(value.X, value.Y);
-        if (value.Type == InputEventType.PointerUp && value.Button == PointerButtons.Left)
-        {
-            if (pressed && Bounds.Contains(value.X, value.Y)) Checked = !Checked;
-            pressed = false;
-        }
-        if (value.Type == InputEventType.KeyDown && !value.IsRepeat && value.KeyCode == (byte)PhysicalKey.Space) Checked = !Checked;
-    }
-
-    protected override void DrawContent(PixelSurface surface, UiPainter painter, int x, int y, bool active)
-    {
-        // Ein deaktiviertes Kaestchen ist ausgeblendet; UiPanel ueberspringt es schon fuer Fokus und Zeiger.
-        if (!Enabled) return;
-        var box = new UiRect(Bounds.X + 2, Bounds.Y + (Bounds.Height - 24) / 2, 24, 24);
-        // Secondary statt Border als Rahmen: ein leeres Kaestchen muss sich deutlich vom Hintergrund abheben.
-        surface.FillRectangle(x + box.X, y + box.Y, 24, 24, UiPainter.Secondary);
-        surface.FillRectangle(x + box.X + 1, y + box.Y + 1, 22, 22, UiPainter.Background);
-        if (Checked)
-        {
-            surface.FillRectangle(x + box.X + 1, y + box.Y + 1, 22, 22, UiPainter.Accent);
-            SetupWizard.CheckMark(surface, x + box.X + 1, y + box.Y, UiPainter.AccentText);
-        }
-        int textX = x + Bounds.X + 40;
-        painter.Text(surface, Label, textX, y + Bounds.Y + (Bounds.Height - painter.GlyphHeight) / 2, Bounds.Width - 44, UiPainter.Foreground);
-        if (active && Focused)
-        {
-            // Fokus markiert die Beschriftung, weil ein Akzentrahmen am angekreuzten Kaestchen nicht auffiele.
-            int textWidth = Math.Min(Bounds.Width - 40, Label.Length * painter.GlyphWidth + 8);
-            surface.FillRectangle(textX - 4, y + Bounds.Y + Bounds.Height - 2, textWidth, 2, UiPainter.Accent);
-        }
     }
 }
 

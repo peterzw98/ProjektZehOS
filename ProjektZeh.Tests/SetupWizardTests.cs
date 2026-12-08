@@ -67,7 +67,7 @@ public sealed class SetupWizardTests
     {
         var service = new FakeInstallService(new InstallDisk("disk1", 64UL << 30, 2, IsBlank: false)) { Job = new FakeJob(1) };
         var wizard = ReachConfirm(service);
-        Assert.IsInstanceOfType<SetupCheckBox>(wizard.FocusedControl);
+        Assert.IsInstanceOfType<UiCheckBox>(wizard.FocusedControl);
         Press(wizard, PhysicalKey.Enter);
         Press(wizard, PhysicalKey.Tab);
         Press(wizard, PhysicalKey.Tab);
@@ -94,7 +94,7 @@ public sealed class SetupWizardTests
     {
         var service = new FakeInstallService(new InstallDisk("disk2", 8UL << 30, 0, IsBlank: false)) { Job = new FakeJob(1) };
         var wizard = ReachConfirm(service);
-        Assert.IsInstanceOfType<SetupCheckBox>(wizard.FocusedControl);
+        Assert.IsInstanceOfType<UiCheckBox>(wizard.FocusedControl);
         Press(wizard, PhysicalKey.Space);
         Press(wizard, PhysicalKey.Enter);
         CollectionAssert.AreEqual(new[] { ("disk2", true) }, service.BeginCalls);
