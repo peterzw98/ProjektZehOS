@@ -184,6 +184,64 @@ public sealed class DesktopSettingsTests
         finally { Directory.Delete(dir, true); }
     }
 
+    // Desktop mit Sitzung; Benutzer "admin" hat 20/stumm, "alice" 30/laut gespeichert.
+    private (string Dir, AccountService Accounts, UserSession Identity, UserSession Admin, UserSession Alice, Desktop Desktop, ProjektZeh.Audio.AudioService Audio) SessionDesktop()
+    {
+        var (dir, accounts, admin, alice) = LoginSetup();
+        File.WriteAllText(Path.Combine(admin.HomeDirectory!, "zehos-desktop.conf"), "volume=20\nmuted=True\n");
+        File.WriteAllText(Path.Combine(alice.HomeDirectory!, "zehos-desktop.conf"), "volume=30\n");
+        var identity = accounts.CreateSession();
+        identity.LoginAs(admin);
+        var audio = new ProjektZeh.Audio.AudioService(new ProjektZeh.Audio.AudioMixer(), new SilentOutput());
+        var desktop = new Desktop(1024, 768, new byte[4096], 8, 16, () => new ShellService(),
+            () => new FileService(identity.HomeDirectory ?? dir), session: new DesktopSession(accounts, new ShellService(), identity), audio: audio);
+        return (dir, accounts, identity, admin, alice, desktop, audio);
+    }
+
+    [TestMethod]
+    public void SessionChange_AppliesVolumeOfNewUser_AndKeepsItWhenLocked()
+    {
+        var (dir, _, identity, admin, alice, desktop, audio) = SessionDesktop();
+        try
+        {
+            Assert.AreEqual(20, audio.Mixer.MasterVolume);
+            Assert.IsTrue(audio.Mixer.Muted);
+            // Benutzerwechsel (LoginAs): Werte des neuen Benutzers.
+            identity.LoginAs(alice);
+            desktop.Update(1000);
+            Assert.AreEqual(30, audio.Mixer.MasterVolume);
+            Assert.IsFalse(audio.Mixer.Muted);
+            // Abmelden: keine Vorgaben des gesperrten Kontos, Lautstaerke bleibt.
+            identity.Logout();
+            desktop.Update(2000);
+            Assert.AreEqual(30, audio.Mixer.MasterVolume);
+            Assert.IsFalse(audio.Mixer.Muted);
+            // Wieder anmelden: Werte des Administrators.
+            identity.LoginAs(admin);
+            desktop.Update(3000);
+            Assert.AreEqual(20, audio.Mixer.MasterVolume);
+            Assert.IsTrue(audio.Mixer.Muted);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [TestMethod]
+    public void CoinLogin_AppliesVolumeOfCoinUser()
+    {
+        var (dir, accounts, identity, _, _, desktop, audio) = SessionDesktop();
+        try
+        {
+            identity.Logout();
+            desktop.Update(1000);
+            // Muenz-Anmeldung wie LoginScreen: Login auf derselben Sitzung.
+            Assert.IsTrue(accounts.CoinLogin(identity, "alice").IsOK());
+            desktop.Update(2000);
+            Assert.AreEqual(30, audio.Mixer.MasterVolume);
+            Assert.IsFalse(audio.Mixer.Muted);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
     internal sealed class SilentOutput : ProjektZeh.Audio.IAudioOutputDevice
     {
         public bool Available { get; set; } = true;

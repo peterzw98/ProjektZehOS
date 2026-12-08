@@ -781,7 +781,8 @@ internal sealed class Desktop
         LoginPreferences!.Load();
         display?.Revert();
         Preferences = new DesktopPreferences(createFiles());
-        ApplySavedVolume();
+        // Abgemeldet bleibt die Lautstaerke des letzten Benutzers, statt auf die Vorgaben des gesperrten Kontos zu fallen.
+        if (!IsLocked) ApplySavedVolume();
         RebuildShortcuts();
         wallpaperRevision = -1;
         restoreDisplay = true;
