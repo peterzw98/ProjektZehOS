@@ -1,2 +1,4 @@
 # PNG-Dateien des Texturpakets sind binaer (pkgs/** ist sonst Text mit LF).
 *.png binary
+# WAV-Dateien der Geraeusche (audio/) sind ebenfalls binaer; sonst normalisiert git CR LF in den Samples.
+*.wav binary

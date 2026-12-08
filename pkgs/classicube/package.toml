@@ -2,8 +2,10 @@
 image = "localhost/zehos-native-builder@sha256:0000000000000000000000000000000000000000000000000000000000000000"
 # Eigene Quellen; zehos.h und libzehos.c sind Kopien aus pkgs/libzehos, die Patches und Texturen Kopien aus
 # experiments/ClassiCube.Wasi (scripts/tests/test_classicube_pkg.py prueft Gleichheit).
+# SOUNDS.txt und build_sounds.py: Herkunft der Geraeusche in audio/ (AUD-8; audio/ bindet erst AUD-9 in den Bau ein).
 local = ["Platform_ZehOS.c", "Window_ZehOS.c", "Measure_ZehOS.c", "mkzip.c", "zehos.h", "libzehos.c", "COPYING",
-         "char.png", "default.png", "gui.png", "icons.png", "terrain.png", "TEXTURES.txt", "CC-BY-SA-3.0.txt"]
+         "char.png", "default.png", "gui.png", "icons.png", "terrain.png", "TEXTURES.txt", "CC-BY-SA-3.0.txt",
+         "SOUNDS.txt", "build_sounds.py"]
 
 [[source]]
 name = "classicube-2b01bee867fe81331d0a898e7ad40a71882131de.tar.gz"
