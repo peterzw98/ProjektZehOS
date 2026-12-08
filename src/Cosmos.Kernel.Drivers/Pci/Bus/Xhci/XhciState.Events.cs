@@ -17,24 +17,29 @@ internal sealed partial class XhciState
 {
     /// <summary>
     /// The message interrupt's handler: acknowledges USBSTS.EINT and
-    /// IMAN.IP (both RW1C; IE written back as set), counts the interrupt
-    /// and drains the event ring. Interrupt context; allocation-free; no
-    /// lock, since a lock holder runs with interrupts disabled and the two
-    /// never overlap.
+    /// IMAN.IP (both RW1C; IE written back as set), then drains the event
+    /// ring and counts the interrupt under the lock: a holder disables the
+    /// interrupts of its own CPU only, and while the binding detaches a
+    /// thread on another one may be draining. Counted last, so a counted
+    /// interrupt has cleared EHB. Interrupt context; allocation-free.
     /// </summary>
     /// <param name="context">What a handler may do.</param>
     internal void OnInterrupt(InterruptContext context)
     {
         WriteOperational(XhciProtocol.UsbSts, XhciProtocol.UsbStsEventInterrupt);
         WriteInterrupter(XhciProtocol.Iman, XhciProtocol.ImanInterruptEnable | XhciProtocol.ImanInterruptPending);
-        _interruptCount++;
-        DrainEvents(context);
+        // ZehOS patch xhci-leerer-interrupt, see PATCHES.md
+        using (Lock.Acquire())
+        {
+            DrainEvents(context);
+            _interruptCount++;
+        }
     }
 
     /// <summary>
     /// Consumes every pending event, then moves ERDP past them with EHB
-    /// set. Interrupt context from the handler (no lock), or thread context
-    /// under the lock from a polled wait and the hot-plug thread, with
+    /// set. Under the lock, in interrupt context from the handler, or in
+    /// thread context from a polled wait and the hot-plug thread, with
     /// <paramref name="context"/> null. Allocation-free.
     /// </summary>
     /// <param name="context">The handler's context, to signal events and schedule the fault report; null on the polled path.</param>
@@ -82,7 +87,11 @@ internal sealed partial class XhciState
             }
         }
 
-        if (consumed)
+        // ZehOS patch xhci-leerer-interrupt, see PATCHES.md
+        // The handler writes ERDP even when it found nothing: an earlier drain
+        // may have taken the event this interrupt was raised for, and while
+        // EHB stays set the controller raises no other (xHCI 1.2 section 4.17.2).
+        if (consumed || context is not null)
         {
             WriteInterrupter64(XhciProtocol.Erdp, eventRing.DequeuePointer | XhciProtocol.ErdpEventHandlerBusy);
         }
