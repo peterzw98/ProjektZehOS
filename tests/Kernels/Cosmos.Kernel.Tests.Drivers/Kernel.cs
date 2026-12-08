@@ -1487,8 +1487,14 @@ public class Kernel : Sys.Kernel
     {
         XhciState? state = _xhciPath is null ? null : FindDriverState<XhciState>(_xhciPath);
         Assert.NotNull(state);
-        if (state is null || state.IsPolling)
+        if (state is null)
         {
+            return;
+        }
+
+        if (state.IsPolling)
+        {
+            Assert.True(PlatformHAL.Architecture == PlatformArchitecture.ARM64, "on x64 the controller should have its message interrupt, polling proves nothing here");
             return;
         }
 
