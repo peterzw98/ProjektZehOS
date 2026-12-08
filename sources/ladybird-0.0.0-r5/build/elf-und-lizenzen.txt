@@ -1,0 +1,845 @@
+
+== AudioServer ==
+40fa4b1dcc63ead048ed151bcc233ce7de9f0589adc6f6711ea8e7d838f0d7ce  /work/build/bin/AudioServer
+      [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
+	/lib/ld-musl-x86_64.so.1 (0x7f4a24910000)
+	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x7f4a24200000)
+	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x7f4a248dc000)
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x7f4a24910000)
+
+== Compositor ==
+8d22fd37772f89345b1c1c9ef6eefbd609a21ed60cce0424958dc435fbd01a14  /work/build/bin/Compositor
+      [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
+	/lib/ld-musl-x86_64.so.1 (0x7fd6267db000)
+	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x7fd625000000)
+	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x7fd6267a7000)
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x7fd6267db000)
+
+== Hub ==
+f8086844010d52e01349bdf99dc6a58d92e7cc6225d558b8cd2dc5cf04a7459b  /work/build/bin/Hub
+      [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
+	/lib/ld-musl-x86_64.so.1 (0x7f4cd7f2a000)
+	libcrypto.so.3 => /work/sysroot/usr/lib/libcrypto.so.3 (0x7f4cd6200000)
+	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x7f4cd5e00000)
+	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x7f4cd7ef6000)
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x7f4cd7f2a000)
+
+== ImageDecoder ==
+ce10585697b763f9ccd8dc85b87f29da954c6742ba99ef7138567ebfc9199ff0  /work/build/bin/ImageDecoder
+      [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
+	/lib/ld-musl-x86_64.so.1 (0x7f0919ea6000)
+	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x7f0919000000)
+	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x7f0919e72000)
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x7f0919ea6000)
+
+== MediaServer ==
+3918b0e6a9d50f873dab49fff878858dbd9e0770e37fb4878e286c4244b193c2  /work/build/bin/MediaServer
+      [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
+	/lib/ld-musl-x86_64.so.1 (0x7f52fa7a5000)
+	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x7f52f9600000)
+	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x7f52fa771000)
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x7f52fa7a5000)
+
+== RequestServer ==
+6a223e1a351f136924e35fbfab1c8b826d0039550ea3771367ac37e4a1a43a53  /work/build/bin/RequestServer
+      [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
+	/lib/ld-musl-x86_64.so.1 (0x7f221a544000)
+	libcurl.so.4 => /work/sysroot/usr/lib/libcurl.so.4 (0x7f2219c8e000)
+	libssl.so.3 => /work/sysroot/usr/lib/libssl.so.3 (0x7f2219b7e000)
+	libcrypto.so.3 => /work/sysroot/usr/lib/libcrypto.so.3 (0x7f2219400000)
+	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x7f2219000000)
+	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x7f221a510000)
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x7f221a544000)
+	libcurl.so.4 => /work/sysroot/usr/lib/libcurl.so.4 (0x7f2219c8e000)
+	libssl.so.3 => /work/sysroot/usr/lib/libssl.so.3 (0x7f2219b7e000)
+	libcrypto.so.3 => /work/sysroot/usr/lib/libcrypto.so.3 (0x7f2219400000)
+
+== SystemProbe ==
+b9c88a235c72adb57ff5d7031f6ebf9b8a518f3530a8f033114301cbebd6cfcf  /work/build/bin/SystemProbe
+      [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
+	/lib/ld-musl-x86_64.so.1 (0x7f697094f000)
+	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x7f6970400000)
+	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x7f697079e000)
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x7f697094f000)
+
+== VideoDecoderServer ==
+95d3565082ad19f61ed79ec04ebb2147e5a7d4e860ee215b684124ea986725ba  /work/build/bin/VideoDecoderServer
+      [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
+	/lib/ld-musl-x86_64.so.1 (0x7f91b7c29000)
+	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x7f91b6c00000)
+	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x7f91b7bf5000)
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x7f91b7c29000)
+
+== WebContent ==
+6ff301971f071f4353e76c42fddbf3af0da03737de860586fb16029396da1f38  /work/build/bin/WebContent
+      [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
+	/lib/ld-musl-x86_64.so.1 (0x7f3e19555000)
+	libcrypto.so.3 => /work/sysroot/usr/lib/libcrypto.so.3 (0x7f3e12600000)
+	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x7f3e12200000)
+	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x7f3e19521000)
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x7f3e19555000)
+
+== WebDriver ==
+7628e0c931a9cadd2aae3da52fc14135c43d182240e4543ca99239e44e4495b3  /work/build/bin/WebDriver
+      [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
+	/lib/ld-musl-x86_64.so.1 (0x7f6e89cd5000)
+	libcrypto.so.3 => /work/sysroot/usr/lib/libcrypto.so.3 (0x7f6e89000000)
+	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x7f6e88c00000)
+	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x7f6e89ca1000)
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x7f6e89cd5000)
+
+== WebRTCClient ==
+87279bec470c56a78179300551c0468dd3727bd32f123692cc839a838484b6a2  /work/build/bin/WebRTCClient
+      [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
+	/lib/ld-musl-x86_64.so.1 (0x7fc4bbaae000)
+	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x7fc4baa00000)
+	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x7fc4bba7a000)
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x7fc4bbaae000)
+
+== js ==
+2768704902754dbbc94961b121c50a71650a55ae389821dea0d400a805dd6373  /work/build/bin/js
+      [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
+	/lib/ld-musl-x86_64.so.1 (0x7fce9f5fb000)
+	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x7fce9e000000)
+	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x7fce9f5c7000)
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x7fce9f5fb000)
+
+== ladybird-zehos ==
+95eb0496e736a44b5bb106ffd37a9662ffc50c180b85194846aca7a4953b526b  /work/build/bin/ladybird-zehos
+      [Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
+	/lib/ld-musl-x86_64.so.1 (0x7fe27def4000)
+	libzehos.so.1 => /work/sysroot/usr/lib/libzehos.so.1 (0x7fe27dee6000)
+	libcrypto.so.3 => /work/sysroot/usr/lib/libcrypto.so.3 (0x7fe27c200000)
+	libstdc++.so.6 => /work/sysroot/usr/lib/libstdc++.so.6 (0x7fe27be00000)
+	libgcc_s.so.1 => /work/sysroot/usr/lib/libgcc_s.so.1 (0x7fe27deba000)
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x7fe27def4000)
+
+curl-Header /work/sysroot/usr/include/curl/curl.h
+
+ELF-Ziele 13
+Statische vcpkg-Archive je Ziel
+AudioServer	lib/libicudata.a
+AudioServer	lib/libicui18n.a
+AudioServer	lib/libicuuc.a
+AudioServer	lib/libidn2.a
+AudioServer	lib/libmimalloc-secure.a
+AudioServer	lib/libpsl.a
+AudioServer	lib/libsimdutf.a
+AudioServer	lib/libunistring.a
+AudioServer	lib/libzmij.a
+Compositor	lib/ANGLE.a
+Compositor	lib/libEGL_angle.a
+Compositor	lib/libGLESv2_angle.a
+Compositor	lib/libavcodec-ladybird.a
+Compositor	lib/libavutil-ladybird.a
+Compositor	lib/libbrotlicommon.a
+Compositor	lib/libbrotlidec.a
+Compositor	lib/libbz2.a
+Compositor	lib/libdav1d.a
+Compositor	lib/libexpat.a
+Compositor	lib/libfontconfig.a
+Compositor	lib/libfreetype.a
+Compositor	lib/libharfbuzz.a
+Compositor	lib/libicudata.a
+Compositor	lib/libicui18n.a
+Compositor	lib/libicuuc.a
+Compositor	lib/libidn2.a
+Compositor	lib/libjpeg.a
+Compositor	lib/libmimalloc-secure.a
+Compositor	lib/libopus.a
+Compositor	lib/libpng16.a
+Compositor	lib/libpsl.a
+Compositor	lib/libsimdutf.a
+Compositor	lib/libskia.a
+Compositor	lib/libsqlite3.a
+Compositor	lib/libswresample-ladybird.a
+Compositor	lib/libunistring.a
+Compositor	lib/libwoff2common.a
+Compositor	lib/libwoff2dec.a
+Compositor	lib/libz.a
+Compositor	lib/libzmij.a
+Hub	lib/libavcodec-ladybird.a
+Hub	lib/libavutil-ladybird.a
+Hub	lib/libbrotlicommon.a
+Hub	lib/libbrotlidec.a
+Hub	lib/libbz2.a
+Hub	lib/libdav1d.a
+Hub	lib/libexpat.a
+Hub	lib/libfontconfig.a
+Hub	lib/libfreetype.a
+Hub	lib/libharfbuzz.a
+Hub	lib/libicudata.a
+Hub	lib/libicui18n.a
+Hub	lib/libicuuc.a
+Hub	lib/libidn2.a
+Hub	lib/libjpeg.a
+Hub	lib/libmimalloc-secure.a
+Hub	lib/libopus.a
+Hub	lib/libpng16.a
+Hub	lib/libpsl.a
+Hub	lib/libsimdutf.a
+Hub	lib/libsqlite3.a
+Hub	lib/libswresample-ladybird.a
+Hub	lib/libunistring.a
+Hub	lib/libwoff2common.a
+Hub	lib/libwoff2dec.a
+Hub	lib/libz.a
+Hub	lib/libzmij.a
+ImageDecoder	lib/libavif.a
+ImageDecoder	lib/libbrotlicommon.a
+ImageDecoder	lib/libbrotlidec.a
+ImageDecoder	lib/libbz2.a
+ImageDecoder	lib/libdav1d.a
+ImageDecoder	lib/libexpat.a
+ImageDecoder	lib/libfontconfig.a
+ImageDecoder	lib/libfreetype.a
+ImageDecoder	lib/libharfbuzz.a
+ImageDecoder	lib/libicudata.a
+ImageDecoder	lib/libicui18n.a
+ImageDecoder	lib/libicuuc.a
+ImageDecoder	lib/libidn2.a
+ImageDecoder	lib/libjpeg.a
+ImageDecoder	lib/libmimalloc-secure.a
+ImageDecoder	lib/libpng16.a
+ImageDecoder	lib/libpsl.a
+ImageDecoder	lib/libsimdutf.a
+ImageDecoder	lib/libunistring.a
+ImageDecoder	lib/libwebp.a
+ImageDecoder	lib/libwebpdecoder.a
+ImageDecoder	lib/libwebpdemux.a
+ImageDecoder	lib/libwebpmux.a
+ImageDecoder	lib/libwoff2common.a
+ImageDecoder	lib/libwoff2dec.a
+ImageDecoder	lib/libyuv.a
+ImageDecoder	lib/libz.a
+ImageDecoder	lib/libzmij.a
+MediaServer	lib/libavcodec-ladybird.a
+MediaServer	lib/libavutil-ladybird.a
+MediaServer	lib/libbrotlicommon.a
+MediaServer	lib/libbrotlidec.a
+MediaServer	lib/libbz2.a
+MediaServer	lib/libdav1d.a
+MediaServer	lib/libexpat.a
+MediaServer	lib/libfontconfig.a
+MediaServer	lib/libfreetype.a
+MediaServer	lib/libharfbuzz.a
+MediaServer	lib/libicudata.a
+MediaServer	lib/libicui18n.a
+MediaServer	lib/libicuuc.a
+MediaServer	lib/libidn2.a
+MediaServer	lib/libjpeg.a
+MediaServer	lib/libmimalloc-secure.a
+MediaServer	lib/libopus.a
+MediaServer	lib/libpng16.a
+MediaServer	lib/libpsl.a
+MediaServer	lib/libsimdutf.a
+MediaServer	lib/libswresample-ladybird.a
+MediaServer	lib/libunistring.a
+MediaServer	lib/libwoff2common.a
+MediaServer	lib/libwoff2dec.a
+MediaServer	lib/libz.a
+MediaServer	lib/libzmij.a
+RequestServer	lib/libicudata.a
+RequestServer	lib/libicui18n.a
+RequestServer	lib/libicuuc.a
+RequestServer	lib/libidn2.a
+RequestServer	lib/libmimalloc-secure.a
+RequestServer	lib/libpsl.a
+RequestServer	lib/libsimdutf.a
+RequestServer	lib/libsqlite3.a
+RequestServer	lib/libunistring.a
+RequestServer	lib/libzmij.a
+SystemProbe	lib/libbrotlicommon.a
+SystemProbe	lib/libbrotlidec.a
+SystemProbe	lib/libbz2.a
+SystemProbe	lib/libexpat.a
+SystemProbe	lib/libfontconfig.a
+SystemProbe	lib/libfreetype.a
+SystemProbe	lib/libharfbuzz.a
+SystemProbe	lib/libicudata.a
+SystemProbe	lib/libicui18n.a
+SystemProbe	lib/libicuuc.a
+SystemProbe	lib/libidn2.a
+SystemProbe	lib/libjpeg.a
+SystemProbe	lib/libmimalloc-secure.a
+SystemProbe	lib/libpng16.a
+SystemProbe	lib/libpsl.a
+SystemProbe	lib/libsimdutf.a
+SystemProbe	lib/libunistring.a
+SystemProbe	lib/libwoff2common.a
+SystemProbe	lib/libwoff2dec.a
+SystemProbe	lib/libz.a
+SystemProbe	lib/libzmij.a
+VideoDecoderServer	lib/libavcodec-ladybird.a
+VideoDecoderServer	lib/libavutil-ladybird.a
+VideoDecoderServer	lib/libbrotlicommon.a
+VideoDecoderServer	lib/libbrotlidec.a
+VideoDecoderServer	lib/libbz2.a
+VideoDecoderServer	lib/libdav1d.a
+VideoDecoderServer	lib/libexpat.a
+VideoDecoderServer	lib/libfontconfig.a
+VideoDecoderServer	lib/libfreetype.a
+VideoDecoderServer	lib/libharfbuzz.a
+VideoDecoderServer	lib/libicudata.a
+VideoDecoderServer	lib/libicui18n.a
+VideoDecoderServer	lib/libicuuc.a
+VideoDecoderServer	lib/libidn2.a
+VideoDecoderServer	lib/libjpeg.a
+VideoDecoderServer	lib/libmimalloc-secure.a
+VideoDecoderServer	lib/libopus.a
+VideoDecoderServer	lib/libpng16.a
+VideoDecoderServer	lib/libpsl.a
+VideoDecoderServer	lib/libsimdutf.a
+VideoDecoderServer	lib/libswresample-ladybird.a
+VideoDecoderServer	lib/libunistring.a
+VideoDecoderServer	lib/libwoff2common.a
+VideoDecoderServer	lib/libwoff2dec.a
+VideoDecoderServer	lib/libz.a
+VideoDecoderServer	lib/libzmij.a
+WebContent	lib/libavcodec-ladybird.a
+WebContent	lib/libavutil-ladybird.a
+WebContent	lib/libbrotlicommon.a
+WebContent	lib/libbrotlidec.a
+WebContent	lib/libbz2.a
+WebContent	lib/libdav1d.a
+WebContent	lib/libexpat.a
+WebContent	lib/libfontconfig.a
+WebContent	lib/libfreetype.a
+WebContent	lib/libharfbuzz.a
+WebContent	lib/libicudata.a
+WebContent	lib/libicui18n.a
+WebContent	lib/libicuuc.a
+WebContent	lib/libidn2.a
+WebContent	lib/libjpeg.a
+WebContent	lib/libmimalloc-secure.a
+WebContent	lib/libopus.a
+WebContent	lib/libpng16.a
+WebContent	lib/libpsl.a
+WebContent	lib/libsimdutf.a
+WebContent	lib/libsqlite3.a
+WebContent	lib/libswresample-ladybird.a
+WebContent	lib/libunistring.a
+WebContent	lib/libwoff2common.a
+WebContent	lib/libwoff2dec.a
+WebContent	lib/libz.a
+WebContent	lib/libzmij.a
+WebDriver	lib/libbrotlicommon.a
+WebDriver	lib/libbrotlidec.a
+WebDriver	lib/libbz2.a
+WebDriver	lib/libexpat.a
+WebDriver	lib/libfontconfig.a
+WebDriver	lib/libfreetype.a
+WebDriver	lib/libharfbuzz.a
+WebDriver	lib/libicudata.a
+WebDriver	lib/libicui18n.a
+WebDriver	lib/libicuuc.a
+WebDriver	lib/libidn2.a
+WebDriver	lib/libjpeg.a
+WebDriver	lib/libmimalloc-secure.a
+WebDriver	lib/libpng16.a
+WebDriver	lib/libpsl.a
+WebDriver	lib/libsimdutf.a
+WebDriver	lib/libsqlite3.a
+WebDriver	lib/libunistring.a
+WebDriver	lib/libwoff2common.a
+WebDriver	lib/libwoff2dec.a
+WebDriver	lib/libz.a
+WebDriver	lib/libzmij.a
+WebRTCClient	lib/libicudata.a
+WebRTCClient	lib/libicui18n.a
+WebRTCClient	lib/libicuuc.a
+WebRTCClient	lib/libmimalloc-secure.a
+WebRTCClient	lib/libsimdutf.a
+WebRTCClient	lib/libzmij.a
+js	lib/libedit.a
+js	lib/libicudata.a
+js	lib/libicui18n.a
+js	lib/libicuuc.a
+js	lib/libmimalloc-secure.a
+js	lib/libsimdutf.a
+js	lib/libzmij.a
+ladybird-zehos	lib/libavcodec-ladybird.a
+ladybird-zehos	lib/libavutil-ladybird.a
+ladybird-zehos	lib/libbrotlicommon.a
+ladybird-zehos	lib/libbrotlidec.a
+ladybird-zehos	lib/libbz2.a
+ladybird-zehos	lib/libdav1d.a
+ladybird-zehos	lib/libexpat.a
+ladybird-zehos	lib/libfontconfig.a
+ladybird-zehos	lib/libfreetype.a
+ladybird-zehos	lib/libharfbuzz.a
+ladybird-zehos	lib/libicudata.a
+ladybird-zehos	lib/libicui18n.a
+ladybird-zehos	lib/libicuuc.a
+ladybird-zehos	lib/libidn2.a
+ladybird-zehos	lib/libjpeg.a
+ladybird-zehos	lib/libmimalloc-secure.a
+ladybird-zehos	lib/libopus.a
+ladybird-zehos	lib/libpng16.a
+ladybird-zehos	lib/libpsl.a
+ladybird-zehos	lib/libsimdutf.a
+ladybird-zehos	lib/libsqlite3.a
+ladybird-zehos	lib/libswresample-ladybird.a
+ladybird-zehos	lib/libunistring.a
+ladybird-zehos	lib/libwoff2common.a
+ladybird-zehos	lib/libwoff2dec.a
+ladybird-zehos	lib/libz.a
+ladybird-zehos	lib/libzmij.a
+
+38 statische vcpkg-Archive aus 27 Ports
+angle	bf4da21bd20bcfb5b60b7ecc67fa864a79be049e21d6178076887f178dd6c71a
+brotli	3d180008e36922a4e8daec11c34c7af264fed5962d07924aea928c38e8663c94
+bzip2	c6dbbf828498be844a89eaa3b84adbab3199e342eb5cb2ed2f0d4ba7ec0f38a3
+dav1d	745cb608b17aad62d71dcc954cf4fa54fe7737dd832920d804fabadecc440a7e
+expat	879c5a7f59550cf804117eb2fc7002062dcfe6da5b58b1ec9fa848d1d5f02992
+ffmpeg	9013ac9b07268553442ba4184d8c6eaebd40e7241a9df9023bcdd5909ae31fe8
+fontconfig	51a51aa9823704fd90bccc616cdd17ebabb5b2b3e9cbde886ca02c7002288067
+freetype	57e6b185071cbb481589e17b654752d03d731600db0faf3cd07ae9ad8ea435b3
+harfbuzz	ba8f810f2455c2f08e2d56bb49b72f37fcf68f1f4fade38977cfd7372050ad64
+icu	e55522d81edc687a341a4411e0776e54ca654e90147f354a90458aaced4116af
+libavif	165abf92cc04b39e80d29cadea7a6a7e8fddf59407d4ad2616507a7ebe8216f9
+libedit	9da6c9c74987a36c84302982799d17d2f748ba1c1c0c471425716173c1d07649
+libidn2	a8848695029544c9f07fba7f3af742e44cc85d0efea58d87020670b8c997a50a
+libjpeg-turbo	ba6bceebcba0fdd35488477c2cca8c4632ce82c74dbfbc87d886ce6fc4433579
+libpng	bdb0a645ea18c60507d0368379b1ac5474b92255fcc2d115e07486a7672ba526
+libpsl	e7c9f0d8498d28a360a7e8293ea70fd7bd952955b636938322c13d60a03b5a45
+libunistring	f4df901146181c0c5df07a6eb067a233a0f187f5c5284dcad23fd4b446cdc000
+libwebp	7806e0de568ec6ca764d6e52a3765fb81ee838ca190ad7c5263ac45be782f6eb
+libyuv	2b2cc1180c7e6988328ad2033b04b80117419db9c4c584918bbb3cfec7e9364f
+mimalloc	82ade5d7d9b029044b5fbbc326207fc47c2d44ee4dd71e8a559c36d728217de9
+opus	01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551
+simdutf	7a06ef984e0089fa81578d28bd3c05cb2f6c283a36c58f8e55002268f3394d91
+skia	50f273dd7f9dc052a8b92811ddffe6b6fff102d3d3997bbd7496d9b59d130686
+sqlite3	1472ec10e27c62157cebd95d9186e8912a75a1a829fe3a612611710da2992ed5
+woff2	d42a3e363d99da22b860ab760faa37dfa9781d74c9f3ed634d05109081616513
+zlib	e32ff4e00d9d94930537635291da39e7e612703334bf6fde8c7f1686fe8a45a2
+zmij	a69b36adb8d116376bcd580772fa45f08fffecc17833cb9822532f4e4f5ec372
+
+423 vendorte Crates mit Lizenzangaben
+adblock	0.13.5	MPL-2.0
+addr	0.15.6	MIT/Apache-2.0
+aead	0.5.2	MIT OR Apache-2.0
+aes	0.8.4	MIT OR Apache-2.0
+aes-gcm	0.10.3	Apache-2.0 OR MIT
+aho-corasick	1.1.4	Unlicense OR MIT
+alloc-no-stdlib	3.0.0	BSD-3-Clause
+alloc-stdlib	0.3.0	BSD-3-Clause
+allocator-api2	0.2.21	MIT OR Apache-2.0
+alsa	0.9.1	Apache-2.0/MIT
+alsa-sys	0.3.1	MIT
+anstream	1.0.0	MIT OR Apache-2.0
+anstyle	1.0.14	MIT OR Apache-2.0
+anstyle-parse	1.0.0	MIT OR Apache-2.0
+anstyle-query	1.1.5	MIT OR Apache-2.0
+anstyle-wincon	3.0.11	MIT OR Apache-2.0
+anyhow	1.0.104	MIT OR Apache-2.0
+arc-swap	1.9.3	MIT OR Apache-2.0
+array-init	2.1.0	MIT OR Apache-2.0
+arrayvec	0.7.6	MIT OR Apache-2.0
+asn1-rs	0.6.2	MIT OR Apache-2.0
+asn1-rs-derive	0.5.1	MIT OR Apache-2.0
+asn1-rs-impl	0.2.0	MIT/Apache-2.0
+async-trait	0.1.92	MIT OR Apache-2.0
+atomic-waker	1.1.2	Apache-2.0 OR MIT
+audiopus	0.2.0	ISC
+audiopus_sys	0.1.8	ISC
+autocfg	1.5.0	Apache-2.0 OR MIT
+base16ct	1.0.0	Apache-2.0 OR MIT
+base64	0.22.1	MIT OR Apache-2.0
+base64ct	1.8.3	Apache-2.0 OR MIT
+bindgen	0.72.1	BSD-3-Clause
+bitflags	1.3.2	MIT/Apache-2.0
+bitflags	2.11.0	MIT OR Apache-2.0
+block-buffer	0.10.4	MIT OR Apache-2.0
+block-buffer	0.12.1	MIT OR Apache-2.0
+block-padding	0.3.3	MIT OR Apache-2.0
+brotli	9.1.3	BSD-3-Clause AND MIT
+brotli-decompressor	6.3.2	BSD-3-Clause/MIT
+bumpalo	3.20.3	MIT OR Apache-2.0
+bytecheck	0.8.3	MIT
+bytecheck_derive	0.8.3	MIT
+byteorder	1.5.0	Unlicense OR MIT
+bytes	1.12.1	MIT
+calendrical_calculations	0.2.4	Apache-2.0
+cbc	0.1.2	MIT OR Apache-2.0
+cbindgen	0.29.2	MPL-2.0
+cc	1.5.1	MIT OR Apache-2.0
+ccm	0.5.0	Apache-2.0 OR MIT
+cesu8	1.1.0	Apache-2.0/MIT
+cexpr	0.6.0	Apache-2.0/MIT
+cfg-if	1.0.4	MIT OR Apache-2.0
+chacha20	0.9.1	Apache-2.0 OR MIT
+chacha20poly1305	0.10.1	Apache-2.0 OR MIT
+chardetng	1.0.0	Apache-2.0 OR MIT
+cipher	0.4.4	MIT OR Apache-2.0
+clang-sys	1.9.1	Apache-2.0
+clap	4.6.0	MIT OR Apache-2.0
+clap_builder	4.6.0	MIT OR Apache-2.0
+clap_lex	1.1.0	MIT OR Apache-2.0
+cmov	0.5.4	Apache-2.0 OR MIT
+colorchoice	1.0.5	MIT OR Apache-2.0
+combine	4.6.9	MIT
+const-oid	0.10.3	Apache-2.0 OR MIT
+core-foundation-sys	0.8.7	MIT OR Apache-2.0
+core_detect	1.0.0	MIT/Apache-2.0
+core_maths	0.1.1	MIT
+coreaudio-rs	0.11.3	MIT/Apache-2.0
+coreaudio-sys	0.2.18	MIT
+cpal	0.15.3	Apache-2.0
+cpubits	0.1.1	MIT OR Apache-2.0
+cpufeatures	0.2.17	MIT OR Apache-2.0
+cpufeatures	0.3.1	MIT OR Apache-2.0
+crc	3.4.0	MIT OR Apache-2.0
+crc-catalog	2.5.0	MIT OR Apache-2.0
+crossbeam-deque	0.8.8	MIT OR Apache-2.0
+crossbeam-epoch	0.9.21	MIT OR Apache-2.0
+crossbeam-utils	0.8.23	MIT OR Apache-2.0
+crypto-bigint	0.7.11	Apache-2.0 OR MIT
+crypto-common	0.1.7	MIT OR Apache-2.0
+crypto-common	0.2.2	MIT OR Apache-2.0
+ctr	0.9.2	MIT OR Apache-2.0
+ctutils	0.4.8	Apache-2.0 OR MIT
+curve25519-dalek	4.1.3	BSD-3-Clause
+curve25519-dalek-derive	0.1.1	MIT/Apache-2.0
+dasp_sample	0.11.0	MIT OR Apache-2.0
+data-encoding	2.11.1	MIT
+defmt	1.2.0	MIT OR Apache-2.0
+defmt-macros	1.2.0	MIT OR Apache-2.0
+defmt-parser	1.1.0	MIT OR Apache-2.0
+der	0.8.3	Apache-2.0 OR MIT
+der-parser	9.0.0	MIT/Apache-2.0
+deranged	0.5.9	MIT OR Apache-2.0
+digest	0.10.7	MIT OR Apache-2.0
+digest	0.11.3	MIT OR Apache-2.0
+displaydoc	0.2.5	MIT OR Apache-2.0
+dtls	0.17.3	MIT/Apache-2.0
+ecdsa	0.17.0	Apache-2.0 OR MIT
+either	1.16.0	MIT OR Apache-2.0
+elliptic-curve	0.14.3	Apache-2.0 OR MIT
+encoding_rs	0.8.44	(Apache-2.0 OR MIT) AND BSD-3-Clause
+env_filter	2.0.0	MIT OR Apache-2.0
+env_logger	0.11.11	MIT OR Apache-2.0
+equivalent	1.0.2	Apache-2.0 OR MIT
+errno	0.3.14	MIT OR Apache-2.0
+fARM64	0.0.2	MIT
+fastrand	2.5.0	Apache-2.0 OR MIT
+ff	0.14.0	MIT/Apache-2.0
+fiat-crypto	0.2.9	MIT OR Apache-2.0 OR BSD-1-Clause
+fiat-crypto	0.3.0	MIT OR Apache-2.0 OR BSD-1-Clause
+find-msvc-tools	0.1.14	MIT OR Apache-2.0
+flatbuffers	25.12.19	Apache-2.0
+flate2	1.1.11	MIT OR Apache-2.0
+foldhash	0.1.5	Zlib
+foldhash	0.2.0	Zlib
+form_urlencoded	1.2.2	MIT OR Apache-2.0
+futures	0.3.34	MIT OR Apache-2.0
+futures-channel	0.3.34	MIT OR Apache-2.0
+futures-core	0.3.34	MIT OR Apache-2.0
+futures-executor	0.3.34	MIT OR Apache-2.0
+futures-io	0.3.34	MIT OR Apache-2.0
+futures-macro	0.3.34	MIT OR Apache-2.0
+futures-sink	0.3.34	MIT OR Apache-2.0
+futures-task	0.3.34	MIT OR Apache-2.0
+futures-util	0.3.34	MIT OR Apache-2.0
+generic-array	0.14.7	MIT
+getrandom	0.2.17	MIT OR Apache-2.0
+getrandom	0.3.4	MIT OR Apache-2.0
+getrandom	0.4.2	MIT OR Apache-2.0
+ghash	0.5.1	Apache-2.0 OR MIT
+glob	0.3.4	MIT OR Apache-2.0
+group	0.14.0	MIT/Apache-2.0
+hashbrown	0.15.5	MIT OR Apache-2.0
+hashbrown	0.16.1	MIT OR Apache-2.0
+hashbrown	0.17.1	MIT OR Apache-2.0
+heck	0.5.0	MIT OR Apache-2.0
+hex	0.4.3	MIT OR Apache-2.0
+hkdf	0.13.0	MIT OR Apache-2.0
+hmac	0.12.1	MIT OR Apache-2.0
+hmac	0.13.0	MIT OR Apache-2.0
+hybrid-array	0.4.15	MIT OR Apache-2.0
+iced-x86	1.22.0	MIT
+icu_calendar	2.4.0	Unicode-3.0
+icu_calendar_data	2.4.0	Unicode-3.0
+icu_collections	2.2.0	Unicode-3.0
+icu_locale_core	2.4.0	Unicode-3.0
+icu_locale_fallback	2.4.0	Unicode-3.0
+icu_locale_fallback_data	2.4.0	Unicode-3.0
+icu_normalizer	2.2.0	Unicode-3.0
+icu_normalizer_data	2.2.0	Unicode-3.0
+icu_properties	2.2.0	Unicode-3.0
+icu_properties_data	2.2.0	Unicode-3.0
+icu_provider	2.4.0	Unicode-3.0
+id-arena	2.3.0	MIT/Apache-2.0
+idna	1.1.0	MIT OR Apache-2.0
+idna_adapter	1.2.2	Apache-2.0 OR MIT
+indexmap	2.13.1	Apache-2.0 OR MIT
+inout	0.1.4	MIT OR Apache-2.0
+interceptor	0.17.3	MIT/Apache-2.0
+ipnet	2.12.2	MIT OR Apache-2.0
+is_terminal_polyfill	1.70.2	MIT OR Apache-2.0
+itertools	0.13.0	MIT OR Apache-2.0
+itertools	0.14.0	MIT OR Apache-2.0
+itoa	1.0.18	MIT OR Apache-2.0
+ixdtf	0.6.7	Unicode-3.0
+jiff	0.2.38	Unlicense OR MIT
+jiff-core	0.1.1	Unlicense OR MIT
+jiff-static	0.2.38	Unlicense OR MIT
+jni	0.21.1	MIT/Apache-2.0
+jni-sys	0.3.1	MIT OR Apache-2.0
+jni-sys	0.4.1	MIT OR Apache-2.0
+jni-sys-macros	0.4.1	MIT OR Apache-2.0
+jobserver	0.1.35	MIT OR Apache-2.0
+js-sys	0.3.106	MIT OR Apache-2.0
+jxl	0.7.4	BSD-3-Clause
+jxl_macros	0.7.4	BSD-3-Clause
+jxl_simd	0.7.4	BSD-3-Clause
+jxl_transforms	0.7.4	BSD-3-Clause
+lazy_static	1.5.0	MIT OR Apache-2.0
+leb128fmt	0.1.0	MIT OR Apache-2.0
+libc	0.2.190	MIT OR Apache-2.0
+libloading	0.8.9	ISC
+libm	0.2.16	MIT
+linux-raw-sys	0.12.1	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+litemap	0.8.2	Unicode-3.0
+lock_api	0.4.14	MIT OR Apache-2.0
+log	0.4.29	MIT OR Apache-2.0
+mach2	0.4.3	BSD-2-Clause OR MIT OR Apache-2.0
+md-5	0.10.6	MIT OR Apache-2.0
+memchr	2.8.0	Unlicense OR MIT
+memoffset	0.7.1	MIT
+minimal-lexical	0.2.1	MIT/Apache-2.0
+mio	1.2.4	MIT
+multiversion_no_op	1.0.0	Apache-2.0 OR MIT
+munge	0.4.7	MIT
+munge_macro	0.4.7	MIT
+ndk	0.8.0	MIT OR Apache-2.0
+ndk-context	0.1.1	MIT OR Apache-2.0
+ndk-sys	0.5.0+25.2.9519653	MIT OR Apache-2.0
+nix	0.26.4	MIT
+nom	7.1.3	MIT
+num-bigint	0.4.8	MIT OR Apache-2.0
+num-bigint	0.5.1	MIT OR Apache-2.0
+num-conv	0.2.2	MIT OR Apache-2.0
+num-derive	0.4.2	MIT OR Apache-2.0
+num-integer	0.1.46	MIT OR Apache-2.0
+num-traits	0.2.19	MIT OR Apache-2.0
+num_enum	0.7.6	BSD-3-Clause OR MIT OR Apache-2.0
+num_enum_derive	0.7.6	BSD-3-Clause OR MIT OR Apache-2.0
+oboe	0.6.1	Apache-2.0
+oboe-sys	0.6.1	Apache-2.0
+oid-registry	0.7.1	MIT OR Apache-2.0
+once_cell	1.21.4	MIT OR Apache-2.0
+once_cell_polyfill	1.70.2	MIT OR Apache-2.0
+opaque-debug	0.3.1	MIT OR Apache-2.0
+p256	0.14.0	Apache-2.0 OR MIT
+p384	0.14.0	Apache-2.0 OR MIT
+parking_lot	0.12.5	MIT OR Apache-2.0
+parking_lot_core	0.9.12	MIT OR Apache-2.0
+pem	3.0.6	MIT
+pem-rfc7468	1.0.0	Apache-2.0 OR MIT
+percent-encoding	2.3.2	MIT OR Apache-2.0
+pin-project-lite	0.2.17	Apache-2.0 OR MIT
+pin-utils	0.1.1	MIT OR Apache-2.0
+pkcs8	0.11.0	Apache-2.0 OR MIT
+pkg-config	0.3.34	MIT OR Apache-2.0
+poly1305	0.8.0	Apache-2.0 OR MIT
+polyval	0.6.2	Apache-2.0 OR MIT
+portable-atomic	1.15.0	Apache-2.0 OR MIT
+portable-atomic-util	0.2.8	Apache-2.0 OR MIT
+potential_utf	0.1.5	Unicode-3.0
+powerfmt	0.2.1	MIT OR Apache-2.0
+ppv-lite86	0.2.21	MIT OR Apache-2.0
+precis-core	0.1.11	MIT/Apache-2.0
+precis-profiles	0.1.13	MIT/Apache-2.0
+precis-tools	0.1.10	MIT/Apache-2.0
+prettyplease	0.2.37	MIT OR Apache-2.0
+primefield	0.14.0	Apache-2.0 OR MIT
+primeorder	0.14.0	Apache-2.0 OR MIT
+proc-macro-crate	3.5.0	MIT OR Apache-2.0
+proc-macro2	1.0.106	MIT OR Apache-2.0
+psl	2.1.210	MIT/Apache-2.0
+psl-types	2.0.11	MIT/Apache-2.0
+ptr_meta	0.3.2	MIT
+ptr_meta_derive	0.3.2	MIT
+quote	1.0.45	MIT OR Apache-2.0
+r-efi	5.3.0	MIT OR Apache-2.0 OR LGPL-2.1-or-later
+r-efi	6.0.0	MIT OR Apache-2.0 OR LGPL-2.1-or-later
+rancor	0.1.3	MIT
+rand	0.9.5	MIT OR Apache-2.0
+rand_chacha	0.9.0	MIT OR Apache-2.0
+rand_core	0.10.1	MIT OR Apache-2.0
+rand_core	0.6.4	MIT OR Apache-2.0
+rand_core	0.9.5	MIT OR Apache-2.0
+rayon	1.12.0	MIT OR Apache-2.0
+rayon-core	1.13.0	MIT OR Apache-2.0
+rcgen	0.13.2	MIT OR Apache-2.0
+redox_syscall	0.5.18	MIT
+regex	1.12.3	MIT OR Apache-2.0
+regex-automata	0.4.14	MIT OR Apache-2.0
+regex-lite	0.1.9	MIT OR Apache-2.0
+regex-syntax	0.8.10	MIT OR Apache-2.0
+rend	0.5.4	MIT
+rfc6979	0.6.0	Apache-2.0 OR MIT
+ring	0.17.14	Apache-2.0 AND ISC
+rkyv	0.8.18	MIT
+rkyv_derive	0.8.18	MIT
+rtcp	0.17.3	MIT/Apache-2.0
+rtp	0.17.3	MIT/Apache-2.0
+rustc-demangle	0.1.28	MIT/Apache-2.0
+rustc-hash	2.1.2	Apache-2.0 OR MIT
+rustc_version	0.4.1	MIT OR Apache-2.0
+rusticata-macros	4.1.0	MIT/Apache-2.0
+rustix	1.1.6	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+rustls	0.23.46	Apache-2.0 OR ISC OR MIT
+rustls-pki-types	1.15.1	MIT OR Apache-2.0
+rustls-webpki	0.103.16	ISC
+rustversion	1.0.23	MIT OR Apache-2.0
+same-file	1.0.6	Unlicense/MIT
+scopeguard	1.2.0	MIT OR Apache-2.0
+sdp	0.17.3	MIT/Apache-2.0
+seahash	4.1.0	MIT
+sec1	0.8.1	Apache-2.0 OR MIT
+semver	1.0.28	MIT OR Apache-2.0
+serde	1.0.228	MIT OR Apache-2.0
+serde_core	1.0.228	MIT OR Apache-2.0
+serde_derive	1.0.228	MIT OR Apache-2.0
+serde_json	1.0.149	MIT OR Apache-2.0
+serde_spanned	1.1.1	MIT OR Apache-2.0
+serdect	0.4.3	Apache-2.0 OR MIT
+sha1	0.10.7	MIT OR Apache-2.0
+sha2	0.10.9	MIT OR Apache-2.0
+sha2	0.11.1	MIT OR Apache-2.0
+shlex	1.3.0	MIT OR Apache-2.0
+shlex	2.0.1	MIT OR Apache-2.0
+signal-hook-registry	1.4.8	MIT OR Apache-2.0
+signature	3.0.0	Apache-2.0 OR MIT
+simdutf8	0.1.5	MIT OR Apache-2.0
+slab	0.4.12	MIT
+smallvec	1.16.5	MIT OR Apache-2.0
+smol_str	0.2.2	MIT OR Apache-2.0
+socket2	0.5.10	MIT OR Apache-2.0
+socket2	0.6.5	MIT OR Apache-2.0
+spki	0.8.1	Apache-2.0 OR MIT
+stable_deref_trait	1.2.1	MIT OR Apache-2.0
+strsim	0.11.1	MIT
+stun	0.17.3	MIT/Apache-2.0
+substring	1.4.5	MIT OR Apache-2.0
+subtle	2.6.1	BSD-3-Clause
+syn	2.0.117	MIT OR Apache-2.0
+syn	3.0.4	MIT OR Apache-2.0
+synstructure	0.13.2	MIT
+synstructure	0.14.0	MIT
+tempfile	3.27.0	MIT OR Apache-2.0
+thiserror	1.0.69	MIT OR Apache-2.0
+thiserror	2.0.20	MIT OR Apache-2.0
+thiserror-impl	1.0.69	MIT OR Apache-2.0
+thiserror-impl	2.0.20	MIT OR Apache-2.0
+time	0.3.55	MIT OR Apache-2.0
+time-core	0.1.9	MIT OR Apache-2.0
+time-macros	0.2.32	MIT OR Apache-2.0
+tinystr	0.8.5	Unicode-3.0
+tinyvec	1.13.3	Zlib OR Apache-2.0 OR MIT
+tokio	1.54.1	MIT
+tokio-macros	2.7.2	MIT
+tokio-util	0.7.20	MIT
+toml	0.9.12+spec-1.1.0	MIT OR Apache-2.0
+toml_datetime	0.7.5+spec-1.1.0	MIT OR Apache-2.0
+toml_datetime	1.1.2+spec-1.1.0	MIT OR Apache-2.0
+toml_edit	0.25.13+spec-1.1.0	MIT OR Apache-2.0
+toml_parser	1.1.2+spec-1.1.0	MIT OR Apache-2.0
+toml_writer	1.1.1+spec-1.1.0	MIT OR Apache-2.0
+turn	0.17.3	MIT/Apache-2.0
+typenum	1.20.1	MIT OR Apache-2.0
+ucd-parse	0.1.13	MIT OR Apache-2.0
+unicase	2.10.0	MIT OR Apache-2.0
+unicode-ident	1.0.24	(MIT OR Apache-2.0) AND Unicode-3.0
+unicode-normalization	0.1.26	(MIT OR Apache-2.0) AND Unicode-3.0
+unicode-xid	0.2.6	MIT OR Apache-2.0
+universal-hash	0.5.1	MIT OR Apache-2.0
+untrusted	0.9.0	ISC
+url	2.5.8	MIT OR Apache-2.0
+utf8_iter	1.0.4	Apache-2.0 OR MIT
+utf8parse	0.2.2	Apache-2.0 OR MIT
+uuid	1.29.0	Apache-2.0 OR MIT
+version_check	0.9.5	MIT/Apache-2.0
+waitgroup	0.1.2	Apache-2.0
+walkdir	2.5.0	Unlicense/MIT
+wasi	0.11.1+wasi-snapshot-preview1	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+wasip2	1.0.2+wasi-0.2.9	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+wasip3	0.4.0+wasi-0.3.0-rc-2026-01-06	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+wasm-bindgen	0.2.129	MIT OR Apache-2.0
+wasm-bindgen-futures	0.4.79	MIT OR Apache-2.0
+wasm-bindgen-macro	0.2.129	MIT OR Apache-2.0
+wasm-bindgen-macro-support	0.2.129	MIT OR Apache-2.0
+wasm-bindgen-shared	0.2.129	MIT OR Apache-2.0
+wasm-encoder	0.244.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+wasm-metadata	0.244.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+wasmparser	0.244.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+web-sys	0.3.106	MIT OR Apache-2.0
+webrtc	0.17.3	MIT/Apache-2.0
+webrtc-data	0.17.3	MIT/Apache-2.0
+webrtc-ice	0.17.3	MIT/Apache-2.0
+webrtc-mdns	0.17.3	MIT/Apache-2.0
+webrtc-media	0.17.3	MIT/Apache-2.0
+webrtc-sctp	0.17.3	MIT/Apache-2.0
+webrtc-srtp	0.17.3	MIT/Apache-2.0
+webrtc-util	0.17.3	MIT/Apache-2.0
+winapi	0.3.9	MIT/Apache-2.0
+winapi-i686-pc-windows-gnu	0.4.0	MIT/Apache-2.0
+winapi-util	0.1.11	Unlicense OR MIT
+winapi-x86_64-pc-windows-gnu	0.4.0	MIT/Apache-2.0
+windows	0.54.0	MIT OR Apache-2.0
+windows-core	0.54.0	MIT OR Apache-2.0
+windows-link	0.2.1	MIT OR Apache-2.0
+windows-result	0.1.2	MIT OR Apache-2.0
+windows-sys	0.45.0	MIT OR Apache-2.0
+windows-sys	0.52.0	MIT OR Apache-2.0
+windows-sys	0.61.2	MIT OR Apache-2.0
+windows-targets	0.42.2	MIT OR Apache-2.0
+windows-targets	0.52.6	MIT OR Apache-2.0
+windows_aarch64_gnullvm	0.42.2	MIT OR Apache-2.0
+windows_aarch64_gnullvm	0.52.6	MIT OR Apache-2.0
+windows_aarch64_msvc	0.42.2	MIT OR Apache-2.0
+windows_aarch64_msvc	0.52.6	MIT OR Apache-2.0
+windows_i686_gnu	0.42.2	MIT OR Apache-2.0
+windows_i686_gnu	0.52.6	MIT OR Apache-2.0
+windows_i686_gnullvm	0.52.6	MIT OR Apache-2.0
+windows_i686_msvc	0.42.2	MIT OR Apache-2.0
+windows_i686_msvc	0.52.6	MIT OR Apache-2.0
+windows_x86_64_gnu	0.42.2	MIT OR Apache-2.0
+windows_x86_64_gnu	0.52.6	MIT OR Apache-2.0
+windows_x86_64_gnullvm	0.42.2	MIT OR Apache-2.0
+windows_x86_64_gnullvm	0.52.6	MIT OR Apache-2.0
+windows_x86_64_msvc	0.42.2	MIT OR Apache-2.0
+windows_x86_64_msvc	0.52.6	MIT OR Apache-2.0
+winnow	0.7.15	MIT
+winnow	1.0.1	MIT
+wit-bindgen	0.51.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+wit-bindgen-core	0.51.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+wit-bindgen-rust	0.51.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+wit-bindgen-rust-macro	0.51.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+wit-component	0.244.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+wit-parser	0.244.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+wnaf	0.14.1	Apache-2.0 OR MIT
+writeable	0.6.4	Unicode-3.0
+x25519-dalek	2.0.1	BSD-3-Clause
+x509-parser	0.16.0	MIT OR Apache-2.0
+yasna	0.5.2	MIT OR Apache-2.0
+yoke	0.8.4	Unicode-3.0
+yoke-derive	0.8.4	Unicode-3.0
+yuv	0.8.20	BSD-3-Clause OR Apache-2.0
+zerocopy	0.8.63	BSD-2-Clause OR Apache-2.0 OR MIT
+zerocopy-derive	0.8.63	BSD-2-Clause OR Apache-2.0 OR MIT
+zerofrom	0.1.7	Unicode-3.0
+zerofrom-derive	0.1.7	Unicode-3.0
+zeroize	1.9.1	Apache-2.0 OR MIT
+zeroize_derive	1.5.0	Apache-2.0 OR MIT
+zerotrie	0.2.5	Unicode-3.0
+zerovec	0.11.9	Unicode-3.0
+zerovec-derive	0.11.7	Unicode-3.0
+zlib-rs	0.6.8	Zlib
+zmij	1.0.21	MIT
+
+FFmpeg-Lizenz und Konfiguration
+LGPL version 2.1 or later
+--prefix=/work/source/Build/distribution/vcpkg-deps/ffmpeg/packages/ffmpeg_x64-linux --enable-pic --disable-doc --enable-runtime-cpudetect --disable-autodetect --build-suffix=-ladybird --target-os=linux --enable-pthreads --cc=gcc --cxx=g++ --nm=nm --ar=ar --ranlib=ranlib --strip=strip --disable-ffmpeg --disable-ffplay --disable-ffprobe --enable-avcodec --disable-avdevice --enable-avformat --disable-avfilter --enable-swresample --disable-everything --disable-network --enable-decoder='vp8,vp9,libdav1d,theora,vorbis,opus,flac,mp3float,pcm_u8,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_alaw,pcm_mulaw' --enable-parser='vp8,vp9,av1,mpegaudio' --enable-encoder=libopus --disable-swscale --disable-alsa --disable-amf --disable-libaom --disable-libass --disable-avisynth --disable-bzlib --enable-libdav1d --disable-libsvtav1 --disable-libfdk-aac --disable-libfontconfig --disable-libharfbuzz --disable-libfreetype --disable-libfribidi --disable-iconv --disable-libilbc --disable-lzma --disable-libmp3lame --disable-libmodplug --disable-cuda --disable-nvenc --disable-nvdec --disable-cuvid --disable-ffnvcodec --disable-opencl --disable-opengl --disable-libopenh264 --disable-libopenjpeg --disable-libopenmpt --disable-openssl --enable-libopus --disable-sdl2 --disable-libsnappy --disable-libsoxr --disable-libspeex --disable-libssh --disable-libtensorflow --disable-libtesseract --disable-libtheora --disable-libtwolame --disable-libvorbis --disable-libvpx --disable-vulkan --disable-libwebp --disable-libx264 --disable-libx265 --disable-libxml2 --enable-zlib --disable-libsrt --disable-libvpl --disable-vaapi --disable-libzmq --disable-librubberband --enable-cross-compile --pkg-config=/usr/bin/pkg-config --pkg-config-flags=--static --enable-optimizations --extra-ldflags=-L/work/source/Build/distribution/vcpkg-deps/ffmpeg/vcpkg_installed/x64-linux/lib --arch=x86_64 --enable-asm --enable-x86asm
