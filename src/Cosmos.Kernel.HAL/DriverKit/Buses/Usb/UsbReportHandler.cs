@@ -7,7 +7,8 @@ namespace Cosmos.Kernel.HAL.DriverKit.Buses.Usb;
 
 /// <summary>
 /// Receives one completed transfer of an interrupt IN pipe. Interrupt
-/// context, under no lock, on a controller with a message interrupt; on a
+/// context on a controller with an interrupt, where the xHCI host holds its
+/// <see cref="DeviceLock"/> and the EHCI and OHCI hosts hold none; on a
 /// polled one, thread context on whichever thread drains the controller's
 /// events (its hot-plug thread, or any thread waiting on one of its commands
 /// or transfers), under the host's own <see cref="DeviceLock"/>; the span
