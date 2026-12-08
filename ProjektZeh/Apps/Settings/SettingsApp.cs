@@ -24,6 +24,8 @@ internal sealed class SettingsApp : IApplication
     private readonly Func<long> clock;
     private readonly LoginPreferences? loginPreferences;
     private readonly UserSession? actor;
+    private readonly KontoPage? kontoPage;
+    private readonly bool hasLoginPage;
     private readonly UiButton loginLight;
     internal readonly UiButton loginDark;
     private readonly UiButton[] loginAccents = new UiButton[UiPainter.AccentNames.Length];
@@ -67,7 +69,7 @@ internal sealed class SettingsApp : IApplication
     private DisplayMode? shownMode;
 
     public SettingsApp(UiPainter painter, DesktopPreferences preferences, DisplaySettings? display, Func<long> clock,
-        LoginPreferences? loginPreferences = null, UserSession? actor = null, ProjektZeh.Audio.AudioService? audio = null)
+        LoginPreferences? loginPreferences = null, UserSession? actor = null, ProjektZeh.Audio.AudioService? audio = null, KontoDienst? konto = null)
     {
         this.audio = audio;
         this.painter = painter;
@@ -77,7 +79,12 @@ internal sealed class SettingsApp : IApplication
         this.loginPreferences = loginPreferences;
         this.actor = actor;
         bool loginPage = loginPreferences != null && actor != null && loginPreferences.CanEdit(actor);
-        pages.SetItems(loginPage ? ["Anzeige", "Personalisierung", "Ton", "Anmeldebildschirm"] : ["Anzeige", "Personalisierung", "Ton"]);
+        hasLoginPage = loginPage;
+        // Reihenfolge fest: Ton vor Anmeldebildschirm (SoundPage = 2, LoginPage = 3), Konto immer zuletzt.
+        var names = new System.Collections.Generic.List<string> { "Anzeige", "Personalisierung", "Ton" };
+        if (loginPage) names.Add("Anmeldebildschirm");
+        if (konto != null) { kontoPage = new(painter, konto); names.Add("Konto"); }
+        pages.SetItems(names.ToArray());
         volume.Changed = _ => SoundChanged();
         mute = new("Stumm", ToggleMute);
         testTone = new("Testton", PlayTestTone);
@@ -150,15 +157,19 @@ internal sealed class SettingsApp : IApplication
         foreach (var control in loginWallpapers) panel.Add(control);
         foreach (var control in widgetToggles) panel.Add(control);
         foreach (var control in widgetUp) panel.Add(control);
+        if (kontoPage != null) foreach (var control in kontoPage.Controls) panel.Add(control);
         Layout(width, height);
         UpdateState();
     }
 
+    internal KontoPage? Konto => kontoPage;
     public int Page => pages.SelectedIndex;
     internal void ShowPage(int page) => pages.Select(page);
+    private bool OnKonto => kontoPage != null && Page == pages.Count - 1;
+    private bool OnLoginPage => hasLoginPage && Page == LoginPage;
 
     public void Start() { }
-    public void Update(long milliseconds) { }
+    public void Update(long milliseconds) => kontoPage?.Update();
     public void Resize(int newWidth, int newHeight) => Layout(newWidth, newHeight);
 
     public void Handle(InputEvent value)
@@ -248,7 +259,7 @@ internal sealed class SettingsApp : IApplication
             modes.Select(Array.IndexOf(display.Modes, display.Current));
             shownMode = display.Current;
         }
-        bool displayPage = Page == DisplayPage, personal = Page == PersonalizationPage, onLogin = Page == LoginPage, onSound = Page == SoundPage;
+        bool displayPage = Page == DisplayPage, personal = Page == PersonalizationPage, onLogin = OnLoginPage, onSound = Page == SoundPage;
         UpdateSound(onSound);
         bool pending = display?.Pending == true;
         modes.Enabled = displayPage && display?.CanSwitch == true && !pending;
@@ -269,6 +280,7 @@ internal sealed class SettingsApp : IApplication
             wallpapers[index].Enabled = personal;
             wallpapers[index].Selected = settings.Wallpaper == index;
         }
+        kontoPage?.UpdateState(OnKonto);
         var login = Login;
         loginLight.Enabled = loginDark.Enabled = greeting.Enabled = saveGreeting.Enabled = onLogin;
         loginLight.Selected = !login.Dark;
@@ -333,14 +345,15 @@ internal sealed class SettingsApp : IApplication
         surface.FillRectangle(x + SidebarWidth + 1, y, width - SidebarWidth - 1, height, UiPainter.Background);
         pages.Draw(surface, painter, x, y, active);
         int left = x + SidebarWidth + 24, inner = width - SidebarWidth - 48;
-        painter.Text(surface, Page == DisplayPage ? "Anzeige" : Page == LoginPage ? "Anmeldebildschirm" : Page == SoundPage ? "Ton" : "Personalisierung", left, y + 20, inner, UiPainter.Accent);
+        painter.Text(surface, Page == DisplayPage ? "Anzeige" : OnLoginPage ? "Anmeldebildschirm" : OnKonto ? "Konto" : Page == SoundPage ? "Ton" : "Personalisierung", left, y + 20, inner, UiPainter.Accent);
         if (Page == DisplayPage) DrawDisplay(surface, x, y, left, inner, active);
-        else if (Page == LoginPage) DrawLogin(surface, x, y, left, inner, active);
+        else if (OnLoginPage) DrawLogin(surface, x, y, left, inner, active);
+        else if (OnKonto) kontoPage!.Draw(surface, x, y, left - x, inner, active);
         else if (Page == SoundPage) DrawSound(surface, x, y, left, inner, active);
         else DrawPersonalization(surface, x, y, left, inner, active);
-        bool onLogin = Page == LoginPage, onSound = Page == SoundPage && soundStatus.Length > 0;
-        bool error = onLogin ? loginError : onSound ? soundError : preferences.StatusIsError;
-        painter.Paragraph(surface, onLogin ? loginStatus : onSound ? soundStatus : preferences.Status, left, y + StatusTop, inner,
+        bool onLogin = OnLoginPage, onSound = Page == SoundPage && soundStatus.Length > 0;
+        bool error = OnKonto ? kontoPage!.IsError : onLogin ? loginError : onSound ? soundError : preferences.StatusIsError;
+        painter.Paragraph(surface, OnKonto ? kontoPage!.Status : onLogin ? loginStatus : onSound ? soundStatus : preferences.Status, left, y + StatusTop, inner,
             error ? UiPainter.Danger : UiPainter.Secondary);
     }
 
@@ -516,6 +529,7 @@ internal sealed class SettingsApp : IApplication
         loadImage.Bounds = new(left + inner - button, imageTop, button, control);
         LayoutLogin(left, inner, line, control);
         LayoutSound(left, inner);
+        kontoPage?.Layout(left, inner);
     }
 
     // Kompakt: Steuerelemente nur eine Zeile hoch, Widgets zweispaltig, damit alles ueber der Statuszeile (StatusTop) bleibt.
@@ -565,5 +579,5 @@ internal sealed class SettingsApp : IApplication
         foreach (var control in all) yield return control.Bounds;
     }
 
-    public void Close() => panel.Handle(new(InputEventType.Reset));
+    public void Close() { kontoPage?.Close(); panel.Handle(new(InputEventType.Reset)); }
 }
