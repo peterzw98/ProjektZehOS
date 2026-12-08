@@ -29,6 +29,16 @@ int main(void)
         return 1;
     }
 
+    // ZehOS zeigt das Fenster erst an, wenn mindestens ein Bild vorliegt.
+    SDL_Surface *surface = SDL_GetWindowSurface(window);
+    if (!surface || !SDL_FillSurfaceRect(surface, NULL, SDL_MapSurfaceRGB(surface, 20, 30, 40)) ||
+        !SDL_UpdateWindowSurface(window)) {
+        fprintf(stderr, "Ton: %s\n", SDL_GetError());
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        return 1;
+    }
+
     for (int i = 0; i < SAMPLES; i++) {
         tone[i] = (Sint16)(12000.0f * SDL_sinf(2.0f * SDL_PI_F * 523.0f * (float)i / RATE));
     }
