@@ -46,10 +46,10 @@ Formatieren oder Wechseln der Datenplatte (`disk init`, `disk use` bleiben Shell
 | --- | --- | --- | --- |
 | SE1 | Jede Seitenaktion prüft `Authorize("<befehl>")` **und** `Accounts.IsAdmin(Actor)`, mit den Befehlsnamen `user`, `net`, `disk`, `pkg`, `update` | Claude | Dieselben zwei Bedingungen wie in der Shell; `chperm` wirkt auch in den Einstellungen. |
 | SE2 | Prüfungen, die heute nur im Shellbefehl stehen (Paketkennung, Katalog, LinuxRun; Belegt-Schutz der Updates), ziehen in einen gemeinsamen Baustein, den Shell und Seite nutzen | Claude | Die Seite kann nichts, was die Shell ablehnt. |
-| SE3 | Fehlt ein Dienst im Build, erscheint die Seite nicht. Im Installer gibt es keine der neuen Seiten; in Recovery und Sicherheits-Recovery keine Seiten „Apps“ und „Speicher“ | Claude | Laufwerksarbeit der Recovery bleibt in der Shell. |
+| SE3 | Fehlt ein Dienst im Build, erscheint die Seite nicht. Im Installer gibt es keine der neuen Seiten; in Recovery und Sicherheits-Recovery weder die Seite „Speicher“ noch das Programm „Apps“ | Claude | Laufwerksarbeit der Recovery bleibt in der Shell. |
 | SE4 | Seiten nur für Administratoren erscheinen nur für Administratoren (wie „Anmeldebildschirm“); es gibt keine Rechteerhöhung im Fenster | Claude | Normale Benutzer sehen System, Konto, Anzeige, Personalisierung, Bedienhilfen, Desktop & Taskleiste, Tastenkürzel, Ton. |
 | SE5 | Die Netzwerkseite speichert ihre Wahl; `net static`/`net dhcp` der Shell gelten weiter nur bis zum Neustart | Claude | Handbuch nennt den Unterschied. |
-| SE6 | Katalog und Installieren stehen auf der Seite „Apps“ (kein eigenes Programm) | Claude, offen für Peter | Ein Ort für Pakete; S7 ist das größte Paket. |
+| SE6 | Die Paketverwaltung ist ein eigenes Programm „Apps“ im Startmenü (installierte Pakete, Katalog, Installieren, Aktualisieren, Entfernen), keine Einstellungsseite | Peter (8. Dezember) | Ein neues Fenster im Kernel und ein Eintrag im Startmenü; die Einstellungen haben keine Seite „Apps“. |
 | SE7 | S0 beginnt, nachdem die Seite „Konto“ (#1032) gemergt ist, und zieht sie mit um. Kommt #1032 ohne Seite, baut S0 keine; sie bleibt Aufgabe von #1032 und entsteht dann als `SettingsPage`. Die Seite „Ton“ (AUD-6) kommt nach S0 als `SettingsPage`; ist sie vorher da, zieht S0 sie mit um | Claude | Keine zwei Umbauten derselben Datei gleichzeitig. |
 | SE8 | Ohne Angabe öffnen die Einstellungen die Seite „Anzeige“ | Claude | Wie bisher; auch der Fall „Auflösung wartet auf Bestätigung“ bleibt richtig. |
 | SE9 | Kennwortarbeit aller Seiten läuft über denselben Worker und Zähler wie Shell und Anmeldung (`PasswordJobs`), nicht über `UiJob` | Claude, nach der Gegenprüfung | Die Grenze von zwei Berechnungen und die Sperre der Energieaktion gelten weiter. |
@@ -70,7 +70,6 @@ Formatieren oder Wechseln der Datenplatte (`disk init`, `disk use` bleiben Shell
 │ Netzwerk       (A)│ DNS       [10.0.2.3       ]              │
 │ Datum & Zeit   (A)│                         [ Übernehmen ]   │
 │ Speicher       (A)│                                          │
-│ Apps           (A)│                                          │
 │ Updates        (A)│                                          │
 │ Benutzer       (A)│                                          │
 │ Anmeldebildsch.(A)│                                          │
@@ -88,7 +87,7 @@ Paket S0 legt alles hier Genannte an (Seiten als leere Hüllen mit `Visible => f
 internal abstract class SettingsPage
 {
     public abstract string Id { get; }            // "system", "konto", "anzeige", "personalisierung", "bedienhilfen", "desktop", "ton",
-                                                  // "netzwerk", "zeit", "speicher", "apps", "updates", "benutzer", "anmeldung", "kuerzel"
+                                                  // "netzwerk", "zeit", "speicher", "updates", "benutzer", "anmeldung", "kuerzel"
     public abstract string Title { get; }         // Text in der Seitenleiste und als Überschrift
     public virtual bool Visible => true;          // false: nicht in der Seitenleiste
     /// <summary>Alle Steuerelemente der Seite in Tab-Reihenfolge; SettingsApp fügt sie einmal seinem UiPanel hinzu
@@ -126,7 +125,7 @@ internal sealed record SettingsServices
     public IStorageService? Storage { get; init; }                // null in Recovery, Sicherheits-Recovery, Installer
     public Action? StorageChanged { get; init; }                  // Kernel.OnStorageChanged, derselbe Rückruf wie bei StorageShellCommands
     public Func<string, ResultObject<(long TotalBytes, long AvailableBytes)>>? DiskSpace { get; init; }
-    public PackageOperations? Packages { get; init; }             // S6; null ohne ZEHOS_PACKAGES
+    public PackageOperations? Packages { get; init; }             // für das Programm „Apps“ (S6); null ohne ZEHOS_PACKAGES
     public UpdateController? Updates { get; init; }
     public Func<FileService>? CreateFiles { get; init; }          // für den Dateidialog der Seite Personalisierung (F10)
     public BackgroundTaskService? FileTasks { get; init; }        // Kernel: fileTasks; nur für Dateiaufträge
@@ -206,7 +205,7 @@ internal sealed record NetworkDetails(string Adapter, string Mac, string? Addres
 // weil die Automatik vor den Konten entsteht); bei Link ohne Adresse: statisch gespeichert → Execute("static", …), sonst DHCP wie bisher;
 // Zeitabgleich mit settings().TimeServer.
 
-// Packages/PackageOperations.cs (S6, erweitert in S7): typisierter Kern der pkg-Befehle für Shell und Seite
+// Packages/PackageOperations.cs (S6, erweitert in S7): typisierter Kern der pkg-Befehle für Shell und das Programm „Apps“
 internal sealed record InstalledItem(string Id, string Version, bool Native);     // Native = v2; false = altes Wasm-Paket (startet nicht mehr)
 internal sealed class PackageOperations(PackageStore store, PackageService2 native, Func<ResultObject<IPackageSource>> openSource, bool linuxRun)
 {
@@ -220,6 +219,13 @@ internal sealed class PackageOperations(PackageStore store, PackageService2 nati
 
 // Update/UpdateController.cs (S8)
 public bool IsBusy { get; }                                       // Check und Install lehnen ab, solange ein anderer Aufruf läuft („Update laeuft bereits.“)
+
+// Apps/Packages/PackageManagerApp.cs (S6, S7)
+/// <summary>Fenster „Apps“. Ohne Administratorrechte zeigt es die installierten Pakete nur an; alle ändernden Knöpfe fehlen dann.</summary>
+internal sealed class PackageManagerApp(UiPainter painter, PackageOperations packages, SettingsServices services) : IApplication;
+// Graphics/Desktop.cs (S6)
+public bool OpenPackages();                                       // wie OpenSettings: vorhandenes Fenster nach vorn; nur mit services.Packages
+// Eintrag „Apps“ (AppIcon.Packages, neu in Graphics/AppIcons.cs) in applications, nur wenn services.Packages vorhanden ist
 
 // UI/UiControl.cs, UiPainter (S9)
 public static void SetTheme(bool dark, int accent, bool highContrast = false);
@@ -240,8 +246,8 @@ Ein gemeinsamer Story-Branch `feature/bedienbarkeit` von `master` für alle vier
 | S3 | Netzwerk: Speicherung, Details, Seite | `Network/NetworkPreferences.cs`, `Network/INetworkService.cs`, `Network/CosmosNetworkService.cs`, `Network/NetworkAutoConfiguration.cs`, `Storage/Migration/MigrationPlan.cs`, `Pages/NetworkPage.cs`, neu `ProjektZeh.Tests/NetworkPreferencesTests.cs`, `NetworkPageTests.cs`, `ProjektZeh.Tests/LayoutMigrationTests.cs`, `NetworkAutoConfigurationTests.cs` | S0 | alle S außer S4 |
 | S4 | Seite Datum & Zeit | `Pages/TimePage.cs`, neu `ProjektZeh.Tests/TimePageTests.cs` | S3 | alle S |
 | S5 | Seite Speicher | `Pages/StoragePage.cs`, neu `ProjektZeh.Tests/StoragePageTests.cs` | S0, G5 | alle S |
-| S6 | Seite Apps: installiert, entfernen | `Packages/PackageOperations.cs`, `Shell/PackageShellCommands.cs` (Entfernen und Liste über den Kern), `Pages/AppsPage.cs`, neu `ProjektZeh.Tests/PackageOperationsTests.cs`, `AppsPageTests.cs` | S0, G5 | alle S außer S7 |
-| S7 | Seite Apps: Katalog, installieren, aktualisieren | `Packages/PackageOperations.cs`, `Shell/PackageShellCommands.cs`, `Pages/AppsPage.cs`, Tests wie S6 | S6 | alle S |
+| S6 | Programm „Apps“: installierte Pakete, entfernen | `Packages/PackageOperations.cs`, `Shell/PackageShellCommands.cs` (Entfernen und Liste über den Kern), neu `Apps/Packages/PackageManagerApp.cs`, `Graphics/Desktop.cs` (`OpenPackages`, Eintrag in `applications`), `Graphics/AppIcons.cs`, Golden `menue-*`, neu `ProjektZeh.Tests/PackageOperationsTests.cs`, `PackageManagerAppTests.cs` | S0, G3, G5; an `Desktop.cs` nach D0 | alle S außer S7 |
+| S7 | Programm „Apps“: Katalog, installieren, aktualisieren | `Packages/PackageOperations.cs`, `Shell/PackageShellCommands.cs`, `Apps/Packages/PackageManagerApp.cs`, Tests wie S6 | S6 | alle S |
 | S8 | Seite Updates | `Pages/UpdatesPage.cs`, `Update/UpdateController.cs`, neu `ProjektZeh.Tests/UpdatesPageTests.cs`, vorhandene Updatetests | S0, G5 | alle S |
 | S9 | Seite Bedienhilfen: hoher Kontrast | `Pages/AccessibilityPage.cs`, `UI/UiControl.cs` (`SetTheme`), `Graphics/DesktopSettings.cs` (Aufrufer in `DesktopPreferences`), neu `ProjektZeh.Tests/AccessibilityPageTests.cs`, neues Golden `einstellungen-kontrast` | S0 | alle S |
 | S10 | Seite Desktop & Taskleiste: angeheftete Apps | `Pages/TaskbarPage.cs`, `Graphics/Desktop.cs` (`pinned`), neu `ProjektZeh.Tests/TaskbarPageTests.cs`, `ProjektZeh.Tests/DesktopTests.cs` S0, D0 (gleiche Datei; Reihenfolge an `Desktop.cs`: G1, G2, S0, D0, S10) | alle S |
@@ -249,7 +255,7 @@ Ein gemeinsamer Story-Branch `feature/bedienbarkeit` von `master` für alle vier
 | SE | Handbuch und Gastprüfung | `docs/handbuch/BEDIENUNG.md` | Doku je Seite, Gast nach allen | – |
 | SR | unabhängiges Review, dann PR | – | SE | – |
 
-Nach S0 laufen SK, S1, S3, S5, S6, S8, S9, S11 gleichzeitig (acht Pakete); S2 folgt auf SK, S4 auf S3, S7 auf S6.
+Nach S0 laufen SK, S1, S3, S5, S8, S9, S11 gleichzeitig (sieben Pakete); S2 folgt auf SK, S4 auf S3. S6 beginnt mit dem Kern (`PackageOperations`) ebenfalls nach S0 und hängt sein Fenster nach D0 in den Desktop ein; S7 folgt auf S6.
 Golden-Bilder der Einstellungen ändern sich mit jeder Seite, die im jeweiligen Testszenario sichtbar ist (S1, S9, S10, S11 überall;
 S2 im Bild des Administrators): Wer zuletzt mergt, erzeugt sie neu und sieht sie an. Seiten ohne Dienst bleiben im Test unsichtbar.
 
@@ -316,21 +322,24 @@ S2 im Bild des Administrators): Wer zuletzt mergt, erzeugt sie neu und sieht sie
 - Kein Formatieren, kein `UseDataDisk`.
 - Tests: `Page_HiddenForNormalUser`; `Page_HiddenWithoutStorage`; `Lists_DevicesWithSizes`; `Unmount_DirtyEditor_AbortsBeforePrompt`; `Unmount_Confirmed_CallsServiceAndStorageChanged`; `Unmount_Cancelled_DoesNothing`; `Mount_OtherDisk_PromptNamesDisk`; `Unmount_ServiceFails_ShowsMessage_NoStorageChanged`; `Action_Denied_ShowsError`.
 
-### S6 – Apps: installiert, entfernen
+### S6 – Programm „Apps“: installiert, entfernen
 
 - `PackageOperations.Installed` und `Remove`: der Kern aus `PackageShellCommands.List` und `.Remove` (`:214-240`) samt Kennungsprüfung (`:114-115`); `PackageShellCommands` ruft ihn und behält nur Ausgabe und Auftragsverwaltung. Verhalten der Shell bleibt gleich (vorhandene Pakettests grün).
-- Seite: nur Administratoren, nur mit `Packages`. Liste aus `Installed()` (Kennung, Version, bei alten Wasm-Paketen der Zusatz „startet nicht mehr“). „Entfernen“ über `UiConfirm`, dann `UiJob` mit `Packages.Remove(id, token)`; Meldung in der Statuszeile. Vorher SE1 mit `pkg`.
-- Läuft schon ein Paketauftrag (Shell oder Seite), kommt die Ablehnung des Dienstes als Meldung.
+- `PackageManagerApp`: Fenster 800 × 560 (Mindestgröße 640 × 440) mit Liste der installierten Pakete (Kennung, Version, bei alten Wasm-Paketen der Zusatz „startet nicht mehr“), Statuszeile und „Entfernen“. Entfernen über `UiConfirm`, dann `UiJob` mit `Packages.Remove(id, token)`; vorher SE1 mit `pkg`. Das Fenster meldet `CapturesEscape`, solange die Rückfrage offen ist, und bricht beim Schließen einen laufenden Auftrag ab (`RequestClose` fragt bei laufendem Auftrag nach).
+- Normale Benutzer können das Programm öffnen und sehen die Liste; „Entfernen“ fehlt für sie.
+- `Desktop.OpenPackages()` und der Eintrag „Apps“ in `applications` nur mit `services.Packages` (also nicht in Recovery, Sicherheits-Recovery, Installer und nicht in Hosttests ohne Dienst). Golden `menue-*` bleiben deshalb bitgleich; ein eigener Test mit Dienst prüft den Eintrag.
+- Läuft schon ein Paketauftrag (Shell oder Fenster), kommt die Ablehnung des Dienstes als Meldung.
 - Tests `PackageOperationsTests`: `Installed_ListsBothStores`; `Remove_NativePackage_Removes`; `Remove_WasmOnly_Removes`; `Remove_InvalidId_Rejected`; `Remove_RunningWasmPackage_Fails`; `Remove_WhileOtherJobRuns_ServiceRejects`.
-- Tests `AppsPageTests`: `Page_HiddenWithoutPackages`; `Lists_InstalledPackages`; `Remove_Confirmed_RemovesAndRefreshes`; `Remove_Fails_ShowsMessage`; `Remove_NotAdmin_ShowsError`; `Close_CancelsJob`.
+- Tests `PackageManagerAppTests`: `MenuEntry_OnlyWithPackageService`; `OpenPackages_Twice_ActivatesExistingWindow`; `Lists_InstalledPackages`; `NormalUser_SeesList_NoRemoveButton`; `Remove_Confirmed_RemovesAndRefreshes`; `Remove_Fails_ShowsMessage`; `Remove_CommandDenied_ShowsError`; `Close_WhileJobRuns_AsksThenCancels`; `Confirm_Open_CapturesEscape`.
 
-### S7 – Apps: Katalog, installieren, aktualisieren
+### S7 – Programm „Apps“: Katalog, installieren, aktualisieren
 
 - `PackageOperations.Available`, `Install`, `UpgradeAll`: der Kern aus `PackageShellCommands.cs:136-216` samt der Prüfungen „nicht im Katalog“ und „Kernel ohne LinuxRun installiert nichts“ (`:184-190`); die Shell behält ihre Texte und ruft den Kern.
-- Seite: Umschalter „Installiert | Verfügbar“. „Verfügbar“ lädt den Katalog (`UiJob`, abbrechbar) und zeigt Kennung, Version, Größe (`ContentBytes`). „Installieren“, „Alle aktualisieren“. Fortschritt: Phase, Datei, Balken aus `PackageProgress.CompletedBytes/TotalBytes`.
+- Fenster: zwei Reiter „Installiert“ und „Verfügbar“ (zwei `UiButton` mit `Selected`). „Verfügbar“ lädt den Katalog (`UiJob`, abbrechbar) und zeigt Kennung, Version, Größe (`ContentBytes`); „Aktualisieren“ lädt ihn neu. „Installieren“ und „Alle aktualisieren“ nur für Administratoren. Fortschritt: Phase, Datei, Balken aus `PackageProgress.CompletedBytes/TotalBytes`; „Abbrechen“ während des Auftrags.
+- Nach einer Installation erscheint das Paket im Startmenü über den vorhandenen Weg (`RefreshExternal`).
 - Tests `PackageOperationsTests`: `Available_ExcludesInstalled`; `Install_UnknownId_NotInCatalog`; `Install_WithoutLinuxRun_Rejected`; `Install_ReportsProgress`; `UpgradeAll_NothingToDo_SaysCurrent`; gegen `DirectoryPackageSource`.
-- Tests `AppsPageTests`: `Available_ListsOnlyNotInstalled`; `Install_ShowsProgress_ThenAppearsInInstalled`; `Install_Cancel_LeavesNothingInstalled`; `Catalog_SourceUnreachable_ShowsMessage`.
-- Abnahme im Gast: `rechner` installieren, im Startmenü starten, entfernen.
+- Tests `PackageManagerAppTests`: `Available_ListsOnlyNotInstalled`; `Install_ShowsProgress_ThenAppearsInInstalled`; `Install_Cancel_LeavesNothingInstalled`; `Catalog_SourceUnreachable_ShowsMessage`; `NormalUser_Available_NoInstallButton`.
+- Abnahme im Gast: `rechner` aus dem Fenster installieren, im Startmenü starten, entfernen; dasselbe mit einem laufenden `pkg`-Auftrag in einem Terminal (Ablehnung sichtbar).
 
 ### S8 – Updates
 
@@ -363,7 +372,7 @@ S2 im Bild des Administrators): Wer zuletzt mergt, erzeugt sie neu und sieht sie
 ### SE – Handbuch und Gastprüfung
 
 - `docs/handbuch/BEDIENUNG.md`: Absatz „Einstellungen“ neu (Seiten, wer sie sieht, SE5, SE11), Verweis bei den Shellbefehlen `user`, `net`, `disk`, `pkg`, `update`.
-- Gast mit einer **Kopie** des Datenimages, QEMU zuerst, dann VMware: als Administrator jede Seite; Konto anlegen, Rolle ändern, löschen; feste Adresse setzen, neu starten, Adresse ist wieder da; zurück auf DHCP; Zeit abgleichen; `/data` aushängen (alle abgemeldet) und einbinden; Paket installieren und entfernen; Update suchen; hoher Kontrast; Taskleiste ändern. Als normaler Benutzer: Admin-Seiten fehlen. Recovery- und Installer-Build bauen und starten (Seiten ohne Dienst fehlen).
+- Gast mit einer **Kopie** des Datenimages, QEMU zuerst, dann VMware: als Administrator jede Seite; Konto anlegen, Rolle ändern, löschen; feste Adresse setzen, neu starten, Adresse ist wieder da; zurück auf DHCP; Zeit abgleichen; `/data` aushängen (alle abgemeldet) und einbinden; im Programm „Apps“ ein Paket installieren und entfernen; Update suchen; hoher Kontrast; Taskleiste ändern. Als normaler Benutzer: Admin-Seiten fehlen. Recovery- und Installer-Build bauen und starten (Seiten ohne Dienst fehlen).
 - Was nicht geprüft wurde, als offen nennen.
 
 ## Grenzen

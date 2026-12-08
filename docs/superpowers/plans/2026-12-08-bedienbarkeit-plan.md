@@ -32,7 +32,7 @@ Dateien, die mehrere Gruppen berühren, und ihre feste Reihenfolge:
 
 | Datei | Reihenfolge |
 | --- | --- |
-| `Graphics/Desktop.cs` | G1 → G2 → S0 → D0 → S10 → D9 → F12; nach D0 arbeiten die übrigen D-Pakete in eigenen Teildateien. Konstruktorparameter: `(…, fileTasks, settings, introduce)` |
+| `Graphics/Desktop.cs` | G1 → G2 → S0 → D0 → S10; die Einträge in `applications` (D9, S6, F12) nacheinander; nach D0 arbeiten die übrigen D-Pakete in eigenen Teildateien. Konstruktorparameter: `(…, fileTasks, settings, introduce)` |
 | `Kernel.cs` | S0 → SK; die Seitenpakete ändern den Kernel nicht |
 | `Shell/ShellService.cs` | SK → F13 |
 | `Graphics/DesktopSettings.cs` | S0 (alle neuen Felder) → S9 |
@@ -42,7 +42,7 @@ Dateien, die mehrere Gruppen berühren, und ihre feste Reihenfolge:
 | `Shell/PackageShellCommands.cs` | S6 → S7 |
 | `docs/handbuch/BEDIENUNG.md` | je Paket nur sein Abschnitt; Konflikte löst, wer zuletzt mergt |
 | `Apps/Settings/ShortcutList.cs` | S11, danach die Pakete, die Kürzel einführen |
-| Golden-Bilder | G8 erneuert fast alle; `einstellungen-*` ändern S1, S2, S9, S10, S11; `menue-*` ändert D9 |
+| Golden-Bilder | G8 erneuert fast alle; `einstellungen-*` ändern S1, S2, S9, S10, S11; `menue-*` ändern D9 und F12 (S6 nur mit Paketdienst, also nicht im Golden-Szenario) |
 
 ## Befunde der Gegenprüfung, die den Umfang ändern
 
@@ -100,8 +100,8 @@ Die Prüfung der vier Pläne gegen den Code hat darüber hinaus Folgendes ergebe
 | S3 | Seite „Netzwerk“: Status, DHCP oder feste Adresse, DNS; dazu gespeicherte Konfiguration und typisierter Abruf | M |
 | S4 | Seite „Datum & Zeit“: Uhr, Zeitserver, „Jetzt abgleichen“ | S |
 | S5 | Seite „Speicher“: Laufwerke, belegt/frei, einbinden/aushängen. Kein Formatieren, kein Laufwerkswechsel | M |
-| S6 | Seite „Apps“: installierte Pakete, entfernen | M |
-| S7 | Seite „Apps“: Katalog, installieren, aktualisieren mit Fortschritt | L |
+| S6 | Eigenes Programm „Apps“ im Startmenü: installierte Pakete, entfernen | M |
+| S7 | Programm „Apps“: Katalog, installieren, aktualisieren mit Fortschritt | L |
 | S8 | Seite „Updates“: prüfen, installieren mit Rückfrage und Neustarthinweis | S–M |
 | S9 | Seite „Bedienhilfen“: hoher Kontrast | S |
 | S10 | Seite „Desktop & Taskleiste“: angeheftete Apps | S–M |
@@ -162,14 +162,19 @@ Suche in den Einstellungen; 12/24 Stunden; Zahl der Arbeitsflächen; Rechnername
 | Editor über 65.536 Zeichen | hängt an `FileService.MaximumTextLength` und am Zeilenumbruch je Änderung |
 | PNG, Mehrfachauswahl, Dateisuche im Startmenü, Autostart, Terminalprofil speichern | Aufwand oder fehlender Unterbau |
 
+## Entscheidungen von Peter (Terminal, 8. Dezember 2026)
+
+| Nr. | Frage | Entscheidung | Betrifft |
+| --- | --- | --- | --- |
+| 1 | Katalog und Installieren als Seite „Apps“ oder als eigenes Programm? | eigenes Programm (SE6) | S6, S7 |
+| 2 | Reicht die Win-Taste zusätzlich zu Alt+F1, obwohl ein Windows-Host sie teilweise abfängt? | ja (DE1) | D2 |
+| 3 | BMP-Vorschau und Handbuch im vorhandenen Dateimanager und Editor statt als neue Programme? | ja (FE6) | F11, F12 |
+| 5 | Andocken bei 1024 px nur für Terminal und native Fenster hinnehmen? | ja (DE9) | D1 |
+| 6 | Papierkorb als sichtbarer Ordner `.Papierkorb` im Benutzerverzeichnis, höchstens 400 Dateien, keine Ordner? | ja (FE4) | F4 |
+| 7 | Reihenfolge nach G: F sofort daneben, D erst nach S0 (wegen `Desktop.cs`)? | ja | Besetzung |
+
 ## Offen (entscheidet Peter)
 
 | Nr. | Frage | Angenommen | Blockiert |
 | --- | --- | --- | --- |
-| 1 | Katalog und Installieren als Seite „Apps“ oder als eigenes Programm? | Seite (SE6) | S7 |
-| 2 | Reicht die Win-Taste zusätzlich zu Alt+F1, obwohl ein Windows-Host sie teilweise abfängt? | ja (DE1) | D2 |
-| 3 | BMP-Vorschau und Handbuch im vorhandenen Dateimanager und Editor statt als neue Programme? | ja (FE6) | F11, F12 |
-| 4 | Shellbefehle `logout`, `reboot`, `shutdown` verwerfen Entwürfe weiter ohne Rückfrage; reicht der Hinweis im Handbuch? | ja (GE2) | G1 |
-| 5 | Andocken bei 1024 px nur für Terminal und native Fenster hinnehmen, oder Mindestbreite von Dateien, Editor und Einstellungen senken? | hinnehmen (DE9) | D1 |
-| 6 | Papierkorb als sichtbarer Ordner `.Papierkorb` im Benutzerverzeichnis, höchstens 400 Dateien, keine Ordner? | ja (FE4) | F4 |
-| 7 | Reihenfolge nach G: F sofort daneben, D erst nach S0 (wegen `Desktop.cs`); so einverstanden? | ja | Besetzung |
+| 4 | Das Startmenü fragt künftig vor Abmelden, Neustart und Herunterfahren nach, wenn ein Editor ungespeicherten Text hat. Wer dieselben Befehle in ein Terminal oder die Textshell tippt (`logout`, `reboot`, `shutdown`), bekommt keine Rückfrage; der Text ist dann weg. Soll das so bleiben (nur Hinweis im Handbuch), oder sollen auch die Shellbefehle abbrechen, solange ein Fenster ungespeicherte Arbeit hat? | bleibt so (GE2) | G1 |

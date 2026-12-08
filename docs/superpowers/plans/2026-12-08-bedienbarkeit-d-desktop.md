@@ -50,7 +50,7 @@ Verlauf der Zwischenablage, Dateisuche im Startmenü.
 | DE6 | Meldungen entstehen nur aus Ereignissen des Desktops, nicht aus dem Systemprotokoll | Claude | Kein Technikertext, kein zweiter Empfänger im Protokollweg. |
 | DE7 | `Desktop` wird `partial`; D0 setzt alle Einhängepunkte, jedes Paket füllt eine eigene Teildatei | Claude | Nach D0 berührt kein D-Paket mehr `Desktop.cs` selbst. |
 | DE8 | Die Einführung zeigt nur der normale Kernel: `Desktop` bekommt den Schalter `introduce` (Standard `false`), den `DisplayService` außerhalb der Recovery setzt | Claude | Hosttests, Recovery und Golden-Bilder bleiben unverändert. |
-| DE9 | Andocken verlangt, dass die halbe Breite die Mindestbreite des Fensters deckt; Mindestbreiten bleiben | Claude, offen für Peter | Bei 1024 px lassen sich nur Terminal und native Fenster andocken; ab 1280 px alle. |
+| DE9 | Andocken verlangt, dass die halbe Breite die Mindestbreite des Fensters deckt; Mindestbreiten bleiben | Claude, von Peter bestätigt (8. Dezember) | Bei 1024 px lassen sich nur Terminal und native Fenster andocken; ab 1280 px alle. |
 | DE10 | Reihenfolge an `Desktop.cs`: G1, G2, dann S0, dann D0, dann S10. Konstruktorparameter in der Reihenfolge `(…, fileTasks, settings, introduce)` | Claude | Keine zwei Pakete ändern Konstruktor oder Eingabeweg gleichzeitig. |
 | DE11 | Alt+Tab, Alt+F1 und Strg+Alt-Arbeitsflächen schließen ein offenes Kontextmenü zuerst | Claude | Kein Menü bleibt über einem anderen Fenster stehen. |
 
