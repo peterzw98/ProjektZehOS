@@ -17,6 +17,33 @@ namespace ProjektZeh.Tests;
 [DoNotParallelize]
 public sealed class DesktopTests
 {
+    // Bedienbarkeit G2: Pixelstand der Popups vor dem Herausloesen von UiPopupMenu; der Umbau darf kein Pixel aendern.
+    [TestMethod]
+    public void PowerPopup_Open_KeepsPixelHash()
+    {
+        using var scenario = new DesktopScenario();
+        scenario.Chord(PhysicalKey.Alt, PhysicalKey.F1);
+        scenario.Key(PhysicalKey.Tab);
+        scenario.Key(PhysicalKey.Tab);
+        string menuOnly = scenario.Hash();
+        scenario.Key(PhysicalKey.Enter);
+        scenario.Key(PhysicalKey.Down);
+        Assert.AreNotEqual(menuOnly, scenario.Hash(), "Das Popup ist offen.");
+        Assert.AreEqual("1459d30794a590b4b7f9ea3fe5e2b0c4f4f3bc5a9ada936e30de0495cae027b0", scenario.Hash());
+    }
+
+    [TestMethod]
+    public void TilePopup_Open_KeepsPixelHash()
+    {
+        using var scenario = new DesktopScenario();
+        scenario.Chord(PhysicalKey.Alt, PhysicalKey.F1);
+        scenario.Key(PhysicalKey.Tab);
+        string menuOnly = scenario.Hash();
+        scenario.Chord(PhysicalKey.LeftShift, PhysicalKey.F10);
+        Assert.AreNotEqual(menuOnly, scenario.Hash(), "Das Popup ist offen.");
+        Assert.AreEqual("0ef7d08f4f62ec8153100ab381a7137c37e989b5abae39aeeca40c06b3ff2e57", scenario.Hash());
+    }
+
     private sealed class NativeKeys : IZehosWindowSink
     {
         public readonly System.Collections.Generic.List<(int Type, int Key)> Events = [];
