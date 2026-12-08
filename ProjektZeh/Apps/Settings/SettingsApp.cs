@@ -155,6 +155,7 @@ internal sealed class SettingsApp : IApplication
     }
 
     public int Page => pages.SelectedIndex;
+    internal void ShowPage(int page) => pages.Select(page);
 
     public void Start() { }
     public void Update(long milliseconds) { }
