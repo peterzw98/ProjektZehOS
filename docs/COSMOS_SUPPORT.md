@@ -1093,3 +1093,17 @@ Cosmos `e9915bc4` bringt vier Patches gegenüber `smp.10`. Einzelheiten und Prü
 - `abandoned-thread-reap` (#571, `e9915bc4`, #433): `Dead` wird nie wieder bereit, `TryReapAbandoned` räumt aufgegebene Threads ab. Der frühere ZehOS-Umweg (`ThreadQuarantine`, Verwerfen in `OnThreadReady`/`OnThreadYield`) ist mit E6-G (#433) entfallen.
 
 ZehOS ändert mit dem Pin selbst keinen Code.
+
+## Audio (AUD-0, 8. Dezember 2026)
+
+Geprüft mit Pin `3.0.97-zehos.6-smp.22`, `-p:ZehOSAudioProbe=true` (`CosmosAudioProbe`, Präfix `AUDIOPROBE`), QEMU 10 mit KVM, `-audiodev wav` (Aufnahme 44,1 kHz) und `-device intel-hda -device hda-duplex`:
+
+- Treiber `HdAudioDriver`, Gerät `hda` (`AudioManager.Count=1`), 48 kHz, Stereo, 16 Bit signed; Codec 0, Stream 4 (4 In, 4 Out).
+- `AudioManager.Play` einer 1-s-Rechteckwelle (440 Hz): `TONE ok`. Endloser Strom (880 Hz 2 s, dann Stille, `Depleted=false`) über `TryStartPlayback`: nach 3 s `running=True`. Beides mit `-smp 1` und `-smp 4`.
+- `scripts/audio_wav_check.py` bestätigt 440 Hz (0,8 s) und 880 Hz (1,5 s) in der Aufnahme; das WAV-Backend schreibt in Pausen nichts, die Töne liegen deshalb lückenlos hintereinander.
+- Startskripte (`start-qemu.ps1` haengt `intel-hda` und `hda-duplex` an jeden Start): normales ISO und Recovery-ISO (`-p:ZehOSRecovery=true`) mit `-device intel-hda -device hda-duplex`, QEMU 10 mit KVM, je `-smp 1` und `-smp 4` gebootet. Alle vier Laeufe erreichen `Desktop ist bereit.` bzw. `Textshell ist bereit.` (5 bis 7 s), `[Audio] primary: HdAudioDriver "hda"`, kein Absturz. Dieselben Builds mit `-p:ZehOSAudioProbe=true` (normal und Recovery, smp 1 und 4): `TONE ok` (440 Hz) direkt gefolgt vom 880-Hz-Strom, `ENDLESS running=True`, `DONE`; `audio_wav_check.py` bestaetigt 440 Hz (0,8 s) und 880 Hz (1,5 s) in allen vier Aufnahmen. Nicht geprueft: Eingaben in Desktop und Shell waehrend der Wiedergabe, VMware.
+- Ohne `-device intel-hda`: `Count=0`, die Probe meldet `NODEVICE`, der Kernel startet normal.
+- `ToneAudioStream` ist `internal` (nur für `Console.Beep`); die Probe baut die Rechteckwelle selbst. Die Audio-Typen melden `COSMOS0003` (nur Testzwecke), die Probe unterdrückt es.
+- `cosmos build` reicht `-p:` nicht an MSBuild weiter; Probe-ISOs entstehen mit `dotnet build -p:CosmosArch=x64 -p:ZehOSAudioProbe=true` (ISO unter `bin/Release/net10.0/linux-x64/cosmos/`).
+- QEMU meldet `audio: Could not create a backend for voice 'adc'` (Eingang, hier unbenutzt).
+- Offen: VMware (`sound.virtualDev = "hdaudio"` ist gesetzt, nicht gestartet); Latenz nach Gehör nicht geprüft; Bedienbarkeit der Shell während des Endlosstroms nicht geprüft (die Probe blockiert den Kernelthread im `Sleep`, die Ticks liefen weiter).

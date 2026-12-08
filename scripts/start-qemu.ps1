@@ -5,7 +5,8 @@ param(
     [switch] $StandardVga,
     [switch] $RelativeMouse,
     [string] $DataImagePath,
-    [string] $Smp = $env:ZEHOS_QEMU_SMP
+    [string] $Smp = $env:ZEHOS_QEMU_SMP,
+    [string] $AudioBackend
 )
 
 $ErrorActionPreference = 'Stop'
@@ -79,6 +80,13 @@ if ($Smp) { $runArguments += @('-smp', $Smp) }
 # -RelativeMouse entfaellt es: QEMU liefert dann nur die relative PS/2-Maus (Hostfenster mit Strg+Alt+G einfangen).
 if (-not $RelativeMouse) {
     $runArguments += @('-device', 'qemu-xhci,id=tabletbus', '-device', 'usb-tablet,bus=tabletbus.0')
+}
+# Intel HDA mit Duplex-Codec; mit -AudioBackend (Windows hoerbar: dsound) haengt der Codec an einem audiodev.
+if ($AudioBackend) {
+    $runArguments += @('-audiodev', "$AudioBackend,id=zehosaudio0", '-device', 'intel-hda', '-device', 'hda-duplex,audiodev=zehosaudio0')
+}
+else {
+    $runArguments += @('-device', 'intel-hda', '-device', 'hda-duplex')
 }
 # Nur der Cosmos-Treiber fuer VMware SVGA meldet mehrere Modi; damit laesst sich die Aufloesung im Betrieb aendern.
 # Der Gast startet dann mit 1024 x 768 und stellt eine bestaetigte Aufloesung nach der Anmeldung wieder her.
