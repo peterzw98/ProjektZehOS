@@ -90,7 +90,9 @@ internal sealed class Desktop
     public SystemMetrics System { get; } = new();
     public DesktopPreferences Preferences { get; private set; }
     private bool restoreDisplay = true;
-    public bool NeedsAnimation => !menuOpen && Windows.ActiveWindow?.Application.NeedsAnimation == true;
+    // Gesperrt zeigt nur das Anmeldebild Bewegung (Muenzwurf); die Fenster sind dann geschlossen.
+    public bool NeedsAnimation => IsLocked ? login!.NeedsAnimation : !menuOpen && Windows.ActiveWindow?.Application.NeedsAnimation == true;
+    internal LoginScreen? Login => login;
 
     private sealed record ApplicationEntry(string Name, AppIcon Icon, Func<bool> Launch);
 
@@ -276,6 +278,7 @@ internal sealed class Desktop
     {
         // Ein gehaltenes Esc darf nach der Zeigerfreigabe keinen zweiten Wechsel ausloesen.
         if (value.IsRepeat) return true;
+        if (IsLocked) return login!.HandleEscape();
         if (CloseNetworkFlyout()) return true;
         if (ClosePopup() || CloseMenu()) return true;
         if (Windows.ActiveWindow?.Application.CapturesEscape == true) { Windows.Handle(value); return true; }
