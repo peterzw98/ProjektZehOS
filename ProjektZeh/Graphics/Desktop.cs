@@ -526,7 +526,9 @@ internal sealed class Desktop
             if (getNetwork != null && value.Button == PointerButtons.Left && TrayBounds.Contains(value.X, value.Y))
             {
                 CloseMenu();
-                networkFlyoutOpen = !networkFlyoutOpen;
+                bool wasNetwork = networkFlyoutOpen;
+                CloseNetworkFlyout();
+                networkFlyoutOpen = !wasNetwork;
                 sceneDirty = true;
                 return;
             }
@@ -1014,6 +1016,8 @@ internal sealed class Desktop
     private bool CloseNetworkFlyout()
     {
         if (!networkFlyoutOpen && !volumeOpen) return false;
+        // Beim Schliessen waehrend des Ziehens: speichern und Ziehen beenden (PointerUp kommt nicht mehr an).
+        if (volumeOpen) { volumeSlider.Handle(new(InputEventType.Reset)); if (volumeDirty) SaveVolume(); }
         networkFlyoutOpen = volumeOpen = false;
         sceneDirty = true;
         return true;
