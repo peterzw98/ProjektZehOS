@@ -193,9 +193,9 @@ Ein gemeinsamer Story-Branch `feature/bedienbarkeit` von `master` für alle vier
 | Paket | Inhalt | Dateien | Nach | Nebeneinander mit |
 | --- | --- | --- | --- | --- |
 | G0 | Vertrag: leere Hüllen | neu `UI/UiPopupMenu.cs`, `UI/UiJob.cs`, `UI/UiConfirm.cs`, `UI/UiScrollView.cs`; Signaturen in `Apps/IApplication.cs`, `Graphics/WindowManager.cs`, `Graphics/Desktop.cs`, `Input/TextBuffer.cs`, `UI/UiTextBox.cs`, `UI/UiPanel.cs` | – | – |
-| G1 | Rückfrage vor Abmelden und Energieaktion | `Apps/IApplication.cs`, `Apps/TextEditor/TextEditorApp.cs` (`HasUnsavedWork`), `Graphics/WindowManager.cs`, `Graphics/Desktop.cs` (`RequestLogout`, `RunPower`, Zeile 156), `ProjektZeh.Tests/WindowManagerTests.cs`, `ProjektZeh.Tests/DesktopScenario.cs`, neu `ProjektZeh.Tests/DesktopCloseGuardTests.cs`, `docs/handbuch/BEDIENUNG.md` (Abschnitt Benutzer) | G0 | G3, G4, G5, G7 |
+| G1 | Rückfrage vor Abmelden und Energieaktion | `Apps/IApplication.cs`, `Apps/TextEditor/TextEditorApp.cs` (`HasUnsavedWork`), `Graphics/WindowManager.cs`, `Graphics/Desktop.cs` (`RequestLogout`, `RunPower`, Zeile 156), `ProjektZeh.Tests/WindowManagerTests.cs`, `ProjektZeh.Tests/DesktopScenario.cs`, neu `ProjektZeh.Tests/DesktopCloseGuardTests.cs`, `docs/handbuch/BEDIENUNG.md` (Abschnitt Benutzer), `ProjektZeh.Tests/BedienbarkeitVertragTests.cs` | G0 | G3, G4, G5, G7 |
 | G2 | `UiPopupMenu` herauslösen | `UI/UiPopupMenu.cs`, `Graphics/Desktop.cs` (Popup-Teile), neu `ProjektZeh.Tests/UiPopupMenuTests.cs`, `ProjektZeh.Tests/DesktopTests.cs` (Hash-Tests) | G1 (gleiche Datei) | G3–G7 |
-| G3 | `UiJob` | `UI/UiJob.cs`, neu `ProjektZeh.Tests/UiJobTests.cs` | G0 | alle |
+| G3 | `UiJob` | `UI/UiJob.cs`, neu `ProjektZeh.Tests/UiJobTests.cs`, `ProjektZeh.Tests/BedienbarkeitVertragTests.cs` | G0 | alle |
 | G4 | `UiCheckBox` | neu `UI/UiCheckBox.cs`, `Installer/SetupWizard.cs`, `ProjektZeh.Tests/GptInstallTests.cs`, `ProjektZeh.Tests/SetupWizardTests.cs`, neu `ProjektZeh.Tests/UiCheckBoxTests.cs` | G0 | alle |
 | G5 | `UiConfirm` | `UI/UiConfirm.cs`, neu `ProjektZeh.Tests/UiConfirmTests.cs` | G0 | alle |
 | G6 | `UiScrollView` | `UI/UiScrollView.cs`, `UI/UiPanel.cs`, neu `ProjektZeh.Tests/UiScrollViewTests.cs` | G7 (gleiche Datei `UiPanel.cs`) | G1–G5 |
@@ -240,7 +240,7 @@ Für die anderen Gruppen: F1 braucht nichts aus G. S0 braucht G3, G4 und G6. D0 
 - Aufbau wie `FileJob` ohne `FileService`: `Volatile.Write`/`Read` eines `Action? finished`; `Poll` liefert auf der Schleife aus. Abbruch liefert `FileJob.Cancelled`.
 - `generation` (Standard: keine Prüfung) verwirft Ergebnisse nach einem Kontowechsel, wie `FileJob.CurrentGeneration`.
 - `BackgroundTaskService.Start` kann ablehnen (alle Plätze belegt, Name zu lang): `Start` gibt den Fehler zurück, der Besitzer zeigt ihn an.
-- Tests `UiJobTests`: `Start_WithoutService_RunsSynchronously_DoneInsideStart`; `Start_WhileBusy_Fails_NoCallback`; `Poll_DeliversResultOnLoopThread` (mit echtem `BackgroundTaskService` wie `FileJobTests`); `Work_Throws_BecomesFailureResult`; `Cancel_DeliversFileJobCancelled`; `Close_DiscardsResult`; `GenerationChanged_DiscardsResult`; `Report_UpdatesProgress`; `ServiceFull_StartReturnsError`; `Name_LongerThan40_StartReturnsError`.
+- Tests `UiJobTests`: `Start_WithoutService_RunsSynchronously_DoneInsideStart`; `Start_WhileBusy_Fails_NoCallback`; `Poll_DeliversResultOnLoopThread` (mit echtem `BackgroundTaskService` wie `FileJobTests`); `Work_Throws_BecomesFailureResult`; `Cancel_DeliversFileJobCancelled`; `Close_DiscardsResult`; `GenerationChanged_DiscardsResult`; `Report_UpdatesProgress`; `ServiceFull_StartReturnsError`; `Name_LongerThan40_StartReturnsError`. Dabei entfällt `BedienbarkeitVertragTests.UiJob_Huelle_StartFails_WithoutCallback` aus G0, der das Gegenteil (Start schlägt fehl) prüft.
 
 ### G4 – `UiCheckBox`
 
