@@ -36,15 +36,23 @@ class Sdl3RecipeTests(unittest.TestCase):
                      'cp SDL3-3.4.22/src/video/yuv2rgb/LICENSE "$out/usr/share/licenses/$id/yuv2rgb-LICENSE"',
                      '"$out/usr/share/licenses/$id/libm-NOTICE"'):
             self.assertIn(line, build)
-        self.assertIn("sdl3>=3.4.22-r1", manifest(DEV)["depends"])
+        self.assertEqual(manifest(LIB)["release"], 2)
+        self.assertEqual(manifest(DEV)["release"], 2)
+        self.assertIn("sdl3>=3.4.22-r2", manifest(DEV)["depends"])
 
     def test_backends_outside_plan_stay_off(self):
         build = (LIB / "build.sh").read_text(encoding="utf-8")
-        for option in ("X11", "WAYLAND", "AUDIO", "OPENGL", "OPENGLES", "VULKAN", "GPU", "TESTS", "JOYSTICK", "HAPTIC",
+        for option in ("X11", "WAYLAND", "DISKAUDIO", "ALSA", "JACK", "PULSEAUDIO", "SNDIO", "OPENGL", "OPENGLES", "VULKAN", "GPU", "TESTS", "JOYSTICK", "HAPTIC",
                        "CAMERA", "HIDAPI", "KMSDRM", "PIPEWIRE", "DBUS", "LIBUDEV", "DEPS_SHARED"):
             self.assertIn(f"-DSDL_{option}=OFF", build, option)
         for option in ("VIDEO", "DUMMYVIDEO", "OFFSCREEN"):
             self.assertNotIn(f"-DSDL_{option}=OFF", build, option)
+
+    def test_audio_uses_oss_and_dummy(self):
+        build = (LIB / "build.sh").read_text(encoding="utf-8")
+        for option in ("AUDIO", "OSS", "DUMMYAUDIO"):
+            self.assertIn(f"-DSDL_{option}=ON", build, option)
+        self.assertIn("^#define SDL_AUDIO_DRIVER_OSS 1", build)
 
     def test_zehos_driver_links_libzehos(self):
         # SDL-1: Treiber zehos als Patch, libSDL3 linkt dynamisch gegen libzehos.so.1 (Paket libzehos, nicht eingebunden).

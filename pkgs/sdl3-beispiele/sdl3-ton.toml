@@ -1,0 +1,10 @@
+id = "sdl3-ton"
+version = "1.0.0"
+release = 1
+runtime = "linux-x64-v1"
+license = "Zlib"
+name = "SDL3 Ton"
+entry = "usr/bin/ton"
+memory-mib = 16
+depends = ["musl>=1.2.6-r3", "sdl3>=3.4.22-r2"]
+exec = ["usr/bin/ton"]

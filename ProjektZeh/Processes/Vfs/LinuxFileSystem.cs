@@ -856,9 +856,11 @@ internal sealed class LinuxFileSystem : ILinuxFileSystem, ILinuxFsStats
         LocArea.DevTty => DevStat(LinuxMode.CharDevice | DevNodeMode, 3, 0x500, 1), // makedev(5, 0)
         LocArea.DevZero => DevStat(LinuxMode.CharDevice | DevNodeMode, 4, 0x105, 1), // makedev(1, 5)
         LocArea.DevZehos => DevStat(LinuxMode.CharDevice | DevNodeMode, 5, ZehosRdev, 1),
-        LocArea.DevDsp => DevStat(LinuxMode.CharDevice | DevNodeMode, 6, DspRdev, 1),
+        LocArea.DevDsp => DspStat(),
         _ => StoreStat(loc.Path, loc.Node),
     };
+
+    internal LinuxStat DspStat() => DevStat(LinuxMode.CharDevice | DevNodeMode, 6, DspRdev, 1);
 
     internal LinuxStat DevStat(uint mode, ulong ino, ulong rdev, uint links) => new()
     {

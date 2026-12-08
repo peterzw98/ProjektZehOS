@@ -32,8 +32,8 @@ zusätzliche Linkeroptionen deshalb über `CMAKE_EXE_LINKER_FLAGS_<CONFIG>` oder
 | `toybox` 0.8.15-r1 | `usr/bin/toybox` (defconfig, dynamisch), 239 Links aus `commands.txt` | Quelle landley.net |
 | `libzehos` 1.0.0-r1 | `usr/lib/libzehos.so.1` (nur die sieben `zehos_*`-Funktionen exportiert) | eigene Quelle `pkgs/libzehos/libzehos.c` |
 | `libzehos-dev` 1.0.0-r1 | `usr/include/zehos/zehos.h`, `libzehos.a` (PIC), Link `libzehos.so` | dieselbe Quelle |
-| `sdl3` 3.4.22-r1 | `usr/lib/libSDL3.so.0.4.22` (+ Link `.so.0`); Video `zehos` (Patch, dynamisch gegen `libzehos.so.1`), `dummy`/`offscreen`, ohne Audio, GPU, OpenGL, Vulkan, X11, Wayland | Quelle libsdl.org (`release-3.4.22`), `patches/` |
-| `sdl3-dev` 3.4.22-r1 | `usr/include/SDL3`, CMake-Config, `sdl3.pc`, `libSDL3.a` (statisch zusätzlich `-lzehos`), Link `libSDL3.so` | dieselbe Quelle |
+| `sdl3` 3.4.22-r2 | `usr/lib/libSDL3.so.0.4.22` (+ Link `.so.0`); Video `zehos` (Patch, dynamisch gegen `libzehos.so.1`), `dummy`/`offscreen`, Audio über OSS (`/dev/dsp`) oder Dummy, ohne GPU, OpenGL, Vulkan, X11, Wayland | Quelle libsdl.org (`release-3.4.22`), `patches/` |
+| `sdl3-dev` 3.4.22-r2 | `usr/include/SDL3`, CMake-Config, `sdl3.pc`, `libSDL3.a` (statisch zusätzlich `-lzehos`), Link `libSDL3.so` | dieselbe Quelle |
 | `sdl2-compat` 2.32.74-r1 | `usr/lib/libSDL2-2.0.so.0.3200.74` (+ Link `.so.0`); lädt `libSDL3.so.0` per `dlopen`, `depends` auf `sdl3` | Quelle libsdl.org (`release-2.32.74`), SDL3-Header aus dem sdl3-Tarball |
 | `sdl2-compat-dev` 2.32.74-r1 | `usr/include/SDL2`, `sdl2-config`, CMake-Config, `sdl2.pc`, `libSDL2main.a`, Links `libSDL2.so`, `libSDL2-2.0.so` | dieselbe Quelle |
 
@@ -56,6 +56,10 @@ eingebauten deutschen Belegung des Kernels (Z/Y getauscht, Umlaute, ß); der Tas
 Bekannte Grenze (Kernelblock SDL-K): `zehos_present` wartet, solange ein Fenster nicht aktiv ist; ein Programm mit einem Thread, das
 ein hinteres Fenster neu zeichnet, hält dort an, bis dieses Fenster aktiviert wird. `scripts/test-sdl3-events-guest.py`
 (gleiche Argumente) löst die Eingaben per QMP aus und verlangt genau die erwartete Ereignisfolge.
+
+Der Bau prüft `SDL_AUDIO_DRIVER_OSS` im erzeugten `SDL_build_config.h` (`sys/soundcard.h` aus `musl-dev`) und nur musl und
+`libzehos` als ELF-Abhängigkeiten. `SDL_DISKAUDIO` ist abgeschaltet. Das Beispiel `ton` spielt bei Leertaste 0,5 s mit
+523 Hz. Ohne Audiogerät startet das Fenster und gibt die Meldung von `SDL_GetError` auf stdout aus.
 
 `sdl2-compat` und `sdl2-compat-dev` (SDL-3) bauen ebenfalls aus einem `build.sh` (Prüfung `scripts/tests/test_sdl2_compat_pkg.py`) und
 werden gemeinsam freigegeben. `libSDL2-2.0.so.0` hat nur musl als `NEEDED`; `libSDL3.so.0` lädt sdl2-compat zur Laufzeit mit
