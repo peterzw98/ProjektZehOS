@@ -55,6 +55,23 @@ public sealed class KontoPageTests
     private static void Draw(SettingsApp app, int[] pixels, int w, int h) => app.Draw(new PixelSurface(w, h, pixels), 0, 0, w, h, true);
 
     [TestMethod]
+    public void DrawWithOffsetEqualsShiftedDraw16x32()
+    {
+        const int w = 1024, h = 720, dx = 40, dy = 24;
+        var app = OnKonto(App(new UiPainter(new byte[256 * 64], 16, 32)));
+        for (int view = 0; view < 2; view++)
+        {
+            if (view == 1) Click(app, app.Konto!.toPassword);
+            var a = new int[w * h]; var b = new int[(w + dx) * (h + dy)];
+            app.Draw(new PixelSurface(w, h, a), 0, 0, w, h, true);
+            app.Draw(new PixelSurface(w + dx, h + dy, b), dx, dy, w, h, true);
+            for (int row = 0; row < h; row++)
+                for (int col = 0; col < w; col++)
+                    Assert.AreEqual(a[row * w + col], b[(row + dy) * (w + dx) + col + dx], $"Ansicht {view}: Pixel {col},{row} weicht ab");
+        }
+    }
+
+    [TestMethod]
     public void AllControlsFitAt1024x720AndGoldenViews()
     {
         var app = OnKonto(App(Golden.Painter()));

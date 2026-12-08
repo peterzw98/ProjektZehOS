@@ -257,7 +257,7 @@ internal sealed class SettingsApp : IApplication
         painter.Text(surface, Page == DisplayPage ? "Anzeige" : OnLoginPage ? "Anmeldebildschirm" : OnKonto ? "Konto" : "Personalisierung", left, y + 20, inner, UiPainter.Accent);
         if (Page == DisplayPage) DrawDisplay(surface, x, y, left, inner, active);
         else if (OnLoginPage) DrawLogin(surface, x, y, left, inner, active);
-        else if (OnKonto) kontoPage!.Draw(surface, x, y, left, inner, active);
+        else if (OnKonto) kontoPage!.Draw(surface, x, y, left - x, inner, active);
         else DrawPersonalization(surface, x, y, left, inner, active);
         bool onLogin = OnLoginPage, error = OnKonto ? kontoPage!.IsError : onLogin ? loginError : preferences.StatusIsError;
         painter.Paragraph(surface, OnKonto ? kontoPage!.Status : onLogin ? loginStatus : preferences.Status, left, y + StatusTop, inner,
