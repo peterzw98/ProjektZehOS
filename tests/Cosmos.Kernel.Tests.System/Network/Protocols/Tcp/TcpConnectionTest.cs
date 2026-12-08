@@ -438,6 +438,159 @@ public class TcpConnectionTest
             Assert.That(_device.Sent, Is.Empty);
         }
 
+        // ZehOS patch tcp-finwait-daten: Daten nach unserem FIN liest niemand
+        // mehr (Cosmos kennt kein halbes Schliessen). Sie werden mit RST
+        // beantwortet, dessen Folgenummer das ACK des Segments ist; vorher
+        // blieben sie unbestaetigt, und der Server wiederholte sie minutenlang.
+        [TestCase(false, 0)]
+        [TestCase(true, 0)]
+        [TestCase(false, 50)]
+        public void DataAfterOurFin_IsAnsweredWithReset(bool finAcked, int unread)
+        {
+            if (unread > 0)
+            {
+                Receive(PeerSequence, OwnSequence, TcpFlags.ACK, unread);
+            }
+
+            uint rcvNxt = PeerSequence + (uint)unread;
+            _device.Sent.Clear();
+            _target.SendFin();
+            if (finAcked)
+            {
+                Receive(rcvNxt, OwnSequence + 1, TcpFlags.ACK);
+                Assert.That(_target.Status, Is.EqualTo(Status.FIN_WAIT2));
+            }
+
+            uint peerAck = finAcked ? OwnSequence + 1 : OwnSequence;
+            Receive(rcvNxt, peerAck, TcpFlags.ACK | TcpFlags.PSH, 1460);
+
+            Assert.That(_target.Status, Is.EqualTo(Status.CLOSED));
+            AssertSent((OwnSequence, rcvNxt, FinAck), (peerAck, rcvNxt, TcpFlags.RST));
+        }
+
+        // Ein Leser, der vor dem Schliessen aufgehoert hat, laesst das Fenster
+        // zu. Auch die Fensterproben der Gegenstelle enden im RST, sonst
+        // bekaeme sie nur ACKs mit Fenster 0 und probte weiter.
+        [Test]
+        public void DataAtAZeroWindowAfterOurFin_IsAnsweredWithReset()
+        {
+            _target.SendFin();
+            _target.TCB.RcvWnd = 0;
+
+            Receive(PeerSequence, OwnSequence + 1, TcpFlags.ACK, 1);
+
+            Assert.That(_target.Status, Is.EqualTo(Status.CLOSED));
+            AssertSent((OwnSequence, PeerSequence, FinAck), (OwnSequence + 1, PeerSequence, TcpFlags.RST));
+        }
+
+        // Ueberlappt ein wiederholtes Segment RcvNxt, sind seine hinteren Bytes neu.
+        [Test]
+        public void ASegmentReachingPastRcvNxt_IsNewData()
+        {
+            _target.SendFin();
+
+            Receive(PeerSequence - 10, OwnSequence + 1, TcpFlags.ACK, 20);
+
+            Assert.That(_target.Status, Is.EqualTo(Status.CLOSED));
+        }
+
+        // Ein Duplikat schon empfangener Bytes ist nichts Neues und laeuft
+        // weiter ueber die Fensterpruefung (ACK); deren Zweig protokolliert
+        // ueber Serial, deshalb hier nur die Grenzen der Pruefung, auch ueber
+        // den Ueberlauf der Folgenummern.
+        [TestCase(1000u, 100u, 1000u, 1, ExpectedResult = true)]
+        [TestCase(1000u, 100u, 900u, 100, ExpectedResult = false)]
+        [TestCase(1000u, 100u, 900u, 101, ExpectedResult = true)]
+        [TestCase(1000u, 100u, 1100u, 1, ExpectedResult = true)]
+        [TestCase(1000u, 100u, 1101u, 1, ExpectedResult = false)]
+        [TestCase(1000u, 0u, 1000u, 1, ExpectedResult = true)]
+        [TestCase(uint.MaxValue, 100u, uint.MaxValue - 9, 20, ExpectedResult = true)]
+        [TestCase(uint.MaxValue, 100u, 50u, 1, ExpectedResult = true)]
+        [TestCase(10u, 100u, uint.MaxValue - 9, 20, ExpectedResult = false)]
+        public bool WhatCountsAsNewData(uint rcvNxt, uint rcvWnd, uint sequence, int length)
+        {
+            _target.TCB.RcvNxt = rcvNxt;
+            _target.TCB.RcvWnd = rcvWnd;
+            TcpPacket built = new(s_peer, s_local, 80, 50000, sequence, OwnSequence, 20, (byte)TcpFlags.ACK,
+                TcpConnection.TcpWindowSize, 0, new byte[length]);
+
+            return _target.IsNewDataAfterClose(new TcpPacket(built.Network));
+        }
+
+        // Ohne ACK-Bit wird ein Segment in FIN_WAIT verworfen (RFC 9293 3.10.7.4), auch ohne RST.
+        [Test]
+        public void DataWithoutAckAfterOurFin_IsDropped()
+        {
+            _target.SendFin();
+            Receive(PeerSequence, OwnSequence + 1, TcpFlags.ACK);
+
+            Receive(PeerSequence, 0, TcpFlags.PSH | TcpFlags.FIN, 10);
+
+            Assert.That(_target.Status, Is.EqualTo(Status.FIN_WAIT2));
+            Assert.That(_target.TCB.RcvNxt, Is.EqualTo(PeerSequence));
+            AssertSent((OwnSequence, PeerSequence, FinAck));
+        }
+
+        // Nur das ACK, das unser FIN deckt, fuehrt nach FIN_WAIT2; eines fuer
+        // fruehere Daten tat es vorher auch.
+        [Test]
+        public void OnlyTheAckOfOurFin_LeadsToFinWait2()
+        {
+            Assert.That(_target.TryQueueData(new byte[10], TcpFlags.ACK), Is.True);
+            _target.SendFin();
+
+            Receive(PeerSequence, OwnSequence + 10, TcpFlags.ACK);
+            Assert.That(_target.Status, Is.EqualTo(Status.FIN_WAIT1));
+            Assert.That(_target.TCB.SndUna, Is.EqualTo(OwnSequence + 10));
+
+            Receive(PeerSequence, OwnSequence + 11, TcpFlags.ACK);
+            Assert.That(_target.Status, Is.EqualTo(Status.FIN_WAIT2));
+        }
+
+        // Das FIN der Gegenstelle mit einem ACK vor unserem FIN: beide
+        // schliessen zugleich, es geht nach CLOSING statt nach TIME_WAIT.
+        [Test]
+        public void APeerFinNotAckingOurs_LeadsToClosing()
+        {
+            _target.SendFin();
+
+            Receive(PeerSequence, OwnSequence, FinAck);
+
+            Assert.That(_target.Status, Is.EqualTo(Status.CLOSING));
+            AssertSent((OwnSequence, PeerSequence, FinAck), (OwnSequence + 1, PeerSequence + 1, TcpFlags.ACK));
+        }
+
+        // Folgeaufgabe aus tcp-passives-fin: ein FIN nach einer Luecke wird
+        // auch in FIN_WAIT1 und FIN_WAIT2 nicht angenommen.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AFinAfterAGapAfterOurFin_IsNotTaken(bool finAcked)
+        {
+            _target.SendFin();
+            if (finAcked)
+            {
+                Receive(PeerSequence, OwnSequence + 1, TcpFlags.ACK);
+            }
+
+            Receive(PeerSequence + 100, OwnSequence + 1, FinAck);
+
+            Assert.That(_target.Status, Is.EqualTo(finAcked ? Status.FIN_WAIT2 : Status.FIN_WAIT1));
+            Assert.That(_target.TCB.RcvNxt, Is.EqualTo(PeerSequence));
+            AssertSent((OwnSequence, PeerSequence, FinAck), (OwnSequence + 1, PeerSequence, TcpFlags.ACK));
+        }
+
+        // FIN_WAIT2 protokolliert sein RST ueber Serial, das nur im Kernel laeuft.
+        [Test]
+        public void AResetInFinWait1_ClosesTheConnection()
+        {
+            _target.SendFin();
+
+            Receive(PeerSequence, OwnSequence + 1, TcpFlags.RST | TcpFlags.ACK);
+
+            Assert.That(_target.Status, Is.EqualTo(Status.CLOSED));
+            AssertSent((OwnSequence, PeerSequence, FinAck));
+        }
+
         private sealed class CapturingDevice : INetworkDevice
         {
             public List<TcpPacket> Sent { get; } = [];

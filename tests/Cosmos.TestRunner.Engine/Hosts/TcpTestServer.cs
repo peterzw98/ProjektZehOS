@@ -1,5 +1,7 @@
 using System;
+using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -19,6 +21,9 @@ namespace Cosmos.TestRunner.Engine.Hosts;
 /// 4. PeerClosesFirstTest (ZehOS patch tcp-passives-fin, see PATCHES.md): on <see cref="CloseFirstMessage"/>
 ///    closes its sending side and reads on until the kernel's FIN; a later connection asks for
 ///    the outcome with <see cref="CloseFirstResultMessage"/>
+/// 5. StreamTest (ZehOS patch tcp-finwait-daten, see PATCHES.md): on <see cref="StreamMessage"/>
+///    sends far more than the kernel reads, until the kernel's close ends the connection; a later
+///    connection asks how the send ended with <see cref="StreamResultMessage"/>
 /// </summary>
 public class TcpTestServer : IDisposable
 {
@@ -44,6 +49,25 @@ public class TcpTestServer : IDisposable
     /// </summary>
     public const string CloseFirstResultMessage = "COSMOS_CLOSE_RESULT";
 
+    /// <summary>What a kernel sends to get a download it closes before the end.</summary>
+    public const string StreamMessage = "COSMOS_STREAM";
+
+    /// <summary>
+    /// What a kernel sends to learn how the last download ended: "reset" or
+    /// "closed" with the bytes written, "complete", or "open" when the
+    /// download still ran <see cref="StreamResultWait"/> after the request.
+    /// </summary>
+    public const string StreamResultMessage = "COSMOS_STREAM_RESULT";
+
+    // How much a download offers: far more than the kernel's receive buffer
+    // (256 KiB) and slirp's socket buffers, so it only ends through the close.
+    private const int StreamTotalBytes = 64 * 1024 * 1024;
+
+    // Before the fix the kernel ignored the data behind its FIN and the send
+    // hung for minutes; after it the RST ends it within a round trip, or at
+    // slirp's next zero-window probe (a few seconds) when the buffer is full.
+    private static readonly TimeSpan StreamResultWait = TimeSpan.FromSeconds(20);
+
     private readonly int _listenPort;
     private readonly int _connectPort;
     private readonly int _lingerPort;
@@ -55,6 +79,7 @@ public class TcpTestServer : IDisposable
     private Task? _lingerTask;
     private bool _disposed;
     private TaskCompletionSource<string> _closeFirstResult = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private Task<string>? _streamResult;
 
     /// <summary>
     /// Number of connections accepted.
@@ -291,6 +316,23 @@ public class TcpTestServer : IDisposable
                         return;
                     }
 
+                    if (receivedData == StreamMessage)
+                    {
+                        // Published before it ends, so a result request can wait for it.
+                        Task<string> download = StreamAsync(stream, cancellationToken);
+                        _streamResult = download;
+                        await download;
+                        return;
+                    }
+
+                    if (receivedData == StreamResultMessage)
+                    {
+                        string result = await StreamResultAsync(cancellationToken);
+                        Console.WriteLine($"[TcpTestServer] Download ended with: {result}");
+                        await stream.WriteAsync(Encoding.ASCII.GetBytes(result), cancellationToken);
+                        return;
+                    }
+
                     // Echo back
                     await stream.WriteAsync(buffer, 0, bytesRead, cancellationToken);
                     EchosSent++;
@@ -301,6 +343,59 @@ public class TcpTestServer : IDisposable
         catch (Exception ex)
         {
             Console.WriteLine($"[TcpTestServer] Client handler error: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Sends <see cref="StreamTotalBytes"/> until the kernel's close ends the
+    /// connection.
+    /// </summary>
+    /// <returns>"reset" or "closed" with the bytes written and the time since
+    /// the first write, or "complete" when everything went out.</returns>
+    private static async Task<string> StreamAsync(NetworkStream stream, CancellationToken cancellationToken)
+    {
+        byte[] chunk = new byte[16 * 1024];
+        long written = 0;
+        Stopwatch clock = Stopwatch.StartNew();
+        try
+        {
+            while (written < StreamTotalBytes)
+            {
+                await stream.WriteAsync(chunk, cancellationToken);
+                written += chunk.Length;
+            }
+
+            return "complete";
+        }
+        catch (IOException ex) when (ex.InnerException is SocketException socketError)
+        {
+            string how = socketError.SocketErrorCode == SocketError.ConnectionReset ? "reset" : "closed";
+            string result = string.Create(CultureInfo.InvariantCulture,
+                $"{how} {written} bytes {clock.ElapsedMilliseconds} ms ({socketError.SocketErrorCode})");
+            Console.WriteLine($"[TcpTestServer] Download: {result}");
+            return result;
+        }
+    }
+
+    /// <summary>
+    /// Waits up to <see cref="StreamResultWait"/> for the last download to end.
+    /// </summary>
+    private async Task<string> StreamResultAsync(CancellationToken cancellationToken)
+    {
+        Task<string>? download = _streamResult;
+        _streamResult = null;
+        if (download is null)
+        {
+            return "no download";
+        }
+
+        try
+        {
+            return await download.WaitAsync(StreamResultWait, cancellationToken);
+        }
+        catch (TimeoutException)
+        {
+            return "open";
         }
     }
 
