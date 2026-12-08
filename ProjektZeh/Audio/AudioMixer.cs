@@ -116,6 +116,17 @@ internal sealed class AudioMixer
         }
     }
 
+    /// <summary>Setzt die Lautstärke (0..100) aller offenen Ströme dieses Besitzers; später geöffnete behalten ihren eigenen Wert.</summary>
+    public void SetOwnerVolume(int ownerId, int volume)
+    {
+        lock (Sync)
+        {
+            foreach (var stream in streams)
+                if (stream is not null && stream.OwnerId == ownerId)
+                    stream.SetVolumeUnlocked(Math.Clamp(volume, 0, 100));
+        }
+    }
+
     /// <summary>Kopiert höchstens <c>destination.Length</c> Einträge; liefert die Zahl aller offenen Ströme.</summary>
     public int CopyStreams(Span<AudioStreamInfo> destination)
     {
@@ -191,6 +202,7 @@ internal sealed class AudioMixerStream
 
     // Nur unter mixer.Sync lesen (vom Mischer selbst).
     internal int VolumeUnlocked => volume;
+    internal void SetVolumeUnlocked(int value) => volume = value;
 
     public bool TrySetFormat(int newChannels, int newRate)
     {

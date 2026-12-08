@@ -253,6 +253,21 @@ public sealed class UiTests
         return (panel, slider, changes);
     }
 
+    [TestMethod]
+    public void Slider_KnobAtZeroAndHundred_StaysInsideBounds()
+    {
+        foreach (int value in new[] { 0, 100 })
+        {
+            var (_, slider, _) = Slider(value);
+            var pixels = new int[130 * 40];
+            slider.Draw(new PixelSurface(130, 40, pixels), new UiPainter(new byte[4096], 8, 16), 0, 0, false);
+            for (int y = 0; y < 40; y++)
+                for (int x = 0; x < 130; x++)
+                    if (pixels[y * 130 + x] != 0)
+                        Assert.IsTrue(x >= 10 && x < 111, $"Wert {value}: Pixel bei x={x} liegt ausserhalb von 10..110.");
+        }
+    }
+
     private static InputEvent Key(PhysicalKey key) => new(InputEventType.KeyDown, KeyCode: (byte)key);
 
     [TestMethod]

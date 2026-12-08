@@ -17,11 +17,14 @@ internal sealed record DesktopSettings
     public int Width { get; init; }
     public int Height { get; init; }
     public bool DisplayConfirmed { get; init; }
+    /// <summary>Gesamtlautstaerke 0..100 und Stumm (Seite "Ton").</summary>
+    public int Volume { get; init; } = 80;
+    public bool Muted { get; init; }
     public const int MaximumShortcuts = 32;
     /// <summary>Namen der Desktopverknuepfungen; <see langword="null"/> bedeutet die eingebaute Standardauswahl.</summary>
     public string[]? Shortcuts { get; init; }
 
-    public string Serialize() => $"version=2\ndark={Dark}\naccent={Accent}\nwallpaper={Wallpaper}\nimage={Image}\n" +
+    public string Serialize() => $"version=2\ndark={Dark}\naccent={Accent}\nwallpaper={Wallpaper}\nimage={Image}\nvolume={Volume}\nmuted={Muted}\n" +
         (DisplayConfirmed && DisplayMode.IsSupportedSize(Width, Height) ? $"displayConfirmed=True\nwidth={Width}\nheight={Height}\n" : "") +
         (Shortcuts == null ? "" : $"shortcuts={string.Join('|', Shortcuts)}\n");
 
@@ -44,6 +47,8 @@ internal sealed record DesktopSettings
                 case "wallpaper" when int.TryParse(data, out int wallpaper) && wallpaper is >= 0 and <= CustomWallpaper:
                     value = value with { Wallpaper = wallpaper }; break;
                 case "image" when data.Length <= MaximumImageLength: value = value with { Image = data }; break;
+                case "volume" when int.TryParse(data, out int volume) && volume is >= 0 and <= 100: value = value with { Volume = volume }; break;
+                case "muted" when bool.TryParse(data, out bool muted): value = value with { Muted = muted }; break;
                 case "width" when int.TryParse(data, out int parsed): width = parsed; break;
                 case "height" when int.TryParse(data, out int parsed): height = parsed; break;
                 case "displayConfirmed" when bool.TryParse(data, out bool parsed): confirmed = parsed; break;
