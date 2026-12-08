@@ -165,6 +165,7 @@
     <Compile Include="..\ProjektZeh\Installer\SetupWizard.cs" Link="Installer\SetupWizard.cs" />
     <Compile Include="..\ProjektZeh\Messaging\**\*.cs" Link="Messaging\%(RecursiveDir)%(Filename)%(Extension)" />
     <Compile Include="..\ProjektZeh\Audio\AudioMixer.cs" Link="Audio\AudioMixer.cs" />
+    <Compile Include="..\ProjektZeh\Audio\AudioService.cs" Link="Audio\AudioService.cs" />
     <!-- Dasselbe Wurzelbundle wie im Kernel, damit TlsRoots.Load auf dem Host die ausgelieferte Datei liest. -->
     <EmbeddedResource Include="..\ProjektZeh\ThirdParty\CosmosHttp\cacert.pem" LogicalName="ZehOS.TlsRoots" Link="ThirdParty\cacert.pem" />
     <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
