@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Sockets;
-using System.Runtime.CompilerServices;
 using Cosmos.Build.API.Attributes;
 using Cosmos.Kernel.System.Diagnostics;
 using Cosmos.Kernel.System.Network;
@@ -30,27 +29,27 @@ public static class SocketPlug
     private const int WaitSliceMs = 10;
 
     // Store protocol type per socket (public for cross-assembly access when patched)
-    public static readonly Dictionary<int, ProtocolType> _protocolTypes = [];
+    public static readonly Dictionary<nint, ProtocolType> _protocolTypes = [];
     // Store TCP state machine per socket instance
-    internal static readonly Dictionary<int, TcpConnection> s_tcpStateMachines = [];
+    internal static readonly Dictionary<nint, TcpConnection> s_tcpStateMachines = [];
     // Store UDP client per socket instance
-    public static readonly Dictionary<int, KernelUdpClient> _udpClients = [];
+    public static readonly Dictionary<nint, KernelUdpClient> _udpClients = [];
     // Store bound endpoint per socket instance
-    public static readonly Dictionary<int, IPEndPoint> _endpoints = [];
+    public static readonly Dictionary<nint, IPEndPoint> _endpoints = [];
     // Store local endpoint per socket instance
-    public static readonly Dictionary<int, IPEndPoint> _localEndPoints = [];
+    public static readonly Dictionary<nint, IPEndPoint> _localEndPoints = [];
     // Store remote endpoint per socket instance
-    public static readonly Dictionary<int, IPEndPoint> _remoteEndPoints = [];
+    public static readonly Dictionary<nint, IPEndPoint> _remoteEndPoints = [];
     // Sockets Listen() was called on: each holds a listening connection, which
     // a completed handshake turns into the connection Accept() hands out
-    internal static readonly HashSet<int> s_listeningSockets = [];
+    internal static readonly HashSet<nint> s_listeningSockets = [];
     // ReceiveTimeout and SendTimeout per socket, in milliseconds, 0 for none
     // as in .NET; a socket without an entry has none
-    internal static readonly Dictionary<int, int> s_receiveTimeouts = [];
-    internal static readonly Dictionary<int, int> s_sendTimeouts = [];
+    internal static readonly Dictionary<nint, int> s_receiveTimeouts = [];
+    internal static readonly Dictionary<nint, int> s_sendTimeouts = [];
 
-    // Use object memory address as unique ID (RuntimeHelpers.GetHashCode not available in bare metal)
-    public static unsafe int GetId(Socket aThis) => (int)*(nint*)Unsafe.AsPointer(ref aThis);
+    // Key of a socket in the tables above: its full object address, see SocketKey.
+    public static nint GetId(Socket aThis) => SocketKey.Of(aThis);
 
     [PlugMember(".ctor")]
     public static void Ctor(Socket aThis, SocketType socketType, ProtocolType protocolType)
@@ -67,7 +66,7 @@ public static class SocketPlug
     public static void CheckSocket(Socket aThis, SocketType socketType, ProtocolType protocolType)
     {
         Log.WriteString("[SocketPlug] CheckSocket called\n");
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         Log.WriteString("[SocketPlug] GetId returned: ");
         Log.WriteNumber(id);
         Log.WriteString("\n");
@@ -102,7 +101,7 @@ public static class SocketPlug
     [PlugMember("get_Connected")]
     public static bool get_Connected(Socket aThis)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         if (_protocolTypes.TryGetValue(id, out ProtocolType proto))
         {
             if (proto == ProtocolType.Tcp)
@@ -124,7 +123,7 @@ public static class SocketPlug
     [PlugMember("get_Available")]
     public static int get_Available(Socket aThis)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         if (!_protocolTypes.TryGetValue(id, out ProtocolType proto))
         {
             return 0;
@@ -152,7 +151,7 @@ public static class SocketPlug
     [PlugMember("get_LocalEndPoint")]
     public static global::System.Net.EndPoint? get_LocalEndPoint(Socket aThis)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         if (_localEndPoints.TryGetValue(id, out var ep))
         {
             return ep;
@@ -164,7 +163,7 @@ public static class SocketPlug
     [PlugMember("get_RemoteEndPoint")]
     public static global::System.Net.EndPoint? get_RemoteEndPoint(Socket aThis)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         if (_remoteEndPoints.TryGetValue(id, out var ep))
         {
             return ep;
@@ -231,7 +230,7 @@ public static class SocketPlug
     // which would never be ready again.
     private static bool IsReady(Socket socket, SelectMode mode)
     {
-        int id = GetId(socket);
+        nint id = GetId(socket);
         if (!_protocolTypes.TryGetValue(id, out ProtocolType proto))
         {
             throw new ObjectDisposedException(nameof(Socket));
@@ -274,7 +273,7 @@ public static class SocketPlug
     /// </summary>
     internal static bool HoldsConnection(Socket socket)
     {
-        int id = GetId(socket);
+        nint id = GetId(socket);
         return !s_listeningSockets.Contains(id)
             && s_tcpStateMachines.TryGetValue(id, out TcpConnection? sm)
             && sm.Status is not (Status.LISTEN or Status.SYN_SENT or Status.SYN_RECEIVED);
@@ -293,7 +292,7 @@ public static class SocketPlug
     [PlugMember]
     public static void Bind(Socket aThis, global::System.Net.EndPoint localEP)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         var ipep = (IPEndPoint)localEP;
         _endpoints[id] = ipep;
         _localEndPoints[id] = ipep;
@@ -312,7 +311,7 @@ public static class SocketPlug
     [PlugMember]
     public static void Listen(Socket aThis, int backlog)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         if (_protocolTypes.TryGetValue(id, out var proto) && proto == ProtocolType.Tcp)
         {
             StartTcp(aThis);
@@ -322,7 +321,7 @@ public static class SocketPlug
 
     public static void StartTcp(Socket aThis)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         if (!_endpoints.TryGetValue(id, out IPEndPoint? ep))
         {
             Log.WriteString("[SocketPlug] Socket not bound\n");
@@ -346,7 +345,7 @@ public static class SocketPlug
     [PlugMember]
     public static Socket Accept(Socket aThis)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
 
         if (!s_tcpStateMachines.TryGetValue(id, out TcpConnection? sm))
         {
@@ -364,7 +363,7 @@ public static class SocketPlug
         // on a connection of its own, as accept() leaves a BSD listener: the
         // next peer can connect while this one is served.
         Socket accepted = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        int acceptedId = GetId(accepted);
+        nint acceptedId = GetId(accepted);
         s_tcpStateMachines[acceptedId] = sm;
         _remoteEndPoints[acceptedId] = new IPEndPoint(new IPAddress(sm.RemoteEndPoint.Address.ToBytes()), sm.RemoteEndPoint.Port);
         _localEndPoints[acceptedId] = new IPEndPoint(new IPAddress(sm.LocalEndPoint.Address.ToBytes()), sm.LocalEndPoint.Port);
@@ -376,7 +375,7 @@ public static class SocketPlug
     [PlugMember]
     public static void Connect(Socket aThis, IPAddress address, int port)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         if (!_protocolTypes.TryGetValue(id, out var proto))
         {
             throw new InvalidOperationException("Socket not initialized");
@@ -394,7 +393,7 @@ public static class SocketPlug
 
     public static void ConnectUdp(Socket aThis, IPAddress address, int port)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
 
         // Create UDP client if not exists
         if (!_udpClients.TryGetValue(id, out var client))
@@ -420,7 +419,7 @@ public static class SocketPlug
 
     public static void ConnectTcp(Socket aThis, IPAddress address, int port)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
 
         // Create endpoint if not bound
         _endpoints.TryAdd(id, new IPEndPoint(address, port));
@@ -515,7 +514,7 @@ public static class SocketPlug
     [PlugMember]
     public static int Send(Socket aThis, byte[] buffer, int offset, int size, SocketFlags socketFlags)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         if (!_protocolTypes.TryGetValue(id, out var proto))
         {
             throw new InvalidOperationException("Socket not initialized");
@@ -533,7 +532,7 @@ public static class SocketPlug
 
     public static int SendUdp(Socket aThis, byte[] buffer, int offset, int size)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         if (!_udpClients.TryGetValue(id, out var client))
         {
             throw new InvalidOperationException("UDP socket not connected");
@@ -550,7 +549,7 @@ public static class SocketPlug
 
     public static int SendTcp(Socket aThis, byte[] buffer, int offset, int size)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         if (!s_tcpStateMachines.TryGetValue(id, out TcpConnection? sm))
         {
             Log.WriteString("[SocketPlug] Must establish a connection before sending data.\n");
@@ -648,7 +647,7 @@ public static class SocketPlug
     [PlugMember]
     public static int SendTo(Socket aThis, byte[] buffer, int offset, int size, SocketFlags socketFlags, global::System.Net.EndPoint remoteEP)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         if (!_protocolTypes.TryGetValue(id, out var proto) || proto != ProtocolType.Udp)
         {
             throw new InvalidOperationException("SendTo only supported for UDP sockets");
@@ -705,7 +704,7 @@ public static class SocketPlug
     [PlugMember]
     public static int Receive(Socket aThis, byte[] buffer, int offset, int size, SocketFlags socketFlags)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         if (!_protocolTypes.TryGetValue(id, out var proto))
         {
             throw new InvalidOperationException("Socket not initialized");
@@ -723,7 +722,7 @@ public static class SocketPlug
 
     public static int ReceiveUdp(Socket aThis, byte[] buffer, int offset, int size)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         if (!_udpClients.TryGetValue(id, out var client))
         {
             throw new InvalidOperationException("UDP socket not initialized");
@@ -747,7 +746,7 @@ public static class SocketPlug
 
     public static int ReceiveTcp(Socket aThis, byte[] buffer, int offset, int size)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         if (!s_tcpStateMachines.TryGetValue(id, out TcpConnection? sm))
         {
             Log.WriteString("[SocketPlug] Must establish a connection before receiving data.\n");
@@ -809,7 +808,7 @@ public static class SocketPlug
     [PlugMember]
     public static int ReceiveFrom(Socket aThis, byte[] buffer, int offset, int size, SocketFlags socketFlags, ref global::System.Net.EndPoint remoteEP)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         if (!_protocolTypes.TryGetValue(id, out var proto) || proto != ProtocolType.Udp)
         {
             throw new InvalidOperationException("ReceiveFrom only supported for UDP sockets");
@@ -848,7 +847,7 @@ public static class SocketPlug
     [PlugMember]
     public static void Close(Socket aThis, int timeout)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
 
         // -1 is .NET's default (Socket.DefaultCloseTimeout, which
         // NetworkStream passes), which closes as Close() does.
@@ -877,7 +876,7 @@ public static class SocketPlug
 
     public static void CloseUdp(Socket aThis)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         if (_udpClients.TryGetValue(id, out var client))
         {
             client.Close();
@@ -891,7 +890,7 @@ public static class SocketPlug
     public static void CloseTcp(Socket aThis, int timeout)
     {
         Log.WriteString("[SocketPlug] CloseTcp: entering\n");
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         if (!s_tcpStateMachines.TryGetValue(id, out TcpConnection? sm))
         {
             Log.WriteString("[SocketPlug] CloseTcp: no state machine found, returning\n");

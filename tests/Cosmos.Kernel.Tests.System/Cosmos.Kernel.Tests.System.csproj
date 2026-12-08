@@ -18,4 +18,13 @@
     <ItemGroup>
       <ProjectReference Include="..\..\src\Cosmos.Kernel.System\Cosmos.Kernel.System.csproj" />
     </ItemGroup>
+
+    <!-- The plugs project builds for the kernel only; the socket key needs no
+         plug and is compiled in on its own. -->
+    <PropertyGroup>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    </PropertyGroup>
+    <ItemGroup>
+      <Compile Include="..\..\src\Cosmos.Kernel.Plugs\System\Net\Sockets\SocketKey.cs" Link="Network\Sockets\SocketKey.cs" />
+    </ItemGroup>
 </Project>
