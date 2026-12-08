@@ -192,7 +192,7 @@ public sealed class Kernel : Sys.Kernel
                 diskSpace: CosmosSystemInfo.DiskSpace, directoryEntryLimit: CosmosDirectoryEntryLimit.ForDirectory,
                 virtualSource: systemFiles.Produce, isRegularFile: CosmosSystemFiles.IsRegularFile),
             output, GetElapsedMilliseconds, systemLog, accounts, desktopIdentity, new CosmosSystemInfo(storage, VersionText, topology).Sections,
-            ListNativeApplications, () => networkService.Status, fileTasks
+            ListNativeApplications, () => networkService.Status, fileTasks, audio
 #if !ZEHOS_INSTALLER && !ZEHOS_RECOVERY
             // Muenzwurf am Anmeldebildschirm: nur im Standardbau (Recovery und Installer bekommen keinen Weg zum Ausschalten).
             , () => Power.ShutdownNow(new DiscardOutput()), CosmosSaltSource.Fill

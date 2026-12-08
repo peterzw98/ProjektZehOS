@@ -31,6 +31,7 @@ internal sealed class Desktop
     private readonly Func<ShellService> createShell;
     private readonly Func<FileService> createFiles;
     private readonly BackgroundTaskService? fileTasks;
+    private readonly ProjektZeh.Audio.AudioService? audio;
     private readonly DisplaySettings? display;
     private readonly TaskManagerSection[] systemSections;
     private readonly UiPainter painter;
@@ -100,9 +101,11 @@ internal sealed class Desktop
         Func<ShellService> createShell, Func<FileService> createFiles,
         DisplaySettings? display = null, TaskManagerSection[]? systemSections = null, DesktopSession? session = null,
         Func<ExternalApplication[]>? listExternal = null, Func<NetworkStatus>? getNetwork = null,
-        Func<DateTime>? getUtcNow = null, BackgroundTaskService? fileTasks = null)
+        Func<DateTime>? getUtcNow = null, BackgroundTaskService? fileTasks = null,
+        ProjektZeh.Audio.AudioService? audio = null)
     {
         this.fileTasks = fileTasks;
+        this.audio = audio;
         this.getUtcNow = getUtcNow ?? (() => ProjektZeh.SystemServices.SystemClock.UtcNow);
         this.getNetwork = getNetwork;
         this.listExternal = listExternal;
@@ -123,6 +126,7 @@ internal sealed class Desktop
         this.display = display;
         this.systemSections = systemSections ?? [];
         Preferences = new DesktopPreferences(createFiles());
+        ApplySavedVolume();
         painter = new(font, glyphWidth, glyphHeight);
         Windows = new WindowManager(width, height - BarHeight, height);
         applications =
@@ -230,7 +234,7 @@ internal sealed class Desktop
         return OpenApplication(app.Name, AppIcon.Pong, created, 640, 400 + Window.TitleHeight, 680, 440 + Window.TitleHeight);
     }
     public bool OpenSettings() => ActivateExisting<SettingsApp>() || Windows.Count < MaximumWindows && OpenApplication("Einstellungen",
-        AppIcon.Settings, new SettingsApp(painter, Preferences, display, () => now, LoginPreferences, session?.Identity), 640, 440, 1200, 820);
+        AppIcon.Settings, new SettingsApp(painter, Preferences, display, () => now, LoginPreferences, session?.Identity, audio), 640, 440, 1200, 820);
     public bool OpenTaskManager() => ActivateExisting<TaskManagerApp>() || Windows.Count < MaximumWindows && OpenApplication("Taskmanager",
         AppIcon.Tasks, new TaskManagerApp(painter, Windows, System, Metrics, systemSections), 640, 440, 1200, 860);
 
@@ -761,6 +765,9 @@ internal sealed class Desktop
     private bool IsLocked => session != null && session.Identity.UserId == null;
 
     // Auch ein Identitaetswechsel aus der Textshell beendet Fenster und eigene Terminalsitzungen.
+    // Gespeicherte Lautstaerke des angemeldeten Benutzers (Anmeldung und Start) auf den Mischer anwenden.
+    private void ApplySavedVolume() => audio?.Apply(Preferences.Settings.Volume, Preferences.Settings.Muted);
+
     private void SyncSession()
     {
         if (session == null || session.Identity.Generation == generation) return;
@@ -774,6 +781,7 @@ internal sealed class Desktop
         LoginPreferences!.Load();
         display?.Revert();
         Preferences = new DesktopPreferences(createFiles());
+        ApplySavedVolume();
         RebuildShortcuts();
         wallpaperRevision = -1;
         restoreDisplay = true;

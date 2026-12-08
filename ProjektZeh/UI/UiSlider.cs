@@ -64,7 +64,8 @@ internal sealed class UiSlider : UiControl
         UiPainter.RoundRect(surface, left, track, Bounds.Width, 4, 2, UiPainter.Border);
         UiPainter.RoundRect(surface, left, track, filled + 1, 4, 2, Enabled ? UiPainter.Accent : UiPainter.Secondary);
         int knob = Math.Min(Bounds.Height, 16);
-        UiPainter.RoundFrame(surface, left + filled - knob / 2, top + (Bounds.Height - knob) / 2, knob, knob, knob / 2, 2,
+        // Knopf bei 0 und 100 ganz in der Flaeche halten, nicht zur Haelfte abschneiden.
+        UiPainter.RoundFrame(surface, left + Math.Clamp(filled - knob / 2, 0, Math.Max(0, Bounds.Width - knob)), top + (Bounds.Height - knob) / 2, knob, knob, knob / 2, 2,
             Enabled ? UiPainter.Accent : UiPainter.Secondary, UiPainter.Background);
     }
 }
