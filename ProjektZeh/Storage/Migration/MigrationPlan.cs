@@ -157,6 +157,9 @@ internal sealed class MigrationPlan
                 return KernelPath.Combine(root.SecurityDirectory, parts[0]);
             }
             if (Is(parts[0], AccountService.CommandsFile)) return KernelPath.Combine(root.SecurityDirectory, parts[0]);
+            // Anmeldebildschirm (Plan 2026-12-08): liegt wie die Befehlstabelle neben der Kontendatei; sonst blockierte er als
+            // "Unbekannte Systemdatei" die Migration.
+            if (Is(parts[0], ProjektZeh.Graphics.LoginPreferences.FileName)) return KernelPath.Combine(root.SecurityDirectory, parts[0]);
             if (parts[0].StartsWith(".zehos-security-recovery-", StringComparison.OrdinalIgnoreCase) && parts[0].EndsWith(".db", StringComparison.OrdinalIgnoreCase))
                 return KernelPath.Combine(root.SecurityDirectory, parts[0]);
             if (Is(KernelPath.Combine(legacy.AdminRoot, parts[0]), legacy.UpdateConfigPath)) return root.UpdateConfigPath;
