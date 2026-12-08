@@ -246,11 +246,8 @@ public sealed class LoginSettingsTests
         Assert.AreEqual(("a", new UiRect(300, 24, LoginWidget.Width, 100)), drawn[0]);
         Assert.AreEqual(("b", new UiRect(300, 136, LoginWidget.Width, 100)), drawn[1], "Widgets mit Hoehe 0 lassen keinen Abstand");
 
-        // Die Huellen aus Paket V zeichnen nichts.
-        LoginWidget.DrawColumn(surface, painter, new UiRect(0, 0, 640, 480), ["clock", "date", "network", "system", "greeting"], context);
+        // Inhalt der fuenf Widgets pruefen ihre eigenen Tests (Pakete W1 bis W5); hier nur die feste Reihenfolge.
         CollectionAssert.AreEqual(new[] { "clock", "date", "network", "system", "greeting" }, Array.ConvertAll(LoginWidget.All, widget => widget.Id));
-        foreach (var widget in LoginWidget.All) Assert.AreEqual(0, widget.Height(painter, context), widget.Id);
-        foreach (int pixel in pixels) Assert.AreEqual(0, pixel);
     }
 
     private sealed class Fixed(string id, int height, List<(string Id, UiRect Bounds)> drawn) : LoginWidget
