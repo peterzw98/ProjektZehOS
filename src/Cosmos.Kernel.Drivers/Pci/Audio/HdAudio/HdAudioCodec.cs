@@ -108,6 +108,9 @@ internal sealed class HdAudioCodec
 
     /// <summary>Widget type: an audio output converter, a DAC.</summary>
     private const uint WidgetTypeAudioOutput = 0x0;
+    private const uint WidgetTypeAudioMixer = 0x2;
+    private const byte ParameterOutputAmplifierCapabilities = 0x12;
+    private const ushort AmplifierSetInput = 1 << 14;
 
     /// <summary>Widget type: a pin complex, where a jack or a speaker hangs.</summary>
     private const uint WidgetTypePinComplex = 0x4;
@@ -515,6 +518,7 @@ internal sealed class HdAudioCodec
         }
 
         SelectConverter(codec, pin, converter);
+        UnmuteMixerBetween(codec, pin, converter);
         path = new HdAudioOutputPath(codec, group, converter, pin, converterAmplifier, pinAmplifier);
         return true;
     }
@@ -566,6 +570,59 @@ internal sealed class HdAudioCodec
     }
 
     /// <summary>Opens a node's output amplifier to full gain on both channels, when it has one.</summary>
+    // ZehOS-Patch vmware-hda-corbrp: Bei VMware haengt der Pin an einem Mischer vor dem Wandler,
+    // dessen Eingaenge ab Reset stumm sind. Nur dieser eine Mischer wird geoeffnet.
+    private void UnmuteMixerBetween(byte codec, byte pin, byte converter)
+    {
+        if (!TryGetParameter(codec, pin, ParameterConnectionListLength, out uint length))
+        {
+            return;
+        }
+
+        int entries = (int)(length & 0x7F);
+        for (int index = 0; index < entries; index++)
+        {
+            byte node = ConnectionAt(codec, pin, index);
+            if (node == converter)
+            {
+                return;
+            }
+
+            if (!TryGetParameter(codec, node, ParameterAudioWidgetCapabilities, out uint capabilities)
+                || ((capabilities >> WidgetTypeShift) & WidgetTypeMask) != WidgetTypeAudioMixer
+                || !TryGetParameter(codec, node, ParameterConnectionListLength, out uint inputs))
+            {
+                continue;
+            }
+
+            for (int input = 0; input < (int)(inputs & 0x7F); input++)
+            {
+                if (ConnectionAt(codec, node, input) != converter)
+                {
+                    continue;
+                }
+
+                TryCommand(codec, pin, VerbSetConnectionSelect, (byte)index, out _);
+                TryCommandWide(codec, node, VerbSetAmplifierGain, (ushort)(AmplifierSetInput | AmplifierSetLeft | AmplifierSetRight | (input << 8)), out _);
+                if ((capabilities & WidgetCapabilityOutputAmplifier) != 0 && TryGetParameter(codec, node, ParameterOutputAmplifierCapabilities, out uint amplifier))
+                {
+                    // Die unteren sieben Bit nennen die Stufe fuer 0 dB.
+                    TryCommandWide(codec, node, VerbSetAmplifierGain, (ushort)(AmplifierSetOutput | AmplifierSetLeft | AmplifierSetRight | (amplifier & AmplifierGainMask)), out _);
+                }
+
+                return;
+            }
+        }
+    }
+
+    // Kurzform der Verbindungsliste: vier Knoten je Antwort, ein Byte je Eintrag.
+    private byte ConnectionAt(byte codec, byte node, int index)
+    {
+        return TryCommand(codec, node, VerbGetConnectionList, (byte)(index & ~3), out uint list)
+            ? (byte)(list >> ((index & 3) * 8))
+            : (byte)0;
+    }
+
     private void Unmute(byte codec, byte node, bool hasAmplifier)
     {
         if (!hasAmplifier)
