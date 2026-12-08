@@ -75,6 +75,12 @@ if ($WaitForDebugger) {
 # Cosmos (geprueft mit 3.0.94) haelt den Gast sonst bei Shutdown und Reboot nur an.
 $runArguments += @('--', '-action', 'shutdown=poweroff,reboot=reset')
 if ($Smp) { $runArguments += @('-smp', $Smp) }
+# Ohne Beschleuniger bildet QEMU die CPU in Software nach; die Kennwortpruefung dauert dann Minuten. Nicht mit -Smp
+# (reboot mit mehreren CPUs bricht unter WHPX ab, docs/COSMOS_SUPPORT.md) und nicht beim Debuggen (dort ungeprueft).
+if ($env:OS -eq 'Windows_NT' -and -not $Smp -and -not $WaitForDebugger) {
+    # cosmos run setzt "-cpu max", damit bricht WHPX ab; das spaetere -cpu gewinnt. virtio-rng deckt fehlendes RDRAND.
+    $runArguments += @('-accel', 'whpx', '-accel', 'tcg', '-cpu', 'qemu64,+rdrand,+rdseed', '-device', 'virtio-rng-pci')
+}
 # Ein USB-Tablet meldet absolute Positionen; ein eingefangener Zeiger (Mouselook) endet dann am Fensterrand. Mit
 # -RelativeMouse entfaellt es: QEMU liefert dann nur die relative PS/2-Maus (Hostfenster mit Strg+Alt+G einfangen).
 if (-not $RelativeMouse) {
