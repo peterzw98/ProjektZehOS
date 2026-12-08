@@ -147,6 +147,7 @@ internal sealed class AccountService
     {
         Lock();
         NeedsSetup = false;
+        RenameNotice = null;
         var read = metadata.ReadText(MetadataFile, allowMissing: true, MaximumMetadataLength);
         if (!read.IsOK()) return read.Status;
         if (read.Value == null)
@@ -342,8 +343,8 @@ internal sealed class AccountService
         // Review #1032 P2 (b): Ein Mount auf oder unter dem alten Verzeichnis (z. B. ein eingehaengter Ordner) haengt am alten Pfad;
         // nach dem Umbenennen zeigte er ins Leere oder legte den alten Pfad neu an. Der Pfadwaechter prueft nur home und die beiden
         // Verzeichnisse selbst, nicht was darunter eingehaengt ist.
-        if (moveHome && MountBelow?.Invoke(oldHome) is { } mount)
-            return ResultErr.CreateFailure(ResultCode.Failure, $"Umbenennen gerade nicht moeglich: unter {oldHome} ist {mount} eingehaengt; nichts geaendert.");
+        if (moveHome && (MountBelow?.Invoke(oldHome) ?? MountBelow?.Invoke(newHome)) is { } mount)
+            return ResultErr.CreateFailure(ResultCode.Failure, $"Umbenennen gerade nicht moeglich: {mount} ist eingehaengt; nichts geaendert.");
 
         // Review #1032 P2 (a): Vormerkung vor dem ersten Schreiben im Verzeichnis. Faellt der Strom zwischen Schritt 1 und dem
         // Speichern in Schritt 3 aus, gleicht Load mit ihr ab (ReconcileRename). Ohne Verzeichnis gibt es nichts abzugleichen:
@@ -473,13 +474,20 @@ internal sealed class AccountService
     /// den alten (nur wenn der alte fehlt und kein Recht am neuen Pfad haengt) und das Hintergrundbild zurueck auf den alten Pfad.
     /// Liegen beide Verzeichnisse vor, bleibt alles stehen: Das FAT-Umbenennen in Cosmos legt erst den neuen Eintrag an und loescht
     /// dann den alten (FatInodeOperations.Rename); nach Ausfall dazwischen zeigen beide auf dieselben Cluster, und Loeschen eines der
-    /// beiden zerstoerte die Daten. Die Vormerkung bleibt dann fuer die Hand des Administrators liegen; ein neues Umbenennen auf den
-    /// Namen scheitert an der Zielpruefung. Nur unter StorageLock, nach erfolgreichem Laden.
+    /// beiden zerstoerte die Daten. Die Vormerkung bleibt dann fuer die Hand des Administrators liegen, RenameNotice warnt davor, und
+    /// ein neues Umbenennen auf den Namen scheitert an der Zielpruefung. Bleibt die Vormerkung aus anderem Grund liegen (Sperre,
+    /// E/A-Fehler), steht der Grund ebenfalls in RenameNotice. Nur unter StorageLock, nach erfolgreichem Laden.
     /// </summary>
     private void ReconcileRename()
     {
+        RenameNotice = null;
         var read = renameMarker.ReadText(RenameMarkerFile, allowMissing: true);
-        if (!read.IsOK() || read.Value == null) return;
+        if (!read.IsOK())
+        {
+            RenameNotice = $"Vormerkung {RenameMarkerFile} nicht lesbar ({read.Status.Message}); Umbenennen nicht abgeglichen.";
+            return;
+        }
+        if (read.Value == null) return;
         string[] parts = read.Value.StartsWith(RenameMarkerHeader, StringComparison.Ordinal)
             ? read.Value[RenameMarkerHeader.Length..].TrimEnd('\n').Split('|') : [];
         Account? account = null;
@@ -493,14 +501,49 @@ internal sealed class AccountService
             return;
         }
         string oldHome = Home(parts[1]), newHome = Home(parts[2]);
+        string pending = $"Umbenennen {parts[1]} -> {parts[2]} nicht abgeglichen";
+        // Review #1032 P3: dieselben Sperren wie jede andere Mutation; der Abgleich holt das beim naechsten Laden nach.
+        if (MutationBlocked() is { } blocked)
+        {
+            RenameNotice = $"{pending}: {blocked}";
+            return;
+        }
+        using var writer = tryBeginWrite?.Invoke();
+        if (tryBeginWrite != null && writer == null)
+        {
+            RenameNotice = pending + ": Schreiben gerade gesperrt; naechstes Laden versucht es erneut.";
+            return;
+        }
         var source = DirectoryOrMissing(oldHome);
         var target = DirectoryOrMissing(newHome);
-        if (!source.IsOK() || !target.IsOK() || (source.Value && target.Value)) return;
+        if (!source.IsOK() || !target.IsOK())
+        {
+            RenameNotice = $"{pending}: {(source.IsOK() ? target.Status.Message : source.Status.Message)}";
+            return;
+        }
+        if (source.Value && target.Value)
+        {
+            // Review #1032 P2: Auf FAT ist das kein Doppel, sondern ein zweiter Verzeichniseintrag auf dieselben Cluster. Loeschen
+            // eines der beiden Namen gibt die Cluster frei und zerstoert die Daten des Kontos. Ohne Cosmos-Funktion, die nur einen
+            // Eintrag entfernt, ohne Cluster freizugeben, gibt es keine sichere Aufloesung; deshalb nur laut melden.
+            RenameNotice = $"{oldHome} und {newHome} sind nach einem Stromausfall beim Umbenennen moeglicherweise DERSELBE Ordner " +
+                $"(FAT-Alias, Konto {parts[1]}). {newHome} NICHT loeschen und nicht leeren: das loescht die Daten von {parts[1]}. " +
+                $"Vormerkung {RenameMarkerFile} bleibt; Aufloesung nur von Hand nach Sicherung.";
+            return;
+        }
         if (target.Value)
         {
-            if (Access.IsTaken(newHome) || MountBelow?.Invoke(newHome) != null) return;
+            if (Access.IsTaken(newHome) || MountBelow?.Invoke(newHome) != null)
+            {
+                RenameNotice = $"{pending}: {newHome} ist vergeben oder eingehaengt; Daten von {parts[1]} liegen unter {newHome}.";
+                return;
+            }
             try { MoveDirectory(newHome, oldHome); }
-            catch (Exception exception) when (FileErrors.IsFileError(exception)) { return; }
+            catch (Exception exception) when (FileErrors.IsFileError(exception))
+            {
+                RenameNotice = $"{pending}: Zurueckbenennen gescheitert ({exception.GetType().Name}); Daten von {parts[1]} liegen unter {newHome}.";
+                return;
+            }
         }
         else if (!source.Value)
         {
@@ -510,14 +553,26 @@ internal sealed class AccountService
         // Schritt 1 zuruecknehmen; RebaseImage aendert nur ein Bild, das unter dem neuen Pfad liegt.
         var settings = HomeFiles(oldHome);
         var text = settings.ReadText(SettingsFile, allowMissing: true);
-        if (!text.IsOK()) return;
-        if (text.Value != null)
+        string? failed = text.IsOK() ? null : text.Status.Message;
+        if (failed == null && text.Value != null)
         {
             var rebased = ProjektZeh.Graphics.DesktopSettings.RebaseImage(text.Value, newHome, oldHome, Access.Comparison);
-            if (rebased.IsOK() && rebased.Value != null && !settings.WriteText(SettingsFile, rebased.Value).IsOK()) return;
+            if (rebased.IsOK() && rebased.Value != null && settings.WriteText(SettingsFile, rebased.Value) is { } written && !written.IsOK())
+                failed = written.Message;
+        }
+        if (failed != null)
+        {
+            RenameNotice = $"{pending}: zehos-desktop.conf von {parts[1]} nicht zurueckgesetzt ({failed}); Daten liegen unter {oldHome}.";
+            return;
         }
         DropRenameMarker();
     }
+
+    /// <summary>
+    /// Review #1032 P2: Ergebnis des letzten Abgleichs, wenn eine Vormerkung offen bleibt (sonst null). Der Kernel schreibt es nach
+    /// jedem Laden als Fehler ins Systemprotokoll, beim Boot zusaetzlich auf die Konsole; `user list` zeigt es Administratoren.
+    /// </summary>
+    public string? RenameNotice { get; private set; }
 
     /// <summary>Schreibt die alte Einstellungsdatei zurueck; liefert einen Zusatz fuer die Meldung, wenn das nicht gelingt.</summary>
     private static string RestoreSettings(FileService settings, string text) =>
@@ -748,6 +803,7 @@ internal sealed class AccountService
         if (!IsAdmin(actor)) return [];
         var result = new List<string>();
         foreach (var account in accounts.Values) result.Add($"{account.Name} {account.Id} {(account.Administrator ? "admin" : "user")}");
+        if (RenameNotice != null) result.Add("WARNUNG: " + RenameNotice);
         return result.ToArray();
     }
 

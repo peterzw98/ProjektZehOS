@@ -28,7 +28,7 @@ public sealed class AccountSelfServiceTests
     private string OldHome => Path.Combine(root, "home", "bob");
     private string NewHome => Path.Combine(root, "home", "robert");
     private string Marker => Path.Combine(root, AccountService.RenameMarkerFile);
-    private string Settings(string home) => File.ReadAllText(Path.Combine(home, DesktopPreferences.FileName));
+    private static string Settings(string home) => File.ReadAllText(Path.Combine(home, DesktopPreferences.FileName));
 
     /// <summary>Stromausfall: Der Lauf endet an dieser Stelle, nichts danach (auch kein Zuruecknehmen) laeuft mehr.</summary>
     private sealed class PowerLoss : Exception;
@@ -410,22 +410,71 @@ public sealed class AccountSelfServiceTests
     }
 
     [TestMethod]
-    public void Rename_PowerLossInsideMove_BothNamesStayUntouched()
+    public void Rename_PowerLossInsideMove_AliasIsReportedNotDeleted()
     {
-        // Cosmos-FAT legt den neuen Eintrag vor dem Loeschen des alten an: nach Ausfall dazwischen gibt es beide Namen. Keiner wird geloescht.
+        // Cosmos-FAT legt den neuen Eintrag vor dem Loeschen des alten an: nach Ausfall dazwischen zeigen beide Namen auf dieselben
+        // Cluster (Review #1032 P2). Auf dem Host bildet ein Verzeichnis-Link das nach: dieselben Daten unter zwei Namen.
         accounts.MoveDirectory = (from, to) =>
         {
-            Directory.CreateDirectory(to);
-            File.Copy(Path.Combine(from, "brief.txt"), Path.Combine(to, "brief.txt"));
+            Directory.CreateSymbolicLink(to, from);
             throw new PowerLoss();
         };
         Assert.ThrowsException<PowerLoss>(() => Rename(bob, "robert"));
+        File.WriteAllText(Path.Combine(NewHome, "neu.txt"), "Alias");
+        Assert.AreEqual("Alias", File.ReadAllText(Path.Combine(OldHome, "neu.txt")), "Ausgangslage: ein Ordner, zwei Namen");
+
         var (restarted, session) = Restart("bob");
         Assert.AreEqual(OldHome, restarted.OwnHome(session));
         Assert.AreEqual("Hallo", File.ReadAllText(Path.Combine(OldHome, "brief.txt")));
-        Assert.AreEqual("Hallo", File.ReadAllText(Path.Combine(NewHome, "brief.txt")));
+        Assert.IsTrue(Directory.Exists(NewHome), "keiner der beiden Namen wird angeruehrt");
         Assert.IsTrue(File.Exists(Marker), "bleibt fuer den Administrator");
+        // Laut gemeldet: Kernel schreibt RenameNotice ins Systemprotokoll, user list zeigt es nur Administratoren.
+        string notice = restarted.RenameNotice!;
+        StringAssert.Contains(notice, NewHome + " NICHT loeschen");
+        StringAssert.Contains(notice, "DERSELBE Ordner");
+        var adminSession = restarted.CreateSession();
+        Assert.IsTrue(restarted.PrepareLogin(adminSession, "admin", "admin-password-123")().IsOK());
+        Assert.IsTrue(restarted.ListUsers(adminSession).Contains("WARNUNG: " + notice));
+        Assert.AreEqual(0, restarted.ListUsers(session).Length);
         StringAssert.Contains(restarted.RenameSelfWork(session, "robert", BobPassword)()().Message, "TargetExists");
+        // Jedes weitere Laden meldet es erneut, bis jemand von Hand aufloest.
+        Assert.IsTrue(restarted.Load().IsOK());
+        Assert.AreEqual(notice, restarted.RenameNotice);
+        // Von Hand aufgeloest (auf dem Host nur der Link; auf FAT braeuchte das eine Funktion, die keine Cluster freigibt).
+        Directory.Delete(NewHome);
+        Assert.IsTrue(restarted.Load().IsOK());
+        Assert.IsNull(restarted.RenameNotice);
+        Assert.IsFalse(File.Exists(Marker));
+    }
+
+    [TestMethod]
+    public void Rename_PowerLoss_ReconcileWaitsWhileMutationsBlocked()
+    {
+        // Review #1032 P3: Der Abgleich ist eine Mutation und haelt sich an die Sperre bei Rootfehlern.
+        accounts.MoveDirectory = (from, to) => { Directory.Move(from, to); throw new PowerLoss(); };
+        Assert.ThrowsException<PowerLoss>(() => Rename(bob, "robert"));
+        var blocked = new AccountService(root, new PasswordHasher(bytes => RandomNumberGenerator.Fill(bytes)))
+        {
+            MutationBlockedReason = () => "Identitaet unklar",
+        };
+        Assert.IsTrue(blocked.Load().IsOK());
+        Assert.IsTrue(Directory.Exists(NewHome) && !Directory.Exists(OldHome), "nichts bewegt");
+        Assert.IsTrue(File.Exists(Marker));
+        StringAssert.Contains(blocked.RenameNotice, "Identitaet unklar");
+        var (restarted, session) = Restart("bob");
+        Assert.AreEqual(OldHome, restarted.OwnHome(session));
+        Assert.IsNull(restarted.RenameNotice);
+    }
+
+    [TestMethod]
+    public void Rename_MountBelowNewHome_Refused()
+    {
+        // Review #1032 P3: symmetrisch zum Abgleich; ein Mount am Zielpfad wuerde das umbenannte Verzeichnis verdecken.
+        string before = Snapshot();
+        accounts.MountBelow = folder => folder == NewHome ? NewHome : null;
+        var result = Rename(bob, "robert");
+        StringAssert.Contains(result.Message, "eingehaengt");
+        AssertOldStateIntact(before, "Mount am Ziel");
     }
 
     [TestMethod]
