@@ -257,7 +257,8 @@ internal sealed class Desktop
                 return started;
             },
             () => { var r = kontoResult; kontoResult = null; return r; },
-            () => login!.Logout());
+            // Wie Abmelden im Startmenue: erst ungespeicherte Arbeit erfragen (Bedienbarkeit G1).
+            () => RequestLogout());
     }
 
     // Der Desktop pollt, solange ein Auftrag offen ist, auch wenn das Einstellungsfenster geschlossen wurde.

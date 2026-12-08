@@ -1,6 +1,7 @@
 using System.IO;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ProjektZeh.Apps.TextEditor;
+using ProjektZeh.Graphics;
 using ProjektZeh.Input;
 using ProjektZeh.Shared;
 using ProjektZeh.Shell;
@@ -101,6 +102,36 @@ public sealed class DesktopCloseGuardTests
         PowerItem(scenario, 1);
         Assert.AreEqual(1, reboots);
         Assert.AreEqual(0, shutdowns);
+    }
+
+    [TestMethod]
+    public void KontoLogout_WithDirtyEditor_AsksLikeStartMenu()
+    {
+        using var scenario = LoggedIn();
+        var editor = DirtyEditor(scenario);
+        Assert.IsTrue(scenario.Desktop.OpenSettings());
+        scenario.Frame();
+        var settings = (ProjektZeh.Apps.Settings.SettingsApp)scenario.Desktop.Windows.ActiveWindow!.Application;
+        var konto = settings.Konto;
+        Assert.IsNotNull(konto, "Mit Benutzersitzung hat Einstellungen die Seite Konto.");
+        // Konto ist die letzte Seite (vierte, fuer Administratoren mit Anmeldebildschirm die fuenfte); der Knopf ist nur dort
+        // freigegeben, Draw setzt den Zustand.
+        for (int page = 3; page <= 4 && !konto.logout.Enabled; page++)
+        {
+            settings.ShowPage(page);
+            settings.Draw(new PixelSurface(1024, 720, new int[1024 * 720]), 0, 0, 1024, 720, true);
+        }
+        Assert.IsTrue(konto.logout.Enabled);
+        konto.logout.Handle(new(InputEventType.KeyDown, (byte)PhysicalKey.Enter));
+        Assert.AreEqual("admin", scenario.Identity!.UserName, "Abmelden auf der Seite Konto laeuft ueber dieselbe Rueckfrage.");
+        Assert.IsTrue(editor.CloseConfirmationVisible);
+        Assert.AreSame(editor, scenario.Desktop.Windows.ActiveWindow!.Application);
+
+        // Nach Verwerfen meldet derselbe Knopf ab.
+        scenario.Key(PhysicalKey.Tab);
+        scenario.Key(PhysicalKey.Enter);
+        konto.logout.Handle(new(InputEventType.KeyDown, (byte)PhysicalKey.Enter));
+        Assert.IsNull(scenario.Identity.UserId);
     }
 
     private DesktopScenario LoggedIn()
