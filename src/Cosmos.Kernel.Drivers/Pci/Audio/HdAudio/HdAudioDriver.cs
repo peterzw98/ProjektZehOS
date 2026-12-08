@@ -86,6 +86,7 @@ public sealed class HdAudioDriver : Driver
     {
         // 1. BAR0 is the register window.
         PciAccess pci = binding.Node.Access<PciAccess>();
+        PciIdentity identity = (PciIdentity)binding.Node.Identity;
         PciBar bar0 = pci.Bars[RegisterBar];
         if (!bar0.IsAssigned || bar0.IsIo || bar0.Length < RegisterWindowBytes)
         {
@@ -145,7 +146,9 @@ public sealed class HdAudioDriver : Driver
         }
 
         HdAudioCodec codec = new(binding, registers, corb, rirb);
-        if (!codec.Start())
+        // ZehOS-Patch vmware-hda-corbrp, siehe PATCHES.md: VMware löscht sein CORBRP-Resetbit selbst.
+        bool corbResetSelfClears = identity is { VendorId: 0x15AD, DeviceId: 0x1977 };
+        if (!codec.Start(corbResetSelfClears))
         {
             return ProbeResult.Failed("the command ring pointers did not reset");
         }
@@ -242,6 +245,25 @@ public sealed class HdAudioDriver : Driver
     /// <param name="registers">The controller's register window.</param>
     /// <returns>False when the controller did not follow either half of the reset.</returns>
     private static bool Reset(DeviceBinding binding, RegisterWindow registers)
+    {
+        // Laufende Command-DMA der Firmware vor dem Controller-Reset anhalten (HDA 3.3.7).
+        registers.Write8(HdAudioRegisters.CorbControl, 0);
+        registers.Write8(HdAudioRegisters.RirbControl, 0);
+        for (int poll = 0; poll < ResetPollCount; poll++)
+        {
+            if ((registers.Read8(HdAudioRegisters.CorbControl) & HdAudioRegisters.CorbControlRun) == 0 &&
+                (registers.Read8(HdAudioRegisters.RirbControl) & HdAudioRegisters.RirbControlRun) == 0)
+            {
+                return ResetController(binding, registers);
+            }
+
+            binding.Delay(ResetPollMicroseconds);
+        }
+
+        return false;
+    }
+
+    private static bool ResetController(DeviceBinding binding, RegisterWindow registers)
     {
         registers.Write32(HdAudioRegisters.GlobalControl, 0);
         if (!PollReset(binding, registers, set: false))

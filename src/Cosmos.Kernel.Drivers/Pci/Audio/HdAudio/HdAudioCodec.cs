@@ -189,7 +189,7 @@ internal sealed class HdAudioCodec
     /// starts the two DMA engines. Thread context, from the probe.
     /// </summary>
     /// <returns>False when a ring pointer did not reset, which means the controller is not answering.</returns>
-    internal bool Start()
+    internal bool Start(bool corbResetSelfClears)
     {
         // The engines must be stopped before their base addresses move.
         _registers.Write8(HdAudioRegisters.CorbControl, 0);
@@ -203,13 +203,12 @@ internal sealed class HdAudioCodec
         _registers.Write32(HdAudioRegisters.RirbBaseLow, (uint)_rirb.PhysicalAddress);
         _registers.Write32(HdAudioRegisters.RirbBaseHigh, (uint)(_rirb.PhysicalAddress >> 32));
 
-        if (!ResetCorbReadPointer())
+        _registers.Write16(HdAudioRegisters.CorbWritePointer, 0);
+        _corbWritePointer = 0;
+        if (!ResetCorbReadPointer(corbResetSelfClears))
         {
             return false;
         }
-
-        _registers.Write16(HdAudioRegisters.CorbWritePointer, 0);
-        _corbWritePointer = 0;
 
         // Resetting the response write pointer is a single write; the bit
         // clears itself, so there is nothing to poll for.
@@ -381,10 +380,15 @@ internal sealed class HdAudioCodec
         return false;
     }
 
-    /// <summary>Asserts the CORB read pointer reset, waits for it to read back, then clears it and waits again.</summary>
-    private bool ResetCorbReadPointer()
+    /// <summary>Setzt den CORB-Lesezeiger zurück. Nur VMware löscht das Resetbit ohne zweiten Schreibzugriff.</summary>
+    private bool ResetCorbReadPointer(bool selfClears)
     {
         _registers.Write16(HdAudioRegisters.CorbReadPointer, HdAudioRegisters.CorbReadPointerReset);
+        if (selfClears)
+        {
+            return PollCorbReadPointer(set: false);
+        }
+
         if (!PollCorbReadPointer(set: true))
         {
             return false;
@@ -399,8 +403,9 @@ internal sealed class HdAudioCodec
     {
         for (int poll = 0; poll < ResetPollCount; poll++)
         {
-            bool asserted = (_registers.Read16(HdAudioRegisters.CorbReadPointer) & HdAudioRegisters.CorbReadPointerReset) != 0;
-            if (asserted == set)
+            ushort pointer = _registers.Read16(HdAudioRegisters.CorbReadPointer);
+            bool reset = (pointer & HdAudioRegisters.CorbReadPointerReset) != 0;
+            if (set ? reset : (pointer & (HdAudioRegisters.CorbReadPointerReset | byte.MaxValue)) == 0)
             {
                 return true;
             }
