@@ -43,9 +43,7 @@ internal sealed class Desktop
     private readonly UiButton power;
     private readonly (string Label, Action Run)[] powerItems;
     // Kleines Auswahlmenue ueber dem Startmenue: Ein/Aus-Aktionen oder Kontextmenue einer Kachel.
-    private (string Label, Action Run)[] popup = [];
-    private UiRect popupBounds;
-    private int popupIndex;
+    private readonly UiPopupMenu popup;
     private readonly List<ApplicationEntry> matches = [];
     private readonly ApplicationEntry[] applications;
     private readonly ApplicationEntry[] pinned;
@@ -124,6 +122,7 @@ internal sealed class Desktop
         this.systemSections = systemSections ?? [];
         Preferences = new DesktopPreferences(createFiles());
         painter = new(font, glyphWidth, glyphHeight);
+        popup = new(painter);
         Windows = new WindowManager(width, height - BarHeight, height);
         applications =
         [
@@ -267,7 +266,7 @@ internal sealed class Desktop
     {
         if (!menuOpen) return false;
         menuOpen = false;
-        popup = [];
+        popup.Close();
         sceneDirty = true;
         menu.Handle(new(InputEventType.Reset));
         Windows.Reset();
@@ -366,63 +365,22 @@ internal sealed class Desktop
     private void OpenPowerMenu()
     {
         SetMenuStatus("");
-        var rows = new UiRect(0, 0, PopupWidth(powerItems), powerItems.Length * PopupRowHeight + 8);
-        OpenPopup(powerItems, power.Bounds.X + power.Bounds.Width - rows.Width, power.Bounds.Y - rows.Height - 8);
+        var (popupWidth, popupHeight) = popup.Measure(powerItems);
+        OpenPopup(powerItems, power.Bounds.X + power.Bounds.Width - popupWidth, power.Bounds.Y - popupHeight - 8);
     }
 
-    private int PopupRowHeight => glyphHeight + 20;
-
-    private int PopupWidth((string Label, Action Run)[] items)
-    {
-        int longest = 0;
-        foreach (var item in items) longest = Math.Max(longest, item.Label.Length);
-        return Math.Max(200, longest * glyphWidth + 40);
-    }
-
+    // Das Menue darf ueber Fenster und Startmenue ragen, aber nicht in die Taskleiste.
     private void OpenPopup((string Label, Action Run)[] items, int x, int y)
     {
-        int popupWidth = PopupWidth(items), popupHeight = items.Length * PopupRowHeight + 8;
-        popupBounds = new(Math.Clamp(x, 0, Math.Max(0, width - popupWidth)), Math.Clamp(y, 0, Math.Max(0, height - BarHeight - popupHeight)),
-            popupWidth, popupHeight);
-        popup = items;
-        popupIndex = 0;
+        popup.Open(items, x, y, new(0, 0, width, height - BarHeight));
         sceneDirty = true;
     }
 
     private bool ClosePopup()
     {
-        if (popup.Length == 0) return false;
-        popup = [];
+        if (!popup.Close()) return false;
         sceneDirty = true;
         return true;
-    }
-
-    private void HandlePopup(InputEvent value)
-    {
-        if (value.Type == InputEventType.KeyDown)
-        {
-            if (value.KeyCode == (byte)PhysicalKey.Up) popupIndex = (popupIndex + popup.Length - 1) % popup.Length;
-            else if (value.KeyCode == (byte)PhysicalKey.Down) popupIndex = (popupIndex + 1) % popup.Length;
-            // Nur Enter: Leertaste liefert danach noch ein Textzeichen, das nach dem Abmelden im Anmeldefeld landen wuerde.
-            else if (value.KeyCode == (byte)PhysicalKey.Enter && !value.IsRepeat) RunPopup(popupIndex);
-            return;
-        }
-        if (value.Type != InputEventType.PointerDown) return;
-        if (value.Button == PointerButtons.Left && popupBounds.Contains(value.X, value.Y))
-        {
-            // Der 4-px-Rand oben gehoert zu keiner Zeile; ohne Pruefung runde die Division ihn auf Zeile 0.
-            int offset = value.Y - popupBounds.Y - 4;
-            if (offset >= 0 && offset / PopupRowHeight < popup.Length) RunPopup(offset / PopupRowHeight);
-            return;
-        }
-        ClosePopup();
-    }
-
-    private void RunPopup(int index)
-    {
-        var action = popup[index].Run;
-        ClosePopup();
-        action();
     }
 
     private void TogglePinned()
@@ -523,7 +481,12 @@ internal sealed class Desktop
         }
         if (menuOpen)
         {
-            if (popup.Length > 0) { HandlePopup(value); return; }
+            if (popup.Handle(value))
+            {
+                // Nur Tasten und Klicks aendern Auswahl oder Zustand; Zeigerbewegungen loesen kein neues Bild aus.
+                if (value.Type is InputEventType.KeyDown or InputEventType.PointerDown) sceneDirty = true;
+                return;
+            }
             if (value.Type == InputEventType.PointerDown && !menuBounds.Contains(value.X, value.Y)) { CloseMenu(); return; }
             if (value.Type == InputEventType.PointerDown && value.Button == PointerButtons.Right)
             {
@@ -969,7 +932,7 @@ internal sealed class Desktop
         UiPainter.RoundRect(surface, left, badgeTop, 32, 32, 16, UiPainter.Muted);
         painter.Text(surface, user.AsSpan(0, Math.Min(1, user.Length)), left + (32 - glyphWidth) / 2, badgeTop + (32 - glyphHeight) / 2, glyphWidth);
         painter.Text(surface, user, left + 44, footer + (FooterHeight - glyphHeight) / 2, power.Bounds.X - left - 56);
-        menu.Draw(surface, painter, 0, 0, popup.Length == 0);
+        menu.Draw(surface, painter, 0, 0, !popup.IsOpen);
         if (matches.Count == 0) painter.Text(surface, "Keine Programme gefunden", left + 12, appList.Bounds.Y + 12, inner - 24, UiPainter.Secondary);
         if (menuStatus.Length > 0)
         {
@@ -978,20 +941,7 @@ internal sealed class Desktop
             if (line2.Length > 0) painter.Text(surface, line2, left, HintTop + glyphHeight, inner, UiPainter.Danger);
         }
         else if (matches.Count > 0) painter.Text(surface, "Rechtsklick: auf Desktop legen", left, HintTop, inner, UiPainter.Secondary);
-        if (popup.Length > 0) RenderPopup(surface);
-    }
-
-    private void RenderPopup(PixelSurface surface)
-    {
-        var b = popupBounds;
-        UiPainter.RoundRect(surface, b.X + 3, b.Y + 6, b.Width, b.Height, 10, unchecked((int)0xff0c0f14));
-        UiPainter.RoundFrame(surface, b.X, b.Y, b.Width, b.Height, 10, 1, UiPainter.Border, UiPainter.Background);
-        for (int index = 0; index < popup.Length; index++)
-        {
-            int rowTop = b.Y + 4 + index * PopupRowHeight;
-            if (index == popupIndex) UiPainter.RoundRect(surface, b.X + 4, rowTop, b.Width - 8, PopupRowHeight, 6, UiPainter.Selection);
-            painter.Text(surface, popup[index].Label, b.X + 16, rowTop + (PopupRowHeight - glyphHeight) / 2, b.Width - 32);
-        }
+        popup.Draw(surface);
     }
 
     private bool CloseNetworkFlyout()
