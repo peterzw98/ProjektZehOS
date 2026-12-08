@@ -57,5 +57,12 @@ internal enum PageType : byte
     /// <summary>
     /// Extension of pre-existing page.
     /// </summary>
-    Extension = 128
+    Extension = 128,
+
+    /// <summary>
+    /// No page: an address between two usable regions of memory (devices, firmware, the kernel
+    /// image). Never handed out, never freed.
+    /// </summary>
+    // ZehOS patch ram-regionen, see PATCHES.md
+    Hole = 255
 }

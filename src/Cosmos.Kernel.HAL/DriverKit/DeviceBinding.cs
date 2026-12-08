@@ -37,8 +37,6 @@ public sealed partial class DeviceBinding
     /// <summary>How long teardown waits for each driver thread to exit.</summary>
     internal const uint JoinTimeoutMilliseconds = 500;
 
-    private const ulong FourGiB = 1UL << 32;
-
     /// <summary>
     /// Guards <see cref="_detaching"/> and every list below. IRQ-safe so a
     /// preemption never parks a holder while another thread spins on it.
@@ -200,7 +198,7 @@ public sealed partial class DeviceBinding
     public DmaBuffer AllocateDma(int length, int alignment)
     {
         ThrowIfNotThreadContext(nameof(AllocateDma));
-        DmaBuffer buffer = AllocateDmaCore(length, alignment) ?? throw new InvalidOperationException("No pages left for DMA memory.");
+        DmaBuffer buffer = AllocateDmaCore(length, alignment, below4GiB: false) ?? throw new InvalidOperationException("No pages left for DMA memory.");
         Record(_memory, buffer, nameof(AllocateDma));
         return buffer;
     }
@@ -220,17 +218,9 @@ public sealed partial class DeviceBinding
     public bool TryAllocateDma(int length, int alignment, DmaConstraints constraints, [NotNullWhen(true)] out DmaBuffer? buffer)
     {
         ThrowIfNotThreadContext(nameof(TryAllocateDma));
-        buffer = AllocateDmaCore(length, alignment);
+        buffer = AllocateDmaCore(length, alignment, constraints.Below4GiB);
         if (buffer is null)
         {
-            return false;
-        }
-
-        if (constraints.Below4GiB && buffer.PhysicalAddress + (ulong)length > FourGiB)
-        {
-            // No low pool exists yet: the allocator hands out what it has.
-            buffer.Release();
-            buffer = null;
             return false;
         }
 
@@ -484,7 +474,7 @@ public sealed partial class DeviceBinding
         return resource.PhysicalBase + AddressSpace.HhdmOffset;
     }
 
-    private static DmaBuffer? AllocateDmaCore(int length, int alignment)
+    private static DmaBuffer? AllocateDmaCore(int length, int alignment, bool below4GiB)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(length);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(alignment);
@@ -503,7 +493,7 @@ public sealed partial class DeviceBinding
         }
 
         ulong pageCount = (wanted + pageSize - 1) / pageSize;
-        MemoryBlock? pages = PageAllocator.AllocBlock(PageType.Unmanaged, pageCount, zero: true);
+        MemoryBlock? pages = PageAllocator.AllocBlock(PageType.Unmanaged, pageCount, zero: true, aBelow4GiB: below4GiB);
         if (pages is null)
         {
             return null;

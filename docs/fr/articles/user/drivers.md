@@ -377,7 +377,7 @@ Sur x64, `WriteCombining` est appliqué à chaque bloc de 2 Mio que la région c
 
 La mémoire [DMA](driver-concepts/dma.md) contient généralement un [anneau de descripteurs](driver-concepts/descriptor-rings.md) : un tableau fixe de descripteurs, chacun pointant vers un tampon de données, que le pilote et le périphérique se renvoient l'un à l'autre comme une file circulaire. Le pilote écrit dans un registre (le doorbell) quand il cède de nouveaux descripteurs, et le périphérique marque chacun comme terminé. Une carte réseau, par exemple, a un anneau de réception que le périphérique remplit de trames entrantes et un anneau d'émission que le pilote remplit de trames sortantes.
 
-Pour un périphérique qui n'adresse que 32 bits, `TryAllocateDma` prend une contrainte et renvoie `false` au lieu de lever une exception quand le tampon ne la respecte pas. Le kit n'a pas encore de réserve de mémoire basse : il alloue comme d'habitude et libère le tampon quand celui-ci se termine au-dessus de 4 Gio :
+Pour un périphérique qui n'adresse que 32 bits, `TryAllocateDma` prend une contrainte et renvoie `false` au lieu de lever une exception quand aucune mémoire ne la respecte. L'allocateur de pages distribue la mémoire sous 4 Gio en dernier : elle reste disponible pour ces périphériques tant qu'il y a d'autre mémoire :
 
 ```csharp
 // In Probe:

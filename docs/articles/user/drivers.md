@@ -350,7 +350,7 @@ On x64, `WriteCombining` is applied to every 2 MiB block the region covers whole
 
 [DMA](driver-concepts/dma.md) memory usually holds a [descriptor ring](driver-concepts/descriptor-rings.md): a fixed array of descriptors, each pointing at a data buffer, that the driver and the device pass back and forth as a circular queue. The driver writes a register (the doorbell) when it hands new descriptors over, and the device marks each one done. A network card, for example, has a receive ring the device fills with incoming frames and a transmit ring the driver fills with outgoing ones.
 
-For a device that only addresses 32 bits, `TryAllocateDma` takes a constraint and returns `false` instead of throwing when the buffer does not meet it. The kit has no pool of low memory yet: it allocates as usual and gives the buffer back when it ends above 4 GiB:
+For a device that only addresses 32 bits, `TryAllocateDma` takes a constraint and returns `false` instead of throwing when no memory meets it. The page allocator hands out the memory below 4 GiB last, so it stays available to such devices as long as there is other memory:
 
 ```csharp
 // In Probe:
