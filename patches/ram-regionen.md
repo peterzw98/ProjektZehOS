@@ -1,6 +1,6 @@
 # ram-regionen
 
-- **Commit:** Hash nach dem Merge nachtragen; Basis `cosmos` 847549758
+- **Commit:** Squash-Commit `87aea0553` (PR #1027); Basis `cosmos` 847549758
 - **Dateien:** `src/Cosmos.Kernel.Core/Memory/PageAllocator.cs`, `Memory/PageType.cs` (`Hole`), `Memory/GarbageCollector/GarbageCollector.Info.cs`, `Runtime/DebugLiveMemorySnapshot.cs`, `src/Cosmos.Kernel.HAL/DriverKit/DeviceBinding.cs` (`TryAllocateDma`), `src/Cosmos.Kernel.Drivers/Pci/Storage/Ahci/AhciDriver.cs`, `Pci/Audio/HdAudio/HdAudioDriver.cs`, `HdAudioRegisters.cs`, `docs/articles/user/drivers.md` und `driver-concepts/dma.md` mit den Übersetzungen `docs/fr`, `docs/zh`, `tests/Kernels/Cosmos.Kernel.Tests.Memory/Kernel.cs`
 - **Grund:** ZehOS #995. Der Seitenallokator verwaltete nur den größten zusammenhängenden Block der Speicherkarte. QEMU q35 teilt mit 4096 und 6144 MiB (mit 2560 noch nicht) den RAM in einen Block unter und einen ab 4 GiB; von 6144 MiB blieben 4095 nutzbar, von 4096 nur 2047.
 - **Lösung:**
@@ -24,3 +24,4 @@
   Mit 6144 MiB scheitern drei Tests, die einen kleinen Gast voraussetzen, auf der Basis genauso: `GC_OutOfMemory_HeapExhaustedThrows` (1 GiB darf nicht passen), `Thread_MaxStackSize_Unallocatable_StartThrows` (2 GiB) und `Mmio_HighBar_RemappedOnDemand` (legt eine BAR bei 4 GiB + 256 MiB in den RAM, auch mit 4096 MiB). Die GC-Suite braucht dort mehr als die 10 s Stillstandsgrenze des TestRunners. USB-Sticks an EHCI und OHCI gingen auf der Basis mit 4096 und 6144 MiB nicht (`Manager_ExactlyOneDevice`), mit dem Patch gehen sie. `UsbHotPlug_UnplugDetachesMount` schlug in einem von vier Läufen mit 4096 oder 6144 MiB einmal fehl: `UnregisterDevice` nimmt das Gerät vor `DetachMounts` aus der Liste, der Test fragt dazwischen ab (aus dem Code gelesen, nicht reproduziert).
 
   Nicht geprüft: VMware, echte Hardware, ARM64, Ladybird unter Last oberhalb der alten Grenze.
+- **Nachtrag** (Probe 5be8a2e3b mit allen drei Patches, baumgleich mit `cosmos` 87aea0553): VMware mit 4096 MiB und 4 vCPUs: 4028 MiB nutzbar (vorher 2714). Lasttest in ZehOS mit 6144 MiB (KVM, 1 und 4 CPUs): bis 5859 MiB belegt und jedes Wort geprüft, dazu Speichermangel bis etwa 5970 MiB und Ladybird mit rund 5,5 GiB, ohne Datenfehler oder Kernelabsturz. Mit 1 CPU stand der Desktop in 1 von 30 `cp`-Messungen über 4096 MiB 8,7 s still; Ursache offen, auch ob dieser Patch beteiligt ist (ZehOS #1034).
