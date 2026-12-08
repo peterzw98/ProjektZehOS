@@ -66,7 +66,9 @@ def peak_in(path: Path, start: int, end: int) -> int:
 def muted_ok(path: Path, start: int, end: int, seconds: float) -> bool:
     """Stumm UND gespielt: Der Abschnitt muss mindestens `seconds` Stille enthalten, sonst hat audio test nichts getan."""
     pcm, channels, rate = section(path, start, end)
-    return len(pcm) >= seconds * rate * channels * 2 and peak_in(path, start, end) <= audio_wav_check.SPITZE
+    # Das Tonende von Schritt 1 kann im QEMU-WAV-Puffer (<=4 KB) noch in diesen Abschnitt rutschen: Spitze erst ab 0,1 s pruefen.
+    skip = int(0.1 * rate) * channels * 2
+    return len(pcm) >= seconds * rate * channels * 2 and peak_in(path, start + skip, end) <= audio_wav_check.SPITZE
 
 
 def build_dsptone(work: Path, build: Path | None) -> Path:
