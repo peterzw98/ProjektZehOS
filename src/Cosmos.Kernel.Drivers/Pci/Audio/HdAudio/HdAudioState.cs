@@ -410,6 +410,17 @@ internal sealed class HdAudioState : IAudioOutput
             return RingBytes - GuardBytes;
         }
 
+        // ZehOS-Patch vmware-hda-corbrp: Ohne Interruptleitung quittiert sonst niemand den
+        // Pufferabschluss, und VMware haelt die Streamposition dann nach der ersten Periode an.
+        if (!HasLine)
+        {
+            byte status = _registers.Read8(_streamBase + HdAudioRegisters.StreamStatus);
+            if ((status & HdAudioRegisters.StreamStatusWriteClearMask) != 0)
+            {
+                _registers.Write8(_streamBase + HdAudioRegisters.StreamStatus, (byte)(status & HdAudioRegisters.StreamStatusWriteClearMask));
+            }
+        }
+
         int engine = EnginePosition();
         int queued = _writePosition - engine;
         if (queued < 0)
