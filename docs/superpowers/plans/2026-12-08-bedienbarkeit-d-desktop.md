@@ -214,7 +214,7 @@ Nach D0 laufen D1, D3, D4, D8 gleichzeitig; D2 folgt auf D1, D7 auf D5. D6 aus d
 ### D8 – Bildschirmfoto
 
 - `HandleScreenshotKey`: Strg+Alt+P (Scancode 25, ohne Wiederholung). Kopiert `scene` (ohne Zeiger), kodiert mit `BmpWriter.Encode` und schreibt über einen `FileJob` nach `<Benutzerverzeichnis>/Bildschirmfoto-JJJJMMTT-HHMMSS.bmp`; danach `Notify("Bildschirmfoto gespeichert: <Name>")` oder die Fehlermeldung. Läuft schon ein Foto, wird der Tastendruck verworfen.
-- Schritt 1: prüfen, ob `FileService` Bytes schreiben kann. Wenn nicht, `FileService.WriteBytes(path, bytes)` neben `WriteText` ergänzen, mit derselben Rechteprüfung und derselben Ersetzungslogik; vorhandene Ziele werden abgelehnt.
+- Geschrieben wird mit dem vorhandenen `FileService.WriteBytes(path, data)` (intern, `Storage/FileService.cs:562`). Schritt 1: belegen, dass es Rechte prüft wie `WriteText`; der Dateiname enthält die Sekunde, ein vorhandenes Ziel wird vorher abgelehnt statt ersetzt.
 - Speicher: ein Puffer von `Breite × Höhe × 3 + 54` Byte je Foto (1920 × 1080: rund 6,2 MB), keine dauerhafte Zuteilung.
 - Tests `BmpWriterTests`: `Encode_2x2_HeaderAndPadding` (Größe 70 Byte, `BM`, 24 Bit); `Encode_ThenWallpaperDecode_RoundTripsPixels` (3 × 2, Alpha wird deckend); `Encode_ZeroSize_Throws`.
 - Tests `DesktopScreenshotTests`: `CtrlAltP_WritesBmpIntoHome_AndNotifies`; `CtrlAltP_WhileBusy_Ignored`; `Write_Denied_NotifiesError_NoFile`; `Screenshot_ExcludesPointer`; `CtrlAltP_WhenLocked_DoesNothing`.
