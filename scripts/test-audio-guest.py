@@ -6,7 +6,7 @@ Das ISO braucht -p:ZehOSLinuxRun=true (Standard) und das oeffentliche Gegenstuec
 ohne ihn wird pkgs/audio-test/dsptone.c mit musl-gcc statisch uebersetzt (gleicher Aufruf wie pkgs/audio-test/build.sh).
 Schritte im Gast (WAV-Abschnitte ueber die Dateigroesse zwischen den Schritten, geprueft mit audio_wav_check.check):
   1. audio test                            -> 440 Hz, 0,8 s
-  2. audio volume 0, audio test            -> Abschnitt ohne Spitze ueber 1000
+  2. audio volume 0, audio test            -> Abschnitt mindestens 0,8 s lang und ohne Spitze ueber 1000 (leer = Fehlschlag)
   3. audio volume 80, audio-test installieren, dsptone -> 660 Hz, 0,8 s
   4. dsptone 2 (Eltern und Kind spielen gleichzeitig) -> Lauf endet (exit 0), Kernel bedienbar (pkg antwortet), 660 Hz
   5. shutdown endet sauber (QEMU beendet sich selbst)
@@ -61,6 +61,12 @@ def peak_in(path: Path, start: int, end: int) -> int:
     samples = array.array("h")
     samples.frombytes(pcm[:len(pcm) // 2 * 2])
     return max(map(abs, samples), default=0)
+
+
+def muted_ok(path: Path, start: int, end: int, seconds: float) -> bool:
+    """Stumm UND gespielt: Der Abschnitt muss mindestens `seconds` Stille enthalten, sonst hat audio test nichts getan."""
+    pcm, channels, rate = section(path, start, end)
+    return len(pcm) >= seconds * rate * channels * 2 and peak_in(path, start, end) <= audio_wav_check.SPITZE
 
 
 def build_dsptone(work: Path, build: Path | None) -> Path:
@@ -137,7 +143,7 @@ def main() -> int:
         guest.log("Gast beendet")
         # Nach dem Ende ist der WAV-Kopf fertig; die Abschnitte kommen aus den Groessen zwischen den Schritten.
         steps = [("1 Testton 440 Hz", lambda: tone_in(wav, marks[0], marks[1], 440, 0.8, work)),
-                 ("2 volume 0 stumm", lambda: peak_in(wav, marks[2], marks[3]) <= audio_wav_check.SPITZE),
+                 ("2 volume 0 stumm", lambda: muted_ok(wav, marks[2], marks[3], 0.8)),
                  ("3 dsptone 660 Hz", lambda: tone_in(wav, marks[4], marks[5], 660, 0.8, work)),
                  ("4 zwei dsptone 660 Hz", lambda: tone_in(wav, marks[5], marks[6], 660, 0.8, work))]
         for name, check in steps:
