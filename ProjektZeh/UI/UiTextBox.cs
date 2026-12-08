@@ -24,6 +24,21 @@ internal sealed class UiTextBox(int maximumLength, bool multiline = false, bool 
     /// <summary>Zeigt Sternchen statt des Inhalts, etwa fuer Kennwoerter.</summary>
     public bool Masked { get; set; }
 
+    // Markieren und Zwischenablage (Vertrag Bedienbarkeit G0, Verhalten in G7). Die Huelle kopiert und fuegt nichts ein.
+    /// <summary>Zeitquelle fuer den Doppelklick, wie bei UiList.</summary>
+    public Func<long> GetMilliseconds { get; set; } = () => Environment.TickCount64;
+    public bool HasSelection => buffer.HasSelection;
+    public string SelectedText => buffer.SelectedText;
+
+    /// <summary>Legt die Markierung in DesktopClipboard.Text; nichts bei Masked oder ohne Markierung.</summary>
+    public void Copy() { }
+
+    /// <summary>Copy und Entfernen der Markierung; nichts bei readOnly oder Masked.</summary>
+    public void Cut() { }
+
+    /// <summary>Fuegt DesktopClipboard.Text am Cursor ein; nichts bei readOnly.</summary>
+    public void Paste() { }
+
     public void SetText(string value)
     {
         buffer.SetText(value);

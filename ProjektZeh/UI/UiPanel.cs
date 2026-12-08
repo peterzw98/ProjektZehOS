@@ -20,6 +20,16 @@ internal sealed class UiPanel
         if (Focused == null && item.Enabled) Focus(item);
     }
 
+    /// <summary>Das Kind nimmt an Tab und Fokus des Panels teil; Zeichnen und Zeiger laufen ab G6 ueber die Ansicht
+    /// (Trefferpruefung mit Y + view.Offset - view.Bounds.Y, auch fuer das gefangene Steuerelement bei PointerMove/Up);
+    /// Draw zeichnet solche Kinder dann nicht selbst, und nach einem Fokuswechsel ruft das Panel view.ScrollTo(kind).
+    /// Vertrag Bedienbarkeit G0: Huelle, die wie Add(item) wirkt.</summary>
+    public void Add(UiControl item, UiScrollView view)
+    {
+        ArgumentNullException.ThrowIfNull(view);
+        Add(item);
+    }
+
     public void Focus(UiControl? item)
     {
         if (Focused == item) return;

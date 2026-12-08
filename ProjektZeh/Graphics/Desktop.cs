@@ -595,6 +595,20 @@ internal sealed class Desktop
         if (appList.SelectedIndex >= 0 && matches[appList.SelectedIndex].Launch()) CloseMenu();
     }
 
+    /// <summary>
+    /// Abmelden mit Rückfrage; false, wenn ein Fenster ungespeicherte Arbeit hat (dann bleibt die Sitzung) oder es keine Anmeldung gibt.
+    /// Bedienbarkeit G0: Die Rückfrage wirkt erst, wenn G1 WindowManager.RequestCloseAll füllt; G1 stellt auch den Menüeintrag
+    /// „Abmelden“ und RunPower darauf um. Bis dahin ruft diesen Weg niemand.
+    /// </summary>
+    public bool RequestLogout()
+    {
+        CloseMenu();
+        if (login == null) return false;
+        if (!Windows.RequestCloseAll()) { sceneDirty = true; return false; }
+        login.Logout();
+        return true;
+    }
+
     private void RunPower(string command)
     {
         // Die Shellbefehle haengen das Datenlaufwerk vorher aus und brechen bei Fehlern ab.

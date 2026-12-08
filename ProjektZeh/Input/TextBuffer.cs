@@ -12,6 +12,29 @@ internal sealed class TextBuffer(int maximumLength, bool multiline = false)
     public int Length => text.Length;
     public int Revision { get; private set; }
 
+    // Markierung (Vertrag Bedienbarkeit G0, Verhalten in G7): ein Anker neben dem Cursor. Die Huelle markiert nie etwas,
+    // deshalb bleibt Anchor gleich Cursor und alle bisherigen Wege verhalten sich unveraendert.
+    /// <summary>Gleich Cursor, wenn nichts markiert ist.</summary>
+    public int Anchor => Cursor;
+    public bool HasSelection => false;
+    public (int Start, int Length) Selection => (Cursor, 0);
+    public string SelectedText => "";
+
+    /// <summary>Markiert von anchor bis cursor, beide auf den Inhalt geklemmt. Huelle: ohne Wirkung.</summary>
+    public void Select(int anchor, int cursor) { }
+
+    public void ClearSelection() { }
+
+    /// <summary>true, wenn etwas entfernt wurde.</summary>
+    public bool DeleteSelection() => false;
+
+    /// <summary>Ersetzt die Markierung; kuerzt auf maximumLength; ohne Zeilenumbruch, wenn nicht mehrzeilig. Huelle: fuegt nichts ein.</summary>
+    public bool Insert(string value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        return false;
+    }
+
     public void SetText(string value)
     {
         ArgumentNullException.ThrowIfNull(value);
@@ -24,7 +47,9 @@ internal sealed class TextBuffer(int maximumLength, bool multiline = false)
 
     public void MoveTo(int position) => Cursor = Math.Clamp(position, 0, text.Length);
 
-    public bool Handle(InputEvent value)
+    /// <summary>Mit extend bleibt Anchor stehen und der Cursor wandert (Umschalt+Pfeil/Pos1/Ende); ab G7.
+    /// Ohne Markierung und ohne extend verhaelt sich Handle wie bisher (LineEditor, Terminalsuche).</summary>
+    public bool Handle(InputEvent value, bool extend = false)
     {
         if (value.Type == InputEventType.Text && !char.IsControl(value.Character)) return Insert(value.Character);
         if (value.Type != InputEventType.KeyDown || value.IsTextKey) return false;

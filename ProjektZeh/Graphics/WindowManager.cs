@@ -51,6 +51,14 @@ internal sealed class WindowManager
         else CurrentWorkspace = window.Workspace;
     }
 
+    /// <summary>
+    /// Sucht vom vordersten Fenster nach hinten das erste mit HasUnsavedWork und ruft dafür RequestClose(Window)
+    /// (holt nach vorn, stellt wieder her, wechselt die Arbeitsfläche, zeigt die Rückfrage der App); dann false.
+    /// Gibt es keines: true, und kein Fenster wird gefragt oder geschlossen.
+    /// Bedienbarkeit G0: Hülle, die nie fragt; die Suche kommt mit G1.
+    /// </summary>
+    public bool RequestCloseAll() => true;
+
     public void Resize(int width, int height, int screenHeight = 0)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(width, 800);
