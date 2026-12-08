@@ -69,6 +69,9 @@ internal sealed class Desktop
     private string menuStatus = "";
     private readonly DesktopSession? session;
     private readonly LoginScreen? login;
+    /// <summary>Einstellungen des Anmeldebildschirms (fuer die Einstellungsseite); null ohne Sitzung.</summary>
+    public LoginPreferences? LoginPreferences { get; }
+    private bool wallpaperIsLogin;
     private int generation;
     private int sequence;
     private bool menuOpen;
@@ -87,7 +90,9 @@ internal sealed class Desktop
     public SystemMetrics System { get; } = new();
     public DesktopPreferences Preferences { get; private set; }
     private bool restoreDisplay = true;
-    public bool NeedsAnimation => !menuOpen && Windows.ActiveWindow?.Application.NeedsAnimation == true;
+    // Gesperrt zeigt nur das Anmeldebild Bewegung (Muenzwurf); die Fenster sind dann geschlossen.
+    public bool NeedsAnimation => IsLocked ? login!.NeedsAnimation : !menuOpen && Windows.ActiveWindow?.Application.NeedsAnimation == true;
+    internal LoginScreen? Login => login;
 
     private sealed record ApplicationEntry(string Name, AppIcon Icon, Func<bool> Launch);
 
@@ -139,7 +144,10 @@ internal sealed class Desktop
         if (session != null)
         {
             this.session = session;
-            login = new(session, painter, width, height);
+            LoginPreferences = new LoginPreferences(session.Accounts);
+            LoginPreferences.Load();
+            login = new(session, painter, width, height, this.getUtcNow, LoginPreferences,
+                () => getNetwork == null ? null : networkStatus);
             generation = session.Identity.Generation;
         }
         // Energieaktionen wie in Windows 11 gesammelt hinter dem Ein/Aus-Symbol; Abmelden nur mit Benutzersitzung.
@@ -222,7 +230,7 @@ internal sealed class Desktop
         return OpenApplication(app.Name, AppIcon.Pong, created, 640, 400 + Window.TitleHeight, 680, 440 + Window.TitleHeight);
     }
     public bool OpenSettings() => ActivateExisting<SettingsApp>() || Windows.Count < MaximumWindows && OpenApplication("Einstellungen",
-        AppIcon.Settings, new SettingsApp(painter, Preferences, display, () => now), 640, 440, 1200, 820);
+        AppIcon.Settings, new SettingsApp(painter, Preferences, display, () => now, LoginPreferences, session?.Identity), 640, 440, 1200, 820);
     public bool OpenTaskManager() => ActivateExisting<TaskManagerApp>() || Windows.Count < MaximumWindows && OpenApplication("Taskmanager",
         AppIcon.Tasks, new TaskManagerApp(painter, Windows, System, Metrics, systemSections), 640, 440, 1200, 860);
 
@@ -270,6 +278,7 @@ internal sealed class Desktop
     {
         // Ein gehaltenes Esc darf nach der Zeigerfreigabe keinen zweiten Wechsel ausloesen.
         if (value.IsRepeat) return true;
+        if (IsLocked) return login!.HandleEscape();
         if (CloseNetworkFlyout()) return true;
         if (ClosePopup() || CloseMenu()) return true;
         if (Windows.ActiveWindow?.Application.CapturesEscape == true) { Windows.Handle(value); return true; }
@@ -717,7 +726,7 @@ internal sealed class Desktop
         if (IsLocked)
         {
             // Nur abgeschlossene Kennwortpruefungen veraendern die Anzeige; Eingaben invalidieren bereits Handle.
-            if (login!.Update()) sceneDirty = true;
+            if (login!.Update(milliseconds)) sceneDirty = true;
             SyncSession();
         }
         if (!IsLocked && restoreDisplay)
@@ -762,6 +771,7 @@ internal sealed class Desktop
         desktopIcons.Focused = false;
         ProjektZeh.Apps.DesktopClipboard.Clear();
         login!.Reset();
+        LoginPreferences!.Load();
         display?.Revert();
         Preferences = new DesktopPreferences(createFiles());
         RebuildShortcuts();
@@ -783,8 +793,11 @@ internal sealed class Desktop
             surface.ResetClip();
             if (IsLocked)
             {
-                surface.FillRectangle(0, 0, width, height, UiPainter.Background);
-                login!.Render(surface);
+                var look = LoginPreferences!.Settings;
+                UiPainter.SetTheme(look.Dark, look.Accent);
+                PrepareLoginWallpaper(look);
+                surface.DrawPixels(wallpaper, 0, 0, width, height);
+                login!.Render(surface, milliseconds);
             }
             else
             {
@@ -832,8 +845,20 @@ internal sealed class Desktop
     }
 
     // Der Hintergrund wird nur bei Aenderungen berechnet; pro Bild bleibt eine Pufferkopie.
+    private void PrepareLoginWallpaper(LoginSettings look)
+    {
+        // Eigener Schluessel: Revisionen des Anmelde- und des Benutzerhintergrunds zaehlen unabhaengig.
+        int revision = LoginPreferences!.Revision;
+        if (wallpaperIsLogin && wallpaperRevision == revision && wallpaper.Length == width * height) return;
+        if (wallpaper.Length != width * height) wallpaper = new int[width * height];
+        WallpaperImage.Create(wallpaper, width, height, look.Wallpaper, look.Dark, UiPainter.Accent);
+        wallpaperIsLogin = true;
+        wallpaperRevision = revision;
+    }
+
     private void PrepareWallpaper()
     {
+        if (wallpaperIsLogin) { wallpaperIsLogin = false; wallpaperRevision = -1; }
         if (wallpaperRevision == Preferences.Revision && wallpaper.Length == width * height) return;
         if (wallpaper.Length != width * height) wallpaper = new int[width * height];
         var settings = Preferences.Settings;

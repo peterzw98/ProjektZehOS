@@ -15,6 +15,8 @@ namespace ProjektZeh.Shell;
 internal sealed partial class ShellService
 {
     public string CurrentDirectory => files?.CurrentDirectory ?? "";
+    /// <summary>Setzt das Arbeitsverzeichnis (nach Anmeldung auf das Home, wie der login-Befehl).</summary>
+    public void ResetDirectory(string directory) => files?.ResetDirectory(directory);
     public bool ExitRequested { get; private set; }
     public string? PagerText { get; private set; }
     public void DismissPager() => PagerText = null;
