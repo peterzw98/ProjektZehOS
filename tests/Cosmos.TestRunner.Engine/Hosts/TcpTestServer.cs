@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -9,12 +10,15 @@ namespace Cosmos.TestRunner.Engine.Hosts;
 
 /// <summary>
 /// TCP test server for network testing with QEMU guests.
-/// Handles three test scenarios:
+/// Handles four test scenarios:
 /// 1. ClientConnectTest: Listens for kernel's TCP connection, receives data and echoes it back
 /// 2. ServerConnectTest: Connects to the kernel's TCP server when the kernel asks for it
 ///    (<see cref="ConnectRequest"/>), sends data, expects echo
 /// 3. CloseNoPeerFinTest: Listens for kernel's TCP connection, echoes, then deliberately
 ///    keeps its side of the connection open — the kernel's Close() must still succeed (issue #369)
+/// 4. PeerClosesFirstTest (ZehOS patch tcp-passives-fin, see PATCHES.md): on <see cref="CloseFirstMessage"/>
+///    closes its sending side and reads on until the kernel's FIN; a later connection asks for
+///    the outcome with <see cref="CloseFirstResultMessage"/>
 /// </summary>
 public class TcpTestServer : IDisposable
 {
@@ -31,6 +35,15 @@ public class TcpTestServer : IDisposable
     /// </summary>
     public const string ConnectRequest = "tcp-connect";
 
+    /// <summary>What a kernel sends to have this side close first.</summary>
+    public const string CloseFirstMessage = "COSMOS_CLOSE_FIRST";
+
+    /// <summary>
+    /// What a kernel sends to learn how the last close-first connection ended:
+    /// the number of bytes that came before its FIN, or "no FIN".
+    /// </summary>
+    public const string CloseFirstResultMessage = "COSMOS_CLOSE_RESULT";
+
     private readonly int _listenPort;
     private readonly int _connectPort;
     private readonly int _lingerPort;
@@ -41,6 +54,7 @@ public class TcpTestServer : IDisposable
     private Task? _connectTask;
     private Task? _lingerTask;
     private bool _disposed;
+    private TaskCompletionSource<string> _closeFirstResult = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>
     /// Number of connections accepted.
@@ -261,6 +275,22 @@ public class TcpTestServer : IDisposable
                     LastReceivedFromKernel = receivedData;
                     Console.WriteLine($"[TcpTestServer] Received from kernel: '{receivedData}'");
 
+                    if (receivedData == CloseFirstMessage)
+                    {
+                        string result = await CloseFirstAsync(client.Client, stream, cancellationToken);
+                        Console.WriteLine($"[TcpTestServer] Closed first, kernel answered with: {result}");
+                        _closeFirstResult.TrySetResult(result);
+                        return;
+                    }
+
+                    if (receivedData == CloseFirstResultMessage)
+                    {
+                        string result = await _closeFirstResult.Task.WaitAsync(cancellationToken);
+                        _closeFirstResult = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                        await stream.WriteAsync(Encoding.ASCII.GetBytes(result), cancellationToken);
+                        return;
+                    }
+
                     // Echo back
                     await stream.WriteAsync(buffer, 0, bytesRead, cancellationToken);
                     EchosSent++;
@@ -271,6 +301,34 @@ public class TcpTestServer : IDisposable
         catch (Exception ex)
         {
             Console.WriteLine($"[TcpTestServer] Client handler error: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Closes the sending side and reads until the kernel closes its own.
+    /// </summary>
+    /// <returns>How many bytes came before the kernel's FIN, or "no FIN" when none came within 3 s.</returns>
+    private static async Task<string> CloseFirstAsync(Socket socket, NetworkStream stream, CancellationToken cancellationToken)
+    {
+        socket.Shutdown(SocketShutdown.Send);
+
+        using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(3));
+        byte[] buffer = new byte[1024];
+        int total = 0;
+        try
+        {
+            int read;
+            while ((read = await stream.ReadAsync(buffer, timeout.Token)) > 0)
+            {
+                total += read;
+            }
+
+            return total.ToString(CultureInfo.InvariantCulture);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return "no FIN";
         }
     }
 

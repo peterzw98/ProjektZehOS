@@ -103,7 +103,9 @@ internal static class IPv6OutgoingBuffer
     /// </summary>
     private static void SendPass()
     {
-        for (int e = s_queue.Count - 1; e >= 0; e--)
+        // ZehOS patch tcp-passives-fin, see PATCHES.md: oldest first. From the
+        // back, a FIN queued behind data left before it.
+        for (int e = 0; e < s_queue.Count; e++)
         {
             Entry entry = s_queue[e];
             IPv6Packet packet = entry.Packet;
@@ -111,7 +113,7 @@ internal static class IPv6OutgoingBuffer
             if (packet.DestinationIP.IsMulticast)
             {
                 entry.Nic.Send(packet.RawData, packet.RawData.Length);
-                s_queue.RemoveAt(e);
+                s_queue.RemoveAt(e--);
                 continue;
             }
 
@@ -120,7 +122,7 @@ internal static class IPv6OutgoingBuffer
             {
                 packet.DestinationMac = neighborMac;
                 entry.Nic.Send(packet.RawData, packet.RawData.Length);
-                s_queue.RemoveAt(e);
+                s_queue.RemoveAt(e--);
                 continue;
             }
 
