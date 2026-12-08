@@ -25,12 +25,15 @@ internal sealed class LinuxDspDevice : ILinuxPollable, ILinuxStatusFlags, ILinux
     private readonly AudioMixerStream _stream;
     private int _closed;
 
-    internal LinuxDspDevice(AudioMixer mixer, AudioMixerStream stream, bool nonBlocking)
+    internal LinuxDspDevice(AudioMixer mixer, AudioMixerStream stream, bool nonBlocking, LinuxStat metadata)
     {
         _mixer = mixer;
         _stream = stream;
         NonBlocking = nonBlocking;
+        Metadata = metadata;
     }
+
+    internal LinuxStat Metadata { get; }
 
     public bool NonBlocking { get; set; }
 
