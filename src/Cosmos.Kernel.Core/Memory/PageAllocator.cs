@@ -826,7 +826,8 @@ internal static unsafe class PageAllocator
     /// <returns>The entry of the first page of the run, or <c>null</c> when the zone has none.</returns>
     private static byte* TakeRun(ref RatZone zone, ulong aPageCount)
     {
-        if (aPageCount > zone.FreePages || aPageCount >= zone.FailedRun)
+        // A request for no page fails too; noted as FailedRun it would block the whole zone.
+        if (aPageCount == 0 || aPageCount > zone.FreePages || aPageCount >= zone.FailedRun)
         {
             return null;
         }

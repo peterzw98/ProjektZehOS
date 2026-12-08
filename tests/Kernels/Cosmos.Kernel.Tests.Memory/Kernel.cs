@@ -1500,6 +1500,8 @@ public unsafe class Kernel : Sys.Kernel
         Assert.True(PageAllocator.GetPageType((void*)(0xFEC0_0000 + HhdmOffset())) == PageType.Empty, "a hole has no page type");
         Assert.True(PageAllocator.GetAllocation((void*)(0xFEC0_0000 + HhdmOffset()), out _) == PageType.Empty, "a hole is in no allocation");
 
+        // A request for no page fails and must not block the requests after it.
+        Assert.True(PageAllocator.AllocPages(PageType.Unmanaged, 0) == null, "no page, no allocation");
         void* page = PageAllocator.AllocPages(PageType.Unmanaged, 1);
         Assert.True(page != null, "page allocation must succeed");
         Assert.True(PageAllocator.OverlapsHeap(PageAllocator.VirtualToPhysical((ulong)page), 1), "an allocated page is heap");
