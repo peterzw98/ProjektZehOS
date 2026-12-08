@@ -37,6 +37,8 @@ internal sealed class TextEditorApp : IApplication
     private bool redraw;
     private bool IsSaving => saving && fileJob.IsBusy;
     public bool IsCloseRequested => allowClose;
+    // Nach "Verwerfen" schliesst das Fenster ohnehin; dann haelt es kein Abmelden mehr auf (Bedienbarkeit G1).
+    public bool HasUnsavedWork => !allowClose && (IsDirty || IsSaving);
     public bool IsDirty => !string.Equals(document.Text, savedText, StringComparison.Ordinal);
     public bool CloseConfirmationVisible => closing;
     // Das Ergebnis eines Auftrags kommt ohne Eingabe: ein Bild anfordern, statt bis zum naechsten Halbsekundentakt zu warten.

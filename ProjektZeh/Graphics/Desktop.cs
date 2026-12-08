@@ -153,7 +153,7 @@ internal sealed class Desktop
         // Energieaktionen wie in Windows 11 gesammelt hinter dem Ein/Aus-Symbol; Abmelden nur mit Benutzersitzung.
         powerItems = login == null
             ? [("Neu starten", () => RunPower("reboot")), ("Herunterfahren", () => RunPower("shutdown"))]
-            : [("Abmelden", () => { CloseMenu(); login.Logout(); }), ("Neu starten", () => RunPower("reboot")),
+            : [("Abmelden", () => RequestLogout()), ("Neu starten", () => RunPower("reboot")),
                 ("Herunterfahren", () => RunPower("shutdown"))];
         search.Submitted = LaunchSelected;
         appList.Activated = LaunchSelected;
@@ -596,9 +596,8 @@ internal sealed class Desktop
     }
 
     /// <summary>
-    /// Abmelden mit Rückfrage; false, wenn ein Fenster ungespeicherte Arbeit hat (dann bleibt die Sitzung) oder es keine Anmeldung gibt.
-    /// Bedienbarkeit G0: Die Rückfrage wirkt erst, wenn G1 WindowManager.RequestCloseAll füllt; G1 stellt auch den Menüeintrag
-    /// „Abmelden“ und RunPower darauf um. Bis dahin ruft diesen Weg niemand.
+    /// Abmelden mit Rückfrage; false, wenn ein Fenster ungespeicherte Arbeit hat (dann bleibt die Sitzung und das Fenster zeigt
+    /// seine Rückfrage) oder es keine Anmeldung gibt. Läuft vor Identity.Logout, damit der Editor noch speichern kann (GE1).
     /// </summary>
     public bool RequestLogout()
     {
@@ -611,6 +610,13 @@ internal sealed class Desktop
 
     private void RunPower(string command)
     {
+        // Erst fragen, dann vorbereiten: Die Rückfrage des Fensters ist die Meldung, das Startmenü darf sie nicht verdecken.
+        if (!Windows.RequestCloseAll())
+        {
+            CloseMenu();
+            sceneDirty = true;
+            return;
+        }
         // Die Shellbefehle haengen das Datenlaufwerk vorher aus und brechen bei Fehlern ab.
         var output = new TerminalBuffer(120);
         var shell = createShell();

@@ -54,13 +54,21 @@ internal sealed class WindowManager
     /// <summary>
     /// Sucht vom vordersten Fenster nach hinten das erste mit HasUnsavedWork und ruft dafür RequestClose(Window)
     /// (holt nach vorn, stellt wieder her, wechselt die Arbeitsfläche, zeigt die Rückfrage der App); dann false.
-    /// Gibt es keines: true, und kein Fenster wird gefragt oder geschlossen.
-    /// Bedienbarkeit G0: Hülle, die nie fragt; die Suche kommt mit G1.
+    /// Gibt es keines: true, und kein Fenster wird gefragt oder geschlossen. Andere Fenster werden nie gefragt, weil
+    /// RequestClose bei nativen Programmen das Schließen schon meldet (Bedienbarkeit GE6).
     /// </summary>
-    // Hülle ohne Instanzzugriff: bleibt Instanzmitglied, weil der Vertrag es so festlegt; G1 füllt sie und entfernt die Unterdrückung (CA1822).
-#pragma warning disable CA1822
-    public bool RequestCloseAll() => true;
-#pragma warning restore CA1822
+    public bool RequestCloseAll()
+    {
+        // Vom vordersten Fenster nach hinten, über alle Arbeitsflächen, auch minimierte Fenster.
+        for (int index = zOrder.Count - 1; index >= 0; index--)
+        {
+            Window window = zOrder[index];
+            if (!window.Application.HasUnsavedWork) continue;
+            RequestClose(window);
+            return false;
+        }
+        return true;
+    }
 
     public void Resize(int width, int height, int screenHeight = 0)
     {

@@ -233,6 +233,107 @@ public sealed class WindowManagerTests
         Assert.AreSame(otherWindow, manager.ActiveWindow);
     }
 
+    [TestMethod]
+    public void RequestCloseAll_NoUnsavedWork_ReturnsTrue_AsksNoWindow()
+    {
+        var manager = new WindowManager(400, 300);
+        var first = new GuardApp();
+        var second = new GuardApp();
+        manager.Add(new Window("Eins", 20, 30, 180, 150, first));
+        manager.Add(new Window("Zwei", 40, 50, 180, 150, second));
+        Assert.IsTrue(manager.RequestCloseAll());
+        Assert.AreEqual(2, manager.Count);
+        Assert.AreEqual(0, first.CloseRequests + second.CloseRequests);
+        Assert.AreEqual(0, first.Closes + second.Closes);
+    }
+
+    [TestMethod]
+    public void RequestCloseAll_OneUnsaved_ActivatesItAndStops()
+    {
+        var manager = new WindowManager(400, 300);
+        var back = new GuardApp { HasUnsavedWork = true };
+        var middle = new GuardApp { HasUnsavedWork = true };
+        var front = new GuardApp();
+        manager.Add(new Window("Hinten", 20, 30, 180, 150, back));
+        var middleWindow = new Window("Mitte", 40, 50, 180, 150, middle);
+        manager.Add(middleWindow);
+        manager.Add(new Window("Vorn", 60, 70, 180, 150, front));
+        Assert.IsFalse(manager.RequestCloseAll());
+        Assert.AreSame(middleWindow, manager.ActiveWindow, "Das vorderste Fenster mit Arbeit kommt nach vorn.");
+        Assert.AreEqual(1, middle.CloseRequests);
+        Assert.AreEqual(0, back.CloseRequests, "Nach dem ersten Fenster mit Arbeit wird nicht weiter gefragt.");
+        Assert.AreEqual(0, front.CloseRequests, "Fenster ohne Arbeit werden nicht gefragt.");
+        Assert.AreEqual(3, manager.Count);
+        Assert.AreEqual(0, back.Closes + middle.Closes + front.Closes);
+    }
+
+    [TestMethod]
+    public void RequestCloseAll_UnsavedOnOtherWorkspace_SwitchesWorkspace()
+    {
+        var manager = new WindowManager(400, 300);
+        var editor = new GuardApp { HasUnsavedWork = true };
+        var editorWindow = new Window("Editor", 20, 30, 180, 150, editor);
+        manager.Add(editorWindow);
+        manager.SwitchWorkspace(2);
+        manager.Add(new Window("Andere", 40, 50, 180, 150, new GuardApp()));
+        Assert.IsFalse(manager.RequestCloseAll());
+        Assert.AreEqual(0, manager.CurrentWorkspace);
+        Assert.AreSame(editorWindow, manager.ActiveWindow);
+        Assert.AreEqual(1, editor.CloseRequests);
+    }
+
+    [TestMethod]
+    public void RequestCloseAll_MinimizedUnsaved_IsRestored()
+    {
+        var manager = new WindowManager(400, 300);
+        var editor = new GuardApp { HasUnsavedWork = true };
+        var editorWindow = new Window("Editor", 20, 30, 180, 150, editor);
+        manager.Add(editorWindow);
+        manager.ToggleTask(editorWindow);
+        Assert.IsTrue(editorWindow.IsMinimized);
+        Assert.IsNull(manager.ActiveWindow);
+        Assert.IsFalse(manager.RequestCloseAll());
+        Assert.IsFalse(editorWindow.IsMinimized);
+        Assert.AreSame(editorWindow, manager.ActiveWindow);
+        Assert.AreEqual(1, editor.CloseRequests);
+    }
+
+    [TestMethod]
+    public void RequestCloseAll_NativeInFront_DirtyEditorBehind_NativeNotClosed()
+    {
+        var manager = new WindowManager(400, 300);
+        var editor = new GuardApp { HasUnsavedWork = true };
+        // Wie NativeWindowApp: RequestClose meldet dem Programm das Schliessen und liefert immer true.
+        var native = new GuardApp { ClosesOnRequest = true };
+        var editorWindow = new Window("Editor", 20, 30, 180, 150, editor);
+        manager.Add(editorWindow);
+        manager.Add(new Window("Nativ", 40, 50, 180, 150, native));
+        Assert.IsFalse(manager.RequestCloseAll());
+        Assert.AreEqual(0, native.CloseRequests, "Das native Programm darf vom Abmelden nichts erfahren.");
+        Assert.AreEqual(0, native.Closes);
+        Assert.AreEqual(2, manager.Count);
+        Assert.AreSame(editorWindow, manager.ActiveWindow);
+    }
+
+    // Rueckfrage wie der Editor: Mit Arbeit liefert RequestClose false (die App zeigt ihre Frage), sonst true.
+    private sealed class GuardApp : IApplication
+    {
+        public bool HasUnsavedWork { get; set; }
+        public bool ClosesOnRequest { get; init; }
+        public int CloseRequests { get; private set; }
+        public int Closes { get; private set; }
+        public void Start() { }
+        public void Handle(InputEvent value) { }
+        public void Update(long milliseconds) { }
+        public void Draw(PixelSurface surface, int x, int y, int width, int height, bool active) { }
+        public bool RequestClose()
+        {
+            CloseRequests++;
+            return ClosesOnRequest || !HasUnsavedWork;
+        }
+        public void Close() => Closes++;
+    }
+
     internal sealed class ProbeApp : IApplication
     {
         public readonly List<InputEvent> Events = [];
