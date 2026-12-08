@@ -934,7 +934,15 @@ public sealed class Kernel : Sys.Kernel
     {
         var started = audio.Start();
         // Das serielle Protokoll kommt als Latin-1 an, die Pruefskripte lesen UTF-8: Protokollzeilen deshalb ohne Umlaute.
-        if (started.IsOK()) systemLog.Information("Audio", $"Audiogeraet {audio.DeviceName}: 48 kHz Stereo 16 Bit, Mischer laeuft.");
+        if (started.IsOK())
+        {
+            systemLog.Information("Audio", $"Audiogeraet {audio.DeviceName}: 48 kHz Stereo 16 Bit, Mischer laeuft.");
+#if ZEHOS_LINUX_RUN
+            // AUD-3: /dev/dsp der Linux-Läufe nur mit laufender Ausgabe; ohne Gerät bleibt das Feld null (open -> -ENODEV),
+            // sonst blockierte write auf einem Mischer, den niemand liest.
+            Runtime.CosmosLinuxRun.Audio = audio.Mixer;
+#endif
+        }
         else if (started.Code == ResultCode.NotFound) systemLog.Warning("Audio", "Kein Audiogeraet.");
         else systemLog.Warning("Audio", "Audioausgabe nicht gestartet: " + started.Message.Replace("ä", "ae"));
     }
