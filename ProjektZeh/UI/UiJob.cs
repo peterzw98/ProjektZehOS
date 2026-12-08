@@ -22,6 +22,8 @@ internal sealed class UiJob(BackgroundTaskService? tasks, Func<int>? generation 
     /// <summary>Zuletzt gemeldeter Wert aus BackgroundTaskContext.Report.</summary>
     public long Progress { get; private set; }
 
+    // Huellen ohne Instanzzugriff: Sie bleiben Instanzmitglieder, weil der Vertrag sie so festlegt; G3 fuellt sie und entfernt die Unterdrueckung (CA1822).
+#pragma warning disable CA1822
     /// <summary>work laeuft auf dem Worker; danach genau einmal done oder failed aus Poll. Ohne Dienst laufen work und der Rueckruf
     /// schon in Start (wie FileJob). Fehler von Start: kein Rueckruf. name hoechstens 40 Zeichen (Grenze des Dienstes).
     /// Ausnahmen von work werden zu ResultErr.CreateFromException, Abbruch zu FileJob.Cancelled (dieselbe Instanz, keine zweite Meldung).</summary>
@@ -40,4 +42,5 @@ internal sealed class UiJob(BackgroundTaskService? tasks, Func<int>? generation 
     public void Cancel() { }
 
     public void Close() { }
+#pragma warning restore CA1822
 }

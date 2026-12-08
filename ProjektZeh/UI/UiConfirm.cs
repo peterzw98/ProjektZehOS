@@ -16,6 +16,8 @@ internal sealed class UiConfirm(UiPainter painter)
 {
     public bool IsOpen { get; private set; }
 
+    // Huellen ohne Instanzzugriff: Sie bleiben Instanzmitglieder, weil der Vertrag sie so festlegt; G5 fuellt sie und entfernt die Unterdrueckung (CA1822).
+#pragma warning disable CA1822
     /// <summary>danger faerbt den bestaetigenden Knopf mit UiPainter.Danger. Fokus liegt anfangs auf "Abbrechen".</summary>
     public void Ask(string title, string message, string confirmLabel, Action confirmed, bool danger = false)
     {
@@ -24,12 +26,15 @@ internal sealed class UiConfirm(UiPainter painter)
         ArgumentNullException.ThrowIfNull(confirmLabel);
         ArgumentNullException.ThrowIfNull(confirmed);
     }
+#pragma warning restore CA1822
 
     public void Cancel() => IsOpen = false;
 
     /// <summary>Esc = Abbrechen, Tab wechselt, Enter loest den fokussierten Knopf aus.</summary>
     public bool Handle(InputEvent value) => IsOpen;
 
+#pragma warning disable CA1822 // Huelle, siehe Ask
     /// <summary>Karte zentriert, Breite min(width - 32, max(420, 40 * GlyphWidth)), Hoehe Text + 96; die Flaeche dahinter deckend in UiPainter.Panel.</summary>
     public void Draw(PixelSurface surface, int x, int y, int width, int height, bool active) => ArgumentNullException.ThrowIfNull(surface);
+#pragma warning restore CA1822
 }

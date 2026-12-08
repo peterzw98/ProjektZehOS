@@ -16,6 +16,8 @@ internal sealed class TextBuffer(int maximumLength, bool multiline = false)
     // deshalb bleibt Anchor gleich Cursor und alle bisherigen Wege verhalten sich unveraendert.
     /// <summary>Gleich Cursor, wenn nichts markiert ist.</summary>
     public int Anchor => Cursor;
+    // Huellen ohne Instanzzugriff: Sie bleiben Instanzmitglieder, weil der Vertrag sie so festlegt; G7 fuellt sie und entfernt die Unterdrueckung (CA1822).
+#pragma warning disable CA1822
     public bool HasSelection => false;
     public (int Start, int Length) Selection => (Cursor, 0);
     public string SelectedText => "";
@@ -34,6 +36,7 @@ internal sealed class TextBuffer(int maximumLength, bool multiline = false)
         ArgumentNullException.ThrowIfNull(value);
         return false;
     }
+#pragma warning restore CA1822
 
     public void SetText(string value)
     {

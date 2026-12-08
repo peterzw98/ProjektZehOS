@@ -57,7 +57,10 @@ internal sealed class WindowManager
     /// Gibt es keines: true, und kein Fenster wird gefragt oder geschlossen.
     /// Bedienbarkeit G0: Hülle, die nie fragt; die Suche kommt mit G1.
     /// </summary>
+    // Hülle ohne Instanzzugriff: bleibt Instanzmitglied, weil der Vertrag es so festlegt; G1 füllt sie und entfernt die Unterdrückung (CA1822).
+#pragma warning disable CA1822
     public bool RequestCloseAll() => true;
+#pragma warning restore CA1822
 
     public void Resize(int width, int height, int screenHeight = 0)
     {

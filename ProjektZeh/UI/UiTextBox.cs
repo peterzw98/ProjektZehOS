@@ -30,6 +30,8 @@ internal sealed class UiTextBox(int maximumLength, bool multiline = false, bool 
     public bool HasSelection => buffer.HasSelection;
     public string SelectedText => buffer.SelectedText;
 
+    // Huellen ohne Instanzzugriff: Sie bleiben Instanzmitglieder, weil der Vertrag sie so festlegt; G7 fuellt sie und entfernt die Unterdrueckung (CA1822).
+#pragma warning disable CA1822
     /// <summary>Legt die Markierung in DesktopClipboard.Text; nichts bei Masked oder ohne Markierung.</summary>
     public void Copy() { }
 
@@ -38,6 +40,7 @@ internal sealed class UiTextBox(int maximumLength, bool multiline = false, bool 
 
     /// <summary>Fuegt DesktopClipboard.Text am Cursor ein; nichts bei readOnly.</summary>
     public void Paste() { }
+#pragma warning restore CA1822
 
     public void SetText(string value)
     {

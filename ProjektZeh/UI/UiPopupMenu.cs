@@ -17,8 +17,11 @@ internal sealed class UiPopupMenu(UiPainter painter)
     public bool IsOpen { get; private set; }
     public UiRect Bounds { get; private set; }
 
+    // Huellen ohne Instanzzugriff: Sie bleiben Instanzmitglieder, weil der Vertrag sie so festlegt; G2 fuellt sie und entfernt die Unterdrueckung (CA1822).
+#pragma warning disable CA1822
     /// <summary>Oeffnet bei (x, y), in area hineingeschoben. Breite max(200, laengste Beschriftung * GlyphWidth + 40), Zeile GlyphHeight + 20, Rand 4.</summary>
     public void Open((string Label, Action Run)[] items, int x, int y, UiRect area) => ArgumentNullException.ThrowIfNull(items);
+#pragma warning restore CA1822
 
     /// <summary>Groesse, die Open fuer diese Eintraege verwendet (zum Ausrichten ueber einem Knopf).</summary>
     public (int Width, int Height) Measure((string Label, Action Run)[] items)
@@ -42,5 +45,7 @@ internal sealed class UiPopupMenu(UiPainter painter)
     /// (auch Text, PointerMove, KeyUp). Der Besitzer zeichnet nach Open, Close und Handle neu.</summary>
     public bool Handle(InputEvent value) => IsOpen;
 
+#pragma warning disable CA1822 // Huelle, siehe Open
     public void Draw(PixelSurface surface) => ArgumentNullException.ThrowIfNull(surface);
+#pragma warning restore CA1822
 }

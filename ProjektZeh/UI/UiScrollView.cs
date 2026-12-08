@@ -15,8 +15,11 @@ internal sealed class UiScrollView : UiControl
     /// <summary>0 .. max(0, ContentHeight - Bounds.Height).</summary>
     public int Offset { get; private set; }
 
+    // Huellen ohne Instanzzugriff: Sie bleiben Instanzmitglieder, weil der Vertrag sie so festlegt; G6 fuellt sie und entfernt die Unterdrueckung (CA1822).
+#pragma warning disable CA1822
     /// <summary>Bringt item ganz ins Bild.</summary>
     public void ScrollTo(UiControl item) => ArgumentNullException.ThrowIfNull(item);
+#pragma warning restore CA1822
 
     public override void Handle(InputEvent value) { }
 

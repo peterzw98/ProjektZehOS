@@ -15,15 +15,18 @@ namespace ProjektZeh.Tests;
 [TestClass]
 public sealed class BedienbarkeitVertragTests
 {
+    // Vorlaeufer von WindowManagerTests.RequestCloseAll_NoUnsavedWork_ReturnsTrue_AsksNoWindow aus G1; G1 entfernt diesen Test,
+    // damit derselbe Fall nicht doppelt geprueft wird.
     [TestMethod]
     public void RequestCloseAll_NoUnsavedWork_ReturnsTrue_ClosesNothing()
     {
         var manager = new WindowManager(400, 300);
-        var app = new WindowManagerTests.ProbeApp();
+        var app = new CloseCountingApp();
         manager.Add(new Window("Test", 20, 30, 180, 150, app));
         Assert.IsFalse(((IApplication)app).HasUnsavedWork);
         Assert.IsTrue(manager.RequestCloseAll());
         Assert.AreEqual(1, manager.Count);
+        Assert.AreEqual(0, app.CloseRequests);
         Assert.AreEqual(0, app.Closes);
     }
 
@@ -92,5 +95,22 @@ public sealed class BedienbarkeitVertragTests
         Assert.AreEqual((1, 0), buffer.Selection);
         Assert.AreEqual("", buffer.SelectedText);
         Assert.IsFalse(buffer.DeleteSelection());
+    }
+
+    // Zaehlt auch RequestClose, das WindowManagerTests.ProbeApp ueber die Standardimplementierung beantwortet.
+    private sealed class CloseCountingApp : IApplication
+    {
+        public int CloseRequests { get; private set; }
+        public int Closes { get; private set; }
+        public void Start() { }
+        public void Handle(InputEvent value) { }
+        public void Update(long milliseconds) { }
+        public void Draw(PixelSurface surface, int x, int y, int width, int height, bool active) { }
+        public bool RequestClose()
+        {
+            CloseRequests++;
+            return true;
+        }
+        public void Close() => Closes++;
     }
 }
