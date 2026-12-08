@@ -27,6 +27,21 @@ public sealed class AccountSelfServiceTests
     private UserSession bobTerminal = null!;
     private string OldHome => Path.Combine(root, "home", "bob");
     private string NewHome => Path.Combine(root, "home", "robert");
+    private string Marker => Path.Combine(root, AccountService.RenameMarkerFile);
+    private string Settings(string home) => File.ReadAllText(Path.Combine(home, DesktopPreferences.FileName));
+
+    /// <summary>Stromausfall: Der Lauf endet an dieser Stelle, nichts danach (auch kein Zuruecknehmen) laeuft mehr.</summary>
+    private sealed class PowerLoss : Exception;
+
+    /// <summary>Neustart: neuer Dienst auf derselben Platte, Load wie beim Boot; danach meldet sich bob an.</summary>
+    private (AccountService Service, UserSession Bob) Restart(string name)
+    {
+        var restarted = NewService(root);
+        Assert.IsTrue(restarted.Load().IsOK());
+        var session = restarted.CreateSession();
+        Assert.IsTrue(restarted.PrepareLogin(session, name, BobPassword)().IsOK(), name);
+        return (restarted, session);
+    }
 
     private static AccountService NewService(string root) => new(root, new PasswordHasher(bytes => RandomNumberGenerator.Fill(bytes)));
 
@@ -69,6 +84,7 @@ public sealed class AccountSelfServiceTests
     private void AssertOldStateIntact(string before, string because)
     {
         Assert.AreEqual(before, Snapshot(), because);
+        Assert.IsFalse(File.Exists(Marker), "Vormerkung entfernt: " + because);
         Assert.IsTrue(accounts.IsReady, because);
         var reloaded = NewService(root);
         Assert.IsTrue(reloaded.Load().IsOK(), because);
@@ -333,6 +349,97 @@ public sealed class AccountSelfServiceTests
         Assert.IsNull(bob.UserId);
         Assert.AreEqual(metadata, File.ReadAllText(Path.Combine(root, AccountService.MetadataFile)), "Kontendatei unveraendert");
         Assert.AreEqual("Hallo", File.ReadAllText(Path.Combine(NewHome, "brief.txt")), "Daten erhalten");
+        // Review #1032 P2 (a): Die Vormerkung bleibt; der naechste Boot holt das Verzeichnis zurueck.
+        Assert.IsTrue(File.Exists(Marker));
+        var (restarted, session) = Restart("bob");
+        Assert.AreEqual(OldHome, restarted.OwnHome(session));
+        Assert.AreEqual("Hallo", File.ReadAllText(Path.Combine(OldHome, "brief.txt")));
+        Assert.IsFalse(Directory.Exists(NewHome));
+        Assert.IsFalse(File.Exists(Marker));
+    }
+
+    [TestMethod]
+    public void Rename_PowerLossAfterMoveBeforeSave_RestartRollsBack()
+    {
+        // Review #1032 P2 (a): Verzeichnis schon unter neuem Namen, Kontendatei noch alt.
+        string before = Snapshot();
+        accounts.MoveDirectory = (from, to) => { Directory.Move(from, to); throw new PowerLoss(); };
+        Assert.ThrowsException<PowerLoss>(() => Rename(bob, "robert"));
+        Assert.IsTrue(Directory.Exists(NewHome) && !Directory.Exists(OldHome), "Ausgangslage: Konto ohne Home");
+        StringAssert.Contains(Settings(NewHome), "image=" + NewHome + "/Bilder/bild.bmp");
+
+        var (restarted, session) = Restart("bob");
+        Assert.AreEqual(before, Snapshot(), "Verzeichnis, Daten und Hintergrundbild wie vorher");
+        Assert.IsFalse(File.Exists(Marker));
+        Assert.AreEqual(OldHome, restarted.OwnHome(session));
+        Assert.IsTrue(restarted.Access.Check(session, Path.Combine(OldHome, "brief.txt"), FilePermission.Write).IsOK());
+        // Danach geht das Umbenennen normal.
+        Assert.IsTrue(restarted.RenameSelfWork(session, "robert", BobPassword)()().IsOK());
+        Assert.AreEqual("Hallo", File.ReadAllText(Path.Combine(NewHome, "brief.txt")));
+        Assert.IsFalse(File.Exists(Marker));
+    }
+
+    [TestMethod]
+    public void Rename_PowerLossBeforeMove_RestartRestoresSettings()
+    {
+        // Schritt 1 geschrieben (Bild zeigt auf den neuen Pfad), Verzeichnis noch nicht umbenannt.
+        string before = Snapshot();
+        accounts.MoveDirectory = (_, _) => throw new PowerLoss();
+        Assert.ThrowsException<PowerLoss>(() => Rename(bob, "robert"));
+        StringAssert.Contains(Settings(OldHome), "image=" + NewHome + "/Bilder/bild.bmp");
+        Restart("bob");
+        Assert.AreEqual(before, Snapshot());
+        Assert.IsFalse(File.Exists(Marker));
+    }
+
+    [TestMethod]
+    public void Rename_PowerLossAfterSave_RestartKeepsNewName()
+    {
+        // Gespeichert, aber die Vormerkung wurde nicht mehr geloescht.
+        string id = bob.UserId!;
+        Assert.IsTrue(Rename(bob, "robert").IsOK());
+        string after = Snapshot();
+        File.WriteAllText(Marker, $"ZEHOS-RENAME-1\n{id}|bob|robert\n");
+        var restarted = NewService(root);
+        Assert.IsTrue(restarted.Load().IsOK());
+        Assert.IsFalse(File.Exists(Marker));
+        Assert.AreEqual(after, Snapshot());
+        var session = restarted.CreateSession();
+        Assert.IsTrue(restarted.PrepareLogin(session, "robert", BobPassword)().IsOK());
+        Assert.AreEqual(NewHome, restarted.OwnHome(session));
+    }
+
+    [TestMethod]
+    public void Rename_PowerLossInsideMove_BothNamesStayUntouched()
+    {
+        // Cosmos-FAT legt den neuen Eintrag vor dem Loeschen des alten an: nach Ausfall dazwischen gibt es beide Namen. Keiner wird geloescht.
+        accounts.MoveDirectory = (from, to) =>
+        {
+            Directory.CreateDirectory(to);
+            File.Copy(Path.Combine(from, "brief.txt"), Path.Combine(to, "brief.txt"));
+            throw new PowerLoss();
+        };
+        Assert.ThrowsException<PowerLoss>(() => Rename(bob, "robert"));
+        var (restarted, session) = Restart("bob");
+        Assert.AreEqual(OldHome, restarted.OwnHome(session));
+        Assert.AreEqual("Hallo", File.ReadAllText(Path.Combine(OldHome, "brief.txt")));
+        Assert.AreEqual("Hallo", File.ReadAllText(Path.Combine(NewHome, "brief.txt")));
+        Assert.IsTrue(File.Exists(Marker), "bleibt fuer den Administrator");
+        StringAssert.Contains(restarted.RenameSelfWork(session, "robert", BobPassword)()().Message, "TargetExists");
+    }
+
+    [TestMethod]
+    public void Rename_MountBelowHome_Refused()
+    {
+        // Review #1032 P2 (b): z. B. ~/Downloads eines laufenden Programms oder ein eingehaengtes Laufwerk.
+        string before = Snapshot();
+        string? asked = null;
+        accounts.MountBelow = folder => { asked = folder; return folder == OldHome ? OldHome + "/Downloads" : null; };
+        var result = Rename(bob, "robert");
+        Assert.AreEqual(OldHome, asked);
+        StringAssert.Contains(result.Message, "eingehaengt");
+        Assert.AreEqual("bob", accounts.OwnName(bob));
+        AssertOldStateIntact(before, "Mount");
     }
 
     [TestMethod]

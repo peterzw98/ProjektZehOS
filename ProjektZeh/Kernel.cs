@@ -153,6 +153,7 @@ public sealed class Kernel : Sys.Kernel
         {
             MutationBlockedReason = MutationBlockedReason,
             RenameBlockedReason = RenameBlockedReason,
+            MountBelow = MountBelow,
         };
         // Die Ersteinrichtung setzt ein tatsaechlich eingebundenes /data voraus (nicht nur eine fehlende Datei).
         accounts.IsDataMounted = () => StorageLock.Run(() => VfsManager.TryGetMount(systemPaths.AdminRoot, out _));
@@ -265,6 +266,23 @@ public sealed class Kernel : Sys.Kernel
                     return "Ein Dateiauftrag laeuft (" + task.Name + ").";
         return null;
     }
+
+    /// <summary>
+    /// Review #1032 P2 (b): erster Mountpunkt auf oder unter <paramref name="folder"/>, sonst null. Ohne Ruecksicht auf
+    /// Gross-/Kleinschreibung (FAT unter /data), im Zweifel also eher gesperrt. Cosmos ersetzt das Array bei Mountaenderungen.
+    /// </summary>
+    private static string? MountBelow(string folder) => StorageLock.Run(() =>
+    {
+        var mounts = VfsManager.Mounts;
+        for (int index = 0; index < mounts.Count; index++)
+        {
+            string point = mounts[index].MountPoint;
+            if (string.Equals(point, folder, StringComparison.OrdinalIgnoreCase) ||
+                point.StartsWith(folder + "/", StringComparison.OrdinalIgnoreCase))
+                return point;
+        }
+        return (string?)null;
+    });
 
     /// <summary>
     /// Sperrgrund vor jeder Kontenmutation (7a): mit Profilwahl zuerst deren Grund, der fuer die ganze Sitzung gilt
