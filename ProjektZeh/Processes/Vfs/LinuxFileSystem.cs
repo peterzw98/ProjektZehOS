@@ -129,8 +129,8 @@ internal sealed class LinuxFileSystem : ILinuxFileSystem, ILinuxFsStats
 
     public long Open(string path, int flags, uint mode, out ILinuxFile? file)
     {
-        long r = Open(path, flags, mode, out file, out bool zehos);
-        return zehos ? -LinuxErrno.ENODEV : r; // /dev/zehos ist keine Datei: nur der open-Aufruf legt das Gerät an (LinuxFileSyscalls.DoOpen)
+        long r = Open(path, flags, mode, out file, out LocArea device);
+        return device != LocArea.Store ? -LinuxErrno.ENODEV : r; // /dev/zehos und /dev/dsp sind keine Dateien: nur der open-Aufruf legt das Gerät an (LinuxFileSyscalls.DoOpen)
     }
 
     /// <summary>
@@ -140,13 +140,22 @@ internal sealed class LinuxFileSystem : ILinuxFileSystem, ILinuxFsStats
     internal Syscalls.ZehosDeviceHub? ZehosHub { get; set; }
 
     /// <summary>
-    /// open mit Gerätepfad: <paramref name="zehos"/> ist true, wenn der Pfad (nach Links) <c>/dev/zehos</c> ist; dann ist
-    /// <paramref name="file"/> null, und der Aufrufer legt das Gerät über <see cref="ZehosHub"/> an. So wird der Pfad nur einmal aufgelöst.
+    /// AUD-3: Mischer für <c>/dev/dsp</c>; null ohne Audiogerät, dann liefert open -ENODEV. Gesetzt beim Anlegen des Laufs, danach nur gelesen.
     /// </summary>
-    internal long Open(string path, int flags, uint mode, out ILinuxFile? file, out bool zehos)
+    internal ProjektZeh.Audio.AudioMixer? Audio { get; set; }
+
+    /// <summary>AUD-3: Name der Ströme dieses Laufs im Mischer (Paket-<c>id</c>, sonst der Programmname).</summary>
+    internal string AudioOwner { get; set; } = "linux";
+
+    /// <summary>
+    /// open mit Gerätepfad: <paramref name="device"/> ist <see cref="LocArea.DevZehos"/> oder <see cref="LocArea.DevDsp"/>, wenn der Pfad
+    /// (nach Links) <c>/dev/zehos</c> beziehungsweise <c>/dev/dsp</c> ist, sonst <see cref="LocArea.Store"/>. Dann ist <paramref name="file"/> null,
+    /// und der Aufrufer legt das Gerät über <see cref="ZehosHub"/> beziehungsweise <see cref="Audio"/> an. So wird der Pfad nur einmal aufgelöst.
+    /// </summary>
+    internal long Open(string path, int flags, uint mode, out ILinuxFile? file, out LocArea device)
     {
         file = null;
-        zehos = false;
+        device = LocArea.Store;
         if ((flags & OTmpFileFlag) != 0)
         {
             return -LinuxErrno.EOPNOTSUPP;
@@ -241,8 +250,21 @@ internal sealed class LinuxFileSystem : ILinuxFileSystem, ILinuxFsStats
                     return -LinuxErrno.ENOTDIR;
                 }
 
-                zehos = true;
+                device = LocArea.DevZehos;
                 return 0; // zählt nicht in OpenFiles: das Gerät schließt nicht über dieses Dateisystem
+            case LocArea.DevDsp:
+                if (directory || loc.MustBeDirectory)
+                {
+                    return -LinuxErrno.ENOTDIR;
+                }
+
+                if (read)
+                {
+                    return -LinuxErrno.EACCES; // nur Ausgabe (Vertrag /dev/dsp)
+                }
+
+                device = LocArea.DevDsp;
+                return 0; // wie /dev/zehos nicht in OpenFiles
             default:
                 r = OpenStore(in loc, flags, read, write, append, out file);
                 if (r < 0)
@@ -417,6 +439,7 @@ internal sealed class LinuxFileSystem : ILinuxFileSystem, ILinuxFsStats
             case LocArea.DevTty:
             case LocArea.DevZero:
             case LocArea.DevZehos:
+            case LocArea.DevDsp:
                 return -LinuxErrno.EACCES;
         }
 
@@ -466,6 +489,7 @@ internal sealed class LinuxFileSystem : ILinuxFileSystem, ILinuxFsStats
             case LocArea.DevTty:
             case LocArea.DevZero:
             case LocArea.DevZehos:
+            case LocArea.DevDsp:
                 return -LinuxErrno.ENOTDIR;
         }
 
@@ -832,8 +856,11 @@ internal sealed class LinuxFileSystem : ILinuxFileSystem, ILinuxFsStats
         LocArea.DevTty => DevStat(LinuxMode.CharDevice | DevNodeMode, 3, 0x500, 1), // makedev(5, 0)
         LocArea.DevZero => DevStat(LinuxMode.CharDevice | DevNodeMode, 4, 0x105, 1), // makedev(1, 5)
         LocArea.DevZehos => DevStat(LinuxMode.CharDevice | DevNodeMode, 5, ZehosRdev, 1),
+        LocArea.DevDsp => DspStat(),
         _ => StoreStat(loc.Path, loc.Node),
     };
+
+    internal LinuxStat DspStat() => DevStat(LinuxMode.CharDevice | DevNodeMode, 6, DspRdev, 1);
 
     internal LinuxStat DevStat(uint mode, ulong ino, ulong rdev, uint links) => new()
     {
@@ -886,12 +913,15 @@ internal sealed class LinuxFileSystem : ILinuxFileSystem, ILinuxFsStats
             h = (h ^ c) * 1099511628211UL;
         }
 
-        // 1 bis 5 gehören /dev, 0 ist kein gültiger Eintrag.
+        // 1 bis 6 gehören /dev, 0 ist kein gültiger Eintrag.
         return h < 16 ? h + 16 : h;
     }
 
     /// <summary>N3-F: Gerätenummer von <c>/dev/zehos</c>, makedev(10, 240): Hauptnummer 10 (misc), Nebennummer aus dem lokalen Bereich von Linux.</summary>
     internal const ulong ZehosRdev = 0xAF0;
+
+    /// <summary>AUD-3: Gerätenummer von <c>/dev/dsp</c>, makedev(14, 3) wie bei Linux (OSS).</summary>
+    internal const ulong DspRdev = 0xE03;
 
     internal enum LocArea
     {
@@ -901,6 +931,7 @@ internal sealed class LinuxFileSystem : ILinuxFileSystem, ILinuxFsStats
         DevTty,
         DevZero,
         DevZehos,
+        DevDsp,
     }
 
     /// <summary>Ergebnis einer Auflösung: der letzte Eintrag (vorhanden oder fehlend) und sein Elternverzeichnis.</summary>
@@ -1016,6 +1047,7 @@ internal sealed class LinuxFileSystem : ILinuxFileSystem, ILinuxFsStats
                     "tty" => LocArea.DevTty,
                     "zero" => LocArea.DevZero,
                     "zehos" => LocArea.DevZehos,
+                    "dsp" => LocArea.DevDsp,
                     _ => LocArea.Store,
                 };
                 if (area == LocArea.Store)

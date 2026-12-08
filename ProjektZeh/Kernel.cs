@@ -102,6 +102,8 @@ public sealed class Kernel : Sys.Kernel
         new(body => ThreadStarter.TryStart(body, background: true, threadClass: ThreadClass.Normal, placement: ThreadPlacement.Workers));
 #endif
     private readonly CosmosNetworkService networkService = new();
+    // AUD-2: besteht in jedem Bau, damit Shell und Desktop ihn bekommen können; gestartet wird er in Run (nicht im Recovery-Build).
+    private readonly Audio.AudioService audio = new(new Audio.AudioMixer(), new Audio.CosmosAudioOutput());
     private readonly NetworkAutoConfiguration automaticNetwork;
     private CosmosClassScheduler scheduler = null!;
     private readonly MessageDemoService messages;
@@ -192,7 +194,7 @@ public sealed class Kernel : Sys.Kernel
                 diskSpace: CosmosSystemInfo.DiskSpace, directoryEntryLimit: CosmosDirectoryEntryLimit.ForDirectory,
                 virtualSource: systemFiles.Produce, isRegularFile: CosmosSystemFiles.IsRegularFile),
             output, GetElapsedMilliseconds, systemLog, accounts, desktopIdentity, new CosmosSystemInfo(storage, VersionText, topology).Sections,
-            ListNativeApplications, () => networkService.Status, fileTasks
+            ListNativeApplications, () => networkService.Status, fileTasks, audio
 #if !ZEHOS_INSTALLER && !ZEHOS_RECOVERY
             // Muenzwurf am Anmeldebildschirm: nur im Standardbau (Recovery und Installer bekommen keinen Weg zum Ausschalten).
             , () => Power.ShutdownNow(new DiscardOutput()), CosmosSaltSource.Fill
@@ -202,11 +204,7 @@ public sealed class Kernel : Sys.Kernel
 
     private PowerShellCommands? powerCommands;
     private PowerShellCommands Power => powerCommands ??=
-#if ZEHOS_ROOT_PROFILE
         new(PreparePowerAction, Sys.Power.Reboot, Sys.Power.Shutdown, RestoreAfterPowerAction);
-#else
-        new(PreparePowerAction, Sys.Power.Reboot, Sys.Power.Shutdown);
-#endif
 
     private sealed class DiscardOutput : ITextOutput
     {
@@ -525,6 +523,7 @@ public sealed class Kernel : Sys.Kernel
             .. new TaskShellCommands(tasks, DescribeScheduler).Commands,
             .. new MessageShellCommands(messages).Commands,
             .. Power.Commands,
+            .. new AudioShellCommands(audio, text => systemLog.Information("Audio", text)).Commands,
 #if ZEHOS_ROOT_MIGRATION
             .. migration.Commands,
 #endif
@@ -716,6 +715,10 @@ public sealed class Kernel : Sys.Kernel
         // Den Netzworker teilen alle Connectoren der Paketlaeufe (LinuxInetRemote).
         LogWorkerStart("App-Netzworker", Network.CosmosAppNetworkConnector.StartWorker());
 #endif
+#if !ZEHOS_RECOVERY
+        // Braucht den laufenden Scheduler (AudioPlayback startet einen Kernelthread); ohne Gerät eine Zeile, der Boot läuft weiter.
+        StartAudio();
+#endif
 #if ZEHOS_NETWORK_PROBE
         if (!CosmosNetworkProbe.Run(tasks)) { Stop(); return; }
 #endif
@@ -725,6 +728,9 @@ public sealed class Kernel : Sys.Kernel
             Stop();
             return;
         }
+#endif
+#if ZEHOS_AUDIO_PROBE
+        CosmosAudioProbe.Run();
 #endif
 #if ZEHOS_SMP_PROBE
         if (!CosmosSmpProbe.Run())
@@ -823,6 +829,15 @@ public sealed class Kernel : Sys.Kernel
     /// <param name="reportLoss">Bekommt den Satz fuer die Shell, wenn dabei etwas verloren geht.</param>
     private ResultErr PreparePowerAction(bool force = false, Action<string>? reportLoss = null)
     {
+        // Review AUD-2 P3a: PreparePowerActionCore haelt die Audioausgabe vor dem Aushaengen an. Jeder Abbruch startet sie wieder;
+        // Resume ohne vorheriges Suspend (Verweigerung vorher) tut nichts.
+        var prepared = PreparePowerActionCore(force, reportLoss);
+        if (!prepared.IsOK()) audio.Resume();
+        return prepared;
+    }
+
+    private ResultErr PreparePowerActionCore(bool force, Action<string>? reportLoss)
+    {
         if (ShellService.HasRunningPasswordOperations)
             return ResultErr.CreateFailure(ResultCode.Failure, "Kennwortoperationen laufen noch. Energieaktion nach Abschluss erneut ausfuehren.");
 
@@ -892,6 +907,9 @@ public sealed class Kernel : Sys.Kernel
 #endif
             return revocations;
         }
+        // Zweitreview AUD-2 P3: erst nach allen Verweigerungen, sonst setzte jedes abgelehnte shutdown den Ton bis 500 ms aus.
+        // Vor dem Aushaengen, sonst spielt das Geraet den Ring weiter, falls die Energieaktion zurueckkehrt oder haengt.
+        audio.Suspend();
         ResultErr unmounted;
 #if ZEHOS_ROOT_MIGRATION
         // Nach gescheitertem Zurueckhaengen haengt /data hoechstens ueber den Lese-Wrapper; dort ist nichts zu schreiben, und
@@ -934,13 +952,15 @@ public sealed class Kernel : Sys.Kernel
         finally { storage.BeforeUnmount = hook; }
     }
 
-#if ZEHOS_ROOT_PROFILE
     /// <summary>
-    /// Cosmos kehrte aus Reboot/Shutdown zurueck: erst s_state = 0 (Reopen), dann Schreiber und Mounts wieder frei, sonst
-    /// stuende ein sauberes Kennzeichen ueber einem weiter beschriebenen Root (Spec 7b §2, Zeile 8). Legacy bleibt unveraendert.
+    /// Cosmos kehrte aus Reboot/Shutdown zurueck. In jedem Bau startet die Audioausgabe wieder (Zweitreview AUD-2 P2: sonst bliebe
+    /// sie aus und /dev/dsp haenge). Root-Profil: erst s_state = 0 (Reopen), dann Schreiber und Mounts wieder frei, sonst
+    /// stuende ein sauberes Kennzeichen ueber einem weiter beschriebenen Root (Spec 7b §2, Zeile 8). Legacy bleibt sonst unveraendert.
     /// </summary>
     private ResultErr RestoreAfterPowerAction()
     {
+        audio.Resume();
+#if ZEHOS_ROOT_PROFILE
         if (rootPower == null || layout?.RootVolume == null) return ResultErr.CreateSuccess();
         var restored = rootPower.Restore();
         if (!restored.IsOK()) systemLog.Error("Storage", restored.Message);
@@ -948,8 +968,12 @@ public sealed class Kernel : Sys.Kernel
         StartAutomaticNetwork();
 #endif
         return restored;
+#else
+        return ResultErr.CreateSuccess();
+#endif
     }
 
+#if ZEHOS_ROOT_PROFILE
     private string? RunningAppReason() => packages?.RunningPackage is { } id ? $"Paket-App {id} laeuft;"
 #if ZEHOS_LINUX_RUN
         : Runtime.CosmosLinuxRun.DataHeld ? "Linux-Programm laeuft;"
@@ -980,6 +1004,35 @@ public sealed class Kernel : Sys.Kernel
 #endif
 
 #pragma warning disable COSMOS0001
+    private void StartAudio()
+    {
+        var started = audio.Start();
+        // Das serielle Protokoll kommt als Latin-1 an, die Pruefskripte lesen UTF-8: Protokollzeilen deshalb ohne Umlaute.
+        if (started.IsOK())
+        {
+            systemLog.Information("Audio", $"Audiogeraet {audio.DeviceName}: 48 kHz Stereo 16 Bit, Mischer laeuft.");
+#if ZEHOS_LINUX_RUN
+            // AUD-3: /dev/dsp der Linux-Läufe nur mit laufender Ausgabe; ohne Gerät bleibt das Feld null (open -> -ENODEV),
+            // sonst blockierte write auf einem Mischer, den niemand liest.
+            Runtime.CosmosLinuxRun.Audio = audio.Mixer;
+#endif
+            // Review AUD-2 P2: Cosmos beendet die Wiedergabe, wenn das Geraet eine Sekunde nichts abnimmt; der Waechter startet sie neu.
+            var watchdog = ThreadStarter.TryStart(WatchAudio, background: true, placement: ThreadPlacement.Workers);
+            if (!watchdog.IsOK()) systemLog.Warning("Audio", "Audiowaechter nicht gestartet: " + watchdog.Status.Message);
+        }
+        else if (started.Code == ResultCode.NotFound) systemLog.Warning("Audio", "Kein Audiogeraet.");
+        else systemLog.Warning("Audio", "Audioausgabe nicht gestartet: " + started.Message.Replace("ä", "ae"));
+    }
+
+    private void WatchAudio()
+    {
+        while (true)
+        {
+            System.Threading.Thread.Sleep(1000);
+            if (audio.KeepPlaying() is { } message) systemLog.Warning("Audio", message);
+        }
+    }
+
     private void LogWorkerStart(string name, ResultErr started)
     {
         if (started.IsOK()) systemLog.Information("Scheduler", $"{name} gestartet.");

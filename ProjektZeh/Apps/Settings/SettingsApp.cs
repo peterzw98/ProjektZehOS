@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using ProjektZeh.Graphics;
 using ProjektZeh.Input;
 using ProjektZeh.Security;
@@ -10,8 +11,10 @@ internal sealed class SettingsApp : IApplication
 {
     public const int DisplayPage = 0;
     public const int PersonalizationPage = 1;
+    public const int SoundPage = 2;
     /// <summary>Nur in der Liste, wenn ein Administrator die Einstellungen oeffnet.</summary>
-    public const int LoginPage = 2;
+    public const int LoginPage = 3;
+    private const int MaximumOwnerRows = 6;
     private const int SidebarWidth = 320;
     private const int PreviewWidth = 192;
     private const int PreviewHeight = 108;
@@ -33,6 +36,17 @@ internal sealed class SettingsApp : IApplication
     private readonly UiButton saveGreeting;
     private string loginStatus = "";
     private bool loginError;
+    private readonly ProjektZeh.Audio.AudioService? audio;
+    internal readonly UiSlider volume = new();
+    internal readonly UiButton mute;
+    internal readonly UiButton testTone;
+    internal readonly UiSlider[] ownerVolumes = new UiSlider[MaximumOwnerRows];
+    private readonly int[] ownerIds = new int[MaximumOwnerRows];
+    private readonly string[] ownerNames = new string[MaximumOwnerRows];
+    private readonly ProjektZeh.Audio.AudioStreamInfo[] streamInfos = new ProjektZeh.Audio.AudioStreamInfo[ProjektZeh.Audio.AudioMixer.MaxStreams];
+    private int ownerCount;
+    private bool syncingSound, soundDirty, soundError;
+    private string soundStatus = "";
     private readonly UiPanel panel = new();
     private readonly UiList pages = new() { RowPadding = 12, Framed = false };
     private readonly UiList modes = new();
@@ -55,8 +69,9 @@ internal sealed class SettingsApp : IApplication
     private DisplayMode? shownMode;
 
     public SettingsApp(UiPainter painter, DesktopPreferences preferences, DisplaySettings? display, Func<long> clock,
-        LoginPreferences? loginPreferences = null, UserSession? actor = null, KontoDienst? konto = null)
+        LoginPreferences? loginPreferences = null, UserSession? actor = null, ProjektZeh.Audio.AudioService? audio = null, KontoDienst? konto = null)
     {
+        this.audio = audio;
         this.painter = painter;
         this.preferences = preferences;
         this.display = display;
@@ -65,10 +80,19 @@ internal sealed class SettingsApp : IApplication
         this.actor = actor;
         bool loginPage = loginPreferences != null && actor != null && loginPreferences.CanEdit(actor);
         hasLoginPage = loginPage;
-        var names = new System.Collections.Generic.List<string> { "Anzeige", "Personalisierung" };
+        // Reihenfolge fest: Ton vor Anmeldebildschirm (SoundPage = 2, LoginPage = 3), Konto immer zuletzt.
+        var names = new System.Collections.Generic.List<string> { "Anzeige", "Personalisierung", "Ton" };
         if (loginPage) names.Add("Anmeldebildschirm");
         if (konto != null) { kontoPage = new(painter, konto); names.Add("Konto"); }
         pages.SetItems(names.ToArray());
+        volume.Changed = _ => SoundChanged();
+        mute = new("Stumm", ToggleMute);
+        testTone = new("Testton", PlayTestTone);
+        for (int index = 0; index < ownerVolumes.Length; index++)
+        {
+            int row = index;
+            ownerVolumes[index] = new UiSlider { Changed = value => { if (!syncingSound && row < ownerCount) audio?.Mixer.SetOwnerVolume(ownerIds[row], value); } };
+        }
         loginLight = new("Hell", () => ChangeLogin(Login with { Dark = false }));
         loginDark = new("Dunkel", () => ChangeLogin(Login with { Dark = true }));
         for (int index = 0; index < loginAccents.Length; index++)
@@ -124,6 +148,10 @@ internal sealed class SettingsApp : IApplication
         foreach (var control in wallpapers) panel.Add(control);
         panel.Add(imagePath);
         panel.Add(loadImage);
+        panel.Add(volume);
+        panel.Add(mute);
+        panel.Add(testTone);
+        foreach (var control in ownerVolumes) panel.Add(control);
         foreach (var control in new UiControl[] { loginLight, loginDark, greeting, saveGreeting }) panel.Add(control);
         foreach (var control in loginAccents) panel.Add(control);
         foreach (var control in loginWallpapers) panel.Add(control);
@@ -136,6 +164,7 @@ internal sealed class SettingsApp : IApplication
 
     internal KontoPage? Konto => kontoPage;
     public int Page => pages.SelectedIndex;
+    internal void ShowPage(int page) => pages.Select(page);
     private bool OnKonto => kontoPage != null && Page == pages.Count - 1;
     private bool OnLoginPage => hasLoginPage && Page == LoginPage;
 
@@ -147,7 +176,37 @@ internal sealed class SettingsApp : IApplication
     {
         UpdateState();
         panel.Handle(value);
+        // Beim Ziehen wirkt der Wert sofort am Mischer; gespeichert wird erst nach Loslassen oder Tastendruck (eine Schreibung je Geste).
+        if (soundDirty && value.Type is not (InputEventType.PointerMove or InputEventType.PointerDown)) SaveSound();
         UpdateState();
+    }
+
+    private void ToggleMute()
+    {
+        mute.Selected = !mute.Selected;
+        SoundChanged();
+    }
+
+    private void SoundChanged()
+    {
+        if (syncingSound || audio == null) return;
+        audio.Apply(volume.Value, mute.Selected);
+        soundDirty = true;
+    }
+
+    private void SaveSound()
+    {
+        soundDirty = false;
+        var result = preferences.Apply(preferences.Settings with { Volume = volume.Value, Muted = mute.Selected });
+        soundError = !result.IsOK();
+        soundStatus = "";
+    }
+
+    private void PlayTestTone()
+    {
+        var result = audio?.PlayTestTone() ?? ProjektZeh.Shared.ResultErr.CreateFailure(ProjektZeh.Shared.ResultCode.NotFound, "Kein Audiogeraet gefunden");
+        soundError = !result.IsOK();
+        soundStatus = soundError ? "Testton fehlgeschlagen: " + result.Message : "Testton gespielt.";
     }
 
     private void Change(DesktopSettings settings) => preferences.Apply(settings);
@@ -200,7 +259,8 @@ internal sealed class SettingsApp : IApplication
             modes.Select(Array.IndexOf(display.Modes, display.Current));
             shownMode = display.Current;
         }
-        bool displayPage = Page == DisplayPage, personal = Page == PersonalizationPage, onLogin = OnLoginPage;
+        bool displayPage = Page == DisplayPage, personal = Page == PersonalizationPage, onLogin = OnLoginPage, onSound = Page == SoundPage;
+        UpdateSound(onSound);
         bool pending = display?.Pending == true;
         modes.Enabled = displayPage && display?.CanSwitch == true && !pending;
         apply.Enabled = modes.Enabled;
@@ -245,6 +305,37 @@ internal sealed class SettingsApp : IApplication
         }
     }
 
+    private bool HasDevice => audio?.IsAvailable == true;
+
+    // Regler spiegeln den gespeicherten Wert und die Mischerlautstaerke der Programme; syncingSound verhindert Rueckschreiben.
+    private void UpdateSound(bool onSound)
+    {
+        syncingSound = true;
+        if (!soundDirty)
+        {
+            volume.Value = preferences.Settings.Volume;
+            mute.Selected = preferences.Settings.Muted;
+        }
+        ownerCount = 0;
+        if (audio != null)
+        {
+            int total = Math.Min(audio.Mixer.CopyStreams(streamInfos), streamInfos.Length);
+            for (int index = 0; index < total && ownerCount < MaximumOwnerRows; index++)
+            {
+                var info = streamInfos[index];
+                // Der Testton-Strom bleibt offen und gehoert nicht in die Programmliste; ein Besitzer erscheint einmal.
+                if (info.OwnerId == ProjektZeh.Audio.AudioService.TestToneOwnerId || Array.IndexOf(ownerIds, info.OwnerId, 0, ownerCount) >= 0) continue;
+                ownerIds[ownerCount] = info.OwnerId;
+                ownerNames[ownerCount] = info.OwnerName;
+                ownerVolumes[ownerCount].Value = info.Volume;
+                ownerCount++;
+            }
+        }
+        syncingSound = false;
+        volume.Enabled = mute.Enabled = testTone.Enabled = onSound && HasDevice;
+        for (int index = 0; index < ownerVolumes.Length; index++) ownerVolumes[index].Enabled = onSound && HasDevice && index < ownerCount;
+    }
+
     public void Draw(PixelSurface surface, int x, int y, int newWidth, int newHeight, bool active)
     {
         Layout(newWidth, newHeight);
@@ -254,13 +345,15 @@ internal sealed class SettingsApp : IApplication
         surface.FillRectangle(x + SidebarWidth + 1, y, width - SidebarWidth - 1, height, UiPainter.Background);
         pages.Draw(surface, painter, x, y, active);
         int left = x + SidebarWidth + 24, inner = width - SidebarWidth - 48;
-        painter.Text(surface, Page == DisplayPage ? "Anzeige" : OnLoginPage ? "Anmeldebildschirm" : OnKonto ? "Konto" : "Personalisierung", left, y + 20, inner, UiPainter.Accent);
+        painter.Text(surface, Page == DisplayPage ? "Anzeige" : OnLoginPage ? "Anmeldebildschirm" : OnKonto ? "Konto" : Page == SoundPage ? "Ton" : "Personalisierung", left, y + 20, inner, UiPainter.Accent);
         if (Page == DisplayPage) DrawDisplay(surface, x, y, left, inner, active);
         else if (OnLoginPage) DrawLogin(surface, x, y, left, inner, active);
         else if (OnKonto) kontoPage!.Draw(surface, x, y, left - x, inner, active);
+        else if (Page == SoundPage) DrawSound(surface, x, y, left, inner, active);
         else DrawPersonalization(surface, x, y, left, inner, active);
-        bool onLogin = OnLoginPage, error = OnKonto ? kontoPage!.IsError : onLogin ? loginError : preferences.StatusIsError;
-        painter.Paragraph(surface, OnKonto ? kontoPage!.Status : onLogin ? loginStatus : preferences.Status, left, y + StatusTop, inner,
+        bool onLogin = OnLoginPage, onSound = Page == SoundPage && soundStatus.Length > 0;
+        bool error = OnKonto ? kontoPage!.IsError : onLogin ? loginError : onSound ? soundError : preferences.StatusIsError;
+        painter.Paragraph(surface, OnKonto ? kontoPage!.Status : onLogin ? loginStatus : onSound ? soundStatus : preferences.Status, left, y + StatusTop, inner,
             error ? UiPainter.Danger : UiPainter.Secondary);
     }
 
@@ -318,6 +411,56 @@ internal sealed class SettingsApp : IApplication
         painter.Text(surface, "Eigenes Bild (BMP, 24/32 Bit, max. 4 Megapixel, 16 MiB)", left, y + imagePath.Bounds.Y - line, inner, UiPainter.Secondary);
         imagePath.Draw(surface, painter, x, y, active);
         loadImage.Draw(surface, painter, x, y, active);
+    }
+
+    private void DrawSound(PixelSurface surface, int x, int y, int left, int inner, bool active)
+    {
+        int glyph = painter.GlyphWidth;
+        painter.Text(surface, HasDevice ? "Ausgabegeraet: " + audio!.DeviceName : "Kein Audiogeraet gefunden", left, y + SoundTop, inner,
+            HasDevice ? UiPainter.Foreground : UiPainter.Warning);
+        int textY = (painter.GlyphHeight + 8 - painter.GlyphHeight) / 2;
+        var tint = HasDevice ? UiPainter.Foreground : UiPainter.Secondary;
+        painter.Text(surface, "Lautstaerke", left, y + volume.Bounds.Y + textY, SoundLabelWidth, tint);
+        volume.Draw(surface, painter, x, y, active);
+        painter.Text(surface, volume.Value.ToString(CultureInfo.InvariantCulture), volume.Bounds.X + volume.Bounds.Width + 8 + x, y + volume.Bounds.Y + textY, 4 * glyph, tint);
+        mute.Draw(surface, painter, x, y, active);
+        testTone.Draw(surface, painter, x, y, active);
+        painter.Text(surface, "Programme", left, y + testTone.Bounds.Y + testTone.Bounds.Height + 4, inner, UiPainter.Secondary);
+        if (ownerCount == 0)
+        {
+            painter.Text(surface, "Kein Programm spielt gerade Ton.", left, y + ownerVolumes[0].Bounds.Y + textY, inner, UiPainter.Secondary);
+            return;
+        }
+        for (int index = 0; index < ownerCount; index++)
+        {
+            var bounds = ownerVolumes[index].Bounds;
+            painter.Text(surface, ownerNames[index], left + glyph, y + bounds.Y + textY, SoundLabelWidth - glyph, tint);
+            ownerVolumes[index].Draw(surface, painter, x, y, active);
+            painter.Text(surface, ownerVolumes[index].Value.ToString(CultureInfo.InvariantCulture), x + bounds.X + bounds.Width + 8, y + bounds.Y + textY, 4 * glyph, tint);
+        }
+    }
+
+    private int SoundLabelWidth => 12 * painter.GlyphWidth;
+    private int SoundTop => 20 + painter.GlyphHeight + 8;
+
+    // Kompakt wie die Anmeldeseite: eine Zeile je Regler, damit bei 1024x720 mit 16x32-Schrift alles ueber der Statuszeile bleibt.
+    private void LayoutSound(int left, int inner)
+    {
+        int row = painter.GlyphHeight + 8, gap = 4, glyph = painter.GlyphWidth;
+        int sliderX = left + SoundLabelWidth, sliderWidth = Math.Max(48, inner - SoundLabelWidth - 4 * glyph - 8);
+        int volumeTop = SoundTop + row + gap;
+        volume.Bounds = new(sliderX, volumeTop, sliderWidth, row);
+        int buttonTop = volumeTop + row + gap;
+        mute.Bounds = new(left, buttonTop, 5 * glyph + 24, row);
+        testTone.Bounds = new(left + mute.Bounds.Width + 12, buttonTop, 7 * glyph + 24, row);
+        int ownerTop = buttonTop + row + gap + painter.GlyphHeight + 4;
+        for (int index = 0; index < ownerVolumes.Length; index++) ownerVolumes[index].Bounds = new(sliderX, ownerTop + index * (row + gap), sliderWidth, row);
+    }
+
+    internal System.Collections.Generic.IEnumerable<UiRect> SoundControlBounds()
+    {
+        yield return volume.Bounds; yield return mute.Bounds; yield return testTone.Bounds;
+        for (int index = 0; index < Math.Max(1, ownerCount); index++) yield return ownerVolumes[index].Bounds;
     }
 
     private void DrawLogin(PixelSurface surface, int x, int y, int left, int inner, bool active)
@@ -385,6 +528,7 @@ internal sealed class SettingsApp : IApplication
         imagePath.Bounds = new(left, imageTop, inner - button - 12, control);
         loadImage.Bounds = new(left + inner - button, imageTop, button, control);
         LayoutLogin(left, inner, line, control);
+        LayoutSound(left, inner);
         kontoPage?.Layout(left, inner);
     }
 

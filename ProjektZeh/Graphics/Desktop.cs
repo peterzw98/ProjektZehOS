@@ -32,6 +32,7 @@ internal sealed class Desktop
     private readonly Func<ShellService> createShell;
     private readonly Func<FileService> createFiles;
     private readonly BackgroundTaskService? fileTasks;
+    private readonly ProjektZeh.Audio.AudioService? audio;
     private readonly DisplaySettings? display;
     private readonly TaskManagerSection[] systemSections;
     private readonly UiPainter painter;
@@ -86,6 +87,10 @@ internal sealed class Desktop
     private string? networkAddress;
     private long networkSample = -1;
     private bool networkFlyoutOpen;
+    // AUD-7: Lautstaerkefeld ueber dem Lautsprechersymbol; Wert wirkt sofort, gespeichert wird nach der Geste.
+    private bool volumeOpen, volumeDirty, volumeSyncing;
+    private readonly UiSlider volumeSlider = new();
+    private readonly UiButton volumeMute;
     public WindowManager Windows { get; }
     public DesktopMetrics Metrics { get; } = new();
     public SystemMetrics System { get; } = new();
@@ -101,9 +106,12 @@ internal sealed class Desktop
         Func<ShellService> createShell, Func<FileService> createFiles,
         DisplaySettings? display = null, TaskManagerSection[]? systemSections = null, DesktopSession? session = null,
         Func<ExternalApplication[]>? listExternal = null, Func<NetworkStatus>? getNetwork = null,
-        Func<DateTime>? getUtcNow = null, BackgroundTaskService? fileTasks = null)
+        Func<DateTime>? getUtcNow = null, BackgroundTaskService? fileTasks = null,
+        ProjektZeh.Audio.AudioService? audio = null)
     {
         this.fileTasks = fileTasks;
+        volumeMute = new("Stumm", ToggleVolumeMute);
+        this.audio = audio;
         this.getUtcNow = getUtcNow ?? (() => ProjektZeh.SystemServices.SystemClock.UtcNow);
         this.getNetwork = getNetwork;
         this.listExternal = listExternal;
@@ -124,6 +132,8 @@ internal sealed class Desktop
         this.display = display;
         this.systemSections = systemSections ?? [];
         Preferences = new DesktopPreferences(createFiles());
+        volumeSlider.Changed = value => { if (!volumeSyncing) { audio?.Apply(value, Preferences.Settings.Muted); volumeDirty = true; } };
+        ApplySavedVolume();
         painter = new(font, glyphWidth, glyphHeight);
         Windows = new WindowManager(width, height - BarHeight, height);
         applications =
@@ -231,7 +241,7 @@ internal sealed class Desktop
         return OpenApplication(app.Name, AppIcon.Pong, created, 640, 400 + Window.TitleHeight, 680, 440 + Window.TitleHeight);
     }
     public bool OpenSettings() => ActivateExisting<SettingsApp>() || Windows.Count < MaximumWindows && OpenApplication("Einstellungen",
-        AppIcon.Settings, new SettingsApp(painter, Preferences, display, () => now, LoginPreferences, session?.Identity, CreateKonto()), 640, 440, 1200, 820);
+        AppIcon.Settings, new SettingsApp(painter, Preferences, display, () => now, LoginPreferences, session?.Identity, audio, CreateKonto()), 640, 440, 1200, 820);
     /// <summary>Seite „Konto“: Arbeit laeuft ueber die Shell-Sitzung, also im Kennwort-Worker mit dessen Grenzen und Fehlertexten.</summary>
     private KontoDienst? CreateKonto()
     {
@@ -547,12 +557,24 @@ internal sealed class Desktop
             Windows.Handle(value);
             return;
         }
+        if (volumeOpen && HandleVolume(value)) return;
+        if (value.Type == InputEventType.PointerDown && SpeakerWidth > 0 && SpeakerBounds.Contains(value.X, value.Y))
+        {
+            bool wasOpen = volumeOpen;
+            CloseMenu();
+            CloseNetworkFlyout();
+            if (value.Button == PointerButtons.Right) OpenSoundSettings();
+            else if (value.Button == PointerButtons.Left && !wasOpen) OpenVolume();
+            return;
+        }
         if (value.Type == InputEventType.PointerDown)
         {
             if (getNetwork != null && value.Button == PointerButtons.Left && TrayBounds.Contains(value.X, value.Y))
             {
                 CloseMenu();
-                networkFlyoutOpen = !networkFlyoutOpen;
+                bool wasNetwork = networkFlyoutOpen;
+                CloseNetworkFlyout();
+                networkFlyoutOpen = !wasNetwork;
                 sceneDirty = true;
                 return;
             }
@@ -710,6 +732,9 @@ internal sealed class Desktop
     private int HintTop => menuBounds.Y + menuBounds.Height - FooterHeight - 12 - StatusLines * glyphHeight;
     private int ClockWidth => 5 * glyphWidth + 32;
     private int TrayWidth => getNetwork == null ? 0 : 40;
+    private int SpeakerWidth => audio?.IsAvailable == true ? 40 : 0;
+    internal UiRect SpeakerBounds => new(width - ClockWidth - TrayWidth - SpeakerWidth, height - 48, SpeakerWidth - 4, 40);
+    public UiRect VolumeBounds => new(Math.Max(8, SpeakerBounds.X + SpeakerBounds.Width - 288), height - BarHeight - 120, 288, 112);
     internal UiRect TrayBounds => new(width - ClockWidth - TrayWidth, height - 48, TrayWidth - 4, 40);
     private int FixedSlots => (1 + pinned.Length) * Slot;
     // Fensterfelder werden schmaler, bevor die Gruppe Arbeitsflaechen, Netz und Uhr erreicht (640 px, acht Terminals).
@@ -734,7 +759,7 @@ internal sealed class Desktop
     internal UiRect PinnedBounds(int index) => new(GroupLeft + (1 + index) * Slot, height - 48, Slot - 4, 40);
     internal UiRect TaskBounds(int index) => new(GroupLeft + FixedSlots + index * TaskSlot, height - 48, TaskSlot - 4, 40);
     internal UiRect PagerBounds(int index) =>
-        new(width - ClockWidth - TrayWidth - (WindowManager.WorkspaceCount - index) * PagerSlot - 8, height - 46, PagerSlot, 36);
+        new(width - ClockWidth - TrayWidth - SpeakerWidth - (WindowManager.WorkspaceCount - index) * PagerSlot - 8, height - 46, PagerSlot, 36);
 
     /// <summary>N3-F: Fensterhost für <c>/dev/zehos</c>; native Programme dieses Desktops legen ihre Fenster hier an.</summary>
     public Apps.Native.NativeWindowHost NativeWindows { get; } = new();
@@ -808,6 +833,9 @@ internal sealed class Desktop
     private bool IsLocked => session != null && session.Identity.UserId == null;
 
     // Auch ein Identitaetswechsel aus der Textshell beendet Fenster und eigene Terminalsitzungen.
+    // Gespeicherte Lautstaerke des angemeldeten Benutzers (Anmeldung und Start) auf den Mischer anwenden.
+    private void ApplySavedVolume() => audio?.Apply(Preferences.Settings.Volume, Preferences.Settings.Muted);
+
     private void SyncSession()
     {
         if (session == null || session.Identity.Generation == generation) return;
@@ -822,6 +850,8 @@ internal sealed class Desktop
         LoginPreferences!.Load();
         display?.Revert();
         Preferences = new DesktopPreferences(createFiles());
+        // Abgemeldet bleibt die Lautstaerke des letzten Benutzers, statt auf die Vorgaben des gesperrten Kontos zu fallen.
+        if (!IsLocked) ApplySavedVolume();
         RebuildShortcuts();
         wallpaperRevision = -1;
         restoreDisplay = true;
@@ -861,6 +891,7 @@ internal sealed class Desktop
                     RenderTaskbar(surface, milliseconds);
                     if (menuOpen) RenderMenu(surface);
                     if (networkFlyoutOpen) RenderNetworkFlyout(surface);
+                    if (volumeOpen) RenderVolume(surface);
                 }
             }
             if (scene.Length != width * height) scene = new int[width * height];
@@ -954,6 +985,13 @@ internal sealed class Desktop
             UiPainter.RoundRect(surface, bounds.X + (bounds.Width - dotWidth) / 2, middle - 4, dotWidth, 8, 4,
                 current ? UiPainter.Accent : Windows.CountOn(index) > 0 ? UiPainter.Secondary : UiPainter.Border);
         }
+        if (SpeakerWidth > 0)
+        {
+            var bounds = SpeakerBounds;
+            if (volumeOpen) UiPainter.RoundRect(surface, bounds.X, bounds.Y, bounds.Width, bounds.Height, 8, UiPainter.Muted);
+            AppIcons.Draw(surface, Preferences.Settings.Muted ? AppIcon.SpeakerMuted : AppIcon.Speaker, bounds.X + (bounds.Width - AppIcons.Size) / 2,
+                bounds.Y + 10, UiPainter.Foreground);
+        }
         if (getNetwork != null)
         {
             var bounds = TrayBounds;
@@ -1022,10 +1060,77 @@ internal sealed class Desktop
         }
     }
 
+    // Schliesst auch das Lautstaerkefeld; beide Ausklapper sind nie zugleich offen.
     private bool CloseNetworkFlyout()
     {
-        if (!networkFlyoutOpen) return false;
-        networkFlyoutOpen = false;
+        if (!networkFlyoutOpen && !volumeOpen) return false;
+        // Beim Schliessen waehrend des Ziehens: speichern und Ziehen beenden (PointerUp kommt nicht mehr an).
+        if (volumeOpen) { volumeSlider.Handle(new(InputEventType.Reset)); if (volumeDirty) SaveVolume(); }
+        networkFlyoutOpen = volumeOpen = false;
+        sceneDirty = true;
+        return true;
+    }
+
+    private void OpenVolume()
+    {
+        volumeSyncing = true;
+        volumeSlider.Value = Preferences.Settings.Volume;
+        volumeSyncing = false;
+        volumeMute.Selected = Preferences.Settings.Muted;
+        volumeSlider.Focused = true;
+        volumeOpen = true;
+        LayoutVolume();
+        sceneDirty = true;
+    }
+
+    private void LayoutVolume()
+    {
+        var b = VolumeBounds;
+        volumeSlider.Bounds = new(b.X + 16, b.Y + 40, b.Width - 32, 24);
+        volumeMute.Bounds = new(b.X + 16, b.Y + 72, b.Width - 32, 32);
+    }
+
+    private void ToggleVolumeMute()
+    {
+        volumeMute.Selected = !volumeMute.Selected;
+        audio?.Apply(volumeSlider.Value, volumeMute.Selected);
+        SaveVolume();
+    }
+
+    private void SaveVolume()
+    {
+        volumeDirty = false;
+        Preferences.Apply(Preferences.Settings with { Volume = volumeSlider.Value, Muted = volumeMute.Selected });
+        sceneDirty = true;
+    }
+
+    // Gibt true zurueck, wenn das Feld das Ereignis verbraucht hat; Klicks ausserhalb schliessen es und laufen weiter.
+    private bool HandleVolume(InputEvent value)
+    {
+        LayoutVolume();
+        if (value.Type is not (InputEventType.PointerDown or InputEventType.PointerUp or InputEventType.PointerMove or InputEventType.KeyDown)) return false;
+        if (value.Type == InputEventType.PointerDown && !VolumeBounds.Contains(value.X, value.Y)) return false;
+        volumeSlider.Handle(value);
+        volumeMute.Handle(value);
+        if (volumeDirty && value.Type is InputEventType.PointerUp or InputEventType.KeyDown) SaveVolume();
+        sceneDirty = true;
+        return value.Type != InputEventType.PointerMove;
+    }
+
+    private void RenderVolume(PixelSurface surface)
+    {
+        LayoutVolume();
+        var b = VolumeBounds;
+        UiPainter.RoundFrame(surface, b.X, b.Y, b.Width, b.Height, 12, 1, UiPainter.Border, UiPainter.Background);
+        painter.Text(surface, "Lautstaerke " + volumeSlider.Value, b.X + 16, b.Y + 12, b.Width - 32, UiPainter.Foreground);
+        volumeSlider.Draw(surface, painter, 0, 0, true);
+        volumeMute.Draw(surface, painter, 0, 0, true);
+    }
+
+    public bool OpenSoundSettings()
+    {
+        if (!OpenSettings()) return false;
+        (Windows.ActiveWindow?.Application as SettingsApp)?.ShowPage(SettingsApp.SoundPage);
         sceneDirty = true;
         return true;
     }

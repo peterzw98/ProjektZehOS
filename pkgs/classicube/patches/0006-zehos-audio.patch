@@ -1,0 +1,24 @@
+diff --git a/src/Core.h b/src/Core.h
+--- a/src/Core.h
++++ b/src/Core.h
+@@ -173,6 +173,7 @@
+ #define CC_AUD_BACKEND_OPENSLES 3
+ #define CC_AUD_BACKEND_NULL     4
+ #define CC_AUD_BACKEND_OS2      5
++#define CC_AUD_BACKEND_ZEHOS    6
+ 
+ #define CC_FPU_MODE_MINIMAL 1 /* Integer math funcs, no animations, no held block, flat inventory */
+ #define CC_FPU_MODE_LIMITED 2 /* Integer math funcs, no animations, no held block */
+@@ -194,11 +195,10 @@
+ 	#define CC_BUILD_ZEHOS
+ 	#define CC_BUILD_COOPTHREADED
+ 	#define CC_BUILD_NOMUSIC
+-	#define CC_BUILD_NOSOUNDS
+ 	#undef  CC_BUILD_FREETYPE
+ 	#undef  CC_BUILD_PLUGINS
+ 	#undef  CC_BUILD_RESOURCES
+-	#define DEFAULT_AUD_BACKEND CC_AUD_BACKEND_NULL
++	#define DEFAULT_AUD_BACKEND CC_AUD_BACKEND_ZEHOS
+ 	#define DEFAULT_GFX_BACKEND CC_GFX_BACKEND_SOFTGPU
+ #elif defined NXDK
+ 	/* XBox also defines _WIN32 */

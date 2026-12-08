@@ -1,11 +1,12 @@
-# ClassiCube nativ (N5-F): gleiche id wie das Wasm-Paket im Katalog v1 (1.1.0), eigene Version ab 2.0.0.
+# ClassiCube nativ (N5-F): gleiche id wie das Wasm-Paket im Katalog v1 (1.1.0), eigene Version ab 2.0.0; 2.1.0 mit Geraeuschen (AUD-9).
+# license: hoechstens 64 Zeichen (Paketformat); CC0-1.0 der Geraeusche verlangt nichts und fehlt deshalb, Text unter usr/share/licenses.
 # SoftGPU rechnet im Prozess; libzehos.c ist eingebunden (statisch), gedeutet wird nur musl dynamisch.
 # net: Mehrspieler ueber das Classic-Protokoll (N5-A); storage: maps/ und options.txt in /save (N5-B), derselbe Ordner wie v1.
 id = "classicube"
-version = "2.0.0"
+version = "2.1.0"
 release = 1
 runtime = "linux-x64-v1"
-license = "GPL-2.0-or-later AND BSD-3-Clause AND CC-BY-SA-3.0"
+license = "GPL-2.0-or-later AND BSD-3-Clause AND CC-BY-SA-3.0 AND CC-BY-3.0"
 name = "ClassiCube"
 entry = "usr/bin/classicube"
 capability = ["net", "storage"]

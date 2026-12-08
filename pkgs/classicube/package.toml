@@ -2,8 +2,19 @@
 image = "localhost/zehos-native-builder@sha256:0000000000000000000000000000000000000000000000000000000000000000"
 # Eigene Quellen; zehos.h und libzehos.c sind Kopien aus pkgs/libzehos, die Patches und Texturen Kopien aus
 # experiments/ClassiCube.Wasi (scripts/tests/test_classicube_pkg.py prueft Gleichheit).
+# SOUNDS.txt und build_sounds.py: Herkunft der Geraeusche in audio/ (AUD-8); die WAVs packt build.sh in audio/default.zip (AUD-9).
 local = ["Platform_ZehOS.c", "Window_ZehOS.c", "Measure_ZehOS.c", "mkzip.c", "zehos.h", "libzehos.c", "COPYING",
-         "char.png", "default.png", "gui.png", "icons.png", "terrain.png", "TEXTURES.txt", "CC-BY-SA-3.0.txt"]
+         "char.png", "default.png", "gui.png", "icons.png", "terrain.png", "TEXTURES.txt", "CC-BY-SA-3.0.txt",
+         "SOUNDS.txt", "build_sounds.py", "Audio_ZehOS.c", "CC0-1.0.txt",
+         "audio/dig_cloth1.wav", "audio/dig_cloth2.wav", "audio/dig_glass1.wav", "audio/dig_glass2.wav",
+         "audio/dig_grass1.wav", "audio/dig_grass2.wav", "audio/dig_gravel1.wav", "audio/dig_gravel2.wav",
+         "audio/dig_metal1.wav", "audio/dig_metal2.wav", "audio/dig_sand1.wav", "audio/dig_sand2.wav",
+         "audio/dig_snow1.wav", "audio/dig_snow2.wav", "audio/dig_stone1.wav", "audio/dig_stone2.wav",
+         "audio/dig_wood1.wav", "audio/dig_wood2.wav", "audio/step_cloth1.wav", "audio/step_cloth2.wav",
+         "audio/step_glass1.wav", "audio/step_glass2.wav", "audio/step_grass1.wav", "audio/step_grass2.wav",
+         "audio/step_gravel1.wav", "audio/step_gravel2.wav", "audio/step_metal1.wav", "audio/step_metal2.wav",
+         "audio/step_sand1.wav", "audio/step_sand2.wav", "audio/step_snow1.wav", "audio/step_snow2.wav",
+         "audio/step_stone1.wav", "audio/step_stone2.wav", "audio/step_wood1.wav", "audio/step_wood2.wav"]
 
 [[source]]
 name = "classicube-2b01bee867fe81331d0a898e7ad40a71882131de.tar.gz"

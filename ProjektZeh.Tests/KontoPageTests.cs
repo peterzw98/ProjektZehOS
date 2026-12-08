@@ -33,7 +33,7 @@ public sealed class KontoPageTests
         () => loggedOut = true);
 
     private SettingsApp App(UiPainter painter) =>
-        new(painter, new DesktopPreferences(new FileService(root)), null, () => 0, null, null, Dienst());
+        new(painter, new DesktopPreferences(new FileService(root)), null, () => 0, null, null, konto: Dienst());
 
     private static void Press(SettingsApp app, PhysicalKey key) => app.Handle(new(InputEventType.KeyDown, KeyCode: (byte)key));
 
@@ -47,8 +47,8 @@ public sealed class KontoPageTests
     private static SettingsApp OnKonto(SettingsApp app)
     {
         Press(app, PhysicalKey.Tab);
-        Press(app, PhysicalKey.Down); Press(app, PhysicalKey.Down);
-        Assert.AreEqual(2, app.Page, "Ohne Administratorseite ist Konto die dritte Seite.");
+        Press(app, PhysicalKey.Down); Press(app, PhysicalKey.Down); Press(app, PhysicalKey.Down);
+        Assert.AreEqual(3, app.Page, "Ohne Administratorseite ist Konto die vierte Seite (nach Ton).");
         return app;
     }
 

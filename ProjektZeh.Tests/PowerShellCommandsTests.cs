@@ -134,6 +134,25 @@ public sealed class PowerShellCommandsTests
         StringAssert.Contains(result.Message, "Root schreibgesperrt", StringComparison.Ordinal);
     }
 
+    // Zweitreview AUD-2 P2: Kehrt die Energieaktion zurueck, muss restore laufen (Kernel: audio.Resume in jedem Bau);
+    // ein erfolgreiches restore laesst die Fehlermeldung der Energieaktion unveraendert.
+    [DataTestMethod]
+    [DataRow("reboot")]
+    [DataRow("shutdown")]
+    public void ExecuteLine_PowerActionReturns_RestoresAndReportsReturn(string input)
+    {
+        var calls = new List<string>();
+        var shell = new ShellService(new PowerShellCommands((_, _) => ResultErr.CreateSuccess(),
+            () => calls.Add("reboot"), () => calls.Add("shutdown"),
+            () => { calls.Add("restore"); return ResultErr.CreateSuccess(); }).Commands);
+
+        var result = shell.ExecuteLine(input, new Mock<ITextOutput>().Object);
+
+        CollectionAssert.AreEqual(new[] { input, "restore" }, calls);
+        Assert.IsFalse(result.IsOK());
+        StringAssert.Contains(result.Message, "PowerActionReturned", StringComparison.Ordinal);
+    }
+
     [TestMethod]
     public void ExecuteLine_PreparationFails_DoesNotRestore()
     {
