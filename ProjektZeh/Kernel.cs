@@ -773,6 +773,16 @@ public sealed class Kernel : Sys.Kernel
     /// <param name="reportLoss">Bekommt den Satz fuer die Shell, wenn dabei etwas verloren geht.</param>
     private ResultErr PreparePowerAction(bool force = false, Action<string>? reportLoss = null)
     {
+        // Review AUD-2 P3a: vor shutdown/reboot die Audioausgabe anhalten, sonst spielt das Geraet den Ring weiter, falls die
+        // Energieaktion zurueckkehrt oder haengt. Jeder Abbruch startet sie wieder.
+        audio.Suspend();
+        var prepared = PreparePowerActionCore(force, reportLoss);
+        if (!prepared.IsOK()) audio.Resume();
+        return prepared;
+    }
+
+    private ResultErr PreparePowerActionCore(bool force, Action<string>? reportLoss)
+    {
         if (ShellService.HasRunningPasswordOperations)
             return ResultErr.CreateFailure(ResultCode.Failure, "Kennwortoperationen laufen noch. Energieaktion nach Abschluss erneut ausfuehren.");
 
@@ -891,6 +901,7 @@ public sealed class Kernel : Sys.Kernel
     /// </summary>
     private ResultErr RestoreAfterPowerAction()
     {
+        audio.Resume();
         if (rootPower == null || layout?.RootVolume == null) return ResultErr.CreateSuccess();
         var restored = rootPower.Restore();
         if (!restored.IsOK()) systemLog.Error("Storage", restored.Message);
@@ -942,9 +953,21 @@ public sealed class Kernel : Sys.Kernel
             // sonst blockierte write auf einem Mischer, den niemand liest.
             Runtime.CosmosLinuxRun.Audio = audio.Mixer;
 #endif
+            // Review AUD-2 P2: Cosmos beendet die Wiedergabe, wenn das Geraet eine Sekunde nichts abnimmt; der Waechter startet sie neu.
+            var watchdog = ThreadStarter.TryStart(WatchAudio, background: true, placement: ThreadPlacement.Workers);
+            if (!watchdog.IsOK()) systemLog.Warning("Audio", "Audiowaechter nicht gestartet: " + watchdog.Status.Message);
         }
         else if (started.Code == ResultCode.NotFound) systemLog.Warning("Audio", "Kein Audiogeraet.");
         else systemLog.Warning("Audio", "Audioausgabe nicht gestartet: " + started.Message.Replace("ä", "ae"));
+    }
+
+    private void WatchAudio()
+    {
+        while (true)
+        {
+            System.Threading.Thread.Sleep(1000);
+            if (audio.KeepPlaying() is { } message) systemLog.Warning("Audio", message);
+        }
     }
 
     private void LogWorkerStart(string name, ResultErr started)

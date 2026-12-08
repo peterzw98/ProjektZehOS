@@ -10,13 +10,23 @@ internal interface IAudioOutputDevice
     /// <summary>Name des Ausgabegeräts; null ohne Gerät.</summary>
     string? DeviceName { get; }
 
-    /// <summary>Startet die endlose Wiedergabe des Mischers. False, wenn das Gerät das Format ablehnt oder nicht startet.</summary>
+    /// <summary>
+    /// Startet die endlose Wiedergabe des Mischers; läuft sie schon, true ohne zweiten Start. False, wenn das Gerät das Format
+    /// ablehnt oder nicht startet (auch solange eine beendete Wiedergabe das Gerät noch hält).
+    /// </summary>
     bool Start(AudioMixer mixer);
+
+    /// <summary>Wahr, solange die Wiedergabe das Gerät speist. Cosmos beendet sie, wenn das Gerät eine Sekunde nichts abnimmt.</summary>
+    bool IsPlaying { get; }
+
+    /// <summary>Beendet die Wiedergabe und wartet kurz, bis das Gerät angehalten ist. False, wenn sie danach noch läuft.</summary>
+    bool Stop();
 }
 
 /// <summary>
-/// Audiodienst für Oberfläche und Shell: hält den Mischer, startet einmal beim Boot die Ausgabe und spielt den Testton.
-/// Start läuft einmal im Kernelthread; Apply und PlayTestTone dürfen aus beliebigen Threads kommen (der Mischer sperrt selbst).
+/// Audiodienst für Oberfläche und Shell: hält den Mischer, startet beim Boot die Ausgabe, hält sie am Laufen und spielt den Testton.
+/// Start, KeepPlaying, Suspend und Resume sperren <c>stateSync</c> (aus Kernel-, Wächter- und Shellthread); Apply und PlayTestTone
+/// dürfen aus beliebigen Threads kommen (der Mischer sperrt selbst).
 /// </summary>
 internal sealed class AudioService(AudioMixer mixer, IAudioOutputDevice output)
 {
@@ -30,45 +40,112 @@ internal sealed class AudioService(AudioMixer mixer, IAudioOutputDevice output)
 
     private readonly AudioMixer mixer = mixer ?? throw new ArgumentNullException(nameof(mixer));
     private readonly IAudioOutputDevice output = output ?? throw new ArgumentNullException(nameof(output));
+    // Sperrreihenfolge: toneSync vor dem lock des Mischers (PlayTestTone schreibt unter toneSync in den Mischer). stateSync steht
+    // allein: darin keine Mischer- oder Tonsperre; die Wiedergabe liest den Mischer in ihrem eigenen Thread.
     private readonly object toneSync = new();
+    private readonly object stateSync = new();
     private AudioMixerStream? toneStream;
-    private volatile bool available;
+    // wanted: die Ausgabe soll laufen (nach erfolgreichem Start, bis Suspend). suspended: Suspend hat sie für eine Energieaktion
+    // angehalten. outageReported: das aktuelle Ende ist schon protokolliert.
+    private volatile bool wanted;
+    private bool suspended, outageReported;
     private string deviceName = NoDeviceName;
 
     public AudioMixer Mixer => mixer;
 
-    /// <summary>Wahr nach einem erfolgreichen <see cref="Start"/>.</summary>
-    public bool IsAvailable => available;
+    /// <summary>Wahr, solange die gestartete Ausgabe wirklich läuft; nach einem Ende der Wiedergabe falsch bis zum Neustart.</summary>
+    public bool IsAvailable => wanted && output.IsPlaying;
 
     /// <summary>Name des laufenden Geräts oder <see cref="NoDeviceName"/>.</summary>
-    public string DeviceName => available ? deviceName : NoDeviceName;
+    public string DeviceName => IsAvailable ? deviceName : NoDeviceName;
 
-    /// <summary>Einmal beim Boot. Ohne Gerät oder bei abgelehntem Format ein Fehler mit Ursache; wirft nicht.</summary>
+    /// <summary>Beim Boot. Ohne Gerät oder bei abgelehntem Format ein Fehler mit Ursache; wirft nicht.</summary>
     public ResultErr Start()
     {
-        if (available)
-            return ResultErr.CreateSuccess();
-        try
+        lock (stateSync)
         {
-            string? name = output.DeviceName;
-            if (name is null)
-                return ResultErr.CreateFailure(ResultCode.NotFound, NoDeviceName);
-            if (!output.Start(mixer))
-                return ResultErr.CreateFailure(ResultCode.Failure, $"Audiogerät {name} startet nicht mit 48 kHz Stereo 16 Bit.");
-            deviceName = name;
-            available = true;
-            return ResultErr.CreateSuccess();
+            if (wanted && output.IsPlaying)
+                return ResultErr.CreateSuccess();
+            try
+            {
+                string? name = output.DeviceName;
+                if (name is null)
+                    return ResultErr.CreateFailure(ResultCode.NotFound, NoDeviceName);
+                if (!output.Start(mixer))
+                    return ResultErr.CreateFailure(ResultCode.Failure, $"Audiogerät {name} startet nicht mit 48 kHz Stereo 16 Bit.");
+                deviceName = name;
+                wanted = true;
+                outageReported = false;
+                return ResultErr.CreateSuccess();
+            }
+            catch (Exception exception)
+            {
+                return ResultErr.CreateFromException(exception);
+            }
         }
-        catch (Exception exception)
+    }
+
+    /// <summary>
+    /// Wächter (etwa jede Sekunde): Ist die gewollte Wiedergabe beendet (Cosmos gibt auf, wenn das Gerät eine Sekunde nichts
+    /// abnimmt), startet er sie neu; sonst hinge /dev/dsp mit vollem Ring für immer. Liefert die Protokollzeile, aber nur einmal
+    /// je Ende; ein scheiternder Neustart wird bei jedem Aufruf still wiederholt. Wirft nicht.
+    /// </summary>
+    public string? KeepPlaying()
+    {
+        lock (stateSync)
         {
-            return ResultErr.CreateFromException(exception);
+            if (!wanted || output.IsPlaying)
+                return null;
+            bool restarted;
+            try { restarted = output.Start(mixer); }
+            catch (Exception) { restarted = false; }
+            if (outageReported)
+            {
+                if (restarted) outageReported = false;
+                return null;
+            }
+            outageReported = !restarted;
+            // Ohne Umlaute: das serielle Protokoll kommt als Latin-1 an.
+            return restarted
+                ? $"Wiedergabe auf {deviceName} beendet, neu gestartet."
+                : $"Wiedergabe auf {deviceName} beendet, Neustart gescheitert; neuer Versuch je Sekunde.";
+        }
+    }
+
+    /// <summary>Vor shutdown/reboot: hält eine laufende Ausgabe an, damit das Gerät den Ring nicht weiterspielt. Wirft nicht.</summary>
+    public void Suspend()
+    {
+        lock (stateSync)
+        {
+            if (!wanted)
+                return;
+            wanted = false;
+            suspended = true;
+            try { output.Stop(); }
+            catch (Exception) { }
+        }
+    }
+
+    /// <summary>Nach abgebrochener Energieaktion: startet eine von <see cref="Suspend"/> angehaltene Ausgabe wieder. Scheitert der
+    /// Start, holt ihn <see cref="KeepPlaying"/> nach. Ohne vorheriges Suspend (Recovery, kein Gerät) geschieht nichts.</summary>
+    public void Resume()
+    {
+        lock (stateSync)
+        {
+            if (!suspended)
+                return;
+            suspended = false;
+            wanted = true;
+            outageReported = false;
+            try { output.Start(mixer); }
+            catch (Exception) { }
         }
     }
 
     /// <summary>440 Hz, eine Sekunde, Amplitude 8000 über einen eigenen Strom (Besitzer 0, „System“). Ein neuer Aufruf beginnt den Ton von vorn.</summary>
     public ResultErr PlayTestTone()
     {
-        if (!available)
+        if (!IsAvailable)
             return ResultErr.CreateFailure(ResultCode.Failure, NoDeviceName);
 
         lock (toneSync)

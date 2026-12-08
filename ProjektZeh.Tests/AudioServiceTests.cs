@@ -140,11 +140,112 @@ public sealed class AudioServiceTests
         return samples;
     }
 
+    [TestMethod]
+    public void PlaybackEnded_IsUnavailable_KeepPlayingRestartsAndReportsOnce()
+    {
+        var output = new FakeOutput("hda", accepts: true);
+        var service = new AudioService(new AudioMixer(), output);
+        service.Start();
+        Assert.IsNull(service.KeepPlaying());
+
+        // Cosmos gibt auf, wenn das Geraet eine Sekunde nichts abnimmt (Review AUD-2 P2).
+        output.EndPlayback();
+        Assert.IsFalse(service.IsAvailable);
+        Assert.AreEqual("Kein Audiogerät", service.DeviceName);
+        Assert.IsFalse(service.PlayTestTone().IsOK());
+
+        string? message = service.KeepPlaying();
+        StringAssert.Contains(message, "neu gestartet");
+        Assert.AreEqual(2, output.Starts);
+        Assert.IsTrue(service.IsAvailable);
+        Assert.IsTrue(service.PlayTestTone().IsOK());
+        Assert.IsNull(service.KeepPlaying());
+        Assert.AreEqual(2, output.Starts);
+    }
+
+    [TestMethod]
+    public void PlaybackEnded_RestartFails_ReportsOnceAndRetries()
+    {
+        var output = new FakeOutput("hda", accepts: true);
+        var service = new AudioService(new AudioMixer(), output);
+        service.Start();
+        output.EndPlayback();
+        output.Accepts = false;
+
+        StringAssert.Contains(service.KeepPlaying(), "gescheitert");
+        Assert.IsNull(service.KeepPlaying());
+        Assert.IsNull(service.KeepPlaying());
+        Assert.AreEqual(4, output.Starts);
+        Assert.IsFalse(service.IsAvailable);
+
+        // Gelingt der Versuch spaeter, still weiter; ein neues Ende wird wieder gemeldet.
+        output.Accepts = true;
+        Assert.IsNull(service.KeepPlaying());
+        Assert.IsTrue(service.IsAvailable);
+        output.EndPlayback();
+        StringAssert.Contains(service.KeepPlaying(), "neu gestartet");
+    }
+
+    [TestMethod]
+    public void KeepPlaying_WithoutStart_DoesNothing()
+    {
+        var output = new FakeOutput(null, accepts: true);
+        var service = new AudioService(new AudioMixer(), output);
+        service.Start();
+
+        Assert.IsNull(service.KeepPlaying());
+        service.Suspend();
+        service.Resume();
+        Assert.AreEqual(0, output.Starts);
+        Assert.AreEqual(0, output.Stops);
+    }
+
+    [TestMethod]
+    public void Suspend_StopsOutput_ResumeStartsAgain()
+    {
+        var output = new FakeOutput("hda", accepts: true);
+        var service = new AudioService(new AudioMixer(), output);
+        service.Start();
+
+        service.Suspend();
+        Assert.AreEqual(1, output.Stops);
+        Assert.IsFalse(service.IsAvailable);
+        // Waehrend der Energieaktion startet der Waechter nichts.
+        Assert.IsNull(service.KeepPlaying());
+        Assert.AreEqual(1, output.Starts);
+
+        service.Resume();
+        Assert.AreEqual(2, output.Starts);
+        Assert.IsTrue(service.IsAvailable);
+        // Ein zweites Resume ohne Suspend startet nichts.
+        service.Resume();
+        Assert.AreEqual(2, output.Starts);
+    }
+
+    [TestMethod]
+    public void Resume_StartFails_KeepPlayingRetries()
+    {
+        var output = new FakeOutput("hda", accepts: true);
+        var service = new AudioService(new AudioMixer(), output);
+        service.Start();
+        service.Suspend();
+        output.Accepts = false;
+
+        service.Resume();
+        Assert.IsFalse(service.IsAvailable);
+        output.Accepts = true;
+        StringAssert.Contains(service.KeepPlaying(), "neu gestartet");
+        Assert.IsTrue(service.IsAvailable);
+    }
+
     private sealed class FakeOutput(string? name, bool accepts, bool throws = false) : IAudioOutputDevice
     {
         public int Starts { get; private set; }
+        public int Stops { get; private set; }
         public AudioMixer? Started { get; private set; }
+        public bool Accepts { get; set; } = accepts;
         public string? DeviceName => name;
+        public bool IsPlaying { get; private set; }
 
         public bool Start(AudioMixer mixer)
         {
@@ -152,7 +253,17 @@ public sealed class AudioServiceTests
             if (throws)
                 throw new InvalidOperationException("Testfehler");
             Started = mixer;
-            return accepts;
+            IsPlaying = Accepts;
+            return Accepts;
         }
+
+        public bool Stop()
+        {
+            Stops++;
+            IsPlaying = false;
+            return true;
+        }
+
+        public void EndPlayback() => IsPlaying = false;
     }
 }

@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using Cosmos.Kernel.HAL.Devices.Audio;
 using Cosmos.Kernel.System.Audio;
 
@@ -17,15 +18,34 @@ internal sealed class CosmosAudioOutput : IAudioOutputDevice
 
     public string? DeviceName => AudioManager.Primary?.Name;
 
+    // Stop wartet höchstens so lange auf das Ende des Wiedergabethreads; er schläft je vollem Ring wenige Millisekunden.
+    private const int StopWaitMs = 500, StopPollMs = 10;
+
+    public bool IsPlaying => playback?.IsPlaying == true;
+
+    /// <summary>Aufrufer serialisieren (AudioService.stateSync). Eine beendete Wiedergabe wird durch eine neue ersetzt.</summary>
     public bool Start(AudioMixer mixer)
     {
         ArgumentNullException.ThrowIfNull(mixer);
-        if (playback is not null)
-            return playback.IsPlaying;
+        if (playback?.IsPlaying == true)
+            return true;
+        // Cosmos gibt das Gerät im Wiedergabethread frei, kurz bevor State wechselt; bis dahin lehnt TryStartPlayback ab.
         if (!AudioManager.TryStartPlayback(new MixerStream(mixer), null, out var started))
             return false;
         playback = started;
         return true;
+    }
+
+    public bool Stop()
+    {
+        var current = playback;
+        if (current is null)
+            return true;
+        current.Stop();
+        // AudioPlayback.Stop kehrt sofort zurück; das Gerät hält erst der Wiedergabethread an (AudioPlayer.Play, finally).
+        for (int waited = 0; current.IsPlaying && waited < StopWaitMs; waited += StopPollMs)
+            Thread.Sleep(StopPollMs);
+        return !current.IsPlaying;
     }
 
     /// <summary>Endloser Strom über dem Mischer: nie erschöpft, liefert immer den ganzen Puffer (ohne Daten Stille).</summary>
