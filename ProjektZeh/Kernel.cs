@@ -465,6 +465,7 @@ public sealed class Kernel : Sys.Kernel
             .. new TaskShellCommands(tasks, DescribeScheduler).Commands,
             .. new MessageShellCommands(messages).Commands,
             .. new PowerShellCommands(PreparePowerAction, Sys.Power.Reboot, Sys.Power.Shutdown, RestoreAfterPowerAction).Commands,
+            .. new AudioShellCommands(audio).Commands,
 #if ZEHOS_ROOT_MIGRATION
             .. migration.Commands,
 #endif
