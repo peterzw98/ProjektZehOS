@@ -706,7 +706,7 @@ Ein erster Desktoplauf je mit 1, 2 und 4 vCPUs scheiterte am Ersatzprogramm (VMw
 2. **Ladybird: „Unable to resolve host“ unter VMware** (#990). In 4 von 4 Läufen mit dem DNS der VMware-NAT scheiterten 5 bis 26 Abrufe nach 5 s, im Lauf mit `net static` und DNS `1.1.1.1` 12 (dazu 10-mal „Unable to connect“). Unter QEMU/KVM mit demselben ISO und derselben Platte 0 in 3 Läufen. Seiten erscheinen dann als „Server nicht erreichbar“ oder ohne Stil. Das Tabskript wertet das nicht als Fehler. Auffällig: `E1000EDriver` meldet unter VMware `no line, polling every 10 ms` (QEMU: `line 11`) und hat 32 Empfangsdeskriptoren. Pings vom Host verlieren einzeln und mit 10 parallelen Strömen nichts, mit 30 Strömen 35 % und mit 60 Strömen 65 %. Ein überlaufender Empfangsring ist damit naheliegend, als Ursache der DNS-Ausfälle aber nicht bewiesen. Die Nachmessung spricht für eine andere Ursache, siehe [unten](#vmware-nat-ohne-dns-fehlendes-fin-beim-passiven-schließen-990-7-dezember-2026).
 3. **`scripts/start-vmware.ps1` lieferte kein Netz** (behoben: Das Skript setzt jetzt `ethernet0.virtualDev = "e1000e"`). Ohne `ethernet0.virtualDev` wählt VMware für `other-64` die Karte `vlance`; ZehOS meldet `Adapter=0`. Mit `ethernet0.virtualDev = "e1000e"` steht das Netz (`Adapter=1`, DHCP). So liefen alle Netzzellen oben und die Installationsläufe; Desktop, Thread, SMP und Recovery liefen mit dem Profil ohne diese Zeile.
 
-**Nutzbarer Speicher unter VMware** (größter zusammenhängender Block aus dem seriellen Protokoll, Recovery-ISO, `Heap size`): 1697 von 2048 MiB, 2209 von 2560, 2720 von 3072, 2720 von 4096, 3071 von 6144. Mit dem normalen ISO und 4096 MiB sind es 2714 MiB.
+**Nutzbarer Speicher unter VMware** (größter zusammenhängender Block aus dem seriellen Protokoll, Recovery-ISO, `Heap size`): 1697 von 2048 MiB, 2209 von 2560, 2720 von 3072, 2720 von 4096, 3071 von 6144. Mit dem normalen ISO und 4096 MiB sind es 2714 MiB. Das gilt bis `smp.22`; mit dem Patch `ram-regionen` sind es bei 4096 MiB 4031 MiB (1 vCPU) und 4028 MiB (4 vCPUs).
 
 **Was Menschen noch tun müssen:**
 
@@ -720,7 +720,7 @@ Ein erster Desktoplauf je mit 1, 2 und 4 vCPUs scheiterte am Ersatzprogramm (VMw
 
 **Messung im Gast (VMware, Diagnosebau, Register und Ringe jede Sekunde).** Beim Ausfall: Controller läuft (`USBCMD=5`, `USBSTS=10`), Endpoint `Running`, keine Recovery, kein Transferfehler, im Event-Ring stehen unabgeholte Berichte, `IMAN.IP=0`, `EHB=1`, der Interruptzähler steht. VMware hat also weiter geliefert, der Gast wurde nur nicht mehr geweckt. Ein Zähler für leere Interrupts stand in den drei Läufen mit Ausfall (1 vCPU: Zug 107 und 108, 4 vCPUs: Zug 109) auf 1 und in den zwei Läufen ohne Ausfall (je 200 Züge) auf 0. EHB nach 20 s einmal von Hand gelöscht: Die wartenden Berichte kamen sofort an.
 
-**Umweg in ZehOS:** `CosmosXhciInterruptPlug` ersetzt `XhciState.OnInterrupt` und löscht EHB auch nach einem leeren Interrupt (Entscheidung in `XhciEventHandler`, Hosttest). Er gilt für jeden xHCI-Controller und kostet zwei Registerlesezugriffe je Interrupt. Vorschlag für den Branch `cosmos`: in `DrainEvents` die Bedingung zu `if (consumed || context is not null)` ändern, danach den Plug entfernen. Nicht gebaut und nicht gemessen.
+**Korrektur:** zuerst ein Plug in ZehOS (`CosmosXhciInterruptPlug`, PR #994), seit Pin `smp.23` der Cosmos-Patch `xhci-leerer-interrupt`: Der Handler schreibt die ERDP auch nach einem leeren Interrupt und leert den Ring unter der `DeviceLock`. Der Plug ist entfernt. Die Tabelle unten gilt für den Plug; der Patch steht im Abschnitt [Pin `smp.23`](#pin-3097-zehos6-smp23-ram-aus-allen-blöcken-xhci-und-tcp-fin-in-cosmos-995-996-8-dezember-2026).
 
 **Nachweis** (VMware Workstation 26.0.1, Linux, 4096 MiB, per VNC, Fenster ziehen mit 25 Schritten je Zug, meist fünf bis acht VMs zugleich):
 
@@ -745,7 +745,7 @@ Nicht geprüft: echte Maus im VMware-Fenster, VMware unter Windows, USB-Massensp
 
 **Messung im Gast** (VMware, 4 vCPUs, Leerlauf, jede Runde drei UDP-Anfragen, 17 Runden): an den Host im selben Netz 17 von 17 beantwortet, an den DNS der NAT 0, über die NAT an `1.1.1.1` 3. Die Karte zählte dabei genau die Frames, die der Treiber auslieferte. Die Kernelauflösung wiederholt eine Anfrage nach 2 s einmal; das hilft nicht, wenn die NAT nicht vermittelt.
 
-**Korrektur.** `ProjektZeh/Network/CosmosTcpClosePlug.cs` schickt beim passiven Schließen ein FIN mit ACK. Grenzen: Ein verlorenes FIN wird nicht wiederholt; schließen beide Seiten gleichzeitig, können zwei FIN hinausgehen; kommt das FIN einer Gegenstelle, die danach noch liest, mitten in einem größeren Senden, gehen dessen restliche Blöcke verloren (aus dem Code hergeleitet, nicht nachgestellt); eine VM, die hart ausgeschaltet wird, lässt ihre offenen Verbindungen weiter in der NAT zurück. Als Cosmos-Patch genügen `FIN | ACK` an den zwei Stellen mit `SendEmptyPacket(TcpFlags.FIN)` und im Zweig mit einzelnem FIN derselbe Ablauf (FIN, dann `LAST_ACK`) statt `WaitAndClose`; danach entfällt der Plug.
+**Korrektur.** Zuerst ein Plug in ZehOS (`CosmosTcpClosePlug`, PR #993), seit Pin `smp.23` der Cosmos-Patch `tcp-passives-fin`; der Plug ist entfernt. Der Patch bestätigt das FIN der Gegenstelle, geht nach `CLOSE_WAIT` und schickt genau ein FIN mit ACK, wenn der Besitzer den Socket schließt. Grenzen: Ein verlorenes FIN wird nicht wiederholt; wer den Socket nach dem Ende des Datenstroms offen lässt, hält ihn beim Vermittler in `CLOSE-WAIT` (der Plug schickte das FIN sofort); eine VM, die hart ausgeschaltet wird, lässt ihre offenen Verbindungen weiter in der NAT zurück. Schließt ZehOS zuerst, läuft in `WaitAndClose` wieder die Leerschleife von Cosmos (3 Millionen Durchläufe, Dauer nicht gemessen), die der Plug übersprang. Die Tabelle gilt für den Plug.
 
 | Prüfung | vorher | mit Korrektur |
 | --- | --- | --- |
@@ -1032,6 +1032,36 @@ Bis `3.0.97-zehos.6-smp.9` gaben die Allokationshelfer von Cosmos (`RhpNewFast`,
 ## E4.0 mit 512 MiB Gastspeicher (#927, 7. Dezember 2026)
 
 Pin `3.0.97-zehos.6-smp.22`, QEMU 10.2.2 q35 mit KVM, Probe `-p:ZehOSStorageRootProbe=true`, `test-storage-ext2-root.py --size 2 --memory 512M`, 1 und 4 CPUs: Läufe 1 bis 5 je einmal bestanden (Lauf 1 PASS=29, Lauf 2 PASS=11, Abbruch nach 0,3/2/7/20 s, Reparatur mit `e2fsck -fy` Exit 1 und danach Exit 0, Lauf 4 Image unverändert, Lauf 5 PASS=7, `e2fsck -fn` Exit 0). Davor Lauf 1 allein: 512 MiB je dreimal (die Protokolle der ersten vier gingen verloren), 384, 256 und 192 MiB je einmal, alle PASS=29. Der Fehler von `smp.10` und `smp.11` (Allokation scheitert in `g` oder `l2`) tritt nicht mehr auf. Wahrscheinliche, nicht bewiesene Ursache der Besserung: `ext2-inode-cache-evict` (#670, seit `smp.13`); die Zwischenstände wurden nicht getestet. Mindestspeicher: Für diese Probe sind 512 MiB belegt; 192 MiB sind nur im Lauf 1 bestanden und kein Produktprofil. Tabelle und Grenzen: [STORAGE_3_0_97_FINDINGS.md](STORAGE_3_0_97_FINDINGS.md#e40-mit-512-mib-auf-pin-smp22-7-dezember-2026-927). Nicht geprüft: VMware, echte Hardware, Dauerlast, größere Roots.
+
+## Pin `3.0.97-zehos.6-smp.23`: RAM aus allen Blöcken, xHCI und TCP-FIN in Cosmos (#995, #996, 8. Dezember 2026)
+
+Cosmos `87aea0553` (cosmos PRs #1025, #1026 und #1027) bringt gegenüber `smp.22` drei Patches. Die Messungen unten liefen mit dem Probebau `5be8a2e3b`, der denselben Quellbaum hat:
+
+- `ram-regionen`: Der Seitenallokator verwaltet alle nutzbaren Blöcke ab 16 MiB statt nur des größten. Gewöhnliche Anforderungen nehmen zuerst Speicher ab 4 GiB, der untere bleibt möglichst für Geräte mit 32-Bit-DMA frei. Nur x64.
+- `xhci-leerer-interrupt`: ersetzt `CosmosXhciInterruptPlug` (#989).
+- `tcp-passives-fin`: ersetzt `CosmosTcpClosePlug` (#990). Die Sendewarteschlange geht jetzt in Einreihungsfolge hinaus.
+
+Nutzbarer Speicher in ZehOS (`Usable heap`, MiB, 1/4 CPUs):
+
+| RAM | `smp.22` | `smp.23` |
+| --- | --- | --- |
+| QEMU/KVM 512 | 476/473 | 476/473 |
+| QEMU/KVM 2560 | 2524/2521 | 2524/2521 |
+| QEMU/KVM 4096 | 2047/2047 | 4059/4056 |
+| QEMU/KVM 6144 | 4095/4095 | 6106/6103 |
+| VMware 4096 | –/2714 | 4031/4028 |
+
+Der VMware-Wert für `smp.22` ist der größte Block der Messung zu #925, deren vCPU-Zahl dort nicht steht; die Speicherkarte mit 4 vCPUs zeigt denselben Block.
+
+Geprüft, je ein Lauf, wenn nichts anderes steht: Hosttests 2792/2792 (`--no-incremental -warnaserror`); nativer Bau normal, Thread-, SMP-, Netzprobe, Recovery und `-p:ZehOSLinuxRun=true`, alle ohne Fehler, 4 Plugs gebunden. Plattformmatrix mit 1 und 4 CPUs, KVM und TCG: 16/16 (512 MiB). `test-network.py` mit 1 und 4 CPUs (KVM): bestanden, im Mitschnitt je 18 Verbindungen mit genau einem FIN des Gasts und eine abgelehnte, keine Daten hinter dem FIN. `test-desktop-storage-guest.py` mit 4 CPUs: 8/8 Schritte. Ladybird-Tabprobe (KVM, 4 CPUs, 6144 MiB, 6 Tabs, 3 Runden): kein weißer Tab, kein Absturz, kein „Unable to resolve host“; am Host standen dabei höchstens 3 Sockets in `CLOSE-WAIT` (ohne Korrektur bis 52, mit dem Plug am Ende 0). Vermutlich hat Ladybird sie noch nicht geschlossen, gemessen ist das nicht. VMware Workstation (4096 MiB, 200 Züge je Lauf): Maus mit 1 und 4 vCPUs je 2/2 ohne Ausfall; ob dabei ein leerer Interrupt auftrat, wurde nicht gezählt.
+
+Cosmos-Suiten auf demselben Stand ohne Fehler: Memory, Network und Drivers mit 512 und 6144 MiB, GarbageCollector und Storage mit 512 MiB.
+
+Lasttest über der alten Grenze (QEMU/KVM, 6144 MiB, 1 und 4 CPUs, je 15 Runden): bis 5859 MiB belegt, jedes Wort geprüft, 0 Fehler. Bei Speichermangel (etwa 5970 MiB, je 6 Runden) wurden nur die vorgesehenen Prozesse beendet. Ladybird mit acht Tabs und rund 5,5 GiB neben laufendem `cp`: keine Datenfehler, kein Kernelabsturz. Mit `smp.22` kostet dieselbe Last drei Tabs. **Offener Befund:** Mit 1 CPU stand der Desktop in 1 von 30 `cp`-Messungen über 4096 MiB 8,7 s still. In 11 weiteren Läufen mit diesem Stand kam das nicht wieder vor; Ursache unbekannt (#1034).
+
+**Nicht geladene Seiten:** Liefen mehrere VMs nebeneinander, blieben einzelne Ladybird-Tabs auf der Startseite: mit `smp.23` in drei Läufen (3, 1 und 2 Tabs), mit `smp.22` in einem (1 Tab). Lief nur eine VM, luden 148 von 148 lokalen Seiten. In zwei der Fälle mit `smp.23` schloss der Gast die Verbindung nach 0,2 s mitten in der Antwort (2 von 181 Abrufen, `smp.22` 0 von 79). Nach Code und Protokoll schließt dort das Programm. Ein Vergleich unter gleicher Last (sechs VMs, 1 CPU, je Stand 315 Versuche) zeigte denselben Abbruch mit `smp.22` 28-mal und mit `smp.23` 38-mal; insgesamt luden 54 und 69 Seiten nicht. Der Abbruch ist also nicht neu, ein kleiner Anstieg ist weder belegt noch ausgeschlossen (#1039). Daten, die nach dem eigenen FIN noch kommen, bestätigt Cosmos wie bisher nicht (#1036).
+
+Nicht geprüft: Ladybird und DNS unter VMware (#990), Matrix mit mehr als 512 MiB, Matrixzellen mit 2 und 8 CPUs, UEFI-Start unter QEMU auf diesem Stand, VMware unter Windows, echte Hardware.
 
 ## Pin `3.0.97-zehos.6-smp.22`: Threadregister mit 512 Einträgen (#945, 6. Dezember 2026)
 
