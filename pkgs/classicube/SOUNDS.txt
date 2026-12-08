@@ -19,7 +19,7 @@ CC BY-SA 3.0. Die ZehOS-Paketsignatur weist nur die Herkunft nach und schraenkt 
   CC0 1.0:      https://creativecommons.org/publicdomain/zero/1.0/
   CC BY 3.0:    https://creativecommons.org/licenses/by/3.0/
   CC BY-SA 3.0: https://creativecommons.org/licenses/by-sa/3.0/  (Text liegt im Paket: CC-BY-SA-3.0.txt)
-Noch nicht im Paket (legt AUD-9 hinein): Lizenztexte CC BY 3.0 und CC0 1.0.
+Im Paket: Volltexte CC0 1.0 und CC BY-SA 3.0; CC BY 3.0 als Verweis.
 
 Gruppe cloth: Minetest Game hat keine Stoffgeraeusche; dig_cloth = default_dug_node (so klingt Wolle dort beim Abbauen),
 step_cloth = Schnee-Schritte. Gruppe glass: zweiter Schritt ist ein Eis-Schritt, weil es nur einen Glas-Schritt gibt.

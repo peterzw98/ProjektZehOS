@@ -24,7 +24,7 @@ Native Fassung von ClassiCube (`classicube` 2.1.0-r1, mit Geräuschen seit 2.1.0
   mit einer Chatzeile „Kein Audiogerät“. Die Geräusche liegen als `audio/default.zip` im Paketordner (36 WAV aus Minetest Game,
   Herkunft je Datei in `SOUNDS.txt`, gebaut mit `build_sounds.py`, AUD-8).
 - Lizenz: ClassiCube BSD-3-Clause, Texturpaket CC BY-SA 3.0 (Herkunft in `TEXTURES.txt`), `libzehos` seit 5.12. LGPL-2.1-or-later; das
-  veröffentlichte Paket 2.0.0-r1 trägt noch GPL-2.0-or-later (Manifest, `COPYING`), bis zum nächsten Release des Pakets. Geräusche CC0 1.0, CC BY 3.0 und CC BY-SA 3.0 (`audio-SOUNDS.txt`; Volltexte CC0 und CC BY-SA im Paket, CC BY 3.0 nur als
+  Paket als Ganzes wird weiter unter GPL-2.0-or-later weitergegeben (Manifest, `COPYING`), was die LGPL erlaubt. Geräusche CC0 1.0, CC BY 3.0 und CC BY-SA 3.0 (`audio-SOUNDS.txt`; Volltexte CC0 und CC BY-SA im Paket, CC BY 3.0 nur als
   Verweis). Texte unter `/usr/share/licenses/classicube/`.
 - `memory-mib=64`: bewusst großzügig. Gemessen sind nur kleine Welten: Die Testfassung meldete im Gast (KVM, 1 und 4 CPUs,
   Einzelspieler, Laden der Wasm-Welt, Mehrspieler mit 64x32x64-Testserver) höchstens 19 428 kB VmRSS und rund 28 MiB VmSize
