@@ -206,7 +206,7 @@ Story-Branch `feature/bedienbarkeit-g` von `feature/anmeldebildschirm` (nach des
 Nach G0 laufen G1, G3, G4, G5 und G7 gleichzeitig; G2 folgt auf G1, G6 auf G7. G8 läuft allein, wenn kein anderes Paket der Geschichte
 offen ist, weil es fast jede Oberflächendatei und fast jedes Golden-Bild ändert.
 
-Für die anderen Gruppen: F1 und F14 brauchen nichts aus G. S0 braucht G3, G4 und G6. D0 braucht G1 und G2. F0 braucht G2.
+Für die anderen Gruppen: F1 braucht nichts aus G. S0 braucht G3, G4 und G6. D0 braucht G1, G2 und S0. F0 braucht G2.
 
 ### G0 – Vertrag (klein, zuerst)
 
