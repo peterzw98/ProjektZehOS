@@ -86,6 +86,7 @@ public sealed class HdAudioDriver : Driver
     {
         // 1. BAR0 is the register window.
         PciAccess pci = binding.Node.Access<PciAccess>();
+        PciIdentity identity = (PciIdentity)binding.Node.Identity;
         PciBar bar0 = pci.Bars[RegisterBar];
         if (!bar0.IsAssigned || bar0.IsIo || bar0.Length < RegisterWindowBytes)
         {
@@ -102,6 +103,11 @@ public sealed class HdAudioDriver : Driver
         // 3. Reset. Interrupts go off first, so a controller firmware left
         //    armed cannot deliver one into a handler that is not connected.
         registers.Write32(HdAudioRegisters.InterruptControl, 0);
+        if (!StopCommandDma(binding, registers))
+        {
+            return ProbeResult.Failed("the command ring DMA engines did not stop");
+        }
+
         if (!Reset(binding, registers))
         {
             return ProbeResult.Failed("the controller did not leave reset");
@@ -145,7 +151,9 @@ public sealed class HdAudioDriver : Driver
         }
 
         HdAudioCodec codec = new(binding, registers, corb, rirb);
-        if (!codec.Start())
+        // ZehOS patch vmware-hda-corbrp, see PATCHES.md: the tested VMware HDA clears CORBRP by itself.
+        bool corbResetSelfClears = identity is { VendorId: 0x15AD, DeviceId: 0x1977 };
+        if (!codec.Start(corbResetSelfClears))
         {
             return ProbeResult.Failed("the command ring pointers did not reset");
         }
@@ -232,6 +240,25 @@ public sealed class HdAudioDriver : Driver
     }
 
     // --- Private methods ---
+
+    private static bool StopCommandDma(DeviceBinding binding, RegisterWindow registers)
+    {
+        // Laufende Command-DMA der Firmware vor dem Controller-Reset anhalten (HDA 3.3.7).
+        registers.Write8(HdAudioRegisters.CorbControl, 0);
+        registers.Write8(HdAudioRegisters.RirbControl, 0);
+        for (int poll = 0; poll < ResetPollCount; poll++)
+        {
+            if ((registers.Read8(HdAudioRegisters.CorbControl) & HdAudioRegisters.CorbControlRun) == 0 &&
+                (registers.Read8(HdAudioRegisters.RirbControl) & HdAudioRegisters.RirbControlRun) == 0)
+            {
+                return true;
+            }
+
+            binding.Delay(ResetPollMicroseconds);
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// Takes the controller into reset and out again. The reset bit reads as

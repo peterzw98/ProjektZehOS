@@ -108,6 +108,10 @@ internal sealed class HdAudioCodec
 
     /// <summary>Widget type: an audio output converter, a DAC.</summary>
     private const uint WidgetTypeAudioOutput = 0x0;
+    private const uint WidgetTypeAudioMixer = 0x2;
+    private const byte ParameterOutputAmplifierCapabilities = 0x12;
+    private const byte ParameterInputAmplifierCapabilities = 0x0D;
+    private const ushort AmplifierSetInput = 1 << 14;
 
     /// <summary>Widget type: a pin complex, where a jack or a speaker hangs.</summary>
     private const uint WidgetTypePinComplex = 0x4;
@@ -189,7 +193,7 @@ internal sealed class HdAudioCodec
     /// starts the two DMA engines. Thread context, from the probe.
     /// </summary>
     /// <returns>False when a ring pointer did not reset, which means the controller is not answering.</returns>
-    internal bool Start()
+    internal bool Start(bool corbResetSelfClears)
     {
         // The engines must be stopped before their base addresses move.
         _registers.Write8(HdAudioRegisters.CorbControl, 0);
@@ -203,13 +207,12 @@ internal sealed class HdAudioCodec
         _registers.Write32(HdAudioRegisters.RirbBaseLow, (uint)_rirb.PhysicalAddress);
         _registers.Write32(HdAudioRegisters.RirbBaseHigh, (uint)(_rirb.PhysicalAddress >> 32));
 
-        if (!ResetCorbReadPointer())
+        _registers.Write16(HdAudioRegisters.CorbWritePointer, 0);
+        _corbWritePointer = 0;
+        if (!ResetCorbReadPointer(corbResetSelfClears))
         {
             return false;
         }
-
-        _registers.Write16(HdAudioRegisters.CorbWritePointer, 0);
-        _corbWritePointer = 0;
 
         // Resetting the response write pointer is a single write; the bit
         // clears itself, so there is nothing to poll for.
@@ -381,10 +384,15 @@ internal sealed class HdAudioCodec
         return false;
     }
 
-    /// <summary>Asserts the CORB read pointer reset, waits for it to read back, then clears it and waits again.</summary>
-    private bool ResetCorbReadPointer()
+    /// <summary>Setzt den CORB-Lesezeiger zurück. Nur VMware löscht das Resetbit ohne zweiten Schreibzugriff.</summary>
+    private bool ResetCorbReadPointer(bool selfClears)
     {
         _registers.Write16(HdAudioRegisters.CorbReadPointer, HdAudioRegisters.CorbReadPointerReset);
+        if (selfClears)
+        {
+            return PollCorbReadPointer(set: false);
+        }
+
         if (!PollCorbReadPointer(set: true))
         {
             return false;
@@ -399,8 +407,9 @@ internal sealed class HdAudioCodec
     {
         for (int poll = 0; poll < ResetPollCount; poll++)
         {
-            bool asserted = (_registers.Read16(HdAudioRegisters.CorbReadPointer) & HdAudioRegisters.CorbReadPointerReset) != 0;
-            if (asserted == set)
+            ushort pointer = _registers.Read16(HdAudioRegisters.CorbReadPointer);
+            bool reset = (pointer & HdAudioRegisters.CorbReadPointerReset) != 0;
+            if (set ? reset : (pointer & (HdAudioRegisters.CorbReadPointerReset | byte.MaxValue)) == 0)
             {
                 return true;
             }
@@ -510,6 +519,7 @@ internal sealed class HdAudioCodec
         }
 
         SelectConverter(codec, pin, converter);
+        UnmuteMixerBetween(codec, pin, converter);
         path = new HdAudioOutputPath(codec, group, converter, pin, converterAmplifier, pinAmplifier);
         return true;
     }
@@ -558,6 +568,61 @@ internal sealed class HdAudioCodec
                 }
             }
         }
+    }
+
+    // ZehOS patch vmware-hda-corbrp, see PATCHES.md: on VMware the pin sits behind a mixer
+    // whose inputs are muted after reset. Only that one mixer is opened, at 0 dB.
+    private void UnmuteMixerBetween(byte codec, byte pin, byte converter)
+    {
+        if (!TryGetParameter(codec, pin, ParameterConnectionListLength, out uint length))
+        {
+            return;
+        }
+
+        int entries = (int)(length & 0x7F);
+        for (int index = 0; index < entries; index++)
+        {
+            byte node = ConnectionAt(codec, pin, index);
+            if (node == converter)
+            {
+                return;
+            }
+
+            if (!TryGetParameter(codec, node, ParameterAudioWidgetCapabilities, out uint capabilities)
+                || ((capabilities >> WidgetTypeShift) & WidgetTypeMask) != WidgetTypeAudioMixer
+                || !TryGetParameter(codec, node, ParameterConnectionListLength, out uint inputs))
+            {
+                continue;
+            }
+
+            for (int input = 0; input < (int)(inputs & 0x7F); input++)
+            {
+                if (ConnectionAt(codec, node, input) != converter)
+                {
+                    continue;
+                }
+
+                TryCommand(codec, pin, VerbSetConnectionSelect, (byte)index, out _);
+                // The amplifier index is four bits wide; the low seven bits of the capabilities
+                // name the 0 dB step.
+                TryGetParameter(codec, node, ParameterInputAmplifierCapabilities, out uint inputAmplifier);
+                TryCommandWide(codec, node, VerbSetAmplifierGain, (ushort)(AmplifierSetInput | AmplifierSetLeft | AmplifierSetRight | ((input & 0xF) << 8) | (int)(inputAmplifier & AmplifierGainMask)), out _);
+                if ((capabilities & WidgetCapabilityOutputAmplifier) != 0 && TryGetParameter(codec, node, ParameterOutputAmplifierCapabilities, out uint amplifier))
+                {
+                    TryCommandWide(codec, node, VerbSetAmplifierGain, (ushort)(AmplifierSetOutput | AmplifierSetLeft | AmplifierSetRight | (amplifier & AmplifierGainMask)), out _);
+                }
+
+                return;
+            }
+        }
+    }
+
+    // Short form of the connection list: four nodes per response, one byte each.
+    private byte ConnectionAt(byte codec, byte node, int index)
+    {
+        return TryCommand(codec, node, VerbGetConnectionList, (byte)(index & ~3), out uint list)
+            ? (byte)(list >> ((index & 3) * 8))
+            : (byte)0;
     }
 
     /// <summary>Opens a node's output amplifier to full gain on both channels, when it has one.</summary>
