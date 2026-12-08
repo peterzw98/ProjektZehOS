@@ -1,0 +1,10 @@
+# AUD-4: Gastprobe fuer /dev/dsp (nur Testpaket, nicht im Katalog). Statisch gegen musl, keine Abhaengigkeiten.
+id = "audio-test"
+version = "1.0.0"
+release = 1
+runtime = "linux-x64-v1"
+license = "0BSD"
+name = "Audio-Test"
+entry = "usr/bin/dsptone"
+memory-mib = 8
+exec = ["usr/bin/dsptone"]

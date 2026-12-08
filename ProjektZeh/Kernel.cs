@@ -480,6 +480,7 @@ public sealed class Kernel : Sys.Kernel
             .. new TaskShellCommands(tasks, DescribeScheduler).Commands,
             .. new MessageShellCommands(messages).Commands,
             .. Power.Commands,
+            .. new AudioShellCommands(audio, text => systemLog.Information("Audio", text)).Commands,
 #if ZEHOS_ROOT_MIGRATION
             .. migration.Commands,
 #endif
