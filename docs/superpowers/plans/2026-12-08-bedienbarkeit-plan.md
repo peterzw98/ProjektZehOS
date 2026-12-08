@@ -8,7 +8,7 @@ Die Vorschlagsliste wurde blockweise von einem unabhängigen Opus-Agenten gegen 
 Pläne je Gruppe mit Vertrag (Signaturen), benannten Tests, Dateien und Parallelitätstabelle:
 [G Grundlagen](2026-12-08-bedienbarkeit-g-grundlagen.md), [S Einstellungen](2026-12-08-bedienbarkeit-s-einstellungen.md),
 [D Desktop und Fenster](2026-12-08-bedienbarkeit-d-desktop.md), [F Dateien, Editor, Shell](2026-12-08-bedienbarkeit-f-dateien-editor-shell.md).
-Status: Entwurf, von Peter nicht bestätigt; die Umsetzung ist nicht beauftragt.
+Status: Umfang und Annahmen von Peter am 8. Dezember 2026 im Terminal bestätigt; die Umsetzung ist nicht beauftragt.
 
 ## Reihenfolge und Abhängigkeiten zwischen den Gruppen
 
@@ -172,9 +172,6 @@ Suche in den Einstellungen; 12/24 Stunden; Zahl der Arbeitsflächen; Rechnername
 | 5 | Andocken bei 1024 px nur für Terminal und native Fenster hinnehmen? | ja (DE9) | D1 |
 | 6 | Papierkorb als sichtbarer Ordner `.Papierkorb` im Benutzerverzeichnis, höchstens 400 Dateien, keine Ordner? | ja (FE4) | F4 |
 | 7 | Reihenfolge nach G: F sofort daneben, D erst nach S0 (wegen `Desktop.cs`)? | ja | Besetzung |
+| 4 | Shellbefehle `logout`, `login`, `reboot`, `shutdown` schließen Fenster weiter ohne Rückfrage; nur das Startmenü fragt nach? | ja, so lassen; Hinweis im Handbuch (GE2) | G1 |
 
-## Offen (entscheidet Peter)
-
-| Nr. | Frage | Angenommen | Blockiert |
-| --- | --- | --- | --- |
-| 4 | Das Startmenü fragt künftig vor Abmelden, Neustart und Herunterfahren nach, wenn ein Editor ungespeicherten Text hat. Wer dieselben Befehle in ein Terminal oder die Textshell tippt (`logout`, `reboot`, `shutdown`), bekommt keine Rückfrage; der Text ist dann weg. Soll das so bleiben (nur Hinweis im Handbuch), oder sollen auch die Shellbefehle abbrechen, solange ein Fenster ungespeicherte Arbeit hat? | bleibt so (GE2) | G1 |
+Offene Fragen an Peter gibt es nicht mehr. Die Umsetzung ist nicht beauftragt; die Pakete stehen als Issues auf dem ZehOS Board.
