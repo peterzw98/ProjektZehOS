@@ -834,20 +834,16 @@ internal static unsafe class PageAllocator
 
         // Alloc single pages and small runs at bottom, large runs at top to help reduce
         // fragmentation (ZehOS patch page-alloc-split, see PATCHES.md).
-        // Each search starts where the last one of its kind ended, and scans the whole
-        // zone before it fails: starting from the bottom (or the top) every time scanned
-        // every page allocated so far, which made filling the memory take time in the
-        // square of its size.
+        // Each search starts where the last one of its kind ended, and one for a large run
+        // scans the whole zone before it fails: starting from the bottom (or the top) every
+        // time scanned every page allocated so far, which made filling the memory take time
+        // in the square of its size.
         byte* zoneStart = s_mRAT + zone.Start;
         byte* zoneEnd = s_mRAT + zone.End;
         byte* startPage;
         if (aPageCount == 1)
         {
             startPage = FindEmptyPage(s_mRAT + zone.SinglePageHint, zoneEnd);
-            if (startPage == null && zone.SinglePageHint != zone.Start)
-            {
-                startPage = FindEmptyPage(zoneStart, zoneEnd);
-            }
         }
         else if (aPageCount <= SmallRunPages)
         {
@@ -855,10 +851,6 @@ internal static unsafe class PageAllocator
             // First fit from the lowest empty page: no page below the hint is empty,
             // so no run starts there either.
             startPage = FindEmptyRunUpwards(s_mRAT + zone.SinglePageHint, zoneEnd, aPageCount);
-            if (startPage == null && zone.SinglePageHint != zone.Start)
-            {
-                startPage = FindEmptyRunUpwards(zoneStart, zoneEnd, aPageCount);
-            }
         }
         else
         {
@@ -1076,6 +1068,14 @@ internal static unsafe class PageAllocator
         {
             byte* p = s_mRAT + aPageIdx;
             byte* ratEnd = s_mRAT + s_ratEntries;
+
+            // ZehOS patch ram-regionen, see PATCHES.md: a wrong pointer must not turn a device's
+            // window into free memory.
+            if (*p == (byte)PageType.Hole)
+            {
+                return;
+            }
+
             *p = (byte)PageType.Empty;
 
             // Bound checked before the read: a run that ends on the last page

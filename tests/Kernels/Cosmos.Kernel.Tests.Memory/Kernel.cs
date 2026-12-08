@@ -1500,6 +1500,16 @@ public unsafe class Kernel : Sys.Kernel
         Assert.True(PageAllocator.GetPageType((void*)(0xFEC0_0000 + HhdmOffset())) == PageType.Empty, "a hole has no page type");
         Assert.True(PageAllocator.GetAllocation((void*)(0xFEC0_0000 + HhdmOffset()), out _) == PageType.Empty, "a hole is in no allocation");
 
+        // With RAM above 4 GiB the window has entries in the RAT. Freeing it must change nothing.
+        byte* window = (byte*)(0xFEC0_0000 + HhdmOffset());
+        if (window >= PageAllocator.RamStart && window < PageAllocator.HeapEnd)
+        {
+            ulong free = PageAllocator.FreePageCount;
+            PageAllocator.Free(window);
+            Assert.True(PageAllocator.FreePageCount == free, "a hole must not become free memory");
+            Assert.True(!PageAllocator.OverlapsHeap(0xFEC0_0000, 0x40_0000), "a hole stays one");
+        }
+
         // A request for no page fails and must not block the requests after it.
         Assert.True(PageAllocator.AllocPages(PageType.Unmanaged, 0) == null, "no page, no allocation");
         void* page = PageAllocator.AllocPages(PageType.Unmanaged, 1);
