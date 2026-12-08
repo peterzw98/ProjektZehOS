@@ -386,8 +386,16 @@ internal sealed class SettingsApp : IApplication
         int swatch = Math.Min(row, (inner - 5 * 12) / loginAccents.Length);
         for (int index = 0; index < loginAccents.Length; index++) loginAccents[index].Bounds = new(left + index * (swatch + 12), swatchTop, swatch, swatch);
         int wallTop = swatchTop + swatch + gap + label;
-        int cell = Math.Min(192, (inner - 3 * 12) / loginWallpapers.Length);
-        for (int index = 0; index < loginWallpapers.Length; index++) loginWallpapers[index].Bounds = new(left + index * (cell + 12), wallTop, cell, row);
+        int wallX = left, wallText = 0, wallGaps = (loginWallpapers.Length - 1) * 12;
+        foreach (var name in WallpaperImage.BuiltInNames) wallText += name.Length * painter.GlyphWidth + 24;
+        for (int index = 0; index < loginWallpapers.Length; index++)
+        {
+            // Breite nach Beschriftung (Text + 2 x 12 px Rand); nur bei zu schmalem Fenster anteilig verkleinert (shortcut: dann gekuerzt).
+            int w = WallpaperImage.BuiltInNames[index].Length * painter.GlyphWidth + 24;
+            if (wallText + wallGaps > inner) w = w * (inner - wallGaps) / wallText;
+            loginWallpapers[index].Bounds = new(wallX, wallTop, w, row);
+            wallX += w + 12;
+        }
         int rowTop = wallTop + row + gap + label;
         int column = (inner - 12) / 2, up = Math.Min(column / 3, 4 * painter.GlyphWidth + 24), toggle = column - up - 8;
         for (int index = 0; index < widgetToggles.Length; index++)
@@ -397,7 +405,7 @@ internal sealed class SettingsApp : IApplication
             widgetUp[index].Bounds = new(cx + toggle + 8, rowY, up, row);
         }
         int greetingTop = rowTop + (widgetToggles.Length + 1) / 2 * (row + gap) + label;
-        int button = Math.Min(160, inner / 3);
+        int button = Math.Max(Math.Min(160, inner / 3), "Uebernehmen".Length * painter.GlyphWidth + 24);
         greeting.Bounds = new(left, greetingTop, inner - button - 12, row);
         saveGreeting.Bounds = new(left + inner - button, greetingTop, button, row);
     }
