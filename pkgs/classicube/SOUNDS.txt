@@ -1,0 +1,102 @@
+Freie Geraeusche fuer ClassiCube auf ZehOS
+==========================================
+
+Enthaelt keine Geraeusche von Mojang, minecraft.net oder classicube.net, nichts aus ClassiCubes misc/cc_audio.zip und nichts
+vom ClassiCube-Ressourcenserver. Erzeugt mit build_sounds.py aus den unten genannten Originalen (SHA-256 je Datei in
+audio/sources.sha256; die Originale liegen nicht im Repository).
+
+Quelle aller Originale: Minetest Game, https://github.com/minetest/minetest_game,
+        Commit 9e895af6e9feb98332fa1a778001442f5669bc20, Ordner mods/default/sounds (Ogg Vorbis, mono).
+Urheber und Lizenz je Original laut mods/default/README.md (Abschnitt "Sounds") am selben Commit; die Lizenztexte stehen
+dort in mods/default/license.txt. Die Freesound- und OpenGameArt-Seiten wurden nicht gesondert geprueft.
+
+Bearbeitung (alle Dateien): Ogg Vorbis dekodiert (libvorbisfile), auf 44100 Hz umgerechnet (lineare Interpolation; nur bei
+Originalen mit 22050 oder 48000 Hz), als WAV PCM s16 LE mono gespeichert. Kuerzen auf hoechstens 1 s mit 10 ms Ausblenden
+ist vorgesehen, war bei keiner Datei noetig. Sonst keine Aenderung.
+
+Lizenzen der WAV-Dateien: wie das jeweilige Original. Bearbeitungen von CC-BY-SA-3.0-Originalen stehen ebenfalls unter
+CC BY-SA 3.0. Die ZehOS-Paketsignatur weist nur die Herkunft nach und schraenkt Nutzung und Weitergabe nicht ein.
+  CC0 1.0:      https://creativecommons.org/publicdomain/zero/1.0/
+  CC BY 3.0:    https://creativecommons.org/licenses/by/3.0/
+  CC BY-SA 3.0: https://creativecommons.org/licenses/by-sa/3.0/  (Text liegt im Paket: CC-BY-SA-3.0.txt)
+Noch nicht im Paket (legt AUD-9 hinein): Lizenztexte CC BY 3.0 und CC0 1.0.
+
+Gruppe cloth: Minetest Game hat keine Stoffgeraeusche; dig_cloth = default_dug_node (so klingt Wolle dort beim Abbauen),
+step_cloth = Schnee-Schritte. Gruppe glass: zweiter Schritt ist ein Eis-Schritt, weil es nur einen Glas-Schritt gibt.
+Mehrfach genutzte Originale: default_sand_footstep.1 (dig_sand1, step_sand2), default_snow_footstep.4 (step_cloth1, step_snow2).
+
+
+Datei             Original                          Urheber, Primaerquelle laut README
+                  Datei am Commit  [Lizenz], Bearbeitung
+dig_wood1.wav     default_dig_choppy.1.ogg          Sheyvan, https://freesound.org/people/Sheyvan/sounds/476113/
+                  https://github.com/minetest/minetest_game/blob/9e895af6e9feb98332fa1a778001442f5669bc20/mods/default/sounds/default_dig_choppy.1.ogg  [CC0 1.0], dekodiert
+dig_wood2.wav     default_dig_choppy.2.ogg          Sheyvan, https://freesound.org/people/Sheyvan/sounds/476113/
+                  https://github.com/minetest/minetest_game/blob/9e895af6e9feb98332fa1a778001442f5669bc20/mods/default/sounds/default_dig_choppy.2.ogg  [CC0 1.0], dekodiert
+step_wood1.wav    default_wood_footstep.1.ogg       Mito551 (keine Primaer-URL im README)
+                  https://github.com/minetest/minetest_game/blob/9e895af6e9feb98332fa1a778001442f5669bc20/mods/default/sounds/default_wood_footstep.1.ogg  [CC BY-SA 3.0], dekodiert
+step_wood2.wav    default_wood_footstep.2.ogg       Mito551 (keine Primaer-URL im README)
+                  https://github.com/minetest/minetest_game/blob/9e895af6e9feb98332fa1a778001442f5669bc20/mods/default/sounds/default_wood_footstep.2.ogg  [CC BY-SA 3.0], dekodiert
+dig_gravel1.wav   default_gravel_dug.1.ogg          lolamadeus, https://freesound.org/people/lolamadeus/sounds/179341/
+                  https://github.com/minetest/minetest_game/blob/9e895af6e9feb98332fa1a778001442f5669bc20/mods/default/sounds/default_gravel_dug.1.ogg  [CC0 1.0], dekodiert
+dig_gravel2.wav   default_gravel_dug.2.ogg          lolamadeus, https://freesound.org/people/lolamadeus/sounds/179341/
+                  https://github.com/minetest/minetest_game/blob/9e895af6e9feb98332fa1a778001442f5669bc20/mods/default/sounds/default_gravel_dug.2.ogg  [CC0 1.0], dekodiert
+step_gravel1.wav  default_gravel_footstep.1.ogg     Mito551 (keine Primaer-URL im README)
+                  https://github.com/minetest/minetest_game/blob/9e895af6e9feb98332fa1a778001442f5669bc20/mods/default/sounds/default_gravel_footstep.1.ogg  [CC BY-SA 3.0], dekodiert
+step_gravel2.wav  default_gravel_footstep.2.ogg     Mito551 (keine Primaer-URL im README)
+                  https://github.com/minetest/minetest_game/blob/9e895af6e9feb98332fa1a778001442f5669bc20/mods/default/sounds/default_gravel_footstep.2.ogg  [CC BY-SA 3.0], dekodiert
+dig_grass1.wav    default_dig_crumbly.ogg           Mito551 (keine Primaer-URL im README)
+                  https://github.com/minetest/minetest_game/blob/9e895af6e9feb98332fa1a778001442f5669bc20/mods/default/sounds/default_dig_crumbly.ogg  [CC BY-SA 3.0], dekodiert
+dig_grass2.wav    default_dirt_footstep.1.ogg       Mito551 (keine Primaer-URL im README)
+                  https://github.com/minetest/minetest_game/blob/9e895af6e9feb98332fa1a778001442f5669bc20/mods/default/sounds/default_dirt_footstep.1.ogg  [CC BY-SA 3.0], dekodiert, 48000 -> 44100 Hz
+step_grass1.wav   default_grass_footstep.1.ogg      Mito551 (keine Primaer-URL im README)
+                  https://github.com/minetest/minetest_game/blob/9e895af6e9feb98332fa1a778001442f5669bc20/mods/default/sounds/default_grass_footstep.1.ogg  [CC BY-SA 3.0], dekodiert
+step_grass2.wav   default_grass_footstep.2.ogg      Mito551 (keine Primaer-URL im README)
+                  https://github.com/minetest/minetest_game/blob/9e895af6e9feb98332fa1a778001442f5669bc20/mods/default/sounds/default_grass_footstep.2.ogg  [CC BY-SA 3.0], dekodiert
+dig_stone1.wav    default_dig_cracky.1.ogg          Benboncan, https://freesound.org/people/Benboncan/sounds/71823/
+                  https://github.com/minetest/minetest_game/blob/9e895af6e9feb98332fa1a778001442f5669bc20/mods/default/sounds/default_dig_cracky.1.ogg  [CC BY 3.0], dekodiert
+dig_stone2.wav    default_dig_cracky.2.ogg          Benboncan, https://freesound.org/people/Benboncan/sounds/71823/
+                  https://github.com/minetest/minetest_game/blob/9e895af6e9feb98332fa1a778001442f5669bc20/mods/default/sounds/default_dig_cracky.2.ogg  [CC BY 3.0], dekodiert
+step_stone1.wav   default_hard_footstep.1.ogg       Erdie, https://freesound.org/people/Erdie/sounds/41579/
+                  https://github.com/minetest/minetest_game/blob/9e895af6e9feb98332fa1a778001442f5669bc20/mods/default/sounds/default_hard_footstep.1.ogg  [CC BY 3.0], dekodiert
+step_stone2.wav   default_hard_footstep.2.ogg       Erdie, https://freesound.org/people/Erdie/sounds/41579/
+                  https://github.com/minetest/minetest_game/blob/9e895af6e9feb98332fa1a778001442f5669bc20/mods/default/sounds/default_hard_footstep.2.ogg  [CC BY 3.0], dekodiert
+dig_metal1.wav    default_dug_metal.1.ogg           Iwan Gabovitch (qubodup), http://opengameart.org/users/qubodup
+                  https://github.com/minetest/minetest_game/blob/9e895af6e9feb98332fa1a778001442f5669bc20/mods/default/sounds/default_dug_metal.1.ogg  [CC0 1.0], dekodiert
+dig_metal2.wav    default_dug_metal.2.ogg           Iwan Gabovitch (qubodup), http://opengameart.org/users/qubodup
+                  https://github.com/minetest/minetest_game/blob/9e895af6e9feb98332fa1a778001442f5669bc20/mods/default/sounds/default_dug_metal.2.ogg  [CC0 1.0], dekodiert
+step_metal1.wav   default_metal_footstep.1.ogg      ohne Namen im README; URL dort: https://freesound.org/people/mypantsfelldown/sounds/398937/
+                  https://github.com/minetest/minetest_game/blob/9e895af6e9feb98332fa1a778001442f5669bc20/mods/default/sounds/default_metal_footstep.1.ogg  [CC0 1.0], dekodiert
+step_metal2.wav   default_metal_footstep.2.ogg      ohne Namen im README; URL dort: https://freesound.org/people/mypantsfelldown/sounds/398937/
+                  https://github.com/minetest/minetest_game/blob/9e895af6e9feb98332fa1a778001442f5669bc20/mods/default/sounds/default_metal_footstep.2.ogg  [CC0 1.0], dekodiert
+dig_glass1.wav    default_break_glass.1.ogg         cmusounddesign, http://www.freesound.org/people/cmusounddesign/sounds/71947/
+                  https://github.com/minetest/minetest_game/blob/9e895af6e9feb98332fa1a778001442f5669bc20/mods/default/sounds/default_break_glass.1.ogg  [CC BY 3.0], dekodiert
+dig_glass2.wav    default_break_glass.2.ogg         Tomlija, http://www.freesound.org/people/Tomlija/sounds/97669/
+                  https://github.com/minetest/minetest_game/blob/9e895af6e9feb98332fa1a778001442f5669bc20/mods/default/sounds/default_break_glass.2.ogg  [CC BY 3.0], dekodiert
+step_glass1.wav   default_glass_footstep.ogg        Mito551 (keine Primaer-URL im README)
+                  https://github.com/minetest/minetest_game/blob/9e895af6e9feb98332fa1a778001442f5669bc20/mods/default/sounds/default_glass_footstep.ogg  [CC BY-SA 3.0], dekodiert, 48000 -> 44100 Hz
+step_glass2.wav   default_ice_footstep.1.ogg        InspectorJ, https://freesound.org/people/InspectorJ/sounds/416967/
+                  https://github.com/minetest/minetest_game/blob/9e895af6e9feb98332fa1a778001442f5669bc20/mods/default/sounds/default_ice_footstep.1.ogg  [CC BY 3.0], dekodiert
+dig_cloth1.wav    default_dug_node.1.ogg            Mito551 (keine Primaer-URL im README)
+                  https://github.com/minetest/minetest_game/blob/9e895af6e9feb98332fa1a778001442f5669bc20/mods/default/sounds/default_dug_node.1.ogg  [CC BY-SA 3.0], dekodiert
+dig_cloth2.wav    default_dug_node.2.ogg            Mito551 (keine Primaer-URL im README)
+                  https://github.com/minetest/minetest_game/blob/9e895af6e9feb98332fa1a778001442f5669bc20/mods/default/sounds/default_dug_node.2.ogg  [CC BY-SA 3.0], dekodiert
+step_cloth1.wav   default_snow_footstep.4.ogg       Ryding, http://freesound.org/people/Ryding/sounds/94337/
+                  https://github.com/minetest/minetest_game/blob/9e895af6e9feb98332fa1a778001442f5669bc20/mods/default/sounds/default_snow_footstep.4.ogg  [CC0 1.0], dekodiert, 48000 -> 44100 Hz
+step_cloth2.wav   default_snow_footstep.5.ogg       Ryding, http://freesound.org/people/Ryding/sounds/94337/
+                  https://github.com/minetest/minetest_game/blob/9e895af6e9feb98332fa1a778001442f5669bc20/mods/default/sounds/default_snow_footstep.5.ogg  [CC0 1.0], dekodiert, 48000 -> 44100 Hz
+dig_sand1.wav     default_sand_footstep.1.ogg       worthahep88, https://freesound.org/people/worthahep88/sounds/319224/
+                  https://github.com/minetest/minetest_game/blob/9e895af6e9feb98332fa1a778001442f5669bc20/mods/default/sounds/default_sand_footstep.1.ogg  [CC0 1.0], dekodiert, 48000 -> 44100 Hz
+dig_sand2.wav     default_sand_footstep.2.ogg       worthahep88, https://freesound.org/people/worthahep88/sounds/319224/
+                  https://github.com/minetest/minetest_game/blob/9e895af6e9feb98332fa1a778001442f5669bc20/mods/default/sounds/default_sand_footstep.2.ogg  [CC0 1.0], dekodiert, 22050 -> 44100 Hz
+step_sand1.wav    default_sand_footstep.3.ogg       worthahep88, https://freesound.org/people/worthahep88/sounds/319224/
+                  https://github.com/minetest/minetest_game/blob/9e895af6e9feb98332fa1a778001442f5669bc20/mods/default/sounds/default_sand_footstep.3.ogg  [CC0 1.0], dekodiert, 48000 -> 44100 Hz
+step_sand2.wav    default_sand_footstep.1.ogg       worthahep88, https://freesound.org/people/worthahep88/sounds/319224/
+                  https://github.com/minetest/minetest_game/blob/9e895af6e9feb98332fa1a778001442f5669bc20/mods/default/sounds/default_sand_footstep.1.ogg  [CC0 1.0], dekodiert, 48000 -> 44100 Hz
+dig_snow1.wav     default_snow_footstep.1.ogg       Ryding, http://freesound.org/people/Ryding/sounds/94337/
+                  https://github.com/minetest/minetest_game/blob/9e895af6e9feb98332fa1a778001442f5669bc20/mods/default/sounds/default_snow_footstep.1.ogg  [CC0 1.0], dekodiert, 48000 -> 44100 Hz
+dig_snow2.wav     default_snow_footstep.2.ogg       Ryding, http://freesound.org/people/Ryding/sounds/94337/
+                  https://github.com/minetest/minetest_game/blob/9e895af6e9feb98332fa1a778001442f5669bc20/mods/default/sounds/default_snow_footstep.2.ogg  [CC0 1.0], dekodiert, 48000 -> 44100 Hz
+step_snow1.wav    default_snow_footstep.3.ogg       Ryding, http://freesound.org/people/Ryding/sounds/94337/
+                  https://github.com/minetest/minetest_game/blob/9e895af6e9feb98332fa1a778001442f5669bc20/mods/default/sounds/default_snow_footstep.3.ogg  [CC0 1.0], dekodiert, 48000 -> 44100 Hz
+step_snow2.wav    default_snow_footstep.4.ogg       Ryding, http://freesound.org/people/Ryding/sounds/94337/
+                  https://github.com/minetest/minetest_game/blob/9e895af6e9feb98332fa1a778001442f5669bc20/mods/default/sounds/default_snow_footstep.4.ogg  [CC0 1.0], dekodiert, 48000 -> 44100 Hz
