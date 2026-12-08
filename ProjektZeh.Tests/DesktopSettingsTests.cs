@@ -1,8 +1,11 @@
 using System;
 using System.IO;
+using System.Security.Cryptography;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ProjektZeh.Graphics;
+using ProjektZeh.Apps.Settings;
 using ProjektZeh.Input;
+using ProjektZeh.Security;
 using ProjektZeh.Shared;
 using ProjektZeh.Shell;
 using ProjektZeh.Storage;
@@ -137,5 +140,121 @@ public sealed class DesktopSettingsTests
             Assert.IsTrue(missing.StatusIsError);
         }
         finally { Directory.Delete(directory, true); }
+    }
+
+    private const string LoginPassword = "login-page-password-1";
+
+    // Konten mit Administrator "admin" und normalem Benutzer "alice"; liefert die Einstellungen und beide Sitzungen.
+    private static (string Dir, AccountService Accounts, UserSession Admin, UserSession User) LoginSetup()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "zehos-loginpage-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var accounts = new AccountService(dir, new PasswordHasher(bytes => RandomNumberGenerator.Fill(bytes))) { IsDataMounted = () => true, SetupWindowOpen = true };
+        accounts.Load();
+        var admin = accounts.CreateSession();
+        Assert.IsTrue(accounts.SetupWork(admin, "admin", LoginPassword)()().IsOK());
+        Assert.IsTrue(accounts.PrepareCreateUser(admin, "alice", false, LoginPassword)().IsOK());
+        var user = accounts.CreateSession();
+        Assert.IsTrue(accounts.CoinLogin(user, "alice").IsOK());
+        return (dir, accounts, admin, user);
+    }
+
+    private static SettingsApp LoginApp(string dir, LoginPreferences login, UserSession actor)
+    {
+        var app = new SettingsApp(new UiPainter(new byte[4096], 8, 16), new DesktopPreferences(new FileService(dir)), null, () => 0, login, actor);
+        app.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Tab));
+        for (int page = 0; page < 2; page++) app.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Down));
+        return app;
+    }
+
+    private static void Click(SettingsApp app, UiButton button)
+    {
+        var b = button.Bounds;
+        app.Handle(new(InputEventType.PointerDown, X: b.X + 2, Y: b.Y + 2, Button: PointerButtons.Left));
+        app.Handle(new(InputEventType.PointerUp, X: b.X + 2, Y: b.Y + 2, Button: PointerButtons.Left));
+    }
+
+    [TestMethod]
+    public void LoginPage_HiddenForNormalUser()
+    {
+        var (dir, accounts, admin, user) = LoginSetup();
+        try
+        {
+            var login = new LoginPreferences(accounts);
+            var normal = LoginApp(dir, login, user);
+            normal.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Down));
+            Assert.AreEqual(SettingsApp.PersonalizationPage, normal.Page, "Die dritte Seite darf es nicht geben.");
+            Assert.AreEqual(SettingsApp.LoginPage, LoginApp(dir, login, admin).Page);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [TestMethod]
+    public void LoginPage_Administrator_ChangesWallpaperAndSaves()
+    {
+        var (dir, accounts, admin, _) = LoginSetup();
+        try
+        {
+            var login = new LoginPreferences(accounts);
+            var app = LoginApp(dir, login, admin);
+            Click(app, app.loginWallpapers[2]);
+            Click(app, app.loginDark);
+            Assert.AreEqual(2, login.Settings.Wallpaper);
+            var reloaded = new LoginPreferences(accounts);
+            reloaded.Load();
+            Assert.AreEqual(2, reloaded.Settings.Wallpaper);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [TestMethod]
+    public void LoginPage_ToggleWidget_UpdatesOrder()
+    {
+        var (dir, accounts, admin, _) = LoginSetup();
+        try
+        {
+            var login = new LoginPreferences(accounts);
+            var app = LoginApp(dir, login, admin);
+            CollectionAssert.AreEqual(new[] { "clock", "date" }, login.Settings.Widgets);
+            Click(app, app.widgetToggles[Array.FindIndex(LoginWidget.All, w => w.Id == "greeting")]);
+            CollectionAssert.AreEqual(new[] { "clock", "date", "greeting" }, login.Settings.Widgets);
+            Click(app, app.widgetUp[Array.FindIndex(LoginWidget.All, w => w.Id == "greeting")]);
+            CollectionAssert.AreEqual(new[] { "clock", "greeting", "date" }, login.Settings.Widgets);
+            Click(app, app.widgetToggles[Array.FindIndex(LoginWidget.All, w => w.Id == "clock")]);
+            CollectionAssert.AreEqual(new[] { "greeting", "date" }, login.Settings.Widgets);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [TestMethod]
+    public void LoginPage_SaveFails_ShowsError()
+    {
+        var (dir, accounts, admin, _) = LoginSetup();
+        try
+        {
+            var login = new LoginPreferences(accounts);
+            var app = LoginApp(dir, login, admin);
+            Directory.Delete(dir, true); // Schreiben schlaegt fehl, solange das Verzeichnis fehlt
+            Click(app, app.loginWallpapers[1]);
+            Assert.AreEqual(0, login.Settings.Wallpaper, "Ohne erfolgreiches Schreiben gilt der neue Wert nicht.");
+        }
+        finally { Directory.CreateDirectory(dir); Directory.Delete(dir, true); }
+    }
+
+    [TestMethod]
+    public void LoginPage_AfterLogout_LoginScreenShowsNewSettings()
+    {
+        var (dir, accounts, admin, _) = LoginSetup();
+        try
+        {
+            var login = new LoginPreferences(accounts);
+            var app = LoginApp(dir, login, admin);
+            Click(app, app.loginWallpapers[3]);
+            admin.Logout();
+            var next = new LoginPreferences(accounts);
+            next.Load();
+            Assert.AreEqual(3, next.Settings.Wallpaper);
+        }
+        finally { Directory.Delete(dir, true); }
     }
 }

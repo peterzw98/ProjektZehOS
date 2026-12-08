@@ -76,6 +76,9 @@ internal sealed class LoginPreferences(AccountService accounts)
     /// <summary>Steigt bei jeder sichtbaren Aenderung, damit der Desktop Hintergrund und Farben erneuert.</summary>
     public int Revision { get; private set; }
 
+    /// <summary>Nur Administratoren bearbeiten die Einstellungen; steuert, ob die Einstellungsseite erscheint.</summary>
+    public bool CanEdit(UserSession actor) => accounts.IsAdmin(actor);
+
     /// <summary>Liest ohne Anmeldung. Fehlende Datei: Standard und Erfolg; ein Lesefehler setzt ebenfalls den Standard und meldet ihn.</summary>
     public ResultErr Load()
     {
