@@ -24,6 +24,7 @@ public sealed class CoinLoginTests
     private string root = null!;
     private AccountService accounts = null!;
     private UserSession identity = null!;
+    private FileService files = null!;
     private Desktop desktop = null!;
     private PixelSurface surface = null!;
     private long milliseconds;
@@ -62,12 +63,12 @@ public sealed class CoinLoginTests
     private Desktop NewDesktop(Action<byte[]>? random, bool withShutdown = true, ResultErr? shutdownResult = null)
     {
         identity = accounts.CreateSession();
-        var files = new FileService(root, access: accounts.Access, session: identity);
+        files = new FileService(root, access: accounts.Access, session: identity);
         ShellService? shell = null;
         shell = new ShellService(
             [.. new AccountShellCommands(accounts, identity, files, prepare => shell!.BeginSecretInput(prepare), false,
                 name => shell!.HasCommand(name)).Commands],
-            authorize: command => accounts.Authorize(identity, command));
+            authorize: command => accounts.Authorize(identity, command), files: files);
         var font = Golden.Font();
         surface = new PixelSurface(Width, Height, new int[Width * Height]);
         var result = shutdownResult ?? ResultErr.CreateSuccess();
@@ -163,6 +164,7 @@ public sealed class CoinLoginTests
         Assert.IsNull(identity.UserId, "Vor Ablauf der Wurfzeit noch gesperrt.");
         Frames(2);
         Assert.AreEqual("bob", identity.UserName);
+        Assert.AreEqual(identity.HomeDirectory, files.CurrentDirectory, "cwd wie nach dem login-Befehl");
         Assert.AreEqual(0, shutdowns);
         Assert.IsFalse(desktop.NeedsAnimation);
     }

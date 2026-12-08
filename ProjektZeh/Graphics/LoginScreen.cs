@@ -39,6 +39,8 @@ internal sealed class LoginScreen
     private int width, height;
     private UiRect bounds;
     private UiRect widgetArea;
+    // Ab 1024 px Breite steht die Widgetspalte ueber die ganze Hoehe rechts, der Block daneben (Mitte und Textbreite ohne Ueberlappung).
+    private int centre, userText;
     private int badgeTop, badge = Badge, textWidth = 680;
     // Muenzwurf (Paket D): Knopf unten rechts, dort liegt weder Liste noch Widgetspalte; das Feld ersetzt Kreis, Kennwortfeld und Meldungen.
     private readonly UiButton coinButton;
@@ -75,6 +77,7 @@ internal sealed class LoginScreen
     internal UiRect FieldBounds => Field;
     internal UiRect WidgetBounds => widgetArea;
     internal int TextWidth => textWidth;
+    internal int MessageRight => centre + userText / 2;
     internal bool CoinOffered => coinPanel == null && OffersCoin;
     internal UiRect CoinButtonBounds => coinButton.Bounds;
     internal CoinPanel? CoinPanel => coinPanel;
@@ -97,7 +100,6 @@ internal sealed class LoginScreen
         int line = painter.GlyphHeight;
         // Text und Feld nie breiter als das Bild abzueglich Rand (640 Breite: 592 statt 680).
         textWidth = Math.Max(1, Math.Min(680, width - 2 * Margin));
-        messages.Reflow(Math.Max(1, textWidth / painter.GlyphWidth));
         bounds = new((width - textWidth - 40) / 2, (height - 7 * line - 56) / 2, textWidth + 40, 7 * line + 56);
         // Karte mit Namenseingabe (Einrichtung): Feld in der Karte.
         input.Bounds = new(bounds.X + 20, bounds.Y + 3 * line + 24, textWidth, line + 12);
@@ -108,12 +110,19 @@ internal sealed class LoginScreen
         int block = badge + 12 + line + 12 + (line + 12) + 8 + MessageLines * (line + 2);
         // Hoechstens so tief, dass darunter noch eine Listenzeile mit Rand passt (grosse Schrift auf 640 x 464).
         badgeTop = Math.Clamp(height * 3 / 10, Margin, Math.Max(Margin, height - Margin - 12 - (line + 12) - block));
-        int x = (width - FieldWidth) / 2;
+        bool side = width >= 1024;
+        int columnX = width - Margin - LoginWidget.Width;
+        centre = side ? (columnX - 12) / 2 : width / 2;
+        userText = side ? Math.Min(textWidth, 2 * (centre - Margin)) : textWidth;
+        ReflowMessages();
+        int x = centre - FieldWidth / 2;
         int field = badgeTop + badge + 12 + line + 12;
         int listTop = badgeTop + block + 12;
         int rows = Math.Max(1, Math.Min(Math.Max(1, names.Length), (height - Margin - listTop - 8) / (line + 4)));
         int widgetTop = badgeTop - 12 - clock >= Margin ? Margin : Margin / 2;
-        widgetArea = new(width - Margin - LoginWidget.Width, widgetTop, LoginWidget.Width, Math.Max(0, badgeTop - widgetTop - 12));
+        widgetArea = side
+            ? new(columnX, Margin, LoginWidget.Width, Math.Max(0, height - 2 * Margin - (line + 12) - 12))
+            : new(columnX, widgetTop, LoginWidget.Width, Math.Max(0, badgeTop - widgetTop - 12));
         users.Bounds = new(Margin, Math.Max(listTop, height - Margin - (rows * (line + 4) + 8)), 220, rows * (line + 4) + 8);
         useField = new(x, field, FieldWidth, line + 12);
         // Muenzfeld unter dem Namen, so hoch wie der Block ohne Name (hoechstens 200 px); die Muenze steht an Stelle des Kreises.
@@ -123,6 +132,9 @@ internal sealed class LoginScreen
         int buttonWidth = "Muenzwurf".Length * painter.GlyphWidth + 32;
         coinButton.Bounds = new(width - Margin - buttonWidth, height - Margin - (line + 12), buttonWidth, line + 12);
     }
+
+    // Die Meldungen des Benutzerbilds sind schmaler als die der Karte, sobald die Widgetspalte daneben steht.
+    private void ReflowMessages() => messages.Reflow(Math.Max(1, (ShowsUsers ? userText : textWidth) / painter.GlyphWidth));
 
     private UiRect useField;
 
@@ -229,7 +241,8 @@ internal sealed class LoginScreen
             // Gewonnen: anmelden; der Desktop entsperrt ueber den Generationswechsel und ruft Reset.
             var result = session.Accounts.CoinLogin(session.Identity, names[shown]);
             CloseCoin();
-            if (!result.IsOK()) messages.WriteLine(result.Message);
+            if (result.IsOK()) session.Shell.ResetDirectory(session.Identity.HomeDirectory!);
+            else messages.WriteLine(result.Message);
         }
         return true;
     }
@@ -258,6 +271,7 @@ internal sealed class LoginScreen
     private void ReadNames()
     {
         names = session.Accounts.LoginNames();
+        ReflowMessages();
         users.SetItems(names);
         int index = lastUser == null ? -1 : Array.FindIndex(names, name => string.Equals(name, lastUser, StringComparison.OrdinalIgnoreCase));
         if (index > 0) users.Select(index);
@@ -299,7 +313,6 @@ internal sealed class LoginScreen
         users.Focused = false;
         users.Draw(surface, painter, 0, 0, true);
         string name = shown >= 0 ? names[shown] : "";
-        int centre = width / 2;
         if (coinPanel != null)
         {
             painter.Text(surface, name, centre - Math.Min(name.Length * painter.GlyphWidth, FieldWidth) / 2, badgeTop, FieldWidth, UiPainter.Foreground);
@@ -320,12 +333,12 @@ internal sealed class LoginScreen
         int top = useField.Y + useField.Height + 8;
         // Meldungen duerfen breiter sein als das Feld; zentriert, damit zwei Zeilen im Puffer lesbar bleiben.
         int first = Math.Max(0, messages.Count - MessageLines);
-        if (status.Length > 0) painter.Text(surface, status, centre - status.Length * painter.GlyphWidth / 2, top, textWidth, SecondaryText);
+        if (status.Length > 0) painter.Text(surface, status, centre - status.Length * painter.GlyphWidth / 2, top, userText, SecondaryText);
         else
             for (int index = first; index < messages.Count; index++)
             {
                 string text = messages.GetLine(index).Trim();
-                painter.Text(surface, text, centre - Math.Min(text.Length * painter.GlyphWidth, textWidth) / 2, top + (index - first) * (line + 2), textWidth, SecondaryText);
+                painter.Text(surface, text, centre - Math.Min(text.Length * painter.GlyphWidth, userText) / 2, top + (index - first) * (line + 2), userText, SecondaryText);
             }
     }
 
