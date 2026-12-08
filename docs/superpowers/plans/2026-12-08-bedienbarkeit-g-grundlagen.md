@@ -85,10 +85,10 @@ internal sealed class UiJob(BackgroundTaskService? tasks, Func<int>? generation 
     public bool IsBusy { get; }
     public string Name { get; }                        // leer ohne laufende Arbeit
     public long Progress { get; }                      // zuletzt gemeldeter Wert aus BackgroundTaskContext.Report
-    /// <summary>work läuft auf dem Worker; danach genau einmal done aus Poll. Fehler von Start: kein Rückruf.
+    /// <summary>work läuft auf dem Worker; danach genau einmal done oder failed aus Poll (wie FileJob). Fehler von Start: kein Rückruf.
     /// Ausnahmen von work werden zu ResultErr.CreateFromException, Abbruch zu UiJob.Cancelled.</summary>
-    public ResultErr Start(string name, Func<BackgroundTaskContext, ResultErr> work, Action<ResultErr> done);
-    public bool Poll();                                // true, wenn done lief; nach Close oder Generationswechsel verfällt das Ergebnis
+    public ResultErr Start<T>(string name, Func<BackgroundTaskContext, T> work, Action<T> done, Action<ResultErr> failed);
+    public bool Poll();                                // true, wenn done oder failed lief; nach Close oder Generationswechsel verfällt das Ergebnis
     public void Cancel();
     public void Close();
     internal static readonly ResultErr Cancelled;      // Meldung „Abgebrochen.“
