@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import sysroot_guest
 
 W, H = 1920, 1080
-SPEAKER, SLIDER_30, MUTE = (1745, 1052), (1603, 956), (1644, 992)
+SPEAKER, SLIDER_30, MUTE = (1745, 1052), (1570, 956), (1621, 992)
 
 
 def peak(path: Path, start: int) -> int:

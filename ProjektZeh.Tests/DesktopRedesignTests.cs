@@ -396,4 +396,12 @@ public sealed class DesktopRedesignTests
         Click(desktop, speaker.X + speaker.Width - 16 - 1 - 100, 1080 - Desktop.BarHeight - 120 + 40 + 12);
         Assert.AreNotEqual(80, audio.Mixer.MasterVolume);
     }
+
+    [TestMethod]
+    public void VolumePopup_HeaderFits16x32()
+    {
+        // "Lautstaerke 100" bei 16 px Zeichenbreite muss in die Textbreite (Breite - 32) passen
+        var (desktop, _) = CreateAudioDesktop(true, 16, 32, true);
+        Assert.IsTrue("Lautstaerke 100".Length * 16 <= desktop.VolumeBounds.Width - 32);
+    }
 }
