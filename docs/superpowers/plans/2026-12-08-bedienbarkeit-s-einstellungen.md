@@ -227,20 +227,20 @@ public static void SetTheme(bool dark, int accent, bool highContrast = false);
 
 ## Arbeitspakete
 
-Story-Branch `feature/bedienbarkeit-s` von `feature/bedienbarkeit-g` (nach G3, G4, G5, G6 und nach dem Merge von #1032); jedes Paket auf
-`feature/bedienbarkeit-s-<nr>` und per Merge zurück. Hosttests je Paket:
+Ein gemeinsamer Story-Branch `feature/bedienbarkeit` von `master` für alle vier Gruppen (siehe Übersicht), S0 nach G3, G4, G6 und nach dem Merge von #1032; jedes Paket auf
+`feature/bedienbarkeit-s<nr>` und per Merge zurück. Stellen im Code nach Namen suchen: Die Zeilenangaben gelten für `b83ed2b6e` und verschieben sich mit jedem Merge. Hosttests je Paket:
 `dotnet test ProjektZeh.Tests/ProjektZeh.Tests.csproj --configuration Release -warnaserror`.
 
 | Paket | Inhalt | Dateien | Nach | Nebeneinander mit |
 | --- | --- | --- | --- | --- |
-| S0 | Gerüst, Vertrag, gesamte Verdrahtung, Umzug der vorhandenen Seiten | `Apps/Settings/SettingsApp.cs`, neu `Apps/Settings/SettingsPage.cs`, `SettingsServices.cs`, `Apps/Settings/Pages/{Display,Personalization,Login}Page.cs` (und `AccountPage.cs`, falls #1032 sie mitbringt), Hüllen aller übrigen Seiten, Hülle `Network/NetworkPreferences.cs`; `Graphics/Desktop.cs` (`OpenSettings`, Konstruktor, Zeilen 133 und 740), `Graphics/DisplayService.cs`, `Runtime/InteractiveSession.cs`, `Kernel.cs`, `Graphics/DesktopSettings.cs`; `ProjektZeh.Tests/DesktopSettingsTests.cs`, `SettingsAppTests.cs`, `DesktopE2ETests.cs`, `DesktopRedesignTests.cs`, `DesktopReviewTests.cs`, `DesktopScenario.cs`, Golden `einstellungen-anmeldebildschirm` | G3, G4, G6, #1032 | – |
+| S0 | Gerüst, Vertrag, gesamte Verdrahtung, Umzug der vorhandenen Seiten | `Apps/Settings/SettingsApp.cs`, neu `Apps/Settings/SettingsPage.cs`, `SettingsServices.cs`, `Apps/Settings/Pages/{Display,Personalization,Login}Page.cs` (und `AccountPage.cs`, falls #1032 sie mitbringt), Hüllen aller übrigen Seiten, Hüllen `Network/NetworkPreferences.cs` und `Packages/PackageOperations.cs`; `Graphics/Desktop.cs` (`OpenSettings`, Konstruktor, Zeilen 133 und 740), `Graphics/DisplayService.cs`, `Runtime/InteractiveSession.cs`, `Kernel.cs`, `Graphics/DesktopSettings.cs`; `ProjektZeh.Tests/DesktopSettingsTests.cs`, `SettingsAppTests.cs`, `DesktopE2ETests.cs`, `DesktopRedesignTests.cs`, `DesktopReviewTests.cs`, `DesktopScenario.cs`, Golden `einstellungen-anmeldebildschirm` | G3, G4, G6, #1032 | – |
 | SK | Kennwortbaustein `PasswordJobs` | neu `Security/PasswordJobs.cs`, `Shell/ShellService.cs`, `Kernel.cs` (Zeilen 669, 782 und `SettingsServices.Passwords`), vorhandene Kennwort- und Shelltests, neu `ProjektZeh.Tests/PasswordJobsTests.cs` | S0 (gleiche Datei `Kernel.cs`) | S1, S3–S11 |
 | S1 | Seite System | `Pages/SystemPage.cs`, neu `ProjektZeh.Tests/SystemPageTests.cs` | S0 | alle S |
 | S2 | Seite Benutzer | `Pages/UsersPage.cs`, `Security/AccountService.cs`, neu `ProjektZeh.Tests/UsersPageTests.cs`, `ProjektZeh.Tests/UserManagementTests.cs` | S0, SK, G5 | alle S |
 | S3 | Netzwerk: Speicherung, Details, Seite | `Network/NetworkPreferences.cs`, `Network/INetworkService.cs`, `Network/CosmosNetworkService.cs`, `Network/NetworkAutoConfiguration.cs`, `Storage/Migration/MigrationPlan.cs`, `Pages/NetworkPage.cs`, neu `ProjektZeh.Tests/NetworkPreferencesTests.cs`, `NetworkPageTests.cs`, `ProjektZeh.Tests/LayoutMigrationTests.cs`, `NetworkAutoConfigurationTests.cs` | S0 | alle S außer S4 |
 | S4 | Seite Datum & Zeit | `Pages/TimePage.cs`, neu `ProjektZeh.Tests/TimePageTests.cs` | S3 | alle S |
 | S5 | Seite Speicher | `Pages/StoragePage.cs`, neu `ProjektZeh.Tests/StoragePageTests.cs` | S0, G5 | alle S |
-| S6 | Seite Apps: installiert, entfernen | neu `Packages/PackageOperations.cs`, `Shell/PackageShellCommands.cs` (Entfernen und Liste über den Kern), `Pages/AppsPage.cs`, neu `ProjektZeh.Tests/PackageOperationsTests.cs`, `AppsPageTests.cs` | S0, G5 | alle S außer S7 |
+| S6 | Seite Apps: installiert, entfernen | `Packages/PackageOperations.cs`, `Shell/PackageShellCommands.cs` (Entfernen und Liste über den Kern), `Pages/AppsPage.cs`, neu `ProjektZeh.Tests/PackageOperationsTests.cs`, `AppsPageTests.cs` | S0, G5 | alle S außer S7 |
 | S7 | Seite Apps: Katalog, installieren, aktualisieren | `Packages/PackageOperations.cs`, `Shell/PackageShellCommands.cs`, `Pages/AppsPage.cs`, Tests wie S6 | S6 | alle S |
 | S8 | Seite Updates | `Pages/UpdatesPage.cs`, `Update/UpdateController.cs`, neu `ProjektZeh.Tests/UpdatesPageTests.cs`, vorhandene Updatetests | S0, G5 | alle S |
 | S9 | Seite Bedienhilfen: hoher Kontrast | `Pages/AccessibilityPage.cs`, `UI/UiControl.cs` (`SetTheme`), `Graphics/DesktopSettings.cs` (Aufrufer in `DesktopPreferences`), neu `ProjektZeh.Tests/AccessibilityPageTests.cs`, neues Golden `einstellungen-kontrast` | S0 | alle S |
@@ -259,7 +259,7 @@ S2 im Bild des Administrators): Wer zuletzt mergt, erzeugt sie neu und sieht sie
 - Vorhandene Seiten unverändert umziehen: `DisplayPage` (Zeilen 172-183, 256-290, Layout 351-361), `PersonalizationPage` (291-312, 363-375), `LoginPage` (146-170, 314-329, 380-411, `Visible` = `Login?.CanEdit(Actor)`). Die internen Felder, auf die Tests zugreifen, wandern mit; Tests erreichen sie über `PageOf<T>()`.
 - Tests navigieren über `Select(id)` statt Pfeiltasten und Seitennummern (`DesktopE2ETests.cs:139-142`, `DesktopSettingsTests.cs:186-187,280-281`, `SettingsAppTests.cs:96`, `DesktopRedesignTests.cs:156`); Konstruktoraufrufe anpassen (`DesktopReviewTests.cs:108`, `SettingsAppTests.cs:34`, `DesktopSettingsTests.cs:164,242,279`).
 - Verdrahtung (SE10):
-  - `Kernel` baut `SettingsServices` aus denselben Instanzen wie `CreateShell`: `accounts`, `desktopIdentity`, `Authorize`, `Tasks = tasks`, `networkService`, `storage` (nicht in Recovery und Sicherheits-Recovery), `DiskSpace = CosmosSystemInfo.DiskSpace`, `updates`, `Version = VersionText`, `SystemLines` (Zeilen des Abschnitts „System“ ohne die Versionszeile, dazu `CosmosSystemInfo.MemoryText()`), `NetworkPreferences`.
+  - `Kernel` baut `SettingsServices` aus denselben Instanzen wie `CreateShell`: `accounts`, `desktopIdentity`, `Authorize`, `Tasks = tasks`, `networkService`, `storage` (nicht in Recovery und Sicherheits-Recovery), `DiskSpace = CosmosSystemInfo.DiskSpace`, `updates`, `CreateFiles` (dieselbe Fabrik wie für den Desktop), `FileTasks = fileTasks`, `Packages` (nur mit `ZEHOS_PACKAGES`: `new PackageOperations(packages, packages2, OpenPackageSource, linuxRun)`, in S0 als Hülle, deren Methoden „nicht implementiert“ liefern), `Version = VersionText`, `SystemLines` (Zeilen des Abschnitts „System“ ohne die Versionszeile, dazu `CosmosSystemInfo.MemoryText()`), `NetworkPreferences`.
   - `OnStorageChanged()` und `OpenPackageSource()` entstehen als Methoden; `CreateShell` nutzt sie statt der Lambdas.
   - `NetworkPreferences` (Hülle) wird nach `accounts` angelegt; `Load()` läuft im Boot nach `accounts.Load()` (Zeile 635) und in `OnStorageChanged()`; die Netzwerkautomatik bekommt `() => networkPreferences?.Settings ?? new()` (wirkt erst mit S3).
   - Unter `#if ZEHOS_INSTALLER` gibt es kein `SettingsServices` (null).
@@ -356,7 +356,7 @@ S2 im Bild des Administrators): Wer zuletzt mergt, erzeugt sie neu und sieht sie
 
 ### S11 – Tastenkürzel
 
-- `ShortcutList.Groups`: feste Liste (Gruppe, Kürzel, Wirkung) für Desktop, Fenster, Arbeitsflächen, Terminal, Dateien, Editor, aus `docs/handbuch/BEDIENUNG.md`. Seite zeigt sie zweispaltig in einem `UiScrollView`.
+- `ShortcutList.Groups`: feste Liste (Gruppe, Kürzel, Wirkung) für Desktop, Fenster, Arbeitsflächen, Terminal, Dateien, Editor, aus `docs/handbuch/BEDIENUNG.md`. Die Seite zeigt sie als Text in einem schreibgeschützten mehrzeiligen `UiTextBox` (rollt und lässt sich seit G7 markieren und kopieren); je Zeile Kürzel und Wirkung, Gruppen durch eine Leerzeile getrennt.
 - Kürzel, die erst andere Pakete einführen (G7, D2, D8, F3, F7–F9), trägt das jeweilige Paket hier nach.
 - Tests: `Shortcuts_AllGroupsNonEmpty`; `Shortcuts_NoDuplicateKeysWithinGroup`; `Page_ScrollsToLastEntry`.
 

@@ -161,8 +161,8 @@ internal sealed class IntroApp(UiPainter painter, Action<bool> closed) : IApplic
 
 ## Arbeitspakete
 
-Story-Branch `feature/bedienbarkeit-d` von `feature/bedienbarkeit-s` nach S0 (damit auch nach G1 und G2); jedes Paket auf
-`feature/bedienbarkeit-d-<nr>` und per Merge zurück. Hosttests je Paket:
+Ein gemeinsamer Story-Branch `feature/bedienbarkeit` von `master` für alle vier Gruppen (siehe Übersicht), D0 nach G1, G2 und S0; jedes Paket auf
+`feature/bedienbarkeit-d<nr>` und per Merge zurück. Stellen im Code nach Namen suchen: Die Zeilenangaben gelten für `b83ed2b6e` und verschieben sich mit jedem Merge. Hosttests je Paket:
 `dotnet test ProjektZeh.Tests/ProjektZeh.Tests.csproj --configuration Release -warnaserror`.
 
 | Paket | Inhalt | Dateien | Nach | Nebeneinander mit |
@@ -255,7 +255,7 @@ Nach D0 laufen D1, D3, D5, D8, D9 gleichzeitig; D2 und D4 folgen auf D1, D7 auf 
 
 ### D9 – Einführung
 
-- `IntroApp`: ein Fenster (640 × 480) mit festem Text in einem `UiScrollView` (Startmenü, Win- und Alt-Kürzel, Arbeitsflächen, F4/Esc zur Textshell, Verweis auf „Tastenkürzel“ in den Einstellungen), `UiCheckBox` „Beim nächsten Anmelden wieder zeigen“ (anfangs aus) und „Schließen“.
+- `IntroApp`: ein Fenster (640 × 480) mit festem Text in einem schreibgeschützten mehrzeiligen `UiTextBox` (Startmenü, Win- und Alt-Kürzel, Arbeitsflächen, F4/Esc zur Textshell, Verweis auf „Tastenkürzel“ in den Einstellungen), `UiCheckBox` „Beim nächsten Anmelden wieder zeigen“ (anfangs aus) und „Schließen“.
 - `ShowIntroIfNeeded`: nur mit `introduce`, einmal je Anmeldung, wenn `!Preferences.Settings.IntroShown`. Beim Schließen `Preferences.Apply(Settings with { IntroShown = !wiederZeigen })`. `DisplayService` setzt `introduce` nur außerhalb der Recovery (`#if !ZEHOS_RECOVERY`).
 - Eintrag „Einführung“ in `applications` (`Desktop.cs:128-136`); die Golden-Bilder `menue-800x600`, `menue-1024x768`, `menue-1920x1080` werden bewusst neu erzeugt und angesehen; Tests mit Kachelzahl oder Tab-Folge im Startmenü mitziehen.
 - Schlägt das Speichern fehl (kein `/data`), erscheint die Einführung beim nächsten Anmelden erneut; das ist hinnehmbar.

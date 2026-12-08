@@ -166,8 +166,8 @@ internal static class HandbookFiles
 
 ## Arbeitspakete
 
-Story-Branch `feature/bedienbarkeit-f` von `feature/bedienbarkeit-g`; jedes Paket auf `feature/bedienbarkeit-f-<nr>` und per Merge zurück.
-Hosttests je Paket: `dotnet test ProjektZeh.Tests/ProjektZeh.Tests.csproj --configuration Release -warnaserror`.
+Ein gemeinsamer Story-Branch `feature/bedienbarkeit` von `master` für alle vier Gruppen (siehe Übersicht); jedes Paket auf
+`feature/bedienbarkeit-f<nr>` und per Merge zurück. Stellen im Code nach Namen suchen: Die Zeilenangaben gelten für `b83ed2b6e` und verschieben sich mit jedem Merge. Hosttests je Paket: `dotnet test ProjektZeh.Tests/ProjektZeh.Tests.csproj --configuration Release -warnaserror`.
 
 | Paket | Inhalt | Dateien | Nach | Nebeneinander mit |
 | --- | --- | --- | --- | --- |

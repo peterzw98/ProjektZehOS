@@ -56,7 +56,7 @@ Nicht im Umfang: Dropdown, Regler (kommt als AUD-5 `UiSlider`), Dateidialog (F10
 | --- | --- | --- |
 | Startmenü „Abmelden“ | `Desktop.cs:156` → `login.Logout()` | fragt |
 | Startmenü „Neu starten“, „Herunterfahren“ | `Desktop.RunPower` | fragt |
-| Knopf „Abmelden“ der Seite Konto (#1032) | ruft denselben Weg | fragt (über `Desktop.RequestLogout`) |
+| Knopf „Abmelden“ der Seite Konto (#1032) | ruft denselben Weg | fragt, sobald S0 `Desktop.RequestLogout` an die Seite reicht; bis dahin wie heute |
 | `logout` oder `login <Name>` in der Textshell | ändert die Desktopidentität; `InteractiveSession.SyncSession` → `DisplayService.CloseWindows` | fragt nicht; Grenze im Handbuch |
 | `logout` in einem Terminalfenster | betrifft nur die Sitzung dieser Ansicht | betrifft den Desktop nicht |
 | `reboot`, `shutdown` in einem Terminalfenster oder der Textshell | Shell | fragt nicht; Grenze im Handbuch |
@@ -186,8 +186,8 @@ public void Paste();                                   // buffer.Insert(DesktopC
 
 ## Arbeitspakete
 
-Story-Branch `feature/bedienbarkeit-g` von `feature/anmeldebildschirm` (nach dessen Merge von `master`); jedes Paket auf
-`feature/bedienbarkeit-g-<nr>` und per Merge zurück. Hosttests je Paket:
+Ein gemeinsamer Story-Branch `feature/bedienbarkeit` von `master` für alle vier Gruppen (siehe Übersicht); jedes Paket auf
+`feature/bedienbarkeit-g<nr>` und per Merge zurück. Stellen im Code nach Namen suchen: Die Zeilenangaben gelten für `b83ed2b6e` und verschieben sich mit jedem Merge. Hosttests je Paket:
 `dotnet test ProjektZeh.Tests/ProjektZeh.Tests.csproj --configuration Release -warnaserror`.
 
 | Paket | Inhalt | Dateien | Nach | Nebeneinander mit |

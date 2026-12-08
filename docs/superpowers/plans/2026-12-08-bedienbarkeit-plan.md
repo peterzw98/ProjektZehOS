@@ -1,6 +1,7 @@
 # Bedienbarkeit: Übersicht und festgelegter Umfang
 
-Stand 8. Dezember 2026, gelesen auf `origin/feature/anmeldebildschirm` (PR #1031) und `origin/feature/konto-seite` (#1032).
+Stand 8. Dezember 2026, gelesen auf `feature/anmeldebildschirm` @`b83ed2b6e` (PR #1031, am 8.12. um 19:02 UTC als `865f58c1e` nach `master` gemergt) und
+`origin/feature/konto-seite` @`61d9fc02b` (#1032, offen). Zeilenangaben in den Plänen gelten für `b83ed2b6e`; Stellen nach Namen suchen.
 Auftrag Peter (Terminal, 8.12.): ZehOS näher an Windows/KDE bringen, Einstellungen erweitern. Nichts gebaut, nichts im Gast geprüft.
 Die Vorschlagsliste wurde blockweise von einem unabhängigen Opus-Agenten gegen den Code geprüft; diese Datei hält das Ergebnis fest.
 
@@ -19,12 +20,21 @@ Status: Entwurf, von Peter nicht bestätigt; die Umsetzung ist nicht beauftragt.
 | 4 | G8 (Umlaute) allein | kein anderes Paket mit Oberflächentexten offen |
 | 5 | Handbuch und Gastprüfung je Gruppe (SE, DE, FE), unabhängiges Review, PR je Gruppe | – |
 
+**Branches:** Ein gemeinsamer Story-Branch `feature/bedienbarkeit` von `master` für alle Gruppen, weil vier Pakete Arbeit einer anderen Gruppe
+brauchen (S10 braucht D0, F12 braucht D9, F13 folgt auf SK, der Dialog der Seite Personalisierung aus F10 braucht S0). Jedes Paket arbeitet auf
+`feature/bedienbarkeit-<paket>` und mergt in den Story-Branch. Nach `master` geht der Story-Branch in Scheiben per PR, jeweils nach Handbuch,
+Gastprüfung und unabhängigem Review: zuerst G0–G7, dann S, D und F, sobald eine Gruppe fertig ist, zuletzt G8.
+
+**Rollen:** Vertragspakete (G0, S0, SK, D0, F0) und G1, G7, S2, S3, S5, S7, F1, F4, F8 für einen Engineer senior; die übrigen Pakete für
+Engineers; Gastprüfungen für Engineers mit KVM; das unabhängige Review je Scheibe übernimmt ein Agent, der an ihr nicht mitgeschrieben hat.
+
 Dateien, die mehrere Gruppen berühren, und ihre feste Reihenfolge:
 
 | Datei | Reihenfolge |
 | --- | --- |
 | `Graphics/Desktop.cs` | G1 → G2 → S0 → D0 → S10 → D9 → F12; nach D0 arbeiten die übrigen D-Pakete in eigenen Teildateien. Konstruktorparameter: `(…, fileTasks, settings, introduce)` |
 | `Kernel.cs` | S0 → SK; die Seitenpakete ändern den Kernel nicht |
+| `Shell/ShellService.cs` | SK → F13 |
 | `Graphics/DesktopSettings.cs` | S0 (alle neuen Felder) → S9 |
 | `Input/TextBuffer.cs`, `UI/UiTextBox.cs` | G7 → F7 → F8 → F9 |
 | `UI/UiPanel.cs` | G7 → G6 → F8 |
@@ -65,7 +75,7 @@ Die Prüfung der vier Pläne gegen den Code hat darüber hinaus Folgendes ergebe
 
 ## Umfang: bleibt
 
-### Gruppe G – Grundlagen (zuerst; danach laufen S, D und F nebeneinander)
+### Gruppe G – Grundlagen (zuerst)
 
 | Paket | Inhalt | Größe |
 | --- | --- | --- |
