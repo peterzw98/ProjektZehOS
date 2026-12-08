@@ -688,7 +688,7 @@ internal sealed class Desktop
     private int TrayWidth => getNetwork == null ? 0 : 40;
     private int SpeakerWidth => audio?.IsAvailable == true ? 40 : 0;
     internal UiRect SpeakerBounds => new(width - ClockWidth - TrayWidth - SpeakerWidth, height - 48, SpeakerWidth - 4, 40);
-    private UiRect VolumeBounds => new(Math.Max(8, SpeakerBounds.X + SpeakerBounds.Width - 240), height - BarHeight - 120, 240, 112);
+    public UiRect VolumeBounds => new(Math.Max(8, SpeakerBounds.X + SpeakerBounds.Width - 288), height - BarHeight - 120, 288, 112);
     internal UiRect TrayBounds => new(width - ClockWidth - TrayWidth, height - 48, TrayWidth - 4, 40);
     private int FixedSlots => (1 + pinned.Length) * Slot;
     // Fensterfelder werden schmaler, bevor die Gruppe Arbeitsflaechen, Netz und Uhr erreicht (640 px, acht Terminals).
