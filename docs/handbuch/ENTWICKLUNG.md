@@ -103,6 +103,8 @@ Ergebnisse und Grenzen stehen in [COSMOS_SUPPORT.md](../../docs/COSMOS_SUPPORT.m
 
 Der Kernel liest die Limine-Kommandozeile (`cmdline:` in `boot/limine/limine.conf` des ISO). Erkannt werden nur ganze, durch Leerzeichen getrennte Wörter; Unbekanntes und ungültige Werte werden ignoriert.
 
+`zehos.slot=a` oder `zehos.slot=b` nennt dem Kernel den Startplatz, aus dem er geladen wurde (Vorbereitung für zwei Kernelplätze; installierte Systeme setzen das Wort künftig je Menüeintrag selbst). Fehlt es, ist der Platz unbekannt.
+
 | Schalter | Wirkung |
 | --- | --- |
 | `zehos.cpus=<n>` (n ≥ 1) | begrenzt die CPUs für den Wasm-Worker und den Wasm-Netzwerk-Worker auf Indizes kleiner als n |

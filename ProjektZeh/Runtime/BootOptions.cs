@@ -8,6 +8,7 @@ internal readonly record struct BootOptions(int? Cpus, bool SmtOff)
     private const string SmtOffWord = "zehos.smt=off";
     private const string LinuxSmpPrefix = "zehos.linuxsmp=";
     private const string TlbTimeoutPrefix = "zehos.tlbtimeout=";
+    private const string SlotPrefix = "zehos.slot=";
 
     /// <summary>
     /// N4-S2/N4-Z: Die Threads eines Linux-Laufs laufen auf allen CPUs seiner Menge (Vorgabe seit Tor N4-Z). "zehos.linuxsmp=0" bindet
@@ -23,6 +24,9 @@ internal readonly record struct BootOptions(int? Cpus, bool SmtOff)
     /// <summary>N4-S1: "zehos.tlbtimeout=&lt;ms&gt;" (0 = nie) fuer die Panikgrenze des TLB-Abschusses; null laesst die Cosmos-Vorgabe (5000 ms).</summary>
     public int? TlbTimeoutMs { get; init; }
 
+    /// <summary>K1: "zehos.slot=a" oder "zehos.slot=b" nennt den Startplatz, aus dem der Kernel geladen wurde; null, wenn das Wort fehlt.</summary>
+    public char? Slot { get; init; }
+
     /// <summary>
     /// Liest "zehos.cpus=&lt;n&gt;" (n &gt;= 1) und "zehos.smt=off" aus der Kernel-Kommandozeile. Unbekanntes wird ignoriert,
     /// ein ungültiger Wert gilt als nicht angegeben. Es zählen nur ganze, durch Leerzeichen getrennte Wörter.
@@ -33,6 +37,7 @@ internal readonly record struct BootOptions(int? Cpus, bool SmtOff)
         bool smtOff = false;
         bool linuxSmpOff = false;
         int? tlbTimeout = null;
+        char? slot = null;
         if (string.IsNullOrWhiteSpace(commandLine))
             return new BootOptions(null, false);
 
@@ -63,7 +68,13 @@ internal readonly record struct BootOptions(int? Cpus, bool SmtOff)
                         System.Globalization.CultureInfo.InvariantCulture, out var ms))
                     tlbTimeout = ms;
             }
+            else if (word.StartsWith(SlotPrefix, StringComparison.Ordinal))
+            {
+                // Nur "a" und "b" zaehlen; die letzte gueltige Angabe gilt.
+                if (string.Equals(word, SlotPrefix + "a", StringComparison.Ordinal)) slot = 'a';
+                else if (string.Equals(word, SlotPrefix + "b", StringComparison.Ordinal)) slot = 'b';
+            }
         }
-        return new BootOptions(cpus, smtOff) { LinuxSmpOff = linuxSmpOff, TlbTimeoutMs = tlbTimeout };
+        return new BootOptions(cpus, smtOff) { LinuxSmpOff = linuxSmpOff, TlbTimeoutMs = tlbTimeout, Slot = slot };
     }
 }
