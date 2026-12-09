@@ -230,7 +230,11 @@ internal static unsafe partial class CosmosLinuxRun
             return ResultErr.CreateFailure(ResultCode.Failure, "run: in dieser Sitzung läuft schon ein Programm");
         }
 
+#if ZEHOS_TWO_RUNS_PROBE
+        if (!TryBusy())
+#else
         if (Interlocked.CompareExchange(ref busy, 1, 0) != 0)
+#endif
         {
             Serial("LINUXRUN REFUSED busy");
             return ResultErr.CreateFailure(ResultCode.Failure, "run: es läuft schon ein Programm");
@@ -308,7 +312,11 @@ internal static unsafe partial class CosmosLinuxRun
             return ResultErr.CreateFailure(ResultCode.Failure, "run: in dieser Sitzung läuft schon ein Programm");
         }
 
+#if ZEHOS_TWO_RUNS_PROBE
+        if (!TryBusy())
+#else
         if (Interlocked.CompareExchange(ref busy, 1, 0) != 0)
+#endif
         {
             Serial("LINUXRUN REFUSED busy");
             return ResultErr.CreateFailure(ResultCode.Failure, "run: es läuft schon ein Programm");
@@ -454,7 +462,11 @@ internal static unsafe partial class CosmosLinuxRun
     /// </summary>
     public static string? StartFromMenu(ProjektZeh.Packages.PackageService2 packages, string packageId, IZehosWindowHost windows, UserSession caller)
     {
+#if ZEHOS_TWO_RUNS_PROBE
+        if (!TryBusy())
+#else
         if (Interlocked.CompareExchange(ref busy, 1, 0) != 0)
+#endif
         {
             Serial("LINUXRUN REFUSED busy");
             return "Es laeuft schon ein Programm; zuerst beenden.";
@@ -662,6 +674,10 @@ internal static unsafe partial class CosmosLinuxRun
         }
     }
 
+#if ZEHOS_TWO_RUNS_PROBE
+    private static bool DisposeLease(IDisposable? lease) { lease?.Dispose(); return true; }
+#endif
+
     /// <summary>Lädt und startet das Programm und wartet auf sein Ende, höchstens <paramref name="timeoutSeconds"/> Sekunden.</summary>
     /// <param name="root">Prozesswurzel (Kernelpfad, wird bei Bedarf angelegt) oder null für ein leeres Dateisystem im Arbeitsspeicher.</param>
     /// <param name="cwd">Arbeitsverzeichnis im Prozess (absolut, wird angelegt) oder null für "/".</param>
@@ -670,7 +686,11 @@ internal static unsafe partial class CosmosLinuxRun
         HomeGrant? home = null, SavePlan? save = null)
     {
         // Run übernimmt die Bindung immer, auch wenn schon ein Programm läuft (Review B2, P2): Der Aufrufer hat sie abgegeben.
+#if ZEHOS_TWO_RUNS_PROBE
+        if (!TryBusy() && DisposeLease(lease))
+#else
         if (!LinuxRunGate.TryEnter(ref busy, lease))
+#endif
         {
             return new Outcome(false, string.Empty, "es läuft schon ein Programm");
         }
@@ -848,7 +868,11 @@ internal static unsafe partial class CosmosLinuxRun
 
             table.BindToCurrentThread();
             bound = true;
+#if ZEHOS_TWO_RUNS_PROBE
+            SetRun(run);
+#else
             Volatile.Write(ref current, run);
+#endif
 
             // Gegenstück zur Sperre in Run: Thread schreiben, dann Cancelled lesen. Sah Run den Thread noch nicht, sieht dieser
             // Thread hier das Zeitlimit und betritt den Ring 3 nicht.
@@ -874,7 +898,11 @@ internal static unsafe partial class CosmosLinuxRun
 
             // Erst wenn kein anderer Thread mehr im Ring 3 oder im Kernel auf dem Adressraum arbeitet, darf er weg.
             WaitForThreads(run, process, main);
+#if ZEHOS_TWO_RUNS_PROBE
+            ClearRun(run);
+#else
             Volatile.Write(ref current, null);
+#endif
             if (bound)
             {
                 UserPageTable.UnbindCurrentThread();

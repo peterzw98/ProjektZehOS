@@ -162,7 +162,11 @@ internal static unsafe partial class CosmosLinuxRun
     [UnmanagedCallersOnly]
     private static void OnSyscall(UserFrame* frame)
     {
+#if ZEHOS_TWO_RUNS_PROBE
+        Running? run = FindRun();
+#else
         Running? run = Volatile.Read(ref current);
+#endif
         Bridge? me = run == null ? null : CurrentBridge(run);
         if (run == null || me == null)
         {
@@ -267,7 +271,11 @@ internal static unsafe partial class CosmosLinuxRun
     [UnmanagedCallersOnly]
     private static void OnReturnWork(UserFrame* frame)
     {
+#if ZEHOS_TWO_RUNS_PROBE
+        Running? run = FindRun();
+#else
         Running? run = Volatile.Read(ref current);
+#endif
         Bridge? me = run == null ? null : CurrentBridge(run);
 
         // Ein Kindthread vor seinem ersten Aufruf steht mit genullten Registern auf dem syscall des Elternthreads (Bridge.Pending): kein
@@ -754,7 +762,11 @@ internal static unsafe partial class CosmosLinuxRun
     [UnmanagedCallersOnly]
     private static int OnFault(UserFrame* frame, ulong vector, ulong error, ulong address)
     {
+#if ZEHOS_TWO_RUNS_PROBE
+        Running? run = FindRun();
+#else
         Running? run = Volatile.Read(ref current);
+#endif
         Bridge? me = run == null ? null : CurrentBridge(run);
         if (run == null || me == null)
         {

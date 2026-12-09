@@ -73,22 +73,103 @@ internal static unsafe partial class CosmosLinuxRun
     private static readonly LinuxDataHold dataHold = new();
 
     /// <summary>Ob ein Lauf /data hält (für die Energieaktion im Root-Profil, die nicht über <see cref="AppStorageGate.TryBlock"/> geht).</summary>
+#if ZEHOS_TWO_RUNS_HOLD
+    internal static bool DataHeld { get { lock (holds) { return holds.Count > 0; } } }
+#else
     internal static bool DataHeld => dataHold.Held;
+#endif
 
     /// <summary>false, wenn /data gerade gesperrt ist (Aushängen, Migration). Nur mit belegtem busy rufen.</summary>
+#if ZEHOS_TWO_RUNS_HOLD
+    // N3 Schritt 5 (V5): eine Lease je Lauf statt eines Platzes.
+    private static readonly System.Collections.Generic.List<IDisposable> holds = new();
+
+    private static bool TryHoldData()
+    {
+        IDisposable? hold = AppStorageGate.TryBeginWrite("Linux-Programm");
+        if (hold == null) return false;
+        lock (holds) { holds.Add(hold); }
+        return true;
+    }
+
+    // Nach dem Herunterzaehlen von busy: nie mehr Leases als Laeufe. Ein gescheiterter Start gibt so nicht die des anderen frei.
+    private static void ReleaseDataHold()
+    {
+        IDisposable? extra = null;
+        lock (holds)
+        {
+            if (holds.Count > Volatile.Read(ref busy)) { extra = holds[^1]; holds.RemoveAt(holds.Count - 1); }
+        }
+        extra?.Dispose();
+    }
+#else
     private static bool TryHoldData() => dataHold.TryTake(() => AppStorageGate.TryBeginWrite("Linux-Programm"));
 
     private static void ReleaseDataHold() => dataHold.Release();
+#endif
 
     // Erst /data freigeben, dann busy: Der naechste Lauf darf beim Start nicht an der noch gehaltenen Sperre scheitern.
     private static void FreeBusy()
     {
+#if ZEHOS_TWO_RUNS_HOLD
+        int left = Interlocked.Decrement(ref busy);
+        ReleaseDataHold();
+        Serial("TWORUNS free busy=" + left + " held=" + DataHeld);
+#elif ZEHOS_TWO_RUNS_PROBE
+        ReleaseDataHold(); // V5 unveraendert: gibt den einen Platz frei, auch wenn er dem anderen Lauf gehoert
+        Serial("TWORUNS free busy=" + Interlocked.Decrement(ref busy) + " held=" + DataHeld);
+#else
         ReleaseDataHold();
         Volatile.Write(ref busy, 0);
+#endif
     }
 
     // Das laufende Programm; die Handler finden es über den Thread, auf dem sie laufen.
+#if ZEHOS_TWO_RUNS_PROBE
+    // N3: zwei Plaetze; der Lauf ist der, zu dem der laufende Scheduler-Thread gehoert, sonst der erste Platz.
+    private static readonly Running?[] currents = new Running?[2];
+
+    private static Running? FindRun()
+    {
+        for (int i = 0; i < currents.Length; i++)
+        {
+            Running? run = Volatile.Read(ref currents[i]);
+            if (run != null && CurrentBridge(run) != null) return run;
+        }
+
+        return Volatile.Read(ref currents[0]);
+    }
+
+    private static void SetRun(Running run)
+    {
+        int slot = Interlocked.CompareExchange(ref currents[0], run, null) == null ? 0
+            : Interlocked.CompareExchange(ref currents[1], run, null) == null ? 1 : -1;
+        Serial("TWORUNS set slot=" + slot + " exe=" + run.ExePath);
+    }
+
+    private static void ClearRun(Running run)
+    {
+        for (int i = 0; i < currents.Length; i++)
+        {
+            if (ReferenceEquals(Interlocked.CompareExchange(ref currents[i], null, run), run)) Serial("TWORUNS clear slot=" + i);
+        }
+    }
+
+    private static bool TryBusy()
+    {
+        int seen = Volatile.Read(ref busy);
+        while (seen < currents.Length)
+        {
+            int was = Interlocked.CompareExchange(ref busy, seen + 1, seen);
+            if (was == seen) return true;
+            seen = was;
+        }
+
+        return false;
+    }
+#else
     private static Running? current;
+#endif
 
     private sealed class Running
     {
@@ -274,7 +355,11 @@ internal static unsafe partial class CosmosLinuxRun
 
     private static Running? Current()
     {
+#if ZEHOS_TWO_RUNS_PROBE
+        Running? run = FindRun();
+#else
         Running? run = Volatile.Read(ref current);
+#endif
         return run != null && CurrentBridge(run) != null ? run : null;
     }
 

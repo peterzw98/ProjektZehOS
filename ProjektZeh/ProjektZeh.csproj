@@ -66,6 +66,9 @@
     <DefineConstants Condition="'$(ZehOSLinuxRunProbe)' == 'true' and '$(ZehOSLinuxRunSmp)' == 'true'">$(DefineConstants);ZEHOS_LINUX_RUN_SMP</DefineConstants>
     <!-- N4-Z: Probe wie mit zehos.linuxsmp=0 (Opt-out; seit N4-Z ist 1 die Vorgabe), test-linux-all.py mit linuxsmp 0. -->
     <DefineConstants Condition="'$(ZehOSLinuxRunProbe)' == 'true' and '$(ZehOSLinuxRunSmp)' == 'false'">$(DefineConstants);ZEHOS_LINUX_RUN_NO_SMP</DefineConstants>
+    <!-- N3 (Wegwerf-Versuch, nie mergen): zwei Linux-Laeufe zugleich; ZehOSTwoRunsHold=true zaehlt zusaetzlich die Haltung von /data. -->
+    <DefineConstants Condition="'$(ZehOSTwoRunsProbe)' == 'true'">$(DefineConstants);ZEHOS_TWO_RUNS_PROBE</DefineConstants>
+    <DefineConstants Condition="'$(ZehOSTwoRunsProbe)' == 'true' and '$(ZehOSTwoRunsHold)' == 'true'">$(DefineConstants);ZEHOS_TWO_RUNS_HOLD</DefineConstants>
     <DefineConstants Condition="'$(ZehOSSimdProbe)' == 'true'">$(DefineConstants);ZEHOS_SIMD_PROBE</DefineConstants>
     <DefineConstants Condition="'$(ZehOSStorageProbe)' == 'true'">$(DefineConstants);ZEHOS_STORAGE_PROBE</DefineConstants>
     <DefineConstants Condition="'$(ZehOSStorageRootProbe)' == 'true'">$(DefineConstants);ZEHOS_STORAGE_ROOT_PROBE</DefineConstants>
