@@ -131,7 +131,7 @@ internal sealed class DesktopPreferences
                 SetStatus("Eigenes Hintergrundbild fehlt oder ist ungueltig; Standardbild aktiv.", true);
             }
         }
-        UiPainter.SetTheme(Settings.Dark, Settings.Accent);
+        UiPainter.SetTheme(Settings.Dark, Settings.Accent, Settings.HighContrast);
     }
 
     /// <summary>Uebernimmt die Werte sofort und versucht sie dauerhaft zu speichern.</summary>
@@ -139,7 +139,7 @@ internal sealed class DesktopPreferences
     {
         Settings = settings;
         Revision++;
-        UiPainter.SetTheme(settings.Dark, settings.Accent);
+        UiPainter.SetTheme(settings.Dark, settings.Accent, settings.HighContrast);
         return Save();
     }
 
