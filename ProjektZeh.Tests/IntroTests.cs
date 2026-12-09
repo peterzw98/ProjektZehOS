@@ -5,6 +5,7 @@ using ProjektZeh.Apps.Intro;
 using ProjektZeh.Graphics;
 using ProjektZeh.Input;
 using ProjektZeh.Storage;
+using ProjektZeh.UI;
 
 namespace ProjektZeh.Tests;
 
@@ -85,7 +86,37 @@ public sealed class IntroTests
         // Die Einfuehrung selbst belegt noch ein Fenster, also ist das Limit mit ihr erreicht.
         Assert.AreEqual(Desktop.MaximumWindows, scenario.Desktop.Windows.Count);
         int before = scenario.Desktop.NoticeCount;
-        Assert.IsFalse(scenario.Desktop.OpenIntro());
-        Assert.AreEqual(before + 1, scenario.Desktop.NoticeCount);
+        // Die offene Einfuehrung wird nur nach vorn geholt: kein neues Fenster, keine Meldung.
+        Assert.IsTrue(scenario.Desktop.OpenIntro());
+        Assert.AreEqual(before, scenario.Desktop.NoticeCount);
+        Assert.AreEqual(Desktop.MaximumWindows, scenario.Desktop.Windows.Count);
+    }
+
+    [TestMethod]
+    public void OpenIntro_WhileOpen_ActivatesExisting()
+    {
+        using var scenario = new DesktopScenario(introduce: true);
+        Assert.IsTrue(scenario.Desktop.OpenTerminal());
+        Assert.IsFalse(IntroOpen(scenario));
+        Assert.IsTrue(scenario.Desktop.OpenIntro());
+        Assert.IsTrue(IntroOpen(scenario));
+        Assert.AreEqual(2, scenario.Desktop.Windows.Count);
+    }
+
+    [DataTestMethod]
+    [DataRow(8, 16)]
+    [DataRow(16, 32)]
+    public void Text_WrapsAtSpaces_AndFitsPreferredSize(int glyphWidth, int glyphHeight)
+    {
+        var painter = new UiPainter(Golden.Font().Data, glyphWidth, glyphHeight);
+        var (width, height) = IntroApp.PreferredSize(painter);
+        int columns = (width - 28) / glyphWidth;
+        // Kein Umbruch mitten im Wort: Jedes Wort passt in eine Zeile, also bricht nur an Leerzeichen um.
+        foreach (string word in IntroApp.Text.Split(' ', '\n')) Assert.IsTrue(word.Length <= columns, word);
+        int rows = UiTextBox.WrappedRows(IntroApp.Text, columns);
+        // Textfeld (Hoehe minus Titel, Haken- und Knopfzeile) fasst alle Zeilen.
+        int row = Math.Max(32, glyphHeight + 12);
+        int field = height - Window.TitleHeight - 1 - 24 - 2 * row;
+        Assert.IsTrue((field - 12) / glyphHeight >= rows, $"{rows} Zeilen, Feld {field}");
     }
 }

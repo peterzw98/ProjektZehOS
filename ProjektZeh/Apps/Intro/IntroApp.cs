@@ -38,6 +38,15 @@ internal sealed class IntroApp : IApplication
         panel.Add(close);
     }
 
+    /// <summary>Fenstergroesse, in der der ganze Text ohne Scrollen passt (Titel 40, Rand, Haken und Knopf); der Desktop begrenzt sie auf den Bildschirm.</summary>
+    public static (int Width, int Height) PreferredSize(UiPainter painter)
+    {
+        int width = 64 * painter.GlyphWidth + 28;
+        int rows = UiTextBox.WrappedRows(Text, (width - 28) / painter.GlyphWidth);
+        int row = Math.Max(32, painter.GlyphHeight + 12);
+        return (width, Window.TitleHeight + 1 + 8 + rows * painter.GlyphHeight + 12 + 8 + 4 + 2 * row + 8);
+    }
+
     public bool IsCloseRequested => closeRequested;
 
     public void Start() { }

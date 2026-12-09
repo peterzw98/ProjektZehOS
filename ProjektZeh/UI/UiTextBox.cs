@@ -172,6 +172,7 @@ internal sealed class UiTextBox(int maximumLength, bool multiline = false, bool 
         rows.Clear();
         rows.Add(0);
         if (!multiline) return;
+        if (readOnly) { WrapWords(Text, columns, rows); return; }
         string text = Text;
         int column = 0;
         for (int index = 0; index < text.Length; index++)
@@ -179,6 +180,34 @@ internal sealed class UiTextBox(int maximumLength, bool multiline = false, bool 
             if (text[index] == '\n') { rows.Add(index + 1); column = 0; }
             else if (++column == columns && (index + 1 == text.Length || text[index + 1] != '\n'))
             { rows.Add(index + 1); column = 0; }
+        }
+    }
+
+    /// <summary>Zeilen, die ein schreibgeschuetztes Feld mit dieser Spaltenzahl braucht (Wortumbruch).</summary>
+    internal static int WrappedRows(string text, int columns)
+    {
+        var result = new List<int> { 0 };
+        WrapWords(text, Math.Max(1, columns), result);
+        return result.Count;
+    }
+
+    /// <summary>Bricht an Leerzeichen um, nur ohne Leerzeichen in der Zeile mitten im Wort.</summary>
+    private static void WrapWords(string text, int columns, List<int> result)
+    {
+        int start = 0;
+        while (start < text.Length)
+        {
+            int newline = text.IndexOf('\n', start);
+            int end = newline < 0 ? text.Length : newline;
+            while (end - start > columns)
+            {
+                int space = text.LastIndexOf(' ', start + columns, columns + 1);
+                start = space > start ? space + 1 : start + columns;
+                result.Add(start);
+            }
+            if (newline < 0) return;
+            start = newline + 1;
+            result.Add(start);
         }
     }
 
