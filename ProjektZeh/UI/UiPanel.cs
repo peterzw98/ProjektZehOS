@@ -8,26 +8,39 @@ namespace ProjektZeh.UI;
 internal sealed class UiPanel
 {
     private readonly List<UiControl> controls = [];
+    // Gleich lang wie controls: die Ansicht eines Kindes aus Add(item, view), sonst null.
+    private readonly List<UiScrollView?> views = [];
     private UiControl? captured;
     private bool leftShift;
     private bool rightShift;
     private bool control;
     public UiControl? Focused { get; private set; }
 
-    public void Add(UiControl item)
-    {
-        controls.Add(item);
-        if (Focused == null && item.Enabled) Focus(item);
-    }
+    public void Add(UiControl item) => AddControl(item, null);
 
-    /// <summary>Das Kind nimmt an Tab und Fokus des Panels teil; Zeichnen und Zeiger laufen ab G6 ueber die Ansicht
-    /// (Trefferpruefung mit Y + view.Offset - view.Bounds.Y, auch fuer das gefangene Steuerelement bei PointerMove/Up);
-    /// Draw zeichnet solche Kinder dann nicht selbst, und nach einem Fokuswechsel ruft das Panel view.ScrollTo(kind).
-    /// Vertrag Bedienbarkeit G0: Huelle, die wie Add(item) wirkt.</summary>
+    /// <summary>Das Kind nimmt an Tab und Fokus des Panels teil; Zeichnen und Zeiger laufen ueber die Ansicht
+    /// (Trefferpruefung mit Y + view.Offset - view.Bounds.Y, auch fuer das gefangene Steuerelement bei PointerMove/Up).
+    /// Draw zeichnet solche Kinder nicht selbst, das tut view.Draw beim Besitzer; das Mausrad ueber der Ansicht rollt die Ansicht.
+    /// Nach einem Fokuswechsel ruft das Panel view.ScrollTo(kind).</summary>
     public void Add(UiControl item, UiScrollView view)
     {
         ArgumentNullException.ThrowIfNull(view);
-        Add(item);
+        AddControl(item, view);
+    }
+
+    private void AddControl(UiControl item, UiScrollView? view)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        view?.Attach(item);
+        controls.Add(item);
+        views.Add(view);
+        if (Focused == null && item.Enabled) Focus(item);
+    }
+
+    private UiScrollView? ViewOf(UiControl item)
+    {
+        int index = controls.IndexOf(item);
+        return index < 0 ? null : views[index];
     }
 
     public void Focus(UiControl? item)
@@ -36,6 +49,7 @@ internal sealed class UiPanel
         if (Focused != null) { Focused.Handle(new(InputEventType.Reset)); Focused.Focused = false; }
         Focused = item;
         if (item != null) item.Focused = true;
+        if (item != null) ViewOf(item)?.ScrollTo(item);
         // Gehaltenes Umschalt gilt auch im neuen Feld (Umschalt+Tab, Klick mit Umschalt), sonst erweitert erst ein erneutes Druecken.
         if (item is UiTextBox box) box.SetShift(leftShift, rightShift);
     }
@@ -81,19 +95,31 @@ internal sealed class UiPanel
         }
         if (value.Type == InputEventType.PointerScroll)
         {
-            foreach (var item in controls)
+            for (int index = 0; index < controls.Count; index++)
+            {
+                var item = controls[index];
+                if (views[index] is { } view)
+                {
+                    if (view.Accepts && view.Bounds.Contains(value.X, value.Y)) { view.Handle(value); return; }
+                    continue;
+                }
                 if (item.Enabled && item.Bounds.Contains(value.X, value.Y)) { item.Handle(value); return; }
+            }
             return;
         }
         if (value.Type == InputEventType.PointerDown && value.Button == PointerButtons.Left)
         {
             captured = null;
-            foreach (var item in controls)
+            for (int index = 0; index < controls.Count; index++)
             {
-                if (!item.Enabled || !item.Bounds.Contains(value.X, value.Y)) continue;
+                var item = controls[index];
+                var view = views[index];
+                if (view == null ? !item.Enabled || !item.Bounds.Contains(value.X, value.Y) : view.HitTest(value.X, value.Y) != item) continue;
+                // Verschieben vor dem Fokuswechsel: Der Klick trifft die Stelle, die der Benutzer gesehen hat, auch wenn ScrollTo danach rollt.
+                var shifted = view == null ? value : value with { Y = view.ContentY(value.Y) };
                 Focus(item);
                 captured = item;
-                item.Handle(value);
+                item.Handle(shifted);
                 return;
             }
             Focus(null);
@@ -101,7 +127,8 @@ internal sealed class UiPanel
         }
         if (value.Type is InputEventType.PointerMove or InputEventType.PointerUp)
         {
-            if (captured?.Enabled == true) captured.Handle(value);
+            if (captured?.Enabled == true)
+                captured.Handle(ViewOf(captured) is { } view ? value with { Y = view.ContentY(value.Y) } : value);
             if (value.Type == InputEventType.PointerUp && value.Button == PointerButtons.Left) captured = null;
             return;
         }
@@ -110,6 +137,7 @@ internal sealed class UiPanel
 
     public void Draw(PixelSurface surface, UiPainter painter, int x, int y, bool active)
     {
-        foreach (var item in controls) item.Draw(surface, painter, x, y, active);
+        for (int index = 0; index < controls.Count; index++)
+            if (views[index] == null) controls[index].Draw(surface, painter, x, y, active);
     }
 }
