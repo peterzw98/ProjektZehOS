@@ -135,7 +135,7 @@ internal sealed class PackageShellCommands(PackageStore store, PackageService2 n
         {
             "install" => Start(output, token => Install(packageSource, ids, token)),
             "upgrade" => Start(output, token => Upgrade(packageSource, argument, token)),
-            _ => Start(output, token => LoadCatalog(packageSource, token).Report),
+            _ => Start(output, token => Operations.LoadCatalog(packageSource, token, ReportProgress).Report),
         };
     }
 
@@ -167,51 +167,10 @@ internal sealed class PackageShellCommands(PackageStore store, PackageService2 n
         log?.Invoke(line);
     }
 
-    /// <summary>Katalog v2 der Quelle; null heisst: auf der Quelle nicht vorhanden. Failed: er liess sich nicht laden.</summary>
-    private readonly record struct LoadedCatalog(PackageCatalog2? Catalog, bool Failed, string Report);
+    // Kern in PackageOperations (S7); hier nur die Auftragsverwaltung.
+    private string Install(IPackageSource source, string[] ids, CancellationToken token) => Text(Operations.Install(source, ids, token, ReportProgress));
 
-    // pkg update und der Anfang von install/upgrade. Fehlt catalog2 auf der Quelle (HTTP 404, Datei fehlt), ist das kein Fehler, sondern
-    // "keine Pakete"; ein catalog (v1) daneben wird nicht mehr gelesen.
-    private LoadedCatalog LoadCatalog(IPackageSource source, CancellationToken token)
-    {
-        ReportProgress(new("Paketliste laden", "catalog2", 0, 0));
-        var loaded = native.Update(source, token);
-        if (loaded.IsOK()) return new(loaded.Value!, false, $"Katalog geladen (Generation {loaded.Value!.Generation}, {loaded.Value.Entries.Length} Pakete).");
-        if (loaded.Status.Code == ResultCode.NotFound) return new(null, false, "Keine Pakete auf dieser Quelle.");
-        return new(null, true, "Katalog nicht geladen: " + loaded.Status.Message);
-    }
-
-    // Erst alle ids pruefen (eine unbekannte bricht vor jeder Aenderung ab), dann alle in einem Wechsel.
-    private string Install(IPackageSource source, string[] ids, CancellationToken token)
-    {
-        var loaded = LoadCatalog(source, token);
-        if (loaded.Failed) return loaded.Report;
-        foreach (string id in ids)
-            if (loaded.Catalog?.Find(id) == null) return $"Paket {id} ist nicht im Katalog.";
-        // Ohne LinuxRun startet kein natives Programm und nutzt keines eine native Bibliothek; ein Download waere nur toter Platz.
-        if (!nativeRun) return "Dieser Kernel startet keine nativen Pakete (Bau ohne LinuxRun); nichts installiert.";
-        return DescribeChange(native.Install(source, ids, token, ReportProgress), "installiert", [.. ids]);
-    }
-
-    // Ohne id der ganze Bestand, mit id nur dieses Paket.
-    private string Upgrade(IPackageSource source, string id, CancellationToken token)
-    {
-        var loaded = LoadCatalog(source, token);
-        if (loaded.Failed) return loaded.Report;
-        if (id.Length > 0)
-        {
-            var installed = native.IsInstalled(id);
-            if (!installed.IsOK()) return installed.Status.Message;
-            if (!installed.Value) return IsWasmInstalled(id) ? WasmOnlyNote(id) : $"Paket {id} ist nicht installiert.";
-        }
-        if (loaded.Catalog == null) return loaded.Report;
-        var change = id.Length > 0 ? native.UpgradeOne(source, id, token, ReportProgress) : native.Upgrade(source, token, ReportProgress);
-        return !change.IsOK() || change.Value!.Changed ? DescribeChange(change, "aktualisiert", []) : "Alle Pakete sind aktuell.";
-    }
-
-    private bool IsWasmInstalled(string id) => Operations.IsWasmInstalled(id);
-
-    private static string WasmOnlyNote(string id) => $"Paket {id} ist nur als Wasm-Paket installiert; Wasm-Pakete starten nicht mehr, pkg remove {id} entfernt es.";
+    private string Upgrade(IPackageSource source, string id, CancellationToken token) => Text(Operations.Upgrade(source, id, token, ReportProgress));
 
     // Kern in PackageOperations (S6); hier nur die Auftragsverwaltung: nativ als Auftrag, ein altes Wasm-Paket allein synchron wie bisher.
     private ResultErr Remove(string id, ITextOutput output)

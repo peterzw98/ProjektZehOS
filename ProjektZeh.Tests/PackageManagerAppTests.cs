@@ -208,4 +208,108 @@ public sealed partial class PackageIndex2Tests
         Assert.IsFalse(app.CapturesEscape);
         CollectionAssert.Contains(Ids(app), "tetris");
     }
+
+    // Bedienbarkeit S7: Reiter „Verfuegbar“.
+    private PackageManagerApp CatalogApp(bool administrator = true, BackgroundTaskService? tasks = null, Func<ResultObject<IPackageSource>>? open = null)
+    {
+        var operations = SourceOperations(open: open);
+        var (accounts, admin, user) = Accounts();
+        var app = new PackageManagerApp(Golden.Painter(), operations, AppServices(accounts, administrator ? admin : user, operations, tasks));
+        Draw(app);
+        return app;
+    }
+
+    private static void Pump(PackageManagerApp app)
+    {
+        for (int i = 0; i < 1000 && app.IsBusy; i++) { app.Update(0); Thread.Sleep(10); }
+        Assert.IsFalse(app.IsBusy);
+        Draw(app);
+    }
+
+    private static void OpenAvailable(PackageManagerApp app)
+    {
+        Click(app, app.TabButton(1));
+        Pump(app);
+    }
+
+    [TestMethod]
+    public void Available_ListsOnlyNotInstalled()
+    {
+        var app = CatalogApp();
+        Assert.IsNull(app.Catalog, "Der Katalog wird erst mit dem Reiter geladen.");
+        OpenAvailable(app);
+        Assert.AreEqual(1, app.Tab);
+        CollectionAssert.AreEqual(new[] { "tool" }, app.Catalog!.Select(entry => entry.Id).ToArray());
+        Assert.AreEqual(1, app.catalogList.Count);
+    }
+
+    [TestMethod]
+    public void Install_ShowsProgress_ThenAppearsInInstalled()
+    {
+        var tasks = new BackgroundTaskService();
+        try
+        {
+            var app = CatalogApp(tasks: tasks);
+            OpenAvailable(app);
+            app.catalogList.Select(0);
+            Click(app, app.install!);
+            Pump(app);
+            Assert.IsFalse(app.StatusIsError, app.Status);
+            StringAssert.Contains(app.Status, "tool 1.0.0-r1");
+            CollectionAssert.Contains(Ids(app), "tool");
+            Assert.AreEqual(0, app.catalogList.Count);
+        }
+        finally { Assert.IsTrue(tasks.StopAll(5000)); }
+    }
+
+    [TestMethod]
+    public void Install_Cancel_LeavesNothingInstalled()
+    {
+        var tasks = new BackgroundTaskService();
+        using var reached = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        bool hold = false;
+        try
+        {
+            var app = CatalogApp(tasks: tasks, open: () =>
+            {
+                if (Volatile.Read(ref hold)) { reached.Set(); release.Wait(10000); }
+                return ResultObjectFactory.CreateSuccess<IPackageSource>(new DirectoryPackageSource(Repo));
+            });
+            OpenAvailable(app);
+            app.catalogList.Select(0);
+            Volatile.Write(ref hold, true);
+            Click(app, app.install!);
+            Assert.IsTrue(reached.Wait(10000));
+            Assert.IsTrue(app.IsBusy);
+            Click(app, app.cancel);
+            release.Set();
+            Pump(app);
+            CollectionAssert.DoesNotContain(Ids(app), "tool");
+        }
+        finally
+        {
+            release.Set();
+            Assert.IsTrue(tasks.StopAll(5000));
+        }
+    }
+
+    [TestMethod]
+    public void Catalog_SourceUnreachable_ShowsMessage()
+    {
+        var app = CatalogApp(open: () => ResultObjectFactory.CreateFailure<IPackageSource>(ResultCode.Failure, "Quelle nicht erreichbar."));
+        OpenAvailable(app);
+        Assert.IsTrue(app.StatusIsError);
+        Assert.AreEqual("Quelle nicht erreichbar.", app.Status);
+    }
+
+    [TestMethod]
+    public void NormalUser_Available_NoInstallButton()
+    {
+        var app = CatalogApp(administrator: false);
+        OpenAvailable(app);
+        Assert.IsNull(app.install);
+        Assert.IsNull(app.upgrade);
+        Assert.AreEqual(1, app.catalogList.Count);
+    }
 }
