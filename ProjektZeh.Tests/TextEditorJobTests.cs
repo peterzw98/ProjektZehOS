@@ -375,6 +375,23 @@ public sealed class TextEditorJobTests : IDisposable
         Assert.AreEqual((2, 2), box.CursorPosition);
     }
 
+    [TestMethod]
+    public void CursorPosition_Cached_RecountsOnNewTextAtSameCursor()
+    {
+        // Review F7, P3: Die Position wird zwischengespeichert; neuer Text bei gleichem Cursorindex muss neu gezaehlt werden.
+        var box = new UiTextBox(100, true);
+        box.SetText("ab\ncd");
+        for (int i = 0; i < 3; i++) box.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Right));
+        Assert.AreEqual((2, 1), box.CursorPosition);
+        Assert.AreEqual((2, 1), box.CursorPosition);
+        box.SetText("x\ny\nz");
+        for (int i = 0; i < 3; i++) box.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Right));
+        Assert.AreEqual(3, box.Cursor);
+        Assert.AreEqual((2, 2), box.CursorPosition);
+        box.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Right));
+        Assert.AreEqual((3, 1), box.CursorPosition);
+    }
+
     private static void Control(TextEditorApp editor, byte key)
     {
         editor.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Control));
