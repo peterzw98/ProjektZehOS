@@ -206,7 +206,7 @@ Zusätzliche Shellbefehle:
 
 | Befehl | Umfang |
 | --- | --- |
-| `cp [-r] <Quelle> <Ziel>` / `mv <Quelle> <Ziel>` | Eine Datei kopieren (mit `-r` einen Ordner samt Inhalt, höchstens 500 Einträge und 32 Ebenen, ohne Verknüpfungen) / samt Rechten verschieben; vorhandene Ziele werden abgelehnt. `cp -r` meldet `N Eintraege kopiert.` `cp` prüft das Leserecht an der Quelle beim Öffnen; wird es danach entzogen, läuft die Kopie zu Ende |
+| `cp [-r] <Quelle> <Ziel>` / `mv <Quelle> <Ziel>` | Eine Datei kopieren (mit `-r` einen Ordner samt Inhalt, höchstens 300 Einträge und 32 Ebenen, ohne Verknüpfungen) / samt Rechten verschieben; vorhandene Ziele werden abgelehnt. `cp -r` meldet `N Eintraege kopiert.` `cp` prüft das Leserecht an der Quelle beim Öffnen; wird es danach entzogen, läuft die Kopie zu Ende |
 | `rm [-r] <Pfad>` / `rmdir <Verzeichnis>` | Eine Datei / ein leeres Verzeichnis löschen; `rm -r <Verzeichnis>` löscht einen Ordner samt Inhalt (gleiche Grenzen, nicht atomar, nicht rückgängig zu machen) und meldet `N Eintraege geloescht.`; andere Schalter werden abgelehnt |
 | `touch <Datei>` | Datei anlegen oder Inhalt erhalten; Cosmos aktualisiert FAT-Zeitstempel noch nicht (geprüft mit 3.0.94) |
 | `find [Pfad] [Teilname]` | Lesbare Einträge rekursiv nach Teilnamen suchen, maximal 1.024 Einträge, keine Verknüpfungen |

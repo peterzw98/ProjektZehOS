@@ -3,7 +3,8 @@
 
 Die Baeume entstehen im Gast im Heimordner per Verdopplung mit cp -r (b0 = Ordner + Datei, b<k> = zwei Kopien von b<k-1>):
 Vorab zugeordnete Testdateien braeuchten je Eintrag ein getipptes "security adopt" (rund 700 Zeilen, ueber 40 Minuten Tippen).
-Gemessen: t200 (201 Eintraege) und t498 (499 Eintraege, an der 500er-Grenze) kopieren und loeschen, Strg+C waehrend cp -r,
+Gemessen an der 300er-Grenze: t299 (299 Eintraege unterhalb) kopieren und loeschen; t301 (301) lehnen cp -r und rm -r ab, nichts
+wird kopiert oder geloescht; Strg+C waehrend cp -r,
 danach echo als Beleg, dass die Shell bedienbar bleibt. Nach dem Herunterfahren prueft der Host das Datenimage mit mtools
 (Eintraege zaehlen, Kopien und Hilfsbaeume entfernt).
 """
@@ -29,11 +30,11 @@ def check_disk(tools, image: Path, home: str) -> None:
         result = subprocess.run(["mdir", *(["-/"] if recursive else []), "-b", "-i", f"{raw}@@{offset}", f"::{path}"], capture_output=True, text=True)
         return [line for line in result.stdout.splitlines() if line.strip()] if result.returncode == 0 else []
     top = sorted(Path(line).name.lower() for line in entries(home, recursive=False))
-    counts = {name: len(entries(f"{home}/{name}")) for name in ("t200", "t498")}
+    counts = {name: len(entries(f"{home}/{name}")) for name in ("t299", "t301")}
     raw.unlink()
-    print(f"Image: {home} = {top}, Eintraege unter t200/t498 = {counts}", flush=True)
+    print(f"Image: {home} = {top}, Eintraege unter t299/t301 = {counts}", flush=True)
     # mdir -/ listet rekursiv alle Eintraege unterhalb, ohne den Ordner selbst.
-    if counts != {"t200": 200, "t498": 498} or any(name in top for name in ("c200", "c498", "abbruch")) or \
+    if counts != {"t299": 299, "t301": 301} or any(name in top for name in ("c299", "c301", "abbruch")) or \
             any(name.startswith("b") and name[1:].isdigit() for name in top):
         raise RuntimeError(f"Datenimage stimmt nicht: {top} {counts}")
 
@@ -110,25 +111,26 @@ def main() -> int:
         # Rechte gelten je Eintrag: Was der Benutzer selbst anlegt, gehoert ihm; deshalb entstehen die Baeume im Gast.
         timed(f"mkdir {HOME}/b0")
         timed(f"touch {HOME}/b0/f")
-        for level in range(1, 8):  # b<k> hat 2^(k+2)-1 Eintraege: b5 95, b6 191, b7 383
+        for level in range(1, 7):  # b<k> hat 3*2^k-1 Eintraege: b2 11, b5 95, b6 191
             timed(f"mkdir {HOME}/b{level}")
             for part in "ab":
                 timed(f"cp -r {HOME}/b{level - 1} {HOME}/b{level}/{part}", timeout=900)
-        for name, parts in (("t200", (6, 1, 0)), ("t498", (7, 5, 2, 1, 0))):
+        for name, parts in (("t299", (6, 5, 2)), ("t301", (6, 5, 2, 0))):  # plus x und y: 191+95+11+2 = 299, +2 = 301
             timed(f"mkdir {HOME}/{name}")
             for part, level in zip("abcde", parts):
                 timed(f"cp -r {HOME}/b{level} {HOME}/{name}/{part}", timeout=900)
             for extra in "xy":
                 timed(f"touch {HOME}/{name}/{extra}")
-        for level in range(8):
+        for level in range(7):
             timed(f"rm -r {HOME}/b{level}", timeout=900)
-        timed(f"cp -r {HOME}/t200 {HOME}/c200", "201 Eintraege kopiert.")
-        timed(f"rm -r {HOME}/c200", "201 Eintraege geloescht.")
-        timed(f"cp -r {HOME}/t498 {HOME}/c498", "499 Eintraege kopiert.", 900)
-        timed(f"rm -r {HOME}/c498", "499 Eintraege geloescht.", 900)
+        timed(f"cp -r {HOME}/t299 {HOME}/c299", "300 Eintraege kopiert.")
+        timed(f"rm -r {HOME}/c299", "300 Eintraege geloescht.")
+        # Ueber der Grenze: Zaehlen vorab lehnt ab, das Image belegt danach, dass weder c301 entstand noch t301 schrumpfte.
+        timed(f"cp -r {HOME}/t301 {HOME}/c301", "Rekursiv hoechstens 300 Eintraege.")
+        timed(f"rm -r {HOME}/t301", "Rekursiv hoechstens 300 Eintraege.")
         # Strg+C mitten im Kopieren: Shell antwortet danach, Teilziel bleibt (FE2), dann rm -r raeumt es weg.
-        guest.qmp.line(f"cp -r {HOME}/t498 {HOME}/abbruch")
-        time.sleep(12)  # cp -r von t498 dauert unter KVM rund 40 s; nach 2 s zaehlt es noch und bricht nach 0 Eintraegen ab
+        guest.qmp.line(f"cp -r {HOME}/t299 {HOME}/abbruch")
+        time.sleep(8)  # cp -r von t299 dauert unter KVM rund 25 s; nach 2 s zaehlt es noch und bricht nach 0 Eintraegen ab
         guest.qmp.tap("ctrl", "c")
         timed("echo nach-abbruch", "nach-abbruch")
         timed(f"rm -r {HOME}/abbruch", timeout=900)
