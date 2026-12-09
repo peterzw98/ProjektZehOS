@@ -27,6 +27,8 @@
     <DefineConstants Condition="'$(ZehOSNetworkProbe)' == 'true'">$(DefineConstants);ZEHOS_NETWORK_PROBE</DefineConstants>
     <DefineConstants Condition="'$(ZehOSRecovery)' == 'true'">$(DefineConstants);ZEHOS_RECOVERY</DefineConstants>
     <DefineConstants Condition="'$(ZehOSThreadProbe)' == 'true'">$(DefineConstants);ZEHOS_THREAD_PROBE</DefineConstants>
+    <!-- Nur Versuch N4: der Kernel baut das Bild auf und bleibt dann in einer Endlosschleife. -->
+    <DefineConstants Condition="'$(ZehOSBootHangProbe)' == 'true'">$(DefineConstants);ZEHOS_BOOT_HANG_PROBE</DefineConstants>
     <DefineConstants Condition="'$(ZehOSAudioProbe)' == 'true'">$(DefineConstants);ZEHOS_AUDIO_PROBE</DefineConstants>
     <!-- Nur Diagnose (E5-I): ohne ZehOS-Klassenscheduler laeuft der Upstream-Stride, zum Vergleich der Policies. -->
     <DefineConstants Condition="'$(ZehOSStrideScheduler)' == 'true'">$(DefineConstants);ZEHOS_STRIDE_SCHEDULER</DefineConstants>

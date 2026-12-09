@@ -770,6 +770,11 @@ public sealed class Kernel : Sys.Kernel
         startDesktop = !boot.IsRecoveryMode;
         output.WriteLine("ZehOS Shell - 'help' zeigt die verfuegbaren Befehle.");
         systemLog.Information("Shell", "Textshell ist bereit.");
+#if ZEHOS_BOOT_HANG_PROBE
+        // Versuch N4: haengender Kernel nach dem Bildaufbau; niemand ausser einem Waechter oder dem Netzschalter beendet ihn.
+        systemLog.Warning("Boot", "N4 HANG");
+        while (true) { }
+#endif
     }
 
     protected override void Run()
