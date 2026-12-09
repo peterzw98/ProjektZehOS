@@ -162,6 +162,7 @@ internal sealed partial class Desktop
             new("Einstellungen", AppIcon.Settings, () => OpenSettings()),
             new("Taskmanager", AppIcon.Tasks, OpenTaskManager),
             new("Pong", AppIcon.Pong, OpenPong),
+            new("Einfuehrung", AppIcon.Menu, OpenIntro),
         ];
         pinned = [applications[1], applications[0], applications[3]];
         search = new(64, painter: painter);
