@@ -701,8 +701,8 @@ internal sealed partial class Desktop
         {
             if (popup.Handle(value))
             {
-                // Nur Tasten und Klicks aendern Auswahl oder Zustand; Zeigerbewegungen loesen kein neues Bild aus.
-                if (value.Type is InputEventType.KeyDown or InputEventType.PointerDown) sceneDirty = true;
+                // Nur Tasten, Klicks und Mausrad aendern Auswahl oder Zustand; Zeigerbewegungen loesen kein neues Bild aus.
+                if (value.Type is InputEventType.KeyDown or InputEventType.PointerDown or InputEventType.PointerScroll) sceneDirty = true;
                 return;
             }
             if (value.Type == InputEventType.PointerDown && !menuBounds.Contains(value.X, value.Y)) { CloseMenu(); return; }

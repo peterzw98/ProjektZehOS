@@ -157,4 +157,80 @@ public sealed class UiPopupMenuTests
         menu.Open([("Vom Desktop entfernen", () => { })], 0, 0, Area);
         Assert.AreEqual(208, menu.Bounds.Width);
     }
+
+    // Zu niedriger Bereich: 300 hoch = 8 Zeilen zu 36, davon 2 Pfeilzeilen, also 6 Eintraege sichtbar.
+    private static readonly UiRect Low = new(50, 40, 400, 300);
+
+    private static InputEvent Wheel(int delta) => new(InputEventType.PointerScroll, X: 60, Y: 60, ScrollDelta: delta);
+
+    private static int RowY(UiPopupMenu menu, int row) => menu.Bounds.Y + 4 + row * Row + 10;
+
+    [TestMethod]
+    public void TooTall_StaysInsideArea()
+    {
+        var menu = Menu();
+        menu.Open(Items(14), 100, 200, Low);
+        Assert.AreEqual(new UiRect(100, 340 - (8 * Row + 8), 200, 8 * Row + 8), menu.Bounds);
+    }
+
+    [TestMethod]
+    public void TooTall_ArrowRowsReachLastAndFirst_ByMouse()
+    {
+        var menu = Menu();
+        menu.Open(Items(14), 100, 40, Low);
+        Assert.IsTrue(menu.Handle(Click(120, RowY(menu, 0))), "Pfeil nach oben am Anfang tut nichts.");
+        for (int step = 0; step < 4; step++) menu.Handle(Click(120, RowY(menu, 7)));
+        Assert.IsTrue(menu.IsOpen, "Pfeilzeilen schliessen das Menue nicht.");
+        CollectionAssert.AreEqual(new int[14], runs);
+        menu.Handle(Click(120, RowY(menu, 6)));
+        Assert.AreEqual(1, runs[13]);
+        Assert.IsFalse(menu.IsOpen);
+
+        menu.Open(Items(14), 100, 40, Low);
+        for (int step = 0; step < 4; step++) menu.Handle(Click(120, RowY(menu, 7)));
+        for (int step = 0; step < 4; step++) menu.Handle(Click(120, RowY(menu, 0)));
+        menu.Handle(Click(120, RowY(menu, 1)));
+        Assert.AreEqual(1, runs[0]);
+    }
+
+    [TestMethod]
+    public void TooTall_WheelScrolls_AndEnterRunsOnlyVisibleRow()
+    {
+        var menu = Menu();
+        menu.Open(Items(14), 100, 40, Low);
+        Assert.IsTrue(menu.Handle(Wheel(-1)));
+        // Eintrag 0 ist hinausgelaufen; Enter darf ihn nicht unsichtbar ausfuehren.
+        menu.Handle(Key(PhysicalKey.Enter));
+        Assert.AreEqual(0, runs[0]);
+        Assert.AreEqual(1, runs[3]);
+
+        menu.Open(Items(14), 100, 40, Low);
+        menu.Handle(Wheel(int.MinValue));
+        menu.Handle(Click(120, RowY(menu, 6)));
+        Assert.AreEqual(1, runs[13]);
+    }
+
+    [TestMethod]
+    public void TooTall_KeysFollowSelection()
+    {
+        var menu = Menu();
+        menu.Open(Items(14), 100, 40, Low);
+        menu.Handle(Key(PhysicalKey.Up));
+        menu.Handle(Click(120, RowY(menu, 1)));
+        Assert.AreEqual(1, runs[8], "Hoch vom ersten springt zum letzten: sichtbar sind 8 bis 13.");
+        menu.Open(Items(14), 100, 40, Low);
+        for (int step = 0; step < 6; step++) menu.Handle(Key(PhysicalKey.Down));
+        menu.Handle(Click(120, RowY(menu, 1)));
+        Assert.AreEqual(1, runs[1], "Sichtbar sind 1 bis 6.");
+    }
+
+    [TestMethod]
+    public void Fitting_IgnoresWheel()
+    {
+        var menu = Menu();
+        menu.Open(Items(3), 100, 100, Area);
+        Assert.IsTrue(menu.Handle(Wheel(-1)));
+        menu.Handle(Click(120, RowY(menu, 0)));
+        Assert.AreEqual(1, runs[0]);
+    }
 }
