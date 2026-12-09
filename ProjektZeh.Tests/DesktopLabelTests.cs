@@ -143,4 +143,19 @@ public sealed class DesktopLabelTests
         CollectionAssert.AreEqual(new[] { "Donnerstag, 30. September 2027" }, DateWidget.Lines(new UiPainter(new byte[4096], 8, 16), context));
         CollectionAssert.AreEqual(new[] { "Donnerstag,", "30. September 2027" }, DateWidget.Lines(Golden.Painter(), context));
     }
+
+    [TestMethod]
+    public void Handle_KeyDownAndClick_HideTooltip_MoveAndKeyUpDoNot()
+    {
+        // Plan D: Tooltip.Hide bei jeder Taste und jedem Klick aus Handle, auch bei gesperrtem Bildschirm und im Vollbild.
+        var desktop = Create();
+        desktop.Handle(new(InputEventType.PointerMove, X: 5, Y: 5));
+        desktop.Handle(new(InputEventType.KeyUp, KeyCode: (byte)PhysicalKey.F10));
+        desktop.Handle(new(InputEventType.PointerUp, X: 5, Y: 5, Button: PointerButtons.Left));
+        Assert.AreEqual(0, desktop.Tooltip.HideCount);
+        desktop.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.F10));
+        Assert.AreEqual(1, desktop.Tooltip.HideCount);
+        desktop.Handle(new(InputEventType.PointerDown, X: 5, Y: 5, Button: PointerButtons.Left));
+        Assert.AreEqual(2, desktop.Tooltip.HideCount);
+    }
 }

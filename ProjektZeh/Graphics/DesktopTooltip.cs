@@ -20,7 +20,10 @@ internal sealed class DesktopTooltip
     public bool Update(long milliseconds, int x, int y, Func<int, int, string?> labelAt) => false;
 
     /// <summary>Bei jeder Taste und jedem Klick (aus Handle) und bei Reset; true, wenn ein Tooltip sichtbar war.</summary>
-    public bool Hide() => false;
+    public bool Hide() { HideCount++; return false; }
+
+    /// <summary>Fuer Tests: Zahl der Hide-Aufrufe (D0 prueft damit den Einhaengepunkt in Desktop.Handle).</summary>
+    internal int HideCount { get; private set; }
 
     /// <summary>Ueber dem Zeiger, in den Bildschirm geschoben.</summary>
     public void Draw(PixelSurface surface, int width, int height) { }

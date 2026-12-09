@@ -78,6 +78,9 @@ internal sealed partial class Desktop
     // Bedienbarkeit D: Meldungen, Tooltip und Einfuehrung; der Zeiger fuer den Tooltip kommt nur ueber PointerMove.
     private readonly DesktopNotices notices;
     private readonly DesktopTooltip tooltip;
+
+    /// <summary>Fuer Tests: der Tooltip der Taskleiste.</summary>
+    internal DesktopTooltip Tooltip => tooltip;
     private readonly Func<int, int, string?> labelAt;
     private readonly bool introduce;
     private int hoverX = -1, hoverY = -1;
@@ -536,6 +539,8 @@ internal sealed partial class Desktop
         // Reine Zeigerbewegung ohne Ziehen veraendert die Szene nicht; nur der Zeiger wird neu gesetzt.
         if (value.Type != InputEventType.PointerMove || Windows.HasPointerCapture) sceneDirty = true;
         if (value.Type == InputEventType.PointerMove) { hoverX = value.X; hoverY = value.Y; }
+        // Bedienbarkeit D3: jede Taste und jeder Klick nimmt den Tooltip weg; sceneDirty ist fuer diese Ereignisse schon gesetzt.
+        if (value.Type is InputEventType.KeyDown or InputEventType.PointerDown) tooltip.Hide();
         HandleInput(value);
     }
 
