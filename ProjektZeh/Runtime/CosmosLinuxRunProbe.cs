@@ -133,7 +133,7 @@ internal static unsafe partial class CosmosLinuxRunProbe
                 long started = System.Diagnostics.Stopwatch.GetTimestamp();
                 long shootdowns = ShootdownCount();
                 int canaryArmed = Volatile.Read(ref CosmosKernelStackCanary.Armed), canaryFailed = Volatile.Read(ref CosmosKernelStackCanary.Failed);
-                CosmosLinuxRun.Outcome outcome = CosmosLinuxRun.Run(elf, [name, "a1", "b 2"], CosmosLinuxRun.Environment, new SerialOutput(), TimeoutSeconds,
+                CosmosLinuxRun.Outcome outcome = CosmosLinuxRun.Run(elf, [name, name] /* N1-Probe: Stufe = Programmname */, CosmosLinuxRun.Environment, new SerialOutput(), TimeoutSeconds,
                     root: root, cwd: ProbeCwd, exePath: exePath);
                 Write(outcome.Ran
                     ? "status " + name + " " + outcome.Status + (outcome.Detail.Length > 0 ? " (" + outcome.Detail + ")" : string.Empty)

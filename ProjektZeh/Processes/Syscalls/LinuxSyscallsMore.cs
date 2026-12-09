@@ -97,6 +97,8 @@ internal static partial class LinuxSyscalls
             case EpollPwait: return DoEpollPwait(p, (int)a.A0, a.A1, (int)a.A2, (int)a.A3, a.A4, a.A5);
             case EpollPwait2: return DoEpollPwait2(p, (int)a.A0, a.A1, (int)a.A2, a.A3, a.A4, a.A5);
             case CloseRange: return p is ILinuxFiles ranged ? DoCloseRange(p, ranged, (uint)a.A0, (uint)a.A1, (uint)a.A2) : -ENOSYS;
+            case 149: case 150: case 325: return 0; // N1-Probe (nie mergen): mlock, munlock, mlock2 als No-Op
+            case 324: return 0; // N1-Probe: membarrier, QUERY=0 (nichts unterstuetzt) -> Laufzeit nimmt den mlock-Pfad
             case Madvise: return DoMadvise(p, a.A0, a.A1, (int)a.A2);
             case Msync: return DoMsync(p, a.A0, a.A1, (int)a.A2); // V32
             case Nanosleep: return DoNanosleep(p, a.A0, a.A1);
