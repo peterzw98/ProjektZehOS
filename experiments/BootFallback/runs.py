@@ -223,14 +223,14 @@ def r6(a):
 
 
 def r7(a):
-    """Abbruch beim Schreiben: Schreibzugriffe auf 4 je Sekunde gedrosselt, kill -9 gleichmaessig ueber das Schreibfenster verteilt."""
+    """Abbruch beim Schreiben: Schreibzugriffe auf --iops je Sekunde gedrosselt, kill -9 gleichmaessig ueber das Schreibfenster verteilt."""
     w, d = new(a, "r7-probe", a.efi, state(trial="b", tries=3)); clean_fsck = d.fsck()[1].count("\n")
-    g = Guest(d, w, drive=",iops_wr=4"); g.wait(a.mark, 60); t0 = time.monotonic(); g.wait("gestellt", 120); window = time.monotonic() - t0
+    g = Guest(d, w, drive=f",iops_wr={a.iops}"); g.wait(a.mark, 60); t0 = time.monotonic(); g.wait("gestellt", 120); window = time.monotonic() - t0
     writes = g.qmp("query-blockstats"); g.kill()
     print(f"INFO R7: Schreibfenster {window:.1f} s, Schreibzugriffe {[x['stats']['wr_operations'] for x in writes if x.get('qdev')]}", flush=True)
     ok = True; seen = {}
     for i in range(20):
-        w, d = new(a, f"r7-{i:02}", a.efi, state(trial="b", tries=3)); g = Guest(d, w, drive=",iops_wr=4")
+        w, d = new(a, f"r7-{i:02}", a.efi, state(trial="b", tries=3)); g = Guest(d, w, drive=f",iops_wr={a.iops}")
         g.wait(a.mark, 60); time.sleep(window * (i + 0.5) / 20); g.kill()
         files = boot_files(d); left = {k.split("/")[-1]: (v or b"").count(b"\n") for k, v in files.items() if "slots" in k or k.endswith(("limine.conf", "limine.new"))}
         tries = re.search(rb"tries=(\d)", files.get("::" + SLOTS) or files.get("::/boot/zehos-slots.new") or b"")
@@ -276,7 +276,7 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--kit", type=Path, required=True); p.add_argument("--installed", type=Path, required=True); p.add_argument("--work", type=Path, required=True)
     p.add_argument("--efi", default="n4t.efi"); p.add_argument("--seconds", type=int, default=120, help="Zeit, mit der --efi gebaut ist")
-    p.add_argument("--tco", nargs="*", default=["-global", "ICH9-LPC.noreboot=false"]); p.add_argument("--inplace", action="store_true", help="--efi ist mit -DN4_INPLACE gebaut")
+    p.add_argument("--tco", nargs="*", default=["-global", "ICH9-LPC.noreboot=false"]); p.add_argument("--iops", type=int, default=4, help="R7: Schreibzugriffe je Sekunde"); p.add_argument("--inplace", action="store_true", help="--efi ist mit -DN4_INPLACE gebaut")
     p.add_argument("cases", nargs="+")
     a = p.parse_args(); inplace(a); a.mark = "N4: Vorschaltprogramm" if a.inplace else "N4: Probe, ein"; a.base = a.work / "base" / "base.img"; result = True
     if "prepare" in a.cases: prepare(a)
