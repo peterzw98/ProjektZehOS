@@ -3,7 +3,7 @@
 Gehört zu [Pakete, Stufen 0 bis 3: Übersicht](2026-12-09-pakete-stufen-plan.md). Jedes Arbeitspaket (Dateien `2026-12-09-pakete-ap-*.md`) setzt
 diese Seite voraus. Lies sie einmal ganz, bevor du ein Paket beginnst.
 
-Stand der Recherche: `origin/feature/bedienbarkeit` @ `45ac88dfc` (PR #1106). Zeilennummern in den Paketen gelten für diesen Stand und dienen nur
+Stand der Recherche: `origin/master` @ `96ac5bc6e` (nach dem Merge von PR #1106). Zeilennummern in den Paketen gelten für diesen Stand und dienen nur
 zur Orientierung. **Maßgeblich ist immer der Suchtext**, der im Paket neben der Zeilennummer steht.
 
 ## 1. So arbeitest du ein Paket ab
@@ -33,7 +33,7 @@ Was du **nicht** tust:
 | L Laufschicht | `feature/laufschicht` | ebenso |
 | N Nachweise | keiner: Nachweise werden nicht gemergt | `experiment/<kürzel>-<kurzname>` |
 
-Die Story-Branches legt der Lead von `master` an, nachdem PR #1106 gemergt ist. Gibt es den Story-Branch deines Pakets noch nicht: anhalten und melden.
+Die Story-Branches legt der Lead von `master` an. Gibt es den Story-Branch deines Pakets noch nicht: anhalten und melden.
 
 ```bash
 git fetch origin
@@ -65,7 +65,11 @@ Alle Befehle laufen vom Repository-Stamm.
 
 - Commit-Nachricht: eine Zeile `<Kürzel>: <was>` (Beispiel `P4a: Rollback im Paketbestand`), darunter zwei bis fünf Zeilen, was sich geändert hat.
 - Kommentare im Code auf Deutsch, in der Schreibweise der Datei (die Paketdateien schreiben `ae`, `oe`, `ue`, `ss` in Kommentaren und Meldungen).
-  Zeilenenden der Datei beibehalten.
+- Zeilenenden: Das Repository speichert Textdateien mit LF (`text=auto`); die Arbeitskopie kann CRLF haben. Ändere vorhandene Dateien mit
+  gezielten Ersetzungen, schreibe sie nie als Ganzes neu. Neue Dateien legst du mit LF an. Vor dem Commit muss `git diff --stat` für jede
+  geänderte Datei nur die Zeilen zeigen, die das Paket nennt; zeigt eine Datei hunderte geänderte Zeilen, hast du die Zeilenenden umgestellt:
+  Änderung verwerfen (`git checkout -- <datei>`) und gezielt neu ansetzen.
+- „Direkt nach dem Absatz“ heißt in Markdown: nach der letzten Zeile dieses Absatzes, vor dem nächsten Block (Absatz, Liste, Tabelle, Überschrift).
 - PR gegen den Story-Branch, Titel wie die erste Commit-Zeile. Der PR-Text nennt: Problem, Änderung, ausgeführte Befehle mit Ergebnis (Zahl der
   Tests), offene Gastläufe, Abweichungen vom Paket (soll leer sein).
 - Vor dem PR liest ein **anderer** Agent den Diff gegen das Paket (unabhängiges Review nach `AGENTS.md`). Befunde beheben, Prüfbefehle wiederholen.
