@@ -26,6 +26,8 @@ internal sealed record SettingsServices
     public Func<string, ResultErr> Authorize { get; init; } = _ => ResultErr.CreateSuccess();
     /// <summary>Kernel: tasks (wie net und pkg), nicht fileTasks.</summary>
     public BackgroundTaskService? Tasks { get; init; }
+    /// <summary>Kennwortarbeit aller Seiten (SE9): derselbe Worker, dieselbe Grenze und Fehlerabbildung wie Shell und Anmeldung.</summary>
+    public PasswordJobs? Passwords { get; init; }
     /// <summary>Kernel.VersionText, unveraendert anzeigen.</summary>
     public string Version { get; init; } = "";
     /// <summary>Zeilen des Taskmanager-Abschnitts „System“ ohne die Versionszeile, dazu CosmosSystemInfo.MemoryText().</summary>
