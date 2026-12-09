@@ -23,7 +23,7 @@ internal sealed partial class Desktop
         if (contextMenu is { IsOpen: true })
         {
             contextMenu.Handle(value);
-            if (value.Type is InputEventType.KeyDown or InputEventType.PointerDown) sceneDirty = true;
+            if (value.Type is InputEventType.KeyDown or InputEventType.PointerDown or InputEventType.PointerScroll) sceneDirty = true;
             return true;
         }
         if (value.Type != InputEventType.PointerDown || value.Button != PointerButtons.Right || menuOpen) return false;

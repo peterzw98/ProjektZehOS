@@ -442,6 +442,33 @@ public sealed class FileManagerClipboardTests
         Assert.IsTrue(File.Exists(In("a (Kopie).txt")));
     }
 
+    // Fensterinhalt mit der 16x32-Schrift des Kernels: Standardfenster bei 1920x1080 und das Fenster bei 1024x768.
+    [TestMethod]
+    [DataRow(1098, 658)]
+    [DataRow(1006, 655)]
+    public void Menu_AfterCopy_FitsWindow_AndReachesPropertiesByMouse(int width, int height)
+    {
+        const int menuRow = 52;
+        File.WriteAllText(In("a.txt"), "x");
+        var app = new FileManagerApp(new FileService(directory), new UiPainter(new byte[256 * 64], 16, 32), _ => true);
+        app.Start();
+        app.Update(1000);
+        app.Draw(new PixelSurface(width, height, new int[width * height]), 0, 0, width, height, true);
+        Click(app, 590, 176);
+        Control(app, C);
+        RightClick(app, 590, 176);
+        Assert.AreEqual("Eigenschaften", app.MenuLabels[^1]);
+        CollectionAssert.Contains(app.MenuLabels, "Einfügen");
+        var menu = app.MenuBounds;
+        Assert.IsTrue(menu.Y >= 0 && menu.Y + menu.Height <= height, menu.ToString());
+        // Pfeilzeile unten, danach steht Eigenschaften direkt darueber.
+        Click(app, menu.X + 20, menu.Y + menu.Height - 4 - menuRow / 2);
+        Assert.IsTrue(app.IsMenuOpen);
+        Click(app, menu.X + 20, menu.Y + menu.Height - 4 - menuRow - menuRow / 2);
+        Assert.IsFalse(app.IsMenuOpen);
+        StringAssert.Contains(app.Status, "a.txt | Datei | ");
+    }
+
     [TestMethod]
     public void FreeName_CountsUpAndStopsAt99()
     {
