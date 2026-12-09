@@ -168,6 +168,22 @@ public sealed class NetworkPageTests
     }
 
     [TestMethod]
+    public void Apply_DhcpFails_StillSavesDhcp()
+    {
+        var first = App(Services(admin));
+        Click(first, EnterStatic(first, Wanted()).apply);
+        Assert.IsFalse(preferences.Settings.Dhcp);
+        network.Result = ResultObjectFactory.CreateFailure<string>(ResultCode.Failure, "Kein Lease.");
+        var app = App(Services(admin));
+        var page = app.PageOf<NetworkPage>();
+        Click(app, page.dhcp);
+        Click(app, page.apply);
+        Assert.IsTrue(page.StatusIsError);
+        StringAssert.Contains(page.Status, "DHCP fehlgeschlagen, Einstellung gespeichert");
+        Assert.IsTrue(preferences.Settings.Dhcp);
+    }
+
+    [TestMethod]
     public void Apply_NotAdmin_ShowsError()
     {
         // Die Seite war fuer einen Administrator offen; danach verliert die Sitzung die Rolle (Rolle geaendert, abgemeldet).

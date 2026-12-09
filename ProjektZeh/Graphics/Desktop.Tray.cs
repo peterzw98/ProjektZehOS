@@ -5,9 +5,6 @@ using ProjektZeh.UI;
 
 namespace ProjektZeh.Graphics;
 
-// Huellen aus Bedienbarkeit D0 greifen noch nicht auf Instanzdaten zu; das Paket, das sie fuellt, entfernt das Pragma.
-#pragma warning disable CA1822
-
 // Bedienbarkeit D5 (Netzwerk-Ausklapper) und D7 (Meldungen, Verlauf, Ueberlagerungen).
 internal sealed partial class Desktop
 {

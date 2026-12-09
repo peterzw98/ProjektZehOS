@@ -23,6 +23,8 @@ internal sealed class NetworkPage : SettingsPage
     internal readonly UiCheckBox dhcp;
     internal readonly UiTextBox address, mask, gateway, dns;
     internal readonly UiButton apply, cancel;
+    // Abbruch durch den Nutzer ist kein Fehlschlag: dann bleibt die gespeicherte Wahl unveraendert.
+    private bool cancelled;
     private readonly UiTextBox[] fields;
     private readonly UiControl[] controls;
     private bool filled;
@@ -40,7 +42,7 @@ internal sealed class NetworkPage : SettingsPage
         address = Field(); mask = Field(); gateway = Field(); dns = Field();
         fields = [address, mask, gateway, dns];
         apply = new("Übernehmen", Apply) { Primary = true };
-        cancel = new("Abbrechen", () => job.Cancel());
+        cancel = new("Abbrechen", () => { cancelled = true; job.Cancel(); });
         foreach (var box in fields) box.Submitted = Apply;
         controls = [dhcp, address, mask, gateway, dns, apply, cancel];
     }
@@ -92,6 +94,7 @@ internal sealed class NetworkPage : SettingsPage
         var network = services.Network!;
         string operation = chosen.Dhcp ? "dhcp" : "static";
         string[] arguments = chosen.Dhcp ? [] : chosen.StaticArguments;
+        cancelled = false;
         var started = job.Start("net " + operation, context => network.Execute(operation, arguments, context.Token),
             result => Finish(chosen, result), failure => Report(ReferenceEquals(failure, FileJob.Cancelled) ? "Abgebrochen." : failure.Message, true));
         if (!started.IsOK()) { Report(started.Message, true); return; }
@@ -101,9 +104,11 @@ internal sealed class NetworkPage : SettingsPage
     /// <summary>Auf der Hauptschleife: erst nach erfolgreichem Setzen speichern; Apply prueft die Rolle erneut.</summary>
     private void Finish(NetworkSettings chosen, ResultObject<string> result)
     {
-        if (!result.IsOK()) { Report(result.Status.Message, true); return; }
+        // Scheitert DHCP, trotzdem speichern: sonst kehrt die alte feste Adresse nach Neustart zurueck.
+        if (!result.IsOK() && (!chosen.Dhcp || cancelled)) { Report(result.Status.Message, true); return; }
         var saved = services.NetworkPreferences!.Apply(services.Actor!, chosen);
         if (!saved.IsOK()) { Report("Gesetzt, aber nicht gespeichert (gilt nur bis zum Neustart): " + saved.Message, true); return; }
+        if (!result.IsOK()) { Report("DHCP fehlgeschlagen, Einstellung gespeichert: " + result.Status.Message, true); return; }
         Report((result.Value ?? "Übernommen.") + " Gespeichert.", false);
     }
 

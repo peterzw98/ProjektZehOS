@@ -257,6 +257,17 @@ public sealed class ShellFeatureTests
     }
 
     [TestMethod]
+    public void AliasFile_MissingDirectory_AllowedOnlyWithSwitch()
+    {
+        using var home = new AliasHome();
+        var files = new FileService(home.Root);
+        Assert.IsFalse(files.ReadText("fehlt/.aliases", allowMissing: true).IsOK());
+        var read = files.ReadText("fehlt/.aliases", allowMissing: true, allowMissingDirectory: true);
+        Assert.IsTrue(read.IsOK());
+        Assert.IsNull(read.Value);
+    }
+
+    [TestMethod]
     public void Alias_WriteFails_WarnsButKeepsSessionAlias()
     {
         using var home = new AliasHome();

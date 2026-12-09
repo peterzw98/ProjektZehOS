@@ -87,6 +87,15 @@ public sealed class TrashTests
     }
 
     [TestMethod]
+    public void Put_NameDiffersOnlyInCase_GetsFreeName()
+    {
+        var trash = Open();
+        Assert.IsTrue(trash.Put(Write("Notiz.txt", "1")).IsOK());
+        Assert.IsTrue(trash.Put(Write("notiz.txt", "2")).IsOK());
+        Assert.AreEqual("2", File.ReadAllText(Path.Combine(trash.Directory, "notiz (2).txt")));
+    }
+
+    [TestMethod]
     public void Put_FileNamedLikeIndex_DoesNotReplaceIndex()
     {
         var trash = Open();
