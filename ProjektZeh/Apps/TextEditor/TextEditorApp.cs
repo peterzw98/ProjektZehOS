@@ -28,19 +28,26 @@ internal sealed class TextEditorApp : IApplication
     // Datei, die nicht geladen werden konnte (kein UTF-8, zu gross, Auftrag abgebrochen): Speichern unter diesem Pfad wuerde sie leeren (#201).
     private string? unloadedPath;
     private string newline = "\n";
-    private string status = "F3: oeffnen | F2: speichern | Tab: Fokus";
+    private string status = "Strg+O: oeffnen | Strg+S: speichern | Tab: Fokus";
     private bool closing;
     private bool allowClose;
     // Art des letzten Auftrags; gilt nur zusammen mit fileJob.IsBusy, weil nach einem Kontowechsel kein Rueckruf kommt.
     private bool saving;
     private bool closeAfterSave;
     private bool redraw;
+    // Strg merkt sich der Editor selbst (F7), wie UiPanel fuer G7; Strg+Buchstabe liefert nur KeyDown ohne Textzeichen.
+    private bool control;
+    private const byte KeyS = 31, KeyO = 24;
+    // Text der Cursorposition, nur bei Aenderung neu gebaut: Ruhiges Zeichnen allokiert nicht (Apps_SteadyDrawing_...).
+    private (int Line, int Column) shownPosition;
+    private string positionText = "";
     private bool IsSaving => saving && fileJob.IsBusy;
     public bool IsCloseRequested => allowClose;
     // Nach "Verwerfen" schliesst das Fenster ohnehin; dann haelt es kein Abmelden mehr auf (Bedienbarkeit G1).
     public bool HasUnsavedWork => !allowClose && (IsDirty || IsSaving);
     public bool IsDirty => !string.Equals(document.Text, savedText, StringComparison.Ordinal);
     public bool CloseConfirmationVisible => closing;
+    internal UiTextBox Document => document;
     // Das Ergebnis eines Auftrags kommt ohne Eingabe: ein Bild anfordern, statt bis zum naechsten Halbsekundentakt zu warten.
     public bool NeedsAnimation => redraw;
 
@@ -72,6 +79,9 @@ internal sealed class TextEditorApp : IApplication
 
     public void Handle(InputEvent value)
     {
+        if (value.Type == InputEventType.Reset) control = false;
+        else if (value.Type is InputEventType.KeyDown or InputEventType.KeyUp && value.KeyCode == (byte)PhysicalKey.Control)
+            control = value.Type == InputEventType.KeyDown;
         if (closing)
         {
             // "Speichern" ist gewaehlt und nicht abbrechbar; nur losgelassene Tasten und Reset duerfen nicht verloren gehen.
@@ -81,7 +91,14 @@ internal sealed class TextEditorApp : IApplication
         // Beim Speichern bleibt nur das Dokument bedienbar: Ein neuer Pfad, dessen F3 abgelehnt wird, stuende sonst ueber dem alten Text.
         path.Enabled = !fileJob.IsBusy;
         document.Enabled = !fileJob.IsBusy || saving;
-        if (value.Type == InputEventType.KeyDown && !value.IsRepeat && value.KeyCode == (byte)PhysicalKey.F2) Save();
+        if (value.Type == InputEventType.KeyDown && control && value.KeyCode is KeyS or KeyO)
+        {
+            // Eine gehaltene Taste wiederholt nur KeyDown: genau ein Auftrag je Druck, und keine Wiederholung erreicht das Textfeld.
+            if (value.IsRepeat) return;
+            if (value.KeyCode == KeyS) Save();
+            else Load();
+        }
+        else if (value.Type == InputEventType.KeyDown && !value.IsRepeat && value.KeyCode == (byte)PhysicalKey.F2) Save();
         else if (value.Type == InputEventType.KeyDown && !value.IsRepeat && value.KeyCode == (byte)PhysicalKey.F3) Load();
         else panel.Handle(value);
     }
@@ -117,7 +134,7 @@ internal sealed class TextEditorApp : IApplication
             newline = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
             document.SetText(text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n'));
             savedText = document.Text;
-            status = "Datei geoeffnet. F2: speichern";
+            status = "Datei geoeffnet. Strg+S: speichern";
             panel.Focus(document);
         }, error => status = error.Message);
         if (!started.IsOK()) status = started.Message;
@@ -169,7 +186,7 @@ internal sealed class TextEditorApp : IApplication
     {
         if (result.IsOK()) savedText = text;
         status = !result.IsOK() ? result.Message
-            : IsDirty ? "Gespeichert; neuere Aenderungen noch nicht. F2: speichern" : "Gespeichert. F3: erneut oeffnen";
+            : IsDirty ? "Gespeichert; neuere Aenderungen noch nicht. Strg+S: speichern" : "Gespeichert. Strg+O: erneut oeffnen";
         if (!closeAfterSave) return;
         closeAfterSave = false;
         // Fragt bei ungespeichertem Text (Fehler oder weitergetippt) nach; nach einem Fehler bleibt das Fenster immer offen.
@@ -206,7 +223,18 @@ internal sealed class TextEditorApp : IApplication
             return;
         }
         panel.Draw(surface, painter, x, y, active);
-        painter.Text(surface, IsDirty ? "* Ungespeichert" : "Gespeicherter Stand", x + 8, y + height - 2 * painter.GlyphHeight - 12, width - 16, UiPainter.Accent);
+        // Zeile und Spalte rechts in der Zeile des Speicherstands (F7); dort ist Platz, die Statusmeldung darunter bleibt ungekuerzt.
+        var current = document.CursorPosition;
+        if (current != shownPosition || positionText.Length == 0)
+        {
+            shownPosition = current;
+            positionText = $"Zeile {current.Line}, Spalte {current.Column}";
+        }
+        string position = positionText;
+        int positionWidth = position.Length * painter.GlyphWidth;
+        int stateTop = y + height - 2 * painter.GlyphHeight - 12;
+        painter.Text(surface, IsDirty ? "* Ungespeichert" : "Gespeicherter Stand", x + 8, stateTop, Math.Max(0, width - 32 - positionWidth), UiPainter.Accent);
+        painter.Text(surface, position, x + width - 8 - positionWidth, stateTop, positionWidth);
         painter.Text(surface, status, x + 8, y + height - painter.GlyphHeight - 6, width - 16);
     }
 
@@ -220,6 +248,7 @@ internal sealed class TextEditorApp : IApplication
 
     public void Close()
     {
+        control = false;
         // Ein angefordertes Speichern laeuft auch nach dem Schliessen (Abmeldung) zu Ende; abgebrochen wird nur das Oeffnen.
         if (!IsSaving) fileJob.Close();
         panel.Handle(new(InputEventType.Reset));
