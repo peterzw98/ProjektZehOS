@@ -18,6 +18,7 @@ internal sealed class TextEditorApp : IApplication
     private readonly UiPanel confirmation = new();
     private readonly UiTextBox path;
     private readonly UiTextBox document;
+    private readonly UiTextBox search;
     private readonly UiButton load;
     private readonly UiButton save;
     private readonly UiButton clear;
@@ -37,10 +38,15 @@ internal sealed class TextEditorApp : IApplication
     private bool redraw;
     // Strg merkt sich der Editor selbst (F7), wie UiPanel fuer G7; Strg+Buchstabe liefert nur KeyDown ohne Textzeichen.
     private bool control;
-    private const byte KeyS = 31, KeyO = 24;
+    private bool shift;
+    private const byte KeyS = 31, KeyO = 24, KeyF = 33;
+    // Suchzeile (F9): bei geschlossener Zeile ohne Flaeche und deaktiviert, damit das Bedienfeld sie weder zeichnet noch anwaehlt.
+    private bool searchOpen;
+    private string searchStatus = "";
     // Text der Cursorposition, nur bei Aenderung neu gebaut: Ruhiges Zeichnen allokiert nicht (Apps_SteadyDrawing_...).
     private (int Line, int Column) shownPosition;
     private string positionText = "";
+    private int lastWidth = 796, lastHeight = 526;
     private bool IsSaving => saving && fileJob.IsBusy;
     public bool IsCloseRequested => allowClose;
     // Nach "Verwerfen" schliesst das Fenster ohnehin; dann haelt es kein Abmelden mehr auf (Bedienbarkeit G1).
@@ -48,6 +54,11 @@ internal sealed class TextEditorApp : IApplication
     public bool IsDirty => !string.Equals(document.Text, savedText, StringComparison.Ordinal);
     public bool CloseConfirmationVisible => closing;
     internal UiTextBox Document => document;
+    internal UiTextBox SearchBox => search;
+    internal bool SearchOpen => searchOpen;
+    internal string SearchStatus => searchStatus;
+    // Solange die Suchzeile offen ist, schliesst Esc sie statt den Desktop zu verlassen; die Rueckfrage beim Schliessen braucht kein Esc.
+    public bool CapturesEscape => searchOpen && !closing;
     // Das Ergebnis eines Auftrags kommt ohne Eingabe: ein Bild anfordern, statt bis zum naechsten Halbsekundentakt zu warten.
     public bool NeedsAnimation => redraw;
 
@@ -57,7 +68,8 @@ internal sealed class TextEditorApp : IApplication
         fileJob = new(files, fileTasks);
         this.painter = painter;
         path = new UiTextBox(1024, painter: painter);
-        document = new UiTextBox(FileService.MaximumTextLength, true, painter: painter);
+        document = new UiTextBox(FileService.MaximumTextLength, true, painter: painter) { AlwaysShowSelection = true };
+        search = new UiTextBox(128, painter: painter) { Enabled = false };
         path.SetText(initialPath);
         load = new("Oeffnen", Load);
         save = new("Speichern", () => Save());
@@ -65,9 +77,10 @@ internal sealed class TextEditorApp : IApplication
         keep = new("Zurueck", () => { closing = false; panel.Focus(document); });
         discard = new("Verwerfen", () => { allowClose = true; closing = false; });
         saveClose = new("Speichern", () => Save(close: true));
-        foreach (var item in new UiControl[] { path, load, save, clear, document }) panel.Add(item);
+        foreach (var item in new UiControl[] { path, load, save, clear, search, document }) panel.Add(item);
         foreach (var item in new UiControl[] { keep, discard, saveClose }) confirmation.Add(item);
         path.Submitted = Load;
+        search.Submitted = () => Find(shift);
         Layout(796, 526);
     }
 
@@ -79,7 +92,9 @@ internal sealed class TextEditorApp : IApplication
 
     public void Handle(InputEvent value)
     {
-        if (value.Type == InputEventType.Reset) control = false;
+        if (value.Type == InputEventType.Reset) control = shift = false;
+        else if (value.Type is InputEventType.KeyDown or InputEventType.KeyUp && value.KeyCode is (byte)PhysicalKey.LeftShift or (byte)PhysicalKey.RightShift)
+            shift = value.Type == InputEventType.KeyDown;
         else if (value.Type is InputEventType.KeyDown or InputEventType.KeyUp && value.KeyCode == (byte)PhysicalKey.Control)
             control = value.Type == InputEventType.KeyDown;
         if (closing)
@@ -91,6 +106,16 @@ internal sealed class TextEditorApp : IApplication
         // Beim Speichern bleibt nur das Dokument bedienbar: Ein neuer Pfad, dessen F3 abgelehnt wird, stuende sonst ueber dem alten Text.
         path.Enabled = !fileJob.IsBusy;
         document.Enabled = !fileJob.IsBusy || saving;
+        if (value.Type == InputEventType.KeyDown && value.KeyCode == (byte)PhysicalKey.Escape && searchOpen)
+        {
+            CloseSearch();
+            return;
+        }
+        if (value.Type == InputEventType.KeyDown && control && value.KeyCode == KeyF)
+        {
+            if (!value.IsRepeat) OpenSearch();
+            return;
+        }
         if (value.Type == InputEventType.KeyDown && control && value.KeyCode is KeyS or KeyO)
         {
             // Eine gehaltene Taste wiederholt nur KeyDown: genau ein Auftrag je Druck, und keine Wiederholung erreicht das Textfeld.
@@ -104,6 +129,57 @@ internal sealed class TextEditorApp : IApplication
     }
     public void Update(long milliseconds) { if (fileJob.Poll()) redraw = true; }
     public void Resize(int width, int height) => Layout(width, height);
+
+    private void OpenSearch()
+    {
+        searchOpen = true;
+        search.Enabled = true;
+        panel.Focus(search);
+        search.SelectAll();
+        Layout(lastWidth, lastHeight);
+    }
+
+    private void CloseSearch()
+    {
+        searchOpen = false;
+        search.Enabled = false;
+        searchStatus = "";
+        panel.Focus(document);
+        Layout(lastWidth, lastHeight);
+    }
+
+    /// <summary>Sucht ab dem Cursor des Dokuments (ohne Beachtung der Gross-/Kleinschreibung), am Ende von der anderen Seite weiter (F9).
+    /// Ohne Suchtext oder Dokumenttext geschieht nichts; ohne Treffer bleiben Markierung und Cursor unveraendert.</summary>
+    private void Find(bool backwards)
+    {
+        string needle = search.Text, text = document.Text;
+        if (needle.Length == 0 || text.Length == 0) { searchStatus = ""; return; }
+        var (selectionStart, selectionLength) = (document.SelectionStart, document.SelectionLength);
+        int found;
+        if (backwards)
+        {
+            found = text.AsSpan(0, selectionStart).LastIndexOf(needle, StringComparison.OrdinalIgnoreCase);
+            if (found < 0) found = text.AsSpan().LastIndexOf(needle, StringComparison.OrdinalIgnoreCase);
+        }
+        else
+        {
+            int from = selectionStart + selectionLength;
+            found = text.AsSpan(from).IndexOf(needle, StringComparison.OrdinalIgnoreCase);
+            found = found < 0 ? text.AsSpan().IndexOf(needle, StringComparison.OrdinalIgnoreCase) : found + from;
+        }
+        if (found < 0) { searchStatus = "Nicht gefunden"; return; }
+        // Alle Treffer zaehlen (auch ueberlappende); i ist die Zahl der Treffer bis einschliesslich dieser Stelle.
+        int total = 0, index = 0;
+        for (int at = text.AsSpan().IndexOf(needle, StringComparison.OrdinalIgnoreCase), offset = 0; at >= 0;)
+        {
+            total++;
+            if (offset + at <= found) index = total;
+            offset += at + 1;
+            at = offset >= text.Length ? -1 : text.AsSpan(offset).IndexOf(needle, StringComparison.OrdinalIgnoreCase);
+        }
+        document.Select(found, needle.Length);
+        searchStatus = $"Treffer {index} von {total}";
+    }
 
     private void Load()
     {
@@ -223,6 +299,12 @@ internal sealed class TextEditorApp : IApplication
             return;
         }
         panel.Draw(surface, painter, x, y, active);
+        if (searchOpen)
+        {
+            int statusLeft = x + search.Bounds.X + search.Bounds.Width + 8;
+            painter.Text(surface, searchStatus.Length > 0 ? searchStatus : "Enter: weiter | Umschalt+Enter: zurueck | Esc: schliessen",
+                statusLeft, y + search.Bounds.Y + (search.Bounds.Height - painter.GlyphHeight) / 2, x + width - 8 - statusLeft);
+        }
         // Zeile und Spalte rechts in der Zeile des Speicherstands (F7); dort ist Platz, die Statusmeldung darunter bleibt ungekuerzt.
         var current = document.CursorPosition;
         if (current != shownPosition || positionText.Length == 0)
@@ -242,13 +324,23 @@ internal sealed class TextEditorApp : IApplication
     {
         path.Bounds = new(8, 8, width - 16, 44);
         UiLayout.Row(8, 60, width - 16, load, save, clear);
-        document.Bounds = new(8, 112, width - 16, Math.Max(48, height - 128 - 2 * painter.GlyphHeight));
+        lastWidth = width;
+        lastHeight = height;
+        // Suchzeile unter den Knoepfen; das Dokument rueckt dafuer nach unten. Geschlossen hat sie keine Flaeche.
+        int searchHeight = searchOpen ? 44 : 0;
+        int searchWidth = Math.Min(width - 16, Math.Max(120, (width - 16) * 2 / 5));
+        search.Bounds = searchOpen ? new(8, 112, searchWidth, 36) : new(0, 0, 0, 0);
+        document.Bounds = new(8, 112 + searchHeight, width - 16, Math.Max(48, height - 128 - searchHeight - 2 * painter.GlyphHeight));
         UiLayout.Row(16, 132, width - 32, keep, discard, saveClose);
     }
 
     public void Close()
     {
-        control = false;
+        control = shift = false;
+        searchOpen = false;
+        search.Enabled = false;
+        search.SetText("");
+        searchStatus = "";
         // Ein angefordertes Speichern laeuft auch nach dem Schliessen (Abmeldung) zu Ende; abgebrochen wird nur das Oeffnen.
         if (!IsSaving) fileJob.Close();
         panel.Handle(new(InputEventType.Reset));
