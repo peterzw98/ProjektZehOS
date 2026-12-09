@@ -41,6 +41,21 @@ public sealed class ShortcutsPageTests
     }
 
     [TestMethod]
+    public void Shortcuts_FilesAndEditor_ListTheNewKeys()
+    {
+        // FE-Review (c): die Kuerzel aus F3-F10 stehen in der Liste; faellt eines weg, faellt der Test.
+        var files = ShortcutList.Groups.Single(g => g.Name == "Dateien").Entries.Select(e => e.Keys).ToArray();
+        foreach (string keys in new[] { "Enter", "Ruecktaste", "F2", "F5", "Entf", "Umschalt+Entf", "Strg+C / X / V", "Rechtsklick" })
+            CollectionAssert.Contains(files, keys);
+        var editor = ShortcutList.Groups.Single(g => g.Name == "Editor").Entries.Select(e => e.Keys).ToArray();
+        foreach (string keys in new[] { "Strg+O oder F3", "Strg+S oder F2", "Strg+F", "Strg+Z / Y", "Strg+A" })
+            CollectionAssert.Contains(editor, keys);
+        string text = ShortcutList.Text();
+        foreach (string action in new[] { "Kopieren / Ausschneiden / Einfuegen", "Rueckgaengig / Wiederholen", "Suchen (Enter weiter, Umschalt+Enter zurueck)" })
+            StringAssert.Contains(text, action);
+    }
+
+    [TestMethod]
     public void Page_ScrollsToLastEntry()
     {
         var app = new SettingsApp(Golden.Painter(), new DesktopPreferences(new FileService(root)), null, () => 0, page: "kuerzel");

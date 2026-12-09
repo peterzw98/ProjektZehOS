@@ -790,7 +790,7 @@ internal sealed partial class Desktop
         var shell = createShell();
         try
         {
-            var result = shell.ExecuteLine(command, output);
+            var result = shell.ExecuteLiteralCommand(command, output);
             SetMenuStatus(result.IsOK() ? "Energieaktion wurde nicht ausgeführt." : result.Message);
         }
         catch (Exception error)

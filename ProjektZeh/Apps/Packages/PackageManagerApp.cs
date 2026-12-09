@@ -242,10 +242,11 @@ internal sealed class PackageManagerApp : IApplication
         var row2 = new List<UiButton>(4);
         foreach (var candidate in new UiButton?[] { refresh, install, upgrade, cancel }) if (candidate != null) row2.Add(candidate);
         // Knopfbreite nach Beschriftung; passt die Reihe nicht ins Fenster, bricht sie nach oben um.
+        int buttonSpace = Math.Max(1, width - 2 * pad);
         int lines = 1, used = pad;
         foreach (var item in row2)
         {
-            int w = item.Label.Length * painter.GlyphWidth + 32;
+            int w = Math.Min(buttonSpace, item.Label.Length * painter.GlyphWidth + 32);
             if (used > pad && used + w + pad > width) { lines++; used = pad; }
             used += w + 8;
         }
@@ -263,7 +264,7 @@ internal sealed class PackageManagerApp : IApplication
         int next = pad, top = firstTop;
         foreach (var item in row2)
         {
-            int w = item.Label.Length * painter.GlyphWidth + 32;
+            int w = Math.Min(buttonSpace, item.Label.Length * painter.GlyphWidth + 32);
             if (next > pad && next + w + pad > width) { top += rowGap; next = pad; }
             item.Bounds = new(next, top, w, row);
             next += w + 8;

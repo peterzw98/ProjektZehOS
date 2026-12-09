@@ -1065,11 +1065,14 @@ public sealed class UiTests
         DesktopClipboard.Text = "fremd";
         var panel = new UiPanel(); var box = new UiTextBox(40); panel.Add(box);
         foreach (char character in "alt") panel.Handle(new(InputEventType.Text, Character: character));
+        Control(panel, 30);
+        Assert.IsTrue(box.HasSelection);
         box.Enabled = false;
         Control(panel, 21);
         Assert.AreEqual("alt", box.Text);
-        Control(panel, 30);
         Control(panel, 45);
+        Assert.AreEqual("alt", box.Text);
+        Assert.AreEqual("fremd", DesktopClipboard.Text);
         Control(panel, 47);
         Assert.AreEqual("alt", box.Text);
         box.Enabled = true;

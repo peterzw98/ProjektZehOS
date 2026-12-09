@@ -16,20 +16,30 @@ internal sealed partial class FileManagerApp
     private int imageWidth;
     private int imageHeight;
     private string imageInfo = "";
-    // Vorschaugroesse, fuer die imagePixels eingepasst wurde.
+    // Vorschaugroesse des letzten Einpassversuchs. Speicherfehler nicht bei jedem Bild erneut ausloesen.
     private (int Width, int Height) imageRequested;
+    private const int ImageRetryDelayMs = 1000;
+    private long imageRetryAt;
+    internal Func<int, int[]?> AllocatePreviewPixels { private get; set; } = BufferAllocation.TryAllocateInts;
 
     /// <summary>Breite und Hoehe des eingepassten Vorschaubilds, fuer Tests; (0, 0) ohne Bild.</summary>
     internal (int Width, int Height) PreviewImageSize => imagePath == null ? (0, 0) : (imageWidth, imageHeight);
 
     private int InfoHeight => painter.GlyphHeight + 4;
 
-    /// <summary>true, wenn der Eintrag als Bild gezeigt wird und die Textvorschau entfaellt.</summary>
-    private bool TryShowImage(FileEntry entry)
+    private void ClearPreviewImage()
     {
         imagePath = null;
         imageSource = null;
         imagePixels = [];
+        imageRequested = default;
+        imageRetryAt = 0;
+        imageWidth = imageHeight = 0;
+    }
+
+    /// <summary>true, wenn der Eintrag als Bild gezeigt wird und die Textvorschau entfaellt.</summary>
+    private bool TryShowImage(FileEntry entry)
+    {
         if (virtualLocation != null || !entry.Path.EndsWith(".bmp", StringComparison.OrdinalIgnoreCase)) return false;
         if (sizes[list.SelectedIndex] > DesktopPreferences.MaximumImageBytes)
         {
@@ -45,12 +55,10 @@ internal sealed partial class FileManagerApp
         }
         Run(Work.Preview, "", () => ReadImage(entry.Path), result =>
         {
-            if (!string.Equals(Selected?.Path, entry.Path, StringComparison.Ordinal)) return;
+            if (!preview.Enabled || !string.Equals(Selected?.Path, entry.Path, StringComparison.Ordinal)) return;
             if (!result.IsOK()) { preview.SetText(result.Status.Message); return; }
             imageSource = result.Value!;
             imageInfo = $"{imageSource.Width} x {imageSource.Height}";
-            imageRequested = default;
-            imageWidth = imageHeight = 0;
             imagePath = entry.Path;
         }, _ => { });
         return true;
@@ -70,16 +78,26 @@ internal sealed partial class FileManagerApp
     {
         if (imagePath == null || !string.Equals(Selected?.Path, imagePath, StringComparison.Ordinal)) return;
         if (imageSource == null || bounds.Width <= 0) return;
-        // Neu einpassen nur bei geaenderter Groesse, aus dem Zwischenspeicher ohne Lesen.
-        if (imageRequested != (bounds.Width, bounds.Height))
+        // Aus dem Zwischenspeicher einpassen, wenn sich die Groesse aendert oder ein Versuch faellig ist.
+        var requested = (bounds.Width, bounds.Height);
+        if (imageRequested != requested || imageRetryAt != 0 && now >= imageRetryAt)
         {
-            imageRequested = (bounds.Width, bounds.Height);
             var (width, height) = ImageFit.Fit(bounds.Width, bounds.Height - InfoHeight, imageSource.Width, imageSource.Height);
-            if (width <= 0) { imageWidth = imageHeight = 0; imagePixels = []; }
-            else if (BufferAllocation.TryAllocateInts(width * height) is { } buffer)
+            imageRequested = requested;
+            imageRetryAt = 0;
+            imageWidth = imageHeight = 0;
+            imagePixels = [];
+            if (width > 0)
             {
+                if (AllocatePreviewPixels(width * height) is not { } buffer)
+                {
+                    imageRetryAt = now + ImageRetryDelayMs;
+                    return;
+                }
                 imageSource.Fit(buffer, width, height);
-                imagePixels = buffer; imageWidth = width; imageHeight = height;
+                imagePixels = buffer;
+                imageWidth = width;
+                imageHeight = height;
             }
         }
         if (imageWidth <= 0) return;

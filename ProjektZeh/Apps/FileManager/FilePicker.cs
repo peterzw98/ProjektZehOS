@@ -159,12 +159,15 @@ internal sealed class FilePicker
         string value = name.Text.Trim();
         if (value.Length == 0) return;
         string target;
-        try { target = Path.GetFullPath(value, directory); }
+        try { target = Path.TrimEndingDirectorySeparator(Path.GetFullPath(value, directory)); }
         catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
         {
             error = "Ungültiger Name.";
             return;
         }
+        string current = Path.TrimEndingDirectorySeparator(directory);
+        if (string.Equals(target, current, files.PathComparison)) return;
+        if (string.Equals(target, Path.GetDirectoryName(current), files.PathComparison)) { Up(); return; }
         // Ein Ordner dieses Namens: hinein wechseln statt ihn als Datei zu waehlen.
         foreach (var entry in entries)
             if (entry.IsDirectory && string.Equals(entry.Path, target, StringComparison.Ordinal)) { ListAt(entry.Path, null); return; }
