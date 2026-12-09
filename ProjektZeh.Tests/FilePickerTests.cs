@@ -303,6 +303,45 @@ public sealed class FilePickerTests : IDisposable
         StringAssert.StartsWith(page.Status, "Bild nicht übernommen");
     }
 
+    // Schrift 16x32: 1006 und 1198 sind die Inhaltsbreiten bei 1024x768 und 1920x1080.
+    [TestMethod]
+    [DataRow(1006, 655)]
+    [DataRow(1198, 780)]
+    public void Personalization_ButtonLabelsFit(int width, int height)
+    {
+        var large = Golden.Painter();
+        foreach (bool withFiles in new[] { true, false })
+        {
+            var services = withFiles ? new SettingsServices { CreateFiles = () => new FileService(root) } : null;
+            var app = new SettingsApp(large, new DesktopPreferences(new FileService(root)), null, () => 0, services, "personalisierung");
+            app.Draw(new PixelSurface(width, height, new int[width * height]), 0, 0, width, height, true);
+            var page = app.PageOf<PersonalizationPage>();
+            int right = 0, row = -1;
+            foreach (var control in page.Controls)
+            {
+                var b = control.Bounds;
+                Assert.IsTrue(b.X + b.Width <= width - 24, $"{b} ragt ueber den Seitenrand.");
+                if (b.Y == row) Assert.IsTrue(b.X >= right, $"{b} ueberlappt den Nachbarn.");
+                row = b.Y;
+                right = b.X + b.Width;
+                if (control is UiButton { Swatch: null } button)
+                    Assert.IsTrue(button.Label.Length * large.GlyphWidth <= b.Width - 16, $"{button.Label} ist bei {width} abgeschnitten ({b.Width} px).");
+            }
+        }
+    }
+
+    // Kleinstes Fenster (640): Knoepfe gedeckelt, das Pfadfeld bleibt bedienbar und nichts ueberlappt.
+    [TestMethod]
+    public void Personalization_SmallestWindow_KeepsPathField()
+    {
+        var services = new SettingsServices { CreateFiles = () => new FileService(root) };
+        var app = new SettingsApp(Golden.Painter(), new DesktopPreferences(new FileService(root)), null, () => 0, services, "personalisierung");
+        app.Resize(638, 400);
+        var page = app.PageOf<PersonalizationPage>();
+        Assert.IsTrue(page.ImagePath.Bounds.Width >= 64, $"{page.ImagePath.Bounds}");
+        Assert.IsTrue(page.ImagePath.Bounds.X + page.ImagePath.Bounds.Width < page.BrowseButton!.Bounds.X);
+    }
+
     [TestMethod]
     public void Personalization_WithoutFileService_HasNoBrowseButton()
     {

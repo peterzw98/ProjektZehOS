@@ -138,10 +138,7 @@ internal sealed class StoragePage : SettingsPage
         int listHeight = Math.Max(row, area.Height - line - row - 3 * gap);
         devices.Bounds = new(area.X, area.Y + line + gap, area.Width, listHeight);
         int y = devices.Bounds.Y + listHeight + gap;
-        int button = Math.Max(1, Math.Min(area.Width / 3 - 8, 14 * painter.GlyphWidth + 24));
-        mount.Bounds = new(area.X, y, button, row);
-        unmount.Bounds = new(area.X + button + 8, y, button, row);
-        refresh.Bounds = new(area.X + 2 * (button + 8), y, button, row);
+        UiLayout.ButtonRow(new(area.X, y, area.Width, row), gap, 14 * painter.GlyphWidth + 24, painter, mount, unmount, refresh);
     }
 
     public override void Draw(PixelSurface surface, UiPainter painter, int x, int y, UiRect area, bool active)
