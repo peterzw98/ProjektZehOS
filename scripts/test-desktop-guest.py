@@ -165,19 +165,19 @@ class Run:
         return self.settle(name, lambda current: current != previous, timeout)
 
     def terminal_size(self) -> tuple[int, int]:
-        # Erstes Terminal nach dem Boot: Position 72/72, Groesse wie Desktop.OpenTerminal.
+        # Erstes Terminal nach der geschlossenen Einfuehrung (sequence 1, Versatz 40): Position 112/112, Groesse wie Desktop.OpenTerminal.
         width, height = self.guest.size
         return min(max(width * 3 // 4, 640), 1100), min(max((height - BAR_HEIGHT) * 3 // 5, 400), 600)
 
     def terminal_output(self, workspace: bytes) -> bytes:
         """Ausgabebereich des Terminals ohne die unterste Zeile: dort blinkt der Cursor (TerminalApp, 500 ms)."""
         window_width, window_height = self.terminal_size()
-        return self.patch(workspace, (72, 72 + 40, 72 + window_width, 72 + window_height - 64))
+        return self.patch(workspace, (112, 112 + 40, 112 + window_width, 112 + window_height - 64))
 
     def close_terminal(self) -> None:
         # Das X liegt 20 px vor dem rechten Rand in der Titelleiste (Window.ContainsClose).
         width, height = self.guest.size
-        self.guest.qmp.click(72 + self.terminal_size()[0] - 20, 72 + 20, width, height)
+        self.guest.qmp.click(112 + self.terminal_size()[0] - 20, 112 + 20, width, height)
 
     def powered_off(self) -> None:
         """Nach shutdown muss QEMU binnen 60 s mit Exitcode 0 enden (-action shutdown=poweroff)."""
@@ -196,13 +196,20 @@ class Run:
         self.screen("boot")
         guest.login(first=True)
         self.park_pointer()
+        # Die Einfuehrung (D9) oeffnet sich nach der ersten Anmeldung; Tab, Tab, Enter ist "Schliessen" (IntroTests).
+        intro = self.settle("einfuehrung")
+        guest.qmp.tap("tab")
+        guest.qmp.tap("tab")
+        guest.qmp.tap("ret")
+        self.changed("einfuehrung-geschlossen", intro)
+        self.park_pointer()
         # Nach der Anmeldung ist die leere Arbeitsflaeche das Ausgangsbild fuer Terminal und Schliessen.
         empty = self.settle("arbeitsflaeche")
 
         guest.launch("Terminal")
-        # Linker Teil der Titelleiste des Terminals (72/72): das mittige Startmenue (hoechstens 600 breit) liegt ab
+        # Linker Teil der Titelleiste des Terminals (112/112): das mittige Startmenue (hoechstens 600 breit) liegt ab
         # 800 px Breite rechts davon, eine Aenderung dort stammt also vom Fenster.
-        title = (76, 76, 96, 108)
+        title = (116, 116, 136, 148)
         terminal = self.settle("terminal", lambda current: self.patch(current, title) != self.patch(empty, title))
         # Getippte Zeichen koennen unter Last verloren gehen; dann nur die Eingabe wiederholen.
         for attempt in range(3):
