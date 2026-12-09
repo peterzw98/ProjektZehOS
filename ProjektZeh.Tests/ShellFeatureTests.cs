@@ -12,6 +12,7 @@ using ProjektZeh.Shell;
 using ProjektZeh.Shared;
 namespace ProjektZeh.Tests;
 [TestClass]
+[DoNotParallelize]
 public sealed class ShellFeatureTests
 {
     private sealed class Output : ITextOutput
@@ -303,6 +304,20 @@ public sealed class ShellFeatureTests
     }
 
     [TestMethod]
+    public void Alias_PrivateSensitiveAliasDoesNotRemoveAnotherShellsSavedAlias()
+    {
+        using var home = new AliasHome();
+        var first = home.Shell(); var second = home.Shell(); var output = new Output();
+        Assert.IsTrue(first.ExecuteLine("alias helper=passwd", output).IsOK());
+        Assert.IsTrue(second.ExecuteLine("alias helper=echo", output).IsOK());
+        Assert.IsTrue(second.ExecuteLine("alias greeting=helper hallo", output).IsOK());
+        Assert.IsTrue(first.ExecuteLine("alias other=echo anderes", output).IsOK());
+        Assert.IsTrue(home.Shell().ExecuteLine("greeting", output).IsOK());
+        CollectionAssert.AreEqual(new[] { "hallo" }, output.Lines);
+    }
+
+    [TestMethod]
+
     public void Alias_QuotedAndEmptyArgumentsKeepTheirBoundaries()
     {
         using var home = new AliasHome();

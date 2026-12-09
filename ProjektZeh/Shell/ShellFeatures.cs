@@ -58,7 +58,6 @@ internal sealed partial class ShellService
         if (output == null) return ResultErr.CreateFailure(ResultCode.MissingArgument, "Das Ausgabeziel fehlt.");
         if (string.IsNullOrWhiteSpace(line)) return ResultErr.CreateSuccess();
         if (line.Length > 66560) return Invalid("Befehlszeile ist zu lang.");
-        LoadAliases();
         var stages = new List<string>();
         int start = 0; bool quoted = false; string? target = null; bool append = false;
         for (int i = 0; i < line.Length; i++)
@@ -304,18 +303,23 @@ internal sealed partial class ShellService
         ReferenceEquals(state, aliasState) && (getSessionGeneration?.Invoke() ?? sessionGeneration) == sessionGeneration &&
         files?.Session?.HomeDirectory is { Length: > 0 } home ? Path.Combine(home, ".aliases") : null;
 
-    private void LoadAliases()
+    private bool TryLoadAliases()
     {
-        // Nur ExecuteFeatures laedt Dateien. SyncIdentity darf auch auf einem Worker laufen.
+        // Erst beim Ausfuehren einer Zeile laden. SyncIdentity darf auch auf einem Worker laufen.
         var state = aliasState;
-        if (state.Loaded || fileJob is { IsBusy: true }) return;
-        state.Loaded = true;
-        if (AliasPath(state) is not string path) return;
-        var read = ReadAliasFile(path);
-        if (!read.IsOK()) return;
-        foreach (var (name, tokens) in read.Value!)
-            if (!TargetsSensitive(read.Value!, tokens[0]) && state.Items.Count < MaximumAliases)
-                state.Items.TryAdd(name, tokens);
+        if (state.Loaded) return true;
+        if (AliasPath(state) is not string path) return true;
+        if (fileJob is { IsBusy: true } || !StorageLock.TryEnter(out var scope)) return false;
+        using (scope)
+        {
+            if (AliasPath(state) != path) return false;
+            var read = ReadAliasFile(path);
+            state.Loaded = true;
+            if (read.IsOK())
+                foreach (var (name, tokens) in read.Value!)
+                    if (!TargetsSensitive(read.Value!, tokens[0])) state.Items.TryAdd(name, tokens);
+        }
+        return true;
     }
 
     private ResultObject<Dictionary<string, string[]>> ReadAliasFile(string path)
@@ -343,20 +347,23 @@ internal sealed partial class ShellService
             output.WriteLine("Warnung: Aliase konnten nicht gespeichert werden. Dateiauftrag laeuft.");
             return;
         }
+        var result = StorageLock.Run(WriteUpdate);
+        if (!result.IsOK()) output.WriteLine("Warnung: Aliase konnten nicht gespeichert werden. " + result.Message);
+
         // Zwei Terminals desselben Kontos duerfen einander keine zwischenzeitlich gespeicherten Aliase ueberschreiben.
-        var result = StorageLock.Run(() =>
+        ResultErr WriteUpdate()
         {
             if (AliasPath(state) != path) return Invalid("Anmeldung hat sich geaendert.");
             var read = ReadAliasFile(path);
             if (!read.IsOK()) return read.Status;
             var saved = read.Value!;
-            if (replacement is null) saved.Remove(name);
+            if (replacement is null || TargetsSensitive(state.Items, replacement[0])) saved.Remove(name);
             else saved[name] = replacement;
             var content = new StringBuilder();
             int count = 0;
             foreach (var (key, tokens) in saved)
             {
-                if (TargetsSensitive(saved, tokens[0]) || TargetsSensitive(state.Items, tokens[0])) continue;
+                if (TargetsSensitive(saved, tokens[0])) continue;
                 if (++count > MaximumAliases) return Invalid("Hoechstens 32 gespeicherte Aliase.");
                 content.Append(key).Append('=');
                 for (int i = 0; i < tokens.Length; i++)
@@ -367,8 +374,7 @@ internal sealed partial class ShellService
                 content.Append('\n');
             }
             return files!.WriteText(path, content.ToString());
-        });
-        if (!result.IsOK()) output.WriteLine("Warnung: Aliase konnten nicht gespeichert werden. " + result.Message);
+        }
     }
 
     private static bool AppendAliasToken(StringBuilder content, string token)
