@@ -97,16 +97,28 @@ internal sealed class DesktopNotices
         int left = Math.Max(0, width - BoxWidth - Margin), bottom = clock.Y - 8, perLine = (BoxWidth - 2 * Pad) / painter.GlyphWidth;
         if (historyOpen)
         {
-            int rowHeight = painter.GlyphHeight + 6, rows = Math.Max(1, history.Count), boxHeight = rows * rowHeight + 2 * Pad;
+            // Eintraege umbrechen statt nach gut 15 Zeichen abzuschneiden (DE, 16-px-Glyphen); Uhrzeit nur in der ersten Zeile.
+            int textWidth = BoxWidth - 2 * Pad - 6 * painter.GlyphWidth, gap = 6, rows = 0;
+            var wrapped = new List<string>[history.Count];
+            for (int index = 0; index < history.Count; index++)
+            {
+                wrapped[index] = Lines(history[index].Text, textWidth / painter.GlyphWidth);
+                rows += wrapped[index].Count;
+            }
+            int boxHeight = Math.Max(1, rows) * painter.GlyphHeight + history.Count * gap + 2 * Pad;
             int top = Math.Max(0, bottom - boxHeight);
             UiPainter.RoundFrame(surface, left, top, BoxWidth, boxHeight, 10, 1, UiPainter.Border, UiPainter.Background);
             if (history.Count == 0) painter.Text(surface, "Keine Meldungen", left + Pad, top + Pad, BoxWidth - 2 * Pad, UiPainter.Muted);
+            int y = top + Pad;
             for (int index = 0; index < history.Count; index++)
             {
-                var (time, text) = history[index];
-                int y = top + Pad + index * rowHeight;
-                painter.Text(surface, time, left + Pad, y, 6 * painter.GlyphWidth, UiPainter.Muted);
-                painter.Text(surface, text, left + Pad + 6 * painter.GlyphWidth, y, BoxWidth - 2 * Pad - 6 * painter.GlyphWidth);
+                painter.Text(surface, history[index].Time, left + Pad, y, 6 * painter.GlyphWidth, UiPainter.Muted);
+                foreach (string line in wrapped[index])
+                {
+                    painter.Text(surface, line, left + Pad + 6 * painter.GlyphWidth, y, textWidth);
+                    y += painter.GlyphHeight;
+                }
+                y += gap;
             }
             bottom = top - 8;
         }

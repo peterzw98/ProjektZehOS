@@ -5,6 +5,7 @@ using ProjektZeh.Input;
 using ProjektZeh.Network;
 using ProjektZeh.Shell;
 using ProjektZeh.Storage;
+using ProjektZeh.UI;
 
 namespace ProjektZeh.Tests;
 
@@ -25,6 +26,24 @@ public sealed class DesktopNoticesTests
             DesktopNotices.Lines("Es sind schon acht Fenster offen. Bitte zuerst eines schliessen.", 21));
         CollectionAssert.AreEqual(new[] { "abcdef", "gh ij" }, DesktopNotices.Lines("abcdefgh ij", 6));
         CollectionAssert.AreEqual(new[] { "" }, DesktopNotices.Lines("", 6));
+    }
+
+    [TestMethod]
+    public void History_LongEntry_WrapsIntoSecondRow()
+    {
+        // DE: im Gast stand im Verlauf nur "Netzwerk: Verbu"; 16 Zeichen je Zeile bei 16-px-Glyphen.
+        var painter = Golden.Painter();
+        var notices = Create();
+        notices.Add("Netzwerk: Verbunden, IPv4 10.0.2.15", false);
+        notices.ToggleHistory();
+        const int width = 1024, height = 768;
+        var pixels = new int[width * height];
+        var clock = new UiRect(900, 720, 100, 40);
+        notices.Draw(new PixelSurface(width, height, pixels), width, height, clock);
+        // Kasten (Pixel != 0) reicht bis clock.Y - 8; 15 Zeichen je Zeile, also drei Zeilen: 3 * 32 + 6 + 2 * 12 hoch, eine Zeile waere 62.
+        int x = width - 360 - 16 + 20, top = clock.Y - 8;
+        while (top > 0 && pixels[(top - 1) * width + x] != 0) top--;
+        Assert.AreEqual(3 * painter.GlyphHeight + 6 + 24, clock.Y - 8 - top);
     }
 
     [TestMethod]
