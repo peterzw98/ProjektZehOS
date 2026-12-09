@@ -1026,6 +1026,8 @@ internal sealed class FileService
             using var stream = new FileStream(resolved.Value!, FileMode.Open, FileAccess.Read, FileShare.Read);
             return ResultObjectFactory.CreateSuccess(stream.Length);
         }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        { return ResultObjectFactory.CreateFailure<long>(ResultCode.NotFound, "cause='NotFound' message='Nicht gefunden.'"); }
         catch (Exception exception) when (FileErrors.IsFileError(exception))
         { return ResultObjectFactory.CreateFromException<long>(exception); }
     }

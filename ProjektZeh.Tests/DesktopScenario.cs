@@ -30,7 +30,7 @@ internal sealed class DesktopScenario : IDisposable
     /// <param name="rootName">Ordnername der Testplatte unter dem Temp-Ordner; nur fuer Tests der Pfadmaskierung.</param>
     /// <param name="createShell">Shell fuer Terminal und Energieaktionen; ohne Angabe nur die Dateibefehle auf der Testplatte.</param>
     public DesktopScenario(int width = 1024, int height = 768, bool withLogin = false, string? rootName = null,
-        Func<ShellService>? createShell = null)
+        Func<ShellService>? createShell = null, bool introduce = false)
     {
         this.width = width;
         this.height = height;
@@ -60,7 +60,7 @@ internal sealed class DesktopScenario : IDisposable
         }
         Desktop = new Desktop(width, height, font.Data, font.Width, font.Height,
             createShell ?? (() => new ShellService(new FileShellCommands(new FileService(Root)).Commands)), () => new FileService(Root),
-            session: session, getUtcNow: () => FixedUtc);
+            session: session, getUtcNow: () => FixedUtc, introduce: introduce);
         Frame();
     }
 

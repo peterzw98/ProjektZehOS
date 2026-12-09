@@ -162,6 +162,7 @@ internal sealed partial class Desktop
             new("Einstellungen", AppIcon.Settings, () => OpenSettings()),
             new("Taskmanager", AppIcon.Tasks, OpenTaskManager),
             new("Pong", AppIcon.Pong, OpenPong),
+            new("Einfuehrung", AppIcon.Menu, OpenIntro),
         ];
         pinned = [applications[1], applications[0], applications[3]];
         search = new(64, painter: painter);
@@ -882,6 +883,7 @@ internal sealed partial class Desktop
         SyncSession();
         PollKontoJob();
         if (notices.Update(milliseconds)) sceneDirty = true;
+        if (screenshotJob?.Poll() == true) sceneDirty = true;
         if (tooltip.Update(milliseconds, hoverX, hoverY, labelAt)) sceneDirty = true;
         if (IsLocked)
         {
@@ -915,6 +917,8 @@ internal sealed partial class Desktop
             // Menü und Ausklapper lägen sonst unsichtbar unter dem Vollbild und fingen Esc ab.
             CloseNetworkFlyout();
             CloseMenu();
+            CloseContext();
+            notices.CloseHistory();
             desktopIcons.Focused = false;
         }
     }
@@ -982,14 +986,15 @@ internal sealed partial class Desktop
                     if (menuOpen) RenderMenu(surface);
                     if (networkFlyoutOpen) RenderNetworkFlyout(surface);
                     if (volumeOpen) RenderVolume(surface);
-                    RenderOverlays(surface);
+                    if (!screenshotPending) RenderOverlays(surface);
                 }
             }
             if (scene.Length != width * height) scene = new int[width * height];
             surface.CopyTo(scene);
-            FinishScreenshot();
             sceneSurface = surface;
             sceneDirty = false;
+            // Nach dem Zuruecksetzen: Das Foto setzt sceneDirty selbst, damit das naechste Bild die Ueberlagerungen wieder zeigt.
+            FinishScreenshot();
             previousPointer = null;
         }
         else
@@ -1189,7 +1194,8 @@ internal sealed partial class Desktop
     {
         LayoutVolume();
         if (value.Type is not (InputEventType.PointerDown or InputEventType.PointerUp or InputEventType.PointerMove or InputEventType.KeyDown)) return false;
-        if (value.Type == InputEventType.PointerDown && !VolumeBounds.Contains(value.X, value.Y)) return false;
+        // Rechtsklick schliesst das Feld auch innerhalb (Bedienbarkeit D4-P3); HandleTray schliesst es.
+        if (value.Type == InputEventType.PointerDown && (value.Button == PointerButtons.Right || !VolumeBounds.Contains(value.X, value.Y))) return false;
         volumeSlider.Handle(value);
         volumeMute.Handle(value);
         if (volumeDirty && value.Type is InputEventType.PointerUp or InputEventType.KeyDown) SaveVolume();
@@ -1212,14 +1218,5 @@ internal sealed partial class Desktop
         if (!OpenSettings("ton")) return false;
         sceneDirty = true;
         return true;
-    }
-
-    private void RenderNetworkFlyout(PixelSurface surface)
-    {
-        int x = Math.Max(8, TrayBounds.X + TrayBounds.Width - 320), y = height - BarHeight - 120;
-        UiPainter.RoundFrame(surface, x, y, 320, 112, 12, 1, UiPainter.Border, UiPainter.Background);
-        painter.Text(surface, "Netzwerk", x + 16, y + 16, 288, UiPainter.Foreground);
-        painter.Text(surface, networkStatus.Text, x + 16, y + 40, 288, UiPainter.Secondary);
-        if (networkAddress != null) painter.Text(surface, networkAddress, x + 16, y + 64, 288, UiPainter.Foreground);
     }
 }
