@@ -21,7 +21,8 @@ internal sealed partial class FileManagerApp : IApplication
     private const string ReadOnlyMessage = "/proc, /sys und /dev sind nur lesbar.";
     private enum NameMode { None, NewFolder, Rename, NewFile }
     private enum Work { Load, Preview, Write }
-    private sealed record DirectoryView(string Location, FileEntry[] Entries, long[] Sizes, string Details);
+    // Trash: Index des Papierkorbs, wenn der Ort sein Ordner ist (F4).
+    private sealed record DirectoryView(string Location, FileEntry[] Entries, long[] Sizes, string Details, TrashEntry[]? Trash = null);
     private readonly FileService files;
     private readonly FileJob fileJob;
     private readonly Func<string, bool> edit;
@@ -44,6 +45,8 @@ internal sealed partial class FileManagerApp : IApplication
     // Orte, die Teilpakete anhaengen (etwa der Papierkorb); ihre Auswahl ruft LoadExtraPlace.
     private (string Label, string Id)[] extraPlaces = [];
     private readonly UiPopupMenu contextMenu;
+    // Rueckfragen vor endgueltigem Loeschen (F4); bekommt vor allem anderen die Eingaben.
+    private readonly UiConfirm confirm;
     // Strg und Umschalt aus KeyDown/KeyUp, fuer Tastenkuerzel und Umschalt+Entf; Reset loescht beides.
     private bool control;
     private bool shift;
@@ -92,6 +95,7 @@ internal sealed partial class FileManagerApp : IApplication
         this.painter = painter;
         this.edit = edit;
         contextMenu = new(painter);
+        confirm = new(painter);
         path = new UiTextBox(1024, painter: painter);
         preview = new UiTextBox(FileService.MaximumTextLength, true, true, painter);
         name = new UiTextBox(255, painter: painter) { Enabled = false };
@@ -123,7 +127,7 @@ internal sealed partial class FileManagerApp : IApplication
     public void Start() => LoadDirectory(directory, true);
 
     /// <summary>Esc bricht das Laden ab, statt den Desktop zu verlassen.</summary>
-    public bool CapturesEscape => Busy || contextMenu.IsOpen;
+    public bool CapturesEscape => Busy || contextMenu.IsOpen || confirm.IsOpen;
     /// <summary>Ein eingetroffenes Ergebnis sofort zeigen statt erst mit dem naechsten Halbsekundenbild.</summary>
     public bool NeedsAnimation => redraw;
     // Eine Vorschau allein sperrt nichts: Sie weicht jeder anderen Aktion.
@@ -132,6 +136,7 @@ internal sealed partial class FileManagerApp : IApplication
     public void Handle(InputEvent value)
     {
         TrackModifiers(value);
+        if (confirm.Handle(value)) { redraw = true; return; }
         // Ein offenes Menue bekommt alles, auch Esc (CapturesEscape); Reset geht danach zusaetzlich an die Steuerelemente.
         if (value.Type != InputEventType.Reset && HandleMenu(value)) return;
         if (value.Type == InputEventType.PointerDown && value.Button == PointerButtons.Right)
@@ -224,6 +229,7 @@ internal sealed partial class FileManagerApp : IApplication
         if (writable) items.Add(("Ordner neu", () => BeginNaming(NameMode.NewFolder)));
         items.Add(("Aktualisieren", () => { if (!Busy) LoadDirectory(Location, false); }));
         MoreContextItems(items);
+        TrashContextItems(items);
         return [.. items];
     }
 
@@ -275,6 +281,7 @@ internal sealed partial class FileManagerApp : IApplication
     internal string PreviewText => preview.Text;
     internal string? SelectedPath => Selected?.Path;
     internal bool IsMenuOpen => contextMenu.IsOpen;
+    internal bool ConfirmOpen => confirm.IsOpen;
     /// <summary>Beschriftungen des zuletzt geoeffneten Kontextmenues, fuer Tests.</summary>
     internal string[] MenuLabels { get; private set; } = [];
 
@@ -301,7 +308,8 @@ internal sealed partial class FileManagerApp : IApplication
         // Arbeitsverzeichnis des Dienstes bis zum Start ein anderes sein kann; die leere Eingabe meldet der Dienst.
         if (!rooted) destination = VirtualTree.IsVirtualPath(origin) ? directory : string.IsNullOrWhiteSpace(destination) ? "" : Path.GetFullPath(destination, origin);
         string text = $"Lade {destination} ... (Esc bricht ab)";
-        Request(false, text, () => Run(Work.Load, text, () => Fetch(destination), view =>
+        var trash = CurrentTrash;
+        Request(false, text, () => Run(Work.Load, text, () => FetchTrash(trash, destination) ?? Fetch(destination), view =>
         {
             // Ist schon das naechste Ziel vorgemerkt, gewinnt es; diese Ansicht erscheint nicht mehr.
             if (next != null) return;
@@ -365,6 +373,7 @@ internal sealed partial class FileManagerApp : IApplication
         forward.Enabled = wantedIndex < history.Count - 1;
         editor.Enabled = virtualLocation == null;
         newFolder.Enabled = rename.Enabled = delete.Enabled = virtualLocation == null && !Busy;
+        if (trashed != null) newFolder.Enabled = rename.Enabled = false;
     }
 
     /// <summary>Laeuft auf dem Worker und fasst deshalb ausser dem Dateidienst nichts an.</summary>
@@ -412,6 +421,7 @@ internal sealed partial class FileManagerApp : IApplication
         // Neu geladen: Die Auswahl bleibt, auch eine waehrend des Auftrags getroffene; sonst traefe Entf oder Enter den ersten Eintrag.
         string? selected = string.Equals(Location, view.Location, StringComparison.Ordinal) ? Selected?.Path : null;
         virtualLocation = isVirtual ? view.Location : null;
+        trashed = view.Trash;
         if (!isVirtual) directory = view.Location;
         historyIndex = place;
         if (remember && (historyIndex < 0 || !string.Equals(history[historyIndex], view.Location, StringComparison.Ordinal)))
@@ -459,9 +469,9 @@ internal sealed partial class FileManagerApp : IApplication
         int columns = Math.Max(12, (list.Bounds.Width - 52) / painter.GlyphWidth);
         if (columns == listColumns) return;
         listColumns = columns;
-        header = Columns("Name", "Groesse", "Typ", columns);
+        header = trashed != null ? Columns("Name, alter Ordner", "Geloescht", "", columns) : Columns("Name", "Groesse", "Typ", columns);
         var labels = new string[entries.Length];
-        for (int index = 0; index < entries.Length; index++) labels[index] = Row(entries[index], sizes[index], columns);
+        for (int index = 0; index < entries.Length; index++) labels[index] = trashed != null ? TrashRow(entries[index], columns) : Row(entries[index], sizes[index], columns);
         int selected = list.SelectedIndex;
         list.SetItems(labels);
         var icons = new AppIcon[entries.Length];
@@ -557,6 +567,7 @@ internal sealed partial class FileManagerApp : IApplication
     private void BeginNaming(NameMode mode)
     {
         if (virtualLocation != null) { status = ReadOnlyMessage; return; }
+        if (trashed != null) { status = "Im Papierkorb nur Wiederherstellen oder Loeschen (Rechtsklick)."; return; }
         if (Busy) return;
         // Die Namenseingabe ueberschreibt die Loeschrueckfrage in der Statuszeile, also gilt diese nicht mehr.
         pendingDelete = null;
@@ -641,6 +652,7 @@ internal sealed partial class FileManagerApp : IApplication
         surface.IntersectClip(x, y, drawWidth, drawHeight);
         try { contextMenu.Draw(surface); }
         finally { surface.SetClip(previous.X, previous.Y, previous.Width, previous.Height); }
+        confirm.Draw(surface, x, y, drawWidth, drawHeight, active);
     }
 
     private void Layout(int newWidth, int newHeight)
@@ -678,6 +690,8 @@ internal sealed partial class FileManagerApp : IApplication
         fileJob.Close();
         panel.Handle(new(InputEventType.Reset));
         contextMenu.Close();
+        confirm.Cancel();
+        trashed = null;
         entries = [];
         sizes = [];
         list.SetItems([]);
