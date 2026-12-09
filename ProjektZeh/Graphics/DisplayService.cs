@@ -41,9 +41,17 @@ internal sealed class DisplayService
         Display = new DisplaySettings(current, ReadModes(current), SetMode, () => new(canvas.Width, canvas.Height));
         var font = CosmosGermanFont.Default;
         desktop = new Desktop(canvas.Width, canvas.Height, font.Data, font.Width, font.Height, createShell, createFiles,
-            Display, sections, session, listExternal, getNetwork, fileTasks: fileTasks, audio: audio, settings: settings);
+            Display, sections, session, listExternal, getNetwork, fileTasks: fileTasks, audio: audio, settings: settings,
+            introduce: Introduce);
         SyncInput();
     }
+
+    // Die Einfuehrung zeigt nur der normale Kernel, nicht die Recovery (Bedienbarkeit DE8).
+#if ZEHOS_RECOVERY
+    private const bool Introduce = false;
+#else
+    private const bool Introduce = true;
+#endif
 
     public bool NeedsAnimation => desktop.NeedsAnimation;
 
