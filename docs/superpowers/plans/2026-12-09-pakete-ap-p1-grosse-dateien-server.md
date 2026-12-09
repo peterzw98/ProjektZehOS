@@ -106,6 +106,20 @@ vorher, lokal.
 passwortgeschützt), `issue <name> [--days <n>]` stellt ein Clientzertifikat aus (Standard und Höchstwert 90 Tage), `revoke <name>` erzeugt die Sperrliste neu.
 Die Dateien werden nie ins Repository geschrieben (Pfad in `.gitignore`).
 
+**Erneuern (die 90 Tage sind kein Betriebsaufwand auf dem Server):**
+
+- Der Server vertraut der **CA**, nicht dem einzelnen Zertifikat. Ein neues Clientzertifikat derselben CA wird **ohne jede Änderung auf dem Server**
+  akzeptiert. Erneuern heißt: `upload-certs.sh issue <name>` lokal erneut ausführen und die neuen Dateien beim Hochladenden ablegen. Der private Schlüssel
+  wird dabei neu erzeugt, nicht verlängert.
+- Die **CA selbst** ist langlebig (Standard 10 Jahre, nicht mehr als 15), ihr öffentliches Zertifikat liegt auf dem Server (`ssl_client_certificate`),
+  ihr privater Schlüssel nie. Vor Ablauf der CA wird eine neue CA ausgestellt und beide Zertifikate liegen eine Zeit lang gemeinsam auf dem Server, bis alle
+  Clientzertifikate erneuert sind.
+- `upload-certs.sh list` zeigt je Zertifikat Name, Seriennummer, Ablauf und Restlaufzeit. `publish.sh` **warnt ab 14 Tagen Restlaufzeit** und
+  **bricht ab, wenn das Zertifikat abgelaufen ist** (mit Hinweis, wo man ein neues bekommt); ein abgelaufenes Zertifikat endet sonst im
+  Handshake ohne verständliche Meldung.
+- Sperren (verlorener Schlüssel, ausgeschiedene Person): `upload-certs.sh revoke <name>`, die erzeugte Sperrliste auf den Server kopieren und nginx neu laden.
+  Das ist die einzige Aktion, die den Server anfasst, und sie braucht Peter oder Lars.
+
 
 ## Dateien
 
@@ -135,6 +149,8 @@ Kein Kernelcode: Das Verzeichnislayout, das der Client sieht, bleibt gleich.
 | `test_ingest_never_overwrites_blob` | `blobs/<sha256>` existiert schon: Inhalt und Zeitstempel unverändert |
 | `test_ingest_cleans_stale_incoming` | Datei in `.incoming` älter als 24 Stunden: gelöscht; jüngere bleibt |
 | `test_certs_expire_and_limit_days` | `upload-certs.sh issue` mit `--days 91` verweigert; mit 90 stellt es aus; `revoke` erzeugt eine Sperrliste mit der Seriennummer |
+| `test_publish_warns_before_expiry` | Zertifikat mit 10 Tagen Restlaufzeit: `publish.sh` warnt, läuft aber; mit abgelaufenem Zertifikat: bricht mit klarer Meldung ab, ohne zu verbinden |
+| `test_certs_list_shows_expiry` | `upload-certs.sh list` nennt Name, Seriennummer, Ablauf und Restlaufzeit |
 
 Dazu ein Rauchtest gegen einen **Testserver mit Test-CA** (`deploy/package-repo/test-upload.sh`, nie gegen `packages.pjoter.de`); jeder Fall ist ein eigener
 Ausgang im Skript, einer scheitert, dann scheitert das Skript:
