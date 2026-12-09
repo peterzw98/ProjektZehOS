@@ -882,6 +882,7 @@ internal sealed partial class Desktop
         SyncSession();
         PollKontoJob();
         if (notices.Update(milliseconds)) sceneDirty = true;
+        if (screenshotJob?.Poll() == true) sceneDirty = true;
         if (tooltip.Update(milliseconds, hoverX, hoverY, labelAt)) sceneDirty = true;
         if (IsLocked)
         {
@@ -984,14 +985,15 @@ internal sealed partial class Desktop
                     if (menuOpen) RenderMenu(surface);
                     if (networkFlyoutOpen) RenderNetworkFlyout(surface);
                     if (volumeOpen) RenderVolume(surface);
-                    RenderOverlays(surface);
+                    if (!screenshotPending) RenderOverlays(surface);
                 }
             }
             if (scene.Length != width * height) scene = new int[width * height];
             surface.CopyTo(scene);
-            FinishScreenshot();
             sceneSurface = surface;
             sceneDirty = false;
+            // Nach dem Zuruecksetzen: Das Foto setzt sceneDirty selbst, damit das naechste Bild die Ueberlagerungen wieder zeigt.
+            FinishScreenshot();
             previousPointer = null;
         }
         else
