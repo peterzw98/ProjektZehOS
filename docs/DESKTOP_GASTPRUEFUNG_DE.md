@@ -118,7 +118,7 @@ Konto in der Textshell angelegt (`user add nutzer user`), `logout`, Anmeldung al
 | --- | --- |
 | 3 | ok: Editor, Terminal, Dateien, Einstellungen öffnen (Dateien/Einstellungen füllen die Fläche); keine „zu klein“-Meldung nötig. |
 | 6 | ok: Win+← auf den Editor dockt nicht (DE9), Fenster unverändert; das Terminal dockt. |
-| 7 | offen: 1920 umgestellt, Editor links/Terminal rechts angedockt, zurück auf 1024; der Zustand danach ist durch einen Bedienfehler im Handlauf (zweites Win+↓) nicht belegt. |
+| 7 | ok (zweiter Handlauf, ISO `11e4247d1`): bei 1920 Editor links, Terminal rechts angedockt, in den Einstellungen auf 1024 × 768: Terminal bleibt in der rechten Hälfte, Editor wird wiederhergestellt (DE9). Der erste Versuch war durch einen Bedienfehler (zweites Win+↓) nicht verwertbar. |
 | 12 | ok: Uhr-Tooltip am rechten Rand vollständig („Mittwoch, 9. Dezember 2026“). |
 | 13, 15 | ok: Menü auf freier Fläche unten rechts klappt nach links/oben und bleibt sichtbar. |
 | 16 | ok: Ausklapper vollständig sichtbar. |
@@ -133,7 +133,7 @@ den Knopf „Rolle aendern“ („Rolle aende“, S2; an SE gemeldet, hier nicht
 
 - ISO von `b4a50428b`: bootet bis „Textshell ist bereit.“, `shutdown` ok, aber **Fehlschlag** durch eine unerwartete Error-Zeile
   `Error Network: Netzwerkeinstellungen: cause='RootNotMountPoint'` (**Befund F5**, aus S0: `Kernel.cs` lädt die Netzwerkeinstellungen auch ohne Datenplatte).
-- Mit Fix F5: siehe Tabelle unten.
+- ISO von `11e4247d1` (mit F5): `--recovery` bestanden (Boot, Textshell, `shutdown`); dazu normal und `--nodisk` mit dem normalen ISO bestanden.
 
 ### Befunde und Fixes (Branch `feature/bedienbarkeit-de`)
 
@@ -147,6 +147,6 @@ den Knopf „Rolle aendern“ („Rolle aende“, S2; an SE gemeldet, hier nicht
 
 ### Nicht geprüft
 
-VMware (Lauf 5, alle V-Zeilen); Nr. 7 (s. o.); Nr. 10 (kein natives Vollbild ohne Paket); Nr. 21 „Datei im Dateimanager öffnen“; Rechtsklick-Menüs als Normalbenutzer;
+VMware (Lauf 5, alle V-Zeilen); Nr. 10 (kein natives Vollbild ohne Paket); Nr. 21 „Datei im Dateimanager öffnen“; Rechtsklick-Menüs als Normalbenutzer;
 Recovery mit Anzeigeänderung.
 
