@@ -52,8 +52,16 @@ internal sealed class UiTextBox(int maximumLength, bool multiline = false, bool 
     }
     public int Revision => buffer.Revision;
     public Action? Submitted { get; set; }
-    /// <summary>Zeigt Sternchen statt des Inhalts, etwa fuer Kennwoerter.</summary>
-    public bool Masked { get; set; }
+    /// <summary>Zeigt Sternchen statt des Inhalts, etwa fuer Kennwoerter. Maskierte Felder fuehren keinen Rueckgaengig-Verlauf
+    /// (Review F8, P3); das Setzen verwirft einen vorhandenen. LoginScreen setzt es bei jedem Zeichnen, daher nur bei Wechsel.</summary>
+    public bool Masked
+    {
+        get => !buffer.History;
+        set { if (value == buffer.History) buffer.History = !value; }
+    }
+    // Aendern nur, wenn das Feld weder schreibgeschuetzt noch gesperrt ist: UiPanel leitet Strg+Buchstabe an das Feld mit Fokus,
+    // auch wenn der Besitzer es waehrend einer Arbeit sperrt (Review F8, P3: Strg+Z beim Oeffnen).
+    private bool Editable => !readOnly && Enabled;
 
     // Markieren und Zwischenablage (Bedienbarkeit G7). Die Markierung liegt im TextBuffer (GE4); schreibgeschuetzte Felder lassen sich
     // markieren und kopieren, nur Aendern bleibt gesperrt (GE7). Maskierte Felder geben nichts an die Zwischenablage (GE5).
@@ -69,34 +77,34 @@ internal sealed class UiTextBox(int maximumLength, bool multiline = false, bool 
         DesktopClipboard.Text = buffer.SelectedText;
     }
 
-    /// <summary>Copy und Entfernen der Markierung; nichts bei readOnly oder Masked.</summary>
+    /// <summary>Copy und Entfernen der Markierung; nichts bei readOnly, gesperrt oder Masked.</summary>
     public void Cut()
     {
-        if (readOnly || Masked || !buffer.HasSelection) return;
+        if (!Editable || Masked || !buffer.HasSelection) return;
         Copy();
         buffer.DeleteSelection();
         followCursor = true;
     }
 
-    /// <summary>Fuegt DesktopClipboard.Text am Cursor ein und ersetzt dabei die Markierung; nichts bei readOnly oder leerer Ablage.
+    /// <summary>Fuegt DesktopClipboard.Text am Cursor ein und ersetzt dabei die Markierung; nichts bei readOnly, gesperrt oder leerer Ablage.
     /// Einzeilige Felder bekommen Zeilenumbrueche als Leerzeichen, zu langer Text wird gekuerzt (TextBuffer.Insert).</summary>
     public void Paste()
     {
-        if (readOnly) return;
+        if (!Editable) return;
         string clip = DesktopClipboard.Text;
         if (clip.Length > 0 && buffer.Insert(clip)) followCursor = true;
     }
 
-    /// <summary>Strg+Z (F8): nimmt den letzten Schritt zurueck, auch Ausschneiden und Einfuegen; nichts bei readOnly.</summary>
+    /// <summary>Strg+Z (F8): nimmt den letzten Schritt zurueck, auch Ausschneiden und Einfuegen; nichts bei readOnly oder gesperrt.</summary>
     public void Undo()
     {
-        if (!readOnly && buffer.Undo()) followCursor = true;
+        if (Editable && buffer.Undo()) followCursor = true;
     }
 
-    /// <summary>Strg+Y (F8); nichts bei readOnly.</summary>
+    /// <summary>Strg+Y (F8); nichts bei readOnly oder gesperrt.</summary>
     public void Redo()
     {
-        if (!readOnly && buffer.Redo()) followCursor = true;
+        if (Editable && buffer.Redo()) followCursor = true;
     }
 
     public void SetText(string value)

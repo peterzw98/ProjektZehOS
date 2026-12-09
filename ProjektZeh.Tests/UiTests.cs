@@ -1057,4 +1057,61 @@ public sealed class UiTests
         Control(panel, 44);
         Assert.AreEqual("fest", box.Text);
     }
+
+    [TestMethod]
+    public void Disabled_CtrlZ_CtrlY_CtrlX_CtrlV_DoNothing()
+    {
+        // Review F8, P3: Der Besitzer sperrt das Feld waehrend einer Arbeit (etwa Oeffnen); der Fokus bleibt und Strg+Buchstabe kommt an.
+        DesktopClipboard.Text = "fremd";
+        var panel = new UiPanel(); var box = new UiTextBox(40); panel.Add(box);
+        foreach (char character in "alt") panel.Handle(new(InputEventType.Text, Character: character));
+        box.Enabled = false;
+        Control(panel, 21);
+        Assert.AreEqual("alt", box.Text);
+        Control(panel, 30);
+        Control(panel, 45);
+        Control(panel, 47);
+        Assert.AreEqual("alt", box.Text);
+        box.Enabled = true;
+        Control(panel, 21);
+        Assert.AreEqual("", box.Text);
+        box.Enabled = false;
+        Control(panel, 44);
+        Assert.AreEqual("", box.Text);
+        DesktopClipboard.Clear();
+    }
+
+    [TestMethod]
+    public void Masked_KeepsNoUndoHistory()
+    {
+        // Review F8, P3: Strg+Z darf in Kennwortfeldern keinen frueheren Inhalt zurueckholen; der Verlauf haelt ihn gar nicht erst.
+        var panel = new UiPanel(); var box = new UiTextBox(40) { Masked = true }; panel.Add(box);
+        foreach (char character in "geheim") panel.Handle(new(InputEventType.Text, Character: character));
+        Control(panel, 30);
+        panel.Handle(new(InputEventType.Text, Character: 'x'));
+        Control(panel, 21);
+        Assert.AreEqual("x", box.Text);
+        Control(panel, 44);
+        Assert.AreEqual("x", box.Text);
+        var field = typeof(UiTextBox).GetField("buffer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        var inner = (TextBuffer)field!.GetValue(box)!;
+        Assert.IsFalse(inner.CanUndo);
+        Assert.IsFalse(inner.CanRedo);
+    }
+
+    [TestMethod]
+    public void Masked_Set_DropsExistingHistory()
+    {
+        // LoginScreen schaltet dasselbe Feld nach dem Namen auf Kennwort um: der Name darf danach nicht per Strg+Z zurueckkommen.
+        var panel = new UiPanel(); var box = new UiTextBox(40); panel.Add(box);
+        foreach (char character in "anna") panel.Handle(new(InputEventType.Text, Character: character));
+        box.Masked = true;
+        Control(panel, 21);
+        Assert.AreEqual("anna", box.Text);
+        box.Masked = true;
+        box.Masked = false;
+        panel.Handle(new(InputEventType.Text, Character: '1'));
+        Control(panel, 21);
+        Assert.AreEqual("anna", box.Text);
+    }
 }

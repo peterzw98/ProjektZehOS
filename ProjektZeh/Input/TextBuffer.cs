@@ -25,6 +25,21 @@ internal sealed class TextBuffer(int maximumLength, bool multiline = false, bool
     // Wahr direkt nach einem getippten Zeichen; jede Cursorbewegung, Markierung oder andere Aenderung beendet das Zusammenfassen.
     private bool typing;
     public bool CanUndo => undoSteps is { Count: > 0 };
+    /// <summary>Schaltet den Verlauf um (Review F8, P3): Kennwortfelder fuehren keinen, damit kein frueherer Inhalt im Speicher bleibt
+    /// oder per Strg+Z zurueckkommt. Ausschalten verwirft beide Stapel.</summary>
+    public bool History
+    {
+        get => undo;
+        set
+        {
+            undo = value;
+            if (value) return;
+            undoSteps?.Clear();
+            redoSteps?.Clear();
+            undoCharacters = 0;
+            typing = false;
+        }
+    }
     public bool CanRedo => redoSteps is { Count: > 0 };
 
     private readonly StringBuilder text = new();
