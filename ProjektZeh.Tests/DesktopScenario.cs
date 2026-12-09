@@ -77,12 +77,23 @@ internal sealed class DesktopScenario : IDisposable
         Frame();
     }
 
-    public void Chord(PhysicalKey modifier, PhysicalKey key)
+    public void Chord(PhysicalKey modifier, PhysicalKey key) => Chord([modifier], key);
+
+    /// <summary>Drueckt die Modifier der Reihe nach, tippt key und laesst die Modifier in umgekehrter Reihenfolge los.</summary>
+    public void Chord(PhysicalKey[] modifiers, PhysicalKey key)
     {
-        Desktop.Handle(new(InputEventType.KeyDown, KeyCode: (byte)modifier));
+        foreach (var modifier in modifiers) Desktop.Handle(new(InputEventType.KeyDown, KeyCode: (byte)modifier));
         Key(key);
-        Desktop.Handle(new(InputEventType.KeyUp, KeyCode: (byte)modifier));
+        for (int index = modifiers.Length - 1; index >= 0; index--) Desktop.Handle(new(InputEventType.KeyUp, KeyCode: (byte)modifiers[index]));
         Frame();
+    }
+
+    /// <summary>Esc wie im Betrieb: InteractiveSession reicht es an HandleEscape, nicht an Handle; false heisst Wechsel zur Textshell.</summary>
+    public bool Escape()
+    {
+        bool handled = Desktop.HandleEscape(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Escape));
+        Frame();
+        return handled;
     }
 
     public void Text(string text)
@@ -103,6 +114,21 @@ internal sealed class DesktopScenario : IDisposable
         Move(x, y);
         Desktop.Handle(new(InputEventType.PointerDown, X: x, Y: y, Button: PointerButtons.Left));
         Desktop.Handle(new(InputEventType.PointerUp, X: x, Y: y, Button: PointerButtons.Left));
+        Frame();
+    }
+
+    public void RightClick(int x, int y)
+    {
+        Move(x, y);
+        Desktop.Handle(new(InputEventType.PointerDown, X: x, Y: y, Button: PointerButtons.Right));
+        Desktop.Handle(new(InputEventType.PointerUp, X: x, Y: y, Button: PointerButtons.Right));
+        Frame();
+    }
+
+    /// <summary>Bewegt nur den Zeiger (fuer Tooltips) und zeichnet ein Bild.</summary>
+    public void Hover(int x, int y)
+    {
+        Move(x, y);
         Frame();
     }
 

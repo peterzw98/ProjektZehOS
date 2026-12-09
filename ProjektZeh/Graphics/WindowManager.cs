@@ -284,7 +284,7 @@ internal sealed class WindowManager
                     return;
                 }
                 if (hit.ContainsMinimize(value.X, value.Y)) { Minimize(hit); return; }
-                if (hit.ContainsMaximize(value.X, value.Y)) { Maximize(hit); return; }
+                if (hit.ContainsMaximize(value.X, value.Y)) { ToggleMaximize(hit); return; }
                 edges = hit.IsMaximized ? 0 :
                     (value.X < hit.X + 5 ? 1 : 0) | (value.X >= hit.X + hit.Width - 5 ? 2 : 0) |
                     (value.Y < hit.Y + 4 ? 4 : 0) | (value.Y >= hit.Y + hit.Height - 5 ? 8 : 0);
@@ -333,14 +333,30 @@ internal sealed class WindowManager
         window.Application.Resize(window.ContentWidth, window.ContentHeight);
     }
 
-    private void Minimize(Window window)
+    public void Minimize(Window window)
     {
         Reset();
         window.IsMinimized = true;
         Activate(TopVisible());
     }
 
-    private void Maximize(Window window)
+    // Huellen bis Bedienbarkeit D1 (greifen noch nicht auf Instanzdaten zu).
+#pragma warning disable CA1822
+    /// <summary>
+    /// Legt das Fenster auf die linke oder rechte Haelfte des Bereichs; None stellt RestoreBounds wieder her. Merkt RestoreBounds nur,
+    /// wenn das Fenster weder angedockt noch maximiert ist. Kein Andocken im Vollbild oder wenn die halbe Breite unter MinimumWidth liegt
+    /// (dann false). Huelle bis Bedienbarkeit D1.
+    /// </summary>
+    public bool SnapWindow(Window window, SnapZone zone) => false;
+
+    /// <summary>
+    /// Minimiert alle sichtbaren Fenster der aktuellen Arbeitsflaeche und merkt sie; ein zweiter Aufruf stellt genau diese wieder her,
+    /// solange seither kein Fenster geoeffnet, aktiviert oder geschlossen wurde. Huelle bis Bedienbarkeit D1.
+    /// </summary>
+    public void ToggleShowDesktop() { }
+#pragma warning restore CA1822
+
+    public void ToggleMaximize(Window window)
     {
         Reset();
         if (window.IsMaximized)
