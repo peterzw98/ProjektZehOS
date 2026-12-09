@@ -16,6 +16,8 @@ catalog2.sig                             64-Byte-Ed25519-Signatur über catalog2
 
 Jede Datei wird mit einem eigenen `GET` ohne Umleitungen, ohne Transfer-/Inhaltscodierung und mit `Content-Length` geladen. Die Zertifikatsprüfung ist dieselbe wie bei `fetch`. Ein `catalog` (Format 1) daneben wird nicht mehr gelesen.
 
+Teilabrufe: Der Client kann eine Inhaltsdatei mit `Range: bytes=<n>-` ab einem Versatz anfordern (Wiederaufnahme, P2b). Er nimmt dann nur Status 206 mit `Content-Range: bytes <n>-<Länge-1>/<Länge>` und passender `Content-Length` an. Antwortet der Server mit 200, gilt das als „keine Teilabrufe“, und der Client lädt die Datei von vorn. Manifest, Signatur und Katalog werden immer ganz geladen.
+
 ## Format 1 (Wasm, nur noch lesend)
 
 Seit #867 kann ZehOS keine Wasm-Pakete mehr installieren, aktualisieren oder starten; der Wasm-Lader, WAMR, `zehos_v1` und das AOT-Format (`.aot`, `wamrc`) sind entfernt. Der Bestand früher installierter Pakete bleibt lesbar, damit der Benutzer ihn aufräumen kann:
