@@ -71,6 +71,7 @@ public sealed class LayoutMigrationTests
         Write(".zehos-security.db", StandardSecurity());
         Write(".zehos-commands.db", "ZEHOS-COMMANDS-1\nuser|admin\n");
         Write(".zehos-login.conf", "version=1\nwallpaper=2\n");
+        Write(".zehos-network.conf", "version=1\ndhcp=true\n");
         Write(".zehos-security-recovery-0123.db", "alt");
         Write(".zehos-update.conf", "source=https://example.invalid/\n");
         Write(".zehos-packages/catalog.signed", "katalog");
@@ -469,6 +470,7 @@ public sealed class LayoutMigrationTests
         Assert.AreEqual("/etc/zehos/.zehos-security.db", targets[".zehos-security.db"]);
         Assert.AreEqual("/etc/zehos/.zehos-commands.db", targets[".zehos-commands.db"]);
         Assert.AreEqual("/etc/zehos/.zehos-login.conf", targets[".zehos-login.conf"]);
+        Assert.AreEqual("/etc/zehos/.zehos-network.conf", targets[".zehos-network.conf"]);
         Assert.AreEqual("/etc/zehos/.zehos-security-recovery-0123.db", targets[".zehos-security-recovery-0123.db"]);
         Assert.AreEqual("/etc/zehos/update.conf", targets[".zehos-update.conf"]);
         Assert.AreEqual("/var/lib/zehos/packages/catalog.signed", targets[".zehos-packages/catalog.signed"]);

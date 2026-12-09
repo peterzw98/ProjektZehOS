@@ -133,6 +133,47 @@ public sealed class NetworkAutoConfigurationTests
         finally { automatic.Stop(); Assert.IsTrue(tasks.StopAll(2000)); }
     }
 
+    // Bedienbarkeit S3: gespeicherte Wahl der Seite „Netzwerk“.
+    [TestMethod]
+    public void StoredStatic_ExecutesStaticNotDhcp()
+    {
+        var network = new FakeNetwork(new(true, true, null));
+        var stored = NetworkPreferencesTests.Static();
+        using var cancellation = new CancellationTokenSource();
+        NetworkAutoConfiguration.Run(network, new(_ => { }, cancellation.Token), _ => cancellation.Cancel(), 1, () => stored);
+        Assert.AreEqual(1, network.Calls);
+        Assert.AreEqual("auto-static", network.Operation, "auto-: der Dienst prueft unter seiner Sperre, ob die Shell schon gesetzt hat.");
+        CollectionAssert.AreEqual(new[] { "192.168.10.20", "255.255.255.0", "192.168.10.1", "192.168.10.2" }, network.Arguments);
+    }
+
+    [TestMethod]
+    public void NoFile_UsesDhcp()
+    {
+        // Ohne /data liefert NetworkPreferences den Standard; eine Ausnahme beim Lesen faellt ebenfalls auf DHCP.
+        foreach (Func<NetworkSettings>? settings in new Func<NetworkSettings>?[] { null, () => new NetworkSettings(), () => throw new InvalidOperationException("kaputt") })
+        {
+            var network = new FakeNetwork(new(true, true, null));
+            using var cancellation = new CancellationTokenSource();
+            NetworkAutoConfiguration.Run(network, new(_ => { }, cancellation.Token), _ => cancellation.Cancel(), 1, settings);
+            Assert.AreEqual("auto-dhcp", network.Operation);
+            Assert.AreEqual(0, network.Arguments!.Length);
+        }
+    }
+
+    [TestMethod]
+    public void StoredTimeServer_UsedForSync()
+    {
+        var network = new FakeNetwork(new(true, true, "10.0.2.15"));
+        // Bei jedem Versuch neu gelesen: eine spaeter gespeicherte Wahl gilt ohne Neustart der Automatik.
+        var stored = new NetworkSettings();
+        network.ExecuteWork = _ => { stored = stored with { TimeServer = "zeit.example.org" }; return ResultObjectFactory.CreateFailure<string>(ResultCode.Failure, "kein NTP"); };
+        var operations = new List<string>();
+        using var cancellation = new CancellationTokenSource();
+        NetworkAutoConfiguration.Run(network, new(_ => { }, cancellation.Token),
+            _ => { operations.Add(network.Operation + " " + string.Join(' ', network.Arguments!)); if (operations.Count == 2) cancellation.Cancel(); }, 1, () => stored);
+        CollectionAssert.AreEqual(new[] { "time pool.ntp.org", "time zeit.example.org" }, operations);
+    }
+
     private sealed class FakeNetwork(NetworkStatus status) : INetworkService
     {
         public int Calls;
