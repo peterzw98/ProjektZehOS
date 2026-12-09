@@ -23,8 +23,8 @@ base, tools = konto.base, konto.tools
 
 STATIC = ("10.0.2.50", "255.255.255.0", "10.0.2.2", "10.0.2.3")
 # Seitenleiste eines Administrators (Zeilen 40 px bei 16x32-Schrift, erster Eintrag bei 178): System, Konto, Anzeige, Personalisierung,
-# Ton, Netzwerk, Datum & Zeit, Anmeldebildschirm. Seiten anderer Pakete, die spaeter sichtbar werden, verschieben den Eintrag.
-NETWORK_Y = 178 + 5 * 40
+# Bedienhilfen, Desktop & Leiste, Ton, Netzwerk, Datum & Zeit. Seiten anderer Pakete, die spaeter sichtbar werden, verschieben den Eintrag.
+NETWORK_Y = 178 + 7 * 40
 
 
 class NetworkRun(konto.KontoRun):
