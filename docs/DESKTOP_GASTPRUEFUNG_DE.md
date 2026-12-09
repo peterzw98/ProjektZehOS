@@ -67,6 +67,7 @@ Ein Gast zur Zeit auf MSI (Slot vom Lead). Was nicht läuft, bleibt im DR-PR als
 
 - Kommen die Win-Tasten in Q nicht an (Nr. 1), bleibt D2 ohne Wirkung; Entscheidung über Ersatzkürzel liegt laut Plan bei Peter.
 - Soll für Rechtsklick/Andocken/Meldungen ein Gastskript entstehen (wiederholbar), oder reicht ein Handlauf mit Bildschirmfotos?
+  Antwort Lead: Skript. Umgesetzt als `scripts/test-desktop-usability-guest.py` (siehe unten).
 
 ## Ergebnisse (9. Dezember)
 
@@ -74,6 +75,14 @@ Umgebung: MSI, QEMU/KVM (`-cpu qemu64,+rdrand,+rdseed`, 512 MiB, 1 CPU, `-vga st
 je Lauf (`create_disk`, nie `.tools/qemu/data-fat32.img`), ISO frisch gebaut (`dotnet build … --no-incremental -warnaserror`, 0 Warnungen/0 Fehler).
 Bedient per QMP (Tasten, Tablet-Klicks, Rechtsklick, Ziehen in zehn Schritten), geprüft per Bildschirmfoto und seriellem Protokoll. Werkzeug: ein
 Handlauf-Treiber außerhalb des Repos (kein wiederholbares Skript). VMware ist nicht geprüft.
+
+### Wiederholbares Gastskript
+
+`python3 scripts/test-desktop-usability-guest.py --iso <ISO> --accel kvm` (Q-1080, Admin, Wegwerfplatte, rund 95 s) deckt per Bildvergleich ab:
+Nr. 1 (LWin/RWin), 4 (Andocken links/rechts/oben per Maus, Bild gleich Win+Links/Rechts/Hoch), 5 (angedocktes Fenster greifen löst es),
+8 (Win+D zweimal, Win+E, Win+I, Win+Runter), 13/14 teilweise (Menü auf freier Fläche, Esc ohne Aktion, „Terminal oeffnen“),
+18/19 (Meldung bei `set_link` aus/an, Verlauf über die Uhr, Esc). Texte prüft es nicht (nur Bilder); 1024 × 768, Normalbenutzer, Leisten-Menüs,
+Vollbild und VMware bleiben Handlauf. Drei Läufe bestanden (ISO mit dem Code von `7630a2321`) (93–94 s).
 
 ### Lauf 1: Q-1080, Admin (ISO von `b4a50428b`)
 
