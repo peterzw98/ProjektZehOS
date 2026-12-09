@@ -60,9 +60,8 @@ class NetworkRun(konto.KontoRun):
         mark = 0
         self.boot("Desktop ist bereit")
         self.guest.wait("NET Statische IPv4-Konfiguration gesetzt: " + STATIC[0], 60, mark)
-        time.sleep(1)
-        self.guest.login(first=False)
-        self.park_pointer()
+        time.sleep(2)
+        self.desktop_login(1034, konto.PASSWORD)  # Anmeldebildschirm: Konto links unten waehlen, dann Kennwort
         self.open_network("netzwerk-nach-neustart")
         self.guest.qmp.tap("tab")
         self.guest.qmp.tap("spc")  # DHCP wieder an
