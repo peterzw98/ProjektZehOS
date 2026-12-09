@@ -216,7 +216,7 @@ Zusätzliche Shellbefehle:
 | `wc [-l|-w|-c] [Datei]` | Zeilenumbrüche, Wörter oder Zeichen zählen; `-c` zählt Zeichen, keine UTF-8-Bytes |
 | `sort [Datei]` / `uniq [Datei]` | Zeilen ordinal sortieren / direkt aufeinanderfolgende gleiche Zeilen entfernen |
 | `less [Datei]` | Pager mit Pfeilen, Bildtasten, Home/End, Leertaste und `q`; schon vorher getippte Tasten gehen an den Pager, auch wenn `less` noch hinter einem laufenden Befehl wartet; Textshell und Desktop bleiben nichtblockierend |
-| `history` / `alias [Name=Befehl Argumente ...]` | Letzte 32 Befehle / bis zu 32 sitzungslokale Aliase anzeigen oder definieren |
+| `history` / `alias [Name=Befehl Argumente ...]` / `unalias <Name>` | Letzte 32 Befehle / bis zu 32 Aliase anzeigen oder definieren / einen Alias entfernen; Aliase liegen je Benutzer in `~/.aliases` |
 | `date` / `uname` / `free` | Ortszeit Europe/Berlin mit MEZ/MESZ aus der UTC-Hardwareuhr (nach einem SNTP-Abgleich korrigiert), Kernel/Architektur und tatsächliche physische Speicherwerte anzeigen |
 | `exit` | Aktive Terminalsitzung schließen; die Textshell bleibt als Wiederherstellungskonsole geöffnet |
 

@@ -76,6 +76,7 @@ public sealed class ShellFileWorkTests : IDisposable
     [TestMethod]
     public void RmR_RunsAsFileWork_ShellStaysResponsive()
     {
+        Assert.IsTrue(shell.ExecuteLine("echo", new Output()).IsOK());
         Directory.CreateDirectory(Path.Combine(directory, "d"));
         File.WriteAllText(Path.Combine(directory, "d", "a"), "x");
         var slow = new FileService(directory, isRegularFile: _ => { started.Set(); release.Wait(CancellationToken.None); return true; });
