@@ -16,8 +16,10 @@ internal sealed partial class FileManagerApp
     private int imageWidth;
     private int imageHeight;
     private string imageInfo = "";
-    // Vorschaugroesse, fuer die imagePixels eingepasst wurde.
+    // Vorschaugroesse des letzten Einpassversuchs. Speicherfehler nicht bei jedem Bild erneut ausloesen.
     private (int Width, int Height) imageRequested;
+    private const int ImageRetryDelayMs = 1000;
+    private long imageRetryAt;
     internal Func<int, int[]?> AllocatePreviewPixels { private get; set; } = BufferAllocation.TryAllocateInts;
 
     /// <summary>Breite und Hoehe des eingepassten Vorschaubilds, fuer Tests; (0, 0) ohne Bild.</summary>
@@ -31,6 +33,7 @@ internal sealed partial class FileManagerApp
         imageSource = null;
         imagePixels = [];
         imageRequested = default;
+        imageRetryAt = 0;
         imageWidth = imageHeight = 0;
     }
 
@@ -75,22 +78,27 @@ internal sealed partial class FileManagerApp
     {
         if (imagePath == null || !string.Equals(Selected?.Path, imagePath, StringComparison.Ordinal)) return;
         if (imageSource == null || bounds.Width <= 0) return;
-        // Neu einpassen nur bei geaenderter Groesse, aus dem Zwischenspeicher ohne Lesen.
-        if (imageRequested != (bounds.Width, bounds.Height))
+        // Aus dem Zwischenspeicher einpassen, wenn sich die Groesse aendert oder ein Versuch faellig ist.
+        var requested = (bounds.Width, bounds.Height);
+        if (imageRequested != requested || imageRetryAt != 0 && now >= imageRetryAt)
         {
             var (width, height) = ImageFit.Fit(bounds.Width, bounds.Height - InfoHeight, imageSource.Width, imageSource.Height);
-            imageRequested = default;
+            imageRequested = requested;
+            imageRetryAt = 0;
             imageWidth = imageHeight = 0;
             imagePixels = [];
             if (width > 0)
             {
-                if (AllocatePreviewPixels(width * height) is not { } buffer) return;
+                if (AllocatePreviewPixels(width * height) is not { } buffer)
+                {
+                    imageRetryAt = now + ImageRetryDelayMs;
+                    return;
+                }
                 imageSource.Fit(buffer, width, height);
                 imagePixels = buffer;
                 imageWidth = width;
                 imageHeight = height;
             }
-            imageRequested = (bounds.Width, bounds.Height);
         }
         if (imageWidth <= 0) return;
         int left = bounds.X + (bounds.Width - imageWidth) / 2, top = bounds.Y + (bounds.Height - InfoHeight - imageHeight) / 2;

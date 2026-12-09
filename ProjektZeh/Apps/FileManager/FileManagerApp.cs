@@ -250,6 +250,7 @@ internal sealed partial class FileManagerApp : IApplication
     public void Update(long milliseconds)
     {
         now = milliseconds;
+        if (imageRetryAt != 0 && now >= imageRetryAt) redraw = true;
         if (!fileJob.IsBusy) return;
         bool delivered = fileJob.Poll();
         // Laeuft noch, oder der Rueckruf hat schon den naechsten Auftrag gestartet.

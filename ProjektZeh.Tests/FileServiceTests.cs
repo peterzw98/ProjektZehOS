@@ -551,6 +551,17 @@ public sealed class FileServiceTests
     }
 
     [TestMethod]
+    public void CountTree_MissingRootReportsSameErrorBeforeNonRecursiveDelete()
+    {
+        string missing = Path.Combine(directory, "verschwunden");
+        var regular = files.CountTree(missing);
+        var deletion = files.CountTree(missing, countLinkRootAsEmpty: true);
+        Assert.IsFalse(regular.IsOK());
+        Assert.AreEqual(regular.Status.Code, deletion.Status.Code);
+        Assert.AreEqual(regular.Status.Message, deletion.Status.Message);
+    }
+
+    [TestMethod]
     public void CountTree_WithSymlink_Fails()
     {
         string root = CreateTree();
