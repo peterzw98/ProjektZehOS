@@ -48,9 +48,32 @@ Alle sieben Stufen außer `idle` meldeten `OK`, Exit 0 (`gc`: gen0=340 gen2=20; 
 
 Eingrenzung: `static` gegen `dynamisch` zu tauschen ist nicht möglich (dynamisch braucht `ld-musl` in der Prozesswurzel; nicht versucht). Eine C-Sonde im Gast
 (`membarrier`, `mlock`, 33-GiB-Reservierung, Thread, `sysinfo`, `get_mempolicy`) zeigt als einzige Fehlschläge `membarrier`, `mlock`, `get_mempolicy` und fehlende `/sys`-Dateien.
-**Vermutung (nicht durch Änderung am Kernel bestätigt, das ist nicht erlaubt):** Die NativeAOT-Laufzeit initialisiert `FlushProcessWriteBuffers`; ohne `membarrier`
+**Vermutung (durch die Syscall-Spur in 4a bestätigt, soweit es die Aufrufe betrifft):** Die NativeAOT-Laufzeit initialisiert `FlushProcessWriteBuffers`; ohne `membarrier`
 fällt sie auf eine `mprotect`-Hilfsseite zurück, die sie mit `mlock` festnagelt. `mlock` liefert `-ENOSYS`, die Initialisierung scheitert, `main` endet mit 255 ohne Ausgabe.
 Die Quelle der Laufzeit wurde dafür nicht gelesen; die Vermutung ist zu prüfen (`mlock` als No-op-Erfolg im Gast probieren).
+
+## 4a. Syscall-Spur im Gast (nachgetragen, 2026-12-09)
+
+Im Kernel gibt es keine Trace-Option mehr (`task/lb-syscall-trace` gelöscht). Für die Diagnose wurde lokal, **nicht committet**, eine Zeile hinter
+`LinuxSyscalls.Dispatch` in `CosmosLinuxRun.cs` ergänzt (Serial `SYSTRACE <nr> <a0> <a1> <a2> = <ergebnis>`, ohne `write` auf fd 1/2); Probe-Bau
+(`ZehOSLinuxRunProbe`), `hello`, smp 1, KVM. Gleiche Binärdatei wie in Abschnitt 4 (static-pie, 1 589 360 Bytes). Der Lauf endete wie zuvor mit `exit 255`.
+Vollständige Spur, 21 Aufrufe (Rest davor nur Kernelmeldungen):
+
+```
+9 mmap(0,0x200,RW)=ok  158 arch_prctl SET_FS  218 set_tid_address  13 rt_sigaction x5  204 sched_getaffinity=8
+2 open(...)=-ENOENT  204  12 brk x2  9 mmap x2
+324 membarrier(0,0,0)            = -38 (ENOSYS)
+9 mmap(0,0x1000,RW)              = Adresse
+149 mlock(Adresse,0x1000)        = -38 (ENOSYS)
+11 munmap(Adresse,0x1000)        = 0
+231 exit_group(-1)               -> LINUXRUN END exit 255
+```
+
+**Ergebnis:** Der Lauf endet nach `membarrier` = -ENOSYS, `mlock` = -ENOSYS und einem `munmap` der Hilfsseite sofort mit `exit_group(-1)` (255), ohne weiteren Aufruf
+und ohne `write`. Kein `get_mempolicy`, kein `clone`, keine Ausgabe. Damit ist **`mlock` -ENOSYS (nach `membarrier` -ENOSYS)** der Auslöser, nicht `get_mempolicy`.
+Das ist der bekannte Weg der NativeAOT-Laufzeit für `FlushProcessWriteBuffers` (Hilfsseite per `mlock` festnageln; scheitert das, Abbruch beim Start); die Laufzeitquelle
+wurde nicht gelesen, die Zuordnung der Zeilen zu dieser Funktion folgt aus der Reihenfolge der Aufrufe. **Nicht bestätigt:** ob mit `mlock` = 0 `hello` bis zum Ende läuft
+(das wäre eine Kernelmaßnahme, nicht Teil der Diagnose); danach können weitere Hürden folgen (GC-Suspension, Threads). Die Spur wurde nur für smp 1 und einen Lauf erhoben.
 
 ## 5. Messwerte
 
@@ -68,7 +91,7 @@ Startzeit, Threads und Speicher im Leerlauf: nicht gemessen (`hello` läuft nich
 
 ## 7. Empfehlung zu Tor G0
 
-Trägt noch nicht: `hello` scheitert vor der ersten Ausgabe, vermutlich an `mlock`. Nächster Versuch (Kernelarbeit, nicht Teil von N1): `mlock`/`munlock` als Erfolg ohne Wirkung,
+Trägt noch nicht: `hello` scheitert vor der ersten Ausgabe, an `mlock` (Spur 4a). Nächster Versuch (Kernelarbeit, nicht Teil von N1): `mlock`/`munlock` als Erfolg ohne Wirkung,
 `get_mempolicy` und `membarrier` je Entscheidung, dann N1 ab Stufe `hello` wiederholen. Die Entscheidung über Tor G0 trifft Peter.
 
 Nicht geprüft: VMware (Schritt 7), alle Gaststufen außer `hello`, Messungen (Schritt 6), 100-mal-`hello`.
