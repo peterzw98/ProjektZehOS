@@ -47,10 +47,22 @@ public sealed class HandbookTests
     }
 
     [TestMethod]
-    public void VirtualDoc_WithinTextLimit()
+    public void VirtualDoc_WithinTextLimit_InBytes()
     {
+        // ReadVirtual prueft Bytes (UTF-8, Umlaute zaehlen doppelt), nicht Zeichen: sonst scheitert der Editor erst im Gast.
         foreach (string name in HandbookFiles.Names)
-            Assert.IsTrue(HandbookFiles.Read(HandbookFiles.Directory + "/" + name)!.Length <= FileService.MaximumTextLength, name);
+        {
+            string text = HandbookFiles.Read(HandbookFiles.Directory + "/" + name)!;
+            int bytes = Encoding.UTF8.GetByteCount(text);
+            Assert.IsTrue(bytes <= FileService.MaximumTextLength, $"{name}: {bytes} Bytes > {FileService.MaximumTextLength}");
+        }
+    }
+
+    [TestMethod]
+    public void Replace_Table_KeepsUmlautsAndMapsRest()
+    {
+        Assert.AreEqual("äöüÄÖÜß", HandbookFiles.Replace("äöüÄÖÜß"));
+        Assert.AreEqual("\"\"\"--...×->^v[]EUR?", HandbookFiles.Replace("„“”–—…×→↑↓□€☃"));
     }
 
     [TestMethod]
@@ -69,6 +81,12 @@ public sealed class HandbookTests
     [TestMethod]
     public void Save_IntoSysDoc_Fails()
     {
-        Assert.IsFalse(Service().WriteText(HandbookFiles.Directory + "/bedienung.md", "x").IsOK());
+        var service = Service();
+        // Eltern vorhanden: das Verzeichnis ist lesbar, abgelehnt wird allein das Schreiben.
+        Assert.IsTrue(service.ListVirtual(HandbookFiles.Directory).IsOK());
+        var write = service.WriteText(HandbookFiles.Directory + "/bedienung.md", "x");
+        Assert.IsFalse(write.IsOK());
+        Assert.AreNotEqual(ResultCode.NotFound, write.Code);
+        Assert.IsTrue(service.ReadVirtual(HandbookFiles.Directory + "/bedienung.md").Value!.Length > 100);
     }
 }
