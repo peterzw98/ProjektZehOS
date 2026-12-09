@@ -256,6 +256,10 @@ static u32 inl(unsigned short port) { u32 v; __asm__ volatile("inl %1, %0" : "=a
 static void tco(void) {
     outl(0xcf8, 0x8000f800); if ((inl(0xcfc) & 0xffff) != 0x8086) { line("kein Intel-LPC, TCO aus"); return; }
     outl(0xcf8, 0x8000f840); u32 base = inl(0xcfc) & 0xff80; if (!base) { line("PMBASE fehlt, TCO aus"); return; }
+    outl(0xcf8, 0x8000f8f0); u32 rcba = inl(0xcfc); if (!(rcba & 1)) { line("RCBA aus, TCO aus"); return; }
+    volatile u32 *gcs = (volatile u32 *)(u64)((rcba & 0xffffc000) + 0x3410);
+    *gcs &= ~0x20u; // NO_REBOOT ist nach dem Einschalten gesetzt; ohne das Loeschen laeuft der Waechter ohne Folgen ab
+    if (*gcs & 0x20) { line("NO_REBOOT bleibt gesetzt, TCO aus"); return; }
     unsigned short t = (unsigned short)(base + 0x60);
     outw(t + 8, inw(t + 8) | 0x800);                   // anhalten
     outw(t + 4, 8); outw(t + 6, 2);                    // alte Ablaufmarken loeschen
