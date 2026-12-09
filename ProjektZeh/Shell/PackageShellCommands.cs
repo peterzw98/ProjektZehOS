@@ -38,6 +38,10 @@ internal sealed class PackageShellCommands(PackageStore store, PackageService2 n
     private string? lastProgress;
     private int progressGeneration;
     private bool closed;
+    private PackageOperations? operations;
+
+    // Erst beim ersten Gebrauch: Die Quelle braucht OpenSource dieser Instanz.
+    private PackageOperations Operations => operations ??= new(store, native, () => OpenSource(null), nativeRun);
 
     public string? TakeResult()
     {
@@ -205,57 +209,26 @@ internal sealed class PackageShellCommands(PackageStore store, PackageService2 n
         return !change.IsOK() || change.Value!.Changed ? DescribeChange(change, "aktualisiert", []) : "Alle Pakete sind aktuell.";
     }
 
-    private bool IsWasmInstalled(string id) => store.ReadActive(id) is { } active && active.IsOK() && active.Value != null;
+    private bool IsWasmInstalled(string id) => Operations.IsWasmInstalled(id);
 
     private static string WasmOnlyNote(string id) => $"Paket {id} ist nur als Wasm-Paket installiert; Wasm-Pakete starten nicht mehr, pkg remove {id} entfernt es.";
 
-    // Aus jedem Bestand, in dem die id liegt; nativ als Auftrag zuerst: Haengt ein anderes natives Paket davon ab, bleibt auch die
-    // Wasm-Version liegen. Ein altes Wasm-Paket allein entfernt pkg synchron wie bisher.
+    // Kern in PackageOperations (S6); hier nur die Auftragsverwaltung: nativ als Auftrag, ein altes Wasm-Paket allein synchron wie bisher.
     private ResultErr Remove(string id, ITextOutput output)
     {
         if (id == "--unused") return Start(output, token => DescribeChange(native.RemoveUnused(token), "entfernt", []));
-        var installed2 = native.IsInstalled(id);
-        if (!installed2.IsOK())
-        {
-            // Bestand nativ nicht lesbar: nicht still nur v1 entfernen. Ohne Wasm-Version gilt der Fehler, sonst wird er vorher gemeldet.
-            if (!IsWasmInstalled(id)) return installed2.Status;
-            output.WriteLine(installed2.Status.Message + " Nur die Wasm-Version wird entfernt.");
-        }
-        if (!installed2.IsOK() || !installed2.Value)
-        {
-            var removed = store.Remove(id);
-            if (removed.IsOK()) output.WriteLine($"Paket {id} entfernt.");
-            return removed;
-        }
-        return Start(output, token =>
-        {
-            var change = native.Remove(id, token);
-            string line = DescribeChange(change, "entfernt", []);
-            if (!change.IsOK()) return line;
-            var installed1 = store.ReadActive(id);
-            if (!installed1.IsOK()) return line + "\n" + installed1.Status.Message;
-            if (installed1.Value == null) return line;
-            var removed = store.Remove(id);
-            return line + "\n" + (removed.IsOK() ? $"Paket {id} entfernt (Wasm)." : removed.Message);
-        });
+        var installed2 = Operations.IsNative(id);
+        if (installed2.IsOK() && installed2.Value) return Start(output, token => Text(Operations.Remove(id, token)));
+        var removed = Operations.Remove(id, CancellationToken.None);
+        if (!removed.IsOK()) return removed.Status;
+        foreach (string line in removed.Value!.Split('\n')) output.WriteLine(line);
+        return ResultErr.CreateSuccess();
     }
 
-    private static void Append(StringBuilder report, string line) => report.Append(report.Length == 0 ? "" : "\n").Append(line);
+    private static string Text(ResultObject<string> result) => result.IsOK() ? result.Value! : result.Status.Message;
 
-    // Ohne Praefix v2 (Entwurf 3.2): "doom 1.10-r3 installiert (nativ, mit musl 1.2.5)." Angeforderte ids vorn, Abhaengigkeiten hinten.
-    private static string DescribeChange(ResultObject<PackageChange2> change, string verb, List<string> requested)
-    {
-        if (!change.IsOK()) return change.Status.Message;
-        if (!change.Value!.Changed) return "Nichts zu tun (nativ).";
-        var main = new List<string>();
-        var with = new List<string>();
-        foreach (var entry in change.Value.Staged)
-            (requested.Count == 0 || requested.Contains(entry.Id) ? main : with).Add(entry.Id + " " + entry.Version);
-        main.AddRange(change.Value.Removed);
-        if (main.Count == 0 && with.Count == 0) return "Bestand gewechselt (nativ).";
-        if (main.Count == 0) return $"{string.Join(", ", with)} {verb} (nativ).";
-        return with.Count == 0 ? $"{string.Join(", ", main)} {verb} (nativ)." : $"{string.Join(", ", main)} {verb} (nativ, mit {string.Join(", ", with)}).";
-    }
+    private static string DescribeChange(ResultObject<PackageChange2> change, string verb, List<string> requested) =>
+        change.IsOK() ? PackageOperations.DescribeChange(change.Value!, verb, requested) : change.Status.Message;
 
     // Entwurf 3.4: eine Zeile je id und Bestand, ordinal nach id, Hinweise zum Katalog danach. Alte Wasm-Pakete (v1) erscheinen als nicht
     // mehr startbar, bis pkg remove sie entfernt.
