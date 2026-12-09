@@ -172,6 +172,19 @@ public sealed class UpdatesPageTests
         Assert.IsFalse(page.check.Enabled);
         Assert.IsFalse(page.install.Enabled);
         Assert.AreEqual(0, power.Count);
+        Assert.IsFalse(app.HasUnsavedWork, "nach der Installation wieder schliessbar");
+        Assert.IsTrue(app.RequestClose());
+    }
+
+    [TestMethod]
+    public void RequestClose_WhenIdle_Allowed()
+    {
+        var app = App(Services(admin));
+        var page = Checked(app);
+        Assert.IsTrue(app.RequestClose());
+        Click(app, page.install);
+        Confirm(app);
+        Assert.IsFalse(page.Installing);
     }
 
     [TestMethod]
