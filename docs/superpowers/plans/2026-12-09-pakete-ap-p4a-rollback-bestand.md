@@ -87,8 +87,9 @@ grep -c 'VersionDirectories(snapshot), \$"Schritt {crashAt}: nur aktive Versione
 
 ## Schritte
 
-Alle Schritte 1 bis 8 in `ProjektZeh/Packages/PackageStore2.cs`. Die Codeblöcke wurden nicht gebaut. Meldet der Compiler einen Fehler in einem
-Block, behebe ihn so, dass das Verhalten aus dem Vertrag erhalten bleibt, und nenne die Stelle im PR.
+Alle Schritte 1 bis 8 in `ProjektZeh/Packages/PackageStore2.cs`. Probelauf am 9.12.2026: Ein kleines Modell (Haiku 5.5) hat dieses Paket auf
+`master` @ `96ac5bc6e` nach diesen Schritten umgesetzt; die 33 Tests der Klasse `PackageStore2Tests` liefen grün. Meldet der Compiler trotzdem
+einen Fehler in einem Block, behebe ihn so, dass das Verhalten aus dem Vertrag erhalten bleibt, und nenne die Stelle im PR.
 
 ### 1. Konstruktor erweitern
 
@@ -109,7 +110,9 @@ Füge direkt unter der Zeile `private string ActivePath => Path.Combine(Packages
 
 ### 3. Pfadprüfung verallgemeinern
 
-- Benenne die Methode `EffectiveActivePathStorageLocked()` um in `EffectivePathStorageLocked(string path)`.
+- Benenne die Methode `EffectiveActivePathStorageLocked()` um in `EffectivePathStorageLocked(string path)` und mache sie `static`
+  (neue Kopfzeile: `private static string? EffectivePathStorageLocked(string path)`); sie benutzt danach kein Feld der Instanz mehr, und der
+  Analyzer verlangt `static` (CA1822).
 - In ihrem Rumpf: ersetze die erste Zeile `string old = ActivePath + ".old", temporary = ActivePath + ".new";` durch
   `string old = path + ".old", temporary = path + ".new";` und die Zeile `if (File.Exists(ActivePath)) return ActivePath;` durch
   `if (File.Exists(path)) return path;`.
