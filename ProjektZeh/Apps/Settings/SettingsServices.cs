@@ -59,4 +59,6 @@ internal sealed record SettingsServices
     public AudioService? Audio { get; init; }
     /// <summary>Seite „Konto“ (#1032); null ohne angemeldeten Benutzer, die Seite erscheint dann nicht.</summary>
     public KontoDienst? Konto { get; init; }
+    /// <summary>Seite „Desktop & Taskleiste“ (S10): Namen aller Programme und installierten Paket-Apps; null ohne Desktop, die Seite erscheint dann nicht.</summary>
+    public Func<string[]>? TaskbarApps { get; init; }
 }

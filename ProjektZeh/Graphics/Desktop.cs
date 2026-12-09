@@ -27,6 +27,11 @@ internal sealed partial class Desktop
     private const int Slot = 48;
     private const int PagerSlot = 20;
     private static readonly string[] DefaultShortcuts = ["Terminal", "Dateien", "Texteditor", "Einstellungen"];
+    /// <summary>Angeheftete Apps ohne gespeicherte Wahl (S10).</summary>
+    internal static readonly string[] DefaultPins = ["Dateien", "Terminal", "Einstellungen"];
+    /// <summary>Unter dieser Breite zeigt die Leiste hoechstens <see cref="NarrowPins"/> Starter, damit acht Fenster links der Arbeitsflaechen bleiben.</summary>
+    internal const int NarrowPinsWidth = 1024;
+    internal const int NarrowPins = 3;
     private readonly byte[] font;
     private readonly int glyphWidth;
     private readonly int glyphHeight;
@@ -49,7 +54,12 @@ internal sealed partial class Desktop
     private readonly UiPopupMenu popup;
     private readonly List<ApplicationEntry> matches = [];
     private readonly ApplicationEntry[] applications;
-    private readonly ApplicationEntry[] pinned;
+    // Angeheftete Starter (S10): aus Preferences.Settings.Pins, neu gebaut bei anderer Revision, anderen Paket-Apps oder Breitenwechsel.
+    private ApplicationEntry[] pinned = [];
+    private DesktopPreferences? pinnedSource;
+    private int pinnedRevision = -1;
+    private ApplicationEntry[]? pinnedExternal;
+    private bool pinnedNarrow;
     private readonly Func<ExternalApplication[]>? listExternal;
     private ApplicationEntry[] external = [];
     private int width;
@@ -163,7 +173,6 @@ internal sealed partial class Desktop
             new("Taskmanager", AppIcon.Tasks, OpenTaskManager),
             new("Pong", AppIcon.Pong, OpenPong),
         ];
-        pinned = [applications[1], applications[0], applications[3]];
         search = new(64, painter: painter);
         power = new("Ein/Aus", OpenPowerMenu) { Icon = AppIcon.Power };
         appList.GetMilliseconds = desktopIcons.GetMilliseconds = () => now;
@@ -288,6 +297,7 @@ internal sealed partial class Desktop
         RequestCloseAll = Windows.RequestCloseAll,
         Audio = audio,
         Konto = CreateKonto(),
+        TaskbarApps = PinCandidates,
     };
     /// <summary>Seite „Konto“: Arbeit laeuft ueber die Shell-Sitzung, also im Kennwort-Worker mit dessen Grenzen und Fehlertexten.</summary>
     private KontoDienst? CreateKonto()
@@ -462,6 +472,40 @@ internal sealed partial class Desktop
         return null;
     }
 
+    private ApplicationEntry[] Pinned
+    {
+        get
+        {
+            // Kein Neubau je Bild: LabelAt und die Leiste lesen das je Bild und sollen nichts anlegen.
+            bool narrow = width < NarrowPinsWidth;
+            if (pinnedSource == Preferences && pinnedRevision == Preferences.Revision && pinnedExternal == external && pinnedNarrow == narrow)
+                return pinned;
+            var entries = new List<ApplicationEntry>(DesktopSettings.MaximumPins);
+            // Nicht installierte Paket-Apps bleiben gespeichert und erscheinen nach erneuter Installation wieder.
+            foreach (string name in Preferences.Settings.Pins ?? DefaultPins)
+            {
+                if (narrow && entries.Count >= NarrowPins) break;
+                if (FindApplication(name) is { } app && !entries.Contains(app)) entries.Add(app);
+            }
+            pinned = [.. entries];
+            (pinnedSource, pinnedRevision, pinnedExternal, pinnedNarrow) = (Preferences, Preferences.Revision, external, narrow);
+            return pinned;
+        }
+    }
+
+    /// <summary>Namen aller Programme und installierten Paket-Apps fuer die Seite „Desktop & Taskleiste“.</summary>
+    internal string[] PinCandidates()
+    {
+        RefreshExternal();
+        var names = new string[applications.Length + external.Length];
+        for (int index = 0; index < applications.Length; index++) names[index] = applications[index].Name;
+        for (int index = 0; index < external.Length; index++) names[applications.Length + index] = external[index].Name;
+        return names;
+    }
+
+    /// <summary>Fuer Tests: Namen der angezeigten Starter in Reihenfolge.</summary>
+    internal string[] PinnedNames() => Array.ConvertAll(Pinned, app => app.Name);
+
     private string[] ShortcutNames => Preferences.Settings.Shortcuts ?? DefaultShortcuts;
 
     // Nicht mehr installierte Paket-Apps bleiben gespeichert, erscheinen aber erst nach erneuter Installation wieder.
@@ -616,8 +660,8 @@ internal sealed partial class Desktop
         {
             TaskWindows();
             if (MenuButtonBounds.Contains(value.X, value.Y)) { ToggleMenu(); return; }
-            for (int index = 0; index < pinned.Length; index++)
-                if (PinnedBounds(index).Contains(value.X, value.Y)) { CloseMenu(); pinned[index].Launch(); return; }
+            for (int index = 0; index < Pinned.Length; index++)
+                if (PinnedBounds(index).Contains(value.X, value.Y)) { CloseMenu(); Pinned[index].Launch(); return; }
             for (int index = 0; index < WindowManager.WorkspaceCount; index++)
                 if (PagerBounds(index).Contains(value.X, value.Y)) { CloseMenu(); Windows.SwitchWorkspace(index); return; }
         }
@@ -809,7 +853,7 @@ internal sealed partial class Desktop
         if (IsLocked || Windows.FullscreenWindow != null || y < height - BarHeight || y >= height) return null;
         TaskWindows();
         if (MenuButtonBounds.Contains(x, y)) return "Start";
-        for (int index = 0; index < pinned.Length; index++) if (PinnedBounds(index).Contains(x, y)) return pinned[index].Name;
+        for (int index = 0; index < Pinned.Length; index++) if (PinnedBounds(index).Contains(x, y)) return Pinned[index].Name;
         for (int index = 0; index < tasks.Count; index++) if (TaskBounds(index).Contains(x, y)) return tasks[index].Title;
         for (int index = 0; index < WindowManager.WorkspaceCount; index++)
             if (PagerBounds(index).Contains(x, y)) return PagerLabels[index];
@@ -820,7 +864,7 @@ internal sealed partial class Desktop
 
     // Feste Texte: LabelAt kann je Bild laufen und soll nichts anlegen; das Datum entsteht mit der Uhr einmal je Minute.
     private static readonly string[] PagerLabels = ["Arbeitsfläche 1", "Arbeitsfläche 2", "Arbeitsfläche 3", "Arbeitsfläche 4"];
-    private int FixedSlots => (1 + pinned.Length) * Slot;
+    private int FixedSlots => (1 + Pinned.Length) * Slot;
     // Fensterfelder werden schmaler, bevor die Gruppe Arbeitsflaechen, Netz und Uhr erreicht (640 px, acht Terminals).
     private int TaskSlot
     {
@@ -1055,10 +1099,10 @@ internal sealed partial class Desktop
         var menuButton = MenuButtonBounds;
         if (menuOpen) UiPainter.RoundRect(surface, menuButton.X, menuButton.Y, menuButton.Width, menuButton.Height, 8, UiPainter.Muted);
         AppIcons.Draw(surface, AppIcon.Menu, menuButton.X + (menuButton.Width - AppIcons.Size) / 2, menuButton.Y + 10, UiPainter.Accent);
-        for (int index = 0; index < pinned.Length; index++)
+        for (int index = 0; index < Pinned.Length; index++)
         {
             var bounds = PinnedBounds(index);
-            AppIcons.Draw(surface, pinned[index].Icon, bounds.X + (bounds.Width - AppIcons.Size) / 2, bounds.Y + 10, UiPainter.Foreground);
+            AppIcons.Draw(surface, Pinned[index].Icon, bounds.X + (bounds.Width - AppIcons.Size) / 2, bounds.Y + 10, UiPainter.Foreground);
         }
         for (int index = 0; index < tasks.Count; index++)
         {

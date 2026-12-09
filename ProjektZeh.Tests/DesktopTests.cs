@@ -1,3 +1,5 @@
+using System;
+using System.IO;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ProjektZeh.Apps.FileManager;
 using ProjektZeh.Apps.Native;
@@ -478,6 +480,122 @@ public sealed class DesktopTests
         desktop.Handle(new(InputEventType.PointerDown, X: last.X + last.Width / 2, Y: 460, Button: PointerButtons.Left));
         Assert.AreEqual(0, desktop.Windows.CurrentWorkspace);
         Assert.IsTrue(desktop.Windows.GetWindow(Desktop.MaximumWindows - 1).IsMinimized);
+    }
+
+    // Bedienbarkeit S10: angeheftete Apps aus den Einstellungen.
+    private static Desktop PinDesktop(string directory, int width = 1024, int height = 768, string[]? pins = null,
+        Func<ExternalApplication[]>? listExternal = null)
+    {
+        Directory.CreateDirectory(directory);
+        var desktop = new Desktop(width, height, new byte[4096], 8, 16, () => new ShellService(), () => new FileService(directory),
+            listExternal: listExternal, getNetwork: () => default);
+        if (pins != null) desktop.Preferences.Apply(desktop.Preferences.Settings with { Pins = pins });
+        return desktop;
+    }
+
+    private static string PinDirectory() => Path.Combine(Path.GetTempPath(), "zehos-pins-" + Guid.NewGuid().ToString("N"));
+
+    [TestMethod]
+    public void Pins_Default_FilesTerminalSettings()
+    {
+        string directory = PinDirectory();
+        try
+        {
+            var desktop = PinDesktop(directory);
+            CollectionAssert.AreEqual(new[] { "Dateien", "Terminal", "Einstellungen" }, desktop.PinnedNames());
+            Assert.IsNull(desktop.Preferences.Settings.Pins, "Der Standard bleibt implizit.");
+            Assert.AreEqual("Dateien", desktop.LabelAt(desktop.PinnedBounds(0).X + 10, desktop.PinnedBounds(0).Y + 10));
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
+    [TestMethod]
+    public void Pins_Custom_ShownInOrder()
+    {
+        string directory = PinDirectory();
+        try
+        {
+            var desktop = PinDesktop(directory, pins: ["Pong", "Texteditor"]);
+            CollectionAssert.AreEqual(new[] { "Pong", "Texteditor" }, desktop.PinnedNames());
+            var bounds = desktop.PinnedBounds(0);
+            desktop.Handle(new(InputEventType.PointerDown, X: bounds.X + 10, Y: bounds.Y + 10, Button: PointerButtons.Left));
+            Assert.IsInstanceOfType<PongApp>(desktop.Windows.ActiveWindow!.Application);
+            // Eine geaenderte Wahl wirkt ohne Neustart; das erste Fensterfeld rueckt nach.
+            desktop.Preferences.Apply(desktop.Preferences.Settings with { Pins = ["Terminal"] });
+            CollectionAssert.AreEqual(new[] { "Terminal" }, desktop.PinnedNames());
+            Assert.AreEqual(desktop.PinnedBounds(1).X, desktop.TaskBounds(0).X);
+            // Ein neuer Desktop (Neustart) liest die Wahl aus der Datei.
+            CollectionAssert.AreEqual(new[] { "Terminal" }, PinDesktop(directory).PinnedNames());
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
+    [TestMethod]
+    public void Pins_UnknownName_SkippedButKept()
+    {
+        string directory = PinDirectory();
+        try
+        {
+            bool installed = false;
+            var app = new ExternalApplication("probe", "Probe", _ => new CaptureProbeApp());
+            var desktop = PinDesktop(directory, pins: ["Probe", "Dateien"], listExternal: () => installed ? [app] : []);
+            CollectionAssert.AreEqual(new[] { "Dateien" }, desktop.PinnedNames());
+            CollectionAssert.AreEqual(new[] { "Probe", "Dateien" }, desktop.Preferences.Settings.Pins);
+            // Nach der Installation erscheint die App wieder, sobald die Liste neu gelesen wird (Startmenue oder Einstellungen).
+            installed = true;
+            CollectionAssert.Contains(desktop.PinCandidates(), "Probe");
+            CollectionAssert.AreEqual(new[] { "Probe", "Dateien" }, desktop.PinnedNames());
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
+    [TestMethod]
+    public void Pins_Below1024_ShowsFirstThree()
+    {
+        string directory = PinDirectory();
+        try
+        {
+            string[] six = ["Pong", "Taskmanager", "Texteditor", "Dateien", "Terminal", "Einstellungen"];
+            var narrow = PinDesktop(directory, 800, 600, six);
+            CollectionAssert.AreEqual(new[] { "Pong", "Taskmanager", "Texteditor" }, narrow.PinnedNames());
+            Assert.AreEqual(6, narrow.Preferences.Settings.Pins!.Length, "Die Wahl bleibt vollstaendig gespeichert.");
+            narrow.Resize(1024, 768);
+            Assert.AreEqual(6, narrow.PinnedNames().Length);
+            narrow.Resize(1023, 768);
+            Assert.AreEqual(3, narrow.PinnedNames().Length);
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
+    [TestMethod]
+    public void Taskbar_SixPinsEightWindows_At1024_StayLeftOfWorkspaces()
+    {
+        string directory = PinDirectory();
+        try
+        {
+            var desktop = PinDesktop(directory, pins: ["Pong", "Taskmanager", "Texteditor", "Dateien", "Terminal", "Einstellungen"]);
+            Assert.AreEqual(6, desktop.PinnedNames().Length);
+            while (desktop.OpenTerminal()) { }
+            var last = desktop.TaskBounds(Desktop.MaximumWindows - 1);
+            Assert.IsTrue(last.X + last.Width <= desktop.PagerBounds(0).X, "Das letzte Fensterfeld darf keine Arbeitsflaeche ueberdecken.");
+            Assert.IsTrue(desktop.MenuButtonBounds.X >= 8);
+            Assert.IsTrue(desktop.PinnedBounds(5).X + desktop.PinnedBounds(5).Width <= desktop.TaskBounds(0).X);
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
+    [TestMethod]
+    public void Taskbar_ThreePinsEightWindows_At640_StayLeftOfWorkspaces()
+    {
+        string directory = PinDirectory();
+        try
+        {
+            var desktop = PinDesktop(directory, 640, 480, ["Pong", "Taskmanager", "Texteditor", "Dateien", "Terminal", "Einstellungen"]);
+            while (desktop.OpenTerminal()) { }
+            var last = desktop.TaskBounds(Desktop.MaximumWindows - 1);
+            Assert.IsTrue(last.X + last.Width <= desktop.PagerBounds(0).X);
+        }
+        finally { Directory.Delete(directory, true); }
     }
 
     [TestMethod]
