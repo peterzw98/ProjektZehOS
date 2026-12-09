@@ -42,7 +42,7 @@ internal sealed class SettingsApp : IApplication
             new SoundPage(preferences, services.Audio),
             new NetworkPage(services, painter),
             new TimePage(services, painter),
-            new StoragePage(services),
+            new StoragePage(services, painter),
             new UpdatesPage(services),
             new UsersPage(services),
             new LoginPage(painter, services.Login, services.Actor),
