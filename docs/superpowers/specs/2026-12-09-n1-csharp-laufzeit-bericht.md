@@ -1,8 +1,10 @@
 # N1 Bericht: C#-Laufzeit (NativeAOT, musl) auf der ZehOS-ABI
 
 Stand: 2026-12-09, Experiment-Branch `experiment/n1-csharp-laufzeit` (Probe `experiments/Csharp.AotProbe/`), Kernel `origin/master` @ `0e18a3c9f`
-(Bau `cosmos build`, `ZehOSLinuxRun=true`, Werkzeuge 3.0.97-zehos.6-smp.24). Gastlauf unter QEMU/KVM. **Abbruchkriterium 1 hat gegriffen** (Abschnitte 1-6, Stand vor den Folgeversuchen):
-`hello` startet auf `origin/master` im Gast nicht (`mlock` fehlt). **Aktueller Stand: Abschnitte 7-9** (mit `mlock`/`membarrier`-Stub und `readlink`-Fix laufen alle acht Stufen 3/3 auf smp 1 und 4).
+(Bau `cosmos build`, `ZehOSLinuxRun=true`, Werkzeuge 3.0.97-zehos.6-smp.24). Gastlauf unter QEMU/KVM.
+**Endstand (Abschnitte 7-9):** Auf unverändertem `origin/master` startet `hello` nicht (`mlock` fehlt, Abschnitte 4/4a, Ausgangslage). Mit Experiment-Kernel (`mlock`/`membarrier` als No-Op,
+`readlink`-Fix für `/proc`) **besteht Kriterium 1: alle acht Stufen laufen 3/3 auf smp 1 und smp 4**. Offen: `membarrier`-Korrektheit bei smp 4, `idle` über 60 s, VMware, TCG.
+Abschnitte 1-6 beschreiben die Ausgangslage vor den Folgeversuchen.
 
 ## 1. Baubefehle und Annahmen
 
@@ -37,7 +39,7 @@ Alle sieben Stufen außer `idle` meldeten `OK`, Exit 0 (`gc`: gen0=340 gen2=20; 
 | `sysinfo`, `sched_getaffinity` (1 CPU), `prlimit64`, `statfs("/sys/fs/cgroup")`, `pipe2`, `getdents64`, `lseek` | | vorhanden |
 | geöffnete Dateien | `/sys/devices/system/cpu/possible`, `/sys/devices/system/cpu/cpu0/cache/index0-3/{size,level}`, `/sys/devices/system/node` (Verzeichnis), `/proc/self/mountinfo`, `/proc/self/cgroup`, `/sys/fs/cgroup/{cpu.max,memory.max}`, `/proc/meminfo` | im Gast nur `/proc/meminfo`; die übrigen `-ENOENT` (die Laufzeit toleriert Fehlen, soweit aus dem Linux-Lauf erkennbar) |
 
-## 4. Beobachtungstabelle (Gast, KVM)
+## 4. Beobachtungstabelle (Gast, KVM; Ausgangslage auf `origin/master`, Endstand siehe Abschnitte 8/9)
 
 | Stufe | smp | Läufe | bestanden | Symptom | vermutete Ursache |
 | --- | --- | --- | --- | --- | --- |
@@ -52,7 +54,7 @@ Eingrenzung: `static` gegen `dynamisch` zu tauschen ist nicht möglich (dynamisc
 fällt sie auf eine `mprotect`-Hilfsseite zurück, die sie mit `mlock` festnagelt. `mlock` liefert `-ENOSYS`, danach folgt `exit_group(-1)` (255) ohne Ausgabe, also Abbruch vor `Main`.
 Die Quelle der Laufzeit wurde dafür nicht gelesen; die Vermutung ist zu prüfen (`mlock` als No-op-Erfolg im Gast probieren).
 
-## 4a. Syscall-Spur im Gast (nachgetragen, 2026-12-09)
+## 4a. Syscall-Spur im Gast auf `origin/master` (Ausgangslage; die Gegenprobe mit `mlock`=0 steht in Abschnitt 8)
 
 Im Kernel gibt es keine Trace-Option mehr (`task/lb-syscall-trace` gelöscht). Für die Diagnose wurde lokal, **nicht committet**, eine Zeile hinter
 `LinuxSyscalls.Dispatch` in `CosmosLinuxRun.cs` ergänzt (Serial `SYSTRACE <nr> <a0> <a1> <a2> = <ergebnis>`, ohne `write` auf fd 1/2); Probe-Bau
@@ -72,22 +74,22 @@ Vollständige Spur, 21 Aufrufe (Rest davor nur Kernelmeldungen):
 **Ergebnis:** Der Lauf endet nach `membarrier` = -ENOSYS, `mlock` = -ENOSYS und einem `munmap` der Hilfsseite sofort mit `exit_group(-1)` (255), ohne weiteren Aufruf
 und ohne `write`. Kein `get_mempolicy`, kein `clone`, keine Ausgabe. Damit ist **`mlock` -ENOSYS (nach `membarrier` -ENOSYS)** der Auslöser, nicht `get_mempolicy`.
 Das ist der bekannte Weg der NativeAOT-Laufzeit für `FlushProcessWriteBuffers` (Hilfsseite per `mlock` festnageln; scheitert das, Abbruch beim Start); die Laufzeitquelle
-wurde nicht gelesen, die Zuordnung der Zeilen zu dieser Funktion folgt aus der Reihenfolge der Aufrufe. **Nicht bestätigt:** ob mit `mlock` = 0 `hello` bis zum Ende läuft
-(das wäre eine Kernelmaßnahme, nicht Teil der Diagnose); danach können weitere Hürden folgen (GC-Suspension, Threads). Die Spur wurde nur für smp 1 und einen Lauf erhoben.
+wurde nicht gelesen, die Zuordnung der Zeilen zu dieser Funktion folgt aus der Reihenfolge der Aufrufe. Zum Zeitpunkt dieser Spur unbestätigt, inzwischen in Abschnitt 8 bestätigt: mit `mlock` = 0 läuft `hello` durch. Die Spur wurde nur für smp 1 und einen Lauf erhoben.
 
 ## 5. Messwerte
 
-Stand vor den Folgeversuchen: nicht gemessen (`hello` lief nicht); Messwerte stehen jetzt in Abschnitt 9.2. Linux-Referenz: ein Prozess mit 2 Threads beim Start (Hauptthread + `.NET Finalizer`), danach je GC-Hilfsthreads; zwei `clone` bei `hello`/`idle`.
+Auf `origin/master` nicht messbar (`hello` lief nicht); Messwerte des Experiment-Kernels: Abschnitt 9.2. Linux-Referenz: ein Prozess mit 2 Threads beim Start (Hauptthread + `.NET Finalizer`), danach je GC-Hilfsthreads; zwei `clone` bei `hello`/`idle`.
 
-## 6. Fehlt in der ABI (Stand vor Abschnitt 8/9; aktuelle Liste: 9.3)
+## 6. Fehlt in der ABI auf `origin/master` (Ausgangsliste; belegter Bedarf und Vorschlag: 9.3)
 
 | Punkt | Schweregrad |
 | --- | --- |
-| `mlock` (Ausweichpfad von `membarrier`) | letzter Aufruf vor `exit_group(-1)` (Spur 4a); als Ursache belegt durch die Spur, nicht durch eine Gegenprobe mit `mlock`=0 |
-| `membarrier` | vermutlich Ausweichpfad; mit Mehrkernen TLB-Shootdown nötig (nicht geprüft) |
-| `get_mempolicy` | vermutlich harmlos (Rückgabe ignoriert), nicht geprüft |
+| `mlock` (Ausweichpfad von `membarrier`) | letzter Aufruf vor `exit_group(-1)` (Spur 4a); Ursache belegt durch Spur und Gegenprobe (Abschnitt 8: mit `mlock`=0 läuft `hello`) |
+| `membarrier` | `-ENOSYS` reicht nicht nur als Ausweichpfad; `0` genügt für die Probe (Abschnitt 8); Korrektheit bei smp 4 offen |
+| `get_mempolicy` | kommt im Experiment-Lauf nicht vor, nicht nötig (9.3) |
 | `/proc/self/mountinfo`, `/proc/self/cgroup`, `/sys/fs/cgroup/*`, `/sys/devices/system/cpu/*`, `/sys/devices/system/node` | nur weniger genau (Limits, Cache-Größen); `-ENOENT` wird laut Linux-Spur toleriert |
-| nicht geprüft: Verhalten der GC-Suspension (`tkill` + Signalhandler), `sigaltstack` unter Last | – |
+| `readlink` auf `/proc`, `/proc/self`, `/proc/<pid>` | `ProcessPath` null (Abschnitt 9.1) |
+| GC-Suspension (`tkill` + Signal) | läuft im Experiment (Abschnitt 8); `sigaltstack` unter Last nicht geprüft |
 
 ## 7. Empfehlung zu Tor G0 (nach Abschnitt 9)
 
@@ -114,15 +116,14 @@ Lauf: `scripts/test-linux-run.py run`, KVM, je smp 1 und 4, 3 Laeufe.
 | env | 3/3 OK | 3/3 OK | ProcessorCount 1 (smp1) bzw. 3 (smp4), Version 10.0.16 |
 | file | 0/3 | 0/3 | `Exception: ProcessPath null` (`Environment.ProcessPath`) |
 
-**Ergebnis:** Mit `mlock`=0 und `membarrier`=0 kommt `hello` durch; es bricht **kein weiterer Syscall**. GC, 8 Threads mit je GC-Suspension (tkill, Signal), Timer, Ausnahmen laufen auf
-1 und 4 CPUs. Kriterium 1 besteht damit (fuer die Stufen hello bis env, ausser `file`). Der Syscall-Rest fuer diese Stufen ist `mlock`-Familie plus `membarrier`.
+**Ergebnis:** Mit `mlock`=0 und `membarrier`=0 kommt `hello` durch; es bricht **kein weiterer Syscall**. (Stufe `file`: siehe Abschnitt 9, dort nach `readlink`-Fix 3/3.) GC, 8 Threads mit je GC-Suspension (tkill, Signal), Timer, Ausnahmen laufen auf
+1 und 4 CPUs. Kriterium 1 besteht damit fuer die Stufen hello bis env; `file` kam erst mit Abschnitt 9 dazu. Der Syscall-Rest fuer diese Stufen ist `mlock`-Familie plus `membarrier`.
 `file` scheitert nicht an einem Syscall, sondern an `ProcessPath` = null; vermutlich fehlt dem Probe-Lauf (Buendelstart ohne Programmpfad in der Wurzel, `StartPathOf` in `CosmosLinuxRun.cs`)
 der Pfad fuer `/proc/self/exe`; **nicht untersucht**, ob die Shell (`run`) ihn setzt, und der Datei-Teil der Stufe (ELF lesen, schreiben) lief nicht.
 
 **Grenzen:** (1) `membarrier=0` ist **kein** Speicher-Barriere; mit QUERY=0 fuehrt die Laufzeit `FlushProcessWriteBuffers` ueber die `mprotect`-Hilfsseite aus. Ob diese Ersatzroute bei 4 CPUs
 ohne echten TLB-Shootdown fuer `mlock`-lose Seiten korrekt ist, zeigt der Lauf nicht (Kernel meldet bei `threads` smp4 Abschuesse, aber ohne Korrektheitsbeweis; 3 Laeufe sind kein Beweis).
-Ein echtes `mlock` (Seiten festhalten) oder `membarrier(PRIVATE_EXPEDITED)` mit IPI/Shootdown wuerde die Annahme absichern. (2) Nicht gefahren: `idle`, 100-mal-`hello`, Messungen (Start, Speicher), `get_mempolicy`
-(kommt in der Spur nicht vor), VMware, TCG. (3) Argumente der Probe stammen aus dem Namen, nicht aus einer echten Befehlszeile. (4) Je Lauf liefen alle sieben Programme nacheinander im selben Boot.
+Ein echtes `mlock` (Seiten festhalten) oder `membarrier(PRIVATE_EXPEDITED)` mit IPI/Shootdown wuerde die Annahme absichern. (2) In diesem Versuch nicht gefahren (Messungen: Abschnitt 9.2): `idle`, 100-mal-`hello`, VMware, TCG; `get_mempolicy` kommt in der Spur nicht vor. (3) Argumente der Probe stammen aus dem Namen, nicht aus einer echten Befehlszeile. (4) Je Lauf liefen alle sieben Programme nacheinander im selben Boot.
 
 
 ## 9. Folgeversuch 2: Stufe file, Messungen, Syscall-Liste (2026-12-09)
