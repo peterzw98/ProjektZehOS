@@ -1,14 +1,13 @@
 using System;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ProjektZeh.Input;
-using ProjektZeh.Shared;
 using ProjektZeh.UI;
 
 namespace ProjektZeh.Tests;
 
 /// <summary>
 /// Vertrag Bedienbarkeit G0: Die neuen Huellen sind ohne Wirkung und aendern kein bestehendes Verhalten.
-/// Die Tests pruefen nur, was auch nach G1 bis G7 gilt, ausser dem als Huelle benannten Test fuer UiJob, den G3 ersetzt.
+/// Die Tests pruefen nur, was auch nach G1 bis G7 gilt; UiJob prueft seit G3 UiJobTests.
 /// </summary>
 [TestClass]
 public sealed class BedienbarkeitVertragTests
@@ -48,20 +47,6 @@ public sealed class BedienbarkeitVertragTests
         var confirm = new UiConfirm(new UiPainter(new byte[4096], 8, 16));
         Assert.IsFalse(confirm.IsOpen);
         Assert.IsFalse(confirm.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Escape)));
-    }
-
-    [TestMethod]
-    public void UiJob_Huelle_StartFails_WithoutCallback()
-    {
-        var job = new UiJob(null);
-        int callbacks = 0;
-        var result = job.Start("Probe", _ => 1, _ => callbacks++, _ => callbacks++);
-        Assert.IsFalse(result.IsOK());
-        Assert.AreSame(UiJob.NotImplemented, result);
-        Assert.AreEqual(0, callbacks);
-        Assert.IsFalse(job.IsBusy);
-        Assert.AreEqual("", job.Name);
-        Assert.IsFalse(job.Poll());
     }
 
     [TestMethod]
