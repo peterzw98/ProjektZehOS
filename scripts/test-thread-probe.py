@@ -56,7 +56,7 @@ def run_probe(name: str, classify_log, markers: tuple[str, ...], description: st
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--iso", type=Path, required=True)
     parser.add_argument("--accel", choices=["tcg", "kvm", "whpx"], default="tcg")
-    parser.add_argument("--timeout", type=int, default=45, choices=range(1, 121), metavar="1..120")
+    parser.add_argument("--timeout", type=int, default=45, choices=range(1, 1801), metavar="1..1800")
     parser.add_argument("--dry-run", action="store_true", help="nur den QEMU-Aufruf ausgeben")
     args = parser.parse_args()
     if not args.iso.is_file():

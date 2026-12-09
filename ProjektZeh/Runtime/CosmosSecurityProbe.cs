@@ -1,11 +1,15 @@
 #if ZEHOS_SECURITY_PROBE
 using System;
+using System.Diagnostics;
 using System.IO;
 using ProjektZeh.Storage;
 using ProjektZeh.Shared;
 using System.Security.Cryptography;
 using Cosmos.Kernel.System.Diagnostics;
 using ProjektZeh.Security;
+using Org.BouncyCastle.Crypto.Digests;
+using Org.BouncyCastle.Crypto.Generators;
+using Org.BouncyCastle.Crypto.Parameters;
 
 namespace ProjektZeh.Runtime;
 
@@ -33,6 +37,7 @@ internal static class CosmosSecurityProbe
             Log.WriteString("SECURITY_PROBE cleanup PASS success and exception\n");
             if (Convert.ToHexString(hash) != "120FB6CFFCF8B32C43E7225256C4F837A86548C92CCC35480805987CB70BE17B") throw new InvalidOperationException("PBKDF2 Testvektor falsch.");
             Log.WriteString("SECURITY_PROBE vector completed; production iterations starting\n");
+            ProbeTiming();
             var hasher = new PasswordHasher(CosmosSaltSource.Fill);
             string encoded = hasher.Hash("probe-password-123");
             if (!PasswordHasher.Verify("probe-password-123", encoded) || PasswordHasher.Verify("wrong-password", encoded))
@@ -48,6 +53,27 @@ internal static class CosmosSecurityProbe
             Log.WriteString($"SECURITY_PROBE FAIL {exception}\n");
             return false;
         }
+    }
+    // #1033: Zeit einer Ableitung mit Produktions-Iterationen, BouncyCastle (alter Weg) gegen die eigene Schleife, im selben Gast.
+    private static void ProbeTiming()
+    {
+        byte[] salt = new byte[16];
+        CosmosSaltSource.Fill(salt);
+        var clock = Stopwatch.StartNew();
+        var generator = new Pkcs5S2ParametersGenerator(new Sha256Digest());
+        generator.Init("probe-password-123"u8.ToArray(), salt, PasswordHasher.Iterations);
+        byte[] reference = ((KeyParameter)generator.GenerateDerivedMacParameters(256)).GetKey();
+        long bouncy = clock.ElapsedMilliseconds;
+        Log.WriteString($"SECURITY_PROBE timing bouncycastle ms={bouncy}\n");
+        clock.Restart();
+        byte[] tight = PasswordHasher.DeriveAndClear("probe-password-123"u8.ToArray(), salt, PasswordHasher.Iterations);
+        long own = clock.ElapsedMilliseconds;
+        Log.WriteString($"SECURITY_PROBE timing tight ms={own}\n");
+        if (!CryptographicOperations.FixedTimeEquals(reference, tight)) throw new InvalidOperationException("Eigene Schleife weicht von BouncyCastle ab.");
+        clock.Restart();
+        bool rejected = !PasswordHasher.Verify("wrong-password-123", "pbkdf2-sha256$600000$" + Convert.ToBase64String(salt) + "$" + Convert.ToBase64String(tight));
+        Log.WriteString($"SECURITY_PROBE timing verify ms={clock.ElapsedMilliseconds}\n");
+        if (!rejected) throw new InvalidOperationException("Falsches Kennwort angenommen.");
     }
 #if ZEHOS_SECURITY_FILE_PROBE
     private static void ProbeFiles(PasswordHasher hasher)

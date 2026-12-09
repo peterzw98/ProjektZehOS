@@ -1,9 +1,6 @@
 using System;
 using System.Security.Cryptography;
 using System.Text;
-using Org.BouncyCastle.Crypto.Digests;
-using Org.BouncyCastle.Crypto.Generators;
-using Org.BouncyCastle.Crypto.Parameters;
 
 namespace ProjektZeh.Security;
 
@@ -49,12 +46,7 @@ internal sealed class PasswordHasher(Action<byte[]> fillSalt)
 
     internal static byte[] DeriveAndClear(byte[] bytes, byte[] salt, int iterations)
     {
-        try
-        {
-            var generator = new Pkcs5S2ParametersGenerator(new Sha256Digest());
-            generator.Init(bytes, salt, iterations);
-            return ((KeyParameter)generator.GenerateDerivedMacParameters(256)).GetKey();
-        }
+        try { return Pbkdf2Sha256.Derive(bytes, salt, iterations); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
 }

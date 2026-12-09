@@ -5,7 +5,9 @@ param(
     [switch] $StandardVga,
     [switch] $RelativeMouse,
     [string] $DataImagePath,
-    [string] $Smp = $env:ZEHOS_QEMU_SMP
+    [string] $Smp = $env:ZEHOS_QEMU_SMP,
+    # auto: WHPX, wenn der Windows-Hypervisor bereitsteht, sonst TCG wie bisher (#1033).
+    [ValidateSet('auto', 'whpx', 'tcg')][string] $Accel = 'auto'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -69,11 +71,34 @@ $resolvedIso = (Resolve-Path -LiteralPath $IsoPath -ErrorAction Stop).Path
 $cosmos = Get-Command cosmos -ErrorAction Stop
 # QEMU (q35) teilt den RAM ab rund 2,8 GiB auf, Cosmos nutzt nur den groessten Block: 6144 MiB ergeben 4096 MiB nutzbar, 4096 nur 2048.
 $runArguments = @('run', '--iso', $resolvedIso, '--arch', 'x64', '--memory', '6144', '--disk', "$diskPath,ahci")
+# Cosmos nutzt von sich aus nur KVM (Linux); unter Windows liefe der Gast sonst immer in TCG, wo etwa die Kennwortpruefung
+# ein Vielfaches dauert. WHPX braucht die Windows-Funktion "Plattform fuer virtuelle Computer" (WinHvPlatform.dll) und einen
+# laufenden Hypervisor; fehlt beides, bleibt es bei TCG.
+$onWindows = $env:OS -eq 'Windows_NT'
+$whpxReady = $onWindows -and (Test-Path -LiteralPath (Join-Path $env:SystemRoot 'System32\WinHvPlatform.dll')) -and
+    [bool](Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction SilentlyContinue).HypervisorPresent
+$useWhpx = $Accel -eq 'whpx' -or ($Accel -eq 'auto' -and $whpxReady)
+if ($Accel -eq 'whpx' -and -not $whpxReady) {
+    Write-Warning 'WHPX angefordert, aber Hypervisor oder WinHvPlatform.dll nicht gefunden; QEMU meldet den Fehler selbst.'
+}
+if ($useWhpx) {
+    # Unter WHPX bricht der Gast mit -cpu max (Cosmos-Vorgabe ohne KVM) sofort ab; das Standardmodell qemu64 laeuft
+    # (docs/COSMOS_SUPPORT.md, WHPX).
+    $runArguments += @('--cpu', 'qemu64')
+    Write-Host 'Beschleunigung: WHPX'
+    if ($Smp -and $Smp -ne '1') {
+        Write-Warning 'Bekannt: Unter WHPX mit mehreren CPUs bricht reboot ab (QEMU endet). Mit -Accel tcg startet der Gast ohne WHPX.'
+    }
+}
+elseif ($onWindows) {
+    Write-Host 'Beschleunigung: keine (TCG)'
+}
 if ($WaitForDebugger) {
     $runArguments += '--debug'
 }
 # Cosmos (geprueft mit 3.0.94) haelt den Gast sonst bei Shutdown und Reboot nur an.
 $runArguments += @('--', '-action', 'shutdown=poweroff,reboot=reset')
+if ($useWhpx) { $runArguments += @('-accel', 'whpx') }
 if ($Smp) { $runArguments += @('-smp', $Smp) }
 # Ein USB-Tablet meldet absolute Positionen; ein eingefangener Zeiger (Mouselook) endet dann am Fensterrand. Mit
 # -RelativeMouse entfaellt es: QEMU liefert dann nur die relative PS/2-Maus (Hostfenster mit Strg+Alt+G einfangen).
