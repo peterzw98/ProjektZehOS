@@ -59,8 +59,11 @@ internal sealed record PackageFile2(string Path, long Size, string Sha256, bool 
 /// <summary>Symbolischer Link; Target ist relativ zum Ordner von Path (Regeln bei PackageManifest2.ReadLink).</summary>
 internal sealed record PackageLink(string Path, string Target);
 
+/// <summary>packed-Zeile (Format 3): die Datei Path liegt auf dem Server komprimiert vor; Sha256 und Size beschreiben die uebertragene Datei.</summary>
+internal sealed record PackagePacked(string Path, string Algorithm, long Size, string Sha256);
+
 /// <summary>
-/// Signiertes Manifest des Formats 2 (native Pakete, Laufzeit linux-x64-v1). Wie bei v1 ist das Format kanonisch: UTF-8, nur LF,
+/// Signiertes Manifest des Formats 2 (native Pakete, Laufzeit linux-x64-v1) und des Formats 3 (Zusaetze: Kernelpaket, start, weitere Faehigkeiten, packed; docs/superpowers/specs/2026-12-09-paketformat-3.md). Wie bei v1 ist das Format kanonisch: UTF-8, nur LF,
 /// feste Feldreihenfolge, sortierte Listen, genau eine Schreibweise je Wert. Noch nicht an pkg, Kernel oder Server angeschlossen
 /// (Plan P1). Bytes ist eine Kopie der Eingabe, aus der auch geparst wurde: Wer die Signatur ueber Bytes prueft, prueft genau den
 /// Text, der den Feldern zugrunde liegt, auch wenn der Aufrufer seinen Puffer danach aendert.
@@ -84,13 +87,19 @@ internal sealed class PackageManifest2
     private const int MaximumSonameLength = 200;
     internal const string SonamePrefix = "so:";
     private const string Header = "zehos-package 2";
+    private const string Header3 = "zehos-package 3";
+    internal const string KernelRuntime = "zehos-kernel-v1";
+    internal const string KernelId = "zehos-kernel";
+    internal const string KernelPath = "boot/kernel.elf";
+    internal const int MaximumPacked = 4096;
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
     // Rang jedes Schluessels in der festen Reihenfolge. Gleicher Rang nur dort, wo mehrere Zeilen erlaubt sind (exec/file).
     private static readonly string[] Keys =
-        ["id", "version", "release", "runtime", "license", "name", "entry", "capability", "memory-mib", "min-kernel",
-         "depends", "provides", "exec", "link"];
-    private const int RankLicense = 4, RankCapability = 7, RankDepends = 10, RankProvides = 11, RankContent = 12, RankLink = 13;
+        ["id", "version", "release", "runtime", "license", "name", "entry", "start", "capability", "memory-mib", "min-kernel",
+         "depends", "provides", "exec", "link", "packed"];
+    private const int RankLicense = 4, RankStart = 7, RankCapability = 8, RankMemory = 9, RankMinKernel = 10, RankDepends = 11,
+        RankProvides = 12, RankContent = 13, RankLink = 14, RankPacked = 15;
 
     public string Id { get; }
     public PackageVersion2 Version { get; }
@@ -101,6 +110,17 @@ internal sealed class PackageManifest2
     public bool AllowsNetwork { get; }
     public bool AllowsStorage { get; }
     public bool AllowsFiles { get; }
+    public bool AllowsUserFiles { get; }
+    public bool AllowsSystem { get; }
+    public bool AllowsCompositor { get; }
+    /// <summary>2 oder 3 (Kopfzeile).</summary>
+    public int Format { get; }
+    /// <summary>true bei runtime=zehos-kernel-v1 (Format 3): nur das Kernelupdate verarbeitet solche Pakete.</summary>
+    public bool IsKernel { get; }
+    /// <summary>Dienstkennzeichen (Format 3): null, "boot" oder "login".</summary>
+    public string? Start { get; }
+    /// <summary>packed-Zeilen (Format 3) in Manifestreihenfolge.</summary>
+    public PackagePacked[] Packed { get; }
     public UpdateVersion? MinimumKernel { get; }
     public PackageDependency[] Dependencies { get; }
     /// <summary>Bereitgestellte Namen samt Praefix, etwa "so:libc.so".</summary>
@@ -120,6 +140,13 @@ internal sealed class PackageManifest2
         AllowsNetwork = fields.AllowsNetwork;
         AllowsStorage = fields.AllowsStorage;
         AllowsFiles = fields.AllowsFiles;
+        AllowsUserFiles = fields.AllowsUserFiles;
+        AllowsSystem = fields.AllowsSystem;
+        AllowsCompositor = fields.AllowsCompositor;
+        Format = fields.Format;
+        IsKernel = fields.Kernel;
+        Start = fields.Start;
+        Packed = [.. fields.Packed];
         MinimumKernel = fields.MinimumKernel;
         Dependencies = [.. fields.Dependencies];
         Provides = [.. fields.Provides];
@@ -137,6 +164,10 @@ internal sealed class PackageManifest2
         public string? Name, Entry;
         public int? MemoryMiB;
         public bool AllowsNetwork, AllowsStorage, AllowsFiles;
+        public bool AllowsUserFiles, AllowsSystem, AllowsCompositor, Kernel;
+        public int Format = 2;
+        public string? Start;
+        public readonly List<PackagePacked> Packed = [];
         public UpdateVersion? MinimumKernel;
         public readonly List<PackageDependency> Dependencies = [];
         public readonly List<string> Provides = [];
@@ -161,8 +192,9 @@ internal sealed class PackageManifest2
 
         // Zeilen werden als Ausschnitte gelesen; Zeichenketten entstehen nur fuer gespeicherte Werte.
         int position = 0;
-        if (!NextLine(text, ref position, out var header) || !header.SequenceEqual(Header)) return Invalid("Unbekanntes Manifestformat.");
-        var fields = new Fields();
+        if (!NextLine(text, ref position, out var header) || !(header.SequenceEqual(Header) || header.SequenceEqual(Header3)))
+            return Invalid("Unbekanntes Manifestformat.");
+        var fields = new Fields { Format = header.SequenceEqual(Header3) ? 3 : 2 };
         int rank = -1;
         for (int number = 2; ; number++)
         {
@@ -177,7 +209,7 @@ internal sealed class PackageManifest2
             if (lineRank < 0) return Invalid("Unbekannte Zeile " + number + ".");
             // Pflichtfelder lueckenlos am Anfang: das naechste erwartete Feld darf nicht uebersprungen werden.
             if (rank < RankLicense && lineRank != rank + 1) return Invalid("Feld " + Keys[rank + 1] + " fehlt in Zeile " + number + ".");
-            bool repeatable = lineRank is RankCapability or RankDepends or RankProvides or RankContent or RankLink;
+            bool repeatable = lineRank is RankCapability or RankDepends or RankProvides or RankContent or RankLink or RankPacked;
             if (lineRank < rank || (lineRank == rank && !repeatable))
                 return Invalid("Feld " + line[..equals].ToString() + " steht an falscher Stelle oder doppelt (Zeile " + number + ").");
             rank = lineRank;
@@ -224,7 +256,11 @@ internal sealed class PackageManifest2
             case 2:
                 return PackageVersion2.TryParseRelease(value, out fields.Release) ? null : "Ungueltige Paketrevision (1 bis 9999).";
             case 3:
-                return value.SequenceEqual(Runtime) ? null : "Nicht unterstuetztes Laufzeitprofil.";
+                if (value.SequenceEqual(Runtime)) return null;
+                if (!value.SequenceEqual(KernelRuntime)) return "Nicht unterstuetztes Laufzeitprofil.";
+                if (fields.Format < 3) return "Nur in Format 3 erlaubt.";
+                fields.Kernel = true;
+                return null;
             case RankLicense:
                 if (!IsValidLicense(value)) return "Ungueltiger Lizenzausdruck.";
                 fields.License = value.ToString();
@@ -237,13 +273,18 @@ internal sealed class PackageManifest2
                 if (!IsValidPath(value)) return "Ungueltiger Einstiegspunkt.";
                 fields.Entry = value.ToString();
                 return null;
+            case RankStart:
+                if (fields.Format < 3) return "Nur in Format 3 erlaubt.";
+                if (value is not ("boot" or "login")) return "Ungueltiger Start (boot oder login).";
+                fields.Start = value.ToString();
+                return null;
             case RankCapability:
                 return ReadCapability(fields, value);
-            case 8:
+            case RankMemory:
                 if (!TryParseBounded(value, 1, MaximumMemoryMiB, out int memory)) return "Ungueltige Speichergrenze (1 bis 4096 MiB).";
                 fields.MemoryMiB = memory;
                 return null;
-            case 9:
+            case RankMinKernel:
                 if (!UpdateVersion.TryParse(value.ToString(), out var kernel)) return "Ungueltige Mindest-Kernelversion.";
                 fields.MinimumKernel = kernel;
                 return null;
@@ -253,22 +294,33 @@ internal sealed class PackageManifest2
                 return ReadProvides(fields, value);
             case RankContent:
                 return ReadContent(fields, value, key.SequenceEqual("exec"));
-            default:
+            case RankLink:
                 return ReadLink(fields, value);
+            default:
+                return ReadPacked(fields, value);
         }
     }
 
     private static string? ReadCapability(Fields fields, ReadOnlySpan<char> value)
     {
-        int capability = value is "net" ? 0 : value is "storage" ? 1 : value is "files" ? 2 : -1;
+        int capability = value is "net" ? 0 : value is "storage" ? 1 : value is "files" ? 2
+            : value is "userfiles" ? 3 : value is "system" ? 4 : value is "compositor" ? 5 : -1;
         if (capability < 0) return "Unbekannte Faehigkeit: " + Quote(value);
-        // Feste Reihenfolge net, storage, files; eine Wiederholung ist damit ebenfalls ausgeschlossen.
-        if (capability <= fields.LastCapability) return "Faehigkeiten doppelt oder nicht in der Reihenfolge net, storage, files.";
+        if (capability >= 3 && fields.Format < 3) return "Nur in Format 3 erlaubt.";
+        // Feste Reihenfolge; eine Wiederholung ist damit ebenfalls ausgeschlossen.
+        if (capability <= fields.LastCapability)
+            return "Faehigkeiten doppelt oder nicht in der Reihenfolge net, storage, files, userfiles, system, compositor.";
         fields.LastCapability = capability;
-        if (capability == 0) fields.AllowsNetwork = true;
-        else if (capability == 1) fields.AllowsStorage = true;
-        else fields.AllowsFiles = true;
-        return null;
+        switch (capability)
+        {
+            case 0: fields.AllowsNetwork = true; break;
+            case 1: fields.AllowsStorage = true; break;
+            case 2: fields.AllowsFiles = true; break;
+            case 3: fields.AllowsUserFiles = true; break;
+            case 4: fields.AllowsSystem = true; break;
+            default: fields.AllowsCompositor = true; break;
+        }
+        return fields.AllowsFiles && fields.AllowsUserFiles ? "Faehigkeit files ist in userfiles enthalten." : null;
     }
 
     private static string? ReadDependency(Fields fields, ReadOnlySpan<char> value)
@@ -310,7 +362,7 @@ internal sealed class PackageManifest2
         second += first + 1;
         var hash = value[..first];
         var path = value[(second + 1)..];
-        if (hash.Length != 64 || !IsLowerHex(hash) || !TryParseSize(value[(first + 1)..second], out long size) || !IsValidPath(path))
+        if (hash.Length != 64 || !IsLowerHex(hash) || !TryParseSize(value[(first + 1)..second], out long size) || !(fields.Kernel ? path.SequenceEqual(KernelPath) : IsValidPath(path)))
             return "Ungueltige Dateizeile: " + Quote(value);
         if (fields.Files.Count == MaximumFiles) return "Mehr als 4096 Dateien.";
         if (fields.Files.Count > 0 && fields.Files[^1].Path.AsSpan().SequenceCompareTo(path) >= 0)
@@ -345,6 +397,28 @@ internal sealed class PackageManifest2
         return null;
     }
 
+    // Format 3: "packed=zstd <sha256> <bytes> <pfad>". Ob der Pfad eine Datei des Manifests nennt, prueft CheckWhole.
+    private static string? ReadPacked(Fields fields, ReadOnlySpan<char> value)
+    {
+        if (fields.Format < 3) return "Nur in Format 3 erlaubt.";
+        const string prefix = "zstd ";
+        if (!value.StartsWith(prefix, StringComparison.Ordinal)) return "Ungueltige packed-Zeile: " + Quote(value);
+        var rest = value[prefix.Length..];
+        int first = rest.IndexOf(' ');
+        int second = first < 0 ? -1 : rest[(first + 1)..].IndexOf(' ');
+        if (second < 0) return "Ungueltige packed-Zeile: " + Quote(value);
+        second += first + 1;
+        var hash = rest[..first];
+        var path = rest[(second + 1)..];
+        if (hash.Length != 64 || !IsLowerHex(hash) || !TryParseSize(rest[(first + 1)..second], out long size) || size < 1 || !IsValidPath(path))
+            return "Ungueltige packed-Zeile: " + Quote(value);
+        if (fields.Packed.Count == MaximumPacked) return "Mehr als 4096 packed-Zeilen.";
+        if (fields.Packed.Count > 0 && fields.Packed[^1].Path.AsSpan().SequenceCompareTo(path) >= 0)
+            return "packed-Zeilen sind nicht nach Pfad sortiert oder doppelt: " + Quote(path);
+        fields.Packed.Add(new PackagePacked(path.ToString(), "zstd", size, hash.ToString()));
+        return null;
+    }
+
     // Liefert das aufgeloeste Ziel relativ zur Wurzel oder null, wenn es nicht kanonisch ist oder kein gueltiger Paketpfad waere.
     private static string? ResolveTarget(ReadOnlySpan<char> linkPath, ReadOnlySpan<char> target)
     {
@@ -368,6 +442,27 @@ internal sealed class PackageManifest2
     private static string? CheckWhole(Fields fields)
     {
         if (fields.Files.Count == 0) return "Paket enthaelt keine Datei.";
+        if (fields.Format >= 3 && fields.MinimumKernel == null) return "Format 3 verlangt min-kernel.";
+        if (fields.Start != null && fields.Entry == null) return "start ist nur zusammen mit entry erlaubt.";
+        foreach (var packed in fields.Packed)
+        {
+            var file = fields.Files.Find(candidate => candidate.Path == packed.Path);
+            if (file == null) return "packed-Zeile ohne passende Datei: " + Quote(packed.Path);
+            if (packed.Size > file.Size) return "Komprimierte Datei ist groesser als die entpackte: " + Quote(packed.Path);
+        }
+        if (fields.Kernel)
+        {
+            string? rule = fields.Id != KernelId ? "Kennung muss zehos-kernel sein."
+                : fields.Name != null || fields.Entry != null || fields.Start != null ? "name, entry und start sind nicht erlaubt."
+                : fields.LastCapability >= 0 ? "Faehigkeiten sind nicht erlaubt."
+                : fields.MemoryMiB != null ? "memory-mib ist nicht erlaubt."
+                : fields.Dependencies.Count > 0 || fields.Provides.Count > 0 ? "depends und provides sind nicht erlaubt."
+                : fields.Links.Count > 0 || fields.Packed.Count > 0 ? "link und packed sind nicht erlaubt."
+                : fields.Files.Count != 1 || fields.Files[0].Executable ? "genau eine file-Zeile boot/kernel.elf."
+                : fields.Files[0].Size > ProjektZeh.Update.UpdateManifest.MaximumKernelBytes ? "Kernel ist groesser als 64 MiB."
+                : null;
+            if (rule != null) return "Kernelpaket: " + rule;
+        }
         if (fields.Name != null && fields.Entry == null) return "name ist nur zusammen mit entry erlaubt.";
         if (fields.MemoryMiB != null && fields.Entry == null) return "memory-mib ist nur zusammen mit entry erlaubt.";
         if (fields.Entry != null && !fields.Files.Exists(file => file.Executable && file.Path == fields.Entry))
