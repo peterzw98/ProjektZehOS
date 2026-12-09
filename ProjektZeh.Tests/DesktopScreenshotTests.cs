@@ -51,8 +51,9 @@ public sealed class DesktopScreenshotTests
         Directory.CreateDirectory(taken);
         CtrlAltP(s);
         Assert.IsTrue(Directory.Exists(taken));
-        Assert.AreEqual(0, Shots(s).Count(File.Exists));
-        StringAssert.StartsWith(s.Desktop.LastNotice, "Bildschirmfoto fehlgeschlagen");
+        // Der belegte Name wird uebersprungen, das Foto landet unter dem naechsten.
+        Assert.AreEqual(1, Shots(s).Count(File.Exists));
+        StringAssert.StartsWith(s.Desktop.LastNotice, "Bildschirmfoto gespeichert: Bildschirmfoto-20260102-030405-2.bmp");
     }
 
     [TestMethod]

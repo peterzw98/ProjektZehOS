@@ -48,7 +48,7 @@ internal sealed partial class Desktop
             // Nie Vorhandenes ersetzen: WriteBytes tauscht das Ziel aus, darum den ersten Namen waehlen, den das Verzeichnis nicht
             // listet. Ein Fehlen per GetFileSize zu pruefen taugt im Gast nicht: das Rechtesystem lehnt dort ein nicht vorhandenes Blatt
             // als "verweigert" ab. Listenfehler (kein Home, gesperrt) brechen ab statt zu ersetzen.
-            var listed = files.ListEntries(home);
+            var listed = files.ListEntries(home.Length == 0 ? "." : home);
             if (!listed.IsOK()) return (name: "", written: listed.Status);
             var taken = new HashSet<string>(listed.Value!.Select(Path.GetFileName)!, StringComparer.OrdinalIgnoreCase);
             string name;
