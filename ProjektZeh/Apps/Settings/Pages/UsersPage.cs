@@ -121,6 +121,11 @@ internal sealed class UsersPage : SettingsPageShell
         repeat.SetText("");
         if (!Allowed()) return;
         if (name.Text.Length == 0) { Fail("Namen eingeben."); return; }
+        // Eigene Meldungen statt des allgemeinen "Zugriff verweigert" aus CreateUserWork; dort bleibt die verbindliche Pruefung.
+        if (!AccountService.ValidName(name.Text)) { Fail("Ungueltiger Name: 1 bis 32 Zeichen, nur a-z, A-Z, 0-9, _ und -."); return; }
+        Reload();
+        if (Array.Exists(infos, info => string.Equals(info.Name, name.Text, StringComparison.OrdinalIgnoreCase))) { Fail($"Das Konto \"{name.Text}\" gibt es schon."); return; }
+        if (infos.Length >= 32) { Fail("Hoechstens 32 Konten."); return; }
         if (first != second) { Fail("Die Kennwoerter stimmen nicht ueberein."); return; }
         if (first.Length < 12 || first.Length > 128) { Fail("Das Kennwort braucht 12 bis 128 Zeichen."); return; }
         if (Services.Passwords is not { } passwords) { Fail("Kennwortdienst nicht verfuegbar."); return; }

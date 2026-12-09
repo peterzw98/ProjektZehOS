@@ -238,4 +238,90 @@ public sealed class UsersPageTests
         StringAssert.Contains(page.ItemText(1), "Administrator");
         Assert.AreEqual(1, page.list.SelectedIndex, "Die Auswahl bleibt beim Konto.");
     }
+
+    [TestMethod]
+    [DataRow("bo b", "Ungueltiger Name")]
+    [DataRow("Alice", "gibt es schon")]
+    public void Create_InvalidOrDuplicateName_ShowsOwnMessage(string name, string expected)
+    {
+        var (app, page) = Open(admin);
+        Fill(app, page, name, "bob-password-123", "bob-password-123");
+        Click(app, page.save);
+        Assert.IsTrue(page.StatusIsError);
+        StringAssert.Contains(page.Status, expected);
+        Assert.IsFalse(page.Status.Contains("Zugriff verweigert", StringComparison.Ordinal), page.Status);
+        Assert.IsFalse(page.Busy);
+        Assert.AreEqual("", page.password.Text);
+        Assert.AreEqual(2, accounts.Accounts(admin).Length);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void DeleteOrRole_CommandDenied_NoQuestion(bool delete)
+    {
+        var (app, page) = Open(admin, authorize: command => ResultErr.CreateFailure(ResultCode.Failure, $"{command}: Zugriff verweigert."));
+        SelectName(app, page, "alice");
+        Click(app, delete ? page.delete : page.role);
+        Assert.IsFalse(page.confirm.IsOpen);
+        Assert.IsTrue(page.StatusIsError);
+        StringAssert.Contains(page.Status, "user: Zugriff verweigert");
+        Assert.AreEqual(2, accounts.Accounts(admin).Length);
+        Assert.IsFalse(accounts.Accounts(admin)[1].Administrator);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void DeleteOrRole_ChpermWhileAsking_ConfirmChangesNothing(bool delete)
+    {
+        // chperm zwischen Rueckfrage und Bestaetigung: Run prueft erneut und aendert nichts.
+        bool denied = false;
+        var (app, page) = Open(admin, authorize: command => denied
+            ? ResultErr.CreateFailure(ResultCode.Failure, $"{command}: Zugriff verweigert.")
+            : accounts.Authorize(admin, command));
+        SelectName(app, page, "alice");
+        Click(app, delete ? page.delete : page.role);
+        Assert.IsTrue(page.confirm.IsOpen);
+        denied = true;
+        app.Handle(new(InputEventType.KeyDown, (byte)PhysicalKey.Tab));
+        app.Handle(new(InputEventType.KeyDown, (byte)PhysicalKey.Enter));
+        Assert.IsFalse(page.confirm.IsOpen);
+        Assert.IsTrue(page.StatusIsError);
+        StringAssert.Contains(page.Status, "user: Zugriff verweigert");
+        CollectionAssert.AreEqual(new[] { "admin", "alice" }, Names(page));
+        Assert.IsFalse(accounts.Accounts(admin)[1].Administrator);
+    }
+
+    [TestMethod]
+    public void Role_Confirmed_DemotesAdministrator()
+    {
+        Assert.IsTrue(accounts.SetRole(admin, "alice", true).IsOK());
+        var alice = accounts.CreateSession();
+        Assert.IsTrue(accounts.PrepareLogin(alice, "alice", UserPassword)().IsOK());
+        var (app, page) = Open(admin);
+        SelectName(app, page, "alice");
+        StringAssert.Contains(page.ItemText(1), "Administrator");
+        Click(app, page.role);
+        Assert.IsTrue(page.confirm.IsOpen);
+        app.Handle(new(InputEventType.KeyDown, (byte)PhysicalKey.Tab));
+        app.Handle(new(InputEventType.KeyDown, (byte)PhysicalKey.Enter));
+        Assert.AreEqual("Rolle geaendert.", page.Status);
+        Assert.IsFalse(accounts.Accounts(admin)[1].Administrator);
+        StringAssert.Contains(page.ItemText(1), "Benutzer");
+        Assert.IsNull(alice.UserId, "Herabstufen meldet das Konto ab.");
+    }
+
+    [TestMethod]
+    public void Role_Cancelled_KeepsRole()
+    {
+        var (app, page) = Open(admin);
+        SelectName(app, page, "alice");
+        Click(app, page.role);
+        Assert.IsTrue(page.confirm.IsOpen);
+        app.Handle(new(InputEventType.KeyDown, (byte)PhysicalKey.Escape));
+        Assert.IsFalse(page.confirm.IsOpen);
+        Assert.IsFalse(accounts.Accounts(admin)[1].Administrator);
+        StringAssert.Contains(page.ItemText(1), "Benutzer");
+    }
 }

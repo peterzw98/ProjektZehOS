@@ -1039,7 +1039,7 @@ internal sealed class AccountService
         { return ResultErr.CreateFromException(exception); }
     }
 
-    private static bool ValidName(string name)
+    internal static bool ValidName(string name)
     {
         if (name.Length is < 1 or > 32) return false;
         foreach (char character in name)

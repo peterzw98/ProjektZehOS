@@ -6,6 +6,9 @@ namespace ProjektZeh.Shell;
 
 internal sealed class UpdateShellCommands(UpdateController updates, Func<bool> isAdministrator)
 {
+    /// <summary>Auch die Einstellungsseite „Updates“ zeigt genau diesen Text.</summary>
+    internal const string InstalledMessage = "Kernel installiert. Bitte neu starten; die vorherige Version bleibt im Bootmenue.";
+
     public ShellCommand[] Commands => [new("update", "update status|source <host[:port]>|check|install [Datei]",
         "Prueft signierte Kernelupdates und behaelt die vorherige Version.", true, Execute)];
 
@@ -31,7 +34,7 @@ internal sealed class UpdateShellCommands(UpdateController updates, Func<bool> i
         if (arguments.Length is 1 or 2 && arguments[0] == "install")
         {
             var installed = arguments.Length == 2 ? updates.InstallOffline(arguments[1]) : updates.Install();
-            if (installed.IsOK()) output.WriteLine("Kernel installiert. Bitte neu starten; die vorherige Version bleibt im Bootmenue.");
+            if (installed.IsOK()) output.WriteLine(InstalledMessage);
             return installed;
         }
         return ResultErr.CreateFailure(ResultCode.InvalidArgument, "Verwendung: update status|source <host[:port]>|check|install [Datei]");
