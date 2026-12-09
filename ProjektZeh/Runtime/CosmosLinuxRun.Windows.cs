@@ -77,7 +77,7 @@ internal static unsafe partial class CosmosLinuxRun
 
     /// <summary>
     /// Lars-Review #862 P7: Ein Menülauf, der nach <see cref="LinuxStartDeadline.WindowMs"/> noch kein Fenster angelegt hat und nicht zu
-    /// Ende ist, wird wie beim Zeitlimit abgebrochen; sonst hielte ein Hänger vor dem ersten Fenster <c>busy</c> bis zum Neustart.
+    /// Ende ist, wird wie beim Zeitlimit abgebrochen; sonst hielte ein Hänger vor dem ersten Fenster den Laufplatz bis zum Neustart.
     /// </summary>
     private static void StartDeadline(Running run)
     {

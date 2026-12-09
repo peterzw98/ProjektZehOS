@@ -4,23 +4,83 @@ using System.Threading;
 namespace ProjektZeh.Processes;
 
 /// <summary>
-/// N3-B2: Belegung des einen Linux-Laufs (<c>busy</c> in <c>CosmosLinuxRun</c>) zusammen mit der Übergabe der Paketbindung.
-/// Wer <see cref="TryEnter"/> eine Bindung mitgibt, hat sie abgegeben, auch wenn die Belegung scheitert; sonst bliebe der
-/// Paketstand gebunden, bis der Rechner neu startet (Review B2, P2). Plattformunabhängig, damit die Hosttests das prüfen.
+/// L1a: Register der Linux-Läufe (löst die Ein-Lauf-Sperre <c>busy</c> ab). Zwei Teile: ein Zähler der belegten Plätze
+/// (<see cref="TryEnter"/>, <see cref="Leave"/>; belegt ab dem Start, auch bevor der <c>Running</c> existiert) und die veröffentlichten
+/// Läufe (<see cref="Publish"/>), die die Handler über den Thread finden. Wer <see cref="TryEnter"/> eine Paketbindung mitgibt, hat sie
+/// abgegeben, auch wenn die Belegung scheitert (N3-B2, Review B2 P2). Plattformunabhängig, damit die Hosttests das prüfen.
 /// </summary>
-internal static class LinuxRunGate
+internal sealed class LinuxRunRegistry<T> where T : class
 {
-    /// <summary>Belegt <paramref name="busy"/> (0 auf 1); ist schon belegt, gibt es <paramref name="handedOver"/> frei und liefert false.</summary>
-    public static bool TryEnter(ref int busy, IDisposable? handedOver)
-    {
-        if (Interlocked.CompareExchange(ref busy, 1, 0) == 0)
-        {
-            return true;
-        }
+    private readonly T?[] _runs;
+    private readonly object _gate = new();
+    private int _taken;
 
-        handedOver?.Dispose();
-        return false;
+    public LinuxRunRegistry(int capacity) => _runs = new T?[capacity];
+
+    public int Capacity => _runs.Length;
+
+    /// <summary>Belegte Plätze (Läufe ab dem Start, auch noch nicht veröffentlichte).</summary>
+    public int Count => Volatile.Read(ref _taken);
+
+    /// <summary>Ob irgendein Lauf einen Platz hält.</summary>
+    public bool Any => Count > 0;
+
+    /// <summary>Belegt einen Platz; ist die Grenze erreicht, gibt es <paramref name="handedOver"/> frei und liefert false.</summary>
+    public bool TryEnter(IDisposable? handedOver)
+    {
+        while (true)
+        {
+            int n = Volatile.Read(ref _taken);
+            if (n >= _runs.Length)
+            {
+                handedOver?.Dispose();
+                return false;
+            }
+
+            if (Interlocked.CompareExchange(ref _taken, n + 1, n) == n)
+            {
+                return true;
+            }
+        }
     }
+
+    /// <summary>Gibt einen Platz frei; ohne belegten Platz wirkungslos (der Zähler sinkt nie unter 0).</summary>
+    public void Leave()
+    {
+        while (true)
+        {
+            int n = Volatile.Read(ref _taken);
+            if (n == 0 || Interlocked.CompareExchange(ref _taken, n - 1, n) == n)
+            {
+                return;
+            }
+        }
+    }
+
+    /// <summary>Macht <paramref name="run"/> für <see cref="Get"/> sichtbar; false, wenn kein Eintrag frei ist (nur ohne vorheriges TryEnter möglich).</summary>
+    public bool Publish(T run)
+    {
+        lock (_gate)
+        {
+            return LinuxRunLimits.TryTake(_runs, run) >= 0;
+        }
+    }
+
+    /// <summary>Nimmt <paramref name="run"/> wieder heraus; doppelt oder für einen unbekannten Lauf wirkungslos.</summary>
+    public void Unpublish(T run)
+    {
+        lock (_gate)
+        {
+            int slot = Array.IndexOf(_runs, run);
+            if (slot >= 0)
+            {
+                Volatile.Write(ref _runs[slot], null);
+            }
+        }
+    }
+
+    /// <summary>Lauf auf Platz <paramref name="slot"/> oder null; ohne Sperre und ohne Allokation (Handlerweg).</summary>
+    public T? Get(int slot) => Volatile.Read(ref _runs[slot]);
 }
 
 /// <summary>

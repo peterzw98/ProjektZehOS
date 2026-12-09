@@ -54,6 +54,8 @@
     <ZehOSLinuxRun Condition="'$(ZehOSLinuxRun)' == '' and '$(ZehOSPackages)' == 'false'">false</ZehOSLinuxRun>
     <ZehOSLinuxRun Condition="'$(ZehOSLinuxRun)' == ''">true</ZehOSLinuxRun>
     <DefineConstants Condition="'$(ZehOSLinuxRun)' == 'true'">$(DefineConstants);ZEHOS_LINUX_RUN</DefineConstants>
+    <!-- L1a: bis zu vier gleichzeitige Linux-Laeufe. Nur Versuchsbau, bis L1b bis L1f (Energie, Speicher, Fenster, Ton, Netz) gemergt sind. -->
+    <DefineConstants Condition="'$(ZehOSLinuxRun)' == 'true' and '$(ZehOSMultiRun)' == 'true'">$(DefineConstants);ZEHOS_MULTI_RUN</DefineConstants>
     <DefineConstants Condition="'$(ZehOSLinuxRunProbe)' == 'true'">$(DefineConstants);ZEHOS_LINUX_RUN_PROBE</DefineConstants>
     <DefineConstants Condition="'$(ZehOSLinuxRun)' == 'true' and '$(ZehOSLinuxRunMirror)' == 'true'">$(DefineConstants);ZEHOS_LINUX_RUN_MIRROR</DefineConstants>
     <!-- Review #862 Befund 3 (Gastprobe test-linux-home-revoke-guest.py): ZehOSRevokeProbe=nopoll laesst die Hauptschleife keine Ruecknahmen speichern

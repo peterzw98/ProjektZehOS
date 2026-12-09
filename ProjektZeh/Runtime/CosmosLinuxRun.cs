@@ -64,31 +64,51 @@ internal static unsafe partial class CosmosLinuxRun
     /// </summary>
     internal static ProjektZeh.Audio.AudioMixer? Audio { get; set; }
 
-    private static int busy;
+    // L1a: Register statt Ein-Lauf-Sperre busy. Belegt ab dem Start (TryEnter), sichtbar für die Handler ab Publish; MaxRuns 1 = wie bisher.
+    private static readonly LinuxRunRegistry<Running> runs = new(LinuxRunLimits.MaxRuns);
+
+    /// <summary>true, wenn irgendein Lauf einen Platz hält.</summary>
+    internal static bool AnyRunning => runs.Any;
+
+    // Meldung an der Grenze: im Normalbau der alte Wortlaut, mit mehreren Plätzen die Zahl.
+    private static string BusyText(string single) =>
+        LinuxRunLimits.MaxRuns > 1 ? "Es laufen schon " + runs.Count + " Programme; mehr gehen nicht gleichzeitig." : single;
+
+    // Der erste veröffentlichte Lauf (für Shellbefehle ohne Programmthread, etwa lbprobe).
+    private static Running? FirstRun()
+    {
+        for (int i = 0; i < runs.Capacity; i++)
+        {
+            if (runs.Get(i) is { } r)
+            {
+                return r;
+            }
+        }
+
+        return null;
+    }
 
     // Review #862, Befunde 3 und 4: Ein Lauf mit Paketbindung (Paketdateien, /save, Home) oder Datenwurzel hält /data über
-    // AppStorageGate (LinuxDataHold.Needed), solange er busy belegt; so lehnen disk unmount und die Energieaktionen ab, statt /data
+    // AppStorageGate (LinuxDataHold.Needed), solange er einen Laufplatz belegt; so lehnen disk unmount und die Energieaktionen ab, statt /data
     // unter offenen Dateien auszuhängen. Ein Lauf ohne Hold startet nicht. Genommen wird der Platz nur von dem, der
-    // busy schon belegt hat: Dann gehört er immer dem laufenden Programm, und FreeBusy gibt nie den Platz eines anderen frei.
+    // den Laufplatz schon belegt hat: Dann gehört er immer dem laufenden Programm, und FreeRun gibt nie den Platz eines anderen frei.
     private static readonly LinuxDataHold dataHold = new();
 
     /// <summary>Ob ein Lauf /data hält (für die Energieaktion im Root-Profil, die nicht über <see cref="AppStorageGate.TryBlock"/> geht).</summary>
     internal static bool DataHeld => dataHold.Held;
 
-    /// <summary>false, wenn /data gerade gesperrt ist (Aushängen, Migration). Nur mit belegtem busy rufen.</summary>
+    /// <summary>false, wenn /data gerade gesperrt ist (Aushängen, Migration). Nur mit belegtem Laufplatz rufen.</summary>
     private static bool TryHoldData() => dataHold.TryTake(() => AppStorageGate.TryBeginWrite("Linux-Programm"));
 
     private static void ReleaseDataHold() => dataHold.Release();
 
-    // Erst /data freigeben, dann busy: Der naechste Lauf darf beim Start nicht an der noch gehaltenen Sperre scheitern.
-    private static void FreeBusy()
+    // Erst /data freigeben, dann den Platz: Der naechste Lauf darf beim Start nicht an der noch gehaltenen Sperre scheitern.
+    // Offen fuer L1b: dataHold ist noch ein Einzelplatz (ein zweiter Lauf mit Paket oder Datenwurzel scheitert an TryHoldData).
+    private static void FreeRun()
     {
         ReleaseDataHold();
-        Volatile.Write(ref busy, 0);
+        runs.Leave();
     }
-
-    // Das laufende Programm; die Handler finden es über den Thread, auf dem sie laufen.
-    private static Running? current;
 
     private sealed class Running
     {
@@ -142,7 +162,7 @@ internal static unsafe partial class CosmosLinuxRun
         public volatile bool Cancelled;
 
         /// <summary>
-        /// Wer zuletzt fertig ist (<see cref="Run"/> oder der Programmthread), gibt <see cref="busy"/> frei. Endet das Programm auch
+        /// Wer zuletzt fertig ist (<see cref="Run"/> oder der Programmthread), gibt den Laufplatz frei. Endet das Programm auch
         /// nach <see cref="LeaveGraceMs"/> nicht, kehrt die Shell zurück, und ein neues run geht erst nach seinem Ende.
         /// </summary>
         public int Owners = 2;
@@ -272,10 +292,18 @@ internal static unsafe partial class CosmosLinuxRun
         b.Linux.CpuNanosSource = () => (long)(sched.TotalRuntime - start);
     }
 
+    // Der Lauf, zu dem der aufrufende Kernelthread gehört (L1a); ohne Allokation und ohne Sperre, läuft im Handlerweg.
     private static Running? Current()
     {
-        Running? run = Volatile.Read(ref current);
-        return run != null && CurrentBridge(run) != null ? run : null;
+        for (int i = 0; i < runs.Capacity; i++)
+        {
+            if (runs.Get(i) is { } run && CurrentBridge(run) != null)
+            {
+                return run;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>Der Linux-Thread des aufrufenden Kernelthreads; ohne Allokation (Handler).</summary>

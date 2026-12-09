@@ -230,10 +230,10 @@ internal static unsafe partial class CosmosLinuxRun
             return ResultErr.CreateFailure(ResultCode.Failure, "run: in dieser Sitzung läuft schon ein Programm");
         }
 
-        if (Interlocked.CompareExchange(ref busy, 1, 0) != 0)
+        if (!runs.TryEnter(null))
         {
             Serial("LINUXRUN REFUSED busy");
-            return ResultErr.CreateFailure(ResultCode.Failure, "run: es läuft schon ein Programm");
+            return ResultErr.CreateFailure(ResultCode.Failure, "run: " + BusyText("es läuft schon ein Programm"));
         }
 
         Running? run = null;
@@ -265,7 +265,7 @@ internal static unsafe partial class CosmosLinuxRun
                 ExePath = exePath,
                 StartPath = StartPathOf(arguments, null, exePath),
 
-                // Nur der Programmthread gibt busy frei; die Shell wartet nicht auf ihn.
+                // Nur der Programmthread gibt den Laufplatz frei; die Shell wartet nicht auf ihn.
                 Owners = 1,
             };
             Running target = run;
@@ -285,10 +285,10 @@ internal static unsafe partial class CosmosLinuxRun
         }
         finally
         {
-            // Ohne Programmthread gibt es niemanden, der busy später freigibt.
+            // Ohne Programmthread gibt es niemanden, der Laufplatz später freigibt.
             if (!started)
             {
-                FreeBusy();
+                FreeRun();
             }
         }
     }
@@ -296,8 +296,8 @@ internal static unsafe partial class CosmosLinuxRun
     /// <summary>
     /// Review 862 Punkt 16: wie <see cref="StartForeground"/> für ein Paketprogramm, aber ohne das Programm zu lesen. Auf dem Aufrufer
     /// (Shell) laufen nur die Abweisungen und das Anhängen der Sitzung; <see cref="LoadPackageAndRun"/> liest die Paketdatei
-    /// (Manifestprüfung), hängt das Home ein, lädt und führt aus. Gelingt der Start, gehören <paramref name="lease"/> und der Platz in
-    /// <c>busy</c> dem Thread; ein Fehler beim Laden meldet er als Statuszeile der Sitzung (<c>run --pkg: …</c>) und im seriellen Protokoll.
+    /// (Manifestprüfung), hängt das Home ein, lädt und führt aus. Gelingt der Start, gehören <paramref name="lease"/> und der Platz im Register
+    /// dem Thread; ein Fehler beim Laden meldet er als Statuszeile der Sitzung (<c>run --pkg: …</c>) und im seriellen Protokoll.
     /// </summary>
     private static ResultErr StartPackageForeground(ProjektZeh.Packages.PackageIndexLease lease, string path, string[] argv, string[] envp,
         HomeGrant? home, SavePlan? save, ShellService shell, ProjektZeh.Packages.PackageService2 packages, string? homeNotice)
@@ -308,10 +308,10 @@ internal static unsafe partial class CosmosLinuxRun
             return ResultErr.CreateFailure(ResultCode.Failure, "run: in dieser Sitzung läuft schon ein Programm");
         }
 
-        if (Interlocked.CompareExchange(ref busy, 1, 0) != 0)
+        if (!runs.TryEnter(null))
         {
             Serial("LINUXRUN REFUSED busy");
-            return ResultErr.CreateFailure(ResultCode.Failure, "run: es läuft schon ein Programm");
+            return ResultErr.CreateFailure(ResultCode.Failure, "run: " + BusyText("es läuft schon ein Programm"));
         }
 
         bool started = false;
@@ -356,12 +356,12 @@ internal static unsafe partial class CosmosLinuxRun
         {
             if (!started)
             {
-                FreeBusy();
+                FreeRun();
             }
         }
     }
 
-    /// <summary>Thread von <see cref="StartPackageForeground"/>: Lesen, Home, Laden, Lauf. Besitzt Bindung und <c>busy</c> bis zum Start von <see cref="Body"/>.</summary>
+    /// <summary>Thread von <see cref="StartPackageForeground"/>: Lesen, Home, Laden, Lauf. Besitzt Bindung und den Laufplatz bis zum Start von <see cref="Body"/>.</summary>
     private static void LoadPackageAndRun(Running run, ProjektZeh.Packages.PackageIndexLease lease, string path, string[] argv, string[] envp, HomeGrant? home,
         ProjektZeh.Packages.PackageService2 packages)
     {
@@ -424,7 +424,7 @@ internal static unsafe partial class CosmosLinuxRun
         {
             if (!running)
             {
-                // Reihenfolge wie Body: Release (busy) zuletzt, und auch wenn Dispose wirft.
+                // Reihenfolge wie Body: Release (Laufplatz) zuletzt, und auch wenn Dispose wirft.
                 Serial("LINUXRUN FAILED " + failure);
                 try
                 {
@@ -438,7 +438,7 @@ internal static unsafe partial class CosmosLinuxRun
                     }
                     finally
                     {
-                        FreeBusy();
+                        FreeRun();
                     }
                 }
             }
@@ -454,10 +454,10 @@ internal static unsafe partial class CosmosLinuxRun
     /// </summary>
     public static string? StartFromMenu(ProjektZeh.Packages.PackageService2 packages, string packageId, IZehosWindowHost windows, UserSession caller)
     {
-        if (Interlocked.CompareExchange(ref busy, 1, 0) != 0)
+        if (!runs.TryEnter(null))
         {
             Serial("LINUXRUN REFUSED busy");
-            return "Es laeuft schon ein Programm; zuerst beenden.";
+            return BusyText("Es laeuft schon ein Programm; zuerst beenden.");
         }
 
         ProjektZeh.Packages.PackageIndexLease? lease = null;
@@ -497,7 +497,7 @@ internal static unsafe partial class CosmosLinuxRun
             HomeGrant? home = PrepareHome(lease, "/" + path, caller, out string? notice); // N7-home: hier auf der Hauptschleife, nicht im Startthread
 
             // Auch der /save-Pfad des Aufrufers hier auf der Hauptschleife: Konto und Einhängezustand ändern sich nur dort. Im Lambda
-            // liefe PrepareSave erst im Thread des Laufs, und eine Ausnahme dort ließe busy und die Bindung belegt.
+            // liefe PrepareSave erst im Thread des Laufs, und eine Ausnahme dort ließe Laufplatz und die Bindung belegt.
             SavePlan? save = PrepareSave(owned, "/" + path, caller);
             // Vor dem Start: danach gehört die Lease dem Lauf, und er belegt schon Speicher.
             notice = JoinNotices(MemoryNotice(owned, "/" + path), notice);
@@ -511,7 +511,7 @@ internal static unsafe partial class CosmosLinuxRun
             if (!started)
             {
                 lease?.Dispose();
-                FreeBusy();
+                FreeRun();
             }
         }
     }
@@ -532,7 +532,7 @@ internal static unsafe partial class CosmosLinuxRun
     }
 
     /// <summary>
-    /// N3-F: Thread eines Menüstarts. Besitzt <paramref name="lease"/> und den Platz in <c>busy</c>; beides gibt bei einem Fehler vor dem Start
+    /// N3-F: Thread eines Menüstarts. Besitzt <paramref name="lease"/> und den Laufplatz; beides gibt bei einem Fehler vor dem Start
     /// dieser Thread frei, nach dem Start der Lauf selbst (<see cref="Body"/>).
     /// </summary>
     private static void LoadAndRun(ProjektZeh.Packages.PackageIndexLease lease, string path, IZehosWindowHost windows, HomeGrant? home,
@@ -602,7 +602,7 @@ internal static unsafe partial class CosmosLinuxRun
             if (!running)
             {
                 lease.Dispose();
-                FreeBusy();
+                FreeRun();
             }
         }
     }
@@ -670,9 +670,9 @@ internal static unsafe partial class CosmosLinuxRun
         HomeGrant? home = null, SavePlan? save = null)
     {
         // Run übernimmt die Bindung immer, auch wenn schon ein Programm läuft (Review B2, P2): Der Aufrufer hat sie abgegeben.
-        if (!LinuxRunGate.TryEnter(ref busy, lease))
+        if (!runs.TryEnter(lease))
         {
-            return new Outcome(false, string.Empty, "es läuft schon ein Programm");
+            return new Outcome(false, string.Empty, BusyText("es läuft schon ein Programm"));
         }
 
         Running? run = null;
@@ -848,7 +848,7 @@ internal static unsafe partial class CosmosLinuxRun
 
             table.BindToCurrentThread();
             bound = true;
-            Volatile.Write(ref current, run);
+            runs.Publish(run); // L1a: ab hier finden die Handler den Lauf über den Thread
 
             // Gegenstück zur Sperre in Run: Thread schreiben, dann Cancelled lesen. Sah Run den Thread noch nicht, sieht dieser
             // Thread hier das Zeitlimit und betritt den Ring 3 nicht.
@@ -874,7 +874,7 @@ internal static unsafe partial class CosmosLinuxRun
 
             // Erst wenn kein anderer Thread mehr im Ring 3 oder im Kernel auf dem Adressraum arbeitet, darf er weg.
             WaitForThreads(run, process, main);
-            Volatile.Write(ref current, null);
+            runs.Unpublish(run);
             if (bound)
             {
                 UserPageTable.UnbindCurrentThread();
