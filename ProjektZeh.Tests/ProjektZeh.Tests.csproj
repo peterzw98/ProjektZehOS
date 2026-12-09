@@ -123,6 +123,11 @@
     <Compile Include="..\ProjektZeh\Graphics\Window*.cs" Link="Graphics\%(Filename)%(Extension)" />
     <Compile Include="..\ProjektZeh\Graphics\DesktopMetrics.cs" Link="Graphics\DesktopMetrics.cs" />
     <Compile Include="..\ProjektZeh\Graphics\Desktop.cs" Link="Graphics\Desktop.cs" />
+    <!-- Teildateien des Desktops (Bedienbarkeit D0); der Punkt haelt DesktopSettings und DesktopMetrics heraus. -->
+    <Compile Include="..\ProjektZeh\Graphics\Desktop.*.cs" Link="Graphics\%(Filename)%(Extension)" />
+    <Compile Include="..\ProjektZeh\Graphics\DesktopTooltip.cs" Link="Graphics\DesktopTooltip.cs" />
+    <Compile Include="..\ProjektZeh\Graphics\DesktopNotices.cs" Link="Graphics\DesktopNotices.cs" />
+    <Compile Include="..\ProjektZeh\Graphics\BmpWriter.cs" Link="Graphics\BmpWriter.cs" />
     <Compile Include="..\ProjektZeh\Graphics\DesktopSettings.cs" Link="Graphics\DesktopSettings.cs" />
     <Compile Include="..\ProjektZeh\Graphics\DisplaySettings.cs" Link="Graphics\DisplaySettings.cs" />
     <Compile Include="..\ProjektZeh\Graphics\WallpaperImage.cs" Link="Graphics\WallpaperImage.cs" />

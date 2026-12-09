@@ -16,11 +16,13 @@ internal sealed class DateWidget : LoginWidget
 
     internal static string[] Lines(UiPainter painter, in LoginWidgetContext context)
     {
-        DateTime local = LocalTime.FromUtc(context.UtcNow).Time;
-        string weekday = Weekdays[(int)local.DayOfWeek] + ",";
-        string date = $"{local.Day}. {Months[local.Month - 1]} {local.Year}";
-        return (weekday.Length + 1 + date.Length) * painter.GlyphWidth <= Width - 2 * Padding ? [weekday + " " + date] : [weekday, date];
+        string text = LongDate(LocalTime.FromUtc(context.UtcNow).Time);
+        int comma = text.IndexOf(',', StringComparison.Ordinal);
+        return text.Length * painter.GlyphWidth <= Width - 2 * Padding ? [text] : [text[..(comma + 1)], text[(comma + 2)..]];
     }
+
+    /// <summary>Langes deutsches Datum, etwa „Freitag, 2. Januar 2026“; auch fuer den Tooltip der Uhr (Bedienbarkeit D0).</summary>
+    internal static string LongDate(DateTime local) => $"{Weekdays[(int)local.DayOfWeek]}, {local.Day}. {Months[local.Month - 1]} {local.Year}";
 
     public override int Height(UiPainter painter, in LoginWidgetContext context) =>
         Lines(painter, context).Length * (painter.GlyphHeight + 4) - 4 + 2 * Padding;

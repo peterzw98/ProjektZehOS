@@ -23,8 +23,8 @@ spec.loader.exec_module(base)
 tools = base.tools
 
 CONFIRM_X, CONFIRM_Y = 910, 470
-# Bedienbarkeit S0: Konto ist der erste Eintrag der Seitenleiste (Zeilen 40 px bei 16x32-Schrift), fuer alle Kontoarten gleich.
-KONTO_Y = 178
+# Bedienbarkeit S1: System ist der erste, Konto der zweite Eintrag der Seitenleiste (Zeilen 40 px bei 16x32-Schrift), fuer alle Kontoarten gleich.
+KONTO_Y = 218
 ADMIN, USER, NEW_NAME = tools.TEST_USER, "bob", "tester2"
 PASSWORD, USER_PASSWORD, NEW_PASSWORD = tools.TEST_PASSWORD, "bobkennwort12", "neueskennwort1"
 
