@@ -270,7 +270,7 @@ internal sealed class FileService
                 ? ResultObjectFactory.CreateFailure<string>(TextTooLarge(maximumLength))
                 : ResultObjectFactory.CreateSuccess(text);
         }
-        catch (FileNotFoundException) when (allowMissing)
+        catch (Exception exception) when (allowMissing && exception is FileNotFoundException or DirectoryNotFoundException)
         {
             return ResultObjectFactory.CreateSuccess<string>(null);
         }
