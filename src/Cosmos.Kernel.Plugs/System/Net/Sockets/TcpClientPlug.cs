@@ -9,11 +9,11 @@ namespace Cosmos.Kernel.Plugs.System.Net.Sockets;
 public static class TcpClientPlug
 {
     // Store client socket and data stream per instance
-    public static readonly Dictionary<int, Socket> _clientSockets = [];
-    public static readonly Dictionary<int, NetworkStream> _dataStreams = [];
+    public static readonly Dictionary<nint, Socket> _clientSockets = [];
+    public static readonly Dictionary<nint, NetworkStream> _dataStreams = [];
 
     // Use object memory address as unique ID (RuntimeHelpers.GetHashCode not available in bare metal)
-    public static unsafe int GetId(TcpClient aThis) => (int)*(nint*)Unsafe.AsPointer(ref aThis);
+    public static nint GetId(TcpClient aThis) => SocketKey.Of(aThis);
 
     [PlugMember(".ctor")]
     public static void Ctor(TcpClient aThis)
@@ -32,28 +32,28 @@ public static class TcpClientPlug
     {
         // Create socket with specified address family
         var socket = new Socket(family, SocketType.Stream, ProtocolType.Tcp);
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         _clientSockets[id] = socket;
     }
 
     [PlugMember("set_Client")]
     public static void set_Client(TcpClient aThis, Socket value)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         _clientSockets[id] = value;
     }
 
     [PlugMember("get_Client")]
     public static Socket? get_Client(TcpClient aThis)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         return _clientSockets.TryGetValue(id, out var socket) ? socket : null;
     }
 
     [PlugMember("get_Connected")]
     public static bool get_Connected(TcpClient aThis)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         if (!_clientSockets.TryGetValue(id, out var socket))
         {
             return false;
@@ -90,7 +90,7 @@ public static class TcpClientPlug
     public static void Connect(TcpClient aThis, string hostname, int port)
     {
         IPAddress address = IPAddress.Parse(hostname);
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
 
         // Create socket if not exists
         if (!_clientSockets.TryGetValue(id, out var socket))
@@ -105,7 +105,7 @@ public static class TcpClientPlug
     [PlugMember]
     public static void Connect(TcpClient aThis, IPAddress address, int port)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
 
         // Create socket if not exists
         if (!_clientSockets.TryGetValue(id, out var socket))
@@ -126,7 +126,7 @@ public static class TcpClientPlug
     [PlugMember]
     public static NetworkStream GetStream(TcpClient aThis)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
 
         if (!_clientSockets.TryGetValue(id, out Socket? socket))
         {
@@ -160,7 +160,7 @@ public static class TcpClientPlug
     [PlugMember]
     public static void Dispose(TcpClient aThis, bool disposing)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         NetworkStream? stream = null;
         Socket? socket = null;
 

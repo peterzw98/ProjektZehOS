@@ -11,11 +11,11 @@ namespace Cosmos.Kernel.Plugs.System.Net.Sockets;
 public static class UdpClientPlug
 {
     // Store client socket per instance
-    public static readonly Dictionary<int, Socket> _clientSockets = [];
-    public static readonly Dictionary<int, bool> _active = [];
+    public static readonly Dictionary<nint, Socket> _clientSockets = [];
+    public static readonly Dictionary<nint, bool> _active = [];
 
     // Use object memory address as unique ID (RuntimeHelpers.GetHashCode not available in bare metal)
-    public static unsafe int GetId(UdpClient aThis) => (int)*(nint*)Unsafe.AsPointer(ref aThis);
+    public static nint GetId(UdpClient aThis) => SocketKey.Of(aThis);
 
     // NOTE: UdpClient() and UdpClient(int port) are NOT plugged because they chain to
     // UdpClient(AddressFamily) and UdpClient(int port, AddressFamily) respectively.
@@ -27,7 +27,7 @@ public static class UdpClientPlug
         Log.WriteString("[UdpClientPlug] Ctor(localEP)\n");
 
         var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         _clientSockets[id] = socket;
         _active[id] = false;
 
@@ -40,7 +40,7 @@ public static class UdpClientPlug
         Log.WriteString("[UdpClientPlug] Ctor(family)\n");
 
         var socket = new Socket(family, SocketType.Dgram, ProtocolType.Udp);
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         _clientSockets[id] = socket;
         _active[id] = false;
     }
@@ -51,7 +51,7 @@ public static class UdpClientPlug
         Log.WriteString("[UdpClientPlug] Ctor(port, family)\n");
 
         var socket = new Socket(family, SocketType.Dgram, ProtocolType.Udp);
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         _clientSockets[id] = socket;
         _active[id] = false;
 
@@ -68,7 +68,7 @@ public static class UdpClientPlug
         Log.WriteString("[UdpClientPlug] Ctor(hostname, port)\n");
 
         var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         _clientSockets[id] = socket;
         _active[id] = false;
 
@@ -81,21 +81,21 @@ public static class UdpClientPlug
     [PlugMember("get_Client")]
     public static Socket? get_Client(UdpClient aThis)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         return _clientSockets.TryGetValue(id, out var socket) ? socket : null;
     }
 
     [PlugMember("set_Client")]
     public static void set_Client(UdpClient aThis, Socket value)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         _clientSockets[id] = value;
     }
 
     [PlugMember("get_Available")]
     public static int get_Available(UdpClient aThis)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         if (!_clientSockets.TryGetValue(id, out var socket))
         {
             return 0;
@@ -108,7 +108,7 @@ public static class UdpClientPlug
     public static void Connect(UdpClient aThis, string hostname, int port)
     {
         IPAddress address = IPAddress.Parse(hostname);
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         if (!_clientSockets.TryGetValue(id, out var socket))
         {
             return;
@@ -121,7 +121,7 @@ public static class UdpClientPlug
     [PlugMember]
     public static void Connect(UdpClient aThis, IPAddress addr, int port)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         if (!_clientSockets.TryGetValue(id, out var socket))
         {
             return;
@@ -142,7 +142,7 @@ public static class UdpClientPlug
     {
         Log.WriteString("[UdpClientPlug] Send(dgram, bytes)\n");
 
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         if (!_clientSockets.TryGetValue(id, out var socket))
         {
             throw new InvalidOperationException("UdpClient socket not initialized");
@@ -160,7 +160,7 @@ public static class UdpClientPlug
     {
         Log.WriteString("[UdpClientPlug] Send(dgram, bytes, endPoint)\n");
 
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         if (!_clientSockets.TryGetValue(id, out var socket))
         {
             throw new InvalidOperationException("UdpClient socket not initialized");
@@ -177,7 +177,7 @@ public static class UdpClientPlug
         IPAddress address = IPAddress.Parse(hostname);
         var endPoint = new IPEndPoint(address, port);
 
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         if (!_clientSockets.TryGetValue(id, out var socket))
         {
             throw new InvalidOperationException("UdpClient socket not initialized");
@@ -191,7 +191,7 @@ public static class UdpClientPlug
     {
         Log.WriteString("[UdpClientPlug] Receive()\n");
 
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         if (!_clientSockets.TryGetValue(id, out var socket))
         {
             throw new InvalidOperationException("UdpClient socket not initialized");
@@ -230,7 +230,7 @@ public static class UdpClientPlug
     [PlugMember]
     public static void Dispose(UdpClient aThis, bool disposing)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         if (_clientSockets.TryGetValue(id, out var socket))
         {
             _clientSockets.Remove(id);

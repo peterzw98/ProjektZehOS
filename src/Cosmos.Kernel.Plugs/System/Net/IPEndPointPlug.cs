@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using Cosmos.Kernel.Plugs.System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using Cosmos.Build.API.Attributes;
 
@@ -9,16 +10,16 @@ namespace Cosmos.Kernel.Plugs.System.Net;
 public static class IPEndPointPlug
 {
     // Store endpoint data per instance in separate dictionaries
-    public static readonly Dictionary<int, IPAddress> _addresses = [];
-    public static readonly Dictionary<int, int> _ports = [];
+    public static readonly Dictionary<nint, IPAddress> _addresses = [];
+    public static readonly Dictionary<nint, int> _ports = [];
 
     // Use object memory address as unique ID (RuntimeHelpers.GetHashCode not available in bare metal)
-    public static unsafe int GetId(IPEndPoint aThis) => (int)*(nint*)Unsafe.AsPointer(ref aThis);
+    public static nint GetId(IPEndPoint aThis) => SocketKey.Of(aThis);
 
     [PlugMember(".ctor")]
     public static void Ctor(IPEndPoint aThis, long address, int port)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         _addresses[id] = new IPAddress(address);
         _ports[id] = port;
     }
@@ -26,7 +27,7 @@ public static class IPEndPointPlug
     [PlugMember(".ctor")]
     public static void Ctor(IPEndPoint aThis, IPAddress address, int port)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         _addresses[id] = address;
         _ports[id] = port;
     }
@@ -34,7 +35,7 @@ public static class IPEndPointPlug
     [PlugMember("get_Address")]
     public static IPAddress? get_Address(IPEndPoint aThis)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         if (_addresses.TryGetValue(id, out var addr))
         {
             return addr;
@@ -46,14 +47,14 @@ public static class IPEndPointPlug
     [PlugMember("set_Address")]
     public static void set_Address(IPEndPoint aThis, IPAddress value)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         _addresses[id] = value;
     }
 
     [PlugMember("get_Port")]
     public static int get_Port(IPEndPoint aThis)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         if (_ports.TryGetValue(id, out int port))
         {
             return port;
@@ -65,14 +66,14 @@ public static class IPEndPointPlug
     [PlugMember("set_Port")]
     public static void set_Port(IPEndPoint aThis, int value)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         _ports[id] = value;
     }
 
     [PlugMember("get_AddressFamily")]
     public static AddressFamily get_AddressFamily(IPEndPoint aThis)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         if (_addresses.TryGetValue(id, out IPAddress? addr))
         {
             return addr.AddressFamily;
@@ -83,7 +84,7 @@ public static class IPEndPointPlug
     [PlugMember]
     public static string ToString(IPEndPoint aThis)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         if (_addresses.TryGetValue(id, out var addr) && _ports.TryGetValue(id, out int port))
         {
             return $"{addr}:{port}";
