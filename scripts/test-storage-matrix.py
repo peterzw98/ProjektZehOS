@@ -142,6 +142,8 @@ def second_boot(args, guest, run: Path, tokens: dict) -> None:
     start = guest.mark()
     guest.power("reboot", expect_exit=False)
     guest.ready(args.timeout, start, extra=power.ROOT_READY)
+    # Der Desktop braucht nach dem Root-Profil noch ~1 s; frueher getippte Anmeldung geht verloren.
+    tools.wait_serial(run, "Desktop ist bereit.", 60, start)
     storage.login(guest.qmp, run, first=False)
     guest.to_textshell()
     lines(guest, f"write {USER_HOME}/boot2.txt {tokens['boot2']}")
