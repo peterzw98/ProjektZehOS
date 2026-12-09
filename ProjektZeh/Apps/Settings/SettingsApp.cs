@@ -46,7 +46,7 @@ internal sealed class SettingsApp : IApplication
             new UpdatesPage(services),
             new UsersPage(services),
             new LoginPage(painter, services.Login, services.Actor),
-            new ShortcutsPage(services),
+            new ShortcutsPage(painter),
         ];
         shown = Array.FindAll(all, item => item.Visible);
         var names = new string[shown.Length];
