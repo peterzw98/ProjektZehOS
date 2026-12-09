@@ -8,14 +8,25 @@ Skripts (Gast: 10.0.2.2); die Seite ist etwa --page-kib KiB gross, damit eine ab
 "load" mit einer zweiten Anfrage zurueck.
 
 Einordnung je Versuch (wie finab.py im Befund, aber am Server statt im Mitschnitt gemessen):
-  ok  Seite meldet "load" innerhalb --deadline s
-  a   GET kam an, der Gast brach die Antwort ab (Schreiben am Server scheitert)
-  b   kein GET (Eingabe kam nicht an; #1029)
-  c   GET kam an, Antwort vollstaendig geschrieben, aber kein "load"
+  ok     Seite meldet "load" innerhalb --deadline s
+  a      GET kam an, der Gast brach die Antwort ab (Schreiben am Server scheitert)
+  b      kein GET (ob die Eingabe in der UI ankam, zeigen erst die [History]-Zeilen, siehe --auswerten)
+  c      GET kam an, Antwort vollstaendig geschrieben, aber kein "load"
+  offen  GET kam an, die Antwort war bei Fristende weder fertig geschrieben noch abgebrochen
+Die ersten --warmup Versuche je Gast (kalter Start von Ladybird) zaehlt die Summe getrennt ("zaehler_aufwaermen").
+"spaeter_geladen" sieht nur etwa 2 s ueber die Frist hinaus, weil der Tab danach mit Strg+W schliesst; ein false
+unterscheidet "verloren" darum nicht von "nur langsam".
+
+Platte (--disk): Datenplatte mit angelegtem Konto (Kennwort TEST_PASSWORD der Gastwerkzeuge) und mit "pkg install ladybird"
+installiertem Ladybird. Fuer die Laeufe vom 09.12. entstand sie mit "prepare" aus #1029 (Branch fix/lb-1029-hostlast,
+scripts/test-ladybird-hostlast-guest.py, noch nicht in master): leere Platte ueber scripts/linux-root-disk.py, erste Anmeldung
+legt das Konto an, "net dhcp", "pkg update", "pkg install ladybird", "disk unmount".
 
 Ladybird startet ueber das Startmenue wie im Befund. Fuer die Ursache: ein Pruefbau (-p:ZehOSLinuxRun=true, Spiegel LINUXRUN OUT),
 dessen Laufumgebung zusaetzlich LADYBIRD_SESSION_HISTORY_DEBUG=1 setzt, schreibt die "[History]"-Zeilen der UI ins serielle
-Protokoll; --decode <arbeitsordner> gibt sie je Gast aus. Aus einem Terminal startet Ladybird nicht (kein /dev/zehos, ENODEV).
+Protokoll; --decode <arbeitsordner> gibt sie je Gast aus, --auswerten <arbeitsordner> zaehlt daraus je Versuch, in welcher
+Ladephase der Startseite die Adresse ankam, und berechnet die Summe aus den ergebnis.json neu. Ohne diesen Pruefbau gibt es keine
+[History]-Zeilen; dann bleibt die Phase "unbekannt". Aus einem Terminal startet Ladybird nicht (kein /dev/zehos, ENODEV).
 
 Grenzen: Nur QEMU/KVM; die Last ist die der parallelen Gaeste plus optional --hogs Rechenprozesse am Host. VMware und echte
 Hardware sind damit nicht geprueft. Ein "a" belegt nur den Abbruch am Server, nicht, welche Schicht im Gast ihn ausloeste.
@@ -67,11 +78,90 @@ def classify(entry: dict, deadline: float, entered: float) -> str:
         return "b"
     if entry.get("antwort") == "abgebrochen":
         return "a"
-    return "c"
+    if entry.get("antwort") == "vollstaendig":
+        return "c"
+    # Antwort laeuft noch: weder Abbruch noch "ohne load nach vollstaendiger Antwort" ist belegt.
+    return "offen"
+
+
+def summarize(results: list, warmup: int) -> tuple[dict, dict]:
+    """Zaehlt die Ergebnisse aller Gaeste; Versuche bis Nummer warmup (kalter Start) getrennt, damit sie die Auswertung nicht verzerren."""
+    counts: dict[str, int] = {}
+    warm: dict[str, int] = {}
+    for result in results:
+        for attempt in result["versuche"]:
+            target = warm if attempt["nr"] <= warmup else counts
+            target[attempt["ergebnis"]] = target.get(attempt["ergebnis"], 0) + 1
+    return counts, warm
+
+
+def ladybird_lines(content: str) -> list[str]:
+    """Setzt die Ladybird-Ausgabe (LINUXRUN OUT) eines seriellen Protokolls zu Zeilen zusammen; lange Zeilen kommen in Stuecken."""
+    chunks = [bytes.fromhex(match[1]).decode("utf-8", errors="replace")
+              for match in re.finditer(r"^.*?LINUXRUN OUT ([0-9A-Fa-f]+)\s*$", content, re.M) if len(match[1]) % 2 == 0]
+    return "".join(chunks).splitlines()
+
+
+def history_phases(lines: list[str]) -> dict[int, dict]:
+    """Ordnet je Versuch ein, in welcher Ladephase der Startseite seines Tabs die Adresse in der UI ankam ([History] reason=load).
+
+    phase: "vor_start" (WebContent hatte die Navigation zur Startseite noch nicht begonnen), "rennen" (begonnen, aber noch nicht
+    uebernommen: url ist noch about:blank), "nach_uebernahme" (Startseite schon uebernommen). begonnen: WebContent begann die
+    Navigation zur Adresse (did-start-navigation). rueckfall: die Startseite wurde danach im selben Tab noch uebernommen.
+    """
+    pattern = re.compile(r"\[History\] .*?page=(\d+) .*?reason=(\S+) url='([^']*)'.*?loading_url=(\S+)")
+    start_begun: set[str] = set()
+    phases: dict[int, dict] = {}
+    page_of: dict[str, int] = {}
+    for line in lines:
+        match = pattern.search(line)
+        if not match:
+            continue
+        page, reason, url, loading = match.groups()
+        if reason == "did-start-navigation" and loading.endswith("zehos-start.html"):
+            start_begun.add(page)
+        if page in page_of and url.endswith("zehos-start.html"):
+            phases[page_of[page]]["rueckfall"] = True
+        address = re.search(r"/g/(\d+)$", loading)
+        if not address:
+            continue
+        number = int(address[1])
+        if reason == "load" and number not in phases:
+            if url != "about:blank":
+                phase = "nach_uebernahme"
+            else:
+                phase = "rennen" if page in start_begun else "vor_start"
+            phases[number] = {"phase": phase, "begonnen": False, "rueckfall": False}
+            page_of[page] = number
+        elif reason == "did-start-navigation" and number in phases:
+            phases[number]["begonnen"] = True
+    return phases
+
+
+def evaluate(work: Path, warmup: int) -> dict:
+    """Wertet einen fertigen Lauf aus: Summe aus den ergebnis.json und je Ergebnis die Ladephasen aus den [History]-Zeilen."""
+    results = [json.loads(path.read_text(encoding="utf-8")) for path in sorted(work.glob("vm*/ergebnis.json"))]
+    counts, warm = summarize(results, warmup)
+    phases: dict[str, dict[str, int]] = {}
+    for result in results:
+        serial = work / f"vm{result['vm']}" / "serial.log"
+        history = history_phases(ladybird_lines(serial.read_text(encoding="utf-8", errors="replace"))) if serial.exists() else {}
+        for attempt in result["versuche"]:
+            found = history.get(attempt["nr"])
+            if found is None:
+                key = "unbekannt"
+            else:
+                key = found["phase"] + ("" if found["begonnen"] else "/nicht_begonnen") + ("/rueckfall" if found["rueckfall"] else "")
+            bucket = phases.setdefault(attempt["ergebnis"], {})
+            bucket[key] = bucket.get(key, 0) + 1
+    return {"zaehler": counts, "zaehler_aufwaermen": warm, "phasen_je_ergebnis": phases}
 
 
 def tab_delay(args, number: int) -> float:
-    """Wartezeit nach Strg+T; mit --sweep reihum 0,1 bis 1,9 s, damit die Adresse die Startseite in jeder Ladephase trifft."""
+    """Wartezeit nach Strg+T bis Strg+L; mit --sweep reihum 0,1 bis 1,9 s, damit die Adresse die Startseite in verschiedenen Ladephasen trifft.
+
+    Die Adresse selbst kommt erst 1,4 * Wartezeit plus Tippzeit nach Strg+T (siehe run_vm).
+    """
     return 0.1 + ((number - 1) % 10) * 0.2 if args.sweep else args.tab_delay
 
 
@@ -126,7 +216,7 @@ def serve(log: Log, kib: int) -> http.server.ThreadingHTTPServer:
 
 
 def login(guest, tools) -> None:
-    # Seit #1092 zeigt die Anmeldung bei einem Konto nur das Kennwortfeld (Konto vorgewaehlt); wie test-ladybird-hostlast-guest.py.
+    # Seit #1092 zeigt die Anmeldung bei einem Konto nur das Kennwortfeld (Konto vorgewaehlt).
     for attempt in range(3):
         mark = guest.mark()
         guest.qmp.line(tools.TEST_PASSWORD)
@@ -212,7 +302,8 @@ def run_vm(index: int, args, tools, results: list, failures: list) -> None:
             vm.kill()
             vm.wait()
         disk.unlink(missing_ok=True)
-    # Spaete "load"-Meldungen nachtragen: sie unterscheiden "verloren" von "nur langsam".
+    # Spaete "load"-Meldungen nachtragen. Der Tab schliesst 2 s nach der Frist, spaeter kann kein "load" mehr kommen: true heisst
+    # "nur langsam", false unterscheidet "verloren" nicht von "noch langsamer".
     for entry in attempts:
         entry["spaeter_geladen"] = entry["ergebnis"] != "ok" and "geladen" in log.get(entry["nr"])
     result = {"vm": index, "versuche": attempts, "fehler": error}
@@ -248,12 +339,19 @@ def main() -> int:
     parser.add_argument("--tab-delay", type=float, default=1.5,
                         help="Sekunden zwischen Strg+T und Strg+L (Befund 1,5); 40 %% davon bis zur Adresse (Befund 0,6). Kuerzer trifft die Startseite "
                              "des neuen Tabs eher mitten im Laden.")
-    parser.add_argument("--sweep", action="store_true", help="--tab-delay reihum 0,1 bis 1,9 s statt fest")
+    parser.add_argument("--sweep", action="store_true",
+                        help="--tab-delay reihum 0,1 bis 1,9 s in 0,2-s-Schritten statt fest; die Adresse folgt dann 0,14 bis 2,66 s plus Tippzeit "
+                             "nach Strg+T")
+    parser.add_argument("--warmup", type=int, default=2, help="Versuche je Gast, die als Kaltstart getrennt gezaehlt werden")
     parser.add_argument("--hogs", type=int, default=0, help="Rechenprozesse auf dem Host als zusaetzliche Last")
     parser.add_argument("--decode", action="store_true", help="Nur die Ladybird-Ausgabe eines fertigen Laufs ausgeben")
+    parser.add_argument("--auswerten", action="store_true", help="Fertigen Lauf neu zaehlen, mit Ladephasen aus den [History]-Zeilen")
     args = parser.parse_args()
     if args.decode:
         return decode(args.work)
+    if args.auswerten:
+        print(json.dumps(evaluate(args.work, args.warmup), ensure_ascii=False, indent=1))
+        return 0
     if args.iso is None or args.disk is None:
         parser.error("--iso und --disk sind fuer einen Lauf noetig")
     os.environ.setdefault("ZEHOS_QEMU_SMP", "1")
@@ -275,11 +373,8 @@ def main() -> int:
         for process in load:
             process.kill()
             process.wait()
-    counts: dict[str, int] = {}
-    for result in results:
-        for attempt in result["versuche"]:
-            counts[attempt["ergebnis"]] = counts.get(attempt["ergebnis"], 0) + 1
-    summary = {"zaehler": counts, "ungueltig": sorted(failures), "vms": args.vms, "hogs": args.hogs, "tab_delay": "sweep" if args.sweep else args.tab_delay}
+    counts, warm = summarize(results, args.warmup)
+    summary = {"zaehler": counts, "zaehler_aufwaermen": warm, "ungueltig": sorted(failures), "vms": args.vms, "hogs": args.hogs, "tab_delay": "sweep" if args.sweep else args.tab_delay}
     (args.work / "summe.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
     print("LADYBIRD_NEWTAB " + json.dumps(summary, ensure_ascii=False), flush=True)
     return 1 if failures else 0
