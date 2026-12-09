@@ -127,7 +127,7 @@ Konto in der Textshell angelegt (`user add nutzer user`), `logout`, Anmeldung al
 | 28 | ok: keine `Error`-Zeile. |
 
 Abweichung vom Plan: Bei 1024 × 768 bleibt die Schrift 16 × 32 (Plan nahm 8 × 16 an). Nebenbefund außerhalb D: Einstellungen > Benutzer kappt bei 1024 × 768
-den Knopf „Rolle aendern“ („Rolle aende“, S2; an SE gemeldet, hier nicht geändert).
+den Knopf „Rolle aendern“ („Rolle aende“, S2; dem Lead gemeldet, hier nicht geändert).
 
 ### Lauf 4: Q-REC (`scripts/test-desktop-guest.py --recovery`)
 
