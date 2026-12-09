@@ -915,6 +915,8 @@ internal sealed partial class Desktop
             // Menü und Ausklapper lägen sonst unsichtbar unter dem Vollbild und fingen Esc ab.
             CloseNetworkFlyout();
             CloseMenu();
+            CloseContext();
+            notices.CloseHistory();
             desktopIcons.Focused = false;
         }
     }
@@ -1189,7 +1191,8 @@ internal sealed partial class Desktop
     {
         LayoutVolume();
         if (value.Type is not (InputEventType.PointerDown or InputEventType.PointerUp or InputEventType.PointerMove or InputEventType.KeyDown)) return false;
-        if (value.Type == InputEventType.PointerDown && !VolumeBounds.Contains(value.X, value.Y)) return false;
+        // Rechtsklick schliesst das Feld auch innerhalb (Bedienbarkeit D4-P3); HandleTray schliesst es.
+        if (value.Type == InputEventType.PointerDown && (value.Button == PointerButtons.Right || !VolumeBounds.Contains(value.X, value.Y))) return false;
         volumeSlider.Handle(value);
         volumeMute.Handle(value);
         if (volumeDirty && value.Type is InputEventType.PointerUp or InputEventType.KeyDown) SaveVolume();
