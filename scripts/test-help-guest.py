@@ -3,12 +3,13 @@
 
 Ablauf (normales ISO): Ersteinrichtung des Administrators, zweiter Benutzer "bob" (Nicht-Administrator, Kennwort per Shell),
 Abmelden, Anmeldung als bob, Desktop. Win, "Hilfe", Enter oeffnet den Editor mit /sys/doc/bedienung.md (Bild aendert sich,
-Titel nennt die Datei), Bild runter blaettert (Bild aendert sich), Bild hoch kehrt zurueck (gleich dem ersten Bild).
+Titel, Pfad und Ladebestaetigung sind lesbar), Bild runter blaettert, Bild hoch kehrt zum ersten Bild zurueck.
 Bilder bleiben unter .tools/help-guest/<zufaellig>/. Nur QEMU; VMware und Recovery-Bau sind nicht geprueft.
 """
 import argparse
 import importlib.util
 from pathlib import Path
+import struct
 import sys
 import time
 import uuid
@@ -20,8 +21,37 @@ spec.loader.exec_module(base)
 tools = base.tools
 USER, USER_PASSWORD = "bob", "bobkennwort12"
 
+FONT = (ROOT / "ProjektZeh.Tests/TestData/DefaultFont.psf").read_bytes()
+FONT_HEADER, _, _, GLYPH_SIZE, GLYPH_HEIGHT, GLYPH_WIDTH = struct.unpack_from("<6I", FONT, 8)
+GLYPH_STRIDE = (GLYPH_WIDTH + 7) // 8
+
 
 class HelpRun(base.Run):
+    def shows_text(self, screen: bytes, x: int, y: int, text: str) -> bool:
+        # Der Gast zeichnet ASCII mit der Cosmos-Standardschrift. Aus dem Ausschnitt nur die Textfarbe auswerten.
+        width = len(text) * GLYPH_WIDTH
+        pixels = self.patch(screen, (x, y, x + width, y + GLYPH_HEIGHT))
+        foreground = (bytes.fromhex("e6e8eb"), bytes.fromhex("1e2329"))
+        actual = bytes(pixels[i:i + 3] in foreground for i in range(0, len(pixels), 3))
+        expected = bytes(
+            bool(FONT[FONT_HEADER + ord(char) * GLYPH_SIZE + row * GLYPH_STRIDE + column // 8]
+                 & (0x80 >> (column % 8)))
+            for row in range(GLYPH_HEIGHT)
+            for char in text
+            for column in range(GLYPH_WIDTH)
+        )
+        return actual == expected
+
+    def handbook_open(self, screen: bytes) -> bool:
+        # Desktop.OpenApplication kaskadiert Editorfenster um 28 px. Window und TextEditorApp bestimmen die Textpositionen.
+        for offset in (0, 28, 56):
+            x, y = 32 + offset, 80 + offset
+            if (self.shows_text(screen, x + 42, y + (40 - GLYPH_HEIGHT) // 2, "Texteditor")
+                    and self.shows_text(screen, x + 15, y + 54, "/sys/doc/bedienung.md")
+                    and self.shows_text(screen, x + 9, y + 553 - GLYPH_HEIGHT, "Datei geoeffnet.")):
+                return True
+        return False
+
     def type(self, line: str, pause: float = 1.0) -> None:
         self.guest.qmp.line(line)
         time.sleep(pause)
@@ -31,6 +61,12 @@ class HelpRun(base.Run):
         self.boot("Desktop ist bereit")
         time.sleep(1)
         guest.login(first=True)
+        self.park_pointer()
+        intro = self.settle("einfuehrung")
+        guest.qmp.tap("tab")
+        guest.qmp.tap("tab")
+        guest.qmp.tap("ret")
+        self.changed("einfuehrung-geschlossen", intro)
         self.park_pointer()
         self.settle("arbeitsflaeche")
         before = self.screen("vor-terminal", keep=False)
@@ -59,7 +95,7 @@ class HelpRun(base.Run):
         self.screen("startmenue-hilfe")
         guest.qmp.tap("ret")
         self.park_pointer()
-        first = self.changed("hilfe-offen", empty)
+        first = self.settle("hilfe-offen", lambda screen: screen != empty and self.handbook_open(screen))
         for _ in range(3):
             guest.qmp.tap("pgdn")
             time.sleep(0.3)

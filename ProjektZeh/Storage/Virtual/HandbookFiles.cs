@@ -34,7 +34,6 @@ internal static class HandbookFiles
                 '„' or '“' or '”' => "\"",
                 '–' or '—' => "-",
                 '…' => "...",
-                '×' => "x",
                 '→' => "->",
                 '↑' => "^",
                 '↓' => "v",
