@@ -16,6 +16,8 @@ internal sealed class UiTextBox(int maximumLength, bool multiline = false, bool 
     private int glyphWidth = painter?.GlyphWidth ?? 8;
     private int glyphHeight = painter?.GlyphHeight ?? 16;
     private bool followCursor = true;
+    // Waagrechte Verschiebung einzeiliger Felder als Zustand: Sie rueckt nur so weit, dass der Cursor sichtbar bleibt. Frueher wurde sie bei
+    // jedem Zeichnen aus dem Cursor abgeleitet; dann wanderte beim Ziehen der Text unter dem stillstehenden Zeiger weg (Review G7).
     private int firstColumn;
     // Umschalt merkt sich das Feld selbst (G7): Es bekommt KeyDown/KeyUp der Umschalttasten vom Besitzer.
     private bool leftShift;
@@ -70,6 +72,7 @@ internal sealed class UiTextBox(int maximumLength, bool multiline = false, bool 
         dragging = false;
         clickedPosition = -1;
         FirstRow = 0;
+        firstColumn = 0;
         rows.Clear();
         rows.Add(0);
         revision = -1;
@@ -77,6 +80,13 @@ internal sealed class UiTextBox(int maximumLength, bool multiline = false, bool 
     }
 
     /// <summary>Markiert den ganzen Inhalt, auch schreibgeschuetzt (GE7); der Cursor steht danach am Ende.</summary>
+    /// <summary>Uebernimmt den Umschalt-Zustand des Besitzers beim Fokuswechsel; sonst kennt das Feld eine schon gehaltene Umschalttaste nicht.</summary>
+    public void SetShift(bool left, bool right)
+    {
+        leftShift = left;
+        rightShift = right;
+    }
+
     public void SelectAll()
     {
         buffer.Select(0, buffer.Length);
@@ -182,7 +192,11 @@ internal sealed class UiTextBox(int maximumLength, bool multiline = false, bool 
         if (followCursor && !readOnly)
             FirstRow = Math.Clamp(FirstRow, Math.Max(0, cursorRow - visibleRows + 1), cursorRow);
         FirstRow = Math.Clamp(FirstRow, 0, Math.Max(0, rows.Count - visibleRows));
-        firstColumn = multiline ? 0 : Math.Max(0, buffer.Cursor - columns + 1);
+        if (!multiline)
+        {
+            firstColumn = Math.Clamp(firstColumn, Math.Max(0, buffer.Cursor - columns + 1), buffer.Cursor);
+            firstColumn = Math.Clamp(firstColumn, 0, Math.Max(0, Text.Length - columns + 1));
+        }
         var (selectionStart, selectionLength) = buffer.Selection;
         bool showSelection = selectionLength > 0 && active && Focused;
         for (int row = FirstRow; row < Math.Min(rows.Count, FirstRow + visibleRows); row++)
@@ -232,13 +246,16 @@ internal sealed class UiTextBox(int maximumLength, bool multiline = false, bool 
 
     // Zeichenposition unter dem Zeiger. Ueber dem Feld gilt die Zeile vor der ersten sichtbaren, damit Ziehen ueber den Rand weiter markiert
     // (followCursor rollt nach); der Innenabstand oben zaehlt wie bisher zur ersten Zeile.
-    // Einzeilig gilt die zuletzt gezeichnete waagrechte Verschiebung.
+    // Einzeilig gilt die gezeichnete waagrechte Verschiebung; links neben dem Feld zaehlt die Spalte vor der ersten sichtbaren, rechts
+    // hoechstens eine hinter der letzten, damit Ziehen ueber den Rand je Zeigerbewegung um ein Zeichen nachrollt statt zu springen.
     private int PositionAt(int pointerX, int pointerY)
     {
         int row = pointerY < Bounds.Y ? FirstRow - 1 : FirstRow + Math.Max(0, pointerY - Bounds.Y - 6) / glyphHeight;
         row = Math.Clamp(row, 0, rows.Count - 1);
         int column = Math.Max(0, pointerX - Bounds.X - 6) / glyphWidth;
-        return Math.Min(RowEnd(row), rows[row] + (multiline ? 0 : firstColumn) + column);
+        if (multiline) return Math.Min(RowEnd(row), rows[row] + column);
+        column = pointerX < Bounds.X ? -1 : Math.Min(columns, column);
+        return Math.Clamp(firstColumn + column, 0, RowEnd(row));
     }
 
     // Maskiert wird alles markiert: Wortgrenzen wuerden den Aufbau eines Kennworts verraten.

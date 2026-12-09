@@ -633,6 +633,64 @@ public sealed class UiTests
     }
 
     [TestMethod]
+    public void Drag_InScrolledSingleLine_KeepsTextUnderPointer()
+    {
+        // Review G7: Die waagrechte Verschiebung wurde bei jedem Zeichnen aus dem Cursor neu berechnet; ein stillstehender Zeiger
+        // markierte dadurch Bild fuer Bild weiter nach links (vorher: Cursor 5, markiert "56789abcdefghijklmno").
+        var panel = new UiPanel();
+        var box = new UiTextBox(40) { Bounds = new(0, 0, 100, 30) };
+        panel.Add(box);
+        box.SetText("0123456789abcdefghijklmnopqrst");
+        panel.Handle(Key(PhysicalKey.End));
+        var surface = new PixelSurface(100, 30, new int[3000]);
+        var painter = new UiPainter(new byte[4096], 8, 16);
+        box.Draw(surface, painter, 0, 0, true);
+        int x = 6 + 5 * 8 + 1;
+        panel.Handle(new(InputEventType.PointerDown, X: x, Y: 10, Button: PointerButtons.Left));
+        Assert.AreEqual(25, box.Cursor);
+        for (int frame = 0; frame < 5; frame++)
+        {
+            box.Draw(surface, painter, 0, 0, true);
+            panel.Handle(new(InputEventType.PointerMove, X: x, Y: 10));
+        }
+        Assert.AreEqual(25, box.Cursor);
+        Assert.IsFalse(box.HasSelection);
+        // Links ueber den Rand rollt das Feld je Zeigerbewegung um ein Zeichen nach.
+        panel.Handle(new(InputEventType.PointerMove, X: -5, Y: 10));
+        box.Draw(surface, painter, 0, 0, true);
+        panel.Handle(new(InputEventType.PointerMove, X: -5, Y: 10));
+        Assert.AreEqual(18, box.Cursor);
+        Assert.AreEqual("ijklmno", box.SelectedText);
+        panel.Handle(new(InputEventType.PointerUp, X: -5, Y: 10, Button: PointerButtons.Left));
+    }
+
+    [TestMethod]
+    public void ShiftHeld_WhileFocusing_ExtendsInNewField()
+    {
+        var panel = new UiPanel();
+        var first = new UiTextBox(20) { Bounds = new(0, 0, 200, 30) };
+        var second = new UiTextBox(20) { Bounds = new(0, 40, 200, 30) };
+        panel.Add(first);
+        panel.Add(second);
+        first.SetText("eins");
+        second.SetText("zwei");
+        // Klick bei gehaltener Umschalttaste in das zweite Feld.
+        panel.Handle(Key(PhysicalKey.LeftShift));
+        panel.Handle(new(InputEventType.PointerDown, X: 6 + 1, Y: 50, Button: PointerButtons.Left));
+        panel.Handle(new(InputEventType.PointerUp, X: 6 + 1, Y: 50, Button: PointerButtons.Left));
+        panel.Handle(Key(PhysicalKey.Right));
+        Assert.AreEqual("z", second.SelectedText);
+        // Umschalt+Tab zurueck in das erste Feld, Umschalt bleibt gehalten.
+        panel.Handle(Key(PhysicalKey.Tab));
+        Assert.IsTrue(first.Focused);
+        panel.Handle(Key(PhysicalKey.Right));
+        Assert.AreEqual("e", first.SelectedText);
+        panel.Handle(new(InputEventType.KeyUp, KeyCode: (byte)PhysicalKey.LeftShift));
+        panel.Handle(Key(PhysicalKey.Right));
+        Assert.IsFalse(first.HasSelection);
+    }
+
+    [TestMethod]
     public void DoubleClick_SelectsWord()
     {
         long now = 1000;

@@ -36,6 +36,8 @@ internal sealed class UiPanel
         if (Focused != null) { Focused.Handle(new(InputEventType.Reset)); Focused.Focused = false; }
         Focused = item;
         if (item != null) item.Focused = true;
+        // Gehaltenes Umschalt gilt auch im neuen Feld (Umschalt+Tab, Klick mit Umschalt), sonst erweitert erst ein erneutes Druecken.
+        if (item is UiTextBox box) box.SetShift(leftShift, rightShift);
     }
 
     public void Handle(InputEvent value)
