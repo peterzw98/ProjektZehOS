@@ -14,7 +14,14 @@ internal sealed partial class ShellService
     private readonly FileService? files;
     private readonly Func<string>? getDate;
     private readonly Func<string>? getMemory;
-    private readonly Dictionary<string, string[]> aliases = new(StringComparer.OrdinalIgnoreCase);
+    private const int MaximumAliases = 32;
+    private sealed class AliasState
+    {
+        public Dictionary<string, string[]> Items { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public bool Loaded { get; set; }
+    }
+    private volatile AliasState aliasState = new();
+    private Dictionary<string, string[]> aliases => aliasState.Items;
     // Wird beim Kontowechsel ersetzt statt geleert: history | grep liest auf dem Worker eine feste Liste.
     private List<string> history = [];
     private readonly Func<int>? getSessionGeneration;
@@ -24,7 +31,7 @@ internal sealed partial class ShellService
     {
         int current = getSessionGeneration?.Invoke() ?? sessionGeneration;
         if (current == sessionGeneration) return;
-        sessionGeneration = current; history = []; aliases.Clear(); DismissPager(); CancelSecretInput(); DropFileWork();
+        sessionGeneration = current; history = []; aliasState = new(); DismissPager(); CancelSecretInput(); DropFileWork();
     }
     public IReadOnlyList<string> History { get { SyncIdentity(); return history.AsReadOnly(); } }
 
@@ -38,7 +45,8 @@ internal sealed partial class ShellService
         new("uniq", "uniq [Datei]", "Entfernt benachbarte gleiche Zeilen.", true, (a,o) => Filter("uniq",a,o)) { UsesFiles = true },
         new("less", "less [Datei]", "Pager: Pfeile/Bildtasten, Leertaste, q zum Schliessen.", true, (a,o) => Filter("less",a,o)) { UsesFiles = true },
         new("history", "history", "Zeigt den sitzungslokalen Verlauf (32 Befehle).", false, WriteHistory),
-        new("alias", "alias [Name=Befehl ...]", "Definiert einen sitzungslokalen Argumentalias (32 Aliase).", true, SetAlias),
+        new("alias", "alias [Name=Befehl ...]", "Listet oder definiert Argumentaliase (bis zu 32).", true, SetAlias),
+        new("unalias", "unalias <Name>", "Entfernt einen Alias.", true, Unalias),
         new("date", "date", "Zeigt die Ortszeit (MEZ/MESZ) aus der UTC-Hardwareuhr.", false, (_,o) => o.WriteLine(getDate?.Invoke() ?? FormatLocalNow())),
         new("uname", "uname", "Zeigt Kernel und Architektur.", false, (_,o) => o.WriteLine("ZehOS x64 Cosmos Gen3")),
         new("free", "free", "Zeigt die verfuegbaren Speicherangaben.", false, (_,o) => o.WriteLine(getMemory?.Invoke() ?? "Speicherangaben sind nicht verfuegbar.")),
@@ -50,6 +58,7 @@ internal sealed partial class ShellService
         if (output == null) return ResultErr.CreateFailure(ResultCode.MissingArgument, "Das Ausgabeziel fehlt.");
         if (string.IsNullOrWhiteSpace(line)) return ResultErr.CreateSuccess();
         if (line.Length > 66560) return Invalid("Befehlszeile ist zu lang.");
+        LoadAliases();
         var stages = new List<string>();
         int start = 0; bool quoted = false; string? target = null; bool append = false;
         for (int i = 0; i < line.Length; i++)
@@ -109,9 +118,7 @@ internal sealed partial class ShellService
         bool usesFiles = target != null;
         foreach (var tokens in expanded)
         {
-            ShellCommand? found = null;
-            foreach (ShellCommand command in commands)
-                if (string.Equals(command.Name, tokens[0], StringComparison.OrdinalIgnoreCase)) { found = command; break; }
+            ShellCommand? found = FindCommand(tokens[0]);
             if (found == null) return ResultErr.CreateFailure(ResultCode.NotFound,
                 $"cause='UnknownCommand' message='Unbekannter Befehl: {tokens[0]}. Hilfe: help.'");
             var allowed = authorize?.Invoke(found.Name) ?? ResultErr.CreateSuccess();
@@ -257,21 +264,137 @@ internal sealed partial class ShellService
             foreach (var alias in aliases) output.WriteLine(alias.Key + "=" + string.Join(" ", alias.Value));
             return ResultErr.CreateSuccess();
         }
-        string assignment = arguments[0];
+        var parsed = ParseAlias(arguments[0]);
+        if (!parsed.IsOK()) return parsed.Status;
+        var (name, tokens) = parsed.Value;
+        var state = aliasState;
+        if (state.Items.Count == MaximumAliases && !state.Items.ContainsKey(name)) return Invalid("Hoechstens 32 Aliase pro Sitzung.");
+        string[] replacement = [.. tokens, .. arguments[1..]];
+        state.Items[name] = replacement;
+        PersistAlias(state, name, replacement, output);
+        return ResultErr.CreateSuccess();
+    }
+
+    private ResultErr Unalias(string[] arguments, ITextOutput output)
+    {
+        if (arguments.Length != 1) return Invalid("Verwendung: unalias <Name>");
+        string name = arguments[0];
+        var state = aliasState;
+        if (!state.Items.Remove(name)) return ResultErr.CreateFailure(ResultCode.NotFound, "Unbekannter Alias: " + name);
+        PersistAlias(state, name, null, output);
+        return ResultErr.CreateSuccess();
+    }
+
+    private static ResultObject<(string Name, string[] Tokens)> ParseAlias(string assignment)
+    {
         int equals = assignment.IndexOf('=');
-        if (equals < 1) return Invalid("Verwendung: alias Name=Befehl [Argumente ...]");
+        if (equals < 1) return ResultObjectFactory.CreateFailure<(string, string[])>(Invalid("Verwendung: alias Name=Befehl [Argumente ...]"));
         string name = assignment[..equals];
         foreach (char character in name)
-            if (!char.IsAsciiLetterOrDigit(character) && character != '_') return Invalid("Ungueltiger Aliasname.");
+            if (!char.IsAsciiLetterOrDigit(character) && character != '_')
+                return ResultObjectFactory.CreateFailure<(string, string[])>(Invalid("Ungueltiger Aliasname."));
         var parsed = CommandLineParser.Parse(assignment[(equals + 1)..]);
-        if (!parsed.IsOK()) return parsed.Status;
-        if (parsed.Value!.Length == 0) return Invalid("Aliasbefehl fehlt.");
-        if (aliases.Count == 32 && !aliases.ContainsKey(name)) return Invalid("Hoechstens 32 Aliase pro Sitzung.");
-        var replacement = new string[parsed.Value.Length + arguments.Length - 1];
-        Array.Copy(parsed.Value, replacement, parsed.Value.Length);
-        Array.Copy(arguments, 1, replacement, parsed.Value.Length, arguments.Length - 1);
-        aliases[name] = replacement;
-        return ResultErr.CreateSuccess();
+        if (!parsed.IsOK()) return ResultObjectFactory.CreateFailure<(string, string[])>(parsed.Status);
+        if (parsed.Value!.Length == 0 || parsed.Value[0].Length == 0)
+            return ResultObjectFactory.CreateFailure<(string, string[])>(Invalid("Aliasbefehl fehlt."));
+        return ResultObjectFactory.CreateSuccess((name, parsed.Value));
+    }
+
+    private string? AliasPath(AliasState state) =>
+        ReferenceEquals(state, aliasState) && (getSessionGeneration?.Invoke() ?? sessionGeneration) == sessionGeneration &&
+        files?.Session?.HomeDirectory is { Length: > 0 } home ? Path.Combine(home, ".aliases") : null;
+
+    private void LoadAliases()
+    {
+        // Nur ExecuteFeatures laedt Dateien. SyncIdentity darf auch auf einem Worker laufen.
+        var state = aliasState;
+        if (state.Loaded || fileJob is { IsBusy: true }) return;
+        state.Loaded = true;
+        if (AliasPath(state) is not string path) return;
+        var read = ReadAliasFile(path);
+        if (!read.IsOK()) return;
+        foreach (var (name, tokens) in read.Value!)
+            if (!TargetsSensitive(read.Value!, tokens[0]) && state.Items.Count < MaximumAliases)
+                state.Items.TryAdd(name, tokens);
+    }
+
+    private ResultObject<Dictionary<string, string[]>> ReadAliasFile(string path)
+    {
+        var read = files!.ReadText(path, allowMissing: true);
+        if (!read.IsOK()) return ResultObjectFactory.CreateFailure<Dictionary<string, string[]>>(read.Status);
+        var saved = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+        int valid = 0;
+        foreach (string line in read.Value?.Split('\n') ?? [])
+        {
+            var parsed = ParseAlias(line.TrimEnd('\r'));
+            if (!parsed.IsOK()) continue;
+            var (name, tokens) = parsed.Value;
+            saved[name] = tokens;
+            if (++valid == MaximumAliases) break;
+        }
+        return ResultObjectFactory.CreateSuccess(saved);
+    }
+
+    private void PersistAlias(AliasState state, string name, string[]? replacement, ITextOutput output)
+    {
+        if (AliasPath(state) is not string path) return;
+        if (fileJob is { IsBusy: true })
+        {
+            output.WriteLine("Warnung: Aliase konnten nicht gespeichert werden. Dateiauftrag laeuft.");
+            return;
+        }
+        // Zwei Terminals desselben Kontos duerfen einander keine zwischenzeitlich gespeicherten Aliase ueberschreiben.
+        var result = StorageLock.Run(() =>
+        {
+            if (AliasPath(state) != path) return Invalid("Anmeldung hat sich geaendert.");
+            var read = ReadAliasFile(path);
+            if (!read.IsOK()) return read.Status;
+            var saved = read.Value!;
+            if (replacement is null) saved.Remove(name);
+            else saved[name] = replacement;
+            var content = new StringBuilder();
+            int count = 0;
+            foreach (var (key, tokens) in saved)
+            {
+                if (TargetsSensitive(saved, tokens[0]) || TargetsSensitive(state.Items, tokens[0])) continue;
+                if (++count > MaximumAliases) return Invalid("Hoechstens 32 gespeicherte Aliase.");
+                content.Append(key).Append('=');
+                for (int i = 0; i < tokens.Length; i++)
+                {
+                    if (i > 0) content.Append(' ');
+                    if (!AppendAliasToken(content, tokens[i])) return Invalid("Aliasargument ist nicht speicherbar.");
+                }
+                content.Append('\n');
+            }
+            return files!.WriteText(path, content.ToString());
+        });
+        if (!result.IsOK()) output.WriteLine("Warnung: Aliase konnten nicht gespeichert werden. " + result.Message);
+    }
+
+    private static bool AppendAliasToken(StringBuilder content, string token)
+    {
+        bool quoted = token.Length == 0;
+        foreach (char character in token)
+        {
+            if (character is '"' or '\r' or '\n') return false;
+            quoted |= char.IsWhiteSpace(character);
+        }
+        if (quoted) content.Append('"');
+        content.Append(token);
+        if (quoted) content.Append('"');
+        return true;
+    }
+
+    private static bool TargetsSensitive(Dictionary<string, string[]> items, string command)
+    {
+        // Ein Pfad durch die Tabelle ist nach ihrer Groesse entweder beendet oder zyklisch.
+        for (int depth = 0; depth <= items.Count; depth++)
+        {
+            if (IsSensitiveCommand(command)) return true;
+            if (!items.TryGetValue(command, out var replacement)) return false;
+            command = replacement[0];
+        }
+        return false;
     }
 
     private void WriteHistory(string[] arguments, ITextOutput output)
