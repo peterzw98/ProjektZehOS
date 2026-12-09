@@ -173,7 +173,8 @@ internal sealed partial class ShellService
     private ResultObject<string[]> ExpandAliases(string[] tokens)
     {
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        while (aliases.TryGetValue(tokens[0], out var replacement))
+        // Systembefehle sind nie ersetzbar (und laden vorher keine Aliasdatei, siehe IsSystemLine).
+        while (!IsSystemCommand(tokens[0]) && aliases.TryGetValue(tokens[0], out var replacement))
         {
             if (!visited.Add(tokens[0]) || visited.Count > 16)
                 return ResultObjectFactory.CreateFailure<string[]>(Invalid("Aliaszyklus oder zu tiefe Verschachtelung."));
@@ -210,6 +211,14 @@ internal sealed partial class ShellService
         }
         return true;
     }
+
+    internal static bool IsSystemCommand(string name) =>
+        name.Equals("shutdown", StringComparison.OrdinalIgnoreCase) || name.Equals("reboot", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("logout", StringComparison.OrdinalIgnoreCase) || name.Equals("exit", StringComparison.OrdinalIgnoreCase);
+
+    // Erstes Wort der Zeile ist ein Systembefehl: Aliasdatei nicht laden, sonst wartet er auf den StorageLock einer laufenden Dateiarbeit.
+    private static bool IsSystemLine(string line) =>
+        CommandLineParser.Parse(line) is { } p && p.IsOK() && p.Value!.Length > 0 && IsSystemCommand(p.Value[0]);
 
     internal static bool IsSensitiveCommand(string name) =>
         name.Equals("login", StringComparison.OrdinalIgnoreCase) || name.Equals("logout", StringComparison.OrdinalIgnoreCase) ||
@@ -305,8 +314,9 @@ internal sealed partial class ShellService
         ReferenceEquals(state, aliasState) && (getSessionGeneration?.Invoke() ?? sessionGeneration) == sessionGeneration &&
         files?.Session?.HomeDirectory is { Length: > 0 } home ? Path.Combine(home, ".aliases") : null;
 
-    private bool TryLoadAliases()
+    private bool TryLoadAliases(string line)
     {
+        if (IsSystemLine(line)) return true;
         // Erst beim Ausfuehren einer Zeile laden. SyncIdentity darf auch auf einem Worker laufen.
         var state = aliasState;
         if (state.Loaded) return true;
