@@ -14,6 +14,17 @@ namespace ProjektZeh.Tests;
 [DoNotParallelize]
 public sealed class FileManagerDeleteTreeTests
 {
+
+    // Verknuepfungen anzulegen braucht unter Windows besondere Rechte; ohne sie ist der Test nicht aussagekraeftig statt rot.
+    private static void CreateDirLinkOrSkip(string link, string target)
+    {
+        try { Directory.CreateSymbolicLink(link, target); }
+        catch (Exception exception) when (exception is UnauthorizedAccessException or IOException)
+        {
+            Assert.Inconclusive("Symlinks sind hier nicht erlaubt: " + exception.Message);
+        }
+    }
+
     // Layout wie FileManagerTests: erste Zeile ab y 148 bei 796 x 526 und 8 x 16-Schrift.
     private const int FirstRowY = 148;
     private readonly UiPainter painter = new(new byte[4096], 8, 16);
@@ -195,7 +206,7 @@ public sealed class FileManagerDeleteTreeTests
         string target = Path.Combine(root, "ziel"), link = Path.Combine(root, "link");
         Directory.CreateDirectory(target);
         File.WriteAllText(Path.Combine(target, "x.txt"), "x");
-        Directory.CreateSymbolicLink(link, target);
+        CreateDirLinkOrSkip(link, target);
         var app = Start();
         DeleteFirst(app);
         Assert.IsFalse(app.ConfirmOpen, "Eine Verknuepfung wird nicht gezaehlt, sondern geht den bisherigen Weg.");
@@ -235,7 +246,7 @@ public sealed class FileManagerDeleteTreeTests
     {
         string tree = CreateTree(), outside = Path.Combine(root, "zz");
         Directory.CreateDirectory(outside);
-        Directory.CreateSymbolicLink(Path.Combine(tree, "link"), outside);
+        CreateDirLinkOrSkip(Path.Combine(tree, "link"), outside);
         var app = Start();
         DeleteFirst(app);
         Assert.IsFalse(app.ConfirmOpen);
