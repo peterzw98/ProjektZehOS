@@ -1148,9 +1148,10 @@ internal sealed class FileService
 
     /// <summary>
     /// Grenzen rekursiver Aufträge (F1, Entscheidung FE2): Jeder angelegte oder gelöschte Eintrag speichert die Rechtedatei einzeln
-    /// neu, und ein Auftrag ist nicht atomar. Die Tiefe begrenzt zusätzlich Pfadlänge und Stapel.
+    /// neu, und ein Auftrag ist nicht atomar. Die Tiefe begrenzt zusätzlich Pfadlänge und Stapel. 300 statt 500 hält die 60-s-Vorgabe
+    /// (F2-Gast, QEMU KVM: cp -r mit 499 Einträgen 41-66 s).
     /// </summary>
-    internal const int MaximumTreeEntries = 500, MaximumTreeDepth = 32;
+    internal const int MaximumTreeEntries = 300, MaximumTreeDepth = 32;
 
     // Platz je Rechteeintrag neben dem Base64-Pfad: "P|", "|", Kontokennung (32 Zeichen) und Zeilenende, mit Reserve.
     private const int RightsEntryOverhead = 64;

@@ -519,6 +519,7 @@ public sealed class FileServiceTests
     {
         string root = Path.Combine(directory, "voll");
         Directory.CreateDirectory(root);
+        Assert.AreEqual(300, FileService.MaximumTreeEntries, "Grenze aus der 60-s-Vorgabe (F2-Gastmessung).");
         for (int index = 0; index < FileService.MaximumTreeEntries; index++) File.WriteAllText(Path.Combine(root, $"{index}.txt"), "");
         Assert.AreEqual(FileService.MaximumTreeEntries, files.CountTree("voll").Value, "Genau an der Grenze gilt noch.");
 

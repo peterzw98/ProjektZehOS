@@ -145,6 +145,73 @@ public sealed class FileShellCommandsTests
         output.VerifyNoOtherCalls();
     }
 
+    private void Tree()
+    {
+        Directory.CreateDirectory(Path.Combine(directory, "d", "u"));
+        File.WriteAllText(Path.Combine(directory, "d", "a.txt"), "a");
+        File.WriteAllText(Path.Combine(directory, "d", "u", "b.txt"), "b");
+    }
+
+    [TestMethod]
+    public void RmR_DeletesTree_PrintsCount()
+    {
+        Tree();
+        output.Setup(target => target.WriteLine("4 Eintraege geloescht."));
+        Assert.IsTrue(shell.ExecuteLine("rm -r d", output.Object).IsOK());
+        Assert.IsFalse(Directory.Exists(Path.Combine(directory, "d")));
+        output.Verify(target => target.WriteLine("4 Eintraege geloescht."), Times.Once);
+    }
+
+    [TestMethod]
+    public void Rm_WithoutR_OnDirectory_StillFails()
+    {
+        Tree();
+        Assert.IsFalse(shell.ExecuteLine("rm d", output.Object).IsOK());
+        Assert.IsTrue(File.Exists(Path.Combine(directory, "d", "a.txt")));
+    }
+
+    [TestMethod]
+    public void RmR_OnFile_Fails()
+    {
+        Tree();
+        Assert.IsFalse(shell.ExecuteLine("rm -r d/a.txt", output.Object).IsOK());
+        Assert.IsTrue(File.Exists(Path.Combine(directory, "d", "a.txt")));
+    }
+
+    [DataTestMethod]
+    [DataRow("rm -rf d")]
+    [DataRow("rm -f d/a.txt")]
+    [DataRow("rm -r")]
+    [DataRow("cp -rf d e")]
+    [DataRow("cp -r d")]
+    public void RmRf_UnknownSwitch_Rejected(string input)
+    {
+        Tree();
+        var result = shell.ExecuteLine(input, output.Object);
+        Assert.AreEqual(ResultCode.InvalidArgument, result.Code);
+        Assert.IsTrue(File.Exists(Path.Combine(directory, "d", "a.txt")));
+        Assert.IsFalse(Directory.Exists(Path.Combine(directory, "e")));
+    }
+
+    [TestMethod]
+    public void CpR_CopiesTree()
+    {
+        Tree();
+        output.Setup(target => target.WriteLine("4 Eintraege kopiert."));
+        Assert.IsTrue(shell.ExecuteLine("cp -r d e", output.Object).IsOK());
+        Assert.AreEqual("b", File.ReadAllText(Path.Combine(directory, "e", "u", "b.txt")));
+        output.Verify(target => target.WriteLine("4 Eintraege kopiert."), Times.Once);
+    }
+
+    [TestMethod]
+    public void CpR_TargetExists_Fails()
+    {
+        Tree();
+        Directory.CreateDirectory(Path.Combine(directory, "e"));
+        Assert.IsFalse(shell.ExecuteLine("cp -r d e", output.Object).IsOK());
+        Assert.AreEqual(0, Directory.GetFileSystemEntries(Path.Combine(directory, "e")).Length);
+    }
+
     [TestMethod]
     public void ExecuteLine_Help_IncludesFileCommands()
     {
