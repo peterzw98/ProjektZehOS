@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -356,5 +357,32 @@ public sealed class PackageCatalog2Tests
         lines.AddRange(manifest.Links.Select(l => "link=" + l.Path + " " + l.Target));
         lines.Add("end");
         return string.Join('\n', lines) + "\n";
+    }
+
+    // P2c: haelt fest, was ein Katalog an der Obergrenze kostet. Kein Leistungstest mit harter Zeitgrenze: Die Schranken sind grob,
+    // damit der Test auf jedem Rechner stabil bleibt; die gemessenen Werte stehen in der Testausgabe.
+    [TestMethod]
+    public void FullCatalogStaysWithinMeasuredBudget()
+    {
+        var text = new StringBuilder("zehos-catalog 2\ngeneration=1\n");
+        string hash = new string('a', 64);
+        for (int index = 0; index < 4096; index++)
+            text.Append("package=p").Append(index.ToString("D4", System.Globalization.CultureInfo.InvariantCulture)).Append(" 1.0.0-r1 ").Append(hash).Append(" 1048576\n");
+        text.Append("end\n");
+        byte[] bytes = Encoding.ASCII.GetBytes(text.ToString());
+        Assert.IsTrue(bytes.Length <= PackageCatalog2.MaximumBytes, "Der Testkatalog muss unter der Grenze liegen.");
+
+        GC.Collect();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        var watch = Stopwatch.StartNew();
+        var parsed = PackageCatalog2.Parse(bytes);
+        watch.Stop();
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.IsTrue(parsed.IsOK(), parsed.Status.Message);
+        Assert.AreEqual(4096, parsed.Value!.Entries.Length);
+        Console.WriteLine($"P2c: Katalog {bytes.Length} Bytes, 4096 Eintraege: {allocated} Bytes allokiert, {watch.ElapsedMilliseconds} ms.");
+        Assert.IsTrue(allocated < 64L * 1024 * 1024, $"Parsen allokiert {allocated} Bytes.");
+        Assert.IsTrue(watch.ElapsedMilliseconds < 5000, $"Parsen dauert {watch.ElapsedMilliseconds} ms.");
     }
 }

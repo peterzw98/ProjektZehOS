@@ -141,6 +141,7 @@ end
 ```
 
 - **Signatur vor `Parse`:** Ein Katalog mit 4 MiB braucht beim Parsen etwa 60 MiB Speicher (gemessen vom Reviewer). Aufrufer (P3/#641, P4) prüfen deshalb zuerst die Signatur über die Rohbytes und parsen erst dann; ein ungeprüfter Katalog wird nie geparst.
+- **Größe in der Praxis (P2c, Dezember 2026):** Der veröffentlichte Katalog hat 2570 Bytes. Ein Katalog mit 4096 Einträgen ohne Abhängigkeiten (393249 Bytes) kostet auf dem Host 3413712 Bytes an Allokationen (Test `FullCatalogStaysWithinMeasuredBudget`). Die Grenzen bleiben; ein Umbau (streamendes Lesen oder Aufteilen) wird erst geplant, wenn der veröffentlichte Katalog 1 MiB überschreitet.
 - Einträge strikt ordinal nach `id`, keine doppelte `id`. `depends` und `provides` gehören zur `package`-Zeile darüber, erst alle `depends`, dann alle `provides`; Regeln und Grenzen (höchstens je 64, ordinal, keine doppelte Zeile, nicht das eigene Paket) wie im Manifest. Je Paket steht genau eine Version im Katalog.
 - Vor der Aktivierung müssen `depends`, `provides` und die Inhaltssumme von Katalog und Manifest übereinstimmen; das prüft die Installation (Plan P3), nicht `Parse`. Für Kernel, die nur Version 1 kennen, ändert sich nichts: Der Katalog v1 bleibt eine eigene Datei mit eigener Kopfzeile.
 
