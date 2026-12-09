@@ -24,6 +24,8 @@ internal sealed class FileService
     private readonly Func<string, int?>? directoryEntryLimit;
     private readonly Func<IDisposable?>? tryBeginWrite;
     private readonly FileAccessControl? access;
+    /// <summary>Vergleich von Pfaden wie das Laufwerk der Rechteverwaltung (ext2 Ordinal); ohne Rechteverwaltung vorsichtig ohne Gross-/Kleinschreibung (FAT).</summary>
+    internal StringComparison PathComparison => access?.Comparison ?? StringComparison.OrdinalIgnoreCase;
     private readonly UserSession? session;
     // Laufender Auftrag eines FileJob (#926): das Konto, mit dem er begann (Abbruch: operationToken).
     private UserSession? operationSession;
