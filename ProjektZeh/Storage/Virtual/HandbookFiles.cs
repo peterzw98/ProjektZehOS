@@ -23,7 +23,7 @@ internal static class HandbookFiles
     }
 
     // Die Schrift kennt nur Zeichen bis 255; alles Uebrige wird ersetzt, unbekanntes durch '?'.
-    private static string Replace(string text)
+    internal static string Replace(string text)
     {
         var result = new StringBuilder(text.Length + 64);
         foreach (char c in text)
