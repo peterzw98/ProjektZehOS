@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using ProjektZeh.Apps;
 using ProjektZeh.Graphics;
 using ProjektZeh.Input;
 
@@ -14,8 +15,14 @@ internal sealed class UiTextBox(int maximumLength, bool multiline = false, bool 
     private int visibleRows = 1;
     private int glyphWidth = painter?.GlyphWidth ?? 8;
     private int glyphHeight = painter?.GlyphHeight ?? 16;
-    private bool selectedAll;
     private bool followCursor = true;
+    private int firstColumn;
+    // Umschalt merkt sich das Feld selbst (G7): Es bekommt KeyDown/KeyUp der Umschalttasten vom Besitzer.
+    private bool leftShift;
+    private bool rightShift;
+    private bool dragging;
+    private int clickedPosition = -1;
+    private long clickedAt;
     public string Text => buffer.Text;
     public int Cursor => buffer.Cursor;
     public int FirstRow { get; private set; }
@@ -24,29 +31,44 @@ internal sealed class UiTextBox(int maximumLength, bool multiline = false, bool 
     /// <summary>Zeigt Sternchen statt des Inhalts, etwa fuer Kennwoerter.</summary>
     public bool Masked { get; set; }
 
-    // Markieren und Zwischenablage (Vertrag Bedienbarkeit G0, Verhalten in G7). Die Huelle kopiert und fuegt nichts ein.
+    // Markieren und Zwischenablage (Bedienbarkeit G7). Die Markierung liegt im TextBuffer (GE4); schreibgeschuetzte Felder lassen sich
+    // markieren und kopieren, nur Aendern bleibt gesperrt (GE7). Maskierte Felder geben nichts an die Zwischenablage (GE5).
     /// <summary>Zeitquelle fuer den Doppelklick, wie bei UiList.</summary>
     public Func<long> GetMilliseconds { get; set; } = () => Environment.TickCount64;
     public bool HasSelection => buffer.HasSelection;
     public string SelectedText => buffer.SelectedText;
 
-    // Huellen ohne Instanzzugriff: Sie bleiben Instanzmitglieder, weil der Vertrag sie so festlegt; G7 fuellt sie und entfernt die Unterdrueckung (CA1822).
-#pragma warning disable CA1822
     /// <summary>Legt die Markierung in DesktopClipboard.Text; nichts bei Masked oder ohne Markierung.</summary>
-    public void Copy() { }
+    public void Copy()
+    {
+        if (Masked || !buffer.HasSelection) return;
+        DesktopClipboard.Text = buffer.SelectedText;
+    }
 
     /// <summary>Copy und Entfernen der Markierung; nichts bei readOnly oder Masked.</summary>
-    public void Cut() { }
+    public void Cut()
+    {
+        if (readOnly || Masked || !buffer.HasSelection) return;
+        Copy();
+        buffer.DeleteSelection();
+        followCursor = true;
+    }
 
-    /// <summary>Fuegt DesktopClipboard.Text am Cursor ein; nichts bei readOnly.</summary>
-    public void Paste() { }
-#pragma warning restore CA1822
+    /// <summary>Fuegt DesktopClipboard.Text am Cursor ein und ersetzt dabei die Markierung; nichts bei readOnly oder leerer Ablage.
+    /// Einzeilige Felder bekommen Zeilenumbrueche als Leerzeichen, zu langer Text wird gekuerzt (TextBuffer.Insert).</summary>
+    public void Paste()
+    {
+        if (readOnly) return;
+        string clip = DesktopClipboard.Text;
+        if (clip.Length > 0 && buffer.Insert(clip)) followCursor = true;
+    }
 
     public void SetText(string value)
     {
         buffer.SetText(value);
         buffer.MoveTo(0);
-        selectedAll = false;
+        dragging = false;
+        clickedPosition = -1;
         FirstRow = 0;
         rows.Clear();
         rows.Add(0);
@@ -54,17 +76,27 @@ internal sealed class UiTextBox(int maximumLength, bool multiline = false, bool 
         followCursor = true;
     }
 
+    /// <summary>Markiert den ganzen Inhalt, auch schreibgeschuetzt (GE7); der Cursor steht danach am Ende.</summary>
     public void SelectAll()
     {
-        if (readOnly) return;
-        selectedAll = true;
-        buffer.MoveTo(buffer.Length);
+        buffer.Select(0, buffer.Length);
         followCursor = true;
     }
 
     public override void Handle(InputEvent value)
     {
-        if (value.Type == InputEventType.Reset) { selectedAll = false; return; }
+        if (value.Type == InputEventType.Reset)
+        {
+            buffer.ClearSelection();
+            leftShift = rightShift = dragging = false;
+            return;
+        }
+        if (value.Type is InputEventType.KeyDown or InputEventType.KeyUp)
+        {
+            if (value.KeyCode == (byte)PhysicalKey.LeftShift) leftShift = value.Type == InputEventType.KeyDown;
+            if (value.KeyCode == (byte)PhysicalKey.RightShift) rightShift = value.Type == InputEventType.KeyDown;
+        }
+        bool extend = leftShift || rightShift;
         PrepareRows();
         if (value.Type == InputEventType.PointerScroll)
         {
@@ -77,21 +109,45 @@ internal sealed class UiTextBox(int maximumLength, bool multiline = false, bool 
         }
         if (value.Type == InputEventType.PointerDown && value.Button == PointerButtons.Left)
         {
-            int row = Math.Clamp(FirstRow + (value.Y - Bounds.Y - 6) / glyphHeight, 0, rows.Count - 1);
-            int end = RowEnd(row);
-            buffer.MoveTo(Math.Min(end, rows[row] + Math.Max(0, value.X - Bounds.X - 6) / glyphWidth));
-            selectedAll = false;
+            // Druecken setzt Anker und Cursor, Ziehen nur den Cursor; ein zweiter Klick auf dieselbe Stelle binnen 450 ms markiert das Wort.
+            int position = PositionAt(value.X, value.Y);
+            long now = GetMilliseconds();
+            if (position == clickedPosition && now >= clickedAt && now - clickedAt <= 450)
+            {
+                SelectWord(position);
+                clickedPosition = -1;
+                dragging = false;
+            }
+            else
+            {
+                buffer.MoveTo(position);
+                clickedPosition = position;
+                clickedAt = now;
+                dragging = true;
+            }
             followCursor = true;
             return;
         }
+        if (value.Type == InputEventType.PointerMove)
+        {
+            if (dragging)
+            {
+                buffer.Select(buffer.Anchor, PositionAt(value.X, value.Y));
+                followCursor = true;
+            }
+            return;
+        }
+        if (value.Type == InputEventType.PointerUp && value.Button == PointerButtons.Left) { dragging = false; return; }
         if (value.Type == InputEventType.KeyDown && !value.IsTextKey)
         {
             if (multiline && !readOnly && value.KeyCode is (byte)PhysicalKey.Up or (byte)PhysicalKey.Down)
             {
+                // Hoch/Runter folgt den sichtbaren Umbruchzeilen und laeuft deshalb nicht durch buffer.Handle.
                 int row = CursorRow();
                 int target = Math.Clamp(row + (value.KeyCode == (byte)PhysicalKey.Up ? -1 : 1), 0, rows.Count - 1);
-                buffer.MoveTo(Math.Min(RowEnd(target), rows[target] + buffer.Cursor - rows[row]));
-                selectedAll = false;
+                int position = Math.Min(RowEnd(target), rows[target] + buffer.Cursor - rows[row]);
+                if (extend) buffer.Select(buffer.Anchor, position);
+                else buffer.MoveTo(position);
                 followCursor = true;
                 return;
             }
@@ -112,20 +168,7 @@ internal sealed class UiTextBox(int maximumLength, bool multiline = false, bool 
             if (!multiline && value.KeyCode == (byte)PhysicalKey.Enter) { if (!value.IsRepeat) Submitted?.Invoke(); return; }
         }
         if (readOnly) return;
-        if (selectedAll && value.Type == InputEventType.KeyDown && !value.IsTextKey &&
-            value.KeyCode is (byte)PhysicalKey.Left or (byte)PhysicalKey.Home or (byte)PhysicalKey.Right or (byte)PhysicalKey.End)
-        {
-            buffer.MoveTo(value.KeyCode is (byte)PhysicalKey.Left or (byte)PhysicalKey.Home ? 0 : buffer.Length);
-            selectedAll = false;
-            followCursor = true;
-            return;
-        }
-        bool editing = value.Type == InputEventType.Text && !char.IsControl(value.Character) ||
-            value.Type == InputEventType.KeyDown && !value.IsTextKey &&
-            value.KeyCode is (byte)PhysicalKey.Backspace or (byte)PhysicalKey.Delete ||
-            multiline && value.Type == InputEventType.KeyDown && value.KeyCode == (byte)PhysicalKey.Enter;
-        if (selectedAll && editing) buffer.SetText("");
-        if (buffer.Handle(value)) { selectedAll = false; followCursor = true; }
+        if (buffer.Handle(value, extend)) followCursor = true;
     }
 
     protected override void DrawContent(PixelSurface surface, UiPainter painter, int x, int y, bool active)
@@ -139,14 +182,19 @@ internal sealed class UiTextBox(int maximumLength, bool multiline = false, bool 
         if (followCursor && !readOnly)
             FirstRow = Math.Clamp(FirstRow, Math.Max(0, cursorRow - visibleRows + 1), cursorRow);
         FirstRow = Math.Clamp(FirstRow, 0, Math.Max(0, rows.Count - visibleRows));
-        int firstColumn = multiline ? 0 : Math.Max(0, buffer.Cursor - columns + 1);
+        firstColumn = multiline ? 0 : Math.Max(0, buffer.Cursor - columns + 1);
+        var (selectionStart, selectionLength) = buffer.Selection;
+        bool showSelection = selectionLength > 0 && active && Focused;
         for (int row = FirstRow; row < Math.Min(rows.Count, FirstRow + visibleRows); row++)
         {
             int start = Math.Min(RowEnd(row), rows[row] + firstColumn);
             int length = Math.Min(columns, RowEnd(row) - start);
             int top = y + Bounds.Y + 6 + (row - FirstRow) * glyphHeight;
-            if (selectedAll && active && Focused)
-                surface.FillRectangle(x + Bounds.X + 6, top, length * glyphWidth, glyphHeight, UiPainter.Muted);
+            // Markierung je Zeile hinter dem Text, Farbe wie das fruehere Alles-Markieren (GE8).
+            int from = Math.Max(start, selectionStart);
+            int to = Math.Min(start + length, selectionStart + selectionLength);
+            if (showSelection && to > from)
+                surface.FillRectangle(x + Bounds.X + 6 + (from - start) * glyphWidth, top, (to - from) * glyphWidth, glyphHeight, UiPainter.Muted);
             painter.Text(surface, Masked ? new string('*', length) : Text.AsSpan(start, length), x + Bounds.X + 6, top, Bounds.Width - 12);
         }
         if (!readOnly && Focused && active && cursorRow >= FirstRow && cursorRow < FirstRow + visibleRows)
@@ -181,6 +229,30 @@ internal sealed class UiTextBox(int maximumLength, bool multiline = false, bool 
             { rows.Add(index + 1); column = 0; }
         }
     }
+
+    // Zeichenposition unter dem Zeiger. Ueber dem Feld gilt die Zeile vor der ersten sichtbaren, damit Ziehen ueber den Rand weiter markiert
+    // (followCursor rollt nach); der Innenabstand oben zaehlt wie bisher zur ersten Zeile.
+    // Einzeilig gilt die zuletzt gezeichnete waagrechte Verschiebung.
+    private int PositionAt(int pointerX, int pointerY)
+    {
+        int row = pointerY < Bounds.Y ? FirstRow - 1 : FirstRow + Math.Max(0, pointerY - Bounds.Y - 6) / glyphHeight;
+        row = Math.Clamp(row, 0, rows.Count - 1);
+        int column = Math.Max(0, pointerX - Bounds.X - 6) / glyphWidth;
+        return Math.Min(RowEnd(row), rows[row] + (multiline ? 0 : firstColumn) + column);
+    }
+
+    // Maskiert wird alles markiert: Wortgrenzen wuerden den Aufbau eines Kennworts verraten.
+    private void SelectWord(int position)
+    {
+        string text = Text;
+        if (Masked) { buffer.Select(0, text.Length); return; }
+        int start = position, end = position;
+        while (start > 0 && IsWordCharacter(text[start - 1])) start--;
+        while (end < text.Length && IsWordCharacter(text[end])) end++;
+        buffer.Select(start, end);
+    }
+
+    private static bool IsWordCharacter(char value) => char.IsLetterOrDigit(value) || value == '_';
 
     private int CursorRow()
     {
