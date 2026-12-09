@@ -37,7 +37,7 @@ internal sealed partial class Desktop
     private bool CloseOverlays() => false;
 
     /// <summary>Sitzungswechsel: Warteschlange, Verlauf und Tooltip leeren.</summary>
-    private void ClearOverlays() { tooltip.Hide(); }
+    private void ClearOverlays() { tooltip.Hide(); ResetWinKey(); }
 
     /// <summary>Meldung, Verlauf, Tooltip und Kontextmenue ueber allem anderen ausser dem Zeiger.</summary>
     private void RenderOverlays(PixelSurface surface) { tooltip.Draw(surface, width, height); }

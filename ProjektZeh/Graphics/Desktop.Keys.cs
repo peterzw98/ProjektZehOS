@@ -19,9 +19,11 @@ internal sealed partial class Desktop
     /// <summary>true, wenn der Desktop die Taste als Win-Kuerzel verbraucht hat; dann bekommt kein Fenster sie.</summary>
     private bool HandleWinKey(InputEvent value)
     {
-        // DE2: im Vollbild geht alles an das Fenster. Gesperrt erreicht HandleInput diese Stelle nicht.
-        if (Windows.FullscreenWindow != null) return false;
-        if (value.Type == InputEventType.Text) return winSwallowText;
+        // DE2: im Vollbild geht alles an das Fenster; ein dort gehaltenes Win darf danach kein Kuerzel ausloesen.
+        // Gesperrt erreicht HandleInput diese Stelle nicht; den Sitzungswechsel setzt ClearOverlays zurueck.
+        if (Windows.FullscreenWindow != null) { ResetWinKey(); return false; }
+        // Auch Win+unbekannte Taste tippt kein Zeichen (das KeyDown laeuft nach DE3 weiter).
+        if (value.Type == InputEventType.Text) return winSwallowText || winDown;
         if (value.Type is not (InputEventType.KeyDown or InputEventType.KeyUp)) return false;
         bool down = value.Type == InputEventType.KeyDown;
         if (down) winSwallowText = false;

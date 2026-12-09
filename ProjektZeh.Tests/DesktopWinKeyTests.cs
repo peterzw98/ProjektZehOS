@@ -219,6 +219,46 @@ public sealed class DesktopWinKeyTests
     }
 
     [TestMethod]
+    public void WinHeldIntoFullscreen_LaterEDoesNotOpenFiles()
+    {
+        var (desktop, window, _) = WithWindow();
+        Down(desktop, Win);
+        Assert.IsTrue(desktop.Windows.EnterFullscreen(window));
+        Up(desktop, Win);
+        desktop.Windows.ExitFullscreen();
+        Down(desktop, E);
+        Up(desktop, E);
+        Assert.AreEqual(0, Count(desktop, "Dateien"), "ein einzelnes E nach dem Vollbild ist kein Win+E");
+    }
+
+    [TestMethod]
+    public void WinHeldIntoLock_LaterEDoesNotOpenFiles()
+    {
+        var scenario = new DesktopScenario(withLogin: true);
+        scenario.Line(DesktopScenario.AdminPassword);
+        scenario.WaitForPassword();
+        var identity = scenario.Identity!;
+        var admin = identity.Snapshot();
+        Down(scenario.Desktop, Win);
+        identity.Logout();
+        Up(scenario.Desktop, Win);
+        identity.LoginAs(admin);
+        Down(scenario.Desktop, E);
+        Up(scenario.Desktop, E);
+        Assert.AreEqual(0, Count(scenario.Desktop, "Dateien"), "ein einzelnes E nach Sperre und Anmeldung ist kein Win+E");
+    }
+
+    [TestMethod]
+    public void WinUnknownKey_KeyDownPassesButNoText()
+    {
+        var (desktop, _, app) = WithWindow();
+        const byte A = 30;
+        WinChord(desktop, A, 'a');
+        Assert.IsTrue(app.Events.Any(e => e.Type == InputEventType.KeyDown && e.KeyCode == A), "DE3: KeyDown laeuft weiter");
+        Assert.IsFalse(app.Events.Any(e => e.Type == InputEventType.Text), "Win+A tippt kein a");
+    }
+
+    [TestMethod]
     public void AltF1_StillTogglesMenu()
     {
         var desktop = Create();
