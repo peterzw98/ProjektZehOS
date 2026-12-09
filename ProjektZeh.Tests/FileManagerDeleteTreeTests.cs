@@ -107,7 +107,7 @@ public sealed class FileManagerDeleteTreeTests
         DeleteFirst(app);
         Confirm(app);
         Assert.IsFalse(Directory.Exists(tree));
-        Assert.AreEqual("Geloescht: baum (5 Eintraege)", app.Status);
+        Assert.AreEqual("Geloescht: baum mit 4 Eintraegen", app.Status, "Dieselbe Zahl wie in der Rueckfrage.");
         Assert.IsNull(app.SelectedPath, "Die Liste ist neu geladen und leer.");
     }
 
@@ -185,5 +185,58 @@ public sealed class FileManagerDeleteTreeTests
         app.Update(2000);
         Assert.IsTrue(app.ConfirmOpen);
         StringAssert.Contains(app.TreePrompt, "4 Eintraegen");
+    }
+
+    [TestMethod]
+    public void Delete_FolderThatIsLink_RemovesOnlyLink_AsBefore()
+    {
+        // "link" sortiert vor "ziel" und steht damit in der ersten Zeile.
+        string target = Path.Combine(root, "ziel"), link = Path.Combine(root, "link");
+        Directory.CreateDirectory(target);
+        File.WriteAllText(Path.Combine(target, "x.txt"), "x");
+        Directory.CreateSymbolicLink(link, target);
+        var app = Start();
+        DeleteFirst(app);
+        Assert.IsFalse(app.ConfirmOpen, "Eine Verknuepfung wird nicht gezaehlt, sondern geht den bisherigen Weg.");
+        StringAssert.Contains(app.Status, "wirklich loeschen");
+        Assert.IsTrue(Directory.Exists(link));
+        Key(app, PhysicalKey.Delete);
+        app.Update(2000);
+        Assert.IsFalse(Directory.Exists(link) || File.Exists(link), "Die Verknuepfung ist weg.");
+        Assert.IsTrue(File.Exists(Path.Combine(target, "x.txt")), "Ihr Ziel bleibt unberuehrt.");
+    }
+
+    [TestMethod]
+    public void Delete_FolderWithLinkInside_StaysRefused()
+    {
+        string tree = CreateTree(), outside = Path.Combine(root, "zz");
+        Directory.CreateDirectory(outside);
+        Directory.CreateSymbolicLink(Path.Combine(tree, "link"), outside);
+        var app = Start();
+        DeleteFirst(app);
+        Assert.IsFalse(app.ConfirmOpen);
+        StringAssert.Contains(app.Status, "Verknuepfungen");
+        // Kein Rueckfall auf den bisherigen Weg: Auch ein zweites Entf zaehlt wieder und meldet dasselbe.
+        DeleteFirst(app);
+        StringAssert.Contains(app.Status, "Verknuepfungen");
+        Assert.IsTrue(File.Exists(Path.Combine(tree, "b.txt")));
+        Assert.IsTrue(Directory.Exists(outside));
+    }
+
+    [TestMethod]
+    public void Delete_TrashFolderWithContent_Refused()
+    {
+        string trash = Path.Combine(root, Trash.FolderName);
+        Directory.CreateDirectory(trash);
+        File.WriteAllText(Path.Combine(trash, Trash.IndexName), "");
+        File.WriteAllText(Path.Combine(trash, "brief.txt"), "b");
+        var app = Start();
+        DeleteFirst(app);
+        Assert.IsFalse(app.ConfirmOpen, "Keine Rueckfrage: Den Papierkorb leert nur \"Papierkorb leeren\".");
+        StringAssert.Contains(app.Status, "Papierkorb leeren");
+        Key(app, PhysicalKey.Delete);
+        app.Update(2000);
+        Assert.IsTrue(File.Exists(Path.Combine(trash, Trash.IndexName)), "Auch ein zweites Entf laesst Index und Inhalt.");
+        Assert.IsTrue(File.Exists(Path.Combine(trash, "brief.txt")));
     }
 }

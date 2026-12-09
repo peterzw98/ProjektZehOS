@@ -24,12 +24,20 @@ internal sealed partial class FileManagerApp
         Request(false, text, () => Run(Work.Load, text, () => files.CountTree(folder), counted =>
         {
             if (next != null) return;
-            if (!counted.IsOK()) { LoadFailed(counted.Status); return; }
-            if (counted.Value == 0)
+            // Ein Ordner, der selbst Verknuepfung ist, liess sich vor F6 loeschen (nur der Link verschwindet): bisheriger Weg.
+            bool linkRoot = !counted.IsOK() && IsLinkRoot(counted.Status, folder);
+            if (!counted.IsOK() && !linkRoot) { LoadFailed(counted.Status); return; }
+            if (linkRoot || counted.Value == 0)
             {
                 // Leer: erste Stufe des bisherigen Wegs; das naechste Loeschen desselben Ordners nimmt DeleteDirectory.
                 pendingDelete = folder;
                 status = $"\"{title}\" wirklich loeschen? Erneut Loeschen waehlen.";
+                return;
+            }
+            // Wie der Index: Den Papierkorb samt Inhalt nimmt nur "Papierkorb leeren", nie ein Ordnerloeschen.
+            if (string.Equals(title, Trash.FolderName, StringComparison.OrdinalIgnoreCase))
+            {
+                status = "Der Papierkorb laesst sich nicht als Ordner loeschen; dafuer \"Papierkorb leeren\" waehlen.";
                 return;
             }
             status = "";
@@ -39,12 +47,19 @@ internal sealed partial class FileManagerApp
         return true;
     }
 
+    // Nur die Wurzel selbst: Eine Verknuepfung tiefer im Baum bleibt ein Fehler, der Ordner ist dann ja nicht leer.
+    // FileService.ScanTree meldet sie als "cause='Symlink' ...: <Pfad>'" mit dem Pfad ohne abschliessenden Trenner.
+    private static bool IsLinkRoot(ResultErr error, string folder) =>
+        error.Message.StartsWith("cause='Symlink'", StringComparison.Ordinal)
+        && error.Message.EndsWith(": " + Path.TrimEndingDirectorySeparator(folder) + "'", StringComparison.Ordinal);
+
     /// <summary>DeleteTree prueft Grenzen und Rechte selbst erneut; der Baum kann seit dem Zaehlen gewachsen sein.</summary>
     private void DeleteTreeConfirmed(string folder, string title)
     {
         string text = $"Loesche {title} ...";
         Request(true, text, () => Run(Work.Write, text, () => files.DeleteTree(folder),
-            deleted => Finish(deleted.IsOK() ? $"Geloescht: {title} ({deleted.Value} Eintraege)" : Describe(deleted.Status)),
+            // Dieselbe Zahl wie in der Rueckfrage und in Teilfehlern ("nach N Eintraegen"): der Inhalt, ohne den Ordner selbst.
+            deleted => Finish(deleted.IsOK() ? $"Geloescht: {title} mit {deleted.Value - 1} Eintraegen" : Describe(deleted.Status)),
             failed => Finish(Describe(failed))), historyIndex, Location);
 
         // Anders als Write auch nach einem Fehler neu laden: Ein Teilerfolg (FE2) hat schon Eintraege entfernt.
