@@ -9,7 +9,7 @@
 | Story-Branch | `feature/paketmanager` |
 | Paket-Branch | `task/p0b-parser-format-3` |
 | Regeln | [00-regeln](2026-12-09-pakete-ap-00-regeln.md) zuerst lesen |
-| Prüfstand | **nicht gebaut, nicht probeweise umgesetzt**; nur aus dem Code abgeleitet |
+| Prüfstand | **nicht gebaut, nicht probeweise umgesetzt**; nur aus dem Code abgeleitet. Vorprüfung (nur gelesen) gegen `feature/paketmanager` @ `2a6b84d67`: alle Suchtexte und Namen stimmen |
 
 ## Ziel
 
@@ -98,7 +98,7 @@ grep -c 'int capability = value is "net" ? 0 : value is "storage" ? 1 : value is
 grep -c 'if (fields.Files.Count == 0) return "Paket enthaelt keine Datei.";' ProjektZeh/Packages/PackageManifest2.cs   # 1
 grep -c 'internal sealed record PackageLink(string Path, string Target);' ProjektZeh/Packages/PackageManifest2.cs   # 1
 grep -c 'var supported = RequireKernel(manifest);' ProjektZeh/Packages/PackageStore2.cs                    # 1
-grep -c 'var supported = RequireKernel(loaded.Value!);' ProjektZeh/Packages/PackageStore2.cs               # 1 (2, falls P4a schon gemergt ist: dann nur die Stelle in ActivateBegun aendern)
+grep -c 'var supported = RequireKernel(loaded.Value!);' ProjektZeh/Packages/PackageStore2.cs               # 2 (Stand 2a6b84d67, P4a drin: StageBegun ruft es mit manifest, ActivateBegun und Rollback mit loaded.Value!; nur die Stelle in ActivateBegun aendern, PackageStore2.cs Z. 314)
 ls ProjektZeh.Tests/PackageManifest3Tests.cs 2>/dev/null | wc -l                                           # 0
 ```
 
@@ -261,9 +261,8 @@ a) Ersetze den **ganzen Rumpf** von `ReadCapability` durch
         return fields.AllowsFiles && fields.AllowsUserFiles ? "Faehigkeit files ist in userfiles enthalten." : null;
 ```
 
-Hinweis: Ein vorhandener Test erwartet für Format 2 den alten Text `…Reihenfolge net, storage, files.` Suche ihn
-(`grep -n 'Reihenfolge net, storage, files' ProjektZeh.Tests/*.cs`) und ersetze **im Test** den erwarteten Text durch den neuen. Nenne die
-Stelle im PR.
+Hinweis: Nach Vorprüfung erwartet **kein** Test den alten Text `…Reihenfolge net, storage, files.` (`grep -n 'Reihenfolge net, storage, files' ProjektZeh.Tests/*.cs`
+ist leer); eine Teständerung entfällt. Findet der Befehl doch etwas, ersetze den erwarteten Text im Test und nenne die Stelle im PR.
 
 b) In `ReadContent` ersetze in der Bedingung den Teil `|| !IsValidPath(path))` durch
 `|| !(fields.Kernel ? path.SequenceEqual(KernelPath) : IsValidPath(path)))`.
@@ -437,14 +436,14 @@ dotnet test ProjektZeh.Tests/ProjektZeh.Tests.csproj --configuration Release -wa
 cosmos build --project ProjektZeh/ProjektZeh.csproj --arch x64 --config Release
 ```
 
-Alle vorhandenen Tests in `PackageManifest2Tests` müssen grün bleiben; die einzige erlaubte Änderung dort ist der Meldungstext aus Schritt 6a.
+Alle vorhandenen Tests in `PackageManifest2Tests` müssen grün bleiben; dort ist nichts zu ändern (Schritt 6a: kein Test erwartet den alten Meldungstext).
 
 Gastlauf (beim Clerk bestellen): `pkg update`, `pkg install rechner`, Start des Pakets wie vorher (Regressionsprobe).
 
 ## Fertig, wenn
 
 - die Prüfbefehle ohne Fehler laufen,
-- `git diff --stat` nur die erlaubten Dateien zeigt (dazu höchstens eine Testdatei mit dem Meldungstext aus Schritt 6a),
+- `git diff --stat` nur die erlaubten Dateien zeigt (dazu höchstens eine Testdatei, falls der Befehl aus Schritt 6a doch einen Treffer liefert),
 - der PR gegen `feature/paketmanager` offen ist und das unabhängige Review keine offenen Befunde hat.
 
 ## Bekannte Grenzen (in den PR-Text übernehmen)
