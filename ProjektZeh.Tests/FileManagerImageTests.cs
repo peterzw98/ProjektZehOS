@@ -138,6 +138,12 @@ public sealed class FileManagerImageTests
         app.Draw(surface, 0, 0, 1900, H, true);
         Assert.AreEqual((0, 0), app.PreviewImageSize);
         app.Draw(surface, 0, 0, 1900, H, true);
+        Assert.AreEqual(1, fits);
+        Assert.AreEqual((0, 0), app.PreviewImageSize);
+
+        app.Update(4000);
+        Assert.IsTrue(app.NeedsAnimation);
+        app.Draw(surface, 0, 0, 1900, H, true);
         Assert.IsTrue(app.PreviewImageSize.Width > before.Width);
         Assert.AreEqual(2, fits);
     }
