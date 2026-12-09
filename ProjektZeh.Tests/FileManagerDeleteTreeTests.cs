@@ -4,6 +4,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ProjektZeh.Apps.FileManager;
 using ProjektZeh.Graphics;
 using ProjektZeh.Input;
+using ProjektZeh.Shared;
 using ProjektZeh.Storage;
 using ProjektZeh.UI;
 
@@ -204,6 +205,29 @@ public sealed class FileManagerDeleteTreeTests
         app.Update(2000);
         Assert.IsFalse(Directory.Exists(link) || File.Exists(link), "Die Verknuepfung ist weg.");
         Assert.IsTrue(File.Exists(Path.Combine(target, "x.txt")), "Ihr Ziel bleibt unberuehrt.");
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Delete_PathGuardRefusalDoesNotFallBackToSimpleDelete(bool fullPathInMessage)
+    {
+        string folder = Path.Combine(root, "link");
+        Directory.CreateDirectory(folder);
+        string child = Path.Combine(folder, "x.txt");
+        File.WriteAllText(child, "x");
+        string report = $"cause='Symlink' message='Symlink im Pfad: {(fullPathInMessage ? folder : "link")}'";
+        bool reject = false;
+        var files = new FileService(root, pathGuard: (candidate, _) => reject && candidate == folder
+            ? ResultErr.CreateFailure(ResultCode.Failure, report) : ResultErr.CreateSuccess());
+        var app = Start(files);
+        reject = true;
+
+        DeleteFirst(app);
+        Assert.IsFalse(app.ConfirmOpen);
+        StringAssert.Contains(app.Status, "cause='Symlink'");
+        DeleteFirst(app);
+        Assert.AreEqual("x", File.ReadAllText(child));
     }
 
     [TestMethod]

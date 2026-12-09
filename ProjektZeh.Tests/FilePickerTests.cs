@@ -180,6 +180,18 @@ public sealed class FilePickerTests : IDisposable
     }
 
     [TestMethod]
+    public void Save_ParentInNameField_NavigatesWithoutChoosing()
+    {
+        var picker = Picker();
+        picker.Open(Path.Combine(root, "zordner"), true, "..", null, Chosen);
+        Key(picker, PhysicalKey.Enter);
+        Assert.AreEqual(root, picker.Directory);
+        Assert.AreEqual("zordner/", Selected(picker));
+        Assert.IsTrue(picker.IsOpen);
+        Assert.AreEqual(0, calls);
+    }
+
+    [TestMethod]
     public void Cancel_CallsNothing()
     {
         var picker = Picker();
