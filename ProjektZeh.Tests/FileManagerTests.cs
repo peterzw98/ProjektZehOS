@@ -194,7 +194,7 @@ public sealed class FileManagerTests
     private static void RightClick(FileManagerApp app, int x, int y) =>
         app.Handle(new(InputEventType.PointerDown, X: x, Y: y, Button: PointerButtons.Right));
 
-    private static void ClickMenuItem(FileManagerApp app, int menuX, int menuY, int index) => Click(app, menuX + 10, menuY + 4 + index * 36 + 10);
+    private static void ClickMenuItem(FileManagerApp app, int menuX, int menuY, int index) => Click(app, menuX + 10, Math.Min(menuY, 526 - (app.MenuLabels.Length * 36 + 8)) + 4 + index * 36 + 10);
 
     [TestMethod]
     public void RightClick_OnEntry_SelectsItAndOpensMenu()

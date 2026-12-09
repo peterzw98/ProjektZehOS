@@ -227,6 +227,7 @@ internal sealed partial class FileManagerApp : IApplication
             }
         }
         if (writable) items.Add(("Ordner neu", () => BeginNaming(NameMode.NewFolder)));
+        if (writable) items.Add(("Neue Datei", () => BeginNaming(NameMode.NewFile)));
         items.Add(("Aktualisieren", () => { if (!Busy) LoadDirectory(Location, false); }));
         MoreContextItems(items);
         TrashContextItems(items);
@@ -420,6 +421,7 @@ internal sealed partial class FileManagerApp : IApplication
         if (naming != NameMode.None) EndNaming("");
         // Neu geladen: Die Auswahl bleibt, auch eine waehrend des Auftrags getroffene; sonst traefe Entf oder Enter den ersten Eintrag.
         string? selected = string.Equals(Location, view.Location, StringComparison.Ordinal) ? Selected?.Path : null;
+        if (selectAfterLoad != null) { selected = selectAfterLoad; selectAfterLoad = null; }
         virtualLocation = isVirtual ? view.Location : null;
         trashed = view.Trash;
         if (!isVirtual) directory = view.Location;
