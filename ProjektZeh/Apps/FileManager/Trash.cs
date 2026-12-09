@@ -148,7 +148,7 @@ internal sealed class Trash(FileService files, string home)
             if (!created.IsOK()) return ResultObjectFactory.CreateFailure<HashSet<string>?>(created);
             listed = ResultObjectFactory.CreateSuccess(Array.Empty<string>());
         }
-        var names = new HashSet<string>(StringComparer.Ordinal) { IndexName };
+        var names = new HashSet<string>(StringComparer.FromComparison(files.PathComparison)) { IndexName };
         foreach (string entry in listed.Value!) names.Add(Path.GetFileName(entry));
         return ResultObjectFactory.CreateSuccess<HashSet<string>?>(names);
     }
