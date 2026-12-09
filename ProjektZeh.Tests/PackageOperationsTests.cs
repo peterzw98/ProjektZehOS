@@ -104,3 +104,66 @@ public sealed partial class PackageIndex2Tests
         Assert.IsTrue(other.Result.IsOK(), other.Result.Status.Message);
     }
 }
+
+// Bedienbarkeit S7: Katalog, Installieren, Aktualisieren gegen das Testrepo (DirectoryPackageSource).
+public sealed partial class PackageIndex2Tests
+{
+    private static readonly Pkg ToolR1 = new("tool", "1.0.0-r1", [("usr/bin/tool", "tool r1", true)], [], ["musl>=1.2.5-r1"]);
+
+    private PackageOperations SourceOperations(bool linuxRun = true, Func<ResultObject<IPackageSource>>? open = null)
+    {
+        var (_, service) = Installed();
+        Publish(ToolR1);
+        PublishCatalog(2, MuslR1, FooR1, AppR1, ToolR1);
+        return new PackageOperations(new PackageStore(Root, Trust, Kernel), service,
+            open ?? (() => ResultObjectFactory.CreateSuccess<IPackageSource>(new DirectoryPackageSource(Repo))), linuxRun);
+    }
+
+    [TestMethod]
+    public void Available_ExcludesInstalled()
+    {
+        var available = SourceOperations().Available(CancellationToken.None);
+        Assert.IsTrue(available.IsOK(), available.Status.Message);
+        CollectionAssert.AreEqual(new[] { "tool" }, available.Value!.Select(entry => entry.Id).ToArray());
+    }
+
+    [TestMethod]
+    public void Install_UnknownId_NotInCatalog()
+    {
+        var result = SourceOperations().Install(["nirgends"], CancellationToken.None, null);
+        Assert.IsFalse(result.IsOK());
+        Assert.AreEqual("Paket nirgends ist nicht im Katalog.", result.Status.Message);
+    }
+
+    [TestMethod]
+    public void Install_WithoutLinuxRun_Rejected()
+    {
+        var operations = SourceOperations(linuxRun: false);
+        var result = operations.Install(["tool"], CancellationToken.None, null);
+        Assert.IsFalse(result.IsOK());
+        StringAssert.Contains(result.Status.Message, "LinuxRun");
+        Assert.IsFalse(operations.Installed().Value!.Any(item => item.Id == "tool"));
+    }
+
+    [TestMethod]
+    public void Install_ReportsProgress()
+    {
+        var operations = SourceOperations();
+        var phases = new System.Collections.Generic.List<string>();
+        var result = operations.Install(["tool"], CancellationToken.None, progress => phases.Add(progress.Phase));
+        Assert.IsTrue(result.IsOK(), result.Status.Message);
+        StringAssert.Contains(result.Value, "tool 1.0.0-r1");
+        CollectionAssert.Contains(phases, "Paketliste laden");
+        CollectionAssert.Contains(phases, "Bestand wechseln");
+        Assert.IsTrue(operations.Installed().Value!.Any(item => item.Id == "tool" && item.Native));
+        Assert.AreEqual(0, operations.Available(CancellationToken.None).Value!.Length);
+    }
+
+    [TestMethod]
+    public void UpgradeAll_NothingToDo_SaysCurrent()
+    {
+        var result = SourceOperations().UpgradeAll(CancellationToken.None, null);
+        Assert.IsTrue(result.IsOK(), result.Status.Message);
+        Assert.AreEqual("Alle Pakete sind aktuell.", result.Value);
+    }
+}
