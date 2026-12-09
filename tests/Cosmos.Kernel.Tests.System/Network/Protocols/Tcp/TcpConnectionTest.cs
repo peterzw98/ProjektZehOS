@@ -260,9 +260,7 @@ public class TcpConnectionTest
         }
 
         // Die Grenze haelt auch ohne das Fenster: RcvWnd wird hier von Hand
-        // weiter gesetzt, als der Puffer Platz hat. (Ein Segment hinter der
-        // Fensterkante laesst sich auf dem Host nicht pruefen: der Abweisungszweig
-        // protokolliert ueber Serial, das nur im Kernel laeuft.)
+        // weiter gesetzt, als der Puffer Platz hat.
         [Test]
         public void ASegmentTheBufferHasNoRoomFor_IsNotTaken_EvenInsideTheWindow()
         {
@@ -423,6 +421,22 @@ public class TcpConnectionTest
             Receive(PeerSequence + 100, OwnSequence, FinAck);
 
             Assert.That(_target.Status, Is.EqualTo(Status.ESTABLISHED));
+            AssertSent((OwnSequence, PeerSequence, TcpFlags.ACK));
+        }
+
+        // ZehOS patch tcp-serielle-zeile: vor und hinter dem Fenster.
+        [TestCase(PeerSequence - 100)]
+        [TestCase(PeerSequence + TcpConnection.TcpWindowSize + 1)]
+        public void ASegmentOutsideTheWindow_IsAnsweredWithOneAck_AResetWithNone(uint sequenceNumber)
+        {
+            Receive(sequenceNumber, OwnSequence, TcpFlags.RST);
+
+            Assert.That(_device.Sent, Is.Empty);
+
+            Receive(sequenceNumber, OwnSequence, TcpFlags.ACK, 100);
+
+            Assert.That(_target.Status, Is.EqualTo(Status.ESTABLISHED));
+            Assert.That(_target.DataLength, Is.Zero);
             AssertSent((OwnSequence, PeerSequence, TcpFlags.ACK));
         }
 
