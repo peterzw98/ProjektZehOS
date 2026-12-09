@@ -95,3 +95,33 @@ Trägt noch nicht: `hello` scheitert vor der ersten Ausgabe, an `mlock` (Spur 4a
 `get_mempolicy` und `membarrier` je Entscheidung, dann N1 ab Stufe `hello` wiederholen. Die Entscheidung über Tor G0 trifft Peter.
 
 Nicht geprüft: VMware (Schritt 7), alle Gaststufen außer `hello`, Messungen (Schritt 6), 100-mal-`hello`.
+
+## 8. Folgeversuch: mlock und membarrier als No-Op (2026-12-09)
+
+Experiment-Branch `experiment/n1-mlock-stub` @ `51ac75e61` (von `origin/master` @ `0e18a3c9f`, **nie mergen**). Zwei Aenderungen im Kernel: (1) `mlock`/`munlock`/`mlock2`
+(149/150/325) liefern 0, `membarrier` (324) liefert fuer jedes Kommando 0 (QUERY=0, also keine Kommandos unterstuetzt; die Laufzeit nimmt dann den mlock-Pfad).
+(2) Nur Probe-Bau: `CosmosLinuxRunProbe.cs` uebergibt `[name, name]` statt `[name, "a1", "b 2"]`; dieselbe Binaerdatei (1 589 360 Bytes) liegt im Buendel unter den Stufennamen
+`hello gc threads timer file throw env`, die Stufe ist der Programmname. Bau: `cosmos build --arch x64 --config Release` in `ProjektZeh/` mit Umgebung
+`ZehOSLinuxRun/ZehOSLinuxRunProbe=true`, `ZehOSLinuxRunBundle=<buendel>`; **`obj/` und `output-x64/` vorher loeschen**, sonst bleibt das alte Buendel im ISO (`.incbin` wird bei gleichem Pfad nicht neu gebaut).
+Lauf: `scripts/test-linux-run.py run`, KVM, je smp 1 und 4, 3 Laeufe.
+
+| Stufe | smp1 (3 Laeufe) | smp4 (3 Laeufe) | Beobachtung |
+| --- | --- | --- | --- |
+| hello | 3/3 OK | 3/3 OK | `AOTPROBE hello OK`, 0,1 bis 0,4 s |
+| gc | 3/3 OK | 3/3 OK | gen0=341 gen2=20 (wie Linux 340/20) |
+| threads | 3/3 OK | 3/3 OK | sum=8000000, 9 bis 11 TLB-Abschuesse bei smp4 |
+| timer | 3/3 OK | 3/3 OK | ms=1525 bis 1558 |
+| throw | 3/3 OK | 3/3 OK | finally=3 |
+| env | 3/3 OK | 3/3 OK | ProcessorCount 1 (smp1) bzw. 3 (smp4), Version 10.0.16 |
+| file | 0/3 | 0/3 | `Exception: ProcessPath null` (`Environment.ProcessPath`) |
+
+**Ergebnis:** Mit `mlock`=0 und `membarrier`=0 kommt `hello` durch; es bricht **kein weiterer Syscall**. GC, 8 Threads mit je GC-Suspension (tkill, Signal), Timer, Ausnahmen laufen auf
+1 und 4 CPUs. Kriterium 1 besteht damit (fuer die Stufen hello bis env, ausser `file`). Der Syscall-Rest fuer diese Stufen ist `mlock`-Familie plus `membarrier`.
+`file` scheitert nicht an einem Syscall, sondern an `ProcessPath` = null; vermutlich fehlt dem Probe-Lauf (Buendelstart ohne Programmpfad in der Wurzel, `StartPathOf` in `CosmosLinuxRun.cs`)
+der Pfad fuer `/proc/self/exe`; **nicht untersucht**, ob die Shell (`run`) ihn setzt, und der Datei-Teil der Stufe (ELF lesen, schreiben) lief nicht.
+
+**Grenzen:** (1) `membarrier=0` ist **kein** Speicher-Barriere; mit QUERY=0 fuehrt die Laufzeit `FlushProcessWriteBuffers` ueber die `mprotect`-Hilfsseite aus. Ob diese Ersatzroute bei 4 CPUs
+ohne echten TLB-Shootdown fuer `mlock`-lose Seiten korrekt ist, zeigt der Lauf nicht (Kernel meldet bei `threads` smp4 Abschuesse, aber ohne Korrektheitsbeweis; 3 Laeufe sind kein Beweis).
+Ein echtes `mlock` (Seiten festhalten) oder `membarrier(PRIVATE_EXPEDITED)` mit IPI/Shootdown wuerde die Annahme absichern. (2) Nicht gefahren: `idle`, 100-mal-`hello`, Messungen (Start, Speicher), `get_mempolicy`
+(kommt in der Spur nicht vor), VMware, TCG. (3) Argumente der Probe stammen aus dem Namen, nicht aus einer echten Befehlszeile. (4) Je Lauf liefen alle sieben Programme nacheinander im selben Boot.
+
