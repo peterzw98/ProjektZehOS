@@ -305,7 +305,7 @@ internal sealed partial class ShellService
         ReferenceEquals(state, aliasState) && (getSessionGeneration?.Invoke() ?? sessionGeneration) == sessionGeneration &&
         files?.Session?.HomeDirectory is { Length: > 0 } home ? Path.Combine(home, ".aliases") : null;
 
-    private bool TryLoadAliases()
+    private bool TryLoadAliases(ITextOutput? output = null)
     {
         // Erst beim Ausfuehren einer Zeile laden. SyncIdentity darf auch auf einem Worker laufen.
         var state = aliasState;
@@ -317,28 +317,40 @@ internal sealed partial class ShellService
         using (scope)
         {
             if (AliasPath(state) != path) return false;
-            var read = ReadAliasFile(path);
+            var read = ReadAliasFile(path, null, out bool overflow);
             state.Loaded = true;
-            if (read.IsOK())
+            if (!read.IsOK() && read.Status.Code != ResultCode.NotFound) output?.WriteLine("Warnung: ~/.aliases konnte nicht gelesen werden, Aliase fehlen. " + read.Status.Message);
+            else if (read.IsOK())
+            {
+                if (overflow) output?.WriteLine("Warnung: ~/.aliases enthaelt mehr als 32 Aliase, die uebrigen werden nicht geladen.");
                 foreach (var (name, tokens) in read.Value!)
                     if (!TargetsSensitive(read.Value!, tokens[0])) state.Items.TryAdd(name, tokens);
+            }
         }
         return true;
     }
 
-    private ResultObject<Dictionary<string, string[]>> ReadAliasFile(string path)
+    private ResultObject<Dictionary<string, string[]>> ReadAliasFile(string path, List<string>? others, out bool overflow)
     {
+        overflow = false;
         var read = files!.ReadText(path, allowMissing: true);
         if (!read.IsOK()) return ResultObjectFactory.CreateFailure<Dictionary<string, string[]>>(read.Status);
         var saved = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
         int valid = 0;
         foreach (string line in read.Value?.Split('\n') ?? [])
         {
-            var parsed = ParseAlias(line.TrimEnd('\r'));
-            if (!parsed.IsOK()) continue;
+            string text = line.TrimEnd('\r');
+            var parsed = ParseAlias(text);
+            // Kommentare und ungueltige Zeilen bleiben beim Zurueckschreiben erhalten.
+            if (!parsed.IsOK() || valid == MaximumAliases)
+            {
+                if (parsed.IsOK()) overflow = true;
+                if (text.Length > 0) others?.Add(text);
+                continue;
+            }
             var (name, tokens) = parsed.Value;
             saved[name] = tokens;
-            if (++valid == MaximumAliases) break;
+            valid++;
         }
         return ResultObjectFactory.CreateSuccess(saved);
     }
@@ -358,12 +370,14 @@ internal sealed partial class ShellService
         ResultErr WriteUpdate()
         {
             if (AliasPath(state) != path) return Invalid("Anmeldung hat sich geaendert.");
-            var read = ReadAliasFile(path);
+            var others = new List<string>();
+            var read = ReadAliasFile(path, others, out _);
             if (!read.IsOK()) return read.Status;
             var saved = read.Value!;
             if (replacement is null || TargetsSensitive(state.Items, replacement[0])) saved.Remove(name);
             else saved[name] = replacement;
             var content = new StringBuilder();
+            foreach (string other in others) content.Append(other).Append('\n');
             int count = 0;
             foreach (var (key, tokens) in saved)
             {
