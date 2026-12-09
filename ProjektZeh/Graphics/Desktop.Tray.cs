@@ -126,7 +126,7 @@ internal sealed partial class Desktop
     private bool networkRead;
 
     /// <summary>Reset (auch F4/Esc ueber Suspend): Win-Zustand, Tooltip, Kontextmenue und Verlauf.</summary>
-    private void ResetOverlays() { tooltip.Hide(); CloseContext(); if (notices.CloseHistory()) sceneDirty = true; }
+    private void ResetOverlays() { tooltip.Hide(); ResetWinKey(); CloseContext(); if (notices.CloseHistory()) sceneDirty = true; }
 
     /// <summary>Esc: schliesst offene Ueberlagerungen; true, wenn etwas offen war.</summary>
     private bool CloseOverlays()
@@ -138,7 +138,7 @@ internal sealed partial class Desktop
     }
 
     /// <summary>Sitzungswechsel: Warteschlange, Verlauf und Tooltip leeren.</summary>
-    private void ClearOverlays() { tooltip.Hide(); CloseContext(); notices.Clear(); sceneDirty = true; }
+    private void ClearOverlays() { tooltip.Hide(); ResetWinKey(); CloseContext(); notices.Clear(); sceneDirty = true; }
 
     /// <summary>Meldung, Verlauf, Tooltip und Kontextmenue ueber allem anderen ausser dem Zeiger.</summary>
     private void RenderOverlays(PixelSurface surface) { notices.Draw(surface, width, height, ClockBounds); tooltip.Draw(surface, width, height); contextMenu?.Draw(surface); }
