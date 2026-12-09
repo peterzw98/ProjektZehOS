@@ -248,6 +248,8 @@ public sealed class FileManagerClipboardTests
     [TestMethod]
     public void Cut_IntoFolderDifferingOnlyInCase_CaseSensitiveVolume_Moves()
     {
+        // Der Test braucht zwei echte Ordner „A“ und „a“; auf case-insensitiven Host-Dateisystemen (Windows, macOS) gibt es sie nicht.
+        if (!HostIsCaseSensitive()) Assert.Inconclusive("Braucht ein Host-Dateisystem mit Gross-/Kleinschreibung (wie ext2).");
         var access = new FileAccessControl(directory, StringComparison.Ordinal);
         access.Initialize();
         access.Assign(directory, "1");
@@ -265,6 +267,16 @@ public sealed class FileManagerClipboardTests
         Control(app, V);
         Assert.IsTrue(File.Exists(In("a", "b.txt")), app.Status);
         Assert.IsFalse(File.Exists(In("A", "b.txt")));
+    }
+
+    // Probe am Testordner selbst statt am Betriebssystem: entscheidend ist das Dateisystem unter dem Temp-Pfad.
+    private bool HostIsCaseSensitive()
+    {
+        string probe = In("probe-Gross");
+        File.WriteAllText(probe, "");
+        bool sensitive = !File.Exists(In("PROBE-GROSS"));
+        File.Delete(probe);
+        return sensitive;
     }
 
     // Gegenprobe ohne Rechteverwaltung (FAT): gleicher Ordner in anderer Schreibweise bleibt „schon in diesem Ordner“.
