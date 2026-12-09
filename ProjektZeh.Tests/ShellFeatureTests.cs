@@ -162,6 +162,31 @@ public sealed class ShellFeatureTests
     }
 
     [TestMethod]
+    public void SystemCommand_SkipsAliasLoadAndCannotBeShadowed()
+    {
+        using var home = new AliasHome();
+        Assert.IsTrue(home.Files.WriteText(".aliases", "exit=echo verdeckt\n").IsOK());
+        var shell = home.Shell(); var output = new Output();
+        // Erste Zeile einer frischen Shell: kein Aliasladen, exit bleibt exit.
+        Assert.IsTrue(shell.ExecuteLine("exit", output).IsOK());
+        Assert.IsTrue(shell.ExitRequested);
+        Assert.AreEqual(0, output.Lines.Count);
+    }
+
+    [TestMethod]
+    public void SystemCommand_AliasRejectedAndExitStillExitsAfterOtherLines()
+    {
+        using var home = new AliasHome();
+        var shell = home.Shell(); var output = new Output();
+        Assert.IsTrue(shell.ExecuteLine("echo x", output).IsOK());
+        Assert.AreEqual(ResultCode.InvalidArgument, shell.ExecuteLine("alias exit=echo verdeckt", output).Code);
+        Assert.AreEqual(ResultCode.InvalidArgument, shell.ExecuteLine("alias Logout=echo x", output).Code);
+        Assert.IsTrue(shell.ExecuteLine("exit", output).IsOK());
+        Assert.IsTrue(shell.ExitRequested);
+        Assert.AreEqual(1, output.Lines.Count);
+    }
+
+    [TestMethod]
 
     public void Unalias_Unknown_Fails()
     {

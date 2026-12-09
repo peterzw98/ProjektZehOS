@@ -161,7 +161,7 @@ internal sealed partial class ShellService
             passwordJob = posted.Value;
             return ResultErr.CreateSuccess();
         }
-        if (output != null && !string.IsNullOrWhiteSpace(line) && !TryLoadAliases(output)) return QueueLine(line, echo: false);
+        if (output != null && !string.IsNullOrWhiteSpace(line) && !TryLoadAliases(line, output)) return QueueLine(line, echo: false);
         return ExecuteFeatures(line, output);
     }
 
