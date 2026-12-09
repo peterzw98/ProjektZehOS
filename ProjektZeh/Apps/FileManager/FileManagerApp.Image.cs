@@ -1,20 +1,83 @@
 using System;
-using System.Collections.Generic;
 using ProjektZeh.Graphics;
-using ProjektZeh.Input;
+using ProjektZeh.Shared;
 using ProjektZeh.Storage;
 using ProjektZeh.UI;
 
 namespace ProjektZeh.Apps.FileManager;
 
-// Bilder in der Vorschau (Bedienbarkeit F11). Die Huellen aus F0 tun nichts.
-// Huellen ohne Instanzzugriff: Sie bleiben Instanzmitglieder, weil der Vertrag sie so festlegt; F11 fuellt sie und entfernt die Unterdrueckung (CA1822).
-#pragma warning disable CA1822
+// BMP in der Vorschau (Bedienbarkeit F11).
 internal sealed partial class FileManagerApp
 {
+    // Eingepasster Puffer der Auswahl; das dekodierte Bild bleibt nicht erhalten (bis zu 16 MB). Bei Groessenaenderung wird neu gelesen.
+    private string? imagePath;
+    private int[] imagePixels = [];
+    private int imageWidth;
+    private int imageHeight;
+    private string imageInfo = "";
+    // Vorschaugroesse, fuer die der laufende oder fertige Auftrag eingepasst wurde.
+    private (int Width, int Height) imageRequested;
+
+    /// <summary>Breite und Hoehe des eingepassten Vorschaubilds, fuer Tests; (0, 0) ohne Bild.</summary>
+    internal (int Width, int Height) PreviewImageSize => imagePath == null ? (0, 0) : (imageWidth, imageHeight);
+
+    private int InfoHeight => painter.GlyphHeight + 4;
+
     /// <summary>true, wenn der Eintrag als Bild gezeigt wird und die Textvorschau entfaellt.</summary>
-    private bool TryShowImage(FileEntry entry) => false;
+    private bool TryShowImage(FileEntry entry)
+    {
+        imagePath = null;
+        imagePixels = [];
+        if (virtualLocation != null || !entry.Path.EndsWith(".bmp", StringComparison.OrdinalIgnoreCase)) return false;
+        if (sizes[list.SelectedIndex] > DesktopPreferences.MaximumImageBytes)
+        {
+            preview.SetText($"Bild zu gross (Grenze {DesktopPreferences.MaximumImageBytes / (1024 * 1024)} MiB).");
+            return true;
+        }
+        if (fileJob.IsBusy)
+        {
+            // Nur die letzte Auswahl zaehlt; Laden und Schreiben haben Vorrang.
+            previewWanted = true;
+            if (running == Work.Preview) fileJob.Cancel();
+            return true;
+        }
+        int boxWidth = preview.Bounds.Width, boxHeight = preview.Bounds.Height - InfoHeight;
+        imageRequested = (preview.Bounds.Width, preview.Bounds.Height);
+        Run(Work.Preview, "", () => ReadImage(entry.Path), result =>
+        {
+            if (!string.Equals(Selected?.Path, entry.Path, StringComparison.Ordinal)) return;
+            if (!result.IsOK()) { preview.SetText(result.Status.Message); return; }
+            var image = result.Value!;
+            var (width, height) = ImageFit.Fit(boxWidth, boxHeight, image.Width, image.Height);
+            if (width <= 0) return;
+            var buffer = new int[width * height];
+            image.Fit(buffer, width, height);
+            imagePixels = buffer;
+            imageWidth = width;
+            imageHeight = height;
+            imageInfo = $"{image.Width} x {image.Height}";
+            imagePath = entry.Path;
+        }, _ => { });
+        return true;
+    }
+
+    /// <summary>Laeuft auf dem Worker und fasst ausser dem Dateidienst nichts an.</summary>
+    private ResultObject<WallpaperImage> ReadImage(string path)
+    {
+        var bytes = files.ReadBytes(path, DesktopPreferences.MaximumImageBytes);
+        if (!bytes.IsOK()) return ResultObjectFactory.CreateFailure<WallpaperImage>(bytes.Status);
+        try { return ResultObjectFactory.CreateSuccess(WallpaperImage.Decode(bytes.Value!)); }
+        catch (ArgumentException exception) { return ResultObjectFactory.CreateFromException<WallpaperImage>(exception); }
+    }
 
     /// <summary>Zeichnet das Vorschaubild in bounds (Bildschirmkoordinaten); ohne Bild nichts.</summary>
-    private void DrawPreviewImage(PixelSurface surface, UiRect bounds) { }
+    private void DrawPreviewImage(PixelSurface surface, UiRect bounds)
+    {
+        if (imagePath == null || !string.Equals(Selected?.Path, imagePath, StringComparison.Ordinal)) return;
+        // Fenstergroesse geaendert: neu einpassen (liest die Datei erneut), nur einmal je Groesse.
+        if (imageRequested != (bounds.Width, bounds.Height)) { ShowPreview(); return; }
+        int left = bounds.X + (bounds.Width - imageWidth) / 2, top = bounds.Y + (bounds.Height - InfoHeight - imageHeight) / 2;
+        surface.DrawPixels(imagePixels, left, top, imageWidth, imageHeight);
+        painter.Text(surface, imageInfo, bounds.X + 4, bounds.Y + bounds.Height - painter.GlyphHeight - 2, bounds.Width - 8, UiPainter.Secondary);
+    }
 }
