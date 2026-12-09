@@ -212,4 +212,74 @@ public sealed class FileManagerTrashTests
         Assert.IsFalse(string.IsNullOrEmpty(app.Status));
         StringAssert.DoesNotMatch(app.Status, new System.Text.RegularExpressions.Regex("In den Papierkorb gelegt|wirklich loeschen"));
     }
+
+    [TestMethod]
+    public void Delete_PathNotStorable_AsksTwice_DeletesPermanently()
+    {
+        if (OperatingSystem.IsWindows()) Assert.Inconclusive("Windows kennt | nicht im Dateinamen.");
+        string target = Path.Combine(home, "a|b.txt");
+        File.WriteAllText(target, "x");
+        var app = Start(home);
+        Click(app, 300, FirstRowY);
+        Key(app, PhysicalKey.Delete);
+        Assert.IsTrue(File.Exists(target), "Der erste Druck fragt nur nach.");
+        StringAssert.Contains(app.Status, Trash.NotStorableMessage);
+        Key(app, PhysicalKey.Delete);
+        Assert.IsFalse(File.Exists(target));
+        Assert.IsFalse(Directory.Exists(TrashFolder), "Nichts ohne Indexzeile im Papierkorb.");
+    }
+
+    [TestMethod]
+    public void TrashPlace_UnnormalizedPath_ShowsIndexView()
+    {
+        File.WriteAllText(Path.Combine(home, "a.txt"), "x");
+        var app = Start(home);
+        Click(app, 300, FirstRowY);
+        Key(app, PhysicalKey.Delete);
+        app.LoadDirectory(home + Path.DirectorySeparatorChar + "." + Path.DirectorySeparatorChar + Trash.FolderName, true);
+        Assert.AreEqual(TrashFolder, app.Location);
+        Assert.AreEqual(Path.Combine(TrashFolder, "a.txt"), app.SelectedPath);
+        // Nur die Indexansicht hat die Papierkorb-Aktionen; der rohe Ordner zeigte index.txt als loeschbare Datei.
+        Menu(app, "Wiederherstellen");
+        Assert.IsTrue(File.Exists(Path.Combine(home, "a.txt")));
+    }
+
+    [TestMethod]
+    public void Delete_IndexInRawTrashFolder_Refused()
+    {
+        // Ein Ordner gleichen Namens, der nicht als Papierkorb angezeigt wird (anderer Ort oder auf FAT andere Schreibweise).
+        string raw = Path.Combine(root, "anders", Trash.FolderName);
+        Directory.CreateDirectory(raw);
+        string index = Path.Combine(raw, Trash.IndexName);
+        File.WriteAllText(index, "x");
+        var app = Start(raw);
+        Click(app, 300, FirstRowY);
+        Assert.AreEqual(index, app.SelectedPath);
+        Key(app, PhysicalKey.Delete);
+        Key(app, PhysicalKey.Delete);
+        Assert.IsTrue(File.Exists(index));
+        StringAssert.Contains(app.Status, "Index des Papierkorbs");
+    }
+
+    [TestMethod]
+    public void TrashPlace_OpenConfirm_EscapeOrClose_KeepsFile()
+    {
+        string kept = Path.Combine(TrashFolder, "a.txt");
+        File.WriteAllText(Path.Combine(home, "a.txt"), "x");
+        var app = Start(home);
+        Click(app, 300, FirstRowY);
+        Key(app, PhysicalKey.Delete);
+        app.LoadDirectory(TrashFolder, true);
+        Key(app, PhysicalKey.Delete);
+        Assert.IsTrue(app.ConfirmOpen);
+        Key(app, PhysicalKey.Escape);
+        Assert.IsFalse(app.ConfirmOpen);
+        Assert.IsTrue(File.Exists(kept));
+
+        Menu(app, "Papierkorb leeren");
+        Assert.IsTrue(app.ConfirmOpen);
+        app.Close();
+        Assert.IsFalse(app.ConfirmOpen);
+        Assert.IsTrue(File.Exists(kept), "Schliessen bricht die Rueckfrage ab.");
+    }
 }

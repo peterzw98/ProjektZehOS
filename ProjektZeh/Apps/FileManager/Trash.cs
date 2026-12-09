@@ -46,6 +46,7 @@ internal sealed class Trash(FileService files, string home)
         string? name = FreeName(Path.GetFileName(path), taken);
         if (name == null) return ResultErr.CreateFailure(ResultCode.Failure, "Kein freier Name im Papierkorb.");
         var entry = new TrashEntry(name, path, UtcNow());
+        if (!Storable(entry)) return ResultErr.CreateFailure(ResultCode.InvalidArgument, NotStorableMessage);
         lines.Value.Add(entry);
         var written = WriteIndex(lines.Value);
         if (!written.IsOK()) return written;
@@ -95,6 +96,15 @@ internal sealed class Trash(FileService files, string home)
         return failure == null ? ResultObjectFactory.CreateSuccess(count)
             : ResultObjectFactory.CreateFailure<int>(ResultCode.Failure, $"{failure.Message} (nach {count} Dateien)");
     }
+
+    public const string NotStorableMessage = "Pfad mit | oder Zeilenumbruch passt nicht in den Papierkorb.";
+
+    /// <summary>Liest die Indexzeile genau so zurueck? Sonst laege die Datei ohne Zeile im Papierkorb und waere nicht wiederherstellbar.</summary>
+    public static bool Storable(string path) => Storable(new TrashEntry(Path.GetFileName(path), path, default));
+
+    // ReadIndex trennt an '\n', ParseLine an '|': beides muss die Zeile unveraendert lassen.
+    private static bool Storable(TrashEntry entry) =>
+        Format(entry) is var line && !line.Contains('\n') && ParseLine(line) is { } back && back.Name == entry.Name && back.OriginalPath == entry.OriginalPath;
 
     /// <summary>name|urspruenglicher Pfad|UTC-Zeit (ISO 8601); defekte Zeilen null.</summary>
     internal static TrashEntry? ParseLine(string line)

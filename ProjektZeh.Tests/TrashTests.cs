@@ -59,6 +59,24 @@ public sealed class TrashTests
     }
 
     [TestMethod]
+    public void Put_PathWithoutRoundTrip_Rejected_NoIndexLine()
+    {
+        // Die Pruefung laeuft vor dem Verschieben; die Dateien muessen dafuer nicht existieren (Windows kennt | und \n nicht im Namen).
+        var trash = Open();
+        Assert.IsTrue(trash.Put(Write("a.txt")).IsOK());
+        foreach (string name in new[] { "a|b.txt", "a\nb.txt" })
+        {
+            string path = Path.Combine(home, name);
+            Assert.IsFalse(Trash.Storable(path), name);
+            var put = trash.Put(path);
+            Assert.AreEqual(ResultCode.InvalidArgument, put.Code, name);
+            Assert.AreEqual(Trash.NotStorableMessage, put.Message);
+        }
+        Assert.IsTrue(Trash.Storable(Path.Combine(home, "a (2).txt")));
+        Assert.AreEqual(1, File.ReadAllText(Index).Count(c => c == '\n'), "Nur die Zeile von a.txt.");
+    }
+
+    [TestMethod]
     public void Put_SameNameTwice_SecondGetsFreeName()
     {
         var trash = Open();

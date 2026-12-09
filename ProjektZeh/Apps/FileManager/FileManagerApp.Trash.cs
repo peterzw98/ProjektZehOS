@@ -29,7 +29,8 @@ internal sealed partial class FileManagerApp
     /// <summary>Auf dem Worker: der Papierkorb als Ansicht seines Index (ohne index.txt und verwaiste Dateien); null an anderen Orten.</summary>
     private ResultObject<DirectoryView>? FetchTrash(Trash? trash, string destination)
     {
-        if (trash == null || !string.Equals(Path.TrimEndingDirectorySeparator(destination), trash.Directory, StringComparison.Ordinal)) return null;
+        // Leer bleibt leer (meldet der Dienst). Normalisiert: "home//.Papierkorb" oder "home/./.Papierkorb" zeigt sonst den rohen Ordner samt index.txt.
+        if (trash == null || !Path.IsPathRooted(destination) || !string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination)), Path.GetFullPath(trash.Directory), StringComparison.Ordinal)) return null;
         var listed = trash.List();
         if (!listed.IsOK()) return ResultObjectFactory.CreateFailure<DirectoryView>(listed.Status);
         var found = listed.Value!;
@@ -62,10 +63,24 @@ internal sealed partial class FileManagerApp
             AskDeleteFromTrash(entry);
             return true;
         }
+        string title = Path.GetFileName(entry.Path);
+        // Ein anders geschriebener Pfad (auf FAT auch Gross/Klein) zeigt den rohen Ordner; sein Index bleibt trotzdem stehen.
+        if (!entry.IsDirectory && string.Equals(title, Trash.IndexName, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(Path.GetFileName(Path.GetDirectoryName(entry.Path)), Trash.FolderName, StringComparison.OrdinalIgnoreCase))
+        {
+            status = "Der Index des Papierkorbs laesst sich nicht loeschen.";
+            return true;
+        }
         // Die zweite Stufe einer Umschalt+Entf-Rueckfrage bestaetigt, auch ohne Umschalt.
         if (shift || entry.IsDirectory || string.Equals(pendingDelete, entry.Path, StringComparison.Ordinal)) return false;
         if (CurrentTrash is not { } trash || !trash.Covers(entry.Path)) return false;
-        string title = Path.GetFileName(entry.Path);
+        if (!Trash.Storable(entry.Path))
+        {
+            // Erste Stufe der bisherigen Rueckfrage; das zweite Loeschen derselben Datei loescht endgueltig.
+            pendingDelete = entry.Path;
+            status = $"{Trash.NotStorableMessage} \"{title}\" endgueltig loeschen? Erneut Loeschen waehlen.";
+            return true;
+        }
         // Scheitert Put, meldet Write den Fehler; ersatzweise endgueltig loeschen waere Datenverlust ohne Rueckfrage.
         Write($"Lege {title} in den Papierkorb ...", "In den Papierkorb gelegt: " + title, () => trash.Put(entry.Path));
         return true;
