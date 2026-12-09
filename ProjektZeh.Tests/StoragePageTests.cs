@@ -56,6 +56,24 @@ public sealed class StoragePageTests
         return app;
     }
 
+    [TestMethod]
+    [DataRow(1006, 655)]
+    [DataRow(1198, 780)]
+    public void ButtonLabelsFit(int width, int height)
+    {
+        var app = App(Services(admin));
+        app.Resize(width, height);
+        var page = app.PageOf<StoragePage>();
+        int right = 0;
+        foreach (var button in new[] { page.mount, page.unmount, page.refresh })
+        {
+            var b = button.Bounds;
+            Assert.IsTrue(button.Label.Length * Golden.Painter().GlyphWidth <= b.Width - 16, $"{button.Label} ist bei {width} abgeschnitten ({b.Width} px).");
+            Assert.IsTrue(b.X >= right && b.X + b.Width <= width - 24, $"{b}");
+            right = b.X + b.Width;
+        }
+    }
+
     private static void Click(SettingsApp app, UiControl control)
     {
         var b = control.Bounds;

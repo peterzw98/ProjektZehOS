@@ -138,15 +138,28 @@ internal sealed class PersonalizationPage : SettingsPage
         int swatchTop = top + control + 16 + line;
         int swatch = Math.Min(control, (inner - 5 * 12) / accents.Length);
         for (int index = 0; index < accents.Length; index++) accents[index].Bounds = new(left + index * (swatch + 12), swatchTop, swatch, swatch);
-        int cell = Math.Min(PreviewWidth, (inner - 3 * 16) / wallpapers.Length);
-        int buttonTop = swatchTop + swatch + 16 + line + cell * PreviewHeight / PreviewWidth + 8;
-        for (int index = 0; index < wallpapers.Length; index++) wallpapers[index].Bounds = new(left + index * (cell + 16), buttonTop, cell, control);
+        // Die Hoehe der Vorschauen folgt aus der Knopfbreite, deshalb erst die Breiten, dann die Zeile.
+        UiLayout.ButtonRow(new(left, 0, inner, control), 16, PreviewWidth, painter, wallpapers);
+        int buttonTop = swatchTop + swatch + 16 + line + NarrowestWallpaper() * PreviewHeight / PreviewWidth + 8;
+        foreach (var button in wallpapers) button.Bounds = button.Bounds with { Y = buttonTop };
         int imageTop = buttonTop + control + 16 + line;
-        int button = Math.Min(160, inner / 3);
-        int buttons = browse == null ? button + 12 : 2 * (button + 12);
-        imagePath.Bounds = new(left, imageTop, Math.Max(1, inner - buttons), control);
-        if (browse != null) browse.Bounds = new(left + inner - 2 * button - 12, imageTop, button, control);
-        loadImage.Bounds = new(left + inner - button, imageTop, button, control);
+        int next = left + inner - UiLayout.ButtonWidth(loadImage, painter, inner / 3);
+        loadImage.Bounds = new(next, imageTop, left + inner - next, control);
+        if (browse != null)
+        {
+            int button = UiLayout.ButtonWidth(browse, painter, inner / 3);
+            next -= button + 12;
+            browse.Bounds = new(next, imageTop, button, control);
+        }
+        imagePath.Bounds = new(left, imageTop, Math.Max(1, next - 12 - left), control);
+    }
+
+    // Alle Vorschauen sind gleich gross, auch wenn die Knoepfe darunter verschieden breit sind.
+    private int NarrowestWallpaper()
+    {
+        int width = PreviewWidth;
+        foreach (var button in wallpapers) width = Math.Min(width, button.Bounds.Width);
+        return width;
     }
 
     public override void Draw(PixelSurface surface, UiPainter painter, int x, int y, UiRect area, bool active)
@@ -158,12 +171,13 @@ internal sealed class PersonalizationPage : SettingsPage
         dark.Draw(surface, painter, x, y, active);
         painter.Text(surface, "Akzentfarbe: " + UiPainter.AccentNames[preferences.Settings.Accent], left, y + accents[0].Bounds.Y - line, inner, UiPainter.Secondary);
         foreach (var button in accents) button.Draw(surface, painter, x, y, active);
-        painter.Text(surface, "Hintergrund", left, y + wallpapers[0].Bounds.Y - previewHeight - 8 - line, inner, UiPainter.Secondary);
+        // Vor der Ueberschrift: Sie steht ueber den Vorschauen und braucht deren Hoehe schon im ersten Bild.
         PreparePreviews();
+        painter.Text(surface, "Hintergrund", left, y + wallpapers[0].Bounds.Y - previewHeight - 8 - line, inner, UiPainter.Secondary);
         for (int index = 0; index < wallpapers.Length; index++)
         {
             var bounds = wallpapers[index].Bounds;
-            surface.DrawPixels(previews[index], x + bounds.X, y + bounds.Y - previewHeight - 8, previewWidth, previewHeight);
+            surface.DrawPixels(previews[index], x + bounds.X + (bounds.Width - previewWidth) / 2, y + bounds.Y - previewHeight - 8, previewWidth, previewHeight);
             wallpapers[index].Draw(surface, painter, x, y, active);
         }
         painter.Text(surface, "Eigenes Bild (BMP, 24/32 Bit, max. 4 Megapixel, 16 MiB)", left, y + imagePath.Bounds.Y - line, inner, UiPainter.Secondary);
@@ -177,7 +191,7 @@ internal sealed class PersonalizationPage : SettingsPage
     // Vorschauen nur bei Theme-/Groessenwechsel neu berechnen, nicht pro Bild.
     private void PreparePreviews()
     {
-        int targetWidth = Math.Min(PreviewWidth, wallpapers[0].Bounds.Width);
+        int targetWidth = NarrowestWallpaper();
         int targetHeight = targetWidth * PreviewHeight / PreviewWidth;
         if (previewRevision == preferences.Revision && targetWidth == previewWidth && previews[0] != null) return;
         previewWidth = targetWidth;
