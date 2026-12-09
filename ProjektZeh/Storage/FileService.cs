@@ -239,11 +239,12 @@ internal sealed class FileService
 
     /// <summary>
     /// Liest eine Textdatei und schliesst sie anschliessend. Mit <paramref name="allowMissing"/> liefert eine fehlende
-    /// Datei Erfolg ohne Wert; alle anderen Fehler, auch ein fehlendes Verzeichnis, bleiben Fehler.
+    /// Datei Erfolg ohne Wert; alle anderen Fehler, auch ein fehlendes Verzeichnis, bleiben Fehler, ausser mit
+    /// <paramref name="allowMissingDirectory"/> (nur wo ein fehlender Ordner wie "keine Datei" gelten darf, nicht fuer Sicherheitsdaten).
     /// </summary>
-    public ResultObject<string> ReadText(string? path, bool allowMissing = false, int maximumLength = MaximumTextLength) => StorageLock.Run(() => ReadTextStorageLocked(path, allowMissing, maximumLength));
+    public ResultObject<string> ReadText(string? path, bool allowMissing = false, int maximumLength = MaximumTextLength, bool allowMissingDirectory = false) => StorageLock.Run(() => ReadTextStorageLocked(path, allowMissing, maximumLength, allowMissingDirectory));
 
-    private ResultObject<string> ReadTextStorageLocked(string? path, bool allowMissing, int maximumLength)
+    private ResultObject<string> ReadTextStorageLocked(string? path, bool allowMissing, int maximumLength, bool allowMissingDirectory)
     {
         operationToken.ThrowIfCancellationRequested();
         var resolved = ResolvePath(path, creating: allowMissing);
@@ -270,7 +271,7 @@ internal sealed class FileService
                 ? ResultObjectFactory.CreateFailure<string>(TextTooLarge(maximumLength))
                 : ResultObjectFactory.CreateSuccess(text);
         }
-        catch (Exception exception) when (allowMissing && exception is FileNotFoundException or DirectoryNotFoundException)
+        catch (Exception exception) when (allowMissing && (exception is FileNotFoundException || allowMissingDirectory && exception is DirectoryNotFoundException))
         {
             return ResultObjectFactory.CreateSuccess<string>(null);
         }

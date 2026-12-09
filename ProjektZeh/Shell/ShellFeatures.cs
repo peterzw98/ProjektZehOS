@@ -351,7 +351,7 @@ internal sealed partial class ShellService
     private ResultObject<Dictionary<string, string[]>> ReadAliasFile(string path, List<string>? others, out bool overflow)
     {
         overflow = false;
-        var read = files!.ReadText(path, allowMissing: true);
+        var read = files!.ReadText(path, allowMissing: true, allowMissingDirectory: true);
         if (!read.IsOK()) return ResultObjectFactory.CreateFailure<Dictionary<string, string[]>>(read.Status);
         var saved = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
         int valid = 0;
