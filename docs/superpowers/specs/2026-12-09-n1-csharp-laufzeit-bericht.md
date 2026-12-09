@@ -3,7 +3,7 @@
 Stand: 2026-12-09, Experiment-Branch `experiment/n1-csharp-laufzeit` (Probe `experiments/Csharp.AotProbe/`), Kernel `origin/master` @ `0e18a3c9f`
 (Bau `cosmos build`, `ZehOSLinuxRun=true`, Werkzeuge 3.0.97-zehos.6-smp.24). Gastlauf unter QEMU/KVM.
 **Endstand (Abschnitte 7-9):** Auf unverändertem `origin/master` startet `hello` nicht (`mlock` fehlt, Abschnitte 4/4a, Ausgangslage). Mit Experiment-Kernel (`mlock`/`membarrier` als No-Op,
-`readlink`-Fix für `/proc`) **besteht Kriterium 1: alle acht Stufen laufen 3/3 auf smp 1 und smp 4**. Offen: `membarrier`-Korrektheit bei smp 4, `idle` über 60 s, VMware, TCG.
+`readlink`-Fix für `/proc`) **besteht Kriterium 1: alle acht Stufen laufen 3/3 auf smp 1 und smp 4**. Offen: `membarrier`-Korrektheit bei smp 4, `idle` über 60 s, 100-mal-`hello` (Abschnitte 7/9.2), VMware, TCG, `ProcessorCount` 3 bei smp 4, `VmSize` ca. 940 MB gegen 33 GB.
 Abschnitte 1-6 beschreiben die Ausgangslage vor den Folgeversuchen.
 
 ## 1. Baubefehle und Annahmen
@@ -85,7 +85,7 @@ Auf `origin/master` nicht messbar (`hello` lief nicht); Messwerte des Experiment
 | Punkt | Schweregrad |
 | --- | --- |
 | `mlock` (Ausweichpfad von `membarrier`) | letzter Aufruf vor `exit_group(-1)` (Spur 4a); Ursache belegt durch Spur und Gegenprobe (Abschnitt 8: mit `mlock`=0 läuft `hello`) |
-| `membarrier` | `-ENOSYS` reicht nicht nur als Ausweichpfad; `0` genügt für die Probe (Abschnitt 8); Korrektheit bei smp 4 offen |
+| `membarrier` | `-ENOSYS` genügt nicht (die Laufzeit fällt auf `mlock` zurück); `0` genügt für die Probe (Abschnitt 8); Korrektheit bei smp 4 offen |
 | `get_mempolicy` | kommt im Experiment-Lauf nicht vor, nicht nötig (9.3) |
 | `/proc/self/mountinfo`, `/proc/self/cgroup`, `/sys/fs/cgroup/*`, `/sys/devices/system/cpu/*`, `/sys/devices/system/node` | nur weniger genau (Limits, Cache-Größen); `-ENOENT` wird laut Linux-Spur toleriert |
 | `readlink` auf `/proc`, `/proc/self`, `/proc/<pid>` | `ProcessPath` null (Abschnitt 9.1) |
@@ -118,7 +118,7 @@ Lauf: `scripts/test-linux-run.py run`, KVM, je smp 1 und 4, 3 Laeufe.
 
 **Ergebnis:** Mit `mlock`=0 und `membarrier`=0 kommt `hello` durch; es bricht **kein weiterer Syscall**. (Stufe `file`: siehe Abschnitt 9, dort nach `readlink`-Fix 3/3.) GC, 8 Threads mit je GC-Suspension (tkill, Signal), Timer, Ausnahmen laufen auf
 1 und 4 CPUs. Kriterium 1 besteht damit fuer die Stufen hello bis env; `file` kam erst mit Abschnitt 9 dazu. Der Syscall-Rest fuer diese Stufen ist `mlock`-Familie plus `membarrier`.
-`file` scheitert nicht an einem Syscall, sondern an `ProcessPath` = null; vermutlich fehlt dem Probe-Lauf (Buendelstart ohne Programmpfad in der Wurzel, `StartPathOf` in `CosmosLinuxRun.cs`)
+*Überholt, siehe 9.1* (`readlink(/proc)` gab `-ENOENT`, der Pfad war gesetzt). Ursprüngliche Vermutung: `file` scheitert an `ProcessPath` = null; vermutlich fehlt dem Probe-Lauf (Buendelstart ohne Programmpfad in der Wurzel, `StartPathOf` in `CosmosLinuxRun.cs`)
 der Pfad fuer `/proc/self/exe`; **nicht untersucht**, ob die Shell (`run`) ihn setzt, und der Datei-Teil der Stufe (ELF lesen, schreiben) lief nicht.
 
 **Grenzen:** (1) `membarrier=0` ist **kein** Speicher-Barriere; mit QUERY=0 fuehrt die Laufzeit `FlushProcessWriteBuffers` ueber die `mprotect`-Hilfsseite aus. Ob diese Ersatzroute bei 4 CPUs
