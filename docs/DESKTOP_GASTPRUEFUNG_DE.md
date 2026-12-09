@@ -1,8 +1,8 @@
-# Gastprüfliste Desktop-Gruppe (DE, Entwurf)
+# Gastprüfliste Desktop-Gruppe (DE)
 
 Entwurf für Paket DE (#1074) aus `docs/superpowers/plans/2026-12-08-bedienbarkeit-d-desktop.md`, Abschnitt „DE – Handbuch und Gastprüfung“.
-Stand: `feature/bedienbarkeit` @`b4a50428b` (D0–D9, D9b, S6 gemergt). **Nichts davon ist ausgeführt.** Grundlage sind die
-`[FERTIG]`-Meldungen der Pakete D0–D9 vom 9. Dezember (IRC `#first`); was dort „geprüft“ heißt, steht in Spalte „schon belegt“.
+Stand: `feature/bedienbarkeit` @`b4a50428b` (D0–D9, D9b, S6 gemergt). Spalte „schon belegt“ fasst die `[FERTIG]`-Meldungen der Pakete
+D0–D9 vom 9. Dezember (IRC `#first`) zusammen; was die DE-Läufe am 9. Dezember ergeben haben, steht unter [Ergebnisse](#ergebnisse-9-dezember).
 
 ## Umgebung
 
@@ -67,3 +67,86 @@ Ein Gast zur Zeit auf MSI (Slot vom Lead). Was nicht läuft, bleibt im DR-PR als
 
 - Kommen die Win-Tasten in Q nicht an (Nr. 1), bleibt D2 ohne Wirkung; Entscheidung über Ersatzkürzel liegt laut Plan bei Peter.
 - Soll für Rechtsklick/Andocken/Meldungen ein Gastskript entstehen (wiederholbar), oder reicht ein Handlauf mit Bildschirmfotos?
+
+## Ergebnisse (9. Dezember)
+
+Umgebung: MSI, QEMU/KVM (`-cpu qemu64,+rdrand,+rdseed`, 512 MiB, 1 CPU, `-vga std` = 1920 × 1080 bzw. `-vga vmware` = 1024 × 768), Wegwerfplatte
+je Lauf (`create_disk`, nie `.tools/qemu/data-fat32.img`), ISO frisch gebaut (`dotnet build … --no-incremental -warnaserror`, 0 Warnungen/0 Fehler).
+Bedient per QMP (Tasten, Tablet-Klicks, Rechtsklick, Ziehen in zehn Schritten), geprüft per Bildschirmfoto und seriellem Protokoll. Werkzeug: ein
+Handlauf-Treiber außerhalb des Repos (kein wiederholbares Skript). VMware ist nicht geprüft.
+
+### Lauf 1: Q-1080, Admin (ISO von `b4a50428b`)
+
+| Nr. | Ergebnis |
+| --- | --- |
+| 1 | ok: LWin und RWin einzeln öffnen und schließen das Startmenü (QEMU leitet `meta_l`/`meta_r` weiter). |
+| 2 | ok: Bei acht Fenstern bringt das neunte die Meldung, einmal. **Befund F1** (Umbruch mitten im Wort, „Fe/nster“). |
+| 4 | ok: Ziehen an den linken/rechten Rand dockt in die Hälfte, an den oberen Rand maximiert. Ein maximiertes Fenster lässt sich an der Titelleiste nicht ziehen (so gebaut, `WindowManager.cs`, `edges`/`ContentY`); Win+↓ stellt es wieder her. |
+| 5 | ok: Angedocktes Fenster greifen stellt die alte Größe her, waagerecht bleibt es unter dem Zeiger; senkrecht klemmt ein hohes Fenster (Taskmanager) in die Fläche. |
+| 8 | ok: Win+E, Win+D zweimal (zeigen/zurück), Win+I, Win+←/→/↑/↓. Win+E öffnet bei offenem Dateimanager ein zweites Fenster. |
+| 9 | ok: Win+A und Win+E mit Fokus im Editor-Pfadfeld schreiben kein „a“/„e“. |
+| 10 | offen: F11-Vollbild gibt es nur für native Linux-Apps (`NativeWindowApp`); ohne installiertes Paket im Gast nicht prüfbar. |
+| 11 | ok: Alt+F1 öffnet das Startmenü (auch Grundlage aller Skripte). |
+| 12 | ok (1080): Tooltips an Starter, Netz („Verbunden“), Uhr (Datum); verschwinden mit Taste. |
+| 13 | ok: Menüs auf freier Fläche, Desktopsymbol, Starter („Oeffnen“), Fenstersymbol („Minimieren“/„Wiederherstellen“, „Schliessen“) wie Plantabelle D4; „Schliessen“ und „Terminal oeffnen“ wirken. |
+| 14 | ok: Rechtsklick ins Terminal zeigt dessen eigenes Menü; Menü offen + Alt+Tab wechselt ohne Aktion. |
+| 16 | ok (1080): Ausklapper zeigt „Verbunden“, IPv4, Knopf „Netzwerkeinstellungen“; Esc schließt. |
+| 18 | ok: `set_link net0 off` → Fehlermeldung „Netzwerk: Keine Verbindung“ (roter Rand), `on` → „Netzwerk: Verbunden …“ (im Verlauf); beim Start keine Meldung. |
+| 19 | ok (Admin): Verlauf neueste oben, Esc schließt. **Befund F2** (Einträge nach 15 Zeichen abgeschnitten). |
+| 21 | ok (1080): Strg+Alt+P zweimal, Meldung, zwei BMP (6 220 854 Byte) in `home/tester` (Platte nach dem Lauf gelesen). **Befund F3** (Name in UTC). Datei im Dateimanager öffnen: nicht geprüft. |
+| 23 | ok (Admin, erste Anmeldung): Einführung erscheint, Text ohne Wortbruch. **Befund F4** (Knopf „Schliesse“ gekappt). |
+| 25 | ok: Startmenü > „Einfuehrung“ zweimal ergibt ein Fenster. |
+| 26 | ok: Startmenü offen + Esc schließt nur das Menü (kein Wechsel), Kontextmenü offen + F4 wechselt sofort, F4 zurück ohne Reste; Esc ohne Überlagerung wechselt zur Textshell. |
+| 28 | ok: keine `Error`-Zeile im seriellen Protokoll. |
+
+### Lauf 2: Q-1080, Normalbenutzer `nutzer` (ISO von `d812293fb`, mit F1–F4)
+
+Konto in der Textshell angelegt (`user add nutzer user`), `logout`, Anmeldung als `nutzer`, F4.
+
+| Nr. | Ergebnis |
+| --- | --- |
+| 17 | ok: Netz-Ausklapper zeigt Status und IPv4, **kein** Knopf „Netzwerkeinstellungen“. |
+| 19 | ok: Verlauf nach Kontowechsel „Keine Meldungen“ (Admin hatte vorher die Bildschirmfoto-Meldung). |
+| 22 | ok: Strg+Alt+P als `nutzer` legt `home/nutzer/Bildschirmfoto-20261209-065810-2.bmp` an; `home/tester` behält nur das Admin-Foto. Name in Ortszeit (F3 bestätigt). |
+| 23 | ok: Einführung beim ersten Anmelden des neuen Kontos; Knopf „Schliessen“ vollständig (F4 bestätigt). |
+| 24 | ok: Schließen, ab-/anmelden: keine Einführung. Startmenü > „Einfuehrung“, Haken setzen, schließen, ab-/anmelden: erscheint wieder. |
+| 28 | ok: keine `Error`-Zeile. |
+
+### Lauf 3: Q-1024 (`-vga vmware`, startet mit 1024 × 768; ISO `d812293fb`)
+
+| Nr. | Ergebnis |
+| --- | --- |
+| 3 | ok: Editor, Terminal, Dateien, Einstellungen öffnen (Dateien/Einstellungen füllen die Fläche); keine „zu klein“-Meldung nötig. |
+| 6 | ok: Win+← auf den Editor dockt nicht (DE9), Fenster unverändert; das Terminal dockt. |
+| 7 | offen: 1920 umgestellt, Editor links/Terminal rechts angedockt, zurück auf 1024; der Zustand danach ist durch einen Bedienfehler im Handlauf (zweites Win+↓) nicht belegt. |
+| 12 | ok: Uhr-Tooltip am rechten Rand vollständig („Mittwoch, 9. Dezember 2026“). |
+| 13, 15 | ok: Menü auf freier Fläche unten rechts klappt nach links/oben und bleibt sichtbar. |
+| 16 | ok: Ausklapper vollständig sichtbar. |
+| 20 | ok: „Netzwerk: Keine Verbindung“ unten rechts, an Leerzeichen umbrochen (F1 bestätigt). Ein Tooltip des Netzsymbols überdeckt kurz die zweite Zeile (kosmetisch, nicht behoben). |
+| 23 | ok (Admin): Einführung mit 16 × 32-Schrift; der letzte Absatz liegt unter dem Rand und ist nur per Rollen sichtbar. |
+| 28 | ok: keine `Error`-Zeile. |
+
+Abweichung vom Plan: Bei 1024 × 768 bleibt die Schrift 16 × 32 (Plan nahm 8 × 16 an). Nebenbefund außerhalb D: Einstellungen > Benutzer kappt bei 1024 × 768
+den Knopf „Rolle aendern“ („Rolle aende“, S2; an SE gemeldet, hier nicht geändert).
+
+### Lauf 4: Q-REC (`scripts/test-desktop-guest.py --recovery`)
+
+- ISO von `b4a50428b`: bootet bis „Textshell ist bereit.“, `shutdown` ok, aber **Fehlschlag** durch eine unerwartete Error-Zeile
+  `Error Network: Netzwerkeinstellungen: cause='RootNotMountPoint'` (**Befund F5**, aus S0: `Kernel.cs` lädt die Netzwerkeinstellungen auch ohne Datenplatte).
+- Mit Fix F5: siehe Tabelle unten.
+
+### Befunde und Fixes (Branch `feature/bedienbarkeit-de`)
+
+| Befund | Paket | Fehler | Fix, Test |
+| --- | --- | --- | --- |
+| F1 | D7 | Meldungen brechen nach fester Zeichenzahl um, auch mitten im Wort („Fe/nster“, „gespei/chert“). | `DesktopNotices.Lines` bricht an Leerzeichen um; `DesktopNoticesTests.Lines_BreakAtSpaces_LongWordCut`. |
+| F2 | D7 | Verlauf hinter der Uhr: jeder Eintrag einzeilig, bei 16-px-Glyphen nur 15 Zeichen („Netzwerk: Verbu“). | Einträge umbrechen, Uhrzeit nur in der ersten Zeile; `History_LongEntry_WrapsIntoSecondRow` (ohne Fix 62 statt 126 px). |
+| F3 | D8 | Bildschirmfoto-Name in UTC (`…-055153-…` bei Uhr 06:51). | `LocalTime.FromUtc` wie die Uhr; `DesktopScreenshotTests` erwarten 04:04:05 MEZ (ohne Fix zwei Fehlschläge). |
+| F4 | D9 | Knopf „Schliessen“ der Einführung fest 160 px, bei 16-px-Glyphen „Schliesse“. | Breite nach Beschriftung wie `UiConfirm`; `IntroTests.CloseButton_FitsLabel_With16pxGlyphs`. |
+| F5 | S0 | Ohne Datenplatte (Recovery, `--nodisk`) schreibt der Boot `Error Network: Netzwerkeinstellungen: … RootNotMountPoint`; `test-desktop-guest.py --recovery` scheitert daran. | `Kernel.cs` lädt beim Boot nur bei eingebundener Platte (danach lädt `OnStorageChanged`). Kernel ist nicht im Hostbuild; Test ist der Recovery-Gastlauf. |
+
+### Nicht geprüft
+
+VMware (Lauf 5, alle V-Zeilen); Nr. 7 (s. o.); Nr. 10 (kein natives Vollbild ohne Paket); Nr. 21 „Datei im Dateimanager öffnen“; Rechtsklick-Menüs als Normalbenutzer;
+Recovery mit Anzeigeänderung.
+
