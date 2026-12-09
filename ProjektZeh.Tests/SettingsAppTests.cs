@@ -232,9 +232,9 @@ public sealed class SettingsAppTests
     public void Settings_HiddenPages_NotInSidebar()
     {
         var (app, _) = CreateApp();
-        CollectionAssert.AreEqual(new[] { "anzeige", "personalisierung", "ton" }, app.SidebarIds(), "Ohne Konto und ohne Administrator nur die drei Seiten.");
+        CollectionAssert.AreEqual(new[] { "anzeige", "personalisierung", "ton", "kuerzel" }, app.SidebarIds(), "Ohne Konto und ohne Administrator nur diese Seiten (Tastenkuerzel braucht keinen Dienst).");
         var withKonto = new SettingsApp(Golden.Painter(), new DesktopPreferences(new FileService(root)), null, () => 0, new SettingsServices { Konto = Konto() });
-        CollectionAssert.AreEqual(new[] { "konto", "anzeige", "personalisierung", "ton" }, withKonto.SidebarIds());
+        CollectionAssert.AreEqual(new[] { "konto", "anzeige", "personalisierung", "ton", "kuerzel" }, withKonto.SidebarIds());
     }
 
     [TestMethod]
