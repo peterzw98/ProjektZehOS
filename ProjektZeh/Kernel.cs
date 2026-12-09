@@ -750,7 +750,8 @@ public sealed class Kernel : Sys.Kernel
         accounts.SetupWindowOpen = true;
         var security = accounts.Load();
         accounts.SetupWindowOpen = false;
-        var network = networkPreferences?.Load();
+        // Ohne Datenplatte (Recovery, Fehlstart) gibt es keine Einstellungsdatei: Standard ohne Error-Zeile; nach dem Einbinden laedt OnStorageChanged sie (DE).
+        var network = accounts.IsDataMounted() ? networkPreferences?.Load() : null;
         if (network is { } loaded && !loaded.IsOK()) systemLog.Error("Network", "Netzwerkeinstellungen: " + loaded.Message);
         if (ReportRenameNotice() is { } renameNotice) output.WriteLine("WARNUNG Konten: " + renameNotice);
 #if ZEHOS_GPT_GUEST_PROBE

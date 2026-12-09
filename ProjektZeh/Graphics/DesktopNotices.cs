@@ -97,25 +97,54 @@ internal sealed class DesktopNotices
         int left = Math.Max(0, width - BoxWidth - Margin), bottom = clock.Y - 8, perLine = (BoxWidth - 2 * Pad) / painter.GlyphWidth;
         if (historyOpen)
         {
-            int rowHeight = painter.GlyphHeight + 6, rows = Math.Max(1, history.Count), boxHeight = rows * rowHeight + 2 * Pad;
+            // Eintraege umbrechen statt nach gut 15 Zeichen abzuschneiden (DE, 16-px-Glyphen); Uhrzeit nur in der ersten Zeile.
+            int textWidth = BoxWidth - 2 * Pad - 6 * painter.GlyphWidth, gap = 6, rows = 0;
+            var wrapped = new List<string>[history.Count];
+            for (int index = 0; index < history.Count; index++)
+            {
+                wrapped[index] = Lines(history[index].Text, textWidth / painter.GlyphWidth);
+                rows += wrapped[index].Count;
+            }
+            int boxHeight = Math.Max(1, rows) * painter.GlyphHeight + history.Count * gap + 2 * Pad;
             int top = Math.Max(0, bottom - boxHeight);
             UiPainter.RoundFrame(surface, left, top, BoxWidth, boxHeight, 10, 1, UiPainter.Border, UiPainter.Background);
             if (history.Count == 0) painter.Text(surface, "Keine Meldungen", left + Pad, top + Pad, BoxWidth - 2 * Pad, UiPainter.Muted);
+            int y = top + Pad;
             for (int index = 0; index < history.Count; index++)
             {
-                var (time, text) = history[index];
-                int y = top + Pad + index * rowHeight;
-                painter.Text(surface, time, left + Pad, y, 6 * painter.GlyphWidth, UiPainter.Muted);
-                painter.Text(surface, text, left + Pad + 6 * painter.GlyphWidth, y, BoxWidth - 2 * Pad - 6 * painter.GlyphWidth);
+                painter.Text(surface, history[index].Time, left + Pad, y, 6 * painter.GlyphWidth, UiPainter.Muted);
+                foreach (string line in wrapped[index])
+                {
+                    painter.Text(surface, line, left + Pad + 6 * painter.GlyphWidth, y, textWidth);
+                    y += painter.GlyphHeight;
+                }
+                y += gap;
             }
             bottom = top - 8;
         }
         if (current is not { } notice) return;
-        int lines = Math.Max(1, (notice.Text.Length + perLine - 1) / perLine), height2 = lines * painter.GlyphHeight + 24;
+        var lines = Lines(notice.Text, perLine);
+        int height2 = lines.Count * painter.GlyphHeight + 24;
         int noticeTop = Math.Max(0, bottom - height2);
         UiPainter.RoundFrame(surface, left, noticeTop, BoxWidth, height2, 10, 1, notice.Error ? UiPainter.Danger : UiPainter.Border, UiPainter.Background);
-        for (int line = 0; line < lines; line++)
-            painter.Text(surface, notice.Text.AsSpan(line * perLine, Math.Min(perLine, notice.Text.Length - line * perLine)),
-                left + Pad, noticeTop + Pad + line * painter.GlyphHeight, BoxWidth - 2 * Pad);
+        for (int line = 0; line < lines.Count; line++)
+            painter.Text(surface, lines[line], left + Pad, noticeTop + Pad + line * painter.GlyphHeight, BoxWidth - 2 * Pad);
+    }
+
+    /// <summary>Bricht an Leerzeichen um; ein Wort laenger als eine Zeile wird hart geteilt.</summary>
+    internal static List<string> Lines(string text, int perLine)
+    {
+        perLine = Math.Max(1, perLine);
+        var result = new List<string>();
+        string rest = text;
+        while (rest.Length > perLine)
+        {
+            int cut = rest.LastIndexOf(' ', perLine);
+            if (cut <= 0) cut = perLine;
+            result.Add(rest[..cut]);
+            rest = rest[cut..].TrimStart();
+        }
+        result.Add(rest);
+        return result;
     }
 }
