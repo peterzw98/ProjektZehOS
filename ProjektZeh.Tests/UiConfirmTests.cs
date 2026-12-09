@@ -230,6 +230,17 @@ public sealed class UiConfirmTests
     }
 
     [TestMethod]
+    public void LargeFont_LongConfirmLabelIsNotCut()
+    {
+        // S2: "Rolle aendern" (13 Zeichen) passte mit 16-px-Glyphen nicht in 160 px und wurde zu "Rolle aen" gekappt.
+        var confirm = new UiConfirm(Painter(16, 32));
+        confirm.Ask("Rolle aendern", "Text", "Rolle aendern", () => { }, danger: true);
+        var pixels = Draw(confirm);
+        Assert.AreEqual(13 * 16 * 32, pixels.Count(pixel => pixel == UiPainter.Danger));
+        Assert.IsTrue(confirm.Card.Width >= 2 * (13 * 16 + 32) + UiLayout.Gap + 40);
+    }
+
+    [TestMethod]
     public void NarrowWindow_CardShrinksToWidthMinus32()
     {
         var (confirm, _) = Open();
