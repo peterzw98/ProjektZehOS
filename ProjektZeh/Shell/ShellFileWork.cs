@@ -182,7 +182,7 @@ internal sealed partial class ShellService
             if (queuedLines.Count == 0) next?.Invoke();
         }
         // Unter dem Pager warten die Zeilen, bis er geschlossen ist; nach exit schliesst das Fenster.
-        while (queuedLines.Count > 0 && fileJob is not { IsBusy: true } && PagerText == null && !ExitRequested && TryLoadAliases(queuedLines.Peek().Text, output))
+        while (queuedLines.Count > 0 && fileJob is not { IsBusy: true } && PagerText == null && !ExitRequested && TryLoadAliases(queuedLines.Peek().Text, output, queued: true))
         {
             var (line, echo) = queuedLines.Dequeue();
             if (queuedLines.Count == 0) queueClosed = queueOpensPager = false;

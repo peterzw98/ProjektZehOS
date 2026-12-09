@@ -598,24 +598,45 @@ public sealed class ShellFileWorkTests : IDisposable
     }
 
     [TestMethod]
-    public void FirstAliasCommandCanWaitWithoutBlockingTheShell()
+    public void AliasListAndUnaliasAreRejectedWhileAliasesAreNotLoaded()
+    {
+        var identity = new UserSession("u1", "anna", false, directory);
+        var own = new ShellService([], files: new FileService(directory, session: identity), fileTasks: tasks);
+        File.WriteAllText(Path.Combine(directory, ".aliases"), "a=echo beleg\n");
+        var output = new Output();
+        ResultErr? list = null, remove = null;
+        var blocker = new Thread(() => StorageLock.Run(() => { started.Set(); release.Wait(); })) { IsBackground = true };
+        blocker.Start();
+        try
+        {
+            Assert.IsTrue(started.Wait(5000));
+            var input = new Thread(() => { list = own.ExecuteLine("alias", output); remove = own.ExecuteLine("unalias a", output); }) { IsBackground = true };
+            input.Start();
+            Assert.IsTrue(input.Join(1000));
+        }
+        finally { release.Set(); blocker.Join(); }
+        Assert.IsFalse(list!.IsOK());
+        Assert.IsFalse(remove!.IsOK());
+        StringAssert.Contains(list!.Message, "geladen");
+    }
+
+    [TestMethod]
+    public void FirstLineRunsUnaliasedWhenStorageLockIsHeldAndAliasesLoadLater()
     {
         var identity = new UserSession("u1", "anna", false, directory);
         var withHome = new FileService(directory, session: identity);
         File.WriteAllText(Path.Combine(directory, ".aliases"), "a=echo beleg\n");
         var own = new ShellService([], files: withHome, fileTasks: tasks);
         var output = new Output();
-        ResultErr? accepted = null;
         var blocker = new Thread(() => StorageLock.Run(() => { started.Set(); release.Wait(); })) { IsBackground = true };
-        var input = new Thread(() => accepted = own.ExecuteLine("a", output)) { IsBackground = true };
+        var input = new Thread(() => own.ExecuteLine("a", output)) { IsBackground = true };
         blocker.Start();
         try
         {
             Assert.IsTrue(started.Wait(5000));
             input.Start();
-            Assert.IsTrue(input.Join(1000), "Der erste Befehl darf nicht am Dateispeicher warten.");
-            Assert.IsTrue(accepted!.IsOK());
-            Assert.AreEqual("", output.Text);
+            Assert.IsTrue(input.Join(1000), "Die erste Zeile darf nie am Dateispeicher warten.");
+            Assert.IsFalse(own.Poll(output), "Nichts wird vorgemerkt.");
         }
         finally
         {
@@ -623,8 +644,10 @@ public sealed class ShellFileWorkTests : IDisposable
             blocker.Join();
             if (input.IsAlive) input.Join();
         }
-        Assert.IsTrue(own.Poll(output));
-        Assert.AreEqual("beleg\n", output.Text);
+        output.Clear();
+        Assert.IsTrue(own.ExecuteLine("a", output).IsOK());
+        Assert.IsTrue(own.Poll(output) || output.Text.Contains("beleg"));
+        StringAssert.Contains(output.Text, "beleg");
     }
 
     [TestMethod]
