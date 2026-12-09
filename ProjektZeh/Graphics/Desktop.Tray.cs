@@ -31,14 +31,14 @@ internal sealed partial class Desktop
     private void NetworkChanged(NetworkStatus previous, NetworkStatus current) { }
 
     /// <summary>Reset (auch F4/Esc ueber Suspend): Win-Zustand, Tooltip, Kontextmenue und Verlauf.</summary>
-    private void ResetOverlays() { }
+    private void ResetOverlays() { tooltip.Hide(); }
 
     /// <summary>Esc: schliesst offene Ueberlagerungen; true, wenn etwas offen war.</summary>
     private bool CloseOverlays() => false;
 
     /// <summary>Sitzungswechsel: Warteschlange, Verlauf und Tooltip leeren.</summary>
-    private void ClearOverlays() { }
+    private void ClearOverlays() { tooltip.Hide(); }
 
     /// <summary>Meldung, Verlauf, Tooltip und Kontextmenue ueber allem anderen ausser dem Zeiger.</summary>
-    private void RenderOverlays(PixelSurface surface) { }
+    private void RenderOverlays(PixelSurface surface) { tooltip.Draw(surface, width, height); }
 }
