@@ -304,12 +304,13 @@ public sealed partial class PackageIndex2Tests
     }
 
     [TestMethod]
-    public void NormalUser_Available_NoInstallButton()
+    public void NormalUser_NoAvailableTab()
     {
         var app = CatalogApp(administrator: false);
-        OpenAvailable(app);
+        Click(app, app.TabButton(1));
+        Assert.AreEqual(0, app.Tab);
+        Assert.IsNull(app.Catalog, "Normalbenutzer laedt keinen Katalog.");
         Assert.IsNull(app.install);
         Assert.IsNull(app.upgrade);
-        Assert.AreEqual(1, app.catalogList.Count);
     }
 }
