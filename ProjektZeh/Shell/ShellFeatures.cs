@@ -323,9 +323,8 @@ internal sealed partial class ShellService
         var state = aliasState;
         if (state.Loaded) return true;
         if (AliasPath(state) is not string path) return true;
-        StorageLock.Scope scope;
-        if (!runsFilesInBackground) scope = StorageLock.Enter();
-        else if (fileJob!.IsBusy || !StorageLock.TryEnter(out scope)) return false;
+        // Nie auf den StorageLock warten: ohne Sperre laeuft die Zeile unaliased, Loaded bleibt false, das Laden folgt bei der naechsten Zeile.
+        if (!StorageLock.TryEnter(out var scope)) return true;
         using (scope)
         {
             if (AliasPath(state) != path) return false;
