@@ -55,10 +55,10 @@ internal sealed partial class FileManagerApp
     private void CommitNewFile(string target)
     {
         string value = Path.GetFileName(target);
-        // Touch liesse den Inhalt einer vorhandenen Datei still stehen; geprueft gegen die geladene Ansicht, massgeblich bleibt der Dienst.
+        // Touch liesse den Inhalt einer vorhandenen Datei still stehen; geprueft gegen die geladene Ansicht, der Dienst legt mit CreateNew an.
         if (Array.Exists(entries, entry => string.Equals(Leaf(entry), value, files.PathComparison))) { status = "Der Name ist schon vergeben."; return; }
         selectAfterLoad = target;
-        Write("Lege Datei an ...", "Datei angelegt: " + value, () => files.Touch(target));
+        Write("Lege Datei an ...", "Datei angelegt: " + value, () => files.Touch(target, createNew: true));
     }
 
     private void ShowProperties()

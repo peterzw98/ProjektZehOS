@@ -285,6 +285,8 @@ internal sealed partial class FileManagerApp : IApplication
     internal bool ConfirmOpen => confirm.IsOpen;
     /// <summary>Beschriftungen des zuletzt geoeffneten Kontextmenues, fuer Tests.</summary>
     internal string[] MenuLabels { get; private set; } = [];
+    /// <summary>Umriss des offenen Kontextmenues (nach Klemmung), fuer Tests.</summary>
+    internal UiRect MenuBounds => contextMenu.Bounds;
 
     /// <param name="index">Stelle im Verlauf, zu der Zurueck/Vor fuehrt; sonst die angezeigte.</param>
     internal void LoadDirectory(string destination, bool remember, int index = -1)
@@ -408,6 +410,7 @@ internal sealed partial class FileManagerApp : IApplication
 
     private void LoadFailed(ResultErr error)
     {
+        selectAfterLoad = null;
         if (next != null) return;
         status = (outcome + " " + Describe(error)).Trim();
         outcome = "";

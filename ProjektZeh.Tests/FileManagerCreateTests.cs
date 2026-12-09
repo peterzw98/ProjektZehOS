@@ -51,8 +51,8 @@ public sealed class FileManagerCreateTests
         app.Handle(new(InputEventType.PointerDown, X: 300, Y: FirstRowY, Button: PointerButtons.Right));
         int index = Array.IndexOf(app.MenuLabels, label);
         Assert.IsTrue(index >= 0, $"Menue ohne \"{label}\": {string.Join(", ", app.MenuLabels)}");
-        // Das Menue wird in den Fensterinhalt (526 hoch) geschoben: Padding 4, Zeilenhoehe 36.
-        int top = Math.Min(FirstRowY, 526 - (app.MenuLabels.Length * 36 + 8));
+        // Das Menue sitzt nach der Klemmung in den Fensterinhalt bei MenuBounds: Padding 4, Zeilenhoehe 36.
+        int top = app.MenuBounds.Y;
         Click(app, 310, top + 4 + index * 36 + 10);
         app.Update(2000);
     }
