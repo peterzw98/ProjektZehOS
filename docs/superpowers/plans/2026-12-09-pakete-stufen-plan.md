@@ -2,7 +2,7 @@
 
 Stand 9. Dezember 2026. Auftrag Peter (Terminal, 9.12.): aus der Ideensammlung
 [`specs/2026-12-09-pakete-stufen-ueberblick.md`](../specs/2026-12-09-pakete-stufen-ueberblick.md) einen Umsetzungsplan ableiten, der die Arbeit in
-Phasen gliedert und zeigt, was parallel und was nacheinander laufen muss. **Status: Planentwurf, nichts davon ist zur Umsetzung beauftragt.**
+Phasen gliedert und zeigt, was parallel und was nacheinander laufen muss. **Status: Planentwurf mit Entscheidungen vom 9.12. (Abschnitt 6); nichts davon ist zur Umsetzung beauftragt.**
 
 **Codebasis:** PR #1106 (`feature/bedienbarkeit` @ `858507cc2`), im Plan als gemergt vorausgesetzt (Entscheidung Peter, 9.12.). Arbeitsbranches gehen
 nach dem Merge von `master` ab. Gelesen wurde nur; nichts wurde gebaut oder im Gast ausgeführt.
@@ -26,7 +26,8 @@ Phasen:
 1. Der Paketmanager kann zurückrollen, große Pakete wiederaufnehmen und (optional) komprimierte Dateien laden; Pakete lassen sich ohne Git-Branch veröffentlichen.
 2. Der Kernel wird als signiertes Paket in einen zweiten Startplatz geladen; ein Kernel, der nicht hochkommt, wird ohne Zutun durch den vorherigen ersetzt.
 3. Mehrere native Programme laufen gleichzeitig, jedes mit der Identität und den Dateirechten des angemeldeten Kontos.
-4. Desktop und eingebaute Apps laufen als ein signiertes Paket im Ring 3; Textshell, Anmeldung und Recovery bleiben im Kernel.
+4. Desktop und eingebaute Apps laufen als signierte Pakete im Ring 3, jede App als eigener Prozess (E6); Textshell, Anmeldung und Recovery bleiben
+   im Kernel.
 5. Von Stufe 2 nur, was ohne neue Hardwareschnittstellen für Ring 3 geht.
 
 **Nicht-Ziele:** Stufe 4 (Mikrokern), Abkehr von Cosmos, Treiber im Ring 3, Verlagerung des IP-Stacks oder der Dateisysteme für Root und `/data`
@@ -181,29 +182,41 @@ kritischen Pfad und kann vorher fertig sein.
 L1 und L2 warten **nicht** auf G0: Mehrere Programme gleichzeitig und Dateirechte je Prozess nützen auch ohne Desktop-Umzug (heute meldet der zweite
 Start „Es laeuft schon ein Programm“).
 
-## 6. Offene Entscheidungen
+## 6. Entscheidungen
 
-Empfehlungen stammen aus der Recherche; entschieden ist nichts. „Blockiert“ nennt den ersten Block, der ohne Antwort nicht beginnen kann.
+### Entschieden (Peter, Terminal, 9.12.2026)
 
-| Nr. | Frage | Empfehlung | Entscheidet | Blockiert |
+| Nr. | Frage | Entscheidung | Folge |
+| --- | --- | --- | --- |
+| E1 | Rückfall auf den alten Kernel | kleines eigenes UEFI-Programm vor Limine | N4 prüft diese Variante zuerst; zeigt N4, dass sie nicht trägt, geht die Frage zurück an Peter |
+| E3 | Veröffentlichung | Branch `packages` bleibt für Manifeste und Katalog (mit Review); große Dateien gehen direkt auf den Server | P1 baut den Upload nur für Inhaltsdateien und GPL-Quellen; Hosting und Zugang klärt P1 mit Peter und Lars |
+| E7 | Anmeldung, Kennworteingabe, Sperrbildschirm | bleiben im Kernel | Desktop startet erst nach der Anmeldung mit der Identität des Kontos |
+| E8 | .NET SDK im Native-Builder | ja, Version aus `global.json` | D0; für N1 genügt ein lokaler Bau |
+| E9 | Übergang | Desktop bleibt zusätzlich im Kernel bis Tor GD | D4, D6 |
+| E10 | `pkg rollback` im Recovery-Bau | ja, Bestand ohne Netz und ohne Lauf | P5, P4c |
+| E11 | Stufe 2 über Hilfsdienste hinaus | nein | S4 bis S6 bleiben zurückgestellt |
+| E12 | Formatänderungen | einmal `zehos-package 3` mit allem | P0, P0b |
+| E13 | Voller Dateizugriff | eigene Fähigkeit, nur für Pakete des Herausgebers, Prüfung je Zugriff | L2c |
+| E14 | Zweiter Lauf im Nachweis | Wegwerf-Versuch, nur die Befundliste zählt | N3 |
+| E15 | Desktop-Paket im Installer | ja, als Option bei der Installation | D6; Lesart „wählbar im Installer“, bei D6 mit Peter bestätigen |
+| E16 | Audio-Mischer als Prozess | zurückgestellt | S1 ruht |
+| E17 | Terminal im Paket-Desktop | Kernelshell über die Dienstschnittstelle ist Pflicht für Tor GD; natives Terminal (S3) zusätzlich | L3e, D3e |
+| E6 | Prozesse | **ein Prozess je App** (gegen die Empfehlung „ein Prozess“) | siehe Phase D, Abschnitt „Folgen von E6“; N1 misst Speicher und Threads je Prozess |
+| – | Zerlegung von `CosmosLinuxRun.cs` gegenüber Ladybird | erst offene Ladybird-Branches mergen, dann L0 | L0 braucht einen Termin vom Lead der Ladybird-Arbeit |
+
+### Noch offen
+
+| Nr. | Frage | Stand | Entscheidet | Blockiert |
 | --- | --- | --- | --- | --- |
-| E1 | Rückfall: kleines eigenes UEFI-Programm vor Limine, UEFI `BootNext` oder nur Menü? | Vorschalt-Programm (zählt auf der ESP, startet dann Limine); `BootNext` nur, wenn N4 zeigt, dass der Kernel Runtime-Variablen setzen kann | Peter nach N4 | K2 |
-| E2 | Schlüssel für Kernelpakete: Paketschlüssel oder Updateschlüssel? | Updateschlüssel behalten und getrennt lassen; ein kompromittierter Paketschlüssel darf den Kernel nicht ersetzen | Peter | K3 |
-| E3 | Hosting und Upload-Zugang des Paketservers; wer darf hochladen, wo liegen GPL-Quellen? | Upload nur von Projektbenutzern, signiert wird weiter außerhalb des Servers | Peter, Lars | P1 |
-| E4 | Systemdienste: Gerät, Unix-Socket oder Syscalls? | Gerät mit Nachrichten (der Kernel ist der Server; Unix-Namen gelten nur je Lauf) | Peter | L3a |
-| E5 | Fenster fremder Programme: Kernel vermittelt oder Protokoll zwischen Prozessen? Bestimmt auch, ob L1 IPC zwischen Läufen braucht | Kernel vermittelt; vorhandene Pakete sprechen unverändert `/dev/zehos`; kein IPC zwischen Läufen | Peter | L1f, L4c |
-| E6 | Ein Desktop-Prozess mit allen eingebauten Apps oder ein Prozess je App? | ein Prozess; später einzelne Apps (Pong, Einführung) als Probe herauslösen | Peter | D0 |
-| E7 | Bleiben Anmeldung, Kennworteingabe und Sperrbildschirm im Kernel? | ja; der Desktop-Prozess startet erst nach der Anmeldung mit der Identität des Kontos | Peter | L3c, D4 |
-| E8 | .NET SDK im Native-Builder (neue Abhängigkeit, Version, Bezugsweg)? | ja, auf die Version aus `global.json` festgelegt | Peter | N1 für CI, D0 |
-| E9 | Übergang: Desktop zeitweise doppelt (Kernel und Paket) oder harter Schnitt? | doppelt bis Tor GD, dann D6 | Peter | D4 |
-| E10 | `pkg rollback` im Recovery-Bau: Paketdienst dort einschalten (ohne Linux-Lauf) oder nur in der Textshell des Normalbaus? | Bestandsteil ohne Netz und ohne Lauf einschalten | Peter | P4c |
-| E11 | Stufe 2 über Audio und Hilfsdienste hinaus? | nein, siehe Phase S | Peter | S4 bis S6 |
-| E12 | Alle Formatänderungen in einer Version `zehos-package 3` bündeln? | ja: Typ `kernel`, Komprimierungsfeld, neue Fähigkeiten (voller Dateizugriff, Systemdienste, Compositor) und Kennzeichen „Dienst“ zusammen, sonst mehrere Brüche für alte Kernel | Peter | P0 |
-| E13 | Neue Dateifähigkeit für vollen Zugriff nach Kontorechten: Name, wer darf sie bekommen? | eigene Fähigkeit, nur für Pakete des Herausgebers; Prüfung je Zugriff über `FileAccessControl` | Peter | L2c |
-| E14 | N3 als Wegwerf-Versuch oder als erster Teil von L1? | Wegwerf-Versuch; nur die Befundliste zählt | Peter | N3 |
-| E15 | Frische Installation ohne Netz: liefert der Installer das Desktop-Paket mit? | ja, sonst startet ein neu installiertes System ohne Desktop | Peter | D6 |
-| E17 | Terminal im Paket-Desktop: Kernelshell über die Grenze (L3e, D3e) oder natives Terminal mit Programm-Shell (S3)? Ohne eines von beiden hätte ein System nach D6 kein Terminalfenster | L3e als Pflicht für Tor GD; S3 zusätzlich | Peter | D6 |
-| E16 | Lohnt der Audio-Mischer als Prozess (324 Zeilen im Kernel, braucht neue Kernelgeräte)? | zurückstellen, bis Stufe 1 trägt | Peter | S1 |
+| E2 | Schlüssel für Kernelpakete: Paketschlüssel oder Updateschlüssel? | nicht beantwortet; Empfehlung: Updateschlüssel behalten und getrennt lassen | Peter | K3 |
+| E4 | Systemdienste: Gerät mit Nachrichten (A) oder neue Syscalls (C)? | Peter schwankt zwischen A und C; Empfehlung A: Syscalls außerhalb der Linux-Nummern kennt musl nicht, jede Operation erweitert die ABI dauerhaft, und ein Gerät mit Versionsfeld lässt sich im Hosttest prüfen | Peter | L3-0 |
+| E5 | Fenster fremder Programme: Kernel vermittelt (A) oder Protokoll zwischen Prozessen (B)? | Peter neigt zu B als langfristig besser; Empfehlung: mit A beginnen, B als späteren Schritt offenhalten (Begründung unten) | Peter | L1f, L4c |
+
+Zu E5: B ist der Aufbau von Wayland und hält den Kernel auf Dauer kleiner. Es braucht aber IPC zwischen Läufen (Sockets, Dateiübergabe und geteilten
+Speicher über Laufgrenzen, samt Regeln, wer mit wem reden darf), und alle vorhandenen Pakete (SDL3, Ladybird, Doom, `libzehos`) müssten auf das
+neue Protokoll oder eine Übersetzungsschicht umziehen. A ist nicht langsamer, wenn der Kernel die Bildpuffer in den Compositor abbildet statt
+kopiert. A verbaut B nicht: Die Vermittlung in L4c lässt sich später durch ein Protokoll zwischen Prozessen ersetzen, ohne dass D2 neu geschrieben
+wird. Mit E6 (ein Prozess je App) wird jede eingebaute App ein gewöhnliches natives Programm an `/dev/zehos`; das passt ohne Zusatzarbeit zu A.
 
 ## 7. Freigabepunkte
 

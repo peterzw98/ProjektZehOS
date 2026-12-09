@@ -2,7 +2,7 @@
 
 Teil von [Pakete, Stufen 0 bis 3](2026-12-09-pakete-stufen-plan.md). Status: Planentwurf, nicht beauftragt.
 
-**Zweck:** Desktop und eingebaute Apps laufen als ein signiertes Paket im Ring 3. Die ganze Phase beginnt erst nach **Tor G0** und nach dem Merge von
+**Zweck:** Desktop und eingebaute Apps laufen als signierte Pakete im Ring 3, jede App als eigener Prozess (E6). Die ganze Phase beginnt erst nach **Tor G0** und nach dem Merge von
 #1106. Sie geht von C# aus; fällt G0 negativ aus, ist diese Datei neu zu schreiben.
 
 ## Ausgangslage
@@ -32,6 +32,25 @@ Gruppen (gleiche Buchstaben wie die Dienstgruppen L3b bis L3f, damit Server, Fas
 | frei | keine | Pong, Einführung |
 
 Die Einstellungsseiten verteilen sich auf c, d und f; `SettingsServices.cs` hat deshalb einen Besitzer, der die Reihenfolge der Gruppen dort regelt.
+
+## Folgen von E6 (ein Prozess je App)
+
+Peter hat am 9.12. entschieden: jede eingebaute App läuft als eigener Prozess. Das ändert die Blöcke so:
+
+- **Zuschnitt:** Das Desktop-Paket enthält nur den Rahmen (Fensterverwaltung, Taskleiste, Startmenü, Meldungen). Dateimanager, Editor,
+  Einstellungen, Paketverwaltung, Terminal, Taskmanager, Pong und Einführung werden je ein natives Programm, das sein Fenster wie jedes andere Paket
+  über `/dev/zehos` öffnet. Ob jede App ein eigenes Paket ist oder mehrere Programme in einem Paket liegen, legt D0 fest.
+- **D0:** baut mehrere Programme aus gemeinsamen Quellen (`UI/`, `PixelSurface`, Schrift, Client-Bibliothek für die Dienste).
+- **D2:** wird kleiner; es verwaltet nur fremde Fenster (L4c) und zeichnet den Rahmen.
+- **D3:** jede App bindet nur die Stubs ihrer Gruppe ein; die Gruppen b bis f bleiben.
+- **L1:** ist damit harte Voraussetzung für jede zweite geöffnete App, nicht nur für fremde Programme; die Obergrenze für Läufe (L1c) muss den
+  Desktop und alle offenen Apps tragen.
+- **Zu messen in N1, bevor D0 beginnt:** Größe, Speicher im Leerlauf, Startzeit und **Zahl der Threads** eines C#-Prozesses. Jede App bringt ihre
+  eigene .NET-Laufzeit mit (eine gemeinsame gibt es bei NativeAOT nicht); Cosmos hat 512 Threadregister für alle Läufe zusammen.
+- **Über Prozessgrenzen:** Zwischenablage für Text geht über das Gerät (64 KiB); die Datei-Zwischenablage des Dateimanagers und der
+  Auswahl-Dialog des Editors bleiben innerhalb ihrer App. Einstellungen, die der Rahmen sofort übernehmen soll (Farben, Taskleiste), brauchen eine
+  Benachrichtigung über die Dienstschnittstelle (in L3-0 aufnehmen).
+- **Vorteil:** Stürzt eine App ab, bleiben Desktop und andere Apps stehen; einzelne Apps lassen sich getrennt aktualisieren und zurückrollen.
 
 ## Blöcke
 

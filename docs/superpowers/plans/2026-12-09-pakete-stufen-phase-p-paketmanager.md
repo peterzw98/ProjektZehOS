@@ -50,13 +50,16 @@ Teil von [Pakete, Stufen 0 bis 3](2026-12-09-pakete-stufen-plan.md). Status: Pla
 
 ### P1: Veröffentlichen ohne Git-Branch
 
-- **Ziel:** `publish.sh` lädt einen fertigen, signierten Stand nach `releases/<n>` und schaltet `current` um, wie `updater.sh` es heute tut; der
-  Server lehnt Änderungen an schon veröffentlichten Versionen ab; GPL-Quellen liegen daneben, ohne die 100-MB-Grenze von GitHub.
+- **Entschieden (E3):** Der Branch `packages` bleibt für Manifeste, Signaturen und Katalog, mit PR und Review wie bisher. Nur die Inhaltsdateien
+  und GPL-Quellen gehen direkt auf den Server.
+- **Ziel:** `publish.sh` lädt die Inhaltsdateien einer Version auf den Server; `updater.sh` führt Branch und hochgeladene Dateien zu einem Stand
+  zusammen und schaltet `current` erst um, wenn jede im Manifest genannte Datei mit passendem Hash da ist; der Server lehnt Änderungen an schon
+  veröffentlichten Versionen ab.
 - **Bereiche:** `deploy/package-repo/` (Skripte, nginx, README), `scripts/package2.py` nur falls der Katalog anders zusammengestellt wird. Kein
   Kernelcode, solange das Verzeichnislayout bleibt.
 - **Braucht:** E3. Der private Schlüssel bleibt außerhalb des Servers; signiert wird vor dem Upload.
-- **Offen:** Bleibt der Branch `packages` als Archiv und Review-Weg, oder ersetzt der Upload ihn? Wie wird „nur auf ausdrücklichen Auftrag“
-  durchgesetzt, wenn kein PR mehr dazwischen liegt?
+- **Offen:** Hosting und wer den Upload-Zugang hat (Peter, Lars). Der Merge in `packages` bleibt der Moment der Veröffentlichung; ein Upload ohne
+  Merge macht nichts sichtbar.
 - **Abnahmeskizze:** Upload eines Testpakets auf einen Testserver; zweiter Upload derselben Version mit anderem Inhalt wird abgelehnt; `pkg update`
   im Gast sieht den neuen Stand; Zurückschalten auf den vorigen Stand geht.
 - **Parallel:** zu allem; eigene Dateien.

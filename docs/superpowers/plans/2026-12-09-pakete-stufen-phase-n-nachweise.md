@@ -30,7 +30,8 @@ nur N2 baut auf N1 auf.
     ABI-Tabelle nicht belegt.
   - `madvise` ist für die meisten Hinweise ohne Wirkung (`docs/LINUX_ABI.md:43`): gibt der GC Speicher je zurück?
 - **Liefert:** Bericht mit Liste „vorhanden, fehlt, falsch“ je Syscall und Datei, Größe der Binärdatei (mit und ohne `InvariantGlobalization`,
-  `OptimizationPreference=Size`), Startzeit, Speicherbedarf im Leerlauf, Verhalten auf 1 und auf mehreren Kernen.
+  `OptimizationPreference=Size`), Startzeit, Speicherbedarf im Leerlauf, **Zahl der Threads je Prozess** (wegen E6: jede App ist ein eigener
+  Prozess, Cosmos hat 512 Threadregister), Verhalten auf 1 und auf mehreren Kernen.
 - **Abnahmeskizze:** 100 Starts ohne Hänger; ein Lauf mit mindestens 1000 GC-Läufen über mehrere Threads endet mit Code 0; in QEMU und VMware.
 
 ## N2: C#-Fenster mit vorhandenen UI-Quellen

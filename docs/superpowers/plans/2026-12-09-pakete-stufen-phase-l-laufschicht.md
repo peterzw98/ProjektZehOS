@@ -29,6 +29,7 @@ Compositor-Rolle und einen Dienststart. L0 bis L2 nützen auch ohne Desktop-Umzu
 - **Ziel:** die statische Klasse in Dateien nach Aufgaben teilen (Laufverwaltung, Vorbereitung von Home und `/save`, Handler, Speicherbudget,
   Fensteranbindung), **ohne Verhaltensänderung**.
 - **Bereiche:** `Runtime/CosmosLinuxRun*.cs`.
+- **Entschieden:** erst die offenen Ladybird-Branches mergen, dann L0.
 - **Braucht:** Abstimmung mit der laufenden Ladybird-Arbeit (`fix/lb-1039-newtab` vom 9.12., `task/lb-*`): Die Zerlegung verschiebt fast jede
   Zeile der Datei; offene Branches dort müssen vorher gemergt sein oder danach neu aufsetzen.
 - **Abnahmeskizze:** Hosttests und ein Gastlauf mit vorhandenen Paketen (Rechner, Doom, Ladybird) unverändert; der Diff verschiebt nur.
