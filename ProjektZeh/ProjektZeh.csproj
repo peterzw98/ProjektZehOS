@@ -27,6 +27,8 @@
     <DefineConstants Condition="'$(ZehOSNetworkProbe)' == 'true'">$(DefineConstants);ZEHOS_NETWORK_PROBE</DefineConstants>
     <DefineConstants Condition="'$(ZehOSRecovery)' == 'true'">$(DefineConstants);ZEHOS_RECOVERY</DefineConstants>
     <DefineConstants Condition="'$(ZehOSThreadProbe)' == 'true'">$(DefineConstants);ZEHOS_THREAD_PROBE</DefineConstants>
+    <!-- N5: Zstandard-Dekompressor-Versuch, nur Probebau (Experiment-Branch). -->
+    <DefineConstants Condition="'$(ZehOSZstdProbe)' == 'true'">$(DefineConstants);ZEHOS_ZSTD_PROBE</DefineConstants>
     <DefineConstants Condition="'$(ZehOSAudioProbe)' == 'true'">$(DefineConstants);ZEHOS_AUDIO_PROBE</DefineConstants>
     <!-- Nur Diagnose (E5-I): ohne ZehOS-Klassenscheduler laeuft der Upstream-Stride, zum Vergleich der Policies. -->
     <DefineConstants Condition="'$(ZehOSStrideScheduler)' == 'true'">$(DefineConstants);ZEHOS_STRIDE_SCHEDULER</DefineConstants>
@@ -83,6 +85,9 @@
   <!-- Nur fuer die SIMD-Probe: ILC-Befehlssatz ausdruecklich vorgeben (z. B. x86-64-v3, native). Ohne Angabe bleibt der Cosmos-Standard. -->
   <ItemGroup Condition="'$(ZehOSSimdProbe)' == 'true' and '$(ZehOSSimdInstructionSet)' != ''">
     <IlcArg Include="--instruction-set:$(ZehOSSimdInstructionSet)" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(ZehOSZstdProbe)' == 'true' and '$(ZehOSZstdThunkStub)' == 'true'">
+    <GCCProject Include="$(MSBuildThisFileDirectory)Native/ZstdProbe" />
   </ItemGroup>
   <ItemGroup Condition="'$(ZehOSLoadProbe)' == 'true'">
     <AsmFiles Include="$(MSBuildThisFileDirectory)Native/LoadProbe/breakpoints.s" />
@@ -169,6 +174,7 @@
     <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
     <PackageReference Include="Cosmos.Kernel" Version="[$(ZehOSCosmosVersion)]" />
     <PackageReference Include="Cosmos.Kernel.System" Version="[$(ZehOSCosmosVersion)]" />
+    <PackageReference Include="ZstdSharp.Port" Version="0.9.1" Condition="'$(ZehOSZstdProbe)' == 'true'" />
   </ItemGroup>
 
   <ItemGroup>

@@ -806,6 +806,9 @@ public sealed class Kernel : Sys.Kernel
             return;
         }
 #endif
+#if ZEHOS_ZSTD_PROBE
+        CosmosZstdProbe.Run();
+#endif
 #if ZEHOS_AUDIO_PROBE
         CosmosAudioProbe.Run();
 #endif
