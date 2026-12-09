@@ -145,6 +145,7 @@ public sealed class FileManagerJobTests : IDisposable
         var app = Start();
         Click(app, 300, FirstRowY);
         Key(app, PhysicalKey.Delete);
+        Finish(app);
         Hold(In("a"));
         app.LoadDirectory("a", true);
         Reached();
@@ -181,6 +182,7 @@ public sealed class FileManagerJobTests : IDisposable
         var app = Start();
         Click(app, 300, FirstRowY);
         Key(app, PhysicalKey.Delete);
+        Finish(app);
         // Der Dienst steht beim Abbruch schon im neuen Ordner, die Ansicht nicht.
         Hold(In("b"), cancelled: true);
         app.LoadDirectory("b", true);
@@ -299,6 +301,7 @@ public sealed class FileManagerJobTests : IDisposable
 
         Click(app, 300, FirstRowY);
         Key(app, PhysicalKey.Delete);
+        Finish(app);
         Hold(In("a"));
         Key(app, PhysicalKey.Delete);
         Reached();
@@ -397,6 +400,7 @@ public sealed class FileManagerJobTests : IDisposable
         Assert.IsTrue(Directory.Exists(In("a")));
         // Der Fokus steht trotzdem auf der Liste: Neue Tastendruecke fragen nach und loeschen.
         Key(app, PhysicalKey.Delete);
+        Finish(app);
         Key(app, PhysicalKey.Delete);
         Finish(app);
         Assert.IsFalse(Directory.Exists(In("a")));
@@ -408,6 +412,7 @@ public sealed class FileManagerJobTests : IDisposable
         var app = Start();
         Click(app, 300, FirstRowY);
         Key(app, PhysicalKey.Delete);
+        Finish(app);
         Hold(In("a"));
         Key(app, PhysicalKey.Delete);
         Reached();
@@ -416,6 +421,7 @@ public sealed class FileManagerJobTests : IDisposable
         Release(app);
         Assert.AreEqual("Geloescht: a", app.Status);
         Key(app, PhysicalKey.Delete);
+        Finish(app);
         StringAssert.StartsWith(app.Status, "\"c\" wirklich loeschen?");
     }
 
@@ -514,6 +520,7 @@ public sealed class FileManagerJobTests : IDisposable
         // Ein waehrend des Loeschens gewaehltes Ziel ersetzt das Neuladen; das Ergebnis bleibt trotzdem sichtbar.
         Click(app, 300, FirstRowY);
         Key(app, PhysicalKey.Delete);
+        Finish(app);
         Hold(In("c", "y2"));
         Key(app, PhysicalKey.Delete);
         Reached();
@@ -530,6 +537,7 @@ public sealed class FileManagerJobTests : IDisposable
         var app = Start();
         Click(app, 300, FirstRowY);
         Key(app, PhysicalKey.Delete);
+        Finish(app);
         Hold(In("a"));
         Key(app, PhysicalKey.Delete);
         Reached();

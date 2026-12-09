@@ -30,6 +30,7 @@ internal sealed class CosmosSystemFiles(string version, Func<long> elapsedMillis
         "/sys/kernel/components" => SystemInfoSnapshot.Components(Features(), Drivers()),
         "/sys/devices" => SystemInfoSnapshot.Devices(Devices()),
         "/sys/block" => Blocks(),
+        _ when HandbookFiles.Read(path) is { } text => ResultObjectFactory.CreateSuccess(System.Text.Encoding.UTF8.GetBytes(text)),
         _ => ResultObjectFactory.CreateFailure<byte[]>(ResultCode.NotFound, "Keine Systemdatei."),
     };
 

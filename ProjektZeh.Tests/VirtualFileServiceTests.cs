@@ -93,7 +93,7 @@ public sealed class VirtualFileServiceTests
     public void ListVirtualListsDirectoriesFirstAndRejectsFilesAndAnonymous()
     {
         var sys = Service(User).ListVirtual("/sys");
-        CollectionAssert.AreEqual(new[] { new FileEntry("/sys/kernel", true), new FileEntry("/sys/block", false), new FileEntry("/sys/devices", false) }, sys.Value);
+        CollectionAssert.AreEqual(new[] { new FileEntry("/sys/doc", true), new FileEntry("/sys/kernel", true), new FileEntry("/sys/block", false), new FileEntry("/sys/devices", false) }, sys.Value);
         Assert.AreEqual(2, Service(User).ListVirtual("/dev/.").Value!.Length);
         Assert.IsFalse(Service(User).ListVirtual("/proc/version").IsOK());
         Assert.IsFalse(Service(null).ListVirtual("/proc").IsOK());

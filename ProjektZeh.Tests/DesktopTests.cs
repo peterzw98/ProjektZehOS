@@ -398,7 +398,7 @@ public sealed class DesktopTests
         desktop.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Tab));
         desktop.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.End));
         int selected = desktop.MenuSelectedIndex;
-        Assert.AreEqual(9, selected);
+        Assert.AreEqual(10, selected);
         int heightBefore = desktop.MenuListBounds.Height, hintBefore = desktop.MenuHintTop;
         Assert.IsTrue(TileVisible(desktop, selected));
 

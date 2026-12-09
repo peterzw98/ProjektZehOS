@@ -42,6 +42,14 @@ internal sealed class UiList : UiControl
         followSelection = true;
     }
 
+    /// <summary>Eintrag an einer Position (relativ zum Fensterinhalt wie Bounds), -1 ausserhalb der Eintraege; beruecksichtigt den Bildlauf.</summary>
+    public int IndexAt(int x, int y)
+    {
+        if (!Bounds.Contains(x, y) || y < Bounds.Y + 4) return -1;
+        int row = (y - Bounds.Y - 4) / rowHeight;
+        return row < visible && first + row < items.Length ? first + row : -1;
+    }
+
     public override void Handle(InputEvent value)
     {
         if (value.Type == InputEventType.Reset) { clicked = -1; return; }
@@ -55,10 +63,10 @@ internal sealed class UiList : UiControl
         }
         if (value.Type == InputEventType.PointerDown && value.Button == PointerButtons.Left)
         {
-            int row = (value.Y - Bounds.Y - 4) / rowHeight;
-            if (Bounds.Contains(value.X, value.Y) && value.Y >= Bounds.Y + 4 && row < visible && first + row < items.Length)
+            int hit = IndexAt(value.X, value.Y);
+            if (hit >= 0)
             {
-                SelectedIndex = first + row;
+                SelectedIndex = hit;
                 followSelection = true;
                 long now = GetMilliseconds();
                 bool activate = DoubleClick && clicked == SelectedIndex && now >= clickedAt && now - clickedAt <= 450;

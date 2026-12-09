@@ -930,8 +930,10 @@ internal sealed partial class LinuxUserProcess : ILinuxCpuTime, ILinuxProcess, I
             }
         }
 
-        Futexes.Abort();
+        // #990: Erst die Threads hinausschicken, dann wecken (wie Kill, #967). Andersherum kehren poll und futex im Ring 3 sofort zurück, das
+        // Programm ruft sie gleich wieder auf, und die kreisenden Threads hielten exit_group und alle Prozesse des Laufs auf (Gast: bis 127 s).
         OnExit?.Invoke(code);
+        Futexes.Abort();
     }
 
     /// <summary>

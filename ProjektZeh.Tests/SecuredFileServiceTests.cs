@@ -158,14 +158,14 @@ public sealed class SecuredFileServiceTests
             Assert.IsTrue(alice.CreateDirectory("baum/unter").IsOK());
             Assert.IsTrue(alice.WriteText("baum/unter/notiz.txt", "x").IsOK());
             foreach (string path in new[] { "baum", "baum/unter", "baum/unter/notiz.txt" })
-                access.Grant(Path.Combine(root, path), "2", FilePermission.Read);
+                access.Grant(Path.Combine(root, path.Replace('/', Path.DirectorySeparatorChar)), "2", FilePermission.Read);
             var bob = new FileService(root, access: access, session: new UserSession("2", "bob", false, root));
 
             var copied = bob.CopyTree("baum", "kopie");
 
             Assert.AreEqual(3, copied.Value, copied.Status.Message);
             foreach (string path in new[] { "kopie", "kopie/unter", "kopie/unter/notiz.txt" })
-                Assert.IsTrue(access.IsOwner(Path.Combine(root, path), "2"), path);
+                Assert.IsTrue(access.IsOwner(Path.Combine(root, path.Replace('/', Path.DirectorySeparatorChar)), "2"), path);
             Assert.IsTrue(access.IsOwner(Path.Combine(root, "baum", "unter", "notiz.txt"), "1"), "Die Quelle behaelt ihren Eigentuemer.");
         }
         finally { Directory.Delete(root, true); }
