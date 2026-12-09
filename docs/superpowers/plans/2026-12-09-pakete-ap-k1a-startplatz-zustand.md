@@ -49,14 +49,16 @@ end
 | `active` | Platz, den der Bootloader ohne Eingriff startet |
 | `a`, `b` | ZehOS-Version (`Major.Minor.Patch`) des Kernels in diesem Platz, `empty` wenn dort kein Kernel liegt |
 | `trial` | Platz, der gerade zur Probe gestartet wird (nach einem Update), sonst `none` |
-| `tries` | verbleibende Startversuche für `trial`; `0`, wenn `trial=none` |
+| `tries` | verbleibende Startversuche für `trial`; kann nach dem letzten Abzug `0` sein; `0` bei `trial=none` |
 | `rejected` | Version, die zuletzt verworfen wurde (Rückfall), sonst `none`; ein Update auf genau diese Version wird abgelehnt |
 
 Gültigkeitsregeln (jede Verletzung macht die Datei ungültig):
 
 - der Platz in `active` hat eine Version (nicht `empty`)
-- steht in `trial` ein Platz, hat er eine Version und `tries` ist 1 bis 9; bei `trial=none` ist `tries=0`
+- steht in `trial` ein Platz, hat er eine Version und `tries` ist 0 bis 9; bei `trial=none` ist `tries=0`
 - Versionen müssen `UpdateVersion.TryParse` bestehen
+
+**Abweichung nach Lead1-Entscheidung (9.12.2026):** `trial` mit `tries=0` ist gültig. Der Loader zieht den Versuch vor dem Kernelstart ab; nach dem letzten Abzug muss der gestartete Kernel noch `good` markieren können. Bei `trial=none` bleibt `tries=0` vorgeschrieben.
 
 Kernel-Kommandozeile: Jeder Menüeintrag übergibt `zehos.slot=a` beziehungsweise `zehos.slot=b`. Fehlt das Wort (ISO, alte Installation), ist
 der Platz unbekannt.
@@ -156,7 +158,7 @@ namespace ProjektZeh.Update;
 /// <param name="VersionA">ZehOS-Version in Platz A; null, wenn dort kein Kernel liegt.</param>
 /// <param name="VersionB">ZehOS-Version in Platz B; null, wenn dort kein Kernel liegt.</param>
 /// <param name="Trial">Platz, der nach einem Update zur Probe startet; null ohne Probe.</param>
-/// <param name="Tries">Verbleibende Startversuche fuer <paramref name="Trial"/>; 0 ohne Probe.</param>
+/// <param name="Tries">Verbleibende Startversuche fuer <paramref name="Trial"/>; 0 ohne Probe oder nach dem letzten Abzug.</param>
 /// <param name="Rejected">Zuletzt verworfene Version; null, wenn keine.</param>
 internal sealed record BootSlots(char Active, string? VersionA, string? VersionB, char? Trial, int Tries, string? Rejected)
 {
@@ -203,7 +205,7 @@ internal sealed record BootSlots(char Active, string? VersionA, string? VersionB
         char? trialSlot = trial == "none" ? null : trial[0];
         var slots = new BootSlots(active[0], versionA, versionB, trialSlot, left, versionRejected);
         if (slots.VersionOf(slots.Active) == null) return Invalid("aktiver Platz ist leer");
-        if (trialSlot is { } probe ? slots.VersionOf(probe) == null || left == 0 : left != 0) return Invalid("trial und tries passen nicht");
+        if (trialSlot is { } probe ? slots.VersionOf(probe) == null : left != 0) return Invalid("trial und tries passen nicht");
         return ResultObjectFactory.CreateSuccess(slots);
     }
 
@@ -330,6 +332,15 @@ public sealed class BootSlotsTests
     }
 
     [TestMethod]
+    public void ParseAcceptsTrialAfterLastAttemptWasCharged()
+    {
+        const string text = "zehos-slots 1\nactive=a\na=0.9.3\nb=0.10.0\ntrial=b\ntries=0\nrejected=none\nend\n";
+        var parsed = BootSlots.Parse(Bytes(text));
+        Assert.IsTrue(parsed.IsOK(), parsed.Status.Message);
+        Assert.AreEqual(new BootSlots('a', "0.9.3", "0.10.0", 'b', 0, null), parsed.Value);
+    }
+
+    [TestMethod]
     public void HelpersNameSlotsAndPaths()
     {
         Assert.AreEqual("boot/kernel-a.elf", BootSlots.KernelPath('a'));
@@ -358,7 +369,6 @@ public sealed class BootSlotsTests
             Valid.Replace("a=0.9.3", "a=01.9.3"),
             Valid.Replace("a=0.9.3", "a="),
             Valid.Replace("trial=none", "trial=c"),
-            Valid.Replace("trial=none", "trial=b"),                  // Probe ohne Versuche
             Valid.Replace("tries=0", "tries=1"),                     // Versuche ohne Probe
             Valid.Replace("trial=none", "trial=b").Replace("tries=0", "tries=3").Replace("b=0.9.2", "b=empty"),   // Probe auf leerem Platz
             Valid.Replace("tries=0", "tries=10"),

@@ -59,4 +59,19 @@ public sealed class BootOptionsTests
     [DataRow("zehos.tlbtimeout=")]
     [DataRow("zehos.tlbtimeout=5s")]
     public void Parse_InvalidTlbTimeout_IsNull(string line) => Assert.IsNull(BootOptions.Parse(line).TlbTimeoutMs);
+
+    [TestMethod]
+    public void Parse_ReadsSlotAndIgnoresInvalidValues()
+    {
+        Assert.IsNull(BootOptions.Parse(null).Slot);
+        Assert.IsNull(BootOptions.Parse("zehos.cpus=2").Slot);
+        Assert.AreEqual('a', BootOptions.Parse("zehos.slot=a").Slot);
+        Assert.AreEqual('b', BootOptions.Parse("zehos.cpus=2 zehos.slot=b zehos.smt=off").Slot);
+        Assert.AreEqual('b', BootOptions.Parse("zehos.slot=a zehos.slot=b").Slot, "Die letzte gueltige Angabe gilt.");
+        Assert.AreEqual('a', BootOptions.Parse("zehos.slot=a zehos.slot=c").Slot, "Ungueltiges aendert nichts.");
+        Assert.IsNull(BootOptions.Parse("zehos.slot=A").Slot);
+        Assert.IsNull(BootOptions.Parse("zehos.slot=").Slot);
+        Assert.IsNull(BootOptions.Parse("xzehos.slot=a").Slot);
+        Assert.AreEqual(2, BootOptions.Parse("zehos.cpus=2 zehos.slot=b").Cpus, "Andere Schalter bleiben.");
+    }
 }
