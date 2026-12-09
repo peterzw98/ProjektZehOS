@@ -23,6 +23,8 @@ internal sealed class SystemPage : SettingsPage
 
     public override string Id => "system";
     public override string Title => "System";
+    // Ohne Version (Tests, S0-Huelle) bleibt die Seite aus der Leiste.
+    public override bool Visible => services.Version.Length > 0;
     public override IReadOnlyList<UiControl> Controls => controls;
 
     /// <summary>Version (enthaelt schon „ZehOS“), Laufzeit, dann die Zeilen des Kernels.</summary>
@@ -35,7 +37,7 @@ internal sealed class SystemPage : SettingsPage
     }
 
     public override void Layout(UiRect area, UiPainter painter) =>
-        copy.Bounds = new(area.X, area.Y + 16, Math.Min(area.Width, 320), painter.GlyphHeight + 16);
+        copy.Bounds = new(area.X, area.Y + 16, Math.Min(area.Width, copy.Label.Length * painter.GlyphWidth + 24), painter.GlyphHeight + 16);
 
     public override void Refresh(bool active) => copy.Enabled = active;
 
@@ -44,11 +46,30 @@ internal sealed class SystemPage : SettingsPage
         copy.Draw(surface, painter, x, y, active);
         int line = painter.GlyphHeight + 8;
         int top = y + copy.Bounds.Y + copy.Bounds.Height + 16;
-        foreach (string text in Lines())
+        foreach (string text in Wrap(Lines(), Math.Max(1, area.Width / painter.GlyphWidth)))
         {
             if (top + line > y + area.Y + area.Height) break; // shortcut: keine Rollleiste, S1 zeigt nur, was passt
             painter.Text(surface, text, x + area.X, top, area.Width, UiPainter.Foreground);
             top += line;
         }
+    }
+
+    /// <summary>Bricht Zeilen auf hoechstens <paramref name="chars"/> Zeichen, bevorzugt an Leerzeichen.</summary>
+    internal static List<string> Wrap(IEnumerable<string> lines, int chars)
+    {
+        var result = new List<string>();
+        foreach (string text in lines)
+        {
+            string rest = text;
+            while (rest.Length > chars)
+            {
+                int cut = rest.LastIndexOf(' ', chars);
+                if (cut <= 0) cut = chars;
+                result.Add(rest[..cut]);
+                rest = rest[cut..].TrimStart();
+            }
+            result.Add(rest);
+        }
+        return result;
     }
 }
