@@ -101,4 +101,36 @@ public sealed class HandbookTests
         Assert.AreNotEqual(ResultCode.NotFound, write.Code);
         Assert.IsTrue(service.ReadVirtual(HandbookFiles.Directory + "/bedienung.md").Value!.Length > 100);
     }
+
+    [TestMethod]
+    public void Write_IntoVirtualTree_NamesReadOnly_NotMount()
+    {
+        // FE Befund 2: im Gast kam sonst cause='ForeignMount' vom Pfadwaechter; auf dem Host landete nichts unter der Wurzel.
+        var service = Service();
+        foreach (string path in new[] { HandbookFiles.Directory + "/bedienung.md", "/sys/doc/neu.md", "/proc/neu" })
+        {
+            var write = service.WriteText(path, "x");
+            Assert.IsFalse(write.IsOK(), path);
+            StringAssert.StartsWith(write.Message, "cause='VirtualReadOnly'", path);
+            Assert.IsFalse(service.WriteBytes(path, new byte[] { 1 }).IsOK(), path);
+        }
+    }
+
+    [TestMethod]
+    public void Editor_SaveInSysDoc_ShowsReadOnlyMessage_KeepsText()
+    {
+        var painter = new ProjektZeh.UI.UiPainter(new byte[4096], 8, 16);
+        var editor = new TextEditorApp(Service(), painter, HandbookFiles.Directory + "/bedienung.md");
+        editor.Start();
+        Assert.IsTrue(editor.Document.Text.Length > 100);
+        StringAssert.Contains(editor.Status, "Nur lesbar");
+        Assert.IsFalse(editor.Status.Contains("Strg+S", StringComparison.Ordinal), editor.Status);
+        editor.Document.SetText("geaendert");
+        editor.Handle(new(ProjektZeh.Input.InputEventType.KeyDown, KeyCode: (byte)ProjektZeh.Input.PhysicalKey.F2));
+        Assert.AreEqual(TextEditorApp.ReadOnlyMessage, editor.Status);
+        Assert.AreEqual("geaendert", editor.Document.Text);
+        Assert.IsTrue(editor.IsDirty);
+        // Schliessen fragt nach; die Rueckfrage selbst prueft TextEditorJobTests.
+        Assert.IsFalse(editor.RequestClose());
+    }
 }
