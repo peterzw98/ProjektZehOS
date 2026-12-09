@@ -136,6 +136,151 @@ public sealed class FileManagerClipboardTests
         Assert.AreEqual("Nichts zum Einfuegen.", app.Status);
     }
 
+    // Review F3 P2: Scheitert das Verschieben, bleiben Quelle und Ablage; der Benutzer kann es erneut versuchen.
+    [TestMethod]
+    public void Cut_TargetTakenAtMove_SourceAndClipboardStay()
+    {
+        Directory.CreateDirectory(In("ziel"));
+        File.WriteAllText(In("b.txt"), "bleibt");
+        // Ziel entsteht zwischen Auflistung und Verschieben (anderes Fenster, Prozess): MoveFile meldet es erst beim Rename.
+        var app = Start(new FileService(directory, (_, _, _) => throw new IOException("Das Ziel existiert bereits.")));
+        SelectRow(app, 1);
+        Control(app, X);
+        app.LoadDirectory(In("ziel"), true);
+        Control(app, V);
+        Assert.AreEqual("bleibt", File.ReadAllText(In("b.txt")));
+        Assert.AreEqual(0, Directory.GetFileSystemEntries(In("ziel")).Length);
+        StringAssert.Contains(app.Status, "existiert bereits");
+        Assert.IsTrue(FileClipboard.Get(0) is { Cut: true } clip && clip.Path == In("b.txt"), "Der Eintrag bleibt fuer einen zweiten Versuch.");
+    }
+
+    // Gesicherte Wurzel wie in SecuredFileServiceTests: Besitzer "1", alle duerfen lesen und schreiben; "ziel" und "fremd.txt"
+    // gehoeren "1" und sind fuer andere nur lesbar, "eigen" und "b.txt" gehoeren alice.
+    private (FileService Alice, FileAccessControl Access) Secured()
+    {
+        var access = new FileAccessControl(directory);
+        access.Initialize();
+        access.Assign(directory, "1");
+        access.Grant(directory, "*", FilePermission.Read | FilePermission.Write);
+        access.Persist = ResultErr.CreateSuccess;
+        var owner = new FileService(directory, access: access, session: new UserSession("1", "owner", false, directory));
+        Assert.IsTrue(owner.CreateDirectory("ziel").IsOK());
+        Assert.IsTrue(owner.WriteText("fremd.txt", "fremd").IsOK());
+        access.Grant(In("ziel"), "*", FilePermission.Read);
+        access.Grant(In("fremd.txt"), "*", FilePermission.Read);
+        var alice = new FileService(directory, access: access, session: new UserSession("2", "alice", false, directory));
+        Assert.IsTrue(alice.CreateDirectory("eigen").IsOK());
+        Assert.IsTrue(alice.WriteText("b.txt", "meins").IsOK());
+        return (alice, access);
+    }
+
+    private static void SelectNamed(FileManagerApp app, string path)
+    {
+        for (int row = 0; row < 6; row++)
+        {
+            SelectRow(app, row);
+            if (app.SelectedPath == path) return;
+        }
+        Assert.Fail("Nicht in der Liste: " + path);
+    }
+
+    [TestMethod]
+    public void Cut_IntoReadOnlyFolder_Denied_SourceAndClipboardStay()
+    {
+        var (alice, access) = Secured();
+        var app = Start(alice);
+        SelectNamed(app, In("b.txt"));
+        Control(app, X);
+        app.LoadDirectory(In("ziel"), true);
+        Control(app, V);
+        Assert.AreEqual("meins", File.ReadAllText(In("b.txt")));
+        Assert.AreEqual(0, Directory.GetFileSystemEntries(In("ziel")).Length);
+        Assert.IsFalse(access.Contains(In("ziel", "b.txt")), "Kein Rechteeintrag ohne Datei.");
+        StringAssert.Contains(app.Status, "Zugriff verweigert");
+        Assert.IsNotNull(FileClipboard.Get(alice.Session!.Generation));
+    }
+
+    [TestMethod]
+    public void Cut_ReadOnlySource_Denied_SourceAndClipboardStay()
+    {
+        var (alice, access) = Secured();
+        var app = Start(alice);
+        SelectNamed(app, In("fremd.txt"));
+        Control(app, X);
+        app.LoadDirectory(In("eigen"), true);
+        Control(app, V);
+        Assert.AreEqual("fremd", File.ReadAllText(In("fremd.txt")));
+        Assert.AreEqual(0, Directory.GetFileSystemEntries(In("eigen")).Length);
+        Assert.IsTrue(access.IsOwner(In("fremd.txt"), "1"), "Die Quelle behaelt ihren Besitzer.");
+        StringAssert.Contains(app.Status, "Zugriff verweigert");
+        Assert.IsNotNull(FileClipboard.Get(alice.Session!.Generation));
+    }
+
+    [TestMethod]
+    public void Copy_ReadOnlySource_IntoOwnFolder_Allowed()
+    {
+        var (alice, access) = Secured();
+        var app = Start(alice);
+        SelectNamed(app, In("fremd.txt"));
+        Control(app, C);
+        app.LoadDirectory(In("eigen"), true);
+        Control(app, V);
+        Assert.AreEqual("fremd", File.ReadAllText(In("eigen", "fremd.txt")), app.Status);
+        Assert.IsTrue(access.IsOwner(In("eigen", "fremd.txt"), "2"), "Die Kopie gehoert dem, der sie anlegt.");
+        Assert.AreEqual("fremd", File.ReadAllText(In("fremd.txt")));
+    }
+
+    [TestMethod]
+    public void Copy_IntoReadOnlyFolder_Denied_NothingCreated()
+    {
+        var (alice, access) = Secured();
+        var app = Start(alice);
+        SelectNamed(app, In("b.txt"));
+        Control(app, C);
+        app.LoadDirectory(In("ziel"), true);
+        Control(app, V);
+        Assert.AreEqual(0, Directory.GetFileSystemEntries(In("ziel")).Length, "Auch keine Temp-Datei.");
+        Assert.IsFalse(access.Contains(In("ziel", "b.txt")));
+        StringAssert.Contains(app.Status, "Zugriff verweigert");
+    }
+
+    // Review F3 P3: Auf ext2 (Rechteverwaltung mit Ordinal) sind „A“ und „a“ verschiedene Ordner; Ausschneiden dorthin verschiebt.
+    [TestMethod]
+    public void Cut_IntoFolderDifferingOnlyInCase_CaseSensitiveVolume_Moves()
+    {
+        var access = new FileAccessControl(directory, StringComparison.Ordinal);
+        access.Initialize();
+        access.Assign(directory, "1");
+        access.Grant(directory, "*", FilePermission.Read | FilePermission.Write);
+        access.Persist = ResultErr.CreateSuccess;
+        var alice = new FileService(directory, access: access, session: new UserSession("2", "alice", false, directory));
+        Assert.IsTrue(alice.CreateDirectory("A").IsOK());
+        Assert.IsTrue(alice.CreateDirectory("a").IsOK());
+        Assert.IsTrue(alice.WriteText("A/b.txt", "x").IsOK());
+        var app = Start(alice);
+        app.LoadDirectory(In("A"), true);
+        SelectRow(app, 0);
+        Control(app, X);
+        app.LoadDirectory(In("a"), true);
+        Control(app, V);
+        Assert.IsTrue(File.Exists(In("a", "b.txt")), app.Status);
+        Assert.IsFalse(File.Exists(In("A", "b.txt")));
+    }
+
+    // Gegenprobe ohne Rechteverwaltung (FAT): gleicher Ordner in anderer Schreibweise bleibt „schon in diesem Ordner“.
+    [TestMethod]
+    public void Cut_SameFolderOtherCase_WithoutAccessControl_ChangesNothing()
+    {
+        File.WriteAllText(In("b.txt"), "x");
+        var app = Start(new FileService(directory));
+        SelectRow(app, 0);
+        // Gemerkt unter anderer Schreibweise des Ordners (FAT liefert beide Namen fuer denselben Ordner).
+        FileClipboard.Set(In("b.txt").Replace("zehos-clip-", "ZEHOS-CLIP-", StringComparison.Ordinal), false, true, 0);
+        Control(app, V);
+        Assert.AreEqual("Die Datei liegt schon in diesem Ordner.", app.Status);
+        Assert.IsTrue(File.Exists(In("b.txt")));
+    }
+
     [TestMethod]
     public void Cut_PasteInSameFolder_ChangesNothing()
     {

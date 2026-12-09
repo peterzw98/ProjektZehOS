@@ -69,7 +69,8 @@ internal sealed partial class FileManagerApp
         string title = Path.GetFileName(Path.TrimEndingDirectorySeparator(clip.Path));
         string? parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(clip.Path));
         // Ausschneiden und im selben Ordner einfuegen aendert nichts; FreeName machte daraus sonst ein Umbenennen in „(Kopie)“.
-        if (clip.Cut && parent != null && string.Equals(Path.TrimEndingDirectorySeparator(parent), Path.TrimEndingDirectorySeparator(target), StringComparison.OrdinalIgnoreCase))
+        // Vergleich wie das Dateisystem: Auf ext2 sind /x/A und /x/a verschiedene Ordner.
+        if (clip.Cut && parent != null && string.Equals(Path.TrimEndingDirectorySeparator(parent), Path.TrimEndingDirectorySeparator(target), files.PathComparison))
         {
             status = "Die Datei liegt schon in diesem Ordner.";
             return;
@@ -90,8 +91,8 @@ internal sealed partial class FileManagerApp
     {
         var listed = files.ListDirectory(targetDirectory);
         if (!listed.IsOK()) return listed.Status;
-        // FAT vergleicht ohne Gross-/Kleinschreibung; „a.txt“ und „A.txt“ gelten deshalb als belegt.
-        var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // FAT vergleicht ohne Gross-/Kleinschreibung („a.txt“ und „A.txt“ gelten dort als belegt), ext2 mit.
+        var taken = new HashSet<string>(StringComparer.FromComparison(files.PathComparison));
         foreach (var item in listed.Value!) taken.Add(Path.GetFileName(Path.TrimEndingDirectorySeparator(item.Path)));
         string? free = FreeName(targetDirectory, title, candidate => taken.Contains(Path.GetFileName(candidate)));
         if (free == null) return ResultErr.CreateFailure(ResultCode.Failure, $"Kein freier Name fuer {title} (hoechstens {MaximumCopyNumber} Kopien).");
