@@ -40,7 +40,7 @@ internal sealed class SettingsApp : IApplication
             new AccessibilityPage(services),
             new TaskbarPage(services),
             new SoundPage(preferences, services.Audio),
-            new NetworkPage(services),
+            new NetworkPage(services, painter),
             new TimePage(services),
             new StoragePage(services),
             new UpdatesPage(services),

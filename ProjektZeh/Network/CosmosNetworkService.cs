@@ -27,8 +27,21 @@ internal sealed class CosmosNetworkService : INetworkService
     // E6-C.11 (#390): die Adresse liest nur, wer Gate haelt; Leser ohne Gate bekommen den zuletzt veroeffentlichten Wert.
     private static readonly NetworkAddressSnapshot AddressSnapshot = new(Gate);
     private static readonly Func<string?> ReadAddressLocked = ReadPrimaryAddress;
+    // Bedienbarkeit S3: Adapterangaben der Seite „Netzwerk“, im selben Lesevorgang unter Gate wie die Adresse veroeffentlicht.
+    // Die Adresse im Status kommt aus diesem Satz, damit Seite und Status nie zwei verschiedene Staende zeigen.
+    private static NetworkDetails? details;
 
     public NetworkStatus Status => ReadStatus();
+
+    public NetworkDetails? Details
+    {
+        get
+        {
+            if (!NetworkManager.IsEnabled || !NetworkManager.IsInitialized || NetworkManager.DeviceCount == 0) return null;
+            AddressSnapshot.Read(ReadAddressLocked);
+            return Volatile.Read(ref details);
+        }
+    }
 
     /// <summary>
     /// Adapter und Link kommen aus der Geraetetabelle, die Cosmos unter ihrer eigenen IRQ-sicheren Sperre fuehrt; die Adresse
@@ -41,13 +54,25 @@ internal sealed class CosmosNetworkService : INetworkService
         if (!NetworkManager.IsEnabled || !NetworkManager.IsInitialized || NetworkManager.DeviceCount == 0)
             return new(false, false, null);
         var adapter = NetworkManager.Primary;
-        return new(adapter.IsValid, adapter.LinkUp, AddressSnapshot.Read(ReadAddressLocked));
+        AddressSnapshot.Read(ReadAddressLocked);
+        return new(adapter.IsValid, adapter.LinkUp, Volatile.Read(ref details)?.Address);
     }
 
+    /// <summary>Nur unter Gate (NetworkAddressSnapshot.PublishLocked): liest Adapter, IPv4 und DNS und veroeffentlicht sie als einen Satz.
+    /// Wirft das Lesen, bleiben Adresse und Angaben beim alten Stand.</summary>
     private static string? ReadPrimaryAddress()
     {
-        var address = NetworkManager.Primary.IPConfig?.Address;
-        return address is null || address.Equals(Address4.Zero) ? null : address.ToString();
+        var adapter = NetworkManager.Primary;
+        var config = adapter.IPConfig;
+        bool configured = config != null && !config.Address.Equals(Address4.Zero);
+        var servers = DnsConfig.Nameservers;
+        string[] dns = new string[servers.Count];
+        for (int i = 0; i < dns.Length; i++) dns[i] = $"{servers[i]}";
+        var read = new NetworkDetails($"{adapter.Name}", $"{adapter.MacAddress}",
+            configured ? config!.Address.ToString() : null, configured ? config!.SubnetMask.ToString() : null,
+            configured ? config!.DefaultGateway.ToString() : null, dns);
+        Volatile.Write(ref details, read);
+        return read.Address;
     }
 
     /// <summary>Fuer Schreiber ausserhalb dieses Dienstes (Update-Quelle mit eigenem DHCP), die Gate halten.</summary>
@@ -72,10 +97,11 @@ internal sealed class CosmosNetworkService : INetworkService
     private static string Perform(string operation, string[] arguments, CancellationToken cancellation)
     {
         if (!NetworkManager.IsEnabled || !NetworkManager.IsInitialized) throw new IOException("Netzwerkdienst nicht initialisiert.");
-        if (operation == "auto-dhcp")
+        if (operation is "auto-dhcp" or "auto-static")
         {
+            // Unter Gate erneut pruefen: net static/net dhcp aus Shell oder Seite haben Vorrang vor der Automatik.
             if (ReadStatus().Address is string configured) return "IPv4 bereits konfiguriert: " + configured;
-            operation = "dhcp";
+            operation = operation == "auto-dhcp" ? "dhcp" : "static";
         }
         if (operation == "info")
         {
