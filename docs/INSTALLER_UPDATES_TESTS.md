@@ -167,3 +167,14 @@ Block #925, `master` `5f8312cc8` (Cosmos `3.0.97-zehos.6-smp.22`), VMware Workst
 | 64 und 128 GiB, 4 vCPUs für P5, Migration, VMware unter Windows, echte Hardware | | nicht geprüft |
 
 Ein erster P5-Lauf mit 2 vCPUs scheiterte erst an der Menüauswahl: Das Skript drückt 16-mal „Pfeil runter“; unter VMware nimmt Limine jeden Druck an und springt am Ende um, sodass wieder der erste Eintrag gewählt war. Mit genau einem Druck bestand P5. Die Fehler vom 15. November (falsche Zeitkalibrierung, hängendes `shutdown`) traten in diesen Läufen nicht auf.
+
+## Zwei Startplätze (K1b, noch nicht im Gast geprüft)
+
+Geplante Gastprüfungen, jeweils auf isolierten Image-Kopien in QEMU (OVMF) und VMware:
+
+| Fall | Erwartung |
+| --- | --- |
+| Update aus alter Installation | beide Kerneldateien und `zehos-slots.txt` liegen vor; Neustart lädt Platz B; alte Dateien sind weg |
+| Zweites Update | Platz A wird geschrieben und startet danach |
+| Anderen Platz manuell starten, dann aktualisieren | das Update ersetzt den nicht gestarteten Platz; `update check` verlangt keine Version unter der des aktiven Platzes |
+| QEMU an drei Schreibgrenzen beenden | prüfen, ob das System startet und ein weiteres Update möglich ist; dies ist eine Prüferwartung, keine Garantie |

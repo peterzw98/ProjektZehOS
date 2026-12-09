@@ -149,7 +149,8 @@ public sealed class Kernel : Sys.Kernel
         updates = new(CurrentVersion, endpoint => new CosmosHttpUpdateSource(endpoint),
             new FileUpdateTarget(systemPaths.UpdateRoot, CosmosDirectoryEntryLimit.ForDirectory, SourceWrites, rootProfile ? PersistUpdateRoot : null,
                 rootProfile ? CosmosPathGuard.For(systemPaths.UpdateRoot) : null,
-                rootProfile ? () => StorageLock.Run(() => VfsManager.TryGetMount(systemPaths.UpdateRoot, out _)) : null),
+                rootProfile ? () => StorageLock.Run(() => VfsManager.TryGetMount(systemPaths.UpdateRoot, out _)) : null,
+                slots: true, runningSlot: CosmosBootOptions.Current.Slot, runningVersion: CurrentVersion.ToString()),
             systemPaths.AdminRoot, CosmosDirectoryEntryLimit.ForDirectory, SourceWrites, systemPaths.UpdateConfigPath,
             rootProfile ? [systemPaths.UpdateRoot, systemPaths.SecurityDirectory, "/var/lib/zehos"] : null);
 #endif
