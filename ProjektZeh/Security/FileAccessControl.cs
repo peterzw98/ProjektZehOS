@@ -41,6 +41,15 @@ internal sealed class FileAccessControl
     internal Func<string, string, bool>? IsAccountHome { get; set; }
 
     /// <summary>
+    /// Freie Zeichen in der Datei, die Konten und Rechte speichert; <c>FileService.CopyTree</c> prüft damit vorab, ob jeder kopierte
+    /// Eintrag noch eine Zeile bekommt. Läuft unter StorageLock; null nur ohne Kontenverwaltung (Hosttests), dann entfällt die Prüfung.
+    /// </summary>
+    internal Func<int>? FreeCharacters { get; set; }
+
+    /// <summary>Ist der Pfad das Benutzerverzeichnis seines eingetragenen Eigentümers? Nur unter StorageLock.</summary>
+    internal bool IsHome(string path) => entries.TryGetValue(path, out var rights) && IsAccountHome?.Invoke(path, rights.OwnerId) == true;
+
+    /// <summary>
     /// Speichern fuer <see cref="RegisterAdopted"/>: wie <see cref="Persist"/>, sperrt aber auch bei einem Schreibfehler nicht
     /// (Review #862, Befund 21). Ohne eigenen Weg gilt <see cref="Persist"/>.
     /// </summary>
