@@ -92,6 +92,8 @@ public sealed class Kernel : Sys.Kernel
         false;
 #endif
     private readonly BackgroundTaskService tasks = new();
+    // Kennwortbaustein (SK): dieselbe Instanz nutzen alle Shells; Energieaktionen warten, solange er rechnet.
+    private readonly PasswordJobs passwordJobs = PasswordJobs.Shared;
     // Dateiauftraege (#926) getrennt von tasks: net, pkg und messages duerfen einem ls keinen Platz nehmen. Klasse Normal, weil ein
     // verdraengter Worker die Speicher-Sperre haelt. Installer und Recovery bleiben synchron (null), dort haengt nichts an Threads.
     private readonly BackgroundTaskService? fileTasks = CreateFileTasks();
@@ -224,6 +226,7 @@ public sealed class Kernel : Sys.Kernel
             Actor = identity,
             Authorize = command => accounts.Authorize(identity, command),
             Tasks = tasks,
+            Passwords = passwordJobs,
             Version = VersionText,
             SystemLines = systemInfo.SystemLines,
             Network = networkService,
@@ -782,7 +785,7 @@ public sealed class Kernel : Sys.Kernel
         LogWorkerStart($"{BackgroundTaskService.BootWorkers} Aufgaben-Worker", tasks.StartWorkers());
         // Zwei genuegen fuer ein ls neben einem cp; mehr waechst bei Bedarf.
         if (fileTasks != null) LogWorkerStart("2 Datei-Worker", fileTasks.StartWorkers(2));
-        LogWorkerStart("Kennwort-Worker", ShellService.StartPasswordWorker());
+        LogWorkerStart("Kennwort-Worker", passwordJobs.Start());
 #if ZEHOS_LINUX_RUN
         // Langlaeufer beim Boot anlegen, solange der Heap noch frei von Netz- und App-Muell ist; spaeter nur wiederverwenden.
         // Den Netzworker teilen alle Connectoren der Paketlaeufe (LinuxInetRemote).
@@ -911,7 +914,7 @@ public sealed class Kernel : Sys.Kernel
 
     private ResultErr PreparePowerActionCore(bool force, Action<string>? reportLoss)
     {
-        if (ShellService.HasRunningPasswordOperations)
+        if (passwordJobs.HasRunning)
             return ResultErr.CreateFailure(ResultCode.Failure, "Kennwortoperationen laufen noch. Energieaktion nach Abschluss erneut ausfuehren.");
 
         if (!Sys.Power.IsSupported)
