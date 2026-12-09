@@ -43,7 +43,7 @@ Texte über 65.536 Zeichen, PNG, Skripte und Variablen in der Shell, Rechte-Dial
 | Nr. | Entscheidung | Wer | Folge |
 | --- | --- | --- | --- |
 | FE1 | Rekursives Kopieren und Löschen entsteht einmal im `FileService` aus den vorhandenen Einzeloperationen; Shell und Dateimanager nutzen es | Claude | Jede Datei und jeder Ordner durchläuft dieselbe Rechteprüfung wie heute. |
-| FE2 | Ein rekursiver Auftrag ist nicht atomar: Bei Fehler oder Abbruch bleibt der bis dahin erreichte Stand; die Meldung nennt die Zahl der erledigten Einträge. Jeder Eintrag speichert die Rechtedatei neu | Claude | Kein Zurückrollen. Die Grenze liegt deshalb bei 500 Einträgen, und vorab wird der Platz in der Rechtedatei geprüft. |
+| FE2 | Ein rekursiver Auftrag ist nicht atomar: Bei Fehler oder Abbruch bleibt der bis dahin erreichte Stand; die Meldung nennt die Zahl der erledigten Einträge. Jeder Eintrag speichert die Rechtedatei neu | Claude | Kein Zurückrollen. Die Grenze liegt deshalb bei 300 Einträgen (anfangs 500, in F2 nach Gastmessung gesenkt), und vorab wird der Platz in der Rechtedatei geprüft. |
 | FE3 | Neue Funktionen des Dateimanagers liegen im Rechtsklickmenü der Liste und auf Tasten; die Knopfleiste bleibt wie sie ist | Claude | Bei 800 px ist kein Platz für weitere Knöpfe. |
 | FE4 | Der Papierkorb nimmt nur Dateien auf, höchstens 400, und liegt je Benutzer sichtbar unter `<Benutzerverzeichnis>/.Papierkorb` | Claude | Ordner lassen sich nicht verschieben; sie werden nach Rückfrage endgültig gelöscht (F6). Der Index ist eine Textdatei mit der Grenze von 65.536 Zeichen. |
 | FE5 | Dauerhaft werden nur Aliase, kein Verlauf und keine Startdatei; Aliase auf sensible Befehle bleiben sitzungslokal | Claude | Der Verlauf kann Geheimnisse in Argumenten enthalten; eine Startdatei führte bei jeder Anmeldung Befehle aus. |
@@ -58,7 +58,7 @@ Paket F0 legt die Hüllen und Einhängepunkte des Dateimanagers an; F1 allein di
 
 ```csharp
 // Storage/FileService.cs (F1)
-internal const int MaximumTreeEntries = 500, MaximumTreeDepth = 32;
+internal const int MaximumTreeEntries = 300, MaximumTreeDepth = 32;
 /// <summary>Zählt Dateien und Ordner unterhalb von path (ohne path selbst). Fehler bei mehr als MaximumTreeEntries, tiefer als
 /// MaximumTreeDepth oder wenn der Baum eine Verknüpfung oder Sonderdatei enthält.</summary>
 public ResultObject<int> CountTree(string? path);
@@ -221,9 +221,13 @@ F14 aus der Übersicht entfällt als Paket (siehe Befund); FE trägt den Satz in
 ### F2 – Shell `rm -r`, `cp -r`
 
 - `rm -r <Verzeichnis>` → `files.DeleteTree`; `cp -r <Quelle> <Ziel>` → `files.CopyTree`. Ohne `-r` bleibt alles wie heute, auch die Ablehnung anderer Schalter. Ausgabe: `N Eintraege geloescht.` bzw. `N Eintraege kopiert.`.
-- Beschreibungstexte der Befehle und die Tabelle im Handbuch anpassen („niemals rekursiv“ entfällt; Grenze 500 nennen).
+- Beschreibungstexte der Befehle und die Tabelle im Handbuch anpassen („niemals rekursiv“ entfällt; Grenze 300 nennen).
 - Tests `FileShellCommandsTests`: `RmR_DeletesTree_PrintsCount`; `Rm_WithoutR_OnDirectory_StillFails`; `RmR_OnFile_Fails`; `RmRf_UnknownSwitch_Rejected`; `CpR_CopiesTree`; `CpR_TargetExists_Fails`; `RmR_RunsAsFileWork_ShellStaysResponsive` (wie die bestehenden `UsesFiles`-Tests).
 - Abnahme zusätzlich: die aus F1 verschobene Gastprüfung (siehe F1, „Stand nach F1“) mit `cp -r`/`rm -r`, samt Prüfung der 500er-Grenze gegen 60 s.
+- **Stand nach F2 (2e29fc238, 9. Dezember):** Grenze von 500 auf **300** gesenkt (`MaximumTreeEntries`, Hilfe der Befehle, `BEDIENUNG.md`).
+  Gastmessung (QEMU/KVM, FAT-Datenimage, Kopie): mit 500: `cp -r` 499 Einträge 41–66 s (über 60 s), `rm -r` 32 s. Mit 300: `cp -r` 300 Einträge 22,9 s,
+  `rm -r` 15,7 s; 301 Einträge werden von `cp -r` und `rm -r` nach je 2,9 s abgelehnt, nichts geändert. Je ein Lauf, keine Fünferserie. Offen: TCG, ext2, VMware.
+- P3 (offen): Bei Fehler oder Abbruch zeigt die Meldung den rohen Grund (`cause=…`) statt eines Textes für Benutzer; bestand schon vor F2. Spätestens in FE ersetzen.
 
 ### F3 – Dateimanager: Kopieren, Ausschneiden, Einfügen
 
@@ -315,7 +319,7 @@ F14 aus der Übersicht entfällt als Paket (siehe Befund); FE trägt den Satz in
 
 ## Grenzen
 
-- Rekursive Aufträge sind nicht atomar (FE2) und auf 500 Einträge und 32 Ebenen begrenzt; Bäume mit Verknüpfungen oder Sonderdateien werden abgelehnt.
+- Rekursive Aufträge sind nicht atomar (FE2) und auf 300 Einträge und 32 Ebenen begrenzt; Bäume mit Verknüpfungen oder Sonderdateien werden abgelehnt.
 - Ordner lassen sich weder verschieben noch in den Papierkorb legen.
 - Der Papierkorb fasst 400 Dateien, belegt weiter Platz und wird nicht automatisch geleert.
 - Der Editor bleibt bei 65.536 Zeichen; Suchen ohne Ersetzen.
