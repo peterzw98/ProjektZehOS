@@ -18,6 +18,17 @@ namespace ProjektZeh.Tests;
 [TestClass]
 public sealed class AccountSelfServiceTests
 {
+
+    // Verknuepfungen anzulegen braucht unter Windows besondere Rechte; ohne sie ist der Test nicht aussagekraeftig statt rot.
+    private static void CreateDirLinkOrSkip(string link, string target)
+    {
+        try { Directory.CreateSymbolicLink(link, target); }
+        catch (Exception exception) when (exception is UnauthorizedAccessException or IOException)
+        {
+            Assert.Inconclusive("Symlinks sind hier nicht erlaubt: " + exception.Message);
+        }
+    }
+
     private const string BobPassword = "bob-password-1234";
     private const string NoSpace = "No space left on device";
     private readonly string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
@@ -416,7 +427,7 @@ public sealed class AccountSelfServiceTests
         // Cluster (Review #1032 P2). Auf dem Host bildet ein Verzeichnis-Link das nach: dieselben Daten unter zwei Namen.
         accounts.MoveDirectory = (from, to) =>
         {
-            Directory.CreateSymbolicLink(to, from);
+            CreateDirLinkOrSkip(to, from);
             throw new PowerLoss();
         };
         Assert.ThrowsException<PowerLoss>(() => Rename(bob, "robert"));

@@ -11,7 +11,7 @@ internal readonly record struct UiRect(int X, int Y, int Width, int Height)
 
 internal sealed class UiPainter(byte[] font, int glyphWidth, int glyphHeight)
 {
-    public static readonly string[] AccentNames = ["Blau", "Tuerkis", "Violett", "Orange", "Magenta", "Graphit"];
+    public static readonly string[] AccentNames = ["Blau", "Türkis", "Violett", "Orange", "Magenta", "Graphit"];
     // Helle Akzente fuer dunkle Flaechen, dunklere fuer helle Flaechen; beide mit lesbarem Kontrast.
     private static readonly uint[] DarkAccents = [0xff3daee9, 0xff3cc8b4, 0xffa98ae6, 0xfff08a4b, 0xffe46aa6, 0xffb5bdc8];
     private static readonly uint[] LightAccents = [0xff1a73b5, 0xff0f7f72, 0xff6d4fc2, 0xffc2410c, 0xffb0306f, 0xff4b5563];
@@ -31,8 +31,29 @@ internal sealed class UiPainter(byte[] font, int glyphWidth, int glyphHeight)
 
     static UiPainter() => SetTheme(true, 0);
 
-    public static void SetTheme(bool dark, int accent)
+    /// <summary>
+    /// Setzt die Palette. <paramref name="highContrast"/> (Bedienhilfen, S9) ersetzt sie durch Schwarz, Weiss und reine Signalfarben;
+    /// <paramref name="dark"/> und <paramref name="accent"/> wirken dann nicht. Feste Farben ausserhalb der Palette (Schatten, Desktopsymbole,
+    /// Zeigerumriss, Terminalprofile, Paket-Apps, Installer) erfasst das nicht.
+    /// </summary>
+    public static void SetTheme(bool dark, int accent, bool highContrast = false)
     {
+        if (highContrast)
+        {
+            Dark = true;
+            Background = Panel = Color(0xff000000);
+            Foreground = Secondary = Border = Color(0xffffffff);
+            // Grau statt Schwarz: Muted ist Flaeche aktiver Knoepfe, Alles-markieren, Spuren und Hinterlegungen; als Schwarz waere es vom
+            // Hintergrund nicht zu unterscheiden (deaktivierte Knoepfe fuellen Background). Weiss darauf hat noch ueber 10:1 Kontrast.
+            Muted = Color(0xff404040);
+            Accent = Color(0xffffff00);
+            AccentText = Color(0xff000000);
+            Selection = Color(0xff0000ff);
+            Danger = Color(0xffff6060);
+            Success = Color(0xff60ff60);
+            Warning = Color(0xffffff00);
+            return;
+        }
         accent = Math.Clamp(accent, 0, DarkAccents.Length - 1);
         Dark = dark;
         Background = Color(dark ? 0xff22272f : 0xffffffff);

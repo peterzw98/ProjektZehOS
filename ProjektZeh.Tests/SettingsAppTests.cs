@@ -40,11 +40,8 @@ public sealed class SettingsAppTests
         var audio = new ProjektZeh.Audio.AudioService(new ProjektZeh.Audio.AudioMixer(), new DesktopSettingsTests.SilentOutput { Available = device });
         if (device) Assert.IsTrue(audio.Start().IsOK());
         var preferences = new DesktopPreferences(new FileService(root));
-        var app = new SettingsApp(Golden.Painter(), preferences, null, () => 0, audio: audio);
-        Press(app, PhysicalKey.Tab);
-        Press(app, PhysicalKey.Down);
-        Press(app, PhysicalKey.Down);
-        Assert.AreEqual(SettingsApp.SoundPage, app.Page);
+        var app = new SettingsApp(Golden.Painter(), preferences, null, () => 0, new SettingsServices { Audio = audio }, "ton");
+        Assert.AreEqual("ton", app.PageId);
         app.Draw(new PixelSurface(1024, 655, new int[1024 * 655]), 0, 0, 1024, 655, true);
         return (app, audio, preferences);
     }
@@ -60,7 +57,7 @@ public sealed class SettingsAppTests
     public void SoundPage_SliderChangesMasterVolume()
     {
         var (app, audio, preferences) = CreateSoundApp();
-        var b = app.volume.Bounds;
+        var b = app.PageOf<SoundPage>().volume.Bounds;
         Pointer(app, b, b.X + b.Width / 4);
         Assert.IsTrue(audio.Mixer.MasterVolume is > 20 and < 30, $"Lautstaerke {audio.Mixer.MasterVolume}");
         Assert.AreEqual(audio.Mixer.MasterVolume, preferences.Settings.Volume, "Nach dem Loslassen gespeichert.");
@@ -71,7 +68,7 @@ public sealed class SettingsAppTests
     public void SoundPage_MuteTogglesMixer()
     {
         var (app, audio, preferences) = CreateSoundApp();
-        var b = app.mute.Bounds;
+        var b = app.PageOf<SoundPage>().mute.Bounds;
         Pointer(app, b, b.X + 4);
         Assert.IsTrue(audio.Mixer.Muted);
         Assert.IsTrue(preferences.Settings.Muted);
@@ -84,8 +81,8 @@ public sealed class SettingsAppTests
     public void SoundPage_WithoutDevice_DisablesControls()
     {
         var (app, audio, _) = CreateSoundApp(false);
-        Assert.IsFalse(app.volume.Enabled || app.mute.Enabled || app.testTone.Enabled);
-        var b = app.volume.Bounds;
+        Assert.IsFalse(app.PageOf<SoundPage>().volume.Enabled || app.PageOf<SoundPage>().mute.Enabled || app.PageOf<SoundPage>().testTone.Enabled);
+        var b = app.PageOf<SoundPage>().volume.Bounds;
         Pointer(app, b, b.X + b.Width / 2);
         Assert.AreEqual(80, audio.Mixer.MasterVolume);
     }
@@ -97,9 +94,9 @@ public sealed class SettingsAppTests
         var first = audio.Mixer.Open(7, "ClassiCube")!;
         var second = audio.Mixer.Open(7, "ClassiCube")!;
         app.Draw(new PixelSurface(1024, 655, new int[1024 * 655]), 0, 0, 1024, 655, true);
-        Assert.IsTrue(app.ownerVolumes[0].Enabled);
-        Assert.IsFalse(app.ownerVolumes[1].Enabled, "Zwei Straeme desselben Besitzers sind eine Zeile.");
-        var b = app.ownerVolumes[0].Bounds;
+        Assert.IsTrue(app.PageOf<SoundPage>().ownerVolumes[0].Enabled);
+        Assert.IsFalse(app.PageOf<SoundPage>().ownerVolumes[1].Enabled, "Zwei Straeme desselben Besitzers sind eine Zeile.");
+        var b = app.PageOf<SoundPage>().ownerVolumes[0].Bounds;
         Pointer(app, b, b.X);
         Assert.AreEqual(0, first.Volume);
         Assert.AreEqual(0, second.Volume);
@@ -113,7 +110,7 @@ public sealed class SettingsAppTests
         var (app, audio, _) = CreateSoundApp();
         Assert.IsTrue(audio.PlayTestTone().IsOK());
         app.Draw(new PixelSurface(1024, 655, new int[1024 * 655]), 0, 0, 1024, 655, true);
-        Assert.IsFalse(app.ownerVolumes[0].Enabled);
+        Assert.IsFalse(app.PageOf<SoundPage>().ownerVolumes[0].Enabled);
     }
 
     [TestMethod]
@@ -125,7 +122,7 @@ public sealed class SettingsAppTests
         {
             app.Draw(new PixelSurface(w, h, new int[w * h]), 0, 0, w, h, true);
             if (w == 1000) Golden.Check("einstellungen-ton", w, h, new PixelSurfaceCapture(app, w, h).Pixels);
-            foreach (var b in app.SoundControlBounds())
+            foreach (var b in app.PageOf<SoundPage>().ControlBounds())
             {
                 Assert.IsTrue(b.X >= 0 && b.X + b.Width <= w, $"{w}x{h}: {b} ragt seitlich heraus.");
                 Assert.IsTrue(b.Y >= 0 && b.Y + b.Height <= app.StatusTop, $"{w}x{h}: {b} nicht ueber der Statuszeile ({app.StatusTop}).");
@@ -197,7 +194,7 @@ public sealed class SettingsAppTests
         Press(app, PhysicalKey.Tab);
         Press(app, PhysicalKey.Tab);
         Press(app, PhysicalKey.Down);
-        Assert.AreEqual(SettingsApp.PersonalizationPage, app.Page);
+        Assert.AreEqual("personalisierung", app.PageId);
     }
 
     [TestMethod]
@@ -217,5 +214,87 @@ public sealed class SettingsAppTests
         Assert.AreEqual(FullHd, display.Current);
         Assert.IsFalse(display.Pending);
         Assert.AreEqual(1, switches);
+    }
+
+    private static KontoDienst Konto() => new(() => "anna", () => "/home/anna", false,
+        (_, _) => () => () => ResultErr.CreateSuccess(), (_, _) => () => () => ResultErr.CreateSuccess(),
+        _ => ResultErr.CreateSuccess(), () => null, () => { });
+
+    [TestMethod]
+    public void Settings_PageOrder_MatchesContract()
+    {
+        var (app, _) = CreateApp();
+        CollectionAssert.AreEqual(new[] { "system", "konto", "anzeige", "personalisierung", "bedienhilfen", "desktop", "ton",
+            "netzwerk", "zeit", "speicher", "updates", "benutzer", "anmeldung", "kuerzel" }, app.AllIds());
+    }
+
+    [TestMethod]
+    public void Settings_HiddenPages_NotInSidebar()
+    {
+        var (app, _) = CreateApp();
+        CollectionAssert.AreEqual(new[] { "anzeige", "personalisierung", "bedienhilfen", "ton", "kuerzel" }, app.SidebarIds(), "Ohne Konto und ohne Administrator nur diese Seiten (Tastenkuerzel braucht keinen Dienst).");
+        var withKonto = new SettingsApp(Golden.Painter(), new DesktopPreferences(new FileService(root)), null, () => 0, new SettingsServices { Konto = Konto() });
+        CollectionAssert.AreEqual(new[] { "konto", "anzeige", "personalisierung", "bedienhilfen", "ton", "kuerzel" }, withKonto.SidebarIds());
+    }
+
+    [TestMethod]
+    public void Settings_DefaultPage_IsAnzeige()
+    {
+        var app = new SettingsApp(Golden.Painter(), new DesktopPreferences(new FileService(root)), null, () => 0, new SettingsServices { Konto = Konto() });
+        Assert.AreEqual("anzeige", app.PageId, "Konto steht zuerst in der Leiste, geoeffnet wird trotzdem Anzeige.");
+        Assert.AreEqual("ton", new SettingsApp(Golden.Painter(), new DesktopPreferences(new FileService(root)), null, () => 0, page: "ton").PageId);
+        Assert.AreEqual("anzeige", new SettingsApp(Golden.Painter(), new DesktopPreferences(new FileService(root)), null, () => 0, page: "system").PageId,
+            "Eine unsichtbare Startseite faellt auf Anzeige zurueck.");
+    }
+
+    [TestMethod]
+    public void Settings_Select_UnknownId_KeepsPage()
+    {
+        var (app, _) = CreateApp();
+        app.Select("ton");
+        app.Select("gibtsnicht");
+        Assert.AreEqual("ton", app.PageId);
+        app.Select("benutzer");
+        Assert.AreEqual("ton", app.PageId, "Unsichtbare Seiten lassen sich nicht waehlen.");
+    }
+
+    [TestMethod]
+    public void Settings_TabOrder_SidebarThenActivePageOnly()
+    {
+        var app = new SettingsApp(Golden.Painter(), new DesktopPreferences(new FileService(root)), null, () => 0, new SettingsServices { Konto = Konto() }, "personalisierung");
+        app.Draw(new PixelSurface(1024, 655, new int[1024 * 655]), 0, 0, 1024, 655, true);
+        var own = app.PageOf<PersonalizationPage>().Controls;
+        var others = new System.Collections.Generic.List<UiControl>();
+        others.AddRange(app.PageOf<KontoPage>().Controls);
+        others.AddRange(app.PageOf<SoundPage>().Controls);
+        others.AddRange(app.PageOf<DisplayPage>().Controls);
+        var seen = new System.Collections.Generic.HashSet<UiControl>();
+        int sidebar = 0;
+        for (int step = 0; step < 2 * own.Count + 4; step++)
+        {
+            Press(app, PhysicalKey.Tab);
+            Assert.IsFalse(others.Exists(control => control.Focused), $"Tab {step + 1} erreicht ein Steuerelement einer anderen Seite.");
+            var focused = System.Linq.Enumerable.FirstOrDefault(own, control => control.Focused);
+            if (focused == null) sidebar++;
+            else seen.Add(focused);
+        }
+        Assert.AreEqual(own.Count, seen.Count, "Alle Steuerelemente der Seite sind per Tab erreichbar.");
+        Assert.IsTrue(sidebar >= 1, "Tab kehrt zur Seitenleiste zurueck.");
+        Assert.AreEqual("personalisierung", app.PageId);
+    }
+
+    [TestMethod]
+    public void Settings_Sidebar_LastEntryReachableAt1024x655()
+    {
+        var app = new SettingsApp(Golden.Painter(), new DesktopPreferences(new FileService(root)), null, () => 0, new SettingsServices { Konto = Konto() });
+        var surface = new PixelSurface(1024, 655, new int[1024 * 655]);
+        app.Draw(surface, 0, 0, 1024, 655, true);
+        var ids = app.SidebarIds();
+        for (int step = 0; step < ids.Length; step++) Press(app, PhysicalKey.Down);
+        app.Draw(surface, 0, 0, 1024, 655, true);
+        Assert.AreEqual(ids[^1], app.PageId, "Pfeil nach unten erreicht den letzten Eintrag.");
+        Press(app, PhysicalKey.Home);
+        for (int step = 0; step < ids.Length; step++) Press(app, PhysicalKey.Up);
+        Assert.AreEqual(ids[0], app.PageId, "Pfeil nach oben erreicht den ersten Eintrag.");
     }
 }

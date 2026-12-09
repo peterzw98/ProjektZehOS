@@ -21,6 +21,8 @@ internal sealed class WindowManager
     private int startX;
     private int startY;
     private (int X, int Y, int Width, int Height) initial;
+    // Von ToggleShowDesktop minimierte Fenster in Z-Reihenfolge; verfaellt beim Oeffnen, Aktivieren, Schliessen und Arbeitsflaechenwechsel.
+    private List<Window>? shownBeforeDesktop;
 
     public const int WorkspaceCount = 4;
     public Window? ActiveWindow { get; private set; }
@@ -51,6 +53,25 @@ internal sealed class WindowManager
         else CurrentWorkspace = window.Workspace;
     }
 
+    /// <summary>
+    /// Sucht vom vordersten Fenster nach hinten das erste mit HasUnsavedWork und ruft dafür RequestClose(Window)
+    /// (holt nach vorn, stellt wieder her, wechselt die Arbeitsfläche, zeigt die Rückfrage der App); dann false.
+    /// Gibt es keines: true, und kein Fenster wird gefragt oder geschlossen. Andere Fenster werden nie gefragt, weil
+    /// RequestClose bei nativen Programmen das Schließen schon meldet (Bedienbarkeit GE6).
+    /// </summary>
+    public bool RequestCloseAll()
+    {
+        // Vom vordersten Fenster nach hinten, über alle Arbeitsflächen, auch minimierte Fenster.
+        for (int index = zOrder.Count - 1; index >= 0; index--)
+        {
+            Window window = zOrder[index];
+            if (!window.Application.HasUnsavedWork) continue;
+            RequestClose(window);
+            return false;
+        }
+        return true;
+    }
+
     public void Resize(int width, int height, int screenHeight = 0)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(width, 800);
@@ -65,18 +86,24 @@ internal sealed class WindowManager
         this.screenHeight = screenHeight;
         foreach (Window window in windows)
         {
+            // Zuerst die gemerkte Groesse anpassen: ein angedocktes Fenster, dessen Mindestbreite nicht mehr in die Haelfte passt, kehrt dorthin zurueck.
+            var saved = window.RestoreBounds;
+            int savedWidth = Math.Min(saved.Width, width), savedHeight = Math.Min(saved.Height, height);
+            window.RestoreBounds = (Math.Clamp(saved.X, 0, width - savedWidth), Math.Clamp(saved.Y, 0, height - savedHeight), savedWidth, savedHeight);
             if (window.IsMaximized)
                 (window.X, window.Y, window.Width, window.Height) = (0, 0, width, height);
-            else
+            else if (window.Snap != SnapZone.None && !PlaceSnapped(window, window.Snap))
+            {
+                (window.X, window.Y, window.Width, window.Height) = window.RestoreBounds;
+                window.Snap = SnapZone.None;
+            }
+            else if (window.Snap == SnapZone.None)
             {
                 window.Width = Math.Min(window.Width, width);
                 window.Height = Math.Min(window.Height, height);
                 window.X = Math.Clamp(window.X, 0, width - window.Width);
                 window.Y = Math.Clamp(window.Y, 0, height - window.Height);
             }
-            var saved = window.RestoreBounds;
-            int savedWidth = Math.Min(saved.Width, width), savedHeight = Math.Min(saved.Height, height);
-            window.RestoreBounds = (Math.Clamp(saved.X, 0, width - savedWidth), Math.Clamp(saved.Y, 0, height - savedHeight), savedWidth, savedHeight);
             window.Application.Resize(window.ContentWidth, window.ContentHeight);
         }
     }
@@ -157,6 +184,7 @@ internal sealed class WindowManager
     {
         if (workspace is < 0 or >= WorkspaceCount || workspace == CurrentWorkspace) return;
         Reset();
+        shownBeforeDesktop = null;
         CurrentWorkspace = workspace;
         Activate(TopVisible());
     }
@@ -231,8 +259,24 @@ internal sealed class WindowManager
         }
         if (moving != null)
         {
+            // Angedockt wird erst beim ersten echten Ziehen geloest; ein Klick auf die Titelleiste aendert nichts.
+            if (value.Type is InputEventType.PointerMove or InputEventType.PointerUp && edges == 0 && moving.Snap != SnapZone.None &&
+                (value.X != startX || value.Y != startY))
+            {
+                Unsnap(moving, startX);
+                initial = (moving.X, moving.Y, moving.Width, moving.Height);
+            }
             if (value.Type is InputEventType.PointerMove or InputEventType.PointerUp) Move(value.X, value.Y);
-            if (value.Type == InputEventType.PointerUp && value.Button == PointerButtons.Left) moving = null;
+            if (value.Type == InputEventType.PointerUp && value.Button == PointerButtons.Left)
+            {
+                Window dropped = moving;
+                bool moved = edges == 0;
+                moving = null;
+                // Andocken entscheidet der Zeiger, nicht das Fenster: Move klemmt das Fenster in den Bereich, der Zeiger erreicht den Rand.
+                if (moved && value.X <= 0) SnapWindow(dropped, SnapZone.Left);
+                else if (moved && value.X >= width - 1) SnapWindow(dropped, SnapZone.Right);
+                else if (moved && value.Y <= 0 && !dropped.IsMaximized) ToggleMaximize(dropped);
+            }
             return;
         }
         if (pointerCapture != null)
@@ -265,7 +309,7 @@ internal sealed class WindowManager
                     return;
                 }
                 if (hit.ContainsMinimize(value.X, value.Y)) { Minimize(hit); return; }
-                if (hit.ContainsMaximize(value.X, value.Y)) { Maximize(hit); return; }
+                if (hit.ContainsMaximize(value.X, value.Y)) { ToggleMaximize(hit); return; }
                 edges = hit.IsMaximized ? 0 :
                     (value.X < hit.X + 5 ? 1 : 0) | (value.X >= hit.X + hit.Width - 5 ? 2 : 0) |
                     (value.Y < hit.Y + 4 ? 4 : 0) | (value.Y >= hit.Y + hit.Height - 5 ? 8 : 0);
@@ -307,6 +351,8 @@ internal sealed class WindowManager
         if ((edges & 2) != 0) right = (int)Math.Clamp(right + dx, left + window.MinimumWidth, width);
         if ((edges & 4) != 0) top = (int)Math.Clamp(initial.Y + dy, 0, bottom - window.MinimumHeight);
         if ((edges & 8) != 0) bottom = (int)Math.Clamp(bottom + dy, top + window.MinimumHeight, height);
+        // Die Haelfte ist nach einer Groessenaenderung von Hand nicht mehr die Haelfte; RestoreBounds bleibt die Groesse vor dem Andocken.
+        window.Snap = SnapZone.None;
         window.X = left;
         window.Y = top;
         window.Width = right - left;
@@ -314,21 +360,96 @@ internal sealed class WindowManager
         window.Application.Resize(window.ContentWidth, window.ContentHeight);
     }
 
-    private void Minimize(Window window)
+    public void Minimize(Window window)
     {
         Reset();
         window.IsMinimized = true;
         Activate(TopVisible());
     }
 
-    private void Maximize(Window window)
+    /// <summary>
+    /// Legt das Fenster auf die linke oder rechte Haelfte des Bereichs; None stellt RestoreBounds wieder her. Merkt RestoreBounds nur,
+    /// wenn das Fenster weder angedockt noch maximiert ist. Kein Andocken im Vollbild oder wenn die halbe Breite unter MinimumWidth liegt
+    /// (dann false).
+    /// </summary>
+    public bool SnapWindow(Window window, SnapZone zone)
+    {
+        if (!windows.Contains(window) || window.IsFullscreen) return false;
+        if (zone == SnapZone.None)
+        {
+            if (window.Snap == SnapZone.None) return false;
+            Reset();
+            (window.X, window.Y, window.Width, window.Height) = window.RestoreBounds;
+            window.Snap = SnapZone.None;
+        }
+        else
+        {
+            var bounds = (window.X, window.Y, window.Width, window.Height);
+            if (!PlaceSnapped(window, zone)) return false;
+            Reset();
+            if (window.Snap == SnapZone.None && !window.IsMaximized) window.RestoreBounds = bounds;
+            window.IsMaximized = false;
+            window.Snap = zone;
+        }
+        window.Application.Resize(window.ContentWidth, window.ContentHeight);
+        return true;
+    }
+
+    // Setzt nur den Rahmen; false (unveraendert), wenn die Mindestbreite nicht in die Haelfte passt (Bedienbarkeit DE9).
+    private bool PlaceSnapped(Window window, SnapZone zone)
+    {
+        int half = width / 2;
+        if (half < window.MinimumWidth || height < window.MinimumHeight) return false;
+        (window.X, window.Y, window.Width, window.Height) = (zone == SnapZone.Left ? 0 : width - half, 0, half, height);
+        return true;
+    }
+
+    // Greifen an der Titelleiste: Groesse vor dem Andocken, der Zeiger bleibt an derselben relativen Stelle der Titelleiste.
+    private void Unsnap(Window window, int pointerX)
+    {
+        var saved = window.RestoreBounds;
+        long offset = (long)(pointerX - window.X) * saved.Width / window.Width;
+        (window.X, window.Width, window.Height) = ((int)Math.Clamp(pointerX - offset, 0, width - saved.Width), saved.Width, saved.Height);
+        window.Snap = SnapZone.None;
+        window.Application.Resize(window.ContentWidth, window.ContentHeight);
+    }
+
+    /// <summary>
+    /// Minimiert alle sichtbaren Fenster der aktuellen Arbeitsflaeche und merkt sie; ein zweiter Aufruf stellt genau diese wieder her,
+    /// solange seither kein Fenster geoeffnet, aktiviert oder geschlossen wurde.
+    /// </summary>
+    public void ToggleShowDesktop()
+    {
+        Reset();
+        if (shownBeforeDesktop is { } shown)
+        {
+            shownBeforeDesktop = null;
+            // In alter Z-Reihenfolge aktivieren: das zuvor oberste Fenster ist danach wieder oben und aktiv.
+            foreach (Window window in shown)
+            {
+                window.IsMinimized = false;
+                Activate(window);
+            }
+            return;
+        }
+        var visible = new List<Window>();
+        foreach (Window window in zOrder) if (IsShown(window)) visible.Add(window);
+        if (visible.Count == 0) return;
+        foreach (Window window in visible) window.IsMinimized = true;
+        Activate(null);
+        shownBeforeDesktop = visible;
+    }
+
+    public void ToggleMaximize(Window window)
     {
         Reset();
         if (window.IsMaximized)
             (window.X, window.Y, window.Width, window.Height) = window.RestoreBounds;
         else
         {
-            window.RestoreBounds = (window.X, window.Y, window.Width, window.Height);
+            // Ein angedocktes Fenster hat seine Groesse vor dem Andocken schon gemerkt.
+            if (window.Snap == SnapZone.None) window.RestoreBounds = (window.X, window.Y, window.Width, window.Height);
+            window.Snap = SnapZone.None;
             (window.X, window.Y, window.Width, window.Height) = (0, 0, width, height);
         }
         window.IsMaximized = !window.IsMaximized;
@@ -361,6 +482,7 @@ internal sealed class WindowManager
             FullscreenWindow = null;
             window.FullscreenSize = null;
         }
+        shownBeforeDesktop = null;
         ResetInput(window);
         window.Application.Close();
         windows.Remove(window);
@@ -401,6 +523,7 @@ internal sealed class WindowManager
         if (ActiveWindow is { } previous && previous != window) ResetInput(previous);
         ActiveWindow = window;
         if (window == null) return;
+        shownBeforeDesktop = null;
         zOrder.Remove(window);
         zOrder.Add(window);
     }

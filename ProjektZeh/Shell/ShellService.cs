@@ -1,5 +1,4 @@
 using System;
-using System.Threading;
 using ProjektZeh.Storage;
 using ProjektZeh.Security;
 using ProjektZeh.Scheduling;
@@ -29,23 +28,16 @@ internal sealed partial class ShellService
     private readonly string? version;
     private readonly Func<string, ResultErr>? authorize;
     private Func<string, Func<Func<ResultErr>>>? secretInput;
-    /// <summary>Gemeinsamer Kennwort-Worker aller Shells; der Kernel startet ihn beim Boot (<see cref="StartPasswordWorker"/>).</summary>
-    private static readonly DedicatedWorker PasswordWorker = new();
-    private bool passwordPending;
-    private Func<ResultErr>? completion;
-    private int passwordComplete;
+    /// <summary>Kennwortbaustein mit Worker und Grenze, den alle Shells, die Anmeldung und die Einstellungsseiten teilen (SK).</summary>
+    internal PasswordJobs Passwords { get; set; } = PasswordJobs.Shared;
+    private PasswordJob? passwordJob;
     private bool closed;
-    private static int runningPasswordWorkers;
-    internal static bool HasRunningPasswordOperations => Volatile.Read(ref runningPasswordWorkers) != 0;
     internal Action? OnClose { get; set; }
     internal Func<string?>? TakeJobResult { get; set; }
     internal Func<string?>? TakeJobProgress { get; set; }
     internal Func<ITextOutput, bool>? InterruptJob { get; set; }
     public bool IsSecretInput => secretInput != null;
-    public bool IsBusy => passwordPending;
-
-    /// <summary>Legt den Kennwort-Worker beim Boot an, solange ein Thread-Start noch sicher Platz findet.</summary>
-    internal static ResultErr StartPasswordWorker() => PasswordWorker.Start();
+    public bool IsBusy => passwordJob != null;
 
     public bool TryInterrupt(ITextOutput output)
     {
@@ -85,15 +77,11 @@ internal sealed partial class ShellService
             output.WriteLine(text);
             written = true;
         }
-        if (!passwordPending || Volatile.Read(ref passwordComplete) == 0) return written;
-        passwordPending = false;
-        var apply = completion;
-        completion = null;
-        if (!closed)
-        {
-            var result = apply!();
-            output.WriteLine(result.IsOK() ? "Vorgang abgeschlossen." : result.Message);
-        }
+        if (passwordJob is not { IsComplete: true } job) return written;
+        passwordJob = null;
+        // Eine geschlossene Sitzung uebernimmt nichts mehr; die Berechnung zaehlte trotzdem bis zum Ende gegen die Grenze.
+        if (closed) job.Discard();
+        else if (job.Poll(out var result)) output.WriteLine(result.IsOK() ? "Vorgang abgeschlossen." : result.Message);
         return true;
     }
 
@@ -118,10 +106,10 @@ internal sealed partial class ShellService
         Func<long?>? getUptimeMilliseconds = null, string? version = null, Func<string, ResultErr>? authorize = null, FileService? files = null, Func<string>? getDate = null, Func<string>? getMemory = null, Func<int>? getSessionGeneration = null,
         BackgroundTaskService? fileTasks = null)
     {
-        this.getSessionGeneration = getSessionGeneration;
-        sessionGeneration = getSessionGeneration?.Invoke() ?? 0;
+        this.getSessionGeneration = getSessionGeneration ?? (files?.Session is { } identity ? () => identity.Generation : null);
+        sessionGeneration = this.getSessionGeneration?.Invoke() ?? 0;
         this.files = files;
-        if (files != null) fileJob = new(files, fileTasks, getSessionGeneration);
+        if (files != null) fileJob = new(files, fileTasks, this.getSessionGeneration);
         runsFilesInBackground = files != null && fileTasks != null;
         this.getDate = getDate;
         this.getMemory = getMemory;
@@ -131,7 +119,7 @@ internal sealed partial class ShellService
         this.version = version;
         commands =
         [
-            new ShellCommand("help", "help", "Zeigt die verfuegbaren Befehle.", false, WriteHelp),
+            new ShellCommand("help", HelpUsage, "Zeigt die verfuegbaren Befehle oder die Hilfe zu einem Befehl.", true, WriteHelp),
             new ShellCommand("echo", "echo [Text ...]", "Gibt die Argumente als Text aus.", true, WriteEcho),
             new ShellCommand("clear", "clear", "Leert die Konsole.", false, ClearOutput),
             new ShellCommand("about", "about", "Zeigt Informationen ueber ZehOS.", false, WriteAbout),
@@ -159,61 +147,59 @@ internal sealed partial class ShellService
         if (foreground != null) { foreground.Submit(line ?? ""); return ResultErr.CreateSuccess(); }
         if (secretInput != null)
         {
-            // Geschlossene Fenster duerfen die globale Grenze nicht durch neue Sitzungen umgehen.
-            if (Interlocked.Increment(ref runningPasswordWorkers) > 2)
-            {
-                Interlocked.Decrement(ref runningPasswordWorkers);
-                return ResultErr.CreateFailure(ResultCode.Failure, "Kennwortdienst ausgelastet. Nach Abschluss erneut eingeben.");
-            }
             var prepare = secretInput;
-            Func<Func<ResultErr>> work;
-            try { work = prepare(line ?? ""); }
-            catch
+            string text = line ?? "";
+            // Grenze, Vorbereitung und Fehlerabbildung liegen im Kennwortbaustein. Wie bisher bleibt die Abfrage bei voller Grenze
+            // oder gescheiterter Vorbereitung offen; konnte der Worker nicht starten, ist sie beendet.
+            var posted = Passwords.PostPrepared(() => prepare(text));
+            if (!posted.IsOK())
             {
-                Interlocked.Decrement(ref runningPasswordWorkers);
-                return ResultErr.CreateFailure(ResultCode.Failure, "Kennwortoperation konnte nicht vorbereitet werden.");
+                if (posted.Status.Message is not (PasswordJobs.BusyMessage or PasswordJobs.PrepareFailedMessage)) secretInput = null;
+                return posted.Status;
             }
             secretInput = null;
-            Volatile.Write(ref passwordComplete, 0);
-            var started = PasswordWorker.Post(() =>
-            {
-                try { completion = work(); }
-                catch (HardwareRandomUnavailableException)
-                {
-                    completion = () => ResultErr.CreateFailure(ResultCode.Failure, "Ohne RDRAND/RDSEED/virtio-rng keine Kontoanlage oder Kennwortaenderung.");
-                }
-                catch (Exception)
-                {
-                    // Ausnahmen koennen Kennwortdetails enthalten und werden deshalb nicht ausgegeben.
-                    completion = () => ResultErr.CreateFailure(ResultCode.Failure, "Kennwortoperation fehlgeschlagen. Kennwortlaenge oder sichere Zufallsquelle pruefen.");
-                }
-                Interlocked.Decrement(ref runningPasswordWorkers);
-                Volatile.Write(ref passwordComplete, 1);
-            });
-            if (!started.IsOK())
-            {
-                Interlocked.Decrement(ref runningPasswordWorkers);
-                return ResultErr.CreateFailure(ResultCode.Failure, "Kennwortoperation konnte nicht gestartet werden: " + started.Message);
-            }
-            passwordPending = true;
+            passwordJob = posted.Value;
             return ResultErr.CreateSuccess();
         }
+        if (output != null && !string.IsNullOrWhiteSpace(line) && !TryLoadAliases(line, output)) return QueueLine(line, echo: false);
         return ExecuteFeatures(line, output);
     }
 
-    public bool HasCommand(string name)
+    // Fest vorgegebene Desktopaktionen gehen direkt an den autorisierten Shellbefehl.
+    internal ResultErr ExecuteLiteralCommand(string name, ITextOutput output)
     {
-        foreach (ShellCommand command in commands)
-            if (string.Equals(command.Name, name, StringComparison.OrdinalIgnoreCase)) return true;
-        return false;
+        if (closed) return ResultErr.CreateFailure(ResultCode.Failure, "Sitzung geschlossen.");
+        if (FindCommand(name) is not { } command)
+            return ResultErr.CreateFailure(ResultCode.NotFound, "Unbekannter Befehl: " + name);
+        var allowed = authorize?.Invoke(command.Name) ?? ResultErr.CreateSuccess();
+        return allowed.IsOK() ? command.Execute([], output) : allowed;
     }
 
-    private void WriteHelp(string[] arguments, ITextOutput output)
+    private const string HelpUsage = "help [Befehl]";
+
+    public bool HasCommand(string name) => FindCommand(name) != null;
+
+    private ShellCommand? FindCommand(string name)
     {
         foreach (ShellCommand command in commands)
+            if (string.Equals(command.Name, name, StringComparison.OrdinalIgnoreCase)) return command;
+        return null;
+    }
+
+    private ResultErr WriteHelp(string[] arguments, ITextOutput output)
+    {
+        if (arguments.Length > 1) return Invalid("Verwendung: " + HelpUsage);
+        if (arguments.Length == 1)
         {
+            if (FindCommand(arguments[0]) is not { } command)
+                return ResultErr.CreateFailure(ResultCode.NotFound, "Unbekannter Befehl: " + arguments[0]);
             output.WriteLine($"{command.Usage} - {command.Description}");
+            return ResultErr.CreateSuccess();
         }
+
+        foreach (ShellCommand command in commands)
+            output.WriteLine($"{command.Usage} - {command.Description}");
+        return ResultErr.CreateSuccess();
     }
 
     private static void WriteEcho(string[] arguments, ITextOutput output)

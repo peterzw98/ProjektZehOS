@@ -153,7 +153,7 @@ public sealed class DesktopRedesignTests
         Assert.IsTrue(desktop.OpenSettings());
         var settings = (SettingsApp)desktop.Windows.ActiveWindow!.Application;
         settings.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Down));
-        Assert.AreEqual(SettingsApp.PersonalizationPage, settings.Page);
+        Assert.AreEqual("personalisierung", settings.PageId);
         var surface = new PixelSurface(1920, 1080, new int[1920 * 1080]);
         desktop.Render(surface, 0, 0, 0, PointerButtons.None);
         int before = UiPainter.Background;
@@ -309,7 +309,7 @@ public sealed class DesktopRedesignTests
         Assert.AreNotEqual(closed, pixels[(1080 - Desktop.BarHeight - 60) * 1920 + 1700]);
         // Rechtsklick oeffnet die Einstellungen auf der Seite Ton.
         desktop.Handle(new(InputEventType.PointerDown, X: desktop.SpeakerBounds.X + 10, Y: 1050, Button: PointerButtons.Right));
-        Assert.IsTrue(desktop.Windows.ActiveWindow?.Application is SettingsApp { Page: SettingsApp.SoundPage });
+        Assert.IsTrue(desktop.Windows.ActiveWindow?.Application is SettingsApp { PageId: "ton" });
     }
 
     [TestMethod]

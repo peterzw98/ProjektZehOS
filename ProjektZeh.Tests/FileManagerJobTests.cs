@@ -140,11 +140,33 @@ public sealed class FileManagerJobTests : IDisposable
     }
 
     [TestMethod, Timeout(Limit, CooperativeCancellation = true)]
+    public void NewFileSelectionSurvivesAReplacedReload()
+    {
+        var app = Start();
+        app.Draw(new PixelSurface(796, 526, new int[796 * 526]), 0, 0, 796, 526, true);
+        app.Handle(new(InputEventType.PointerDown, X: 300, Y: FirstRowY, Button: PointerButtons.Right));
+        int item = Array.IndexOf(app.MenuLabels, "Neue Datei");
+        Assert.IsTrue(item >= 0);
+        Click(app, 310, app.MenuBounds.Y + 14 + item * 36);
+
+        Hold(root, cancelled: true);
+        Key(app, PhysicalKey.Enter);
+        Assert.IsTrue(SpinWait.SpinUntil(() => { app.Update(0); return reached.IsSet; }, 5000));
+        app.LoadDirectory(root, false);
+        Release(app);
+
+        string created = In("Neue Datei.txt");
+        Assert.IsTrue(File.Exists(created));
+        Assert.AreEqual(created, app.SelectedPath);
+    }
+
+    [TestMethod, Timeout(Limit, CooperativeCancellation = true)]
     public void WhileLoadingTheOldViewStaysAndWriteActionsAreOff()
     {
         var app = Start();
         Click(app, 300, FirstRowY);
         Key(app, PhysicalKey.Delete);
+        Finish(app);
         Hold(In("a"));
         app.LoadDirectory("a", true);
         Reached();
@@ -181,6 +203,7 @@ public sealed class FileManagerJobTests : IDisposable
         var app = Start();
         Click(app, 300, FirstRowY);
         Key(app, PhysicalKey.Delete);
+        Finish(app);
         // Der Dienst steht beim Abbruch schon im neuen Ordner, die Ansicht nicht.
         Hold(In("b"), cancelled: true);
         app.LoadDirectory("b", true);
@@ -299,6 +322,7 @@ public sealed class FileManagerJobTests : IDisposable
 
         Click(app, 300, FirstRowY);
         Key(app, PhysicalKey.Delete);
+        Finish(app);
         Hold(In("a"));
         Key(app, PhysicalKey.Delete);
         Reached();
@@ -397,6 +421,7 @@ public sealed class FileManagerJobTests : IDisposable
         Assert.IsTrue(Directory.Exists(In("a")));
         // Der Fokus steht trotzdem auf der Liste: Neue Tastendruecke fragen nach und loeschen.
         Key(app, PhysicalKey.Delete);
+        Finish(app);
         Key(app, PhysicalKey.Delete);
         Finish(app);
         Assert.IsFalse(Directory.Exists(In("a")));
@@ -408,15 +433,17 @@ public sealed class FileManagerJobTests : IDisposable
         var app = Start();
         Click(app, 300, FirstRowY);
         Key(app, PhysicalKey.Delete);
+        Finish(app);
         Hold(In("a"));
         Key(app, PhysicalKey.Delete);
         Reached();
         Key(app, PhysicalKey.Down);
         Key(app, PhysicalKey.Down);
         Release(app);
-        Assert.AreEqual("Geloescht: a", app.Status);
+        Assert.AreEqual("Gelöscht: a", app.Status);
         Key(app, PhysicalKey.Delete);
-        StringAssert.StartsWith(app.Status, "\"c\" wirklich loeschen?");
+        Finish(app);
+        StringAssert.StartsWith(app.Status, "\"c\" wirklich löschen?");
     }
 
     private static void TypePath(FileManagerApp app, string path)
@@ -463,12 +490,12 @@ public sealed class FileManagerJobTests : IDisposable
         // Loeschen wartet auf die Vorschau; ein Ordnerwechsel verdraengt es nicht.
         Key(app, PhysicalKey.Delete);
         Key(app, PhysicalKey.Delete);
-        Assert.AreEqual("Loesche 2 ...", app.Status);
+        Assert.AreEqual("Lösche 2 ...", app.Status);
         app.LoadDirectory(In("b"), true);
         Release(app);
         Assert.IsFalse(File.Exists(In("a", "2")));
         Assert.AreEqual(In("a"), app.Location);
-        Assert.AreEqual("Geloescht: 2", app.Status);
+        Assert.AreEqual("Gelöscht: 2", app.Status);
         Assert.AreEqual("eins", app.PreviewText);
 
         Hold(In("a"), cancelled: true);
@@ -514,6 +541,7 @@ public sealed class FileManagerJobTests : IDisposable
         // Ein waehrend des Loeschens gewaehltes Ziel ersetzt das Neuladen; das Ergebnis bleibt trotzdem sichtbar.
         Click(app, 300, FirstRowY);
         Key(app, PhysicalKey.Delete);
+        Finish(app);
         Hold(In("c", "y2"));
         Key(app, PhysicalKey.Delete);
         Reached();
@@ -521,7 +549,7 @@ public sealed class FileManagerJobTests : IDisposable
         Release(app);
         Assert.IsFalse(Directory.Exists(In("c", "y2")));
         Assert.AreEqual(In("a"), app.Location);
-        Assert.AreEqual("Geloescht: y2", app.Status);
+        Assert.AreEqual("Gelöscht: y2", app.Status);
     }
 
     [TestMethod, Timeout(Limit, CooperativeCancellation = true)]
@@ -530,6 +558,7 @@ public sealed class FileManagerJobTests : IDisposable
         var app = Start();
         Click(app, 300, FirstRowY);
         Key(app, PhysicalKey.Delete);
+        Finish(app);
         Hold(In("a"));
         Key(app, PhysicalKey.Delete);
         Reached();

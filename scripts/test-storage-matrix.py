@@ -111,13 +111,19 @@ def first_boot(args, guest, run: Path, tokens: dict) -> None:
     guest.ready(args.timeout, extra=power.ROOT_READY)
     storage.login(guest.qmp, run, first=True)
     width, height = guest.qmp.shot(run / "01-angemeldet.png")
+    # Die Einfuehrung (D9) oeffnet sich nach der ersten Anmeldung; Tab, Tab, Enter ist "Schliessen".
+    time.sleep(2)
+    guest.qmp.tap("tab")
+    guest.qmp.tap("tab")
+    guest.qmp.tap("ret")
+    time.sleep(1)
     launch(guest, "Terminal")
     lines(guest, f"mkdir {USER_HOME}/t1", f"cd {USER_HOME}/t1", f"write a.txt {tokens['t1a']}")
     launch(guest, "Terminal")
     lines(guest, f"mkdir {USER_HOME}/t2", f"cd {USER_HOME}/t2", f"write a.txt {tokens['t2a']}")
     guest.qmp.shot(run / "02-zwei-terminals.png")
-    # Terminal 1 liegt bei 72/72, Terminal 2 um 40 px versetzt: die linke Titelleiste von Terminal 1 bleibt frei.
-    guest.qmp.click(90, 82, width, height)
+    # Terminal 1 liegt bei 112/112 (sequence 1 nach der Einfuehrung), Terminal 2 um 40 px versetzt: die linke Titelleiste von Terminal 1 bleibt frei.
+    guest.qmp.click(130, 122, width, height)
     time.sleep(1)
     lines(guest, f"write b.txt {tokens['t1b']}")
     guest.qmp.shot(run / "03-terminal1-wieder.png")
@@ -136,7 +142,14 @@ def second_boot(args, guest, run: Path, tokens: dict) -> None:
     start = guest.mark()
     guest.power("reboot", expect_exit=False)
     guest.ready(args.timeout, start, extra=power.ROOT_READY)
-    storage.login(guest.qmp, run, first=False)
+    # Der Desktop braucht nach dem Root-Profil noch ~1 s; frueher getippte Anmeldung geht verloren.
+    tools.wait_serial(run, "Desktop ist bereit.", 60, start)
+    # Mit genau einem Konto ist es vorgewaehlt; der Desktop erwartet nur das Kennwort (kein Name).
+    mark = guest.mark()
+    time.sleep(1)
+    guest.qmp.line(tools.TEST_PASSWORD)
+    tools.wait_serial(run, "Benutzer angemeldet.", 120, mark)
+    time.sleep(2)
     guest.to_textshell()
     lines(guest, f"write {USER_HOME}/boot2.txt {tokens['boot2']}")
     guest.qmp.shot(run / "06-nach-reboot.png")

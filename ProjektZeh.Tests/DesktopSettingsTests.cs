@@ -18,6 +18,36 @@ namespace ProjektZeh.Tests;
 public sealed class DesktopSettingsTests
 {
     [TestMethod]
+    public void DesktopSettings_NewKeys_RoundTrip()
+    {
+        var settings = new DesktopSettings { HighContrast = true, Pins = ["Terminal", "Pong"], IntroShown = true };
+        var parsed = DesktopSettings.Parse(settings.Serialize());
+        Assert.IsTrue(parsed.HighContrast);
+        Assert.IsTrue(parsed.IntroShown);
+        CollectionAssert.AreEqual(new[] { "Terminal", "Pong" }, parsed.Pins);
+        Assert.AreEqual(settings.Serialize(), parsed.Serialize());
+        Assert.IsNull(DesktopSettings.Parse("highContrast=vielleicht\nintroShown=1").Pins);
+        Assert.IsFalse(DesktopSettings.Parse("highContrast=vielleicht\nintroShown=1").HighContrast);
+    }
+
+    [TestMethod]
+    public void DesktopSettings_DefaultValues_SerializeUnchanged()
+    {
+        // Text vor Bedienbarkeit S0: Dateien ohne neue Wahl bleiben Zeichen fuer Zeichen gleich.
+        Assert.AreEqual("version=2\ndark=True\naccent=0\nwallpaper=0\nimage=\nvolume=80\nmuted=False\n", new DesktopSettings().Serialize());
+        Assert.AreEqual("version=2\ndark=True\naccent=0\nwallpaper=0\nimage=\nvolume=80\nmuted=False\nshortcuts=Pong\n",
+            new DesktopSettings { Shortcuts = ["Pong"] }.Serialize());
+    }
+
+    [TestMethod]
+    public void DesktopSettings_Pins_MoreThanSix_Truncated()
+    {
+        var parsed = DesktopSettings.Parse("pins=a|b|c|d|e|f|g|h");
+        CollectionAssert.AreEqual(new[] { "a", "b", "c", "d", "e", "f" }, parsed.Pins);
+        Assert.AreEqual(DesktopSettings.MaximumPins, parsed.Pins!.Length);
+    }
+
+    [TestMethod]
     public void Settings_RoundtripAndInvalidValues_UseValidatedDefaults()
     {
         var settings = DesktopSettings.Parse("version=2\ndisplayConfirmed=True\ndark=false\naccent=2\nwallpaper=1\nwidth=1920\nheight=1080\nimage=/data/wall.bmp");
@@ -270,9 +300,9 @@ public sealed class DesktopSettingsTests
 
     private static SettingsApp LoginApp(string dir, LoginPreferences login, UserSession actor)
     {
-        var app = new SettingsApp(new UiPainter(new byte[4096], 8, 16), new DesktopPreferences(new FileService(dir)), null, () => 0, login, actor);
-        app.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Tab));
-        for (int page = 0; page < 3; page++) app.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Down));
+        var app = new SettingsApp(new UiPainter(new byte[4096], 8, 16), new DesktopPreferences(new FileService(dir)), null, () => 0,
+            new SettingsServices { Login = login, Actor = actor });
+        app.Select("anmeldung");
         return app;
     }
 
@@ -291,9 +321,9 @@ public sealed class DesktopSettingsTests
         {
             var login = new LoginPreferences(accounts);
             var normal = LoginApp(dir, login, user);
-            normal.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Down));
-            Assert.AreEqual(SettingsApp.SoundPage, normal.Page, "Die vierte Seite darf es nicht geben.");
-            Assert.AreEqual(SettingsApp.LoginPage, LoginApp(dir, login, admin).Page);
+            Assert.AreEqual(SettingsApp.DefaultPage, normal.PageId, "Die Seite Anmeldebildschirm darf es nicht geben.");
+            CollectionAssert.DoesNotContain(normal.SidebarIds(), "anmeldung");
+            Assert.AreEqual("anmeldung", LoginApp(dir, login, admin).PageId);
         }
         finally { Directory.Delete(dir, true); }
     }
@@ -306,8 +336,8 @@ public sealed class DesktopSettingsTests
         {
             var login = new LoginPreferences(accounts);
             var app = LoginApp(dir, login, admin);
-            Click(app, app.loginWallpapers[2]);
-            Click(app, app.loginDark);
+            Click(app, app.PageOf<LoginPage>().loginWallpapers[2]);
+            Click(app, app.PageOf<LoginPage>().loginDark);
             Assert.AreEqual(2, login.Settings.Wallpaper);
             var reloaded = new LoginPreferences(accounts);
             reloaded.Load();
@@ -325,11 +355,11 @@ public sealed class DesktopSettingsTests
             var login = new LoginPreferences(accounts);
             var app = LoginApp(dir, login, admin);
             CollectionAssert.AreEqual(new[] { "clock", "date" }, login.Settings.Widgets);
-            Click(app, app.widgetToggles[Array.FindIndex(LoginWidget.All, w => w.Id == "greeting")]);
+            Click(app, app.PageOf<LoginPage>().widgetToggles[Array.FindIndex(LoginWidget.All, w => w.Id == "greeting")]);
             CollectionAssert.AreEqual(new[] { "clock", "date", "greeting" }, login.Settings.Widgets);
-            Click(app, app.widgetUp[Array.FindIndex(LoginWidget.All, w => w.Id == "greeting")]);
+            Click(app, app.PageOf<LoginPage>().widgetUp[Array.FindIndex(LoginWidget.All, w => w.Id == "greeting")]);
             CollectionAssert.AreEqual(new[] { "clock", "greeting", "date" }, login.Settings.Widgets);
-            Click(app, app.widgetToggles[Array.FindIndex(LoginWidget.All, w => w.Id == "clock")]);
+            Click(app, app.PageOf<LoginPage>().widgetToggles[Array.FindIndex(LoginWidget.All, w => w.Id == "clock")]);
             CollectionAssert.AreEqual(new[] { "greeting", "date" }, login.Settings.Widgets);
         }
         finally { Directory.Delete(dir, true); }
@@ -344,17 +374,16 @@ public sealed class DesktopSettingsTests
             var login = new LoginPreferences(accounts);
             var app = LoginApp(dir, login, admin);
             Directory.Delete(dir, true); // Schreiben schlaegt fehl, solange das Verzeichnis fehlt
-            Click(app, app.loginWallpapers[1]);
+            Click(app, app.PageOf<LoginPage>().loginWallpapers[1]);
             Assert.AreEqual(0, login.Settings.Wallpaper, "Ohne erfolgreiches Schreiben gilt der neue Wert nicht.");
             var painter = Golden.Painter();
             var surface = new PixelSurface(1000, 607, new int[1000 * 607]);
-            var failing = new SettingsApp(painter, new DesktopPreferences(new FileService(dir)), null, () => 0, login, admin);
-            failing.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Tab));
-            for (int page = 0; page < 3; page++) failing.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Down));
+            var failing = new SettingsApp(painter, new DesktopPreferences(new FileService(dir)), null, () => 0,
+                new SettingsServices { Login = login, Actor = admin }, "anmeldung");
             failing.Draw(surface, 0, 0, 1000, 607, true);
-            Click(failing, failing.loginWallpapers[1]);
-            Assert.IsTrue(failing.LoginErrorShown, "Die Fehleranzeige muss erscheinen.");
-            Assert.IsTrue(failing.LoginStatusText.StartsWith("Speichern fehlgeschlagen", StringComparison.Ordinal), failing.LoginStatusText);
+            Click(failing, failing.PageOf<LoginPage>().loginWallpapers[1]);
+            Assert.IsTrue(failing.PageOf<LoginPage>().LoginErrorShown, "Die Fehleranzeige muss erscheinen.");
+            Assert.IsTrue(failing.PageOf<LoginPage>().LoginStatusText.StartsWith("Speichern fehlgeschlagen", StringComparison.Ordinal), failing.PageOf<LoginPage>().LoginStatusText);
         }
         finally { Directory.CreateDirectory(dir); Directory.Delete(dir, true); }
     }
@@ -367,7 +396,7 @@ public sealed class DesktopSettingsTests
         {
             var login = new LoginPreferences(accounts);
             var app = LoginApp(dir, login, admin);
-            Click(app, app.loginWallpapers[3]);
+            Click(app, app.PageOf<LoginPage>().loginWallpapers[3]);
             admin.Logout();
             var next = new LoginPreferences(accounts);
             next.Load();
@@ -385,12 +414,11 @@ public sealed class DesktopSettingsTests
             var painter = Golden.Painter();
             foreach (var (w, h) in new[] { (1000, 607), (1024, 655), (800, 607) })
             {
-                var app = new SettingsApp(painter, new DesktopPreferences(new FileService(dir)), null, () => 0, new LoginPreferences(accounts), admin);
-                app.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Tab));
-                for (int page = 0; page < 3; page++) app.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Down));
+                var app = new SettingsApp(painter, new DesktopPreferences(new FileService(dir)), null, () => 0,
+                    new SettingsServices { Login = new LoginPreferences(accounts), Actor = admin }, "anmeldung");
                 var pixels = new int[w * h];
                 app.Draw(new PixelSurface(w, h, pixels), 0, 0, w, h, true);
-                foreach (var b in app.LoginControlBounds())
+                foreach (var b in app.PageOf<LoginPage>().ControlBounds())
                 {
                     Assert.IsTrue(b.X >= 0 && b.X + b.Width <= w, $"{w}x{h}: {b} ragt seitlich heraus.");
                     Assert.IsTrue(b.Y >= 0 && b.Y + b.Height <= app.StatusTop, $"{w}x{h}: {b} liegt nicht ueber der Statuszeile ({app.StatusTop}).");

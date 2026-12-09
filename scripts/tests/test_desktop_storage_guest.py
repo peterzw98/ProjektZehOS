@@ -145,7 +145,7 @@ class CheckDiskTests(unittest.TestCase):
 
     def test_cancelled_target_and_temporary_files_fail(self):
         self.check(3, ['beleg'])
-        self.check(7)
+        self.check(7, ['zehos-desktop.conf'])  # Desktopeinstellungen des Kontos, keine Temporaerdatei
         for step in (3, 7, 8):
             self.fails('abgebrochenes Ziel', step, ['beleg', 'kopie'])
         for step, names in ((3, ['beleg']), (4, ['beleg', 'k1']), (8, [])):

@@ -24,6 +24,8 @@ internal sealed class FileService
     private readonly Func<string, int?>? directoryEntryLimit;
     private readonly Func<IDisposable?>? tryBeginWrite;
     private readonly FileAccessControl? access;
+    /// <summary>Vergleich von Pfaden wie das Laufwerk der Rechteverwaltung (ext2 Ordinal); ohne Rechteverwaltung vorsichtig ohne Gross-/Kleinschreibung (FAT).</summary>
+    internal StringComparison PathComparison => access?.Comparison ?? StringComparison.OrdinalIgnoreCase;
     private readonly UserSession? session;
     // Laufender Auftrag eines FileJob (#926): das Konto, mit dem er begann (Abbruch: operationToken).
     private UserSession? operationSession;
@@ -237,11 +239,12 @@ internal sealed class FileService
 
     /// <summary>
     /// Liest eine Textdatei und schliesst sie anschliessend. Mit <paramref name="allowMissing"/> liefert eine fehlende
-    /// Datei Erfolg ohne Wert; alle anderen Fehler, auch ein fehlendes Verzeichnis, bleiben Fehler.
+    /// Datei Erfolg ohne Wert; alle anderen Fehler, auch ein fehlendes Verzeichnis, bleiben Fehler, ausser mit
+    /// <paramref name="allowMissingDirectory"/> (nur wo ein fehlender Ordner wie "keine Datei" gelten darf, nicht fuer Sicherheitsdaten).
     /// </summary>
-    public ResultObject<string> ReadText(string? path, bool allowMissing = false, int maximumLength = MaximumTextLength) => StorageLock.Run(() => ReadTextStorageLocked(path, allowMissing, maximumLength));
+    public ResultObject<string> ReadText(string? path, bool allowMissing = false, int maximumLength = MaximumTextLength, bool allowMissingDirectory = false) => StorageLock.Run(() => ReadTextStorageLocked(path, allowMissing, maximumLength, allowMissingDirectory));
 
-    private ResultObject<string> ReadTextStorageLocked(string? path, bool allowMissing, int maximumLength)
+    private ResultObject<string> ReadTextStorageLocked(string? path, bool allowMissing, int maximumLength, bool allowMissingDirectory)
     {
         operationToken.ThrowIfCancellationRequested();
         var resolved = ResolvePath(path, creating: allowMissing);
@@ -268,7 +271,7 @@ internal sealed class FileService
                 ? ResultObjectFactory.CreateFailure<string>(TextTooLarge(maximumLength))
                 : ResultObjectFactory.CreateSuccess(text);
         }
-        catch (FileNotFoundException) when (allowMissing)
+        catch (Exception exception) when (allowMissing && (exception is FileNotFoundException || allowMissingDirectory && exception is DirectoryNotFoundException))
         {
             return ResultObjectFactory.CreateSuccess<string>(null);
         }
@@ -571,6 +574,13 @@ internal sealed class FileService
         Action<ReplaceState>? report = null)
     {
         operationToken.ThrowIfCancellationRequested();
+        // /proc, /sys und /dev sind nie Ziel von System.IO: im Gast meldete der Pfadwaechter sonst nur 'ForeignMount' (FE Befund 2),
+        // auf dem Host laege die Datei unter der Wurzel.
+        if (IsVirtualPath(path))
+        {
+            return ResultErr.CreateFailure(ResultCode.Failure, "cause='VirtualReadOnly' message='/proc, /sys und /dev sind nur lesbar.'");
+        }
+
         var resolved = ResolvePath(path, creating: true);
         if (!resolved.IsOK())
         {
@@ -985,9 +995,10 @@ internal sealed class FileService
         { return ResultErr.CreateFromException(exception); }
     }
 
-    public ResultErr Touch(string? path) => StorageLock.Run(() => TouchStorageLocked(path));
+    /// <param name="createNew">Schlaegt bei vorhandener Datei fehl (kein Race zwischen Pruefung und Anlegen).</param>
+    public ResultErr Touch(string? path, bool createNew = false) => StorageLock.Run(() => TouchStorageLocked(path, createNew));
 
-    private ResultErr TouchStorageLocked(string? path)
+    private ResultErr TouchStorageLocked(string? path, bool createNew)
     {
         operationToken.ThrowIfCancellationRequested();
         var resolved = ResolvePath(path, creating: true);
@@ -999,7 +1010,7 @@ internal sealed class FileService
             writer = BeginWrite();
             registered = AuthorizeStorageLocked(resolved.Value!, FilePermission.Write, true);
             EnsureDirectoryEntryAvailableStorageLocked(resolved.Value!);
-            using (var stream = new FileStream(resolved.Value!, FileMode.OpenOrCreate, FileAccess.Write, FileShare.None))
+            using (var stream = new FileStream(resolved.Value!, createNew ? FileMode.CreateNew : FileMode.OpenOrCreate, FileAccess.Write, FileShare.None))
                 stream.Flush(true);
             // Cosmos 3.0.94 bestaetigt Zeitstempel ohne Aenderung; auf dem Host werden sie aktualisiert.
             File.SetLastWriteTimeUtc(resolved.Value!, DateTime.UtcNow);
@@ -1026,6 +1037,8 @@ internal sealed class FileService
             using var stream = new FileStream(resolved.Value!, FileMode.Open, FileAccess.Read, FileShare.Read);
             return ResultObjectFactory.CreateSuccess(stream.Length);
         }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        { return ResultObjectFactory.CreateFailure<long>(ResultCode.NotFound, "cause='NotFound' message='Nicht gefunden.'"); }
         catch (Exception exception) when (FileErrors.IsFileError(exception))
         { return ResultObjectFactory.CreateFromException<long>(exception); }
     }
@@ -1140,6 +1153,292 @@ internal sealed class FileService
         catch (Exception exception) when (FileErrors.IsFileError(exception))
         { return ResultObjectFactory.CreateFromException<long>(exception); }
     }
+
+    /// <summary>
+    /// Grenzen rekursiver Aufträge (F1, Entscheidung FE2): Jeder angelegte oder gelöschte Eintrag speichert die Rechtedatei einzeln
+    /// neu, und ein Auftrag ist nicht atomar. Die Tiefe begrenzt zusätzlich Pfadlänge und Stapel. 300 statt 500 hält die 60-s-Vorgabe
+    /// (F2-Gast, QEMU KVM: cp -r mit 499 Einträgen 41-66 s).
+    /// </summary>
+    internal const int MaximumTreeEntries = 300, MaximumTreeDepth = 32;
+
+    // Platz je Rechteeintrag neben dem Base64-Pfad: "P|", "|", Kontokennung (32 Zeichen) und Zeilenende, mit Reserve.
+    private const int RightsEntryOverhead = 64;
+
+    /// <summary>Zählt Dateien und Ordner unterhalb von <paramref name="path"/> (ohne <paramref name="path"/> selbst). Fehler bei mehr
+    /// als <see cref="MaximumTreeEntries"/>, tiefer als <see cref="MaximumTreeDepth"/> oder wenn der Baum eine Verknüpfung oder
+    /// Sonderdatei enthält. Beim Zaehlen vor einfachem Ordnerloeschen gilt eine unverfolgte Host-Verknuepfung
+    /// als leer. Ein ablehnender Pfadwaechter hat weiterhin Vorrang.</summary>
+    public ResultObject<int> CountTree(string? path, bool countLinkRootAsEmpty = false)
+    {
+        try
+        {
+            var resolved = StorageLock.Run(() =>
+            {
+                operationToken.ThrowIfCancellationRequested();
+                return ResolvePath(path);
+            });
+            if (!resolved.IsOK()) return ResultObjectFactory.CreateFailure<int>(resolved.Status);
+            return ResultObjectFactory.CreateSuccess(ScanTree(TreePath(resolved.Value!), countLinkRootAsEmpty).Count);
+        }
+        catch (Exception exception) when (FileErrors.IsFileError(exception))
+        { return ResultObjectFactory.CreateFromException<int>(exception); }
+    }
+
+    /// <summary>
+    /// Kopiert einen Ordner samt Inhalt. Abgelehnt ohne Änderung: Quelle ist kein Ordner, Ziel existiert, Ziel liegt in der Quelle,
+    /// Baum über den Grenzen oder mit Verknüpfung/Sonderdatei, zu wenig Platz in der Rechtedatei. Danach je Eintrag
+    /// <see cref="CreateDirectory"/> bzw. <see cref="CopyFile"/> mit absoluten Pfaden, Eltern vor Kindern. Liefert die Zahl der
+    /// angelegten Einträge einschließlich des Zielordners; bei Fehler oder Abbruch steht sie in der Meldung („… nach N Eintraegen“),
+    /// das bis dahin Angelegte bleibt (FE2).
+    /// </summary>
+    public ResultObject<int> CopyTree(string? source, string? target)
+    {
+        int created = 0;
+        try
+        {
+            // Einmal aufgelöst: Ändert sich das Arbeitsverzeichnis während des Auftrags, bleiben Quelle und Ziel dieselben.
+            var resolved = StorageLock.Run(() =>
+            {
+                operationToken.ThrowIfCancellationRequested();
+                var from = ResolvePath(source);
+                if (!from.IsOK()) return ResultObjectFactory.CreateFailure<(string, string)>(from.Status);
+                var to = ResolvePath(target, creating: true);
+                if (!to.IsOK()) return ResultObjectFactory.CreateFailure<(string, string)>(to.Status);
+                return ResultObjectFactory.CreateSuccess((TreePath(from.Value!), TreePath(to.Value!)));
+            });
+            if (!resolved.IsOK()) return ResultObjectFactory.CreateFailure<int>(resolved.Status);
+            var (from, to) = resolved.Value;
+            StorageLock.Run(() => RequireCopyTargetStorageLocked(from, to));
+            List<FileEntry> entries = ScanTree(from);
+            var targets = new string[entries.Count];
+            for (int index = 0; index < entries.Count; index++)
+                targets[index] = Path.Combine(to, entries[index].Path[from.Length..].TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            StorageLock.Run(() =>
+            {
+                // Der Baum kann sich seit der ersten Prüfung geändert haben; das Ziel auch.
+                RequireCopyTargetStorageLocked(from, to);
+                RequireRightsCapacityStorageLocked(to, targets);
+            });
+
+            // Ab hier nicht atomar (FE2): Jeder Schritt ist eine eigene Operation mit eigener Sperre, Rechteprüfung und Abbruchstelle.
+            var step = StorageLock.Run(() => CreateNewDirectoryStorageLocked(to));
+            if (!step.IsOK()) return ResultObjectFactory.CreateFailure<int>(step);
+            created = 1;
+            for (int index = 0; index < entries.Count; index++)
+            {
+                PauseBetweenSections();
+                string destination = targets[index];
+                step = entries[index].IsDirectory ? StorageLock.Run(() => CreateNewDirectoryStorageLocked(destination)) : CopyFile(entries[index].Path, destination);
+                if (!step.IsOK()) return PartialTree(step, created, entries[index].Path);
+                created++;
+            }
+            return ResultObjectFactory.CreateSuccess(created);
+        }
+        catch (OperationCanceledException) { return CancelledTree(created); }
+        catch (Exception exception) when (FileErrors.IsFileError(exception))
+        {
+            var failed = ResultErr.CreateFromException(exception);
+            return PartialTree(failed, created);
+        }
+    }
+
+    /// <summary>
+    /// Löscht einen Ordner samt Inhalt, Kinder vor ihren Eltern, über <see cref="DeleteFile"/> und <see cref="DeleteDirectory"/>.
+    /// Abgelehnt ohne Änderung: kein Ordner; Arbeitsverzeichnis des Dienstes oder dessen Elternordner; ein Pfad ohne Elternordner ("/");
+    /// die Verwaltungswurzel; ein Benutzerverzeichnis oder ein Baum, der eines enthält; Baum über den Grenzen oder mit
+    /// Verknüpfung/Sonderdatei. Liefert die Zahl der gelöschten Einträge einschließlich des Ordners; bei Fehler oder Abbruch steht sie in
+    /// der Meldung, der Rest bleibt (FE2).
+    /// </summary>
+    public ResultObject<int> DeleteTree(string? path)
+    {
+        int deleted = 0;
+        try
+        {
+            var resolved = StorageLock.Run(() =>
+            {
+                operationToken.ThrowIfCancellationRequested();
+                var full = ResolvePath(path);
+                if (full.IsOK()) RequireDeletableTreeStorageLocked(TreePath(full.Value!));
+                return full;
+            });
+            if (!resolved.IsOK()) return ResultObjectFactory.CreateFailure<int>(resolved.Status);
+            string root = TreePath(resolved.Value!);
+            // Auch wenn der Aufrufer schon gezählt hat: Der Baum kann sich seitdem geändert haben.
+            List<FileEntry> entries = ScanTree(root);
+            StorageLock.Run(() =>
+            {
+                RequireDeletableTreeStorageLocked(root);
+                if (access == null) return;
+                foreach (var entry in entries)
+                    if (entry.IsDirectory && access.IsHome(entry.Path))
+                        throw new IOException($"cause='ProtectedTree' message='Der Ordner enthaelt ein Benutzerverzeichnis: {entry.Path}'");
+                // Dieselbe Pruefung wie DeleteFile/DeleteDirectory, aber vorab: Fremde Eintraege und liegengebliebene Temp-Dateien
+                // (.zehos-*, nie verwaltbar) brechen ab, bevor etwas geloescht ist, und die Meldung nennt den Eintrag.
+                foreach (var entry in entries)
+                    try
+                    {
+                        AuthorizeStorageLocked(entry.Path, FilePermission.Write);
+                        AuthorizeStorageLocked(Path.GetDirectoryName(entry.Path)!, FilePermission.Write);
+                    }
+                    catch (UnauthorizedAccessException)
+                    { throw new UnauthorizedAccessException($"Zugriff verweigert: {entry.Path}"); }
+            });
+
+            // Umgekehrte Fundreihenfolge: Jeder Eintrag steht in der Liste hinter seinem Elternordner, also kommen Kinder zuerst.
+            for (int index = entries.Count - 1; index >= 0; index--)
+            {
+                PauseBetweenSections();
+                var step = entries[index].IsDirectory ? DeleteDirectory(entries[index].Path) : DeleteFile(entries[index].Path);
+                if (!step.IsOK()) return PartialTree(step, deleted, entries[index].Path);
+                deleted++;
+            }
+            PauseBetweenSections();
+            var last = DeleteDirectory(root);
+            if (!last.IsOK()) return PartialTree(last, deleted, root);
+            return ResultObjectFactory.CreateSuccess(deleted + 1);
+        }
+        catch (OperationCanceledException) { return CancelledTree(deleted); }
+        catch (Exception exception) when (FileErrors.IsFileError(exception))
+        {
+            var failed = ResultErr.CreateFromException(exception);
+            return PartialTree(failed, deleted);
+        }
+    }
+
+    /// <summary>
+    /// Alle Einträge unterhalb des aufgelösten Ordners <paramref name="root"/>, jeder hinter seinem Elternordner. Wirft bei Grenzen,
+    /// Verknüpfungen, Sonderdateien und unlesbaren Ordnern. Auflisten wie <see cref="FindEntries"/> in Abschnitten, nicht über
+    /// <see cref="ListDirectory"/>: Das folgt Verknüpfungen und überginge unsichtbare Einträge, die ein Löschen dann nicht fände.
+    /// </summary>
+    private List<FileEntry> ScanTree(string root, bool countLinkRootAsEmpty = false)
+    {
+        bool scan = StorageLock.Run(() =>
+        {
+            AuthorizeStorageLocked(root, FilePermission.Read);
+            // Nur ohne VFS-Pfadwaechter: Hostattribute erkennen den Link selbst, Cosmos folgt ihm.
+            if (countLinkRootAsEmpty && pathGuard == null && (File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0)
+                return false;
+            if (!IsTreeDirectoryStorageLocked(root))
+                throw new IOException($"cause='NotDirectory' message='Kein Verzeichnis: {root}'");
+            return true;
+        });
+        if (!scan) return [];
+        var entries = new List<FileEntry>();
+        var pending = new Stack<(string Directory, int Depth)>();
+        pending.Push((root, 0));
+        while (pending.Count > 0)
+        {
+            PauseBetweenSections();
+            var (directory, depth) = pending.Pop();
+            // Eins über dem Rest reicht, um die Grenze zu erkennen; mehr Namen holt auch ein riesiger Ordner nicht.
+            int maximum = MaximumTreeEntries - entries.Count + 1;
+            string[] names = StorageLock.Run(() =>
+            {
+                AuthorizeStorageLocked(directory, FilePermission.Read);
+                var found = new List<string>();
+                foreach (string name in Directory.EnumerateFileSystemEntries(directory))
+                {
+                    found.Add(name);
+                    if (found.Count >= maximum) break;
+                }
+                return found.ToArray();
+            });
+            Array.Sort(names, StringComparer.Ordinal);
+            foreach (string entry in names)
+            {
+                if (entries.Count >= MaximumTreeEntries)
+                    throw new IOException($"cause='TreeTooLarge' message='Rekursiv hoechstens {MaximumTreeEntries} Eintraege.'");
+                if (depth >= MaximumTreeDepth)
+                    throw new IOException($"cause='TreeTooDeep' message='Rekursiv hoechstens {MaximumTreeDepth} Ebenen.'");
+                PauseBetweenSections();
+                bool isDirectory = StorageLock.Run(() => IsTreeDirectoryStorageLocked(entry));
+                entries.Add(new(entry, isDirectory));
+                if (isDirectory) pending.Push((entry, depth + 1));
+            }
+        }
+
+        StorageLock.Run(() => RequireListableStorageLocked(root));
+        return entries;
+    }
+
+    /// <returns>true für einen Ordner, false für eine reguläre Datei; alles andere wirft.</returns>
+    private bool IsTreeDirectoryStorageLocked(string entry)
+    {
+        // Zuerst der Pfadwaechter (Symlinks, fremde Einhaengepunkte): Cosmos folgt in GetAttributes Symlinks.
+        var guarded = FileAccessControl.RunGuard(pathGuard, entry, false);
+        if (!guarded.IsOK()) throw new NotSupportedException(guarded.Message);
+        FileAttributes attributes = File.GetAttributes(entry);
+        if ((attributes & FileAttributes.ReparsePoint) != 0)
+            throw new NotSupportedException($"cause='Symlink' message='Verknuepfungen werden nicht rekursiv bearbeitet: {entry}'");
+        if ((attributes & FileAttributes.Directory) != 0) return true;
+        if ((attributes & FileAttributes.Device) != 0 || !isRegularFile(entry))
+            throw new NotSupportedException($"cause='SpecialFile' message='Sonderdateien werden nicht rekursiv bearbeitet: {entry}'");
+        return false;
+    }
+
+    private void RequireCopyTargetStorageLocked(string from, string to)
+    {
+        StringComparison comparison = access?.Comparison ?? StringComparison.OrdinalIgnoreCase;
+        if (string.Equals(from, to, comparison) || to.StartsWith(ChildPrefix(from), comparison))
+            throw new IOException("cause='TargetInsideSource' message='Das Ziel liegt im kopierten Ordner.'");
+        if (File.Exists(to) || Directory.Exists(to) || (access?.IsTaken(to) ?? false))
+            throw new IOException("Das Ziel existiert bereits.");
+        // CreateDirectory legte fehlende Eltern an (mkdir -p); kopiert wird nur in einen vorhandenen Ordner.
+        if (Path.GetDirectoryName(to) is not { } parent || !Directory.Exists(parent))
+            throw new IOException($"cause='MissingParent' message='Zielordner fehlt: {Path.GetDirectoryName(to)}'");
+    }
+
+    // Jeder kopierte Eintrag bekommt eine Zeile in der Rechtedatei; läuft sie mitten im Auftrag über, bleibt ein halber Baum.
+    private void RequireRightsCapacityStorageLocked(string to, string[] targets)
+    {
+        if (access?.FreeCharacters is not { } free) return;
+        int longest = Encoding.UTF8.GetByteCount(to);
+        foreach (string path in targets) longest = Math.Max(longest, Encoding.UTF8.GetByteCount(path));
+        long needed = (long)(targets.Length + 1) * ((longest + 2) / 3 * 4 + RightsEntryOverhead);
+        if (needed > free())
+            throw new IOException($"cause='RightsFull' message='Rechtedatenbank hat nicht genug Platz fuer {targets.Length + 1} Eintraege.'");
+    }
+
+    private ResultErr CreateNewDirectoryStorageLocked(string path)
+    {
+        // Ein Ordner, den inzwischen jemand anders angelegt hat, wird nicht still mitbenutzt.
+        if (File.Exists(path) || Directory.Exists(path) || (access?.IsTaken(path) ?? false))
+            return ResultErr.CreateFailure(ResultCode.Failure, $"cause='TargetExists' message='Das Ziel existiert bereits: {path}'");
+        if (Path.GetDirectoryName(path) is not { } parent || !Directory.Exists(parent))
+            return ResultErr.CreateFailure(ResultCode.Failure, $"cause='MissingParent' message='Zielordner fehlt: {Path.GetDirectoryName(path)}'");
+        return CreateDirectoryStorageLocked(path);
+    }
+
+    private void RequireDeletableTreeStorageLocked(string path)
+    {
+        StringComparison comparison = access?.Comparison ?? StringComparison.OrdinalIgnoreCase;
+        if (Path.GetDirectoryName(path) == null)
+            throw new IOException("cause='ProtectedTree' message='Die Wurzel wird nicht rekursiv geloescht.'");
+        if (access != null && string.Equals(path, access.RootDirectory, comparison))
+            throw new IOException("cause='ProtectedTree' message='Die Verwaltungswurzel wird nicht rekursiv geloescht.'");
+        if (access != null && access.IsHome(path))
+            throw new IOException("cause='ProtectedTree' message='Ein Benutzerverzeichnis wird nicht rekursiv geloescht.'");
+        if (string.Equals(path, CurrentDirectory, comparison) ||
+            CurrentDirectory.StartsWith(ChildPrefix(path), comparison))
+            throw new IOException("Das Arbeitsverzeichnis oder dessen Elternverzeichnis darf nicht geloescht werden.");
+    }
+
+    // Path.GetDirectoryName("a/b/") liefert "a/b"; ohne Normalisierung meldete "cp -r a b/" einen fehlenden Zielordner. Die Wurzel bleibt.
+    private static string TreePath(string path) => Path.TrimEndingDirectorySeparator(path);
+
+    // Fuer die Wurzel "/" ist das Praefix "/" selbst, nicht "//" (wie FileAccessControl.IsManagedPath).
+    private static string ChildPrefix(string directory) =>
+        Path.EndsInDirectorySeparator(directory) ? directory : directory + Path.DirectorySeparatorChar;
+
+    // Vor der ersten Aenderung nur die Meldung; danach mit Zahl und dem Eintrag, an dem es scheiterte.
+    private static ResultObject<int> PartialTree(ResultErr failed, int count, string? entry = null) => count == 0
+        ? ResultObjectFactory.CreateFailure<int>(failed)
+        : ResultObjectFactory.CreateFailure<int>(failed.Code, entry == null
+            ? $"{failed.Message} (nach {count} Eintraegen)"
+            : $"{failed.Message} (bei {entry}, nach {count} Eintraegen)");
+
+    private static ResultObject<int> CancelledTree(int count) =>
+        ResultObjectFactory.CreateFailure<int>(ResultCode.Failure, $"cause='Cancelled' message='Abgebrochen nach {count} Eintraegen.'");
 
     /// <summary>
     /// Absoluter Pfad, erst nach dem Pfadwaechter (Etappe 3): jeder Symlink und jede fremde Mountgrenze wird abgelehnt,

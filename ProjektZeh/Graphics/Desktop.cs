@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using ProjektZeh.Apps;
 using ProjektZeh.Apps.FileManager;
+using ProjektZeh.Apps.Packages;
 using ProjektZeh.Apps.Pong;
 using ProjektZeh.Apps.Settings;
 using ProjektZeh.Apps.TaskManager;
@@ -13,12 +14,14 @@ using ProjektZeh.Scheduling;
 using ProjektZeh.Shared;
 using ProjektZeh.Shell;
 using ProjektZeh.Storage;
+using ProjektZeh.Storage.Virtual;
 using ProjektZeh.SystemServices;
 using ProjektZeh.UI;
 
 namespace ProjektZeh.Graphics;
 
-internal sealed class Desktop
+// Teildateien Desktop.*.cs fuellen die Einhaengepunkte der Gruppe D (Bedienbarkeit D0); nur D0 aendert diese Datei.
+internal sealed partial class Desktop
 {
     public const int MaximumWindows = 8;
     public const int BarHeight = 56;
@@ -26,6 +29,11 @@ internal sealed class Desktop
     private const int Slot = 48;
     private const int PagerSlot = 20;
     private static readonly string[] DefaultShortcuts = ["Terminal", "Dateien", "Texteditor", "Einstellungen"];
+    /// <summary>Angeheftete Apps ohne gespeicherte Wahl (S10).</summary>
+    internal static readonly string[] DefaultPins = ["Dateien", "Terminal", "Einstellungen"];
+    /// <summary>Unter dieser Breite zeigt die Leiste hoechstens <see cref="NarrowPins"/> Starter, damit acht Fenster links der Arbeitsflaechen bleiben.</summary>
+    internal const int NarrowPinsWidth = 1024;
+    internal const int NarrowPins = 3;
     private readonly byte[] font;
     private readonly int glyphWidth;
     private readonly int glyphHeight;
@@ -45,12 +53,15 @@ internal sealed class Desktop
     private readonly UiButton power;
     private readonly (string Label, Action Run)[] powerItems;
     // Kleines Auswahlmenue ueber dem Startmenue: Ein/Aus-Aktionen oder Kontextmenue einer Kachel.
-    private (string Label, Action Run)[] popup = [];
-    private UiRect popupBounds;
-    private int popupIndex;
+    private readonly UiPopupMenu popup;
     private readonly List<ApplicationEntry> matches = [];
     private readonly ApplicationEntry[] applications;
-    private readonly ApplicationEntry[] pinned;
+    // Angeheftete Starter (S10): aus Preferences.Settings.Pins, neu gebaut bei anderer Revision, anderen Paket-Apps oder Breitenwechsel.
+    private ApplicationEntry[] pinned = [];
+    private DesktopPreferences? pinnedSource;
+    private int pinnedRevision = -1;
+    private ApplicationEntry[]? pinnedExternal;
+    private bool pinnedNarrow;
     private readonly Func<ExternalApplication[]>? listExternal;
     private ApplicationEntry[] external = [];
     private int width;
@@ -68,11 +79,23 @@ internal sealed class Desktop
     private long now;
     private long clockNextRead = long.MinValue;
     private string clock = "";
+    private string longDate = "";
     private string menuStatus = "";
     private readonly DesktopSession? session;
+    // Dienste der Einstellungsseiten vom Kernel (Bedienbarkeit S0); null im Installer und in Tests ohne Kernel.
+    private readonly SettingsServices? settings;
     private readonly LoginScreen? login;
     /// <summary>Einstellungen des Anmeldebildschirms (fuer die Einstellungsseite); null ohne Sitzung.</summary>
     public LoginPreferences? LoginPreferences { get; }
+    // Bedienbarkeit D: Meldungen, Tooltip und Einfuehrung; der Zeiger fuer den Tooltip kommt nur ueber PointerMove.
+    private readonly DesktopNotices notices;
+    private readonly DesktopTooltip tooltip;
+
+    /// <summary>Fuer Tests: der Tooltip der Taskleiste.</summary>
+    internal DesktopTooltip Tooltip => tooltip;
+    private readonly Func<int, int, string?> labelAt;
+    private readonly bool introduce;
+    private int hoverX = -1, hoverY = -1;
     private bool wallpaperIsLogin;
     private int generation;
     private int sequence;
@@ -107,8 +130,10 @@ internal sealed class Desktop
         DisplaySettings? display = null, TaskManagerSection[]? systemSections = null, DesktopSession? session = null,
         Func<ExternalApplication[]>? listExternal = null, Func<NetworkStatus>? getNetwork = null,
         Func<DateTime>? getUtcNow = null, BackgroundTaskService? fileTasks = null,
-        ProjektZeh.Audio.AudioService? audio = null)
+        ProjektZeh.Audio.AudioService? audio = null, SettingsServices? settings = null, bool introduce = false)
     {
+        this.introduce = introduce;
+        this.settings = settings;
         this.fileTasks = fileTasks;
         volumeMute = new("Stumm", ToggleVolumeMute);
         this.audio = audio;
@@ -135,17 +160,25 @@ internal sealed class Desktop
         volumeSlider.Changed = value => { if (!volumeSyncing) { audio?.Apply(value, Preferences.Settings.Muted); volumeDirty = true; } };
         ApplySavedVolume();
         painter = new(font, glyphWidth, glyphHeight);
+        popup = new(painter);
+        notices = new(painter, this.getUtcNow);
+        tooltip = new(painter);
+        // Einmal gebunden, damit Update je Bild keinen Delegaten anlegt.
+        labelAt = LabelAt;
         Windows = new WindowManager(width, height - BarHeight, height);
         applications =
         [
             new("Terminal", AppIcon.Terminal, OpenTerminal),
             new("Dateien", AppIcon.Files, OpenFiles),
             new("Texteditor", AppIcon.Editor, () => OpenEditor()),
-            new("Einstellungen", AppIcon.Settings, OpenSettings),
+            new("Einstellungen", AppIcon.Settings, () => OpenSettings()),
             new("Taskmanager", AppIcon.Tasks, OpenTaskManager),
             new("Pong", AppIcon.Pong, OpenPong),
+            new("Einführung", AppIcon.Menu, OpenIntro),
+            new("Hilfe", AppIcon.Menu, () => OpenEditor(HandbookFiles.Directory + "/bedienung.md")),
+            // Programm „Apps“ (S6) nur mit Paketdienst: nicht in Recovery, Sicherheits-Recovery, Installer und Hosttests ohne Dienst.
+            .. (settings?.Packages != null ? new ApplicationEntry[] { new("Apps", AppIcon.Packages, OpenPackages) } : []),
         ];
-        pinned = [applications[1], applications[0], applications[3]];
         search = new(64, painter: painter);
         power = new("Ein/Aus", OpenPowerMenu) { Icon = AppIcon.Power };
         appList.GetMilliseconds = desktopIcons.GetMilliseconds = () => now;
@@ -164,7 +197,7 @@ internal sealed class Desktop
         // Energieaktionen wie in Windows 11 gesammelt hinter dem Ein/Aus-Symbol; Abmelden nur mit Benutzersitzung.
         powerItems = login == null
             ? [("Neu starten", () => RunPower("reboot")), ("Herunterfahren", () => RunPower("shutdown"))]
-            : [("Abmelden", () => { CloseMenu(); login.Logout(); }), ("Neu starten", () => RunPower("reboot")),
+            : [("Abmelden", () => RequestLogout()), ("Neu starten", () => RunPower("reboot")),
                 ("Herunterfahren", () => RunPower("shutdown"))];
         search.Submitted = LaunchSelected;
         appList.Activated = LaunchSelected;
@@ -192,7 +225,8 @@ internal sealed class Desktop
 
     public bool OpenTerminal()
     {
-        if (Windows.Count == MaximumWindows) return false;
+        // Terminals passen auch auf 640 px; nur das Fensterlimit gilt.
+        if (!CanOpenWindow(needsArea: false)) return false;
         Windows.Reset();
         sceneDirty = true;
         int offset = sequence % 4 * 40;
@@ -205,11 +239,11 @@ internal sealed class Desktop
         return true;
     }
 
-    public bool OpenFiles() => Windows.Count < MaximumWindows && OpenApplication("Dateien", AppIcon.Files,
+    public bool OpenFiles() => CanOpenWindow() && OpenApplication("Dateien", AppIcon.Files,
         new FileManagerApp(createFiles(), painter, path => OpenEditor(path), fileTasks), 640, 440, 1100, 700);
-    public bool OpenEditor(string path = "") => Windows.Count < MaximumWindows && OpenApplication("Texteditor", AppIcon.Editor,
+    public bool OpenEditor(string path = "") => CanOpenWindow() && OpenApplication("Texteditor", AppIcon.Editor,
         new TextEditorApp(createFiles(), painter, path, fileTasks), 640, 440);
-    public bool OpenPong() => Windows.Count < MaximumWindows && OpenApplication("Pong", AppIcon.Pong, new PongApp(painter),
+    public bool OpenPong() => CanOpenWindow() && OpenApplication("Pong", AppIcon.Pong, new PongApp(painter),
         680, Math.Max(480, Window.TitleHeight + 34 + 2 * glyphHeight + PongGame.Height));
     // Installierte Paket-Apps: ein offenes Fenster derselben App wird nach vorn geholt statt eine zweite Instanz zu starten.
     private bool OpenExternal(ExternalApplication app)
@@ -221,6 +255,7 @@ internal sealed class Desktop
             // Vom Desktopsymbol aus ist das Menü zu und die Meldung bliebe unsichtbar (#966).
             if (error != null && !menuOpen) ToggleMenu();
             SetMenuStatus(error ?? "");
+            if (error != null) Notify(error, error: true);
             return error == null;
         }
         for (int index = 0; index < Windows.Count; index++)
@@ -231,17 +266,54 @@ internal sealed class Desktop
             sceneDirty = true;
             return true;
         }
-        if (Windows.Count == MaximumWindows) return false;
+        if (!CanOpenWindow()) return false;
         var created = app.Create(painter);
         if (created == null)
         {
-            SetMenuStatus("Es laeuft bereits eine Paket-App; zuerst beenden.");
+            SetMenuStatus("Es läuft bereits eine Paket-App; zuerst beenden.");
+            Notify("Es läuft bereits eine Paket-App; zuerst beenden.", error: true);
             return false;
         }
         return OpenApplication(app.Name, AppIcon.Pong, created, 640, 400 + Window.TitleHeight, 680, 440 + Window.TitleHeight);
     }
-    public bool OpenSettings() => ActivateExisting<SettingsApp>() || Windows.Count < MaximumWindows && OpenApplication("Einstellungen",
-        AppIcon.Settings, new SettingsApp(painter, Preferences, display, () => now, LoginPreferences, session?.Identity, audio, CreateKonto()), 640, 440, 1200, 820);
+    /// <summary>
+    /// Oeffnet die Einstellungen auf der Seite page (ohne Angabe „Anzeige“); ein offenes Fenster kommt nach vorn und wechselt nur
+    /// dann die Seite, wenn page genannt ist. Unbekannte oder unsichtbare Seiten lassen die Auswahl unveraendert.
+    /// </summary>
+    public bool OpenSettings(string? page = null)
+    {
+        if (ActivateExisting<SettingsApp>())
+        {
+            if (page != null) (Windows.ActiveWindow?.Application as SettingsApp)?.Select(page);
+            sceneDirty = true;
+            return true;
+        }
+        return CanOpenWindow() && OpenApplication("Einstellungen", AppIcon.Settings,
+            new SettingsApp(painter, Preferences, display, () => now, CreateSettingsServices(), page), 640, 440, 1200, 820);
+    }
+
+    /// <summary>Programm „Apps“ (S6) wie OpenSettings: ein offenes Fenster kommt nach vorn; false ohne Paketdienst.</summary>
+    public bool OpenPackages()
+    {
+        if (settings?.Packages is not { } packages) return false;
+        if (ActivateExisting<PackageManagerApp>()) { sceneDirty = true; return true; }
+        return CanOpenWindow() && OpenApplication("Apps", AppIcon.Packages,
+            new PackageManagerApp(painter, packages, CreateSettingsServices()), 640, 440, 800, 560);
+    }
+
+    // Der Kernel liefert die Dienste, der Desktop ergaenzt, was nur er kennt: Energie, Abmelden, Fenster, Ton und Konto.
+    private SettingsServices CreateSettingsServices() => (settings ?? new()) with
+    {
+        Accounts = settings?.Accounts ?? session?.Accounts,
+        Actor = settings?.Actor ?? session?.Identity,
+        Login = LoginPreferences,
+        RunPower = RunPower,
+        Logout = RequestLogout,
+        RequestCloseAll = Windows.RequestCloseAll,
+        Audio = audio,
+        Konto = CreateKonto(),
+        TaskbarApps = PinCandidates,
+    };
     /// <summary>Seite „Konto“: Arbeit laeuft ueber die Shell-Sitzung, also im Kennwort-Worker mit dessen Grenzen und Fehlertexten.</summary>
     private KontoDienst? CreateKonto()
     {
@@ -258,7 +330,8 @@ internal sealed class Desktop
                 return started;
             },
             () => { var r = kontoResult; kontoResult = null; return r; },
-            () => login!.Logout());
+            // Wie Abmelden im Startmenue: erst ungespeicherte Arbeit erfragen (Bedienbarkeit G1).
+            () => RequestLogout());
     }
 
     // Der Desktop pollt, solange ein Auftrag offen ist, auch wenn das Einstellungsfenster geschlossen wurde.
@@ -287,7 +360,7 @@ internal sealed class Desktop
         public void Clear() { }
     }
 
-    public bool OpenTaskManager() => ActivateExisting<TaskManagerApp>() || Windows.Count < MaximumWindows && OpenApplication("Taskmanager",
+    public bool OpenTaskManager() => ActivateExisting<TaskManagerApp>() || CanOpenWindow() && OpenApplication("Taskmanager",
         AppIcon.Tasks, new TaskManagerApp(painter, Windows, System, Metrics, systemSections), 640, 440, 1200, 860);
 
     private bool ActivateExisting<T>() where T : IApplication
@@ -307,7 +380,8 @@ internal sealed class Desktop
         int preferredWidth = 800, int preferredHeight = 560)
     {
         int area = height - BarHeight;
-        if (Windows.Count == MaximumWindows || width < 800 || area < 560) return false;
+        // Stille Sicherung; die Meldung gibt CanOpenWindow vorher, native Fenster melden in ShowNativeWindows.
+        if (Windows.Count >= MaximumWindows || !HasWindowArea) return false;
         Windows.Reset();
         sceneDirty = true;
         int windowWidth = Math.Clamp(preferredWidth, 800, width - 16);
@@ -319,11 +393,34 @@ internal sealed class Desktop
         return true;
     }
 
+    private bool HasWindowArea => width >= 800 && height - BarHeight >= 560;
+
+    /// <summary>Prueft Fensterlimit und (ausser fuer Terminals) Mindestflaeche vor dem Oeffnen und meldet den Grund (Bedienbarkeit D0).</summary>
+    private bool CanOpenWindow(bool needsArea = true)
+    {
+        string? reason = Windows.Count >= MaximumWindows ? "Es sind schon acht Fenster offen. Bitte zuerst eines schließen."
+            : needsArea && !HasWindowArea ? "Der Bildschirm ist für weitere Fenster zu klein." : null;
+        if (reason != null) Notify(reason, error: true);
+        return reason == null;
+    }
+
+    /// <summary>Kurze Meldung unten rechts; bis Bedienbarkeit D7 nur weitergereicht.</summary>
+    public void Notify(string text, bool error = false)
+    {
+        NoticeCount++;
+        LastNotice = text;
+        notices.Add(text, error);
+    }
+
+    // Fuer Hosttests: Anzahl und Text der Meldungen, unabhaengig von der Anzeige.
+    internal int NoticeCount { get; private set; }
+    internal string? LastNotice { get; private set; }
+
     public bool CloseMenu()
     {
         if (!menuOpen) return false;
         menuOpen = false;
-        popup = [];
+        popup.Close();
         sceneDirty = true;
         menu.Handle(new(InputEventType.Reset));
         Windows.Reset();
@@ -336,6 +433,7 @@ internal sealed class Desktop
         if (value.IsRepeat) return true;
         if (IsLocked) return login!.HandleEscape();
         if (CloseNetworkFlyout()) return true;
+        if (CloseOverlays()) return true;
         if (ClosePopup() || CloseMenu()) return true;
         if (Windows.ActiveWindow?.Application.CapturesEscape == true) { Windows.Handle(value); return true; }
         if (!Windows.HasAppPointerCapture) return false;
@@ -382,12 +480,63 @@ internal sealed class Desktop
         RebuildShortcuts();
     }
 
+    /// <summary>G8: Gespeicherte Desktopsymbole und angeheftete Apps aus der Zeit vor den Umlauten tragen noch den alten Namen; er gilt wie der neue.</summary>
+    internal static string CurrentName(string name) =>
+        string.Equals(name, "Einfuehrung", StringComparison.OrdinalIgnoreCase) ? "Einführung" : name;
+
+    internal static bool SameName(string a, string b) =>
+        string.Equals(CurrentName(a), CurrentName(b), StringComparison.OrdinalIgnoreCase);
+
+    // Suche in beiden Schreibweisen: "einfuehrung" findet "Einführung", "ü" tippen geht auch.
+    internal static bool NameMatches(string name, string search) =>
+        name.Contains(search, StringComparison.OrdinalIgnoreCase) || Fold(name).Contains(Fold(search), StringComparison.OrdinalIgnoreCase);
+
+    private static string Fold(string text) =>
+        text.Replace("ä", "ae", StringComparison.Ordinal).Replace("ö", "oe", StringComparison.Ordinal).Replace("ü", "ue", StringComparison.Ordinal)
+            .Replace("Ä", "Ae", StringComparison.Ordinal).Replace("Ö", "Oe", StringComparison.Ordinal).Replace("Ü", "Ue", StringComparison.Ordinal)
+            .Replace("ß", "ss", StringComparison.Ordinal);
+
     private ApplicationEntry? FindApplication(string name)
     {
+        name = CurrentName(name);
         foreach (var app in applications) if (string.Equals(app.Name, name, StringComparison.OrdinalIgnoreCase)) return app;
         foreach (var app in external) if (string.Equals(app.Name, name, StringComparison.OrdinalIgnoreCase)) return app;
         return null;
     }
+
+    private ApplicationEntry[] Pinned
+    {
+        get
+        {
+            // Kein Neubau je Bild: LabelAt und die Leiste lesen das je Bild und sollen nichts anlegen.
+            bool narrow = width < NarrowPinsWidth;
+            if (pinnedSource == Preferences && pinnedRevision == Preferences.Revision && pinnedExternal == external && pinnedNarrow == narrow)
+                return pinned;
+            var entries = new List<ApplicationEntry>(DesktopSettings.MaximumPins);
+            // Nicht installierte Paket-Apps bleiben gespeichert und erscheinen nach erneuter Installation wieder.
+            foreach (string name in Preferences.Settings.Pins ?? DefaultPins)
+            {
+                if (narrow && entries.Count >= NarrowPins) break;
+                if (FindApplication(name) is { } app && !entries.Contains(app)) entries.Add(app);
+            }
+            pinned = [.. entries];
+            (pinnedSource, pinnedRevision, pinnedExternal, pinnedNarrow) = (Preferences, Preferences.Revision, external, narrow);
+            return pinned;
+        }
+    }
+
+    /// <summary>Namen aller Programme und installierten Paket-Apps fuer die Seite „Desktop & Taskleiste“.</summary>
+    internal string[] PinCandidates()
+    {
+        RefreshExternal();
+        var names = new string[applications.Length + external.Length];
+        for (int index = 0; index < applications.Length; index++) names[index] = applications[index].Name;
+        for (int index = 0; index < external.Length; index++) names[applications.Length + index] = external[index].Name;
+        return names;
+    }
+
+    /// <summary>Fuer Tests: Namen der angezeigten Starter in Reihenfolge.</summary>
+    internal string[] PinnedNames() => Array.ConvertAll(Pinned, app => app.Name);
 
     private string[] ShortcutNames => Preferences.Settings.Shortcuts ?? DefaultShortcuts;
 
@@ -407,7 +556,7 @@ internal sealed class Desktop
 
     private bool IsPinned(string name)
     {
-        foreach (string item in ShortcutNames) if (string.Equals(item, name, StringComparison.OrdinalIgnoreCase)) return true;
+        foreach (string item in ShortcutNames) if (SameName(item, name)) return true;
         return false;
     }
 
@@ -422,75 +571,38 @@ internal sealed class Desktop
     private void OpenPowerMenu()
     {
         SetMenuStatus("");
-        var rows = new UiRect(0, 0, PopupWidth(powerItems), powerItems.Length * PopupRowHeight + 8);
-        OpenPopup(powerItems, power.Bounds.X + power.Bounds.Width - rows.Width, power.Bounds.Y - rows.Height - 8);
+        var (popupWidth, popupHeight) = popup.Measure(powerItems);
+        OpenPopup(powerItems, power.Bounds.X + power.Bounds.Width - popupWidth, power.Bounds.Y - popupHeight - 8);
     }
 
-    private int PopupRowHeight => glyphHeight + 20;
-
-    private int PopupWidth((string Label, Action Run)[] items)
-    {
-        int longest = 0;
-        foreach (var item in items) longest = Math.Max(longest, item.Label.Length);
-        return Math.Max(200, longest * glyphWidth + 40);
-    }
-
+    // Das Menue darf ueber Fenster und Startmenue ragen, aber nicht in die Taskleiste.
     private void OpenPopup((string Label, Action Run)[] items, int x, int y)
     {
-        int popupWidth = PopupWidth(items), popupHeight = items.Length * PopupRowHeight + 8;
-        popupBounds = new(Math.Clamp(x, 0, Math.Max(0, width - popupWidth)), Math.Clamp(y, 0, Math.Max(0, height - BarHeight - popupHeight)),
-            popupWidth, popupHeight);
-        popup = items;
-        popupIndex = 0;
+        popup.Open(items, x, y, new(0, 0, width, height - BarHeight));
         sceneDirty = true;
     }
 
     private bool ClosePopup()
     {
-        if (popup.Length == 0) return false;
-        popup = [];
+        if (!popup.Close()) return false;
         sceneDirty = true;
         return true;
     }
 
-    private void HandlePopup(InputEvent value)
-    {
-        if (value.Type == InputEventType.KeyDown)
-        {
-            if (value.KeyCode == (byte)PhysicalKey.Up) popupIndex = (popupIndex + popup.Length - 1) % popup.Length;
-            else if (value.KeyCode == (byte)PhysicalKey.Down) popupIndex = (popupIndex + 1) % popup.Length;
-            // Nur Enter: Leertaste liefert danach noch ein Textzeichen, das nach dem Abmelden im Anmeldefeld landen wuerde.
-            else if (value.KeyCode == (byte)PhysicalKey.Enter && !value.IsRepeat) RunPopup(popupIndex);
-            return;
-        }
-        if (value.Type != InputEventType.PointerDown) return;
-        if (value.Button == PointerButtons.Left && popupBounds.Contains(value.X, value.Y))
-        {
-            // Der 4-px-Rand oben gehoert zu keiner Zeile; ohne Pruefung runde die Division ihn auf Zeile 0.
-            int offset = value.Y - popupBounds.Y - 4;
-            if (offset >= 0 && offset / PopupRowHeight < popup.Length) RunPopup(offset / PopupRowHeight);
-            return;
-        }
-        ClosePopup();
-    }
-
-    private void RunPopup(int index)
-    {
-        var action = popup[index].Run;
-        ClosePopup();
-        action();
-    }
-
     private void TogglePinned()
     {
-        if (appList.SelectedIndex < 0) return;
-        string name = matches[appList.SelectedIndex].Name;
+        if (appList.SelectedIndex >= 0) ToggleShortcut(matches[appList.SelectedIndex].Name);
+    }
+
+    /// <summary>Legt die App auf den Desktop oder nimmt sie herunter; auch fuer Kontextmenues ausserhalb des Startmenues (D4).</summary>
+    private void ToggleShortcut(string name)
+    {
         var names = new List<string>(ShortcutNames);
-        int existing = names.FindIndex(item => string.Equals(item, name, StringComparison.OrdinalIgnoreCase));
+        int existing = names.FindIndex(item => SameName(item, name));
         if (existing >= 0) names.RemoveAt(existing);
         // Das Trennzeichen der Einstellungsdatei darf nicht im Namen stehen; mehr Symbole als Plaetze waeren unsichtbar.
         else if (name.Contains('|', StringComparison.Ordinal)) { SetMenuStatus("Dieser Name kann nicht auf den Desktop gelegt werden."); return; }
-        else if (shortcuts.Count >= Math.Min(DesktopSettings.MaximumShortcuts, desktopIcons.Capacity)) { SetMenuStatus("Kein freier Platz fuer weitere Desktopsymbole."); return; }
+        else if (shortcuts.Count >= Math.Min(DesktopSettings.MaximumShortcuts, desktopIcons.Capacity)) { SetMenuStatus("Kein freier Platz für weitere Desktopsymbole."); return; }
         else names.Add(name);
         // Apply speichert sofort; ohne Laufwerk gilt die Auswahl nur fuer die Sitzung und der Grund wird angezeigt.
         var result = Preferences.Apply(Preferences.Settings with { Shortcuts = [.. names] });
@@ -502,6 +614,9 @@ internal sealed class Desktop
     {
         // Reine Zeigerbewegung ohne Ziehen veraendert die Szene nicht; nur der Zeiger wird neu gesetzt.
         if (value.Type != InputEventType.PointerMove || Windows.HasPointerCapture) sceneDirty = true;
+        if (value.Type == InputEventType.PointerMove) { hoverX = value.X; hoverY = value.Y; }
+        // Bedienbarkeit D3: jede Taste und jeder Klick nimmt den Tooltip weg; sceneDirty ist fuer diese Ereignisse schon gesetzt.
+        if (value.Type is InputEventType.KeyDown or InputEventType.PointerDown) tooltip.Hide();
         HandleInput(value);
     }
 
@@ -512,6 +627,7 @@ internal sealed class Desktop
             alt = control = leftShift = rightShift = false;
             CloseMenu();
             Windows.Reset();
+            ResetOverlays();
             return;
         }
         SyncSession();
@@ -520,6 +636,7 @@ internal sealed class Desktop
             login!.Handle(value);
             return;
         }
+        if (HandleWinKey(value)) return;
         if (value.Type is InputEventType.KeyDown or InputEventType.KeyUp)
         {
             bool down = value.Type == InputEventType.KeyDown;
@@ -531,11 +648,13 @@ internal sealed class Desktop
             }
             if (value.KeyCode == (byte)PhysicalKey.Control) control = down;
             if (alt && control && down && WorkspaceShortcut(value.KeyCode)) return;
+            if (alt && control && down && HandleScreenshotKey(value)) return;
             if (value.KeyCode == (byte)PhysicalKey.LeftShift) leftShift = down;
             if (value.KeyCode == (byte)PhysicalKey.RightShift) rightShift = down;
-            if (alt && down && value.KeyCode == (byte)PhysicalKey.F1 && !value.IsRepeat) { ToggleMenu(); return; }
+            if (alt && down && value.KeyCode == (byte)PhysicalKey.F1 && !value.IsRepeat) { CloseContext(); ToggleMenu(); return; }
             if (alt && down && value.KeyCode == (byte)PhysicalKey.Tab)
             {
+                CloseContext();
                 CloseMenu();
                 desktopIcons.Focused = false;
                 Windows.Cycle(leftShift || rightShift);
@@ -557,6 +676,7 @@ internal sealed class Desktop
             Windows.Handle(value);
             return;
         }
+        if (HandleContext(value)) return;
         if (volumeOpen && HandleVolume(value)) return;
         if (value.Type == InputEventType.PointerDown && SpeakerWidth > 0 && SpeakerBounds.Contains(value.X, value.Y))
         {
@@ -567,31 +687,24 @@ internal sealed class Desktop
             else if (value.Button == PointerButtons.Left && !wasOpen) OpenVolume();
             return;
         }
-        if (value.Type == InputEventType.PointerDown)
-        {
-            if (getNetwork != null && value.Button == PointerButtons.Left && TrayBounds.Contains(value.X, value.Y))
-            {
-                CloseMenu();
-                bool wasNetwork = networkFlyoutOpen;
-                CloseNetworkFlyout();
-                networkFlyoutOpen = !wasNetwork;
-                sceneDirty = true;
-                return;
-            }
-            CloseNetworkFlyout();
-        }
+        if (HandleTray(value)) return;
         if (value.Type == InputEventType.PointerDown && value.Button == PointerButtons.Left)
         {
             TaskWindows();
             if (MenuButtonBounds.Contains(value.X, value.Y)) { ToggleMenu(); return; }
-            for (int index = 0; index < pinned.Length; index++)
-                if (PinnedBounds(index).Contains(value.X, value.Y)) { CloseMenu(); pinned[index].Launch(); return; }
+            for (int index = 0; index < Pinned.Length; index++)
+                if (PinnedBounds(index).Contains(value.X, value.Y)) { CloseMenu(); Pinned[index].Launch(); return; }
             for (int index = 0; index < WindowManager.WorkspaceCount; index++)
                 if (PagerBounds(index).Contains(value.X, value.Y)) { CloseMenu(); Windows.SwitchWorkspace(index); return; }
         }
         if (menuOpen)
         {
-            if (popup.Length > 0) { HandlePopup(value); return; }
+            if (popup.Handle(value))
+            {
+                // Nur Tasten, Klicks und Mausrad aendern Auswahl oder Zustand; Zeigerbewegungen loesen kein neues Bild aus.
+                if (value.Type is InputEventType.KeyDown or InputEventType.PointerDown or InputEventType.PointerScroll) sceneDirty = true;
+                return;
+            }
             if (value.Type == InputEventType.PointerDown && !menuBounds.Contains(value.X, value.Y)) { CloseMenu(); return; }
             if (value.Type == InputEventType.PointerDown && value.Button == PointerButtons.Right)
             {
@@ -643,6 +756,7 @@ internal sealed class Desktop
             _ => -1
         };
         if (target < 0) return false;
+        CloseContext();
         CloseMenu();
         if (leftShift || rightShift) Windows.MoveActiveToWorkspace(target);
         else Windows.SwitchWorkspace(target);
@@ -663,30 +777,54 @@ internal sealed class Desktop
         if (appList.SelectedIndex >= 0 && matches[appList.SelectedIndex].Launch()) CloseMenu();
     }
 
-    private void RunPower(string command)
+    /// <summary>
+    /// Abmelden mit Rückfrage; false, wenn ein Fenster ungespeicherte Arbeit hat (dann bleibt die Sitzung und das Fenster zeigt
+    /// seine Rückfrage) oder es keine Anmeldung gibt. Läuft vor Identity.Logout, damit der Editor noch speichern kann (GE1).
+    /// </summary>
+    public bool RequestLogout()
     {
+        CloseMenu();
+        if (login == null) return false;
+        if (!Windows.RequestCloseAll()) { sceneDirty = true; return false; }
+        login.Logout();
+        return true;
+    }
+
+    /// <summary>Energieaktion mit Rueckfrage (G1); false, wenn ein Fenster ablehnt oder der Befehl nicht ausgefuehrt wurde.</summary>
+    private bool RunPower(string command)
+    {
+        // Erst fragen, dann vorbereiten: Die Rückfrage des Fensters ist die Meldung, das Startmenü darf sie nicht verdecken.
+        if (!Windows.RequestCloseAll())
+        {
+            CloseMenu();
+            sceneDirty = true;
+            return false;
+        }
         // Die Shellbefehle haengen das Datenlaufwerk vorher aus und brechen bei Fehlern ab.
         var output = new TerminalBuffer(120);
         var shell = createShell();
         try
         {
-            var result = shell.ExecuteLine(command, output);
-            SetMenuStatus(result.IsOK() ? "Energieaktion wurde nicht ausgefuehrt." : result.Message);
+            var result = shell.ExecuteLiteralCommand(command, output);
+            SetMenuStatus(result.IsOK() ? "Energieaktion wurde nicht ausgeführt." : result.Message);
         }
         catch (Exception error)
         {
             SetMenuStatus("Energieaktion fehlgeschlagen: " + error.Message);
         }
         finally { shell.Close(); }
+        // Aus den Einstellungen gerufen ist das Startmenue zu; die Meldung zeigt den Grund trotzdem (Bedienbarkeit D0).
+        Notify(menuStatus, error: true);
+        return false;
     }
 
     private void FilterApplications()
     {
         matches.Clear();
         foreach (var app in applications)
-            if (app.Name.Contains(search.Text, StringComparison.OrdinalIgnoreCase)) matches.Add(app);
+            if (NameMatches(app.Name, search.Text)) matches.Add(app);
         foreach (var app in external)
-            if (app.Name.Contains(search.Text, StringComparison.OrdinalIgnoreCase)) matches.Add(app);
+            if (NameMatches(app.Name, search.Text)) matches.Add(app);
         var names = new string[matches.Count];
         var icons = new AppIcon[matches.Count];
         for (int index = 0; index < matches.Count; index++) (names[index], icons[index]) = (matches[index].Name, matches[index].Icon);
@@ -736,7 +874,29 @@ internal sealed class Desktop
     internal UiRect SpeakerBounds => new(width - ClockWidth - TrayWidth - SpeakerWidth, height - 48, SpeakerWidth - 4, 40);
     public UiRect VolumeBounds => new(Math.Max(8, SpeakerBounds.X + SpeakerBounds.Width - 288), height - BarHeight - 120, 288, 112);
     internal UiRect TrayBounds => new(width - ClockWidth - TrayWidth, height - 48, TrayWidth - 4, 40);
-    private int FixedSlots => (1 + pinned.Length) * Slot;
+    internal UiRect ClockBounds => new(width - ClockWidth, height - 48, ClockWidth - 8, 40);
+
+    /// <summary>
+    /// Text unter dem Zeiger fuer den Tooltip: „Start“, Name eines Starters, Fenstertitel, „Arbeitsfläche n“, Netzwerkzustand,
+    /// langes Datum ueber der Uhr; null ausserhalb der Leiste, gesperrt und im Vollbild (Bedienbarkeit D0).
+    /// </summary>
+    internal string? LabelAt(int x, int y)
+    {
+        if (IsLocked || Windows.FullscreenWindow != null || y < height - BarHeight || y >= height) return null;
+        TaskWindows();
+        if (MenuButtonBounds.Contains(x, y)) return "Start";
+        for (int index = 0; index < Pinned.Length; index++) if (PinnedBounds(index).Contains(x, y)) return Pinned[index].Name;
+        for (int index = 0; index < tasks.Count; index++) if (TaskBounds(index).Contains(x, y)) return tasks[index].Title;
+        for (int index = 0; index < WindowManager.WorkspaceCount; index++)
+            if (PagerBounds(index).Contains(x, y)) return PagerLabels[index];
+        if (getNetwork != null && TrayBounds.Contains(x, y)) return networkStatus.Text;
+        if (ClockBounds.Contains(x, y)) return longDate;
+        return null;
+    }
+
+    // Feste Texte: LabelAt kann je Bild laufen und soll nichts anlegen; das Datum entsteht mit der Uhr einmal je Minute.
+    private static readonly string[] PagerLabels = ["Arbeitsfläche 1", "Arbeitsfläche 2", "Arbeitsfläche 3", "Arbeitsfläche 4"];
+    private int FixedSlots => (1 + Pinned.Length) * Slot;
     // Fensterfelder werden schmaler, bevor die Gruppe Arbeitsflaechen, Netz und Uhr erreicht (640 px, acht Terminals).
     private int TaskSlot
     {
@@ -773,7 +933,8 @@ internal sealed class Desktop
             if (app.IsCloseRequested) continue;
             if (!OpenApplication(app.Title, AppIcon.Pong, app, 320, 240 + Window.TitleHeight, app.Width, app.Height + Window.TitleHeight))
             {
-                menuStatus = "Kein Platz fuer ein weiteres Fenster.";
+                menuStatus = "Kein Platz für ein weiteres Fenster.";
+                Notify(menuStatus, error: true);
                 app.Refuse();
             }
         }
@@ -788,6 +949,7 @@ internal sealed class Desktop
             var status = getNetwork();
             if (status != networkStatus)
             {
+                NetworkChanged(networkStatus, status);
                 networkStatus = status;
                 networkAddress = status.Address == null ? null : "IPv4 " + status.Address;
             }
@@ -795,6 +957,9 @@ internal sealed class Desktop
         }
         SyncSession();
         PollKontoJob();
+        if (notices.Update(milliseconds)) sceneDirty = true;
+        if (screenshotJob?.Poll() == true) sceneDirty = true;
+        if (tooltip.Update(milliseconds, hoverX, hoverY, labelAt)) sceneDirty = true;
         if (IsLocked)
         {
             // Nur abgeschlossene Kennwortpruefungen veraendern die Anzeige; Eingaben invalidieren bereits Handle.
@@ -809,8 +974,9 @@ internal sealed class Desktop
             if (display != null && saved.DisplayConfirmed && mode != display.Current && Array.IndexOf(display.Modes, mode) >= 0)
             {
                 display.Apply(mode, milliseconds);
-                if (display.Pending) OpenSettings();
+                if (display.Pending) OpenSettings(SettingsApp.DefaultPage);
             }
+            ShowIntroIfNeeded();
         }
         // Apps aktualisieren Uhr, Cursor, Messwerte und Spiele zeitgesteuert; dann die Szene neu zeichnen.
         if (milliseconds / 500 != now / 500 || NeedsAnimation) sceneDirty = true;
@@ -826,6 +992,8 @@ internal sealed class Desktop
             // Menü und Ausklapper lägen sonst unsichtbar unter dem Vollbild und fingen Esc ab.
             CloseNetworkFlyout();
             CloseMenu();
+            CloseContext();
+            notices.CloseHistory();
             desktopIcons.Focused = false;
         }
     }
@@ -841,6 +1009,7 @@ internal sealed class Desktop
         if (session == null || session.Identity.Generation == generation) return;
         generation = session.Identity.Generation;
         kontoPoll = null; kontoResult = null; // Alt-Auftrag darf keine Shell-Ausgabe der neuen Sitzung schlucken
+        ClearOverlays();
         CloseNetworkFlyout();
         CloseMenu();
         Windows.CloseAll();
@@ -892,12 +1061,15 @@ internal sealed class Desktop
                     if (menuOpen) RenderMenu(surface);
                     if (networkFlyoutOpen) RenderNetworkFlyout(surface);
                     if (volumeOpen) RenderVolume(surface);
+                    if (!screenshotPending) RenderOverlays(surface);
                 }
             }
             if (scene.Length != width * height) scene = new int[width * height];
             surface.CopyTo(scene);
             sceneSurface = surface;
             sceneDirty = false;
+            // Nach dem Zuruecksetzen: Das Foto setzt sceneDirty selbst, damit das naechste Bild die Ueberlagerungen wieder zeigt.
+            FinishScreenshot();
             previousPointer = null;
         }
         else
@@ -959,10 +1131,10 @@ internal sealed class Desktop
         var menuButton = MenuButtonBounds;
         if (menuOpen) UiPainter.RoundRect(surface, menuButton.X, menuButton.Y, menuButton.Width, menuButton.Height, 8, UiPainter.Muted);
         AppIcons.Draw(surface, AppIcon.Menu, menuButton.X + (menuButton.Width - AppIcons.Size) / 2, menuButton.Y + 10, UiPainter.Accent);
-        for (int index = 0; index < pinned.Length; index++)
+        for (int index = 0; index < Pinned.Length; index++)
         {
             var bounds = PinnedBounds(index);
-            AppIcons.Draw(surface, pinned[index].Icon, bounds.X + (bounds.Width - AppIcons.Size) / 2, bounds.Y + 10, UiPainter.Foreground);
+            AppIcons.Draw(surface, Pinned[index].Icon, bounds.X + (bounds.Width - AppIcons.Size) / 2, bounds.Y + 10, UiPainter.Foreground);
         }
         for (int index = 0; index < tasks.Count; index++)
         {
@@ -1014,6 +1186,7 @@ internal sealed class Desktop
             clockNextRead = milliseconds + (60 - utc.Second) * 1000L - utc.Millisecond;
             DateTime local = LocalTime.FromUtc(utc).Time;
             clock = $"{local.Hour:00}:{local.Minute:00}";
+            longDate = DateWidget.LongDate(local);
         }
         painter.Text(surface, clock, width - 16 - clock.Length * glyphWidth, top + (BarHeight - glyphHeight) / 2, width);
     }
@@ -1035,7 +1208,7 @@ internal sealed class Desktop
         UiPainter.RoundRect(surface, left, badgeTop, 32, 32, 16, UiPainter.Muted);
         painter.Text(surface, user.AsSpan(0, Math.Min(1, user.Length)), left + (32 - glyphWidth) / 2, badgeTop + (32 - glyphHeight) / 2, glyphWidth);
         painter.Text(surface, user, left + 44, footer + (FooterHeight - glyphHeight) / 2, power.Bounds.X - left - 56);
-        menu.Draw(surface, painter, 0, 0, popup.Length == 0);
+        menu.Draw(surface, painter, 0, 0, !popup.IsOpen);
         if (matches.Count == 0) painter.Text(surface, "Keine Programme gefunden", left + 12, appList.Bounds.Y + 12, inner - 24, UiPainter.Secondary);
         if (menuStatus.Length > 0)
         {
@@ -1044,20 +1217,7 @@ internal sealed class Desktop
             if (line2.Length > 0) painter.Text(surface, line2, left, HintTop + glyphHeight, inner, UiPainter.Danger);
         }
         else if (matches.Count > 0) painter.Text(surface, "Rechtsklick: auf Desktop legen", left, HintTop, inner, UiPainter.Secondary);
-        if (popup.Length > 0) RenderPopup(surface);
-    }
-
-    private void RenderPopup(PixelSurface surface)
-    {
-        var b = popupBounds;
-        UiPainter.RoundRect(surface, b.X + 3, b.Y + 6, b.Width, b.Height, 10, unchecked((int)0xff0c0f14));
-        UiPainter.RoundFrame(surface, b.X, b.Y, b.Width, b.Height, 10, 1, UiPainter.Border, UiPainter.Background);
-        for (int index = 0; index < popup.Length; index++)
-        {
-            int rowTop = b.Y + 4 + index * PopupRowHeight;
-            if (index == popupIndex) UiPainter.RoundRect(surface, b.X + 4, rowTop, b.Width - 8, PopupRowHeight, 6, UiPainter.Selection);
-            painter.Text(surface, popup[index].Label, b.X + 16, rowTop + (PopupRowHeight - glyphHeight) / 2, b.Width - 32);
-        }
+        popup.Draw(surface);
     }
 
     // Schliesst auch das Lautstaerkefeld; beide Ausklapper sind nie zugleich offen.
@@ -1109,7 +1269,8 @@ internal sealed class Desktop
     {
         LayoutVolume();
         if (value.Type is not (InputEventType.PointerDown or InputEventType.PointerUp or InputEventType.PointerMove or InputEventType.KeyDown)) return false;
-        if (value.Type == InputEventType.PointerDown && !VolumeBounds.Contains(value.X, value.Y)) return false;
+        // Rechtsklick schliesst das Feld auch innerhalb (Bedienbarkeit D4-P3); HandleTray schliesst es.
+        if (value.Type == InputEventType.PointerDown && (value.Button == PointerButtons.Right || !VolumeBounds.Contains(value.X, value.Y))) return false;
         volumeSlider.Handle(value);
         volumeMute.Handle(value);
         if (volumeDirty && value.Type is InputEventType.PointerUp or InputEventType.KeyDown) SaveVolume();
@@ -1122,25 +1283,15 @@ internal sealed class Desktop
         LayoutVolume();
         var b = VolumeBounds;
         UiPainter.RoundFrame(surface, b.X, b.Y, b.Width, b.Height, 12, 1, UiPainter.Border, UiPainter.Background);
-        painter.Text(surface, "Lautstaerke " + volumeSlider.Value, b.X + 16, b.Y + 12, b.Width - 32, UiPainter.Foreground);
+        painter.Text(surface, "Lautstärke " + volumeSlider.Value, b.X + 16, b.Y + 12, b.Width - 32, UiPainter.Foreground);
         volumeSlider.Draw(surface, painter, 0, 0, true);
         volumeMute.Draw(surface, painter, 0, 0, true);
     }
 
     public bool OpenSoundSettings()
     {
-        if (!OpenSettings()) return false;
-        (Windows.ActiveWindow?.Application as SettingsApp)?.ShowPage(SettingsApp.SoundPage);
+        if (!OpenSettings("ton")) return false;
         sceneDirty = true;
         return true;
-    }
-
-    private void RenderNetworkFlyout(PixelSurface surface)
-    {
-        int x = Math.Max(8, TrayBounds.X + TrayBounds.Width - 320), y = height - BarHeight - 120;
-        UiPainter.RoundFrame(surface, x, y, 320, 112, 12, 1, UiPainter.Border, UiPainter.Background);
-        painter.Text(surface, "Netzwerk", x + 16, y + 16, 288, UiPainter.Foreground);
-        painter.Text(surface, networkStatus.Text, x + 16, y + 40, 288, UiPainter.Secondary);
-        if (networkAddress != null) painter.Text(surface, networkAddress, x + 16, y + 64, 288, UiPainter.Foreground);
     }
 }

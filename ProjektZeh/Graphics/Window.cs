@@ -4,6 +4,8 @@ using ProjektZeh.UI;
 
 namespace ProjektZeh.Graphics;
 
+internal enum SnapZone { None, Left, Right }
+
 internal sealed class Window
 {
     public const int TitleHeight = 40;
@@ -17,6 +19,8 @@ internal sealed class Window
     public int MinimumHeight { get; }
     public bool IsMinimized { get; internal set; }
     public bool IsMaximized { get; internal set; }
+    /// <summary>Angedockte Haelfte; None nach Wiederherstellen, Maximieren oder Groessenaenderung von Hand (Bedienbarkeit D1).</summary>
+    public SnapZone Snap { get; internal set; }
     /// <summary>Virtueller Desktop, auf dem das Fenster liegt.</summary>
     public int Workspace { get; internal set; }
     internal (int X, int Y, int Width, int Height) RestoreBounds { get; set; }

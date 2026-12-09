@@ -260,10 +260,10 @@ def quit_guest(process, qmp) -> None:
 
 
 def login(qmp, run: Path, first: bool) -> None:
-    """Anmeldung am Desktop; first = Ersteinrichtung (Name, Kennwort, Wiederholung), sonst Name und Kennwort."""
+    """Anmeldung am Desktop; first = Ersteinrichtung (Name, Kennwort, Wiederholung), sonst nur das Kennwort: das einzige Konto ist vorgewaehlt."""
     mark = len((run / "serial.log").read_text(encoding="utf-8", errors="replace"))
     time.sleep(1)
-    for value in (tools.TEST_USER, tools.TEST_PASSWORD, tools.TEST_PASSWORD) if first else (tools.TEST_USER, tools.TEST_PASSWORD):
+    for value in (tools.TEST_USER, tools.TEST_PASSWORD, tools.TEST_PASSWORD) if first else (tools.TEST_PASSWORD,):
         qmp.line(value)
         time.sleep(0.5)
     # Die Ersteinrichtung (PBKDF2) dauert unter TCG unterschiedlich lange.

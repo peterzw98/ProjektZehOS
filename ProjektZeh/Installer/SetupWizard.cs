@@ -22,14 +22,14 @@ internal sealed class SetupWizard
 
     private const string LicenseText =
         "ZEHOS - EXPERIMENTELLES BETRIEBSSYSTEM\n\n" +
-        "ZehOS ist ein Lern- und Experimentierprojekt. Es wird ohne jede Gewaehrleistung bereitgestellt " +
-        "und ist nicht fuer den produktiven Einsatz bestimmt.\n\n" +
-        "Die Installation legt auf der gewaehlten Zielplatte eine neue Partitionstabelle mit einer einzigen " +
+        "ZehOS ist ein Lern- und Experimentierprojekt. Es wird ohne jede Gewährleistung bereitgestellt " +
+        "und ist nicht für den produktiven Einsatz bestimmt.\n\n" +
+        "Die Installation legt auf der gewählten Zielplatte eine neue Partitionstabelle mit einer einzigen " +
         "EFI-Systempartition (FAT32) an. Alle vorhandenen Daten auf dieser Platte gehen dabei verloren.\n\n" +
-        "ZehOS startet nur ueber UEFI. Ein Start ueber BIOS wird nicht unterstuetzt.\n\n" +
-        "Sichern Sie vorher alle wichtigen Daten. Verwenden Sie nach Moeglichkeit eine virtuelle Maschine " +
+        "ZehOS startet nur über UEFI. Ein Start über BIOS wird nicht unterstützt.\n\n" +
+        "Sichern Sie vorher alle wichtigen Daten. Verwenden Sie nach Möglichkeit eine virtuelle Maschine " +
         "oder eine leere Testplatte.\n\n" +
-        "Mit der Installation bestaetigen Sie, dass Sie diese Hinweise gelesen haben und ZehOS auf eigenes " +
+        "Mit der Installation bestätigen Sie, dass Sie diese Hinweise gelesen haben und ZehOS auf eigenes " +
         "Risiko verwenden.";
 
     private static readonly string[] StageTexts =
@@ -62,11 +62,11 @@ internal sealed class SetupWizard
     private readonly UiButton refresh;
     private readonly UiButton yes;
     private readonly UiButton no;
-    private readonly SetupCheckBox accept;
-    private readonly SetupCheckBox erase;
+    private readonly UiCheckBox accept;
+    private readonly UiCheckBox erase;
     // GPT-Weg (Spec 7a-S4) nur mit injizierter Freischaltung; ungeeignete Platten zeigen statt des Kaestchens den Grund.
     private readonly bool gptEnabled;
-    private readonly SetupCheckBox gpt = new("GPT mit ext2-Root (32 bis 128 GiB)");
+    private readonly UiCheckBox gpt = new("GPT mit ext2-Root (32 bis 128 GiB)");
     private readonly SetupTextView license;
     private readonly SetupDiskList disks;
     private readonly UiPanel promptPanel = new();
@@ -112,7 +112,7 @@ internal sealed class SetupWizard
         bodyBottom = footerTop - 20;
 
         start = new("Jetzt installieren", () => Show(SetupPage.License)) { Primary = true };
-        back = new("< Zurueck", Back);
+        back = new("< Zurück", Back);
         next = new("Weiter >", Next) { Primary = true };
         cancel = new("Abbrechen", OpenCancelPrompt);
         refresh = new("Aktualisieren", Refresh);
@@ -147,7 +147,7 @@ internal sealed class SetupWizard
     }
 
     private const string PromptText =
-        "Moechten Sie Setup wirklich abbrechen? ZehOS wird nicht installiert und der Computer wird neu gestartet.";
+        "Möchten Sie Setup wirklich abbrechen? ZehOS wird nicht installiert und der Computer wird neu gestartet.";
 
     public void Handle(InputEvent value)
     {
@@ -236,7 +236,7 @@ internal sealed class SetupWizard
                 int checkY = ConfirmWarningY() + WarningHeight() + 16;
                 if (target!.RequiresErase || GptOffered)
                 {
-                    erase.Label = $"Alle Daten auf {target.Name} loeschen";
+                    erase.Label = $"Alle Daten auf {target.Name} löschen";
                     erase.Bounds = new(contentX, checkY, contentWidth, painter.GlyphHeight + 8);
                     // Auf leeren Platten erscheint die Loeschbestaetigung erst mit dem GPT-Haken (UpdateNext schaltet sie).
                     erase.Enabled = target.RequiresErase;
@@ -517,14 +517,14 @@ internal sealed class SetupWizard
         int y = refresh.Bounds.Y + refresh.Bounds.Height + 12;
         if (disks.Count == 0)
         {
-            Paragraph(surface, painter, "Keine geeignete Platte gefunden. Schliessen Sie eine Platte an und waehlen Sie Aktualisieren.",
+            Paragraph(surface, painter, "Keine geeignete Platte gefunden. Schließen Sie eine Platte an und wählen Sie Aktualisieren.",
                 contentX, y, contentWidth, UiPainter.Secondary, max: 2);
             return;
         }
         if (selected == null || !selected.RequiresErase) return;
         WarningIcon(surface, contentX, y + 4);
         Paragraph(surface, painter,
-            $"{Capitalize(selected.ContentText)} vorhanden. Alle Daten auf dieser Platte werden geloescht.",
+            $"{Capitalize(selected.ContentText)} vorhanden. Alle Daten auf dieser Platte werden gelöscht.",
             contentX + 36, y, contentWidth - 36, UiPainter.Foreground, max: 2);
     }
 
@@ -537,9 +537,9 @@ internal sealed class SetupWizard
     private bool NeedsErase => target!.RequiresErase || gpt.Checked;
 
     // Ein installiertes ZehOS (GPT, Healthy) ist kein ausgeschlossenes Ziel; --erase loescht es samt /home (Review #268 P2-1).
-    private string ConfirmWarningText() => !NeedsErase ? "Die Platte ist leer. Es werden keine vorhandenen Daten geloescht."
-        : target!.RequiresErase ? $"{Capitalize(target.ContentText)} vorhanden. Alle Daten darauf, auch ein installiertes ZehOS, werden unwiderruflich geloescht."
-        : "Die Platte wird fuer GPT neu eingeteilt; alle Daten darauf werden unwiderruflich geloescht.";
+    private string ConfirmWarningText() => !NeedsErase ? "Die Platte ist leer. Es werden keine vorhandenen Daten gelöscht."
+        : target!.RequiresErase ? $"{Capitalize(target.ContentText)} vorhanden. Alle Daten darauf, auch ein installiertes ZehOS, werden unwiderruflich gelöscht."
+        : "Die Platte wird für GPT neu eingeteilt; alle Daten darauf werden unwiderruflich gelöscht.";
 
     private void DrawConfirm(PixelSurface surface)
     {
@@ -551,7 +551,7 @@ internal sealed class SetupWizard
         Summary(surface, 2, "Startmodus", "UEFI", label, line);
         Summary(surface, 3, "Aufteilung", gpt.Checked ? "EFI-Systempartition 512 MiB (FAT32) + Root (ext2, Rest)" : "1 EFI-Systempartition (FAT32)", label, line);
         if (gptEnabled && target.GptBlockedReason is { } reason)
-            painter.Text(surface, $"GPT mit ext2-Root nicht moeglich: {reason}", contentX, ConfirmWarningY() + WarningHeight() + painter.GlyphHeight + 32,
+            painter.Text(surface, $"GPT mit ext2-Root nicht möglich: {reason}", contentX, ConfirmWarningY() + WarningHeight() + painter.GlyphHeight + 32,
                 contentWidth, UiPainter.Mix(UiPainter.Secondary, UiPainter.Background, 55));
         bool destructive = NeedsErase;
         var box = new UiRect(contentX, ConfirmWarningY(), contentWidth, WarningHeight());
@@ -560,7 +560,7 @@ internal sealed class SetupWizard
         surface.FillRectangle(box.X + 1, box.Y + 1, box.Width - 2, box.Height - 2,
             destructive ? UiPainter.Mix(UiPainter.Warning, UiPainter.Background, 12) : UiPainter.Muted);
         if (destructive) WarningIcon(surface, box.X + 16, box.Y + 14 + (painter.GlyphHeight - 24) / 2);
-        else CheckMark(surface, box.X + 18, box.Y + 14 + (painter.GlyphHeight - 24) / 2, UiPainter.Success);
+        else UiCheckBox.CheckMark(surface, box.X + 18, box.Y + 14 + (painter.GlyphHeight - 24) / 2, UiPainter.Success);
         Paragraph(surface, painter, ConfirmWarningText(), box.X + 52, box.Y + 14, box.Width - 68, UiPainter.Foreground);
     }
 
@@ -581,7 +581,7 @@ internal sealed class SetupWizard
         {
             int rowY = y + index * (glyph + 8);
             int iconY = rowY + (glyph - 24) / 2;
-            if (index < stage) CheckMark(surface, contentX + 2, iconY, UiPainter.Success);
+            if (index < stage) UiCheckBox.CheckMark(surface, contentX + 2, iconY, UiPainter.Success);
             else if (index == stage)
             {
                 // Pfeil auf die laufende Phase wie in der Statusliste von Windows Setup.
@@ -616,15 +616,15 @@ internal sealed class SetupWizard
     private void DrawDone(PixelSurface surface)
     {
         Title(surface, "Installation abgeschlossen");
-        CheckMark(surface, contentX + 2, bodyTop + (painter.GlyphHeight - 24) / 2, UiPainter.Success);
+        UiCheckBox.CheckMark(surface, contentX + 2, bodyTop + (painter.GlyphHeight - 24) / 2, UiPainter.Success);
         Paragraph(surface, painter,
-            $"ZehOS {service.ProductVersion} wurde auf {target?.Name} installiert.\n\nEntfernen Sie das Installationsmedium und starten Sie den Computer neu. Im Bootmenue erscheint der Eintrag ZehOS.",
+            $"ZehOS {service.ProductVersion} wurde auf {target?.Name} installiert.\n\nEntfernen Sie das Installationsmedium und starten Sie den Computer neu. Im Bootmenü erscheint der Eintrag ZehOS.",
             contentX + 40, bodyTop, contentWidth - 40, UiPainter.Foreground);
     }
 
     private void DrawError(PixelSurface surface)
     {
-        Title(surface, "Setup ist auf einen Fehler gestossen");
+        Title(surface, "Setup ist auf einen Fehler gestoßen");
         int iconY = bodyTop + (painter.GlyphHeight - 24) / 2;
         surface.FillRectangle(contentX, iconY, 24, 24, UiPainter.Danger);
         for (int offset = 0; offset < 3; offset++)
@@ -637,7 +637,7 @@ internal sealed class SetupWizard
             contentX + 40, bodyTop, contentWidth - 40, UiPainter.Foreground, max: Math.Max(1, (bodyBottom - bodyTop) / glyph - 3));
         int y = bodyTop + (lines + 1) * glyph;
         painter.Text(surface, $"Fehlercode: {error.Code}", contentX + 40, y, contentWidth - 40, UiPainter.Secondary);
-        Paragraph(surface, painter, "Mit Zurueck kehren Sie zum vorherigen Schritt zurueck.", contentX + 40, y + glyph + 8, contentWidth - 40, UiPainter.Secondary);
+        Paragraph(surface, painter, "Mit Zurück kehren Sie zum vorherigen Schritt zurück.", contentX + 40, y + glyph + 8, contentWidth - 40, UiPainter.Secondary);
     }
 
     internal static void WarningIcon(PixelSurface surface, int x, int y)
@@ -645,15 +645,6 @@ internal sealed class SetupWizard
         for (int row = 0; row < 24; row++) surface.FillRectangle(x + 13 - row / 2 - 1, y + row, row + 2, 1, UiPainter.Warning);
         surface.FillRectangle(x + 12, y + 8, 2, 9, UiPainter.Background);
         surface.FillRectangle(x + 12, y + 19, 2, 2, UiPainter.Background);
-    }
-
-    internal static void CheckMark(PixelSurface surface, int x, int y, int color)
-    {
-        for (int offset = 0; offset < 3; offset++)
-        {
-            surface.DrawLine(x + 2, y + 12 + offset, x + 8, y + 18 + offset, color);
-            surface.DrawLine(x + 8, y + 18 + offset, x + 20, y + 4 + offset, color);
-        }
     }
 
     private static string Capitalize(string text) => char.ToUpperInvariant(text[0]) + text[1..];
@@ -696,50 +687,6 @@ internal sealed class SetupWizard
             start = end + 1;
         }
         return line;
-    }
-}
-
-/// <summary>Kontrollkaestchen; die gemeinsamen Steuerelemente kennen keines.</summary>
-internal sealed class SetupCheckBox(string label) : UiControl
-{
-    private bool pressed;
-    public string Label { get; set; } = label;
-    public bool Checked { get; set; }
-
-    public override void Handle(InputEvent value)
-    {
-        if (value.Type == InputEventType.Reset) { pressed = false; return; }
-        if (value.Type == InputEventType.PointerDown && value.Button == PointerButtons.Left)
-            pressed = Bounds.Contains(value.X, value.Y);
-        if (value.Type == InputEventType.PointerUp && value.Button == PointerButtons.Left)
-        {
-            if (pressed && Bounds.Contains(value.X, value.Y)) Checked = !Checked;
-            pressed = false;
-        }
-        if (value.Type == InputEventType.KeyDown && !value.IsRepeat && value.KeyCode == (byte)PhysicalKey.Space) Checked = !Checked;
-    }
-
-    protected override void DrawContent(PixelSurface surface, UiPainter painter, int x, int y, bool active)
-    {
-        // Ein deaktiviertes Kaestchen ist ausgeblendet; UiPanel ueberspringt es schon fuer Fokus und Zeiger.
-        if (!Enabled) return;
-        var box = new UiRect(Bounds.X + 2, Bounds.Y + (Bounds.Height - 24) / 2, 24, 24);
-        // Secondary statt Border als Rahmen: ein leeres Kaestchen muss sich deutlich vom Hintergrund abheben.
-        surface.FillRectangle(x + box.X, y + box.Y, 24, 24, UiPainter.Secondary);
-        surface.FillRectangle(x + box.X + 1, y + box.Y + 1, 22, 22, UiPainter.Background);
-        if (Checked)
-        {
-            surface.FillRectangle(x + box.X + 1, y + box.Y + 1, 22, 22, UiPainter.Accent);
-            SetupWizard.CheckMark(surface, x + box.X + 1, y + box.Y, UiPainter.AccentText);
-        }
-        int textX = x + Bounds.X + 40;
-        painter.Text(surface, Label, textX, y + Bounds.Y + (Bounds.Height - painter.GlyphHeight) / 2, Bounds.Width - 44, UiPainter.Foreground);
-        if (active && Focused)
-        {
-            // Fokus markiert die Beschriftung, weil ein Akzentrahmen am angekreuzten Kaestchen nicht auffiele.
-            int textWidth = Math.Min(Bounds.Width - 40, Label.Length * painter.GlyphWidth + 8);
-            surface.FillRectangle(textX - 4, y + Bounds.Y + Bounds.Height - 2, textWidth, 2, UiPainter.Accent);
-        }
     }
 }
 
@@ -867,7 +814,7 @@ internal sealed class SetupDiskList : UiControl
         surface.FillRectangle(left, top + headerHeight - 1, inner, 1, UiPainter.Border);
         int headerText = top + (headerHeight - glyph) / 2;
         painter.Text(surface, "Name", nameColumn, headerText, sizeColumn - nameColumn - 8, UiPainter.Secondary);
-        painter.Text(surface, "Groesse", sizeColumn, headerText, partitionColumn - sizeColumn, UiPainter.Secondary);
+        painter.Text(surface, "Größe", sizeColumn, headerText, partitionColumn - sizeColumn, UiPainter.Secondary);
         painter.Text(surface, "Partitionen", partitionColumn, headerText, left + inner - partitionColumn, UiPainter.Secondary);
         visible = Math.Max(1, (bounds.Height - 2 - headerHeight) / rowHeight);
         if (SelectedIndex >= 0) first = Math.Clamp(first, Math.Max(0, SelectedIndex - visible + 1), SelectedIndex);

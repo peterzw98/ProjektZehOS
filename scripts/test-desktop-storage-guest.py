@@ -177,7 +177,12 @@ class StorageRun(base.Run):
         time.sleep(1)
         self.guest.login(first=True)
         self.park_pointer()
-        self.settle("arbeitsflaeche")
+        # Die Einfuehrung (D9) oeffnet sich nach der ersten Anmeldung; Tab, Tab, Enter ist "Schliessen". Das erste Terminal liegt danach bei 112/112.
+        intro = self.settle("einfuehrung")
+        self.guest.qmp.tap("tab")
+        self.guest.qmp.tap("tab")
+        self.guest.qmp.tap("ret")
+        self.changed("arbeitsflaeche", intro)
         self.terminal("terminal1")
         # Nicht zugeordnete Eintraege zeigt die Liste nicht an; zugeordnet sind sie wie normale Dateien (Plan 5).
         for path in ("/data/gross", "/data/viele"):
@@ -287,7 +292,7 @@ class StorageRun(base.Run):
                               *((f"k{index}", f"cp /data/gross kopie{index}") for index in range(1, MEASURED_COPIES + 1))):
             self.type(f"alias {name}={command}", 0.3)
         self.terminal("terminal2")
-        self.click(200, 92)
+        self.click(240, 132)
         # Die Zeilen warten hinter einem ersten cp im Vorauspuffer: So misst frametimes nur die folgenden, ohne Leerlauf vom Tippen.
         before = self.start_copy("vorlauf")
         mark = self.guest.mark()
@@ -296,7 +301,7 @@ class StorageRun(base.Run):
             self.type(f"k{index}", 0)
         total = 1 + MEASURED_COPIES
         self.line_while_copying("aus", before, total)
-        self.click(1100, 692)  # wie Schritt 6: sichtbarer Rand des zweiten Terminals
+        self.click(1140, 732)  # wie Schritt 6: sichtbarer Rand des zweiten Terminals
         rounds = measured = 0
 
         def load() -> None:
@@ -330,7 +335,7 @@ class StorageRun(base.Run):
         self.click(left + 500, top + 68)  # Pfadfeld
         self.guest.qmp.tap("ctrl", "a")
         self.guest.qmp.text("/data/viele")
-        self.click(200, 92)  # Titelleiste des Terminals
+        self.click(240, 132)  # Titelleiste des Terminals
         mark = self.guest.mark()
         self.type("frametimes on")
         self.click(left + 900, top + 20)
@@ -343,7 +348,7 @@ class StorageRun(base.Run):
                 self.guest.qmp.tap("f5")
             current = self.disk_counter("rd_operations")
             slices, active, reads = slices + 1, active + (current != reads), current
-        self.click(200, 92)
+        self.click(240, 132)
         self.type("echo laden")
         self.screen("terminal-nach-laden")
         self.type("frametimes off")
@@ -394,9 +399,9 @@ class StorageRun(base.Run):
         # Beide Terminals und der Text stehen vorher, damit waehrend cp nur Wechsel und Eingabetaste bleiben.
         self.terminal("terminal2")
         self.guest.qmp.text("disk unmount")
-        self.click(200, 92)
+        self.click(240, 132)
         before = self.start_copy("kopie")
-        self.click(1100, 692)  # Das erste Terminal verdeckt das zweite bis auf den unteren und rechten Rand.
+        self.click(1140, 732)  # Das erste Terminal verdeckt das zweite bis auf den unteren und rechten Rand.
         mark = self.guest.mark()
         self.line_while_copying("", before)
         self.guest.wait("Befehl: disk unmount", 30, mark)
@@ -440,7 +445,8 @@ def check_disk(disk: Path, step: int, digest: bytes, written: int = 0) -> None:
     require_copy("gross")
     for name in {1: ("vorlauf", *(f"kopie{index}" for index in range(1, MEASURED_COPIES + 1))), 6: ("kopie",)}.get(step, ()):
         require_copy(f"{folder}/{name}")
-    if re.search(r"\.tmp|zehos-" + (r"|kopie" if step in (3, 7, 8) else ""), home, re.IGNORECASE):
+    # Temporaer- und Sicherungsdateien heissen .zehos-<guid>.tmp/.bak; zehos-desktop.conf (ohne Punkt) gehoert dem Konto.
+    if re.search(r"\.tmp|\.zehos-" + (r"|kopie" if step in (3, 7, 8) else ""), home, re.IGNORECASE):
         raise AssertionError("Nach dem Lauf liegen ein abgebrochenes Ziel oder .tmp auf der Platte:\n" + home)
     if step == 2 and not listed(listing := disk_files(disk, "viele"), "beleg"):
         raise AssertionError("Der Dateimanager hatte /data/viele nicht geladen (Ordner beleg fehlt):\n" + listing[-300:])

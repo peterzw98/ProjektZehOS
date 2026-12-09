@@ -13,6 +13,17 @@ namespace ProjektZeh.Tests.Processes;
 [TestClass]
 public sealed class DirectoryFileStoreListTests
 {
+
+    // Verknuepfungen anzulegen braucht unter Windows besondere Rechte; ohne sie ist der Test nicht aussagekraeftig statt rot.
+    private static void CreateDirLinkOrSkip(string link, string target)
+    {
+        try { Directory.CreateSymbolicLink(link, target); }
+        catch (Exception exception) when (exception is UnauthorizedAccessException or IOException)
+        {
+            Assert.Inconclusive("Symlinks sind hier nicht erlaubt: " + exception.Message);
+        }
+    }
+
     private static (string Tmp, DirectoryFileStore Store) Disk(long quota)
     {
         string tmp = Path.Combine(Path.GetTempPath(), "zehos-list-" + Guid.NewGuid().ToString("N"));
@@ -43,7 +54,7 @@ public sealed class DirectoryFileStoreListTests
 
             // Der Deskriptor kennt nur den Pfad: Ordner weg, Symlink auf einen Ordner außerhalb der Wurzel an seiner Stelle.
             Directory.Move(Path.Combine(root, "d"), Path.Combine(tmp, "d.alt"));
-            Directory.CreateSymbolicLink(Path.Combine(root, "d"), outside);
+            CreateDirLinkOrSkip(Path.Combine(root, "d"), outside);
             Assert.AreEqual(-E.ENOENT, store.List("d", out names));
             Assert.AreEqual(0, names.Length);
             Assert.AreEqual(-E.ENOENT, store.List("d/sub", out names), "auch ein Elternteil als Symlink");

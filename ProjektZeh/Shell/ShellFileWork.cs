@@ -11,7 +11,7 @@ internal sealed partial class ShellService
 {
     internal const int MaximumQueuedLines = 16;
     private const string QueuedPrompt = "zehos> ";
-    private readonly Queue<string> queuedLines = new();
+    private readonly Queue<(string Text, bool Echo)> queuedLines = new();
     // Nach der letzten gemerkten Zeile kann eine Kennwortabfrage oder ein Programm kommen, das selbst danach fragt: Was folgt, darf nicht
     // im Klartext warten.
     private bool queueClosed;
@@ -68,13 +68,15 @@ internal sealed partial class ShellService
         return !AwaitsPager && pagerKeys.TryDequeue(out value);
     }
 
-    private ResultErr QueueLine(string line)
+    private ResultErr QueueLine(string line, bool echo = true)
     {
         if (queueClosed) return Invalid("Eingabe verworfen: erst warten, bis das Programm laeuft oder das Kennwort gefragt wird.");
         if (queuedLines.Count == MaximumQueuedLines) return Invalid("Eingabepuffer voll.");
         if (foreground == null) fileJob?.Cancel();
-        queuedLines.Enqueue(line);
-        queueClosed = ClosesQueue(line, programs: true);
+        queuedLines.Enqueue((line, echo));
+        // Tab kann schon einen Dateiauftrag gestartet haben, bevor die erste Befehlszeile die Aliase laedt.
+        var state = aliasState;
+        queueClosed = (!state.Loaded && AliasPath(state) != null) || ClosesQueue(line, programs: true);
         queueOpensPager = EndsWithPager(line);
         return ResultErr.CreateSuccess();
     }
@@ -114,6 +116,8 @@ internal sealed partial class ShellService
         if (!expanded.IsOK()) return false;
         string[] tokens = expanded.Value!;
         string second = tokens.Length > 1 ? tokens[1] : "";
+        // Entfernen kann einen bisher verdeckten Befehl freilegen, bevor die naechste vorgemerkte Zeile ausgefuehrt wird.
+        if (tokens[0].Equals("unalias", StringComparison.OrdinalIgnoreCase)) return programs && tokens.Length == 2;
         if (!IsAlias(tokens[0]))
             return Asks(tokens[0]) &&
                 !(tokens[0].Equals("user", StringComparison.OrdinalIgnoreCase) && second != "add") &&
@@ -178,11 +182,12 @@ internal sealed partial class ShellService
             if (queuedLines.Count == 0) next?.Invoke();
         }
         // Unter dem Pager warten die Zeilen, bis er geschlossen ist; nach exit schliesst das Fenster.
-        while (queuedLines.Count > 0 && fileJob is not { IsBusy: true } && PagerText == null && !ExitRequested)
+        while (queuedLines.Count > 0 && fileJob is not { IsBusy: true } && PagerText == null && !ExitRequested && TryLoadAliases(queuedLines.Peek().Text, output, queued: true))
         {
-            string line = queuedLines.Dequeue();
+            var (line, echo) = queuedLines.Dequeue();
             if (queuedLines.Count == 0) queueClosed = queueOpensPager = false;
-            output.WriteLine(QueuedPrompt + line);
+            // Eine erst beim Laden verschobene Zeile hat ihr Aufrufer bereits behandelt.
+            if (echo) output.WriteLine(QueuedPrompt + line);
             var result = ExecuteFeatures(line, output);
             if (!result.IsOK()) output.WriteLine(result.Message);
             ended = true;

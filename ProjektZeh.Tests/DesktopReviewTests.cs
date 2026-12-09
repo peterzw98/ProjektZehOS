@@ -160,4 +160,46 @@ public sealed class DesktopReviewTests
         app.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Enter));
         Assert.AreSame(replacement, desktop.Windows.ActiveWindow);
     }
+
+    private Desktop PlainDesktop(DisplaySettings? display = null) =>
+        new(1024, 768, new byte[4096], 8, 16, () => new ShellService(), () => new FileService(root), display);
+
+    [TestMethod]
+    public void OpenSettings_WithPage_SelectsIt()
+    {
+        var desktop = PlainDesktop();
+        Assert.IsTrue(desktop.OpenSettings("personalisierung"));
+        Assert.AreEqual("personalisierung", ((SettingsApp)desktop.Windows.ActiveWindow!.Application).PageId);
+    }
+
+    [TestMethod]
+    public void OpenSettings_AlreadyOpen_SwitchesPage()
+    {
+        var desktop = PlainDesktop();
+        Assert.IsTrue(desktop.OpenSettings());
+        var app = (SettingsApp)desktop.Windows.ActiveWindow!.Application;
+        Assert.AreEqual("anzeige", app.PageId);
+        desktop.OpenTaskManager();
+        int count = desktop.Windows.Count;
+        Assert.IsTrue(desktop.OpenSettings("ton"));
+        Assert.AreEqual(count, desktop.Windows.Count, "Kein zweites Fenster.");
+        Assert.AreSame(app, desktop.Windows.ActiveWindow!.Application, "Das vorhandene Fenster kommt nach vorn.");
+        Assert.AreEqual("ton", app.PageId);
+        Assert.IsTrue(desktop.OpenSettings());
+        Assert.AreEqual("ton", app.PageId, "Ohne Angabe bleibt die gewaehlte Seite.");
+    }
+
+    [TestMethod]
+    public void OpenSettings_PendingDisplay_OpensAnzeige()
+    {
+        File.WriteAllText(Path.Combine(root, "zehos-desktop.conf"), "version=2\ndisplayConfirmed=True\nwidth=1920\nheight=1080\n");
+        var boot = new DisplayMode(1024, 768);
+        var display = new DisplaySettings(boot, [boot, new(1920, 1080)], _ => ResultErr.CreateSuccess());
+        var desktop = PlainDesktop(display);
+        // Die Einstellungen sind schon auf einer anderen Seite offen, wenn die gespeicherte Aufloesung auf Bestaetigung wartet.
+        Assert.IsTrue(desktop.OpenSettings("ton"));
+        desktop.Update(60000);
+        Assert.IsTrue(display.Pending);
+        Assert.AreEqual("anzeige", ((SettingsApp)desktop.Windows.ActiveWindow!.Application).PageId);
+    }
 }

@@ -17,6 +17,9 @@ internal interface IApplication
     bool CapturesPointer => false;
     /// <summary>true, solange die Anwendung Esc selbst braucht (etwa zum Abbruch eines Programms); dann verlaesst Esc den Desktop nicht.</summary>
     bool CapturesEscape => false;
+    /// <summary>true, solange das Schliessen Arbeit des Benutzers verwerfen wuerde. Reine Abfrage ohne Nebenwirkung,
+    /// anders als RequestClose, das bei nativen Programmen das Schliessen schon meldet. Bedienbarkeit G0; TextEditorApp liefert es ab G1.</summary>
+    bool HasUnsavedWork => false;
     bool RequestClose() => true;
     void Close();
 }

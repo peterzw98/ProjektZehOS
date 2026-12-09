@@ -35,7 +35,7 @@ public sealed class VirtualTreeTests
     public void ListReturnsDirectChildrenSortedAndRejectsFiles()
     {
         CollectionAssert.AreEqual(new[] { "log", "meminfo", "mounts", "uptime", "version" }, new List<string>(VirtualTree.List("/proc").Value!));
-        CollectionAssert.AreEqual(new[] { "block", "devices", "kernel" }, new List<string>(VirtualTree.List("/sys").Value!));
+        CollectionAssert.AreEqual(new[] { "block", "devices", "doc", "kernel" }, new List<string>(VirtualTree.List("/sys").Value!));
         CollectionAssert.AreEqual(new[] { "components" }, new List<string>(VirtualTree.List("/sys/kernel").Value!));
         CollectionAssert.AreEqual(new[] { "null", "zero" }, new List<string>(VirtualTree.List("/dev").Value!));
         Assert.AreEqual(ResultCode.InvalidArgument, VirtualTree.List("/proc/version").Status.Code);
