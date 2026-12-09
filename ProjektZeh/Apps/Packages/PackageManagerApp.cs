@@ -20,6 +20,8 @@ internal sealed class PackageManagerApp : IApplication
     private readonly PackageOperations packages;
     private readonly SettingsServices services;
     private readonly bool administrator;
+    // Katalog wie Shell „pkg update“: Admin, Befehl pkg erlaubt, Build mit Paketschluessel; sonst fehlt der Reiter.
+    private readonly bool catalogAllowed;
     private readonly UiPanel installedPanel = new();
     private readonly UiPanel availablePanel = new();
     private readonly UiButton[] tabButtons = new UiButton[4];
@@ -48,6 +50,7 @@ internal sealed class PackageManagerApp : IApplication
         this.packages = packages;
         this.services = services;
         administrator = services.Accounts != null && services.Actor != null && services.Accounts.IsAdmin(services.Actor);
+        catalogAllowed = administrator && packages.Store.HasTrust && services.Authorize("pkg").IsOK();
         job = new UiJob(services.Tasks);
         confirm = new UiConfirm(painter);
         for (int page = 0; page < 2; page++)
@@ -56,7 +59,7 @@ internal sealed class PackageManagerApp : IApplication
             tabButtons[2 * page] = new("Installiert", () => Show(0)) { Selected = page == 0 };
             tabButtons[2 * page + 1] = new("Verfuegbar", () => Show(1)) { Selected = page == 1 };
             target.Add(tabButtons[2 * page]);
-            target.Add(tabButtons[2 * page + 1]);
+            if (catalogAllowed) target.Add(tabButtons[2 * page + 1]);
         }
         installedPanel.Add(list);
         availablePanel.Add(catalogList);
@@ -114,7 +117,7 @@ internal sealed class PackageManagerApp : IApplication
 
     private void Show(int page)
     {
-        if (job.IsBusy || confirm.IsOpen || page == tab) return;
+        if (job.IsBusy || confirm.IsOpen || page == tab || page == 1 && !catalogAllowed) return;
         tab = page;
         // Der Katalog kommt erst beim ersten Oeffnen des Reiters aus dem Netz.
         if (page == 1 && catalog == null) LoadCatalog();
@@ -122,7 +125,7 @@ internal sealed class PackageManagerApp : IApplication
 
     private void LoadCatalog()
     {
-        if (job.IsBusy) return;
+        if (job.IsBusy || !Allowed()) return;
         StartJob("pkg update", "Lade Katalog ...", context => packages.Available(context.Token), result =>
         {
             if (result.IsOK()) { ShowCatalog(result.Value!); Report(result.Value!.Length == 0 ? "Keine Pakete verfuegbar." : "", false); }
@@ -169,7 +172,7 @@ internal sealed class PackageManagerApp : IApplication
         var allowed = services.Authorize("pkg");
         if (!allowed.IsOK()) { Report(allowed.Message, true); return false; }
         if (services.Accounts!.IsAdmin(services.Actor!)) return true;
-        Report("Pakete entfernen erfordert Administratorrechte.", true);
+        Report("Paketverwaltung erfordert Administratorrechte.", true);
         return false;
     }
 
@@ -239,7 +242,7 @@ internal sealed class PackageManagerApp : IApplication
         int tabWidth = 11 * painter.GlyphWidth + 48;
         int listTop = pad + row + pad / 2;
         for (int index = 0; index < tabButtons.Length; index++)
-            tabButtons[index].Bounds = new(pad + index % 2 * (tabWidth + 8), pad, tabWidth, row);
+            if (catalogAllowed || index % 2 == 0) tabButtons[index].Bounds = new(pad + index % 2 * (tabWidth + 8), pad, tabWidth, row);
         bool buttons = tab == 1 || remove != null;
         int listHeight = Math.Max(row, (buttons ? buttonTop : statusTop) - pad - listTop);
         list.Bounds = catalogList.Bounds = new(pad, listTop, Math.Max(1, width - 2 * pad), listHeight);
@@ -260,6 +263,7 @@ internal sealed class PackageManagerApp : IApplication
             surface.FillRectangle(x + pad, y + barTop, full, 4, UiPainter.Border);
             if (value.TotalBytes > 0) surface.FillRectangle(x + pad, y + barTop, (int)(full * Math.Min(value.CompletedBytes, value.TotalBytes) / value.TotalBytes), 4, UiPainter.Accent);
             Status = value.Phase + " " + value.Path;
+            StatusIsError = false;
         }
         painter.Paragraph(surface, Status, x + pad, y + statusTop, width - 2 * pad, StatusIsError ? UiPainter.Danger : UiPainter.Secondary);
         confirm.Draw(surface, x, y, width, height, active);
