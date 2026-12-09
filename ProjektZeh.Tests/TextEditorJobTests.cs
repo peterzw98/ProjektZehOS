@@ -265,9 +265,11 @@ public sealed class TextEditorJobTests : IDisposable
         });
         string target = Path.Combine(directory, "neu.txt");
         var editor = Open(target, limited);
-        Key(editor, PhysicalKey.F3);
+        // F3 zeigt seit F10 den Dateidialog; Enter im Pfadfeld laedt weiter direkt.
+        Click(editor, 20, 20);
+        Key(editor, PhysicalKey.Enter);
         refuse = false;
-        Key(editor, PhysicalKey.F3);
+        Key(editor, PhysicalKey.Enter);
         Finish(editor);
         Click(editor, 20, 130);
         Type(editor, "x");
@@ -294,6 +296,10 @@ public sealed class TextEditorJobTests : IDisposable
         var editor = OpenLoaded();
         File.WriteAllText(file, "von aussen");
         Control(editor, 24);
+        // Strg+O zeigt den Dateidialog (F10) mit der aktuellen Datei vorausgewaehlt; Enter laedt sie.
+        Finish(editor);
+        Assert.IsTrue(editor.Picker.IsOpen);
+        Key(editor, PhysicalKey.Enter);
         Finish(editor);
         Type(editor, "x");
         Assert.IsTrue(editor.IsDirty);
@@ -415,6 +421,8 @@ public sealed class TextEditorJobTests : IDisposable
         Save(editor);
         File.WriteAllText(file, "von aussen");
         Control(editor, 24);
+        Finish(editor);
+        Key(editor, PhysicalKey.Enter);
         Finish(editor);
         Control(editor, 21);
         Assert.AreEqual("von aussen", editor.Document.Text);

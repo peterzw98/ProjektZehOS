@@ -1,6 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using ProjektZeh.Apps.FileManager;
 using ProjektZeh.Graphics;
+using ProjektZeh.Input;
+using ProjektZeh.Storage;
 using ProjektZeh.UI;
 
 namespace ProjektZeh.Apps.Settings;
@@ -17,13 +21,18 @@ internal sealed class PersonalizationPage : SettingsPage
     private readonly UiButton[] wallpapers = new UiButton[WallpaperImage.BuiltInNames.Length];
     private readonly UiTextBox imagePath;
     private readonly UiButton loadImage;
+    // "Durchsuchen" (F10): eigener FileService und FileJob der Seite; ohne SettingsServices.CreateFiles fehlt der Knopf.
+    private readonly UiButton? browse;
+    private readonly FilePicker? picker;
+    private readonly FileJob? job;
+    private readonly FileService? files;
     private readonly UiControl[] controls;
     private readonly int[][] previews = new int[WallpaperImage.BuiltInNames.Length][];
     private int previewRevision = -1;
     private int previewWidth;
     private int previewHeight;
 
-    public PersonalizationPage(UiPainter painter, DesktopPreferences preferences)
+    public PersonalizationPage(UiPainter painter, DesktopPreferences preferences, SettingsServices? services = null)
     {
         this.preferences = preferences;
         light = new("Hell", () => Change(preferences.Settings with { Dark = false }));
@@ -42,7 +51,15 @@ internal sealed class PersonalizationPage : SettingsPage
         imagePath.SetText(preferences.Settings.Image.Length > 0 ? preferences.Settings.Image : "/data/hintergrund.bmp");
         loadImage = new("Laden", () => preferences.UseImage(imagePath.Text));
         imagePath.Submitted = () => preferences.UseImage(imagePath.Text);
-        controls = [light, dark, .. accents, .. wallpapers, imagePath, loadImage];
+        if (services?.CreateFiles is { } create)
+        {
+            files = create();
+            job = new FileJob(files, services.FileTasks);
+            picker = new FilePicker(files, job, painter);
+            browse = new("Durchsuchen", Browse);
+            controls = [light, dark, .. accents, .. wallpapers, imagePath, browse, loadImage];
+        }
+        else controls = [light, dark, .. accents, .. wallpapers, imagePath, loadImage];
     }
 
     public override string Id => "personalisierung";
@@ -53,10 +70,48 @@ internal sealed class PersonalizationPage : SettingsPage
 
     private void Change(DesktopSettings settings) => preferences.Apply(settings);
 
+    internal FilePicker? Picker => picker;
+    internal UiButton? BrowseButton => browse;
+    internal UiTextBox ImagePath => imagePath;
+
+    /// <summary>Dialog im Ordner des eingetragenen Bildes (sonst im Arbeitsverzeichnis), nur BMP-Dateien; die Wahl laedt das Bild sofort.</summary>
+    private void Browse()
+    {
+        if (picker == null || job == null || files == null) return;
+        if (job.IsBusy) return;
+        string folder = files.CurrentDirectory, name = "";
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(imagePath.Text))
+            {
+                string full = Path.GetFullPath(imagePath.Text, files.CurrentDirectory);
+                folder = Path.GetDirectoryName(full) is { Length: > 0 } parent ? parent : full;
+                name = Path.GetFileName(full);
+            }
+        }
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException) { }
+        picker.Open(folder, false, name, ".bmp", chosen =>
+        {
+            imagePath.SetText(chosen);
+            preferences.UseImage(chosen);
+        });
+    }
+
+    public override bool Handle(InputEvent value) => picker?.Handle(value) == true;
+    public override bool CapturesEscape => picker?.IsOpen == true;
+    public override void Update(long milliseconds) => picker?.Update();
+
+    public override void Close()
+    {
+        picker?.Cancel();
+        job?.Cancel();
+    }
+
     public override void Refresh(bool active)
     {
         var settings = preferences.Settings;
         light.Enabled = dark.Enabled = imagePath.Enabled = loadImage.Enabled = active;
+        if (browse != null) browse.Enabled = active && job?.IsBusy != true;
         light.Selected = !settings.Dark;
         dark.Selected = settings.Dark;
         for (int index = 0; index < accents.Length; index++)
@@ -88,7 +143,9 @@ internal sealed class PersonalizationPage : SettingsPage
         for (int index = 0; index < wallpapers.Length; index++) wallpapers[index].Bounds = new(left + index * (cell + 16), buttonTop, cell, control);
         int imageTop = buttonTop + control + 16 + line;
         int button = Math.Min(160, inner / 3);
-        imagePath.Bounds = new(left, imageTop, inner - button - 12, control);
+        int buttons = browse == null ? button + 12 : 2 * (button + 12);
+        imagePath.Bounds = new(left, imageTop, Math.Max(1, inner - buttons), control);
+        if (browse != null) browse.Bounds = new(left + inner - 2 * button - 12, imageTop, button, control);
         loadImage.Bounds = new(left + inner - button, imageTop, button, control);
     }
 
@@ -112,6 +169,9 @@ internal sealed class PersonalizationPage : SettingsPage
         painter.Text(surface, "Eigenes Bild (BMP, 24/32 Bit, max. 4 Megapixel, 16 MiB)", left, y + imagePath.Bounds.Y - line, inner, UiPainter.Secondary);
         imagePath.Draw(surface, painter, x, y, active);
         loadImage.Draw(surface, painter, x, y, active);
+        browse?.Draw(surface, painter, x, y, active);
+        // Der Dialog deckt den Fensterinhalt bis ueber die Statuszeile ab (rechts endet area 24 px vor dem Fensterrand).
+        picker?.Draw(surface, x, y, area.X + area.Width + 24, area.Y + area.Height, active);
     }
 
     // Vorschauen nur bei Theme-/Groessenwechsel neu berechnen, nicht pro Bild.

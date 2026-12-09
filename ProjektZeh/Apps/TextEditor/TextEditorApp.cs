@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using ProjektZeh.Apps.FileManager;
 using ProjektZeh.Graphics;
 using ProjektZeh.Input;
 using ProjektZeh.Scheduling;
@@ -25,6 +26,11 @@ internal sealed class TextEditorApp : IApplication
     private readonly UiButton keep;
     private readonly UiButton discard;
     private readonly UiButton saveClose;
+    // Dateidialog (F10) auf dem FileJob des Editors, Rueckfrage vor dem Ersetzen einer vorhandenen Datei.
+    private readonly FilePicker picker;
+    private readonly UiConfirm overwrite;
+    // Vorgeschlagener Pfad einer neuen Datei (Start ohne Pfad, "Neu"); solange das Pfadfeld ihn unveraendert zeigt, fragt Speichern per Dialog.
+    private string? suggestedPath;
     private string savedText = "";
     // Datei, die nicht geladen werden konnte (kein UTF-8, zu gross, Auftrag abgebrochen): Speichern unter diesem Pfad wuerde sie leeren (#201).
     private string? unloadedPath;
@@ -58,7 +64,10 @@ internal sealed class TextEditorApp : IApplication
     internal bool SearchOpen => searchOpen;
     internal string SearchStatus => searchStatus;
     // Solange die Suchzeile offen ist, schliesst Esc sie statt den Desktop zu verlassen; die Rueckfrage beim Schliessen braucht kein Esc.
-    public bool CapturesEscape => searchOpen && !closing;
+    public bool CapturesEscape => searchOpen && !closing || picker.IsOpen || overwrite.IsOpen;
+    internal FilePicker Picker => picker;
+    internal UiConfirm Overwrite => overwrite;
+    internal string Status => status;
     // Das Ergebnis eines Auftrags kommt ohne Eingabe: ein Bild anfordern, statt bis zum naechsten Halbsekundentakt zu warten.
     public bool NeedsAnimation => redraw;
 
@@ -71,7 +80,7 @@ internal sealed class TextEditorApp : IApplication
         document = new UiTextBox(FileService.MaximumTextLength, true, painter: painter) { AlwaysShowSelection = true };
         search = new UiTextBox(128, painter: painter) { Enabled = false };
         path.SetText(initialPath);
-        load = new("Oeffnen", Load);
+        load = new("Oeffnen", OpenDialog);
         save = new("Speichern", () => Save());
         clear = new("Neu", New);
         keep = new("Zurueck", () => { closing = false; panel.Focus(document); });
@@ -79,6 +88,8 @@ internal sealed class TextEditorApp : IApplication
         saveClose = new("Speichern", () => Save(close: true));
         foreach (var item in new UiControl[] { path, load, save, clear, search, document }) panel.Add(item);
         foreach (var item in new UiControl[] { keep, discard, saveClose }) confirmation.Add(item);
+        picker = new FilePicker(files, fileJob, painter);
+        overwrite = new UiConfirm(painter);
         path.Submitted = Load;
         search.Submitted = () => Find(shift);
         Layout(796, 526);
@@ -87,7 +98,7 @@ internal sealed class TextEditorApp : IApplication
     public void Start()
     {
         if (!string.IsNullOrEmpty(path.Text)) Load();
-        else path.SetText(Path.Combine(files.CurrentDirectory, "neu.txt"));
+        else SuggestNewPath();
     }
 
     public void Handle(InputEvent value)
@@ -103,6 +114,8 @@ internal sealed class TextEditorApp : IApplication
             if (!fileJob.IsBusy || value.Type is InputEventType.KeyUp or InputEventType.Reset) confirmation.Handle(value);
             return;
         }
+        // Offener Dialog oder offene Rueckfrage bekommt alles; Reset geht zusaetzlich an das Bedienfeld.
+        if (picker.Handle(value) || overwrite.Handle(value)) return;
         // Beim Speichern bleibt nur das Dokument bedienbar: Ein neuer Pfad, dessen F3 abgelehnt wird, stuende sonst ueber dem alten Text.
         path.Enabled = !fileJob.IsBusy;
         document.Enabled = !fileJob.IsBusy || saving;
@@ -121,13 +134,17 @@ internal sealed class TextEditorApp : IApplication
             // Eine gehaltene Taste wiederholt nur KeyDown: genau ein Auftrag je Druck, und keine Wiederholung erreicht das Textfeld.
             if (value.IsRepeat) return;
             if (value.KeyCode == KeyS) Save();
-            else Load();
+            else OpenDialog();
         }
         else if (value.Type == InputEventType.KeyDown && !value.IsRepeat && value.KeyCode == (byte)PhysicalKey.F2) Save();
-        else if (value.Type == InputEventType.KeyDown && !value.IsRepeat && value.KeyCode == (byte)PhysicalKey.F3) Load();
+        else if (value.Type == InputEventType.KeyDown && !value.IsRepeat && value.KeyCode == (byte)PhysicalKey.F3) OpenDialog();
         else panel.Handle(value);
     }
-    public void Update(long milliseconds) { if (fileJob.Poll()) redraw = true; }
+    public void Update(long milliseconds)
+    {
+        if (fileJob.Poll()) redraw = true;
+        picker.Update();
+    }
     public void Resize(int width, int height) => Layout(width, height);
 
     private void OpenSearch()
@@ -206,6 +223,7 @@ internal sealed class TextEditorApp : IApplication
                 return;
             }
             unloadedPath = null;
+            suggestedPath = null;
             string text = loaded.Result.Value!;
             newline = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
             document.SetText(text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n'));
@@ -223,6 +241,91 @@ internal sealed class TextEditorApp : IApplication
         return true;
     }
 
+    /// <summary>Ordner der Datei im Pfadfeld, sonst das Arbeitsverzeichnis; nur Zeichenketten, kein Plattenzugriff auf der Schleife.</summary>
+    private (string Directory, string Name) SplitPath()
+    {
+        try
+        {
+            string full = Path.GetFullPath(string.IsNullOrWhiteSpace(path.Text) ? files.CurrentDirectory : path.Text, files.CurrentDirectory);
+            string? folder = Path.GetDirectoryName(full);
+            return string.IsNullOrEmpty(folder) ? (full, "") : (folder, Path.GetFileName(full));
+        }
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return (files.CurrentDirectory, "");
+        }
+    }
+
+    /// <summary>"Oeffnen", F3, Strg+O (F10): Dateidialog im Ordner der aktuellen Datei, die vorausgewaehlt ist. Enter im Pfadfeld laedt weiter direkt.</summary>
+    private void OpenDialog()
+    {
+        if (RejectWhileBusy()) return;
+        if (IsDirty) { status = "Ungespeichert: zuerst speichern oder Fenster schliessen."; return; }
+        var (folder, name) = SplitPath();
+        picker.Open(folder, false, name, null, chosen =>
+        {
+            path.SetText(chosen);
+            Load();
+        });
+    }
+
+    private void SuggestNewPath()
+    {
+        suggestedPath = Path.Combine(files.CurrentDirectory, "neu.txt");
+        path.SetText(suggestedPath);
+    }
+
+    /// <summary>Speichermodus des Dialogs; eine vorhandene Datei ersetzt der Editor erst nach Rueckfrage. Die Pruefung laeuft als Auftrag.</summary>
+    private void SaveDialog()
+    {
+        var (folder, name) = SplitPath();
+        picker.Open(folder, true, name, null, chosen => SaveChecked(chosen, false));
+    }
+
+    /// <summary>Speichert unter target; liegt dort schon eine Datei, erst nach Rueckfrage. Die Pruefung laeuft als Auftrag.</summary>
+    private void SaveChecked(string target, bool close)
+    {
+        var started = fileJob.Start("Editor: Ziel pruefen", () => FileExists(target), exists =>
+        {
+            // Ohne Ordnerliste ist offen, ob die Datei schon da ist: nichts schreiben, die Meldung zeigen.
+            if (!exists.IsOK()) { status = exists.Status.Message; return; }
+            if (!exists.Value) { SaveTo(target, close); return; }
+            // Die Rueckfrage beim Schliessen deckte die Frage sonst zu; "Abbrechen" laesst das Fenster offen und den Text ungespeichert.
+            closing = false;
+            overwrite.Ask("Datei ersetzen?", Path.GetFileName(target) + " ist schon vorhanden. Ersetzen?", "Ersetzen", () => SaveTo(target, close), danger: true);
+        }, error => status = error.Message);
+        if (!started.IsOK()) status = started.Message;
+    }
+
+    /// <summary>Ob im Ordner von target eine Datei dieses Namens steht, aus der Ordnerliste (F10-Review): Ein Fehler von GetFileSize
+    /// unterscheidet nicht zwischen fehlend und unlesbar, im Gast meldet es fuer eine fehlende Datei "verweigert" (D8).
+    /// Ein Ordner gleichen Namens zaehlt nicht; das Schreiben lehnt ihn mit der Meldung des FileService ab.
+    /// Namen ohne Gross-/Kleinschreibung wie auf FAT; auf ext2 fragt das bei reinem Schreibunterschied vorsichtshalber nach.</summary>
+    private ResultObject<bool> FileExists(string target)
+    {
+        // Nur Zeichenketten wie SplitPath: ResolvePath fragt den Pfadwaechter, und der meldet fuer eine fehlende Datei im Gast "Pfadkomponente fehlt".
+        string full;
+        try { full = Path.GetFullPath(target, files.CurrentDirectory); }
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+        { return ResultObjectFactory.CreateFailure<bool>(ResultCode.InvalidArgument, exception.Message); }
+        string? folder = Path.GetDirectoryName(full);
+        string name = Path.GetFileName(full);
+        if (string.IsNullOrEmpty(folder) || name.Length == 0) return ResultObjectFactory.CreateSuccess(false);
+        var listed = files.ListDirectory(folder);
+        if (!listed.IsOK()) return ResultObjectFactory.CreateFailure<bool>(listed.Status);
+        foreach (var entry in listed.Value!)
+            if (!entry.IsDirectory && string.Equals(Path.GetFileName(entry.Path), name, StringComparison.OrdinalIgnoreCase))
+                return ResultObjectFactory.CreateSuccess(true);
+        return ResultObjectFactory.CreateSuccess(false);
+    }
+
+    private void SaveTo(string target, bool close = false)
+    {
+        path.SetText(target);
+        suggestedPath = null;
+        Save(close);
+    }
+
     private void New()
     {
         if (RejectWhileBusy()) return;
@@ -230,14 +333,22 @@ internal sealed class TextEditorApp : IApplication
         document.SetText("");
         savedText = "";
         newline = "\n";
-        path.SetText(Path.Combine(files.CurrentDirectory, "neu.txt"));
-        status = "Neue Datei. Pfad vor dem Speichern pruefen.";
+        SuggestNewPath();
+        status = "Neue Datei. Speichern fragt nach dem Namen.";
         panel.Focus(document);
     }
 
     private void Save(bool close = false)
     {
         if (RejectWhileBusy()) return;
+        // Neue Datei mit unveraendertem Vorschlag: erst Ort und Namen waehlen (F10). Beim Speichern-und-Schliessen bleibt der Vorschlag,
+        // damit die Rueckfrage beim Schliessen nicht hinter einem Dialog haengt; eine vorhandene Datei ersetzt auch er nur nach Rueckfrage.
+        if (suggestedPath != null && string.Equals(path.Text, suggestedPath, StringComparison.Ordinal))
+        {
+            if (close) SaveChecked(path.Text, true);
+            else SaveDialog();
+            return;
+        }
         // Auf der Schleife festhalten: Waehrend des Speicherns darf weitergetippt werden.
         string target = path.Text;
         string text = document.Text;
@@ -279,6 +390,8 @@ internal sealed class TextEditorApp : IApplication
             return false;
         }
         if (!IsDirty) return true;
+        picker.Cancel();
+        overwrite.Cancel();
         panel.Handle(new(InputEventType.Reset));
         closing = true;
         confirmation.Focus(keep);
@@ -318,6 +431,8 @@ internal sealed class TextEditorApp : IApplication
         painter.Text(surface, IsDirty ? "* Ungespeichert" : "Gespeicherter Stand", x + 8, stateTop, Math.Max(0, width - 32 - positionWidth), UiPainter.Accent);
         painter.Text(surface, position, x + width - 8 - positionWidth, stateTop, positionWidth);
         painter.Text(surface, status, x + 8, y + height - painter.GlyphHeight - 6, width - 16);
+        picker.Draw(surface, x, y, width, height, active);
+        overwrite.Draw(surface, x, y, width, height, active);
     }
 
     private void Layout(int width, int height)
@@ -341,6 +456,9 @@ internal sealed class TextEditorApp : IApplication
         search.Enabled = false;
         search.SetText("");
         searchStatus = "";
+        picker.Cancel();
+        overwrite.Cancel();
+        suggestedPath = null;
         // Ein angefordertes Speichern laeuft auch nach dem Schliessen (Abmeldung) zu Ende; abgebrochen wird nur das Oeffnen.
         if (!IsSaving) fileJob.Close();
         panel.Handle(new(InputEventType.Reset));
