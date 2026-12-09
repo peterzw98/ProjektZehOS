@@ -155,6 +155,21 @@ public sealed class FilePickerTests : IDisposable
     }
 
     [TestMethod]
+    public void Save_TabIntoList_KeepsTypedName_ArrowTakesFileName()
+    {
+        var picker = Picker();
+        picker.Open(root, true, "neu.txt", null, Chosen);
+        Type(picker, "eigen.txt");
+        Key(picker, PhysicalKey.Tab); // Abbrechen
+        Key(picker, PhysicalKey.Tab); // Speichern
+        Key(picker, PhysicalKey.Tab); // Hoch
+        Key(picker, PhysicalKey.Tab); // Liste
+        Assert.AreEqual("eigen.txt", picker.NameBox.Text);
+        Key(picker, PhysicalKey.End);
+        Assert.AreEqual("b.txt", picker.NameBox.Text);
+    }
+
+    [TestMethod]
     public void Save_NameOfFolder_NavigatesInstead()
     {
         var picker = Picker();

@@ -123,7 +123,10 @@ internal sealed class FilePicker
         panel.Handle(value);
         if (!IsOpen) return true;
         // Im Speichermodus uebernimmt eine angewaehlte Datei ihren Namen ins Namensfeld.
-        if (save && panel.Focused == list && Selected is { IsDirectory: false } entry) name.SetText(Path.GetFileName(entry.Path));
+        // Nur bei Klick oder Taste in der Liste, nicht schon beim Tab hinein: Ein getippter Name bleibt sonst nicht stehen.
+        if (save && (value.Type == InputEventType.PointerDown || value.Type == InputEventType.KeyDown && value.KeyCode != (byte)PhysicalKey.Tab) &&
+            panel.Focused == list &&
+            Selected is { IsDirectory: false } entry) name.SetText(Path.GetFileName(entry.Path));
         Refresh();
         return true;
     }
