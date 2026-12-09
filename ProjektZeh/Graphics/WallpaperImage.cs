@@ -77,7 +77,7 @@ internal sealed record WallpaperImage(int Width, int Height, int[] Pixels)
         }
     }
 
-    public static readonly string[] BuiltInNames = ["Kanten", "Nacht", "Duenen", "Einfarbig"];
+    public static readonly string[] BuiltInNames = ["Kanten", "Nacht", "Dünen", "Einfarbig"];
 
     /// <summary>
     /// Zeichnet ein eingebautes Motiv zeilenweise aus Flaechenspannen. Keine Trigonometrie pro Pixel,

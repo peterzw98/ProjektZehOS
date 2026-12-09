@@ -11,7 +11,7 @@ internal readonly record struct UiRect(int X, int Y, int Width, int Height)
 
 internal sealed class UiPainter(byte[] font, int glyphWidth, int glyphHeight)
 {
-    public static readonly string[] AccentNames = ["Blau", "Tuerkis", "Violett", "Orange", "Magenta", "Graphit"];
+    public static readonly string[] AccentNames = ["Blau", "Türkis", "Violett", "Orange", "Magenta", "Graphit"];
     // Helle Akzente fuer dunkle Flaechen, dunklere fuer helle Flaechen; beide mit lesbarem Kontrast.
     private static readonly uint[] DarkAccents = [0xff3daee9, 0xff3cc8b4, 0xffa98ae6, 0xfff08a4b, 0xffe46aa6, 0xffb5bdc8];
     private static readonly uint[] LightAccents = [0xff1a73b5, 0xff0f7f72, 0xff6d4fc2, 0xffc2410c, 0xffb0306f, 0xff4b5563];

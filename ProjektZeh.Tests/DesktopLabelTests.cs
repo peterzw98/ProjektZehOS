@@ -81,7 +81,7 @@ public sealed class DesktopLabelTests
         {
             Assert.IsFalse(openers[index](), $"Oeffner {index}");
             Assert.AreEqual(index + 1, desktop.NoticeCount, $"Oeffner {index}");
-            Assert.AreEqual("Es sind schon acht Fenster offen. Bitte zuerst eines schliessen.", desktop.LastNotice);
+            Assert.AreEqual("Es sind schon acht Fenster offen. Bitte zuerst eines schließen.", desktop.LastNotice);
         }
         Assert.AreEqual(Desktop.MaximumWindows, desktop.Windows.Count);
     }
@@ -92,7 +92,7 @@ public sealed class DesktopLabelTests
         var desktop = Create(640, 480);
         Assert.IsFalse(desktop.OpenFiles());
         Assert.AreEqual(1, desktop.NoticeCount);
-        Assert.AreEqual("Der Bildschirm ist fuer weitere Fenster zu klein.", desktop.LastNotice);
+        Assert.AreEqual("Der Bildschirm ist für weitere Fenster zu klein.", desktop.LastNotice);
         Assert.IsTrue(desktop.OpenTerminal());
         Assert.AreEqual(1, desktop.NoticeCount);
     }

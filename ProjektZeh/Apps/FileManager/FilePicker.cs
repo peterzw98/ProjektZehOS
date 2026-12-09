@@ -60,7 +60,7 @@ internal sealed class FilePicker
         up = new("Hoch", Up);
         name = new UiTextBox(255, painter: painter);
         cancel = new("Abbrechen", Cancel);
-        confirm = new("Oeffnen", Confirm) { Primary = true };
+        confirm = new("Öffnen", Confirm) { Primary = true };
         // Reihenfolge = Tab-Reihenfolge.
         foreach (var item in new UiControl[] { up, list, name, cancel, confirm }) panel.Add(item);
         list.Activated = () => Activate(Selected);
@@ -78,8 +78,8 @@ internal sealed class FilePicker
         this.extension = extension;
         this.chosen = chosen;
         this.directory = directory;
-        title = save ? "Speichern unter" : extension == null ? "Datei oeffnen" : "Datei oeffnen (" + extension + ")";
-        confirm.Label = save ? "Speichern" : "Oeffnen";
+        title = save ? "Speichern unter" : extension == null ? "Datei öffnen" : "Datei öffnen (" + extension + ")";
+        confirm.Label = save ? "Speichern" : "Öffnen";
         name.SetText(save ? suggestedName : "");
         name.Enabled = save;
         entries = [];
@@ -162,7 +162,7 @@ internal sealed class FilePicker
         try { target = Path.TrimEndingDirectorySeparator(Path.GetFullPath(value, directory)); }
         catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
         {
-            error = "Ungueltiger Name.";
+            error = "Ungültiger Name.";
             return;
         }
         string current = Path.TrimEndingDirectorySeparator(directory);
@@ -256,7 +256,7 @@ internal sealed class FilePicker
             int pathWidth = Math.Max(0, up.Bounds.X - card.X - Padding - UiLayout.Gap);
             painter.Text(surface, directory, x + card.X + Padding, y + up.Bounds.Y + (up.Bounds.Height - painter.GlyphHeight) / 2, pathWidth);
             panel.Draw(surface, painter, x, y, active);
-            string message = error.Length > 0 ? error : Loading ? "Lade ..." : entries.Length == 0 ? "Keine passenden Eintraege." : "";
+            string message = error.Length > 0 ? error : Loading ? "Lade ..." : entries.Length == 0 ? "Keine passenden Einträge." : "";
             int messageTop = cancel.Bounds.Y + (cancel.Bounds.Height - painter.GlyphHeight) / 2;
             int messageWidth = Math.Max(0, cancel.Bounds.X - card.X - Padding - UiLayout.Gap);
             painter.Text(surface, message, x + card.X + Padding, y + messageTop, messageWidth, error.Length > 0 ? UiPainter.Danger : UiPainter.Secondary);

@@ -10,17 +10,17 @@ internal sealed class IntroApp : IApplication
 {
     internal const string Text =
         "Willkommen bei ZehOS.\n\n" +
-        "Startmenue: Kachel links in der Leiste, Alt+F1 oder die Win-Taste allein. Dort starten Sie Programme, suchen und schalten aus.\n\n" +
-        "Kuerzel: Win+E Dateien, Win+D Desktop zeigen, Win+I Einstellungen, Win+Pfeile Fenster andocken, maximieren oder minimieren; Alt+Tab wechselt das Fenster.\n\n" +
-        "Arbeitsflaechen: Strg+Alt+Links/Rechts oder Strg+Alt+1 bis 4; mit Umschalt wandert das Fenster mit.\n\n" +
-        "Textshell: F4 wechselt zwischen Desktop und Textshell, Esc schliesst erst Menues und geht dann zur Textshell.\n\n" +
-        "Alle Tastenkuerzel stehen in den Einstellungen unter \"Tastenkuerzel\".";
+        "Startmenü: Kachel links in der Leiste, Alt+F1 oder die Win-Taste allein. Dort starten Sie Programme, suchen und schalten aus.\n\n" +
+        "Kürzel: Win+E Dateien, Win+D Desktop zeigen, Win+I Einstellungen, Win+Pfeile Fenster andocken, maximieren oder minimieren; Alt+Tab wechselt das Fenster.\n\n" +
+        "Arbeitsflächen: Strg+Alt+Links/Rechts oder Strg+Alt+1 bis 4; mit Umschalt wandert das Fenster mit.\n\n" +
+        "Textshell: F4 wechselt zwischen Desktop und Textshell, Esc schließt erst Menüs und geht dann zur Textshell.\n\n" +
+        "Alle Tastenkürzel stehen in den Einstellungen unter \"Tastenkürzel\".";
 
     private readonly UiPainter painter;
     private readonly Action<bool> closed;
     private readonly UiPanel panel = new();
     private readonly UiTextBox text;
-    private readonly UiCheckBox again = new("Beim naechsten Anmelden wieder zeigen");
+    private readonly UiCheckBox again = new("Beim nächsten Anmelden wieder zeigen");
     private readonly UiButton close;
     private bool closeRequested, notified;
 
@@ -32,7 +32,7 @@ internal sealed class IntroApp : IApplication
         this.closed = closed;
         text = new UiTextBox(Text.Length, multiline: true, readOnly: true, painter: painter);
         text.SetText(Text);
-        close = new UiButton("Schliessen", () => closeRequested = true) { Primary = true };
+        close = new UiButton("Schließen", () => closeRequested = true) { Primary = true };
         panel.Add(text);
         panel.Add(again);
         panel.Add(close);

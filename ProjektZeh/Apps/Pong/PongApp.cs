@@ -59,7 +59,7 @@ internal sealed class PongApp(UiPainter painter) : IApplication
             PongGame.PaddleWidth, PongGame.PaddleHeight, UiPainter.Foreground);
         surface.FillRectangle(left + (int)game.BallX, top + (int)game.BallY, PongGame.BallSize, PongGame.BallSize, UiPainter.Foreground);
         if (paused || !isActive)
-            painter.Text(surface, paused ? "Pause" : "Fuer Spiel aktivieren", left + 120, top + 140, 400);
+            painter.Text(surface, paused ? "Pause" : "Für Spiel aktivieren", left + 120, top + 140, 400);
     }
 
     public void Close() { up = down = false; active = false; }

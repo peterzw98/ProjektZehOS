@@ -440,10 +440,10 @@ public sealed class FileManagerJobTests : IDisposable
         Key(app, PhysicalKey.Down);
         Key(app, PhysicalKey.Down);
         Release(app);
-        Assert.AreEqual("Geloescht: a", app.Status);
+        Assert.AreEqual("Gelöscht: a", app.Status);
         Key(app, PhysicalKey.Delete);
         Finish(app);
-        StringAssert.StartsWith(app.Status, "\"c\" wirklich loeschen?");
+        StringAssert.StartsWith(app.Status, "\"c\" wirklich löschen?");
     }
 
     private static void TypePath(FileManagerApp app, string path)
@@ -490,12 +490,12 @@ public sealed class FileManagerJobTests : IDisposable
         // Loeschen wartet auf die Vorschau; ein Ordnerwechsel verdraengt es nicht.
         Key(app, PhysicalKey.Delete);
         Key(app, PhysicalKey.Delete);
-        Assert.AreEqual("Loesche 2 ...", app.Status);
+        Assert.AreEqual("Lösche 2 ...", app.Status);
         app.LoadDirectory(In("b"), true);
         Release(app);
         Assert.IsFalse(File.Exists(In("a", "2")));
         Assert.AreEqual(In("a"), app.Location);
-        Assert.AreEqual("Geloescht: 2", app.Status);
+        Assert.AreEqual("Gelöscht: 2", app.Status);
         Assert.AreEqual("eins", app.PreviewText);
 
         Hold(In("a"), cancelled: true);
@@ -549,7 +549,7 @@ public sealed class FileManagerJobTests : IDisposable
         Release(app);
         Assert.IsFalse(Directory.Exists(In("c", "y2")));
         Assert.AreEqual(In("a"), app.Location);
-        Assert.AreEqual("Geloescht: y2", app.Status);
+        Assert.AreEqual("Gelöscht: y2", app.Status);
     }
 
     [TestMethod, Timeout(Limit, CooperativeCancellation = true)]

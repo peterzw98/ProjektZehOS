@@ -63,7 +63,7 @@ internal sealed partial class FileManagerApp
 
     private void ShowProperties()
     {
-        if (Selected is not { } entry) { status = "Kein Eintrag ausgewaehlt."; return; }
+        if (Selected is not { } entry) { status = "Kein Eintrag ausgewählt."; return; }
         pendingDelete = null;
         string folder = entry.Path;
         string head = folder + " | " + (entry.IsDirectory ? "Ordner" : "Datei");
@@ -82,7 +82,7 @@ internal sealed partial class FileManagerApp
                 if (next != null) return;
                 if (found.Count is { } count && !count.IsOK()) { LoadFailed(count.Status); return; }
                 if (!found.Size.IsOK()) { LoadFailed(found.Size.Status); return; }
-                status = head + (found.Count is { } n ? $" | {n.Value} Eintraege" : "") + " | " + FormatSize(found.Size.Value);
+                status = head + (found.Count is { } n ? $" | {n.Value} Einträge" : "") + " | " + FormatSize(found.Size.Value);
             }, LoadFailed), historyIndex, Location);
     }
 }

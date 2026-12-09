@@ -98,7 +98,7 @@ public sealed class FileManagerImageTests
     {
         var app = Open("a.bmp", new byte[DesktopPreferences.MaximumImageBytes + 1]);
         Assert.AreEqual((0, 0), app.PreviewImageSize);
-        StringAssert.Contains(app.PreviewText, "zu gross");
+        StringAssert.Contains(app.PreviewText, "zu groß");
     }
 
     [TestMethod]

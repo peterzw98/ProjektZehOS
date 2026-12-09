@@ -81,14 +81,14 @@ internal sealed class UpdatesPage : SettingsPage
         {
             if (!result.IsOK()) { Report(result.Status.Message, true); return; }
             found = result.Value!;
-            Report($"Update {found.Version} verfuegbar ({found.Size} Bytes).", false);
+            Report($"Update {found.Version} verfügbar ({found.Size} Bytes).", false);
         }, "Suche nach Updates ...");
     }
 
     private void AskInstall()
     {
         if (!visible || job.IsBusy || installed || found == null) return;
-        confirm.Ask("Update installieren", $"Kernel {found.Version} installieren? Die vorherige Version bleibt im Bootmenue.",
+        confirm.Ask("Update installieren", $"Kernel {found.Version} installieren? Die vorherige Version bleibt im Bootmenü.",
             "Installieren", Install);
     }
 

@@ -174,7 +174,7 @@ internal sealed partial class Desktop
             new("Einstellungen", AppIcon.Settings, () => OpenSettings()),
             new("Taskmanager", AppIcon.Tasks, OpenTaskManager),
             new("Pong", AppIcon.Pong, OpenPong),
-            new("Einfuehrung", AppIcon.Menu, OpenIntro),
+            new("Einführung", AppIcon.Menu, OpenIntro),
             new("Hilfe", AppIcon.Menu, () => OpenEditor(HandbookFiles.Directory + "/bedienung.md")),
             // Programm „Apps“ (S6) nur mit Paketdienst: nicht in Recovery, Sicherheits-Recovery, Installer und Hosttests ohne Dienst.
             .. (settings?.Packages != null ? new ApplicationEntry[] { new("Apps", AppIcon.Packages, OpenPackages) } : []),
@@ -270,8 +270,8 @@ internal sealed partial class Desktop
         var created = app.Create(painter);
         if (created == null)
         {
-            SetMenuStatus("Es laeuft bereits eine Paket-App; zuerst beenden.");
-            Notify("Es laeuft bereits eine Paket-App; zuerst beenden.", error: true);
+            SetMenuStatus("Es läuft bereits eine Paket-App; zuerst beenden.");
+            Notify("Es läuft bereits eine Paket-App; zuerst beenden.", error: true);
             return false;
         }
         return OpenApplication(app.Name, AppIcon.Pong, created, 640, 400 + Window.TitleHeight, 680, 440 + Window.TitleHeight);
@@ -398,8 +398,8 @@ internal sealed partial class Desktop
     /// <summary>Prueft Fensterlimit und (ausser fuer Terminals) Mindestflaeche vor dem Oeffnen und meldet den Grund (Bedienbarkeit D0).</summary>
     private bool CanOpenWindow(bool needsArea = true)
     {
-        string? reason = Windows.Count >= MaximumWindows ? "Es sind schon acht Fenster offen. Bitte zuerst eines schliessen."
-            : needsArea && !HasWindowArea ? "Der Bildschirm ist fuer weitere Fenster zu klein." : null;
+        string? reason = Windows.Count >= MaximumWindows ? "Es sind schon acht Fenster offen. Bitte zuerst eines schließen."
+            : needsArea && !HasWindowArea ? "Der Bildschirm ist für weitere Fenster zu klein." : null;
         if (reason != null) Notify(reason, error: true);
         return reason == null;
     }
@@ -482,6 +482,8 @@ internal sealed partial class Desktop
 
     private ApplicationEntry? FindApplication(string name)
     {
+        // G8: Gespeicherte Desktopsymbole und angeheftete Apps aus der Zeit vor den Umlauten tragen noch den alten Namen.
+        if (string.Equals(name, "Einfuehrung", StringComparison.OrdinalIgnoreCase)) name = "Einführung";
         foreach (var app in applications) if (string.Equals(app.Name, name, StringComparison.OrdinalIgnoreCase)) return app;
         foreach (var app in external) if (string.Equals(app.Name, name, StringComparison.OrdinalIgnoreCase)) return app;
         return null;
@@ -585,7 +587,7 @@ internal sealed partial class Desktop
         if (existing >= 0) names.RemoveAt(existing);
         // Das Trennzeichen der Einstellungsdatei darf nicht im Namen stehen; mehr Symbole als Plaetze waeren unsichtbar.
         else if (name.Contains('|', StringComparison.Ordinal)) { SetMenuStatus("Dieser Name kann nicht auf den Desktop gelegt werden."); return; }
-        else if (shortcuts.Count >= Math.Min(DesktopSettings.MaximumShortcuts, desktopIcons.Capacity)) { SetMenuStatus("Kein freier Platz fuer weitere Desktopsymbole."); return; }
+        else if (shortcuts.Count >= Math.Min(DesktopSettings.MaximumShortcuts, desktopIcons.Capacity)) { SetMenuStatus("Kein freier Platz für weitere Desktopsymbole."); return; }
         else names.Add(name);
         // Apply speichert sofort; ohne Laufwerk gilt die Auswahl nur fuer die Sitzung und der Grund wird angezeigt.
         var result = Preferences.Apply(Preferences.Settings with { Shortcuts = [.. names] });
@@ -789,7 +791,7 @@ internal sealed partial class Desktop
         try
         {
             var result = shell.ExecuteLiteralCommand(command, output);
-            SetMenuStatus(result.IsOK() ? "Energieaktion wurde nicht ausgefuehrt." : result.Message);
+            SetMenuStatus(result.IsOK() ? "Energieaktion wurde nicht ausgeführt." : result.Message);
         }
         catch (Exception error)
         {
@@ -916,7 +918,7 @@ internal sealed partial class Desktop
             if (app.IsCloseRequested) continue;
             if (!OpenApplication(app.Title, AppIcon.Pong, app, 320, 240 + Window.TitleHeight, app.Width, app.Height + Window.TitleHeight))
             {
-                menuStatus = "Kein Platz fuer ein weiteres Fenster.";
+                menuStatus = "Kein Platz für ein weiteres Fenster.";
                 Notify(menuStatus, error: true);
                 app.Refuse();
             }
@@ -1266,7 +1268,7 @@ internal sealed partial class Desktop
         LayoutVolume();
         var b = VolumeBounds;
         UiPainter.RoundFrame(surface, b.X, b.Y, b.Width, b.Height, 12, 1, UiPainter.Border, UiPainter.Background);
-        painter.Text(surface, "Lautstaerke " + volumeSlider.Value, b.X + 16, b.Y + 12, b.Width - 32, UiPainter.Foreground);
+        painter.Text(surface, "Lautstärke " + volumeSlider.Value, b.X + 16, b.Y + 12, b.Width - 32, UiPainter.Foreground);
         volumeSlider.Draw(surface, painter, 0, 0, true);
         volumeMute.Draw(surface, painter, 0, 0, true);
     }

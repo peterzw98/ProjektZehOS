@@ -23,7 +23,7 @@ public sealed class IntroTests
         var app = new IntroApp(painter, _ => { });
         var (width, height) = IntroApp.PreferredSize(painter);
         app.Draw(new PixelSurface(width, height, new int[width * height]), 0, 0, width, height, true);
-        Assert.IsTrue(app.CloseBounds.Width >= "Schliessen".Length * painter.GlyphWidth + 32, $"Breite {app.CloseBounds.Width}");
+        Assert.IsTrue(app.CloseBounds.Width >= "Schließen".Length * painter.GlyphWidth + 32, $"Breite {app.CloseBounds.Width}");
         Assert.IsTrue(app.CloseBounds.X + app.CloseBounds.Width <= width);
     }
 

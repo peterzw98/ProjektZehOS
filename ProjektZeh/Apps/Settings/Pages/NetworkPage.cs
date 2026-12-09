@@ -39,7 +39,7 @@ internal sealed class NetworkPage : SettingsPage
         dhcp = new UiCheckBox("Automatisch (DHCP)");
         address = Field(); mask = Field(); gateway = Field(); dns = Field();
         fields = [address, mask, gateway, dns];
-        apply = new("Uebernehmen", Apply) { Primary = true };
+        apply = new("Übernehmen", Apply) { Primary = true };
         cancel = new("Abbrechen", () => job.Cancel());
         foreach (var box in fields) box.Submitted = Apply;
         controls = [dhcp, address, mask, gateway, dns, apply, cancel];
@@ -79,7 +79,7 @@ internal sealed class NetworkPage : SettingsPage
         // SE1: dieselben zwei Bedingungen wie die Shell (Befehlstabelle mit chperm, dann die Rolle), bei jeder Aktion neu.
         var allowed = services.Authorize("net");
         if (!allowed.IsOK()) { Report(allowed.Message, true); return; }
-        if (!services.Accounts!.IsAdmin(services.Actor!)) { Report("Nur Administratoren aendern das Netzwerk.", true); return; }
+        if (!services.Accounts!.IsAdmin(services.Actor!)) { Report("Nur Administratoren ändern das Netzwerk.", true); return; }
         var chosen = services.NetworkPreferences!.Settings with
         {
             Dhcp = dhcp.Checked,
@@ -95,7 +95,7 @@ internal sealed class NetworkPage : SettingsPage
         var started = job.Start("net " + operation, context => network.Execute(operation, arguments, context.Token),
             result => Finish(chosen, result), failure => Report(ReferenceEquals(failure, FileJob.Cancelled) ? "Abgebrochen." : failure.Message, true));
         if (!started.IsOK()) { Report(started.Message, true); return; }
-        if (job.IsBusy) Report(chosen.Dhcp ? "DHCP laeuft ..." : "Feste Adresse wird gesetzt ...", false);
+        if (job.IsBusy) Report(chosen.Dhcp ? "DHCP läuft ..." : "Feste Adresse wird gesetzt ...", false);
     }
 
     /// <summary>Auf der Hauptschleife: erst nach erfolgreichem Setzen speichern; Apply prueft die Rolle erneut.</summary>
@@ -104,7 +104,7 @@ internal sealed class NetworkPage : SettingsPage
         if (!result.IsOK()) { Report(result.Status.Message, true); return; }
         var saved = services.NetworkPreferences!.Apply(services.Actor!, chosen);
         if (!saved.IsOK()) { Report("Gesetzt, aber nicht gespeichert (gilt nur bis zum Neustart): " + saved.Message, true); return; }
-        Report((result.Value ?? "Uebernommen.") + " Gespeichert.", false);
+        Report((result.Value ?? "Übernommen.") + " Gespeichert.", false);
     }
 
     public override void Update(long milliseconds) => job.Poll();

@@ -58,7 +58,7 @@ internal sealed class PackageManagerApp : IApplication
         {
             var target = page == 0 ? installedPanel : availablePanel;
             tabButtons[2 * page] = new("Installiert", () => Show(0)) { Selected = page == 0 };
-            tabButtons[2 * page + 1] = new("Verfuegbar", () => Show(1)) { Selected = page == 1 };
+            tabButtons[2 * page + 1] = new("Verfügbar", () => Show(1)) { Selected = page == 1 };
             target.Add(tabButtons[2 * page]);
             if (catalogAllowed) target.Add(tabButtons[2 * page + 1]);
         }
@@ -129,7 +129,7 @@ internal sealed class PackageManagerApp : IApplication
         if (job.IsBusy || !Allowed()) return;
         StartJob("pkg update", "Lade Katalog ...", context => packages.Available(context.Token), result =>
         {
-            if (result.IsOK()) { ShowCatalog(result.Value!); Report(result.Value!.Length == 0 ? "Keine Pakete verfuegbar." : "", false); }
+            if (result.IsOK()) { ShowCatalog(result.Value!); Report(result.Value!.Length == 0 ? "Keine Pakete verfügbar." : "", false); }
             else Report(result.Status.Message, true);
         });
     }
@@ -138,7 +138,7 @@ internal sealed class PackageManagerApp : IApplication
     {
         if (job.IsBusy || !Allowed()) return;
         int index = catalogList.SelectedIndex;
-        if (catalog == null || index < 0 || index >= catalog.Length) { Report("Zuerst ein Paket waehlen.", true); return; }
+        if (catalog == null || index < 0 || index >= catalog.Length) { Report("Zuerst ein Paket wählen.", true); return; }
         string id = catalog[index].Id;
         StartJob("pkg install", $"Installiere {id} ...", context => packages.Install([id], context.Token, Progress), Finished);
     }
@@ -181,7 +181,7 @@ internal sealed class PackageManagerApp : IApplication
     {
         if (job.IsBusy || confirm.IsOpen) return;
         int index = list.SelectedIndex;
-        if (index < 0 || index >= items.Length) { Report("Zuerst ein Paket waehlen.", true); return; }
+        if (index < 0 || index >= items.Length) { Report("Zuerst ein Paket wählen.", true); return; }
         if (!Allowed()) return;
         var item = items[index];
         confirm.Ask("Paket entfernen", $"{item.Id} {item.Version} entfernen? Benutzerdaten bleiben erhalten.", "Entfernen", () => Remove(item.Id), danger: true);
@@ -223,7 +223,7 @@ internal sealed class PackageManagerApp : IApplication
     public bool RequestClose()
     {
         if (closeRequested || !job.IsBusy) return true;
-        confirm.Ask("Auftrag laeuft", "Ein Paketauftrag laeuft gerade. Abbrechen und das Fenster schliessen?", "Schliessen", () =>
+        confirm.Ask("Auftrag läuft", "Ein Paketauftrag läuft gerade. Abbrechen und das Fenster schließen?", "Schließen", () =>
         {
             job.Cancel();
             closeRequested = true;

@@ -49,7 +49,7 @@ internal sealed class LoginPage : SettingsPage
         }
         greeting = new UiTextBox(LoginSettings.MaximumGreeting, painter: painter);
         greeting.SetText(Login.Greeting);
-        saveGreeting = new("Uebernehmen", () => ChangeLogin(Login with { Greeting = greeting.Text }));
+        saveGreeting = new("Übernehmen", () => ChangeLogin(Login with { Greeting = greeting.Text }));
         greeting.Submitted = () => ChangeLogin(Login with { Greeting = greeting.Text });
         controls = [loginLight, loginDark, greeting, saveGreeting, .. loginAccents, .. loginWallpapers, .. widgetToggles, .. widgetUp];
     }
@@ -147,7 +147,7 @@ internal sealed class LoginPage : SettingsPage
             widgetUp[index].Bounds = new(cx + toggle + 8, rowY, up, row);
         }
         int greetingTop = rowTop + (widgetToggles.Length + 1) / 2 * (row + gap) + label;
-        int button = Math.Max(Math.Min(160, inner / 3), "Uebernehmen".Length * painter.GlyphWidth + 24);
+        int button = Math.Max(Math.Min(160, inner / 3), "Übernehmen".Length * painter.GlyphWidth + 24);
         greeting.Bounds = new(left, greetingTop, inner - button - 12, row);
         saveGreeting.Bounds = new(left + inner - button, greetingTop, button, row);
     }
@@ -173,7 +173,7 @@ internal sealed class LoginPage : SettingsPage
             widgetToggles[index].Draw(surface, painter, x, y, active);
             widgetUp[index].Draw(surface, painter, x, y, active);
         }
-        painter.Text(surface, "Begruessung (max. 80 Zeichen)", left, y + greeting.Bounds.Y - line, inner, UiPainter.Secondary);
+        painter.Text(surface, "Begrüßung (max. 80 Zeichen)", left, y + greeting.Bounds.Y - line, inner, UiPainter.Secondary);
         greeting.Draw(surface, painter, x, y, active);
         saveGreeting.Draw(surface, painter, x, y, active);
     }

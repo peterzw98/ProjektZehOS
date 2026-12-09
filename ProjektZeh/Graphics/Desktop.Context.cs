@@ -38,11 +38,11 @@ internal sealed partial class Desktop
                 items =
                 [
                     window.IsMinimized ? ("Wiederherstellen", () => Windows.ToggleTask(window)) : ("Minimieren", () => Windows.Minimize(window)),
-                    ("Schliessen", () => Windows.RequestClose(window))
+                    ("Schließen", () => Windows.RequestClose(window))
                 ];
             }
             for (int index = 0; index < pinned.Length && items == null; index++)
-                if (PinnedBounds(index).Contains(value.X, value.Y)) { var entry = pinned[index]; items = [("Oeffnen", () => entry.Launch())]; }
+                if (PinnedBounds(index).Contains(value.X, value.Y)) { var entry = pinned[index]; items = [("Öffnen", () => entry.Launch())]; }
             if (items == null) return false;
         }
         else if (Windows.HitTest(value.X, value.Y) != null) return false;
@@ -52,14 +52,14 @@ internal sealed partial class Desktop
             if (icon >= 0 && icon < shortcuts.Count)
             {
                 var entry = shortcuts[icon];
-                items = [("Oeffnen", () => entry.Launch()), ("Vom Desktop entfernen", () => ToggleShortcut(entry.Name))];
+                items = [("Öffnen", () => entry.Launch()), ("Vom Desktop entfernen", () => ToggleShortcut(entry.Name))];
             }
             else
                 items =
                 [
-                    ("Hintergrund aendern", () => OpenSettings("personalisierung")),
+                    ("Hintergrund ändern", () => OpenSettings("personalisierung")),
                     ("Einstellungen", () => OpenSettings()),
-                    ("Terminal oeffnen", () => OpenTerminal())
+                    ("Terminal öffnen", () => OpenTerminal())
                 ];
         }
         CloseNetworkFlyout();

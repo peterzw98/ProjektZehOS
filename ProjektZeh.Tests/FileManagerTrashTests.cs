@@ -94,7 +94,7 @@ public sealed class FileManagerTrashTests
         Key(app, PhysicalKey.LeftShift);
         Key(app, PhysicalKey.Delete);
         Assert.IsTrue(File.Exists(target), "Der erste Druck fragt nur nach.");
-        StringAssert.Contains(app.Status, "wirklich loeschen");
+        StringAssert.Contains(app.Status, "wirklich löschen");
         Release(app, PhysicalKey.LeftShift);
         Key(app, PhysicalKey.Delete);
         Assert.IsFalse(File.Exists(target));
@@ -155,9 +155,9 @@ public sealed class FileManagerTrashTests
         Key(app, PhysicalKey.Delete);
         app.LoadDirectory(TrashFolder, true);
         app.Handle(new(InputEventType.PointerDown, X: 300, Y: FirstRowY, Button: PointerButtons.Right));
-        foreach (string label in new[] { "Bearbeiten", "Umbenennen", "Loeschen", "Ordner neu" })
+        foreach (string label in new[] { "Bearbeiten", "Umbenennen", "Löschen", "Ordner neu" })
             CollectionAssert.DoesNotContain(app.MenuLabels, label);
-        foreach (string label in new[] { "Wiederherstellen", "Endgueltig loeschen", "Papierkorb leeren" })
+        foreach (string label in new[] { "Wiederherstellen", "Endgültig löschen", "Papierkorb leeren" })
             CollectionAssert.Contains(app.MenuLabels, label);
     }
 
@@ -176,7 +176,7 @@ public sealed class FileManagerTrashTests
         Ctrl(app, 46);
         app.LoadDirectory(TrashFolder, true);
         app.Handle(new(InputEventType.PointerDown, X: 300, Y: FirstRowY, Button: PointerButtons.Right));
-        foreach (string label in new[] { "Neue Datei", "Ausschneiden", "Einfuegen" })
+        foreach (string label in new[] { "Neue Datei", "Ausschneiden", "Einfügen" })
             CollectionAssert.DoesNotContain(app.MenuLabels, label);
         Key(app, PhysicalKey.Escape);
         Ctrl(app, 47);
@@ -210,7 +210,7 @@ public sealed class FileManagerTrashTests
         Assert.IsTrue(app.CapturesEscape);
         Confirm(app);
         Assert.IsFalse(File.Exists(Path.Combine(TrashFolder, "a.txt")));
-        Assert.AreEqual("Endgueltig geloescht: a.txt", app.Status);
+        Assert.AreEqual("Endgültig gelöscht: a.txt", app.Status);
     }
 
     [TestMethod]
@@ -247,7 +247,7 @@ public sealed class FileManagerTrashTests
         Key(app, PhysicalKey.Delete);
         Assert.IsTrue(File.Exists(target));
         Assert.IsFalse(string.IsNullOrEmpty(app.Status));
-        StringAssert.DoesNotMatch(app.Status, new System.Text.RegularExpressions.Regex("In den Papierkorb gelegt|wirklich loeschen"));
+        StringAssert.DoesNotMatch(app.Status, new System.Text.RegularExpressions.Regex("In den Papierkorb gelegt|wirklich löschen"));
     }
 
     [TestMethod]

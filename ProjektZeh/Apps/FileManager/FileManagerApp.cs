@@ -102,11 +102,11 @@ internal sealed partial class FileManagerApp : IApplication
         back = new("<", () => Navigate(-1));
         forward = new(">", () => Navigate(1));
         up = new("^", () => LoadDirectory("..", true));
-        open = new("Oeffnen", OpenSelected) { Primary = true };
+        open = new("Öffnen", OpenSelected) { Primary = true };
         editor = new("Bearbeiten", EditSelected);
         newFolder = new("Ordner neu", () => BeginNaming(NameMode.NewFolder));
         rename = new("Umbenennen", () => BeginNaming(NameMode.Rename));
-        delete = new("Loeschen", DeleteSelected);
+        delete = new("Löschen", DeleteSelected);
         placePaths = [directory, "/data", "/proc", "/sys", "/dev"];
         BuildPlaces();
         places.Activated = () =>
@@ -218,12 +218,12 @@ internal sealed partial class FileManagerApp : IApplication
         bool writable = virtualLocation == null && !Busy;
         if (Selected != null)
         {
-            items.Add(("Oeffnen", OpenSelected));
+            items.Add(("Öffnen", OpenSelected));
             if (virtualLocation == null) items.Add(("Bearbeiten", EditSelected));
             if (writable)
             {
                 items.Add(("Umbenennen", () => BeginNaming(NameMode.Rename)));
-                items.Add(("Loeschen", DeleteSelected));
+                items.Add(("Löschen", DeleteSelected));
             }
         }
         if (writable) items.Add(("Ordner neu", () => BeginNaming(NameMode.NewFolder)));
@@ -238,7 +238,7 @@ internal sealed partial class FileManagerApp : IApplication
     {
         extraPlaces = ExtraPlaces();
         var labels = new string[placePaths.Length + extraPlaces.Length];
-        string[] fixedLabels = ["Persoenlich", "Laufwerk", "System (/proc)", "System (/sys)", "Geraete (/dev)"];
+        string[] fixedLabels = ["Persönlich", "Laufwerk", "System (/proc)", "System (/sys)", "Geräte (/dev)"];
         Array.Copy(fixedLabels, labels, fixedLabels.Length);
         for (int index = 0; index < extraPlaces.Length; index++) labels[placePaths.Length + index] = extraPlaces[index].Label;
         places.SetItems(labels);
@@ -475,7 +475,7 @@ internal sealed partial class FileManagerApp : IApplication
         int columns = Math.Max(12, (list.Bounds.Width - 52) / painter.GlyphWidth);
         if (columns == listColumns) return;
         listColumns = columns;
-        header = trashed != null ? Columns("Name, alter Ordner", "Geloescht", "", columns) : Columns("Name", "Groesse", "Typ", columns);
+        header = trashed != null ? Columns("Name, alter Ordner", "Gelöscht", "", columns) : Columns("Name", "Größe", "Typ", columns);
         var labels = new string[entries.Length];
         for (int index = 0; index < entries.Length; index++) labels[index] = trashed != null ? TrashRow(entries[index], columns) : Row(entries[index], sizes[index], columns);
         int selected = list.SelectedIndex;
@@ -559,35 +559,35 @@ internal sealed partial class FileManagerApp : IApplication
 
     private void OpenSelected()
     {
-        if (Selected is not { } entry) { status = "Kein Eintrag ausgewaehlt."; return; }
+        if (Selected is not { } entry) { status = "Kein Eintrag ausgewählt."; return; }
         if (entry.IsDirectory) { LoadDirectory(entry.Path, true); return; }
-        if (!edit(entry.Path)) status = "Kein weiteres Fenster moeglich.";
+        if (!edit(entry.Path)) status = "Kein weiteres Fenster möglich.";
     }
 
     private void EditSelected()
     {
         if (virtualLocation != null) { status = ReadOnlyMessage; return; }
-        if (Selected is not { IsDirectory: false } entry) { status = "Eine Textdatei auswaehlen."; return; }
-        if (!edit(entry.Path)) status = "Kein weiteres Fenster moeglich.";
+        if (Selected is not { IsDirectory: false } entry) { status = "Eine Textdatei auswählen."; return; }
+        if (!edit(entry.Path)) status = "Kein weiteres Fenster möglich.";
     }
 
     private void BeginNaming(NameMode mode)
     {
         if (virtualLocation != null) { status = ReadOnlyMessage; return; }
-        if (trashed != null) { status = "Im Papierkorb nur Wiederherstellen oder Loeschen (Rechtsklick)."; return; }
+        if (trashed != null) { status = "Im Papierkorb nur Wiederherstellen oder Löschen (Rechtsklick)."; return; }
         if (Busy) return;
         // Die Namenseingabe ueberschreibt die Loeschrueckfrage in der Statuszeile, also gilt diese nicht mehr.
         pendingDelete = null;
         // Ein zweiter Klick auf dieselbe Schaltflaeche bricht ab.
         if (naming == mode) { EndNaming("Abgebrochen."); panel.Focus(list); return; }
-        if (mode == NameMode.Rename && Selected is not { IsDirectory: false }) { status = "Eine Datei zum Umbenennen auswaehlen."; return; }
+        if (mode == NameMode.Rename && Selected is not { IsDirectory: false }) { status = "Eine Datei zum Umbenennen auswählen."; return; }
         renameSource = mode == NameMode.Rename ? Selected!.Value.Path : null;
         naming = mode;
         name.Enabled = true;
         name.SetText(renameSource != null ? Path.GetFileName(renameSource) : mode == NameMode.NewFile ? "Neue Datei.txt" : "Neuer Ordner");
         name.SelectAll();
         panel.Focus(name);
-        status = mode == NameMode.Rename ? "Neuer Name, Enter uebernimmt, erneuter Klick bricht ab."
+        status = mode == NameMode.Rename ? "Neuer Name, Enter übernimmt, erneuter Klick bricht ab."
             : mode == NameMode.NewFile ? "Dateiname, Enter legt an, erneuter Klick bricht ab." : "Ordnername, Enter legt an, erneuter Klick bricht ab.";
         Layout(width, height);
     }
@@ -607,7 +607,7 @@ internal sealed partial class FileManagerApp : IApplication
     {
         if (Busy) return;
         string value = name.Text.Trim();
-        if (value.Length == 0 || value.IndexOfAny(['/', '\\']) >= 0) { status = "Ungueltiger Name."; return; }
+        if (value.Length == 0 || value.IndexOfAny(['/', '\\']) >= 0) { status = "Ungültiger Name."; return; }
         string target = Path.Combine(directory, value);
         string? source = renameSource;
         if (naming == NameMode.NewFile) CommitNewFile(target);
@@ -620,17 +620,17 @@ internal sealed partial class FileManagerApp : IApplication
     {
         if (virtualLocation != null) { status = ReadOnlyMessage; return; }
         if (Busy) return;
-        if (Selected is not { } entry) { status = "Kein Eintrag ausgewaehlt."; return; }
+        if (Selected is not { } entry) { status = "Kein Eintrag ausgewählt."; return; }
         if (TryDeleteToTrash(entry, shift) || TryDeleteTree(entry)) return;
         if (!string.Equals(pendingDelete, entry.Path, StringComparison.Ordinal))
         {
             pendingDelete = entry.Path;
-            status = $"\"{Path.GetFileName(entry.Path)}\" wirklich loeschen? Erneut Loeschen waehlen.";
+            status = $"\"{Path.GetFileName(entry.Path)}\" wirklich löschen? Erneut Löschen wählen.";
             return;
         }
         pendingDelete = null;
         string title = Path.GetFileName(entry.Path);
-        Write($"Loesche {title} ...", "Geloescht: " + title, () => entry.IsDirectory ? files.DeleteDirectory(entry.Path) : files.DeleteFile(entry.Path));
+        Write($"Lösche {title} ...", "Gelöscht: " + title, () => entry.IsDirectory ? files.DeleteDirectory(entry.Path) : files.DeleteFile(entry.Path));
     }
 
     public void Draw(PixelSurface surface, int x, int y, int drawWidth, int drawHeight, bool active)

@@ -80,11 +80,11 @@ public sealed class FileManagerDeleteTreeTests
         DeleteFirst(app);
         Assert.IsFalse(app.ConfirmOpen, "Ein leerer Ordner braucht keine Rueckfrage mit Zahl.");
         Assert.IsTrue(Directory.Exists(folder), "Der erste Druck fragt nur nach.");
-        StringAssert.Contains(app.Status, "wirklich loeschen");
+        StringAssert.Contains(app.Status, "wirklich löschen");
         Key(app, PhysicalKey.Delete);
         app.Update(2000);
         Assert.IsFalse(Directory.Exists(folder));
-        Assert.AreEqual("Geloescht: leer", app.Status);
+        Assert.AreEqual("Gelöscht: leer", app.Status);
     }
 
     [TestMethod]
@@ -95,8 +95,8 @@ public sealed class FileManagerDeleteTreeTests
         DeleteFirst(app);
         Assert.IsTrue(app.ConfirmOpen);
         Assert.IsTrue(app.CapturesEscape, "Esc schliesst die Rueckfrage, nicht das Fenster.");
-        StringAssert.Contains(app.TreePrompt, "Ordner baum mit 4 Eintraegen endgueltig loeschen?");
-        StringAssert.Contains(app.TreePrompt, "nicht rueckgaengig");
+        StringAssert.Contains(app.TreePrompt, "Ordner baum mit 4 Einträgen endgültig löschen?");
+        StringAssert.Contains(app.TreePrompt, "nicht rückgängig");
         Assert.IsTrue(Directory.Exists(tree));
     }
 
@@ -108,7 +108,7 @@ public sealed class FileManagerDeleteTreeTests
         DeleteFirst(app);
         Confirm(app);
         Assert.IsFalse(Directory.Exists(tree));
-        Assert.AreEqual("Geloescht: baum mit 4 Eintraegen", app.Status, "Dieselbe Zahl wie in der Rueckfrage.");
+        Assert.AreEqual("Gelöscht: baum mit 4 Einträgen", app.Status, "Dieselbe Zahl wie in der Rueckfrage.");
         Assert.IsNull(app.SelectedPath, "Die Liste ist neu geladen und leer.");
     }
 
@@ -179,13 +179,13 @@ public sealed class FileManagerDeleteTreeTests
         CreateTree();
         var app = Start();
         app.Handle(new(InputEventType.PointerDown, X: 300, Y: FirstRowY, Button: PointerButtons.Right));
-        int index = Array.IndexOf(app.MenuLabels, "Loeschen");
+        int index = Array.IndexOf(app.MenuLabels, "Löschen");
         Assert.IsTrue(index >= 0);
         app.Handle(new(InputEventType.PointerDown, X: 310, Y: app.MenuBounds.Y + 4 + index * 36 + 10, Button: PointerButtons.Left));
         app.Handle(new(InputEventType.PointerUp, X: 310, Y: app.MenuBounds.Y + 4 + index * 36 + 10, Button: PointerButtons.Left));
         app.Update(2000);
         Assert.IsTrue(app.ConfirmOpen);
-        StringAssert.Contains(app.TreePrompt, "4 Eintraegen");
+        StringAssert.Contains(app.TreePrompt, "4 Einträgen");
     }
 
     [TestMethod]
@@ -199,7 +199,7 @@ public sealed class FileManagerDeleteTreeTests
         var app = Start();
         DeleteFirst(app);
         Assert.IsFalse(app.ConfirmOpen, "Eine Verknuepfung wird nicht gezaehlt, sondern geht den bisherigen Weg.");
-        StringAssert.Contains(app.Status, "wirklich loeschen");
+        StringAssert.Contains(app.Status, "wirklich löschen");
         Assert.IsTrue(Directory.Exists(link));
         Key(app, PhysicalKey.Delete);
         app.Update(2000);

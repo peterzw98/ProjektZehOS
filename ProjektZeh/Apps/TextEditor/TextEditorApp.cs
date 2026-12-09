@@ -35,7 +35,7 @@ internal sealed class TextEditorApp : IApplication
     // Datei, die nicht geladen werden konnte (kein UTF-8, zu gross, Auftrag abgebrochen): Speichern unter diesem Pfad wuerde sie leeren (#201).
     private string? unloadedPath;
     private string newline = "\n";
-    private string status = "Strg+O: oeffnen | Strg+S: speichern | Tab: Fokus";
+    private string status = "Strg+O: öffnen | Strg+S: speichern | Tab: Fokus";
     private bool closing;
     private bool allowClose;
     // Art des letzten Auftrags; gilt nur zusammen mit fileJob.IsBusy, weil nach einem Kontowechsel kein Rueckruf kommt.
@@ -82,10 +82,10 @@ internal sealed class TextEditorApp : IApplication
         document = new UiTextBox(FileService.MaximumTextLength, true, painter: painter) { AlwaysShowSelection = true };
         search = new UiTextBox(128, painter: painter) { Enabled = false };
         path.SetText(initialPath);
-        load = new("Oeffnen", OpenDialog);
+        load = new("Öffnen", OpenDialog);
         save = new("Speichern", () => Save());
         clear = new("Neu", New);
-        keep = new("Zurueck", () => { closing = false; panel.Focus(document); });
+        keep = new("Zurück", () => { closing = false; panel.Focus(document); });
         discard = new("Verwerfen", () => { allowClose = true; closing = false; });
         saveClose = new("Speichern", () => Save(close: true));
         foreach (var item in new UiControl[] { path, load, save, clear, search, document }) panel.Add(item);
@@ -203,13 +203,13 @@ internal sealed class TextEditorApp : IApplication
     private void Load()
     {
         if (RejectWhileBusy()) return;
-        if (IsDirty) { status = "Ungespeichert: zuerst speichern oder Fenster schliessen."; return; }
+        if (IsDirty) { status = "Ungespeichert: zuerst speichern oder Fenster schließen."; return; }
         string target = path.Text;
         string? previous = unloadedPath;
         // Schon vor dem Auftrag: Auch wenn er nicht startet oder abgebrochen wird, ist der Inhalt der Datei nicht im Editor.
         unloadedPath = target;
         saving = false;
-        status = "Oeffne ...";
+        status = "Öffne ...";
         var started = fileJob.Start("Editor: oeffnen", () =>
         {
             // Virtuelle Dateien (Oeffnen aus dem Dateimanager) aus dem Erzeuger; Speichern dorthin lehnt FileService ab.
@@ -230,7 +230,7 @@ internal sealed class TextEditorApp : IApplication
             newline = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
             document.SetText(text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n'));
             savedText = document.Text;
-            status = files.IsVirtualPath(target) ? "Nur lesbar. Strg+O: andere Datei" : "Datei geoeffnet. Strg+S: speichern";
+            status = files.IsVirtualPath(target) ? "Nur lesbar. Strg+O: andere Datei" : "Datei geöffnet. Strg+S: speichern";
             panel.Focus(document);
         }, error => status = error.Message);
         if (!started.IsOK()) status = started.Message;
@@ -239,7 +239,7 @@ internal sealed class TextEditorApp : IApplication
     private bool RejectWhileBusy()
     {
         if (!fileJob.IsBusy) return false;
-        status = saving ? "Speichern laeuft noch ..." : "Oeffnen laeuft noch ...";
+        status = saving ? "Speichern läuft noch ..." : "Öffnen läuft noch ...";
         return true;
     }
 
@@ -262,7 +262,7 @@ internal sealed class TextEditorApp : IApplication
     private void OpenDialog()
     {
         if (RejectWhileBusy()) return;
-        if (IsDirty) { status = "Ungespeichert: zuerst speichern oder Fenster schliessen."; return; }
+        if (IsDirty) { status = "Ungespeichert: zuerst speichern oder Fenster schließen."; return; }
         var (folder, name) = SplitPath();
         picker.Open(folder, false, name, null, chosen =>
         {
@@ -334,7 +334,7 @@ internal sealed class TextEditorApp : IApplication
     private void New()
     {
         if (RejectWhileBusy()) return;
-        if (IsDirty) { status = "Ungespeichert: zuerst speichern oder Fenster schliessen."; return; }
+        if (IsDirty) { status = "Ungespeichert: zuerst speichern oder Fenster schließen."; return; }
         document.SetText("");
         savedText = "";
         newline = "\n";
@@ -386,7 +386,7 @@ internal sealed class TextEditorApp : IApplication
     {
         if (result.IsOK()) savedText = text;
         status = !result.IsOK() ? result.Message
-            : IsDirty ? "Gespeichert; neuere Aenderungen noch nicht. Strg+S: speichern" : "Gespeichert. Strg+O: erneut oeffnen";
+            : IsDirty ? "Gespeichert; neuere Änderungen noch nicht. Strg+S: speichern" : "Gespeichert. Strg+O: erneut öffnen";
         if (!closeAfterSave) return;
         closeAfterSave = false;
         // Fragt bei ungespeichertem Text (Fehler oder weitergetippt) nach; nach einem Fehler bleibt das Fenster immer offen.
@@ -399,7 +399,7 @@ internal sealed class TextEditorApp : IApplication
         if (IsSaving)
         {
             closeAfterSave = true;
-            status = "Speichere ... Das Fenster schliesst danach.";
+            status = "Speichere ... Das Fenster schließt danach.";
             return false;
         }
         if (!IsDirty) return true;
@@ -418,7 +418,7 @@ internal sealed class TextEditorApp : IApplication
         surface.FillRectangle(x, y, width, height, UiPainter.Background);
         if (closing)
         {
-            painter.Text(surface, "Ungespeicherte Aenderungen", x + 16, y + 24, width - 32, UiPainter.Accent);
+            painter.Text(surface, "Ungespeicherte Änderungen", x + 16, y + 24, width - 32, UiPainter.Accent);
             painter.Text(surface, "Speichern oder verwerfen?", x + 16, y + 24 + painter.GlyphHeight + 8, width - 32);
             confirmation.Draw(surface, painter, x, y, active);
             painter.Text(surface, status, x + 16, y + 200, width - 32);
@@ -428,7 +428,7 @@ internal sealed class TextEditorApp : IApplication
         if (searchOpen)
         {
             int statusLeft = x + search.Bounds.X + search.Bounds.Width + 8;
-            painter.Text(surface, searchStatus.Length > 0 ? searchStatus : "Enter: weiter | Umschalt+Enter: zurueck | Esc: schliessen",
+            painter.Text(surface, searchStatus.Length > 0 ? searchStatus : "Enter: weiter | Umschalt+Enter: zurück | Esc: schließen",
                 statusLeft, y + search.Bounds.Y + (search.Bounds.Height - painter.GlyphHeight) / 2, x + width - 8 - statusLeft);
         }
         // Zeile und Spalte rechts in der Zeile des Speicherstands (F7); dort ist Platz, die Statusmeldung darunter bleibt ungekuerzt.

@@ -110,7 +110,7 @@ public sealed class UpdatesPageTests
         Assert.IsFalse(page.install.Enabled, "Installieren erst nach erfolgreicher Suche");
         Assert.IsFalse(page.restart.Enabled);
         Click(app, page.check);
-        Assert.AreEqual("Update 0.2.0 verfuegbar (42 Bytes).", page.Status);
+        Assert.AreEqual("Update 0.2.0 verfügbar (42 Bytes).", page.Status);
         Assert.IsTrue(page.install.Enabled);
         Assert.AreEqual(0, target.Replacements);
         app.Select("anzeige");

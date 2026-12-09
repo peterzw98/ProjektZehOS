@@ -206,7 +206,7 @@ public sealed class UsersPageTests
         app.Handle(new(InputEventType.KeyDown, (byte)PhysicalKey.Tab));
         app.Handle(new(InputEventType.KeyDown, (byte)PhysicalKey.Enter));
         Assert.IsFalse(page.confirm.IsOpen);
-        Assert.AreEqual("Konto geloescht.", page.Status);
+        Assert.AreEqual("Konto gelöscht.", page.Status);
         CollectionAssert.AreEqual(new[] { "admin" }, Names(page));
         Assert.IsNull(alice.UserId);
     }
@@ -233,14 +233,14 @@ public sealed class UsersPageTests
         Assert.IsTrue(page.confirm.IsOpen);
         app.Handle(new(InputEventType.KeyDown, (byte)PhysicalKey.Tab));
         app.Handle(new(InputEventType.KeyDown, (byte)PhysicalKey.Enter));
-        Assert.AreEqual("Rolle geaendert.", page.Status);
+        Assert.AreEqual("Rolle geändert.", page.Status);
         Assert.IsTrue(accounts.Accounts(admin)[1].Administrator);
         StringAssert.Contains(page.ItemText(1), "Administrator");
         Assert.AreEqual(1, page.list.SelectedIndex, "Die Auswahl bleibt beim Konto.");
     }
 
     [TestMethod]
-    [DataRow("bo b", "Ungueltiger Name")]
+    [DataRow("bo b", "Ungültiger Name")]
     [DataRow("Alice", "gibt es schon")]
     public void Create_InvalidOrDuplicateName_ShowsOwnMessage(string name, string expected)
     {
@@ -306,7 +306,7 @@ public sealed class UsersPageTests
         Assert.IsTrue(page.confirm.IsOpen);
         app.Handle(new(InputEventType.KeyDown, (byte)PhysicalKey.Tab));
         app.Handle(new(InputEventType.KeyDown, (byte)PhysicalKey.Enter));
-        Assert.AreEqual("Rolle geaendert.", page.Status);
+        Assert.AreEqual("Rolle geändert.", page.Status);
         Assert.IsFalse(accounts.Accounts(admin)[1].Administrator);
         StringAssert.Contains(page.ItemText(1), "Benutzer");
         Assert.IsNull(alice.UserId, "Herabstufen meldet das Konto ab.");

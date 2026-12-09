@@ -106,7 +106,7 @@ public sealed class KontoPageTests
         Assert.AreEqual("altaltaltalt1>neuneuneuneu1", passwordSeen);
         app.Update(0);
         Assert.IsFalse(konto.IsError);
-        StringAssert.Contains(konto.Status, "Kennwort geaendert");
+        StringAssert.Contains(konto.Status, "Kennwort geändert");
         Assert.AreEqual("", konto.newPassword.Text, "Kennwoerter werden nach dem Vorgang verworfen.");
     }
 

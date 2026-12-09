@@ -38,7 +38,7 @@ internal sealed class DisplaySettings
         if (Array.IndexOf(Modes, mode) < 0) return ResultErr.CreateFailure(ResultCode.InvalidArgument, "Aufloesung wird vom Treiber nicht angeboten.");
         if (mode == Current) return ResultErr.CreateSuccess();
         var result = setMode(mode);
-        Status = result.IsOK() ? "Anzeige innerhalb von 15 Sekunden bestaetigen" : result.Message;
+        Status = result.IsOK() ? "Anzeige innerhalb von 15 Sekunden bestätigen" : result.Message;
         if (!result.IsOK()) { Current = readMode?.Invoke() ?? Current; return result; }
         previous = Current;
         Current = mode;
@@ -51,7 +51,7 @@ internal sealed class DisplaySettings
     {
         if (!Pending) return;
         Pending = false;
-        Status = "Anzeige bestaetigt";
+        Status = "Anzeige bestätigt";
         Confirmed?.Invoke();
     }
 
@@ -61,7 +61,7 @@ internal sealed class DisplaySettings
         // Ein fehlgeschlagener Rueckwechsel darf die Ereignisschleife nicht mit weiteren Versuchen blockieren.
         Pending = false;
         var result = setMode(previous);
-        Status = result.IsOK() ? "Vorherige Aufloesung wiederhergestellt" : "Rueckkehr fehlgeschlagen: " + result.Message;
+        Status = result.IsOK() ? "Vorherige Auflösung wiederhergestellt" : "Rückkehr fehlgeschlagen: " + result.Message;
         Current = result.IsOK() ? previous : readMode?.Invoke() ?? Current;
         return result;
     }

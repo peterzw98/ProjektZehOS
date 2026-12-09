@@ -205,7 +205,7 @@ public sealed class FileManagerTests
         RightClick(app, 300, FirstRowY + ListRow);
         Assert.IsTrue(app.IsMenuOpen);
         Assert.AreEqual(Path.Combine(directory, "b.txt"), app.SelectedPath);
-        CollectionAssert.AreEqual(new[] { "Oeffnen", "Bearbeiten", "Umbenennen", "Loeschen" }, app.MenuLabels[..4]);
+        CollectionAssert.AreEqual(new[] { "Öffnen", "Bearbeiten", "Umbenennen", "Löschen" }, app.MenuLabels[..4]);
     }
 
     [TestMethod]
@@ -216,7 +216,7 @@ public sealed class FileManagerTests
         RightClick(app, 300, FirstRowY + 5 * ListRow);
         Assert.IsTrue(app.IsMenuOpen);
         Assert.IsNull(app.SelectedPath);
-        foreach (string label in new[] { "Oeffnen", "Bearbeiten", "Umbenennen", "Loeschen" })
+        foreach (string label in new[] { "Öffnen", "Bearbeiten", "Umbenennen", "Löschen" })
             CollectionAssert.DoesNotContain(app.MenuLabels, label);
         CollectionAssert.Contains(app.MenuLabels, "Ordner neu");
     }
@@ -264,7 +264,7 @@ public sealed class FileManagerTests
         ClickMenuItem(app, 300, FirstRowY, 3);
         Assert.IsFalse(app.IsMenuOpen);
         Assert.IsTrue(File.Exists(target), "Der erste Aufruf fragt nur nach.");
-        StringAssert.Contains(app.Status, "wirklich loeschen");
+        StringAssert.Contains(app.Status, "wirklich löschen");
         RightClick(app, 300, FirstRowY);
         ClickMenuItem(app, 300, FirstRowY, 3);
         Assert.IsFalse(File.Exists(target));
@@ -283,7 +283,7 @@ public sealed class FileManagerTests
         app.Draw(surface, 100, 50, 796, 526, true);
         Assert.IsTrue(app.IsMenuOpen);
         ClickMenuItem(app, 300, FirstRowY, 3, 50);
-        StringAssert.Contains(app.Status, "wirklich loeschen");
+        StringAssert.Contains(app.Status, "wirklich löschen");
         RightClick(app, 300, FirstRowY);
         app.Draw(surface, 140, 50, 796, 526, true);
         Assert.IsFalse(app.IsMenuOpen, "Wandert der Fensterinhalt, schliesst das Menue.");

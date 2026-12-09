@@ -24,9 +24,9 @@ internal sealed class DisplayPage : SettingsPage
         this.preferences = preferences;
         this.display = display;
         this.clock = clock;
-        apply = new("Uebernehmen", ApplyMode) { Primary = true };
+        apply = new("Übernehmen", ApplyMode) { Primary = true };
         keep = new("Beibehalten", KeepMode) { Primary = true };
-        revert = new("Zuruecknehmen", () => display?.Revert());
+        revert = new("Zurücknehmen", () => display?.Revert());
         if (display != null)
         {
             var labels = new string[display.Modes.Length];
@@ -92,10 +92,10 @@ internal sealed class DisplayPage : SettingsPage
         int line = painter.GlyphHeight + 8;
         if (display == null)
         {
-            painter.Paragraph(surface, "Anzeigeinformationen sind in dieser Umgebung nicht verfuegbar.", left, y + modes.Bounds.Y, inner, UiPainter.Secondary);
+            painter.Paragraph(surface, "Anzeigeinformationen sind in dieser Umgebung nicht verfügbar.", left, y + modes.Bounds.Y, inner, UiPainter.Secondary);
             return;
         }
-        painter.Text(surface, "Aufloesung", left, y + modes.Bounds.Y - line, inner, UiPainter.Secondary);
+        painter.Text(surface, "Auflösung", left, y + modes.Bounds.Y - line, inner, UiPainter.Secondary);
         if (display.CanSwitch)
         {
             modes.Draw(surface, painter, x, y, active);
@@ -104,17 +104,17 @@ internal sealed class DisplayPage : SettingsPage
         else
         {
             painter.Text(surface, display.Current.ToString(), left, y + modes.Bounds.Y, inner);
-            painter.Paragraph(surface, "Der Anzeigetreiber meldet nur diese Aufloesung und kann sie nicht zur Laufzeit wechseln.",
+            painter.Paragraph(surface, "Der Anzeigetreiber meldet nur diese Auflösung und kann sie nicht zur Laufzeit wechseln.",
                 left, y + modes.Bounds.Y + line, inner, UiPainter.Secondary);
         }
         int top = y + apply.Bounds.Y + apply.Bounds.Height + 20;
-        painter.Text(surface, display.Pending ? "Aktiv: " + display.Current + " - Bestaetigung ausstehend" : "Aktiv: " + display.Current,
+        painter.Text(surface, display.Pending ? "Aktiv: " + display.Current + " - Bestätigung ausstehend" : "Aktiv: " + display.Current,
             left, top, inner, display.Pending ? UiPainter.Warning : UiPainter.Foreground);
         if (display.Pending)
         {
             keep.Draw(surface, painter, x, y, active);
             revert.Draw(surface, painter, x, y, active);
-            painter.Text(surface, $"Ohne Bestaetigung Rueckkehr in {display.SecondsLeft(clock())} s", left,
+            painter.Text(surface, $"Ohne Bestätigung Rückkehr in {display.SecondsLeft(clock())} s", left,
                 y + keep.Bounds.Y + keep.Bounds.Height + 12, inner, UiPainter.Secondary);
         }
         else if (displayError.Length > 0 || display.Status.Length > 0)

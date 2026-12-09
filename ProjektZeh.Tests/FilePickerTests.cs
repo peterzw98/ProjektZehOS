@@ -300,7 +300,7 @@ public sealed class FilePickerTests : IDisposable
         Assert.AreEqual(Path.Combine(root, "a.bmp"), page.ImagePath.Text);
         // Die Datei ist kein gueltiges BMP: Die Seite meldet den Fehler von UseImage, der Hintergrund bleibt.
         Assert.IsTrue(page.StatusIsError);
-        StringAssert.StartsWith(page.Status, "Bild nicht uebernommen");
+        StringAssert.StartsWith(page.Status, "Bild nicht übernommen");
     }
 
     [TestMethod]

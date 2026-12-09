@@ -42,13 +42,13 @@ internal sealed partial class FileManagerApp
             items.Add(("Kopieren", () => CopySelected(false)));
             if (writable && !entry.IsDirectory) items.Add(("Ausschneiden", () => CopySelected(true)));
         }
-        if (writable && FileClipboard.Get(Generation) != null) items.Add(("Einfuegen", PasteClipboard));
+        if (writable && FileClipboard.Get(Generation) != null) items.Add(("Einfügen", PasteClipboard));
         // F5: Sortieren und Eigenschaften.
         // Der Papierkorb behaelt seine Reihenfolge (OrderEntries), also kein wirkungsloser Eintrag.
         if (trashed == null)
         {
             items.Add(("Sortieren: Name", () => SortBy(SortKey.Name)));
-            items.Add(("Sortieren: Groesse", () => SortBy(SortKey.Size)));
+            items.Add(("Sortieren: Größe", () => SortBy(SortKey.Size)));
             items.Add(("Sortieren: Typ", () => SortBy(SortKey.Type)));
         }
         if (Selected != null) items.Add(("Eigenschaften", ShowProperties));
@@ -61,20 +61,20 @@ internal sealed partial class FileManagerApp
     {
         // Virtuelle Dateien liefert nur ReadTextOrVirtual; CopyFile und MoveFile kennen sie nicht.
         if (virtualLocation != null) { status = ReadOnlyMessage; return; }
-        if (Selected is not { } entry) { status = "Kein Eintrag ausgewaehlt."; return; }
+        if (Selected is not { } entry) { status = "Kein Eintrag ausgewählt."; return; }
         // Ordner verschieben kann der Dateidienst nicht (Plan F, Grenzen).
         if (cut && entry.IsDirectory) { status = "Ordner lassen sich nicht ausschneiden, nur kopieren."; return; }
         pendingDelete = null;
         FileClipboard.Set(entry.Path, entry.IsDirectory, cut, Generation);
         string title = Path.GetFileName(Path.TrimEndingDirectorySeparator(entry.Path));
-        status = (cut ? "Ausgeschnitten: " : "Kopiert: ") + title + " (Strg+V fuegt ein)";
+        status = (cut ? "Ausgeschnitten: " : "Kopiert: ") + title + " (Strg+V fügt ein)";
     }
 
     private void PasteClipboard()
     {
         if (virtualLocation != null) { status = ReadOnlyMessage; return; }
         if (Busy) return;
-        if (FileClipboard.Get(Generation) is not { } clip) { status = "Nichts zum Einfuegen."; return; }
+        if (FileClipboard.Get(Generation) is not { } clip) { status = "Nichts zum Einfügen."; return; }
         pendingDelete = null;
         string target = directory;
         string title = Path.GetFileName(Path.TrimEndingDirectorySeparator(clip.Path));
@@ -92,7 +92,7 @@ internal sealed partial class FileManagerApp
             Write($"Verschiebe {title} ...", "Verschoben: " + title, () => Paste(clip.Path, target, title, PasteKind.Move));
             return;
         }
-        Write($"Kopiere {title} ...", "Eingefuegt: " + title, () => Paste(clip.Path, target, title, clip.IsDirectory ? PasteKind.Tree : PasteKind.File));
+        Write($"Kopiere {title} ...", "Eingefügt: " + title, () => Paste(clip.Path, target, title, clip.IsDirectory ? PasteKind.Tree : PasteKind.File));
     }
 
     private enum PasteKind { File, Move, Tree }

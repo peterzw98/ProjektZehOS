@@ -18,7 +18,7 @@ internal sealed partial class FileManagerApp
         if (!entry.IsDirectory || string.Equals(pendingDelete, entry.Path, StringComparison.Ordinal)) return false;
         string folder = entry.Path;
         string title = Path.GetFileName(folder);
-        string text = $"Zaehle {title} ... (Esc bricht ab)";
+        string text = $"Zähle {title} ... (Esc bricht ab)";
         // Lesen wie Laden: Esc oder ein Ordnerwechsel bricht ab, ohne dass etwas geaendert ist.
         Request(false, text, () => Run(Work.Load, text, () => files.CountTree(folder, countLinkRootAsEmpty: true), counted =>
         {
@@ -28,18 +28,18 @@ internal sealed partial class FileManagerApp
             {
                 // Leer: erste Stufe des bisherigen Wegs; das naechste Loeschen desselben Ordners nimmt DeleteDirectory.
                 pendingDelete = folder;
-                status = $"\"{title}\" wirklich loeschen? Erneut Loeschen waehlen.";
+                status = $"\"{title}\" wirklich löschen? Erneut Löschen wählen.";
                 return;
             }
             // Wie der Index: Den Papierkorb samt Inhalt nimmt nur "Papierkorb leeren", nie ein Ordnerloeschen.
             if (string.Equals(title, Trash.FolderName, StringComparison.OrdinalIgnoreCase))
             {
-                status = "Der Papierkorb laesst sich nicht als Ordner loeschen; dafuer \"Papierkorb leeren\" waehlen.";
+                status = "Der Papierkorb lässt sich nicht als Ordner löschen; dafür \"Papierkorb leeren\" wählen.";
                 return;
             }
             status = "";
-            TreePrompt = $"Ordner {title} mit {counted.Value} Eintraegen endgueltig loeschen? Das laesst sich nicht rueckgaengig machen.";
-            confirm.Ask("Ordner loeschen", TreePrompt, "Loeschen", () => DeleteTreeConfirmed(folder, title), danger: true);
+            TreePrompt = $"Ordner {title} mit {counted.Value} Einträgen endgültig löschen? Das lässt sich nicht rückgängig machen.";
+            confirm.Ask("Ordner löschen", TreePrompt, "Löschen", () => DeleteTreeConfirmed(folder, title), danger: true);
         }, LoadFailed), historyIndex, Location);
         return true;
     }
@@ -47,10 +47,10 @@ internal sealed partial class FileManagerApp
     /// <summary>DeleteTree prueft Grenzen und Rechte selbst erneut; der Baum kann seit dem Zaehlen gewachsen sein.</summary>
     private void DeleteTreeConfirmed(string folder, string title)
     {
-        string text = $"Loesche {title} ...";
+        string text = $"Lösche {title} ...";
         Request(true, text, () => Run(Work.Write, text, () => files.DeleteTree(folder),
             // Dieselbe Zahl wie in der Rueckfrage und in Teilfehlern ("nach N Eintraegen"): der Inhalt, ohne den Ordner selbst.
-            deleted => Finish(deleted.IsOK() ? $"Geloescht: {title} mit {deleted.Value - 1} Eintraegen" : Describe(deleted.Status)),
+            deleted => Finish(deleted.IsOK() ? $"Gelöscht: {title} mit {deleted.Value - 1} Einträgen" : Describe(deleted.Status)),
             failed => Finish(Describe(failed))), historyIndex, Location);
 
         // Anders als Write auch nach einem Fehler neu laden: Ein Teilerfolg (FE2) hat schon Eintraege entfernt.

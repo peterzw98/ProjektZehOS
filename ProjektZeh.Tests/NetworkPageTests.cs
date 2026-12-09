@@ -177,7 +177,7 @@ public sealed class NetworkPageTests
         accounts.Lock();
         Click(app, page.apply);
         Assert.IsTrue(page.StatusIsError);
-        Assert.AreEqual("Nur Administratoren aendern das Netzwerk.", page.Status);
+        Assert.AreEqual("Nur Administratoren ändern das Netzwerk.", page.Status);
         Assert.AreEqual(0, network.Calls.Count);
         Assert.IsTrue(preferences.Settings.Dhcp);
     }
@@ -210,7 +210,7 @@ public sealed class NetworkPageTests
         Click(app, page.apply);
         Assert.IsTrue(entered.Wait(2000));
         Assert.IsTrue(page.IsBusy);
-        Assert.AreEqual("DHCP laeuft ...", page.Status);
+        Assert.AreEqual("DHCP läuft ...", page.Status);
         Assert.IsTrue(page.cancel.Enabled);
         Assert.IsFalse(page.apply.Enabled);
         Click(app, page.cancel);

@@ -16,7 +16,7 @@ internal sealed partial class Desktop
     {
         if (ActivateExisting<IntroApp>()) return true;
         var (preferredWidth, preferredHeight) = IntroApp.PreferredSize(painter);
-        return CanOpenWindow() && OpenApplication("Einfuehrung", AppIcon.Menu,
+        return CanOpenWindow() && OpenApplication("Einführung", AppIcon.Menu,
             new IntroApp(painter, again => Preferences.Apply(Preferences.Settings with { IntroShown = !again })), 640, 480,
             preferredWidth, preferredHeight);
     }

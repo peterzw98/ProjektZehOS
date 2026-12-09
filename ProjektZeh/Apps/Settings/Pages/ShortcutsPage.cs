@@ -18,7 +18,7 @@ internal sealed class ShortcutsPage : SettingsPage
     }
 
     public override string Id => "kuerzel";
-    public override string Title => "Tastenkuerzel";
+    public override string Title => "Tastenkürzel";
     public override IReadOnlyList<UiControl> Controls => controls;
     public override void Layout(UiRect area, UiPainter painter) => list.Bounds = area;
     public override void Refresh(bool active) => list.Enabled = active;

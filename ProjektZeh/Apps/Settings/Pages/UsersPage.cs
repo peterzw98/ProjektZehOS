@@ -38,10 +38,10 @@ internal sealed class UsersPage : SettingsPageShell
         this.painter = painter;
         confirm = new UiConfirm(painter);
         create = new("Neu", () => Show(View.Create));
-        delete = new("Loeschen", AskDelete);
-        role = new("Rolle aendern", AskRole);
+        delete = new("Löschen", AskDelete);
+        role = new("Rolle ändern", AskRole);
         save = new("Anlegen", Create) { Primary = true };
-        back = new("Zurueck", () => Show(View.List));
+        back = new("Zurück", () => Show(View.List));
         name = new UiTextBox(32, painter: painter);
         password = Secret();
         repeat = Secret();
@@ -72,10 +72,10 @@ internal sealed class UsersPage : SettingsPageShell
     /// <summary>SE1: Befehlstabelle (chperm wirkt auch hier) und Administratorrolle; die Meldung steht danach in der Statuszeile.</summary>
     private bool Allowed()
     {
-        if (Services.Accounts is not { } accounts || Services.Actor is not { } actor) { Fail("Kontoverwaltung nicht verfuegbar."); return false; }
+        if (Services.Accounts is not { } accounts || Services.Actor is not { } actor) { Fail("Kontoverwaltung nicht verfügbar."); return false; }
         var authorized = Services.Authorize(Command);
         if (!authorized.IsOK()) { Fail(authorized.Message); return false; }
-        if (!accounts.IsAdmin(actor)) { Fail("user: Zugriff verweigert, nur fuer Administratoren."); return false; }
+        if (!accounts.IsAdmin(actor)) { Fail("user: Zugriff verweigert, nur für Administratoren."); return false; }
         return true;
     }
 
@@ -122,13 +122,13 @@ internal sealed class UsersPage : SettingsPageShell
         if (!Allowed()) return;
         if (name.Text.Length == 0) { Fail("Namen eingeben."); return; }
         // Eigene Meldungen statt des allgemeinen "Zugriff verweigert" aus CreateUserWork; dort bleibt die verbindliche Pruefung.
-        if (!AccountService.ValidName(name.Text)) { Fail("Ungueltiger Name: 1 bis 32 Zeichen, nur a-z, A-Z, 0-9, _ und -."); return; }
+        if (!AccountService.ValidName(name.Text)) { Fail("Ungültiger Name: 1 bis 32 Zeichen, nur a-z, A-Z, 0-9, _ und -."); return; }
         Reload();
         if (Array.Exists(infos, info => string.Equals(info.Name, name.Text, StringComparison.OrdinalIgnoreCase))) { Fail($"Das Konto \"{name.Text}\" gibt es schon."); return; }
-        if (infos.Length >= 32) { Fail("Hoechstens 32 Konten."); return; }
-        if (first != second) { Fail("Die Kennwoerter stimmen nicht ueberein."); return; }
+        if (infos.Length >= 32) { Fail("Höchstens 32 Konten."); return; }
+        if (first != second) { Fail("Die Kennwörter stimmen nicht überein."); return; }
         if (first.Length < 12 || first.Length > 128) { Fail("Das Kennwort braucht 12 bis 128 Zeichen."); return; }
-        if (Services.Passwords is not { } passwords) { Fail("Kennwortdienst nicht verfuegbar."); return; }
+        if (Services.Passwords is not { } passwords) { Fail("Kennwortdienst nicht verfügbar."); return; }
         var started = passwords.Post(Services.Accounts!.CreateUserWork(Services.Actor!, name.Text, administrator.Checked, first));
         if (!started.IsOK()) { Fail(started.Status.Message); return; }
         job = started.Value;
@@ -138,16 +138,16 @@ internal sealed class UsersPage : SettingsPageShell
     private void AskDelete()
     {
         if (job != null || Selected is not { } target || target.IsSelf || !Allowed()) return;
-        confirm.Ask("Konto loeschen", $"Konto \"{target.Name}\" loeschen? Es wird abgemeldet; seine Dateien gehen an Sie.", "Loeschen",
-            () => Run(target.Name, accounts => accounts.DeleteUser(Services.Actor!, target.Name), "Konto geloescht."), danger: true);
+        confirm.Ask("Konto löschen", $"Konto \"{target.Name}\" löschen? Es wird abgemeldet; seine Dateien gehen an Sie.", "Löschen",
+            () => Run(target.Name, accounts => accounts.DeleteUser(Services.Actor!, target.Name), "Konto gelöscht."), danger: true);
     }
 
     private void AskRole()
     {
         if (job != null || Selected is not { } target || target.IsSelf || !Allowed()) return;
         string next = target.Administrator ? "Benutzer" : "Administrator";
-        confirm.Ask("Rolle aendern", $"\"{target.Name}\" wird {next}. Alle Sitzungen des Kontos werden abgemeldet.", "Rolle aendern",
-            () => Run(target.Name, accounts => accounts.SetRole(Services.Actor!, target.Name, !target.Administrator), "Rolle geaendert."));
+        confirm.Ask("Rolle ändern", $"\"{target.Name}\" wird {next}. Alle Sitzungen des Kontos werden abgemeldet.", "Rolle ändern",
+            () => Run(target.Name, accounts => accounts.SetRole(Services.Actor!, target.Name, !target.Administrator), "Rolle geändert."));
     }
 
     // Nach der Rueckfrage erneut pruefen: chperm oder ein Abmelden koennen dazwischen liegen.

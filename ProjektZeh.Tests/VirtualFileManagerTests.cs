@@ -105,6 +105,6 @@ public sealed class VirtualFileManagerTests
         Assert.AreEqual("/proc", app.Location);
         app.Handle(new(InputEventType.PointerDown, X: 300, Y: 148, Button: PointerButtons.Right));
         Assert.IsTrue(app.IsMenuOpen);
-        CollectionAssert.AreEqual(new[] { "Oeffnen", "Aktualisieren", "Sortieren: Name", "Sortieren: Groesse", "Sortieren: Typ", "Eigenschaften" }, app.MenuLabels);
+        CollectionAssert.AreEqual(new[] { "Öffnen", "Aktualisieren", "Sortieren: Name", "Sortieren: Größe", "Sortieren: Typ", "Eigenschaften" }, app.MenuLabels);
     }
 }
