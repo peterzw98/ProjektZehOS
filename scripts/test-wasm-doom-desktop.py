@@ -343,7 +343,8 @@ class Guest:
 
     def login(self, first: bool, timeout: float = 300) -> None:
         mark = self.mark()
-        for value in (TEST_USER, TEST_PASSWORD, TEST_PASSWORD) if first else (TEST_USER, TEST_PASSWORD):
+        # Wiederanmeldung (seit #1031): der Anmeldebildschirm fragt nur das Kennwort, das einzige Konto ist vorgewaehlt.
+        for value in (TEST_USER, TEST_PASSWORD, TEST_PASSWORD) if first else (TEST_PASSWORD,):
             self.qmp.line(value)
             time.sleep(0.5)
         # Die Ersteinrichtung (PBKDF2) dauert unter TCG unterschiedlich lange.
