@@ -25,7 +25,7 @@ internal sealed class StoragePage : SettingsPage
     private readonly UiControl[] controls;
     private StorageDeviceInfo[] known = [];
     private string spaceText = "";
-    private bool filled;
+    private bool filled, mounted;
     private string statusText = "";
     private bool statusError;
 
@@ -62,8 +62,10 @@ internal sealed class StoragePage : SettingsPage
         if (!found.IsOK()) Report(found.Status.Message, true);
         devices.SetItems(Array.ConvertAll(known, d => $"{d.Name}  {Size(d.SizeBytes)}  {d.PartitionCount} Partition(en)"));
         var space = services.DiskSpace?.Invoke("/data");
-        spaceText = space is { } s && s.IsOK()
-            ? $"/data: {Size(s.Value.TotalBytes - s.Value.AvailableBytes)} belegt, {Size(s.Value.AvailableBytes)} frei von {Size(s.Value.TotalBytes)}"
+        mounted = space is { } m && m.IsOK();
+        var (total, free) = mounted ? space!.Value : (0L, 0L);
+        spaceText = mounted
+            ? $"/data: {Size(total - free)} belegt, {Size(free)} frei von {Size(total)}"
             : "/data: nicht eingebunden";
     }
 
@@ -107,6 +109,8 @@ internal sealed class StoragePage : SettingsPage
     private void Run(string? name)
     {
         if (!Allowed()) return;
+        // Waehrend der Rueckfrage kann ein Fenster neue Eingaben bekommen haben.
+        if (!services.RequestCloseAll!()) { Report("Abgebrochen: ein Fenster hat noch nicht gespeicherte Eingaben.", true); return; }
         var result = name == null ? services.Storage!.Unmount() : services.Storage!.Mount(name);
         if (!result.IsOK()) { Report(result.Message, true); return; }
         services.StorageChanged?.Invoke();
@@ -124,7 +128,7 @@ internal sealed class StoragePage : SettingsPage
         bool on = active && !confirm.IsOpen;
         devices.Enabled = on;
         mount.Enabled = on && devices.SelectedIndex >= 0;
-        unmount.Enabled = on;
+        unmount.Enabled = on && mounted;
         refresh.Enabled = on;
     }
 
