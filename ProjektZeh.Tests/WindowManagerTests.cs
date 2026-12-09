@@ -315,6 +315,238 @@ public sealed class WindowManagerTests
         Assert.AreSame(editorWindow, manager.ActiveWindow);
     }
 
+    // Bedienbarkeit D1: Andocken und "Desktop zeigen".
+    private static (WindowManager Manager, Window Window) Snappable(int width = 1024, int minimumWidth = 320)
+    {
+        var manager = new WindowManager(width, 728);
+        var window = new Window("Test", 100, 80, 700, 500, new ProbeApp(), minimumWidth);
+        manager.Add(window);
+        return (manager, window);
+    }
+
+    private static void Drag(WindowManager manager, int fromX, int fromY, int toX, int toY)
+    {
+        manager.Handle(new(InputEventType.PointerDown, X: fromX, Y: fromY, Button: PointerButtons.Left));
+        manager.Handle(new(InputEventType.PointerMove, X: toX, Y: toY));
+        manager.Handle(new(InputEventType.PointerUp, X: toX, Y: toY, Button: PointerButtons.Left));
+    }
+
+    private static void AssertBounds(Window window, int x, int y, int width, int height) =>
+        Assert.AreEqual((x, y, width, height), (window.X, window.Y, window.Width, window.Height));
+
+    [TestMethod]
+    public void Snap_Left_UsesLeftHalf_KeepsRestoreBounds()
+    {
+        var (manager, window) = Snappable();
+        Assert.IsTrue(manager.SnapWindow(window, SnapZone.Left));
+        AssertBounds(window, 0, 0, 512, 728);
+        Assert.AreEqual(SnapZone.Left, window.Snap);
+        Assert.AreEqual((100, 80, 700, 500), window.RestoreBounds);
+        Assert.IsTrue(manager.SnapWindow(window, SnapZone.Right));
+        AssertBounds(window, 512, 0, 512, 728);
+        Assert.AreEqual((100, 80, 700, 500), window.RestoreBounds, "Umdocken darf die gemerkte Groesse nicht ueberschreiben.");
+    }
+
+    [TestMethod]
+    public void Snap_None_RestoresBounds()
+    {
+        var (manager, window) = Snappable();
+        manager.SnapWindow(window, SnapZone.Right);
+        Assert.IsTrue(manager.SnapWindow(window, SnapZone.None));
+        AssertBounds(window, 100, 80, 700, 500);
+        Assert.AreEqual(SnapZone.None, window.Snap);
+        Assert.IsFalse(manager.SnapWindow(window, SnapZone.None), "Ein nicht angedocktes Fenster bleibt unveraendert.");
+    }
+
+    [TestMethod]
+    public void Snap_TooNarrowForMinimum_ReturnsFalse_Unchanged()
+    {
+        var (manager, window) = Snappable(1024, 640);
+        Assert.IsFalse(manager.SnapWindow(window, SnapZone.Left));
+        AssertBounds(window, 100, 80, 700, 500);
+        Assert.AreEqual(SnapZone.None, window.Snap);
+    }
+
+    [TestMethod]
+    public void Snap_MinimumFits_At1280()
+    {
+        var (manager, window) = Snappable(1280, 640);
+        Assert.IsTrue(manager.SnapWindow(window, SnapZone.Right));
+        AssertBounds(window, 640, 0, 640, 728);
+    }
+
+    [TestMethod]
+    public void Snap_Fullscreen_Rejected()
+    {
+        var (manager, window) = Snappable();
+        Assert.IsTrue(manager.EnterFullscreen(window));
+        Assert.IsFalse(manager.SnapWindow(window, SnapZone.Left));
+        Assert.AreEqual(SnapZone.None, window.Snap);
+        AssertBounds(window, 100, 80, 700, 500);
+    }
+
+    [TestMethod]
+    public void Drag_ReleaseWithPointerAtLeftEdge_Snaps()
+    {
+        var (manager, window) = Snappable();
+        Drag(manager, 300, 100, 0, 300);
+        Assert.AreEqual(SnapZone.Left, window.Snap);
+        AssertBounds(window, 0, 0, 512, 728);
+        Drag(manager, 300, 20, 1023, 300);
+        Assert.AreEqual(SnapZone.Right, window.Snap);
+        AssertBounds(window, 512, 0, 512, 728);
+    }
+
+    [TestMethod]
+    public void Drag_ReleaseAtTop_Maximizes()
+    {
+        var (manager, window) = Snappable();
+        Drag(manager, 300, 100, 400, 0);
+        Assert.IsTrue(window.IsMaximized);
+        AssertBounds(window, 0, 0, 1024, 728);
+        manager.ToggleMaximize(window);
+        Assert.AreEqual((700, 500), (window.Width, window.Height), "Nach dem Wiederherstellen gilt die alte Groesse.");
+    }
+
+    [TestMethod]
+    public void Drag_InsideArea_DoesNotSnap()
+    {
+        var (manager, window) = Snappable();
+        Drag(manager, 300, 100, 310, 110);
+        Assert.AreEqual(SnapZone.None, window.Snap);
+        Assert.IsFalse(window.IsMaximized);
+        AssertBounds(window, 110, 90, 700, 500);
+    }
+
+    [TestMethod]
+    public void Drag_SnappedWindowByTitle_RestoresSizeUnderPointer()
+    {
+        var manager = new WindowManager(1024, 728);
+        var window = new Window("Test", 100, 80, 400, 300, new ProbeApp());
+        manager.Add(window);
+        manager.SnapWindow(window, SnapZone.Right);
+        // Mitte der Titelleiste des rechten Fensters (512..1023): x = 768.
+        manager.Handle(new(InputEventType.PointerDown, X: 768, Y: 20, Button: PointerButtons.Left));
+        Assert.AreEqual(SnapZone.None, window.Snap);
+        Assert.AreEqual((400, 300), (window.Width, window.Height));
+        Assert.AreEqual(768 - 200, window.X, "Der Zeiger bleibt in der Mitte der Titelleiste.");
+        manager.Handle(new(InputEventType.PointerMove, X: 700, Y: 60));
+        manager.Handle(new(InputEventType.PointerUp, X: 700, Y: 60, Button: PointerButtons.Left));
+        AssertBounds(window, 700 - 200, 40, 400, 300);
+    }
+
+    [TestMethod]
+    public void ResizeSnappedWindowByEdge_ClearsSnap()
+    {
+        var (manager, window) = Snappable();
+        manager.SnapWindow(window, SnapZone.Left);
+        // Rechte Kante des linken Fensters bleibt Groessenrand.
+        Drag(manager, 510, 300, 610, 300);
+        Assert.AreEqual(SnapZone.None, window.Snap);
+        AssertBounds(window, 0, 0, 612, 728);
+        Assert.IsFalse(manager.SnapWindow(window, SnapZone.None));
+    }
+
+    [TestMethod]
+    public void Maximize_AfterSnap_ThenRestore_ReturnsToOriginalBounds()
+    {
+        var (manager, window) = Snappable();
+        manager.SnapWindow(window, SnapZone.Left);
+        manager.ToggleMaximize(window);
+        Assert.IsTrue(window.IsMaximized);
+        Assert.AreEqual(SnapZone.None, window.Snap);
+        manager.ToggleMaximize(window);
+        AssertBounds(window, 100, 80, 700, 500);
+    }
+
+    [TestMethod]
+    public void Snap_FromMaximized_KeepsOriginalRestoreBounds()
+    {
+        var (manager, window) = Snappable();
+        manager.ToggleMaximize(window);
+        Assert.IsTrue(manager.SnapWindow(window, SnapZone.Left));
+        Assert.IsFalse(window.IsMaximized);
+        Assert.IsTrue(manager.SnapWindow(window, SnapZone.None));
+        AssertBounds(window, 100, 80, 700, 500);
+    }
+
+    [TestMethod]
+    public void ScreenResize_KeepsSnapZone()
+    {
+        var (manager, window) = Snappable();
+        manager.SnapWindow(window, SnapZone.Right);
+        manager.Resize(1920, 1040);
+        Assert.AreEqual(SnapZone.Right, window.Snap);
+        AssertBounds(window, 960, 0, 960, 1040);
+    }
+
+    [TestMethod]
+    public void ScreenResize_TooNarrow_RestoresWindow()
+    {
+        var (manager, window) = Snappable(1280, 640);
+        manager.SnapWindow(window, SnapZone.Left);
+        manager.Resize(1024, 728);
+        Assert.AreEqual(SnapZone.None, window.Snap);
+        AssertBounds(window, 100, 80, 700, 500);
+    }
+
+    [TestMethod]
+    public void ShowDesktop_MinimizesAll_ThenRestoresSameSet()
+    {
+        var manager = new WindowManager(1024, 728);
+        var first = new Window("Eins", 10, 10, 300, 200, new ProbeApp());
+        var second = new Window("Zwei", 50, 50, 300, 200, new ProbeApp());
+        var hidden = new Window("Drei", 90, 90, 300, 200, new ProbeApp());
+        manager.Add(hidden);
+        manager.ToggleTask(hidden);
+        manager.Add(first);
+        manager.Add(second);
+        manager.ToggleShowDesktop();
+        Assert.IsTrue(first.IsMinimized && second.IsMinimized && hidden.IsMinimized);
+        Assert.IsNull(manager.ActiveWindow);
+        manager.ToggleShowDesktop();
+        Assert.IsFalse(first.IsMinimized);
+        Assert.IsFalse(second.IsMinimized);
+        Assert.IsTrue(hidden.IsMinimized, "Ein vorher minimiertes Fenster bleibt minimiert.");
+        Assert.AreSame(second, manager.ActiveWindow);
+    }
+
+    [TestMethod]
+    public void ShowDesktop_AfterOpeningWindow_DoesNotRestore()
+    {
+        var manager = new WindowManager(1024, 728);
+        var first = new Window("Eins", 10, 10, 300, 200, new ProbeApp());
+        manager.Add(first);
+        manager.ToggleShowDesktop();
+        var opened = new Window("Neu", 50, 50, 300, 200, new ProbeApp());
+        manager.Add(opened);
+        manager.ToggleShowDesktop();
+        Assert.IsTrue(first.IsMinimized);
+        Assert.IsTrue(opened.IsMinimized, "Der zweite Aufruf minimiert neu statt wiederherzustellen.");
+        manager.ToggleShowDesktop();
+        Assert.IsTrue(first.IsMinimized, "Nur die beim letzten Aufruf minimierten Fenster kehren zurueck.");
+        Assert.IsFalse(opened.IsMinimized);
+    }
+
+    [TestMethod]
+    public void ShowDesktop_OtherWorkspaceUntouched()
+    {
+        var manager = new WindowManager(1024, 728);
+        var other = new Window("Andere", 10, 10, 300, 200, new ProbeApp());
+        manager.Add(other);
+        manager.MoveActiveToWorkspace(1);
+        manager.SwitchWorkspace(0);
+        var here = new Window("Hier", 50, 50, 300, 200, new ProbeApp());
+        manager.Add(here);
+        manager.ToggleShowDesktop();
+        Assert.IsTrue(here.IsMinimized);
+        Assert.IsFalse(other.IsMinimized);
+        manager.SwitchWorkspace(1);
+        manager.SwitchWorkspace(0);
+        manager.ToggleShowDesktop();
+        Assert.IsTrue(here.IsMinimized, "Ein Arbeitsflaechenwechsel verwirft die gemerkten Fenster.");
+    }
+
     // Rueckfrage wie der Editor: Mit Arbeit liefert RequestClose false (die App zeigt ihre Frage), sonst true.
     private sealed class GuardApp : IApplication
     {
