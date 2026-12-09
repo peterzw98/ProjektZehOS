@@ -1213,13 +1213,4 @@ internal sealed partial class Desktop
         sceneDirty = true;
         return true;
     }
-
-    private void RenderNetworkFlyout(PixelSurface surface)
-    {
-        int x = Math.Max(8, TrayBounds.X + TrayBounds.Width - 320), y = height - BarHeight - 120;
-        UiPainter.RoundFrame(surface, x, y, 320, 112, 12, 1, UiPainter.Border, UiPainter.Background);
-        painter.Text(surface, "Netzwerk", x + 16, y + 16, 288, UiPainter.Foreground);
-        painter.Text(surface, networkStatus.Text, x + 16, y + 40, 288, UiPainter.Secondary);
-        if (networkAddress != null) painter.Text(surface, networkAddress, x + 16, y + 64, 288, UiPainter.Foreground);
-    }
 }
