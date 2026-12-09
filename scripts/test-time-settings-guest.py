@@ -22,8 +22,8 @@ base, tools = konto.base, konto.tools
 
 SERVER = "de.pool.ntp.org"
 # Seitenleiste eines Administrators (Zeilen 40 px bei 16x32-Schrift, erster Eintrag bei 178): System, Konto, Anzeige, Personalisierung,
-# Ton, Netzwerk, Datum & Zeit, Anmeldebildschirm. Seiten anderer Pakete, die spaeter sichtbar werden, verschieben den Eintrag.
-TIME_Y = 178 + 6 * 40
+# Bedienhilfen, Desktop & Leiste, Ton, Netzwerk, Datum & Zeit. Seiten anderer Pakete, die spaeter sichtbar werden, verschieben den Eintrag.
+TIME_Y = 178 + 8 * 40
 
 
 class TimeRun(konto.KontoRun):
