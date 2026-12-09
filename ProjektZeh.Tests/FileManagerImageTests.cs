@@ -125,6 +125,56 @@ public sealed class FileManagerImageTests
     }
 
     [TestMethod]
+    public void Bmp_ResizeRetriesFitAfterAllocationFailure()
+    {
+        var app = Open("a.bmp", Bmp(200, 100));
+        Draw(app);
+        var before = app.PreviewImageSize;
+        Assert.IsTrue(before.Width > 0);
+        int fits = 0;
+        app.AllocatePreviewPixels = length => ++fits == 1 ? null : new int[length];
+        var surface = new PixelSurface(1900, H, new int[1900 * H]);
+
+        app.Draw(surface, 0, 0, 1900, H, true);
+        Assert.AreEqual((0, 0), app.PreviewImageSize);
+        app.Draw(surface, 0, 0, 1900, H, true);
+        Assert.AreEqual(1, fits);
+        Assert.AreEqual((0, 0), app.PreviewImageSize);
+
+        app.Update(4000);
+        Assert.IsTrue(app.NeedsAnimation);
+        app.Draw(surface, 0, 0, 1900, H, true);
+        Assert.IsTrue(app.PreviewImageSize.Width > before.Width);
+        Assert.AreEqual(2, fits);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Bmp_PreviewCacheIsClearedWhenHiddenOrChangingToFolder(bool hidden)
+    {
+        var app = Open("a.bmp", Bmp(64, 32));
+        Draw(app);
+        Assert.IsTrue(app.PreviewImageSize.Width > 0);
+        if (hidden)
+        {
+            app.Resize(1200, H);
+        }
+        else
+        {
+            string folder = Path.Combine(directory, "ordner");
+            Directory.CreateDirectory(folder);
+            app.LoadDirectory(directory, false);
+            app.Update(2000);
+            Draw(app);
+            Assert.AreEqual(Path.Combine(directory, "a.bmp"), app.SelectedPath);
+            app.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Up));
+            Assert.AreEqual(folder, app.SelectedPath);
+        }
+        Assert.AreEqual((0, 0), app.PreviewImageSize);
+    }
+
+    [TestMethod]
     public void Txt_Selected_StillShowsText()
     {
         var app = Open("a.txt", "hallo"u8.ToArray());

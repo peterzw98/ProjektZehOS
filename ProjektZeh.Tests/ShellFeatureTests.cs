@@ -223,7 +223,20 @@ public sealed class ShellFeatureTests
         var shell = home.Shell(); var output = new Output();
         Assert.IsTrue(shell.ExecuteLine("a32", output).IsOK());
         Assert.AreEqual(ResultCode.NotFound, shell.ExecuteLine("a33", output).Code);
-        CollectionAssert.AreEqual(new[] { "32" }, output.Lines);
+        Assert.AreEqual(2, output.Lines.Count);
+        StringAssert.Contains(output.Lines[0], "mehr als 32");
+        Assert.AreEqual("32", output.Lines[1]);
+    }
+
+    [TestMethod]
+    public void Unalias_KeepsCommentsAndInvalidLines()
+    {
+        using var home = new AliasHome();
+        Assert.IsTrue(home.Files.WriteText(".aliases", "# Notiz\n!x=echo\na=echo 1\nb=echo 2\n").IsOK());
+        var shell = home.Shell(); var output = new Output();
+        Assert.IsTrue(shell.ExecuteLine("unalias a", output).IsOK());
+        var read = home.Files.ReadText(".aliases", allowMissing: false);
+        Assert.AreEqual("# Notiz\n!x=echo\nb=echo 2\n", read.Value);
     }
 
     [TestMethod]

@@ -3,7 +3,7 @@
 
 Ablauf (normales ISO): Ersteinrichtung des Administrators, zweiter Benutzer "bob" (Nicht-Administrator, Kennwort per Shell),
 Abmelden, Anmeldung als bob, Desktop. Win, "Hilfe", Enter oeffnet den Editor mit /sys/doc/bedienung.md (Bild aendert sich,
-Titel, Pfad und Ladebestaetigung sind lesbar), Bild runter blaettert, Bild hoch kehrt zum ersten Bild zurueck.
+Titel, Pfad und Handbuch-Ueberschrift sind lesbar), Bild runter blaettert, Bild hoch kehrt zum ersten Bild zurueck.
 Bilder bleiben unter .tools/help-guest/<zufaellig>/. Nur QEMU; VMware und Recovery-Bau sind nicht geprueft.
 """
 import argparse
@@ -48,7 +48,7 @@ class HelpRun(base.Run):
             x, y = 32 + offset, 80 + offset
             if (self.shows_text(screen, x + 42, y + (40 - GLYPH_HEIGHT) // 2, "Texteditor")
                     and self.shows_text(screen, x + 15, y + 54, "/sys/doc/bedienung.md")
-                    and self.shows_text(screen, x + 9, y + 553 - GLYPH_HEIGHT, "Datei geoeffnet.")):
+                    and self.shows_text(screen, x + 15, y + 158, "# Bedienung")):
                 return True
         return False
 

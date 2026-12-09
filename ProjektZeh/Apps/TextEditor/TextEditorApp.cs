@@ -46,6 +46,8 @@ internal sealed class TextEditorApp : IApplication
     private bool control;
     private bool shift;
     private const byte KeyS = 31, KeyO = 24, KeyF = 33;
+    /// <summary>Meldung fuer Speichern nach /proc, /sys oder /dev (FE Befund 2: sonst stand dort der Rohtext cause='ForeignMount').</summary>
+    internal const string ReadOnlyMessage = "Nur lesbar: unter anderem Pfad speichern.";
     // Suchzeile (F9): bei geschlossener Zeile ohne Flaeche und deaktiviert, damit das Bedienfeld sie weder zeichnet noch anwaehlt.
     private bool searchOpen;
     private string searchStatus = "";
@@ -228,7 +230,7 @@ internal sealed class TextEditorApp : IApplication
             newline = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
             document.SetText(text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n'));
             savedText = document.Text;
-            status = "Datei geoeffnet. Strg+S: speichern";
+            status = files.IsVirtualPath(target) ? "Nur lesbar. Strg+O: andere Datei" : "Datei geoeffnet. Strg+S: speichern";
             panel.Focus(document);
         }, error => status = error.Message);
         if (!started.IsOK()) status = started.Message;
@@ -285,8 +287,11 @@ internal sealed class TextEditorApp : IApplication
     /// <summary>Speichert unter target; liegt dort schon eine Datei, erst nach Rueckfrage. Die Pruefung laeuft als Auftrag.</summary>
     private void SaveChecked(string target, bool close)
     {
+        if (files.IsVirtualPath(target)) { RejectReadOnly(close); return; }
         var started = fileJob.Start("Editor: Ziel pruefen", () => FileExists(target), exists =>
         {
+            // Eine spaeter geoeffnete Schliessen-Rueckfrage entscheidet jetzt ueber den ungespeicherten Text.
+            if (closing && !close) return;
             // Ohne Ordnerliste ist offen, ob die Datei schon da ist: nichts schreiben, die Meldung zeigen.
             if (!exists.IsOK()) { status = exists.Status.Message; return; }
             if (!exists.Value) { SaveTo(target, close); return; }
@@ -341,6 +346,7 @@ internal sealed class TextEditorApp : IApplication
     private void Save(bool close = false)
     {
         if (RejectWhileBusy()) return;
+        if (files.IsVirtualPath(path.Text)) { RejectReadOnly(close); return; }
         // Neue Datei mit unveraendertem Vorschlag: erst Ort und Namen waehlen (F10). Beim Speichern-und-Schliessen bleibt der Vorschlag,
         // damit die Rueckfrage beim Schliessen nicht hinter einem Dialog haengt; eine vorhandene Datei ersetzt auch er nur nach Rueckfrage.
         if (suggestedPath != null && string.Equals(path.Text, suggestedPath, StringComparison.Ordinal))
@@ -367,6 +373,13 @@ internal sealed class TextEditorApp : IApplication
             return files.WriteText(target, ending == "\n" ? text : text.Replace("\n", ending, StringComparison.Ordinal));
         }, result => FinishSave(result, text), error => FinishSave(error, text), cancellable: false);
         if (!started.IsOK()) FinishSave(started, text);
+    }
+
+    /// <summary>Lehnt Speichern in einen virtuellen Baum ab wie ein gescheitertes Speichern: Text bleibt, beim Schliessen bleibt das Fenster offen.</summary>
+    private void RejectReadOnly(bool close)
+    {
+        closeAfterSave = close;
+        FinishSave(ResultErr.CreateFailure(ResultCode.Failure, ReadOnlyMessage), document.Text);
     }
 
     private void FinishSave(ResultErr result, string text)

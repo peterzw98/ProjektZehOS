@@ -270,7 +270,7 @@ internal sealed class FileService
                 ? ResultObjectFactory.CreateFailure<string>(TextTooLarge(maximumLength))
                 : ResultObjectFactory.CreateSuccess(text);
         }
-        catch (FileNotFoundException) when (allowMissing)
+        catch (Exception exception) when (allowMissing && exception is FileNotFoundException or DirectoryNotFoundException)
         {
             return ResultObjectFactory.CreateSuccess<string>(null);
         }
@@ -573,6 +573,13 @@ internal sealed class FileService
         Action<ReplaceState>? report = null)
     {
         operationToken.ThrowIfCancellationRequested();
+        // /proc, /sys und /dev sind nie Ziel von System.IO: im Gast meldete der Pfadwaechter sonst nur 'ForeignMount' (FE Befund 2),
+        // auf dem Host laege die Datei unter der Wurzel.
+        if (IsVirtualPath(path))
+        {
+            return ResultErr.CreateFailure(ResultCode.Failure, "cause='VirtualReadOnly' message='/proc, /sys und /dev sind nur lesbar.'");
+        }
+
         var resolved = ResolvePath(path, creating: true);
         if (!resolved.IsOK())
         {
@@ -1158,8 +1165,9 @@ internal sealed class FileService
 
     /// <summary>Zählt Dateien und Ordner unterhalb von <paramref name="path"/> (ohne <paramref name="path"/> selbst). Fehler bei mehr
     /// als <see cref="MaximumTreeEntries"/>, tiefer als <see cref="MaximumTreeDepth"/> oder wenn der Baum eine Verknüpfung oder
-    /// Sonderdatei enthält.</summary>
-    public ResultObject<int> CountTree(string? path)
+    /// Sonderdatei enthält. Beim Zaehlen vor einfachem Ordnerloeschen gilt eine unverfolgte Host-Verknuepfung
+    /// als leer. Ein ablehnender Pfadwaechter hat weiterhin Vorrang.</summary>
+    public ResultObject<int> CountTree(string? path, bool countLinkRootAsEmpty = false)
     {
         try
         {
@@ -1169,7 +1177,7 @@ internal sealed class FileService
                 return ResolvePath(path);
             });
             if (!resolved.IsOK()) return ResultObjectFactory.CreateFailure<int>(resolved.Status);
-            return ResultObjectFactory.CreateSuccess(ScanTree(TreePath(resolved.Value!)).Count);
+            return ResultObjectFactory.CreateSuccess(ScanTree(TreePath(resolved.Value!), countLinkRootAsEmpty).Count);
         }
         catch (Exception exception) when (FileErrors.IsFileError(exception))
         { return ResultObjectFactory.CreateFromException<int>(exception); }
@@ -1301,14 +1309,19 @@ internal sealed class FileService
     /// Verknüpfungen, Sonderdateien und unlesbaren Ordnern. Auflisten wie <see cref="FindEntries"/> in Abschnitten, nicht über
     /// <see cref="ListDirectory"/>: Das folgt Verknüpfungen und überginge unsichtbare Einträge, die ein Löschen dann nicht fände.
     /// </summary>
-    private List<FileEntry> ScanTree(string root)
+    private List<FileEntry> ScanTree(string root, bool countLinkRootAsEmpty = false)
     {
-        StorageLock.Run(() =>
+        bool scan = StorageLock.Run(() =>
         {
             AuthorizeStorageLocked(root, FilePermission.Read);
+            // Nur ohne VFS-Pfadwaechter: Hostattribute erkennen den Link selbst, Cosmos folgt ihm.
+            if (countLinkRootAsEmpty && pathGuard == null && (File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0)
+                return false;
             if (!IsTreeDirectoryStorageLocked(root))
                 throw new IOException($"cause='NotDirectory' message='Kein Verzeichnis: {root}'");
+            return true;
         });
+        if (!scan) return [];
         var entries = new List<FileEntry>();
         var pending = new Stack<(string Directory, int Depth)>();
         pending.Push((root, 0));

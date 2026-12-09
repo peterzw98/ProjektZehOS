@@ -97,8 +97,9 @@ internal sealed partial class FileManagerApp
     private void TrashContextItems(List<(string Label, Action Run)> items)
     {
         if (trashed == null) return;
-        // Im Papierkorb gibt es nur seine eigenen Aktionen; Umbenennen oder neue Ordner braechen den Index.
-        items.RemoveAll(item => item.Label is "Bearbeiten" or "Umbenennen" or "Loeschen" or "Ordner neu");
+        // Im Papierkorb gibt es nur seine eigenen Aktionen; Umbenennen, neue Eintraege, Ausschneiden oder Einfuegen gingen am Index
+        // vorbei (eingefuegte Dateien waeren im Papierkorb unsichtbar, ausgeschnittene verloeren ihre Wiederherstellen-Zeile).
+        items.RemoveAll(item => item.Label is "Bearbeiten" or "Umbenennen" or "Loeschen" or "Ordner neu" or "Neue Datei" or "Ausschneiden" or "Einfuegen");
         if (Busy || CurrentTrash is not { } trash) return;
         if (Selected is { IsDirectory: false } entry)
         {

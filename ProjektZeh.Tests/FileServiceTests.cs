@@ -26,6 +26,16 @@ public sealed class FileServiceTests
         Directory.Delete(directory, true);
     }
 
+    [TestMethod]
+    public void Touch_CreateNew_ExistingFilePreservesContent()
+    {
+        string path = Path.Combine(directory, "vorhanden.txt");
+        File.WriteAllText(path, "bestehend");
+
+        Assert.IsFalse(files.Touch(path, createNew: true).IsOK());
+        Assert.AreEqual("bestehend", File.ReadAllText(path));
+    }
+
     // Audit Speicher: Cosmos lieferte fuer grosse Allokationen null; das darf nie als gelesene Datei durchgehen.
     [TestMethod]
     public void ReadBytes_MissingBuffer_ReportsOutOfMemoryInsteadOfData()
@@ -538,6 +548,17 @@ public sealed class FileServiceTests
         {
             Assert.Inconclusive("Symlinks sind hier nicht erlaubt: " + exception.Message);
         }
+    }
+
+    [TestMethod]
+    public void CountTree_MissingRootReportsSameErrorBeforeNonRecursiveDelete()
+    {
+        string missing = Path.Combine(directory, "verschwunden");
+        var regular = files.CountTree(missing);
+        var deletion = files.CountTree(missing, countLinkRootAsEmpty: true);
+        Assert.IsFalse(regular.IsOK());
+        Assert.AreEqual(regular.Status.Code, deletion.Status.Code);
+        Assert.AreEqual(regular.Status.Message, deletion.Status.Message);
     }
 
     [TestMethod]

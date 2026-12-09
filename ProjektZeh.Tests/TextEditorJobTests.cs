@@ -106,6 +106,31 @@ public sealed class TextEditorJobTests : IDisposable
     }
 
     [TestMethod]
+    public void ClosePromptRemainsWhenAnEarlierSaveTargetCheckFinishes()
+    {
+        string target = Path.Combine(directory, "neu.txt");
+        File.WriteAllText(target, "bestehend");
+        var editor = Open("");
+        Click(editor, 20, 130);
+        Type(editor, "neu");
+        Key(editor, PhysicalKey.F2);
+        Assert.IsTrue(SpinWait.SpinUntil(() => { manager.Update(0); return !editor.Picker.Loading; }, 5000));
+        Assert.IsTrue(editor.Picker.IsOpen);
+
+        Hold();
+        Key(editor, PhysicalKey.Enter);
+        Entered();
+        CloseWindow();
+        Assert.IsTrue(editor.CloseConfirmationVisible);
+        Release(editor);
+
+        Assert.IsTrue(editor.CloseConfirmationVisible);
+        Assert.IsFalse(editor.Overwrite.IsOpen);
+        Assert.IsTrue(editor.IsDirty);
+        Assert.AreEqual("bestehend", File.ReadAllText(target));
+    }
+
+    [TestMethod]
     public void SaveAndCloseClosesOnlyAfterTheWrite()
     {
         var editor = OpenLoaded();
