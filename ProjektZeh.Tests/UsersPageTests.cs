@@ -324,4 +324,20 @@ public sealed class UsersPageTests
         Assert.IsFalse(accounts.Accounts(admin)[1].Administrator);
         StringAssert.Contains(page.ItemText(1), "Benutzer");
     }
+    // SE-Gastbefund: im Fenster bei 1024 x 768 kappte der dritte Knopf "Rolle aendern" zu "Rolle aende".
+    [DataTestMethod]
+    [DataRow(1008, 690)]
+    [DataRow(1200, 800)]
+    public void ListButtons_ShowWholeLabels(int width, int height)
+    {
+        var (app, page) = Open(admin);
+        app.Resize(width, height);
+        int glyph = Golden.Painter().GlyphWidth;
+        UiButton[] buttons = [page.create, page.delete, page.role];
+        foreach (var button in buttons)
+            Assert.IsTrue(button.Bounds.Width - 16 >= button.Label.Length * glyph, $"{button.Label} gekappt bei {width}");
+        for (int index = 1; index < buttons.Length; index++)
+            Assert.IsTrue(buttons[index - 1].Bounds.X + buttons[index - 1].Bounds.Width < buttons[index].Bounds.X, "Knoepfe ueberlappen");
+        Assert.IsTrue(page.role.Bounds.X + page.role.Bounds.Width <= page.list.Bounds.X + page.list.Bounds.Width, "Knopf ragt aus der Seite");
+    }
 }
