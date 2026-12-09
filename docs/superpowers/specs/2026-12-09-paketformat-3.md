@@ -67,9 +67,10 @@ verarbeitet es.
 `boot/kernel.elf` ist nur für `runtime=zehos-kernel-v1` ein gültiger Pfad. Für `runtime=linux-x64-v1` bleiben Pfade auf `usr/`, `lib/`, `etc/`
 beschränkt.
 
-Signatur: Das Manifest eines Kernelpakets wird **mit dem Kernelupdate-Schlüssel** signiert und geprüft (`ManifestSignature`), nicht mit dem
-Paketschlüssel (Entscheidung E2). Im Katalog steht das Paket wie jedes andere; der Katalog selbst bleibt mit dem Paketschlüssel signiert. Ein
-gestohlener Paketschlüssel kann damit einen Kernel anbieten, aber keinen gültigen liefern.
+Signatur: Ein Kernelpaket trägt **zwei** Signaturen über dieselben Manifestbytes. `manifest.sig` ist wie bei jedem Paket mit dem
+Paketschlüssel erzeugt, damit Katalog und Repository einheitlich bleiben. `update.sig` ist mit dem **Kernelupdate-Schlüssel** erzeugt
+(`ManifestSignature`, Entscheidung E2); nur sie entscheidet, ob der Kernel installiert wird. Ein gestohlener Paketschlüssel kann damit einen
+Kernel anbieten, aber keinen gültigen liefern.
 
 Verhalten im Bestand: `PackageStore2.Stage` und `Activate` lehnen `runtime=zehos-kernel-v1` ab, Text
 `Kernelpakete installiert nur das Kernelupdate (update), nicht pkg.`
