@@ -835,4 +835,226 @@ public sealed class UiTests
         box.Draw(new PixelSurface(100, 30, pixels), new UiPainter(new byte[4096], 8, 16), 0, 0, false);
         Assert.AreNotEqual(UiPainter.Muted, pixels[row * 100 + 6 + 1 * 8 + 1]);
     }
+    // Bedienbarkeit F8: Rueckgaengig und Wiederholen im Textpuffer; Strg+Z (21) und Strg+Y (44) im Panel.
+    private static TextBuffer UndoBuffer(int length = 100) => new(length, true, undo: true);
+
+    private static void Type(TextBuffer buffer, string text)
+    {
+        foreach (char character in text)
+            buffer.Handle(character == '\n' ? Key(PhysicalKey.Enter) : new(InputEventType.Text, Character: character));
+    }
+
+    [TestMethod]
+    public void Undo_RestoresTextAndCursor()
+    {
+        var buffer = UndoBuffer();
+        buffer.SetText("abc");
+        buffer.MoveTo(1);
+        buffer.Handle(Key(PhysicalKey.Delete));
+        Assert.AreEqual("ac", buffer.Text);
+        Assert.IsTrue(buffer.Undo());
+        Assert.AreEqual("abc", buffer.Text);
+        Assert.AreEqual(1, buffer.Cursor);
+        Assert.IsFalse(buffer.HasSelection);
+        Assert.IsFalse(buffer.CanUndo);
+    }
+
+    [TestMethod]
+    public void Redo_ReappliesStep()
+    {
+        var buffer = UndoBuffer();
+        buffer.SetText("abc");
+        buffer.Handle(Key(PhysicalKey.Backspace));
+        Assert.IsTrue(buffer.Undo());
+        Assert.IsTrue(buffer.CanRedo);
+        Assert.IsTrue(buffer.Redo());
+        Assert.AreEqual("ab", buffer.Text);
+        Assert.AreEqual(2, buffer.Cursor);
+        Assert.IsFalse(buffer.CanRedo);
+        Assert.IsTrue(buffer.Undo());
+        Assert.AreEqual("abc", buffer.Text);
+    }
+
+    [TestMethod]
+    public void Typing_Word_IsOneStep()
+    {
+        var buffer = UndoBuffer();
+        Type(buffer, "Hallo");
+        Assert.IsTrue(buffer.Undo());
+        Assert.AreEqual("", buffer.Text);
+        Assert.IsFalse(buffer.CanUndo);
+        Assert.IsTrue(buffer.Redo());
+        Assert.AreEqual("Hallo", buffer.Text);
+        Assert.AreEqual(5, buffer.Cursor);
+    }
+
+    [TestMethod]
+    public void Typing_AfterSpace_StartsNewStep()
+    {
+        var buffer = UndoBuffer();
+        Type(buffer, "Hallo Welt\nneu");
+        Assert.IsTrue(buffer.Undo());
+        Assert.AreEqual("Hallo Welt\n", buffer.Text);
+        Assert.IsTrue(buffer.Undo());
+        Assert.AreEqual("Hallo ", buffer.Text);
+        Assert.IsTrue(buffer.Undo());
+        Assert.AreEqual("", buffer.Text);
+        Assert.IsFalse(buffer.Undo());
+    }
+
+    [TestMethod]
+    public void Typing_AfterCursorJump_StartsNewStep()
+    {
+        var buffer = UndoBuffer();
+        Type(buffer, "ab");
+        buffer.Handle(Key(PhysicalKey.Left));
+        buffer.Handle(Key(PhysicalKey.Right));
+        Type(buffer, "cd");
+        Assert.IsTrue(buffer.Undo());
+        Assert.AreEqual("ab", buffer.Text);
+        Assert.AreEqual(2, buffer.Cursor);
+    }
+
+    [TestMethod]
+    public void Undo_OfSelectionReplace_RestoresSelection()
+    {
+        var buffer = UndoBuffer();
+        buffer.SetText("abcdef");
+        buffer.Select(1, 4);
+        buffer.Handle(new(InputEventType.Text, Character: 'X'));
+        Type(buffer, "Y");
+        Assert.AreEqual("aXYef", buffer.Text);
+        Assert.IsTrue(buffer.Undo());
+        Assert.AreEqual("abcdef", buffer.Text);
+        Assert.AreEqual((1, 3), buffer.Selection);
+        Assert.AreEqual(4, buffer.Cursor);
+        Assert.IsTrue(buffer.Insert("12"));
+        Assert.AreEqual("a12ef", buffer.Text);
+        Assert.IsTrue(buffer.Undo());
+        Assert.AreEqual("abcdef", buffer.Text);
+        Assert.AreEqual((1, 3), buffer.Selection);
+    }
+
+    [TestMethod]
+    public void NewEdit_ClearsRedo()
+    {
+        var buffer = UndoBuffer();
+        Type(buffer, "ab ");
+        Type(buffer, "cd");
+        Assert.IsTrue(buffer.Undo());
+        Type(buffer, "x");
+        Assert.IsFalse(buffer.CanRedo);
+        Assert.IsFalse(buffer.Redo());
+        Assert.AreEqual("ab x", buffer.Text);
+    }
+
+    [TestMethod]
+    public void SetText_ClearsBothStacks()
+    {
+        var buffer = UndoBuffer();
+        Type(buffer, "ab cd");
+        Assert.IsTrue(buffer.Undo());
+        buffer.SetText("neu");
+        Assert.IsFalse(buffer.CanUndo);
+        Assert.IsFalse(buffer.CanRedo);
+        Assert.IsFalse(buffer.Undo());
+        Assert.AreEqual("neu", buffer.Text);
+    }
+
+    [TestMethod]
+    public void StepLimit_DropsOldest()
+    {
+        var buffer = UndoBuffer(1000);
+        for (int index = 0; index <= TextBuffer.MaximumUndoSteps; index++)
+        {
+            buffer.Handle(Key(PhysicalKey.Left));
+            buffer.Handle(new(InputEventType.Text, Character: 'a'));
+        }
+        Assert.AreEqual(257, buffer.Length);
+        int steps = 0;
+        while (buffer.Undo()) steps++;
+        Assert.AreEqual(256, steps);
+        Assert.AreEqual("a", buffer.Text);
+    }
+
+    [TestMethod]
+    public void CharacterLimit_DropsOldest()
+    {
+        var buffer = new TextBuffer(400000, true, undo: true);
+        string block = new('x', 100000);
+        for (int index = 0; index < 3; index++)
+        {
+            Assert.IsTrue(buffer.Insert(block));
+            buffer.MoveTo(0);
+        }
+        // Drei Schritte zu je 100.000 Zeichen ueberschreiten 262.144; der erste faellt weg.
+        Assert.IsTrue(buffer.Undo());
+        Assert.IsTrue(buffer.Undo());
+        Assert.IsFalse(buffer.Undo());
+        Assert.AreEqual(100000, buffer.Length);
+    }
+
+    [TestMethod]
+    public void Undo_OnEmptyStack_ReturnsFalse()
+    {
+        var buffer = UndoBuffer();
+        int revision = buffer.Revision;
+        Assert.IsFalse(buffer.CanUndo);
+        Assert.IsFalse(buffer.Undo());
+        Assert.IsFalse(buffer.Redo());
+        Assert.AreEqual(revision, buffer.Revision);
+    }
+
+    [TestMethod]
+    public void LineEditor_HasNoUndoStack()
+    {
+        // LineEditor und Terminalsuche bauen den Puffer ohne undo (FE9): Aenderungen hinterlassen keinen Schritt.
+        var buffer = new TextBuffer(20);
+        Type(buffer, "ab cd");
+        buffer.Handle(Key(PhysicalKey.Backspace));
+        Assert.IsFalse(buffer.CanUndo);
+        Assert.IsFalse(buffer.Undo());
+        Assert.AreEqual("ab c", buffer.Text);
+        // Der Puffer im LineEditor selbst: nach Eingabe kein Schritt.
+        var editor = new LineEditor();
+        foreach (char character in "ls") editor.Handle(new(InputEventType.Text, Character: character), out _);
+        var field = typeof(LineEditor).GetField("text", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        var inner = (TextBuffer)field!.GetValue(editor)!;
+        Assert.AreEqual("ls", inner.Text);
+        Assert.IsFalse(inner.CanUndo);
+    }
+
+    [TestMethod]
+    public void CtrlZ_CtrlY_InPanel_UndoAndRedo_CutAndPaste()
+    {
+        DesktopClipboard.Clear();
+        var panel = new UiPanel(); var box = new UiTextBox(40, true); panel.Add(box);
+        box.SetText("eins zwei");
+        Control(panel, 30);
+        Control(panel, 45);
+        Assert.AreEqual("", box.Text);
+        Control(panel, 21);
+        Assert.AreEqual("eins zwei", box.Text);
+        Assert.IsTrue(box.HasSelection);
+        Control(panel, 44);
+        Assert.AreEqual("", box.Text);
+        Control(panel, 47);
+        Assert.AreEqual("eins zwei", box.Text);
+        Control(panel, 21);
+        Assert.AreEqual("", box.Text);
+        // Ohne Strg sind 21 und 44 normale Tasten und loesen nichts aus.
+        panel.Handle(new(InputEventType.KeyDown, KeyCode: 21, IsTextKey: true));
+        Assert.AreEqual("", box.Text);
+        Assert.IsTrue(box.Revision > 0);
+    }
+
+    [TestMethod]
+    public void ReadOnly_CtrlZ_DoesNothing()
+    {
+        var panel = new UiPanel(); var box = new UiTextBox(20, readOnly: true); panel.Add(box);
+        box.SetText("fest");
+        Control(panel, 21);
+        Control(panel, 44);
+        Assert.AreEqual("fest", box.Text);
+    }
 }

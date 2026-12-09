@@ -8,7 +8,7 @@ namespace ProjektZeh.UI;
 
 internal sealed class UiTextBox(int maximumLength, bool multiline = false, bool readOnly = false, UiPainter? painter = null) : UiControl
 {
-    private readonly TextBuffer buffer = new(maximumLength, multiline);
+    private readonly TextBuffer buffer = new(maximumLength, multiline, undo: true);
     private readonly List<int> rows = [0];
     private int revision = -1;
     private int columns;
@@ -85,6 +85,18 @@ internal sealed class UiTextBox(int maximumLength, bool multiline = false, bool 
         if (readOnly) return;
         string clip = DesktopClipboard.Text;
         if (clip.Length > 0 && buffer.Insert(clip)) followCursor = true;
+    }
+
+    /// <summary>Strg+Z (F8): nimmt den letzten Schritt zurueck, auch Ausschneiden und Einfuegen; nichts bei readOnly.</summary>
+    public void Undo()
+    {
+        if (!readOnly && buffer.Undo()) followCursor = true;
+    }
+
+    /// <summary>Strg+Y (F8); nichts bei readOnly.</summary>
+    public void Redo()
+    {
+        if (!readOnly && buffer.Redo()) followCursor = true;
     }
 
     public void SetText(string value)

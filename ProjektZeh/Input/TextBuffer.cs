@@ -1,10 +1,32 @@
 using System;
+using System.Collections.Generic;
 using System.Text;
 
 namespace ProjektZeh.Input;
 
-internal sealed class TextBuffer(int maximumLength, bool multiline = false)
+/// <param name="undo">Fuehrt Rueckgaengig/Wiederholen (Bedienbarkeit F8). UiTextBox setzt es, LineEditor und Terminalsuche nicht (FE9).</param>
+internal sealed class TextBuffer(int maximumLength, bool multiline = false, bool undo = false)
 {
+    // Rueckgaengig (F8): Jede Aenderung ist ein Ersetzen an einer Stelle (Markierung oder Zeichen weg, Neues hinein). Ein Schritt haelt
+    // Stelle, entfernten und eingefuegten Text sowie Cursor und Anker davor. Die Grenzen zaehlen Schritte und Zeichen im Rueckgaengig-Stapel;
+    // der aelteste Schritt faellt zuerst. Der Wiederholen-Stapel entsteht nur aus diesem und wird bei jeder neuen Aenderung geleert. Ein Schritt ist hoechstens 2 x 65.536 Zeichen gross und passt deshalb immer.
+    public const int MaximumUndoSteps = 256, MaximumUndoCharacters = 262144;
+    // Getippte Zeichen haengen an den letzten Schritt, damit ein Wort ein Schritt ist; ab dieser Laenge beginnt trotzdem ein neuer,
+    // sonst kopierte eine gehaltene Taste den wachsenden Schritt bei jedem Zeichen (quadratisch).
+    private const int MaximumTypingStep = 256;
+    private sealed record Step(int Start, string Removed, string Inserted, int CursorBefore, int AnchorBefore)
+    {
+        public int Characters => Removed.Length + Inserted.Length;
+    }
+    // Erst bei der ersten Aenderung angelegt: viele Textfelder werden nie bearbeitet.
+    private List<Step>? undoSteps;
+    private List<Step>? redoSteps;
+    private int undoCharacters;
+    // Wahr direkt nach einem getippten Zeichen; jede Cursorbewegung, Markierung oder andere Aenderung beendet das Zusammenfassen.
+    private bool typing;
+    public bool CanUndo => undoSteps is { Count: > 0 };
+    public bool CanRedo => redoSteps is { Count: > 0 };
+
     private readonly StringBuilder text = new();
     private string? cached;
     public string Text => cached ??= text.ToString();
@@ -33,18 +55,21 @@ internal sealed class TextBuffer(int maximumLength, bool multiline = false)
     {
         this.anchor = Math.Clamp(anchor, 0, text.Length);
         Cursor = Math.Clamp(cursor, 0, text.Length);
+        typing = false;
     }
 
-    public void ClearSelection() => anchor = Cursor;
+    public void ClearSelection()
+    {
+        anchor = Cursor;
+        typing = false;
+    }
 
     /// <summary>true, wenn etwas entfernt wurde.</summary>
     public bool DeleteSelection()
     {
         var (start, length) = Selection;
         if (length == 0) return false;
-        text.Remove(start, length);
-        SetCursor(start);
-        Changed();
+        Replace(start, length, "", false);
         return true;
     }
 
@@ -54,9 +79,10 @@ internal sealed class TextBuffer(int maximumLength, bool multiline = false)
     public bool Insert(string value)
     {
         ArgumentNullException.ThrowIfNull(value);
-        bool removed = DeleteSelection();
-        int available = maximumLength - text.Length;
-        if (available <= 0 || value.Length == 0) return removed;
+        // Markierung und Einfuegen bilden einen Schritt; Platz wie bisher erst nach dem Entfernen der Markierung.
+        var (start, length) = Selection;
+        int available = maximumLength - text.Length + length;
+        if (available <= 0 || value.Length == 0) return DeleteSelection();
         var clean = new StringBuilder(Math.Min(value.Length, available));
         for (int index = 0; index < value.Length && clean.Length < available; index++)
         {
@@ -72,10 +98,8 @@ internal sealed class TextBuffer(int maximumLength, bool multiline = false)
         }
         // Ein am Rand halbiertes Ersatzpaar faellt ganz weg, sonst stuende ein einzelnes Surrogat im Text.
         if (clean.Length > 0 && char.IsHighSurrogate(clean[^1]) && clean.Length == available) clean.Length--;
-        if (clean.Length == 0) return removed;
-        text.Insert(Cursor, clean.ToString());
-        SetCursor(Cursor + clean.Length);
-        Changed();
+        if (clean.Length == 0) return DeleteSelection();
+        Replace(start, length, clean.ToString(), false);
         return true;
     }
 
@@ -86,7 +110,43 @@ internal sealed class TextBuffer(int maximumLength, bool multiline = false)
         text.Clear();
         text.Append(value);
         SetCursor(text.Length);
+        // Neuer Inhalt (Laden, Leeren): Schritte des alten Inhalts gelten nicht mehr.
+        undoSteps?.Clear();
+        redoSteps?.Clear();
+        undoCharacters = 0;
         Changed();
+    }
+
+    /// <summary>Nimmt den letzten Schritt zurueck und stellt Text, Cursor und Markierung davor her; false ohne Schritt.</summary>
+    public bool Undo()
+    {
+        if (!CanUndo) return false;
+        var step = undoSteps![^1];
+        undoSteps.RemoveAt(undoSteps.Count - 1);
+        (redoSteps ??= []).Add(step);
+        undoCharacters -= step.Characters;
+        text.Remove(step.Start, step.Inserted.Length);
+        text.Insert(step.Start, step.Removed);
+        Cursor = step.CursorBefore;
+        anchor = step.AnchorBefore;
+        typing = false;
+        Changed();
+        return true;
+    }
+
+    /// <summary>Wendet den zuletzt zurueckgenommenen Schritt erneut an; danach steht der Cursor hinter dem Eingefuegten.</summary>
+    public bool Redo()
+    {
+        if (!CanRedo) return false;
+        var step = redoSteps![^1];
+        redoSteps.RemoveAt(redoSteps.Count - 1);
+        undoSteps!.Add(step);
+        undoCharacters += step.Characters;
+        text.Remove(step.Start, step.Removed.Length);
+        text.Insert(step.Start, step.Inserted);
+        SetCursor(step.Start + step.Inserted.Length);
+        Changed();
+        return true;
     }
 
     /// <summary>Setzt den Cursor und hebt die Markierung auf.</summary>
@@ -115,10 +175,8 @@ internal sealed class TextBuffer(int maximumLength, bool multiline = false)
         switch (key)
         {
             case PhysicalKey.Enter when multiline: return Insert('\n');
-            case PhysicalKey.Backspace when Cursor > 0:
-                text.Remove(Cursor - 1, 1); SetCursor(Cursor - 1); Changed(); return true;
-            case PhysicalKey.Delete when Cursor < text.Length:
-                text.Remove(Cursor, 1); Changed(); return true;
+            case PhysicalKey.Backspace when Cursor > 0: Replace(Cursor - 1, 1, "", false); return true;
+            case PhysicalKey.Delete when Cursor < text.Length: Replace(Cursor, 1, "", false); return true;
             case PhysicalKey.Left when Cursor > 0: SetCursor(Cursor - 1, extend); return true;
             case PhysicalKey.Right when Cursor < text.Length: SetCursor(Cursor + 1, extend); return true;
             case PhysicalKey.Home: SetCursor(LineStart(Cursor), extend); return true;
@@ -140,12 +198,48 @@ internal sealed class TextBuffer(int maximumLength, bool multiline = false)
 
     private bool Insert(char value)
     {
-        if (HasSelection) DeleteSelection();
-        if (text.Length == maximumLength) return false;
-        text.Insert(Cursor, value);
-        SetCursor(Cursor + 1);
-        Changed();
+        var (start, length) = Selection;
+        if (length == 0 && text.Length == maximumLength) return false;
+        Replace(start, length, value.ToString(), true);
         return true;
+    }
+
+    // Einziger Weg fuer Aenderungen durch Eingabe: ersetzt length Zeichen ab start, setzt den Cursor hinter das Eingefuegte und
+    // haelt den Schritt fest. typed: ein getipptes Zeichen; ohne Markierung darf es an einen vorigen getippten Schritt anschliessen, mit
+    // Markierung beginnt es einen Schritt, an den die folgenden Zeichen anschliessen (Markierung ueberschreiben ist ein Schritt).
+    private void Replace(int start, int length, string value, bool typed)
+    {
+        if (undo) Record(start, length > 0 ? text.ToString(start, length) : "", value, typed);
+        text.Remove(start, length);
+        text.Insert(start, value);
+        SetCursor(start + value.Length);
+        typing = undo && typed;
+        Changed();
+    }
+
+    private void Record(int start, string removed, string inserted, bool typed)
+    {
+        redoSteps?.Clear();
+        undoSteps ??= [];
+        // Weitertippen ohne Cursorsprung: anhaengen, solange der Schritt nicht mit Leerraum endet (das Leerzeichen gehoert noch zum Wort).
+        if (typed && typing && removed.Length == 0 && undoSteps.Count > 0 && undoSteps[^1] is { } last
+            && last.Start + last.Inserted.Length == start && last.Inserted.Length < MaximumTypingStep && !char.IsWhiteSpace(last.Inserted[^1]))
+        {
+            undoSteps[^1] = last with { Inserted = last.Inserted + inserted };
+            undoCharacters += inserted.Length;
+        }
+        else
+        {
+            var step = new Step(start, removed, inserted, Cursor, anchor);
+            undoSteps.Add(step);
+            undoCharacters += step.Characters;
+        }
+        // Der neueste Schritt bleibt immer.
+        while (undoSteps.Count > 1 && (undoSteps.Count > MaximumUndoSteps || undoCharacters > MaximumUndoCharacters))
+        {
+            undoCharacters -= undoSteps[0].Characters;
+            undoSteps.RemoveAt(0);
+        }
     }
 
     // Pfeil ohne Bewegung am Rand: Eine Markierung faellt ohne extend trotzdem weg (der Benutzer hat sie verlassen).
@@ -159,6 +253,7 @@ internal sealed class TextBuffer(int maximumLength, bool multiline = false)
     private void SetCursor(int position, bool extend = false)
     {
         Cursor = position;
+        typing = false;
         if (!extend) anchor = position;
     }
 
