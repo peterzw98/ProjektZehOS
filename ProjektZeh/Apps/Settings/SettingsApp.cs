@@ -33,7 +33,7 @@ internal sealed class SettingsApp : IApplication
         // Feste Reihenfolge der Seitenleiste (Vertrag S0); unsichtbare Seiten fehlen darin.
         all =
         [
-            new SystemPage(services),
+            new SystemPage(services, clock),
             new KontoPage(painter, services.Konto),
             new DisplayPage(preferences, display, clock),
             new PersonalizationPage(painter, preferences),
