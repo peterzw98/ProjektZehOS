@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using ProjektZeh.Apps;
 using ProjektZeh.Graphics;
 using ProjektZeh.Input;
 using ProjektZeh.UI;
@@ -348,5 +349,490 @@ public sealed class UiTests
         panel.Handle(new(InputEventType.PointerDown, X: 110, Y: 20, Button: PointerButtons.Left));
         Assert.AreEqual(100, slider.Value);
         Assert.AreEqual(0, changes.Count);
+    }
+
+    // Bedienbarkeit G7: Markierung im TextBuffer.
+    private static InputEvent Key(PhysicalKey key, bool isTextKey = false) => new(InputEventType.KeyDown, KeyCode: (byte)key, IsTextKey: isTextKey);
+
+    [TestMethod]
+    public void ShiftRight_ExtendsSelection()
+    {
+        var buffer = new TextBuffer(20);
+        buffer.SetText("abcd");
+        buffer.MoveTo(1);
+        Assert.IsTrue(buffer.Handle(Key(PhysicalKey.Right), extend: true));
+        Assert.IsTrue(buffer.Handle(Key(PhysicalKey.Right), extend: true));
+        Assert.AreEqual(1, buffer.Anchor);
+        Assert.AreEqual(3, buffer.Cursor);
+        Assert.AreEqual((1, 2), buffer.Selection);
+        Assert.AreEqual("bc", buffer.SelectedText);
+        Assert.IsTrue(buffer.Handle(Key(PhysicalKey.Home), extend: true));
+        Assert.AreEqual("a", buffer.SelectedText);
+        Assert.AreEqual(1, buffer.Anchor);
+        Assert.IsFalse(buffer.Handle(Key(PhysicalKey.Left), extend: true));
+        Assert.AreEqual("a", buffer.SelectedText);
+    }
+
+    [TestMethod]
+    public void Right_WithoutShift_ClearsSelection()
+    {
+        var buffer = new TextBuffer(20);
+        buffer.SetText("abcd");
+        buffer.Select(1, 2);
+        Assert.IsTrue(buffer.Handle(Key(PhysicalKey.Right)));
+        Assert.IsFalse(buffer.HasSelection);
+        Assert.AreEqual(2, buffer.Cursor);
+        Assert.AreEqual(buffer.Cursor, buffer.Anchor);
+        Assert.AreEqual("abcd", buffer.Text);
+    }
+
+    [TestMethod]
+    public void Type_ReplacesSelection()
+    {
+        var buffer = new TextBuffer(20);
+        buffer.SetText("abcd");
+        buffer.Select(3, 1);
+        Assert.IsTrue(buffer.Handle(new(InputEventType.Text, Character: 'X'), extend: true));
+        Assert.AreEqual("aXd", buffer.Text);
+        Assert.AreEqual(2, buffer.Cursor);
+        Assert.IsFalse(buffer.HasSelection);
+    }
+
+    [TestMethod]
+    public void Backspace_DeletesSelectionOnly()
+    {
+        var buffer = new TextBuffer(20, true);
+        buffer.SetText("abcdef");
+        buffer.Select(1, 3);
+        Assert.IsTrue(buffer.Handle(Key(PhysicalKey.Backspace)));
+        Assert.AreEqual("adef", buffer.Text);
+        Assert.AreEqual(1, buffer.Cursor);
+        buffer.Select(3, 1);
+        Assert.IsTrue(buffer.Handle(Key(PhysicalKey.Delete)));
+        Assert.AreEqual("af", buffer.Text);
+        Assert.AreEqual(1, buffer.Cursor);
+        buffer.Select(0, 1);
+        Assert.IsTrue(buffer.Handle(Key(PhysicalKey.Enter)));
+        Assert.AreEqual("\nf", buffer.Text);
+        Assert.AreEqual(1, buffer.Cursor);
+    }
+
+    [TestMethod]
+    public void Insert_ReplacesSelection_TruncatesAtMaximum()
+    {
+        var buffer = new TextBuffer(10);
+        buffer.SetText("12345678");
+        Assert.IsTrue(buffer.Insert("abcde"));
+        Assert.AreEqual("12345678ab", buffer.Text);
+        Assert.AreEqual(10, buffer.Cursor);
+        Assert.IsFalse(buffer.Insert("z"));
+        buffer.Select(0, 2);
+        Assert.IsTrue(buffer.Insert("xyz"));
+        Assert.AreEqual("xy345678ab", buffer.Text);
+        Assert.AreEqual(2, buffer.Cursor);
+        Assert.IsFalse(buffer.HasSelection);
+    }
+
+    [TestMethod]
+    public void Insert_SingleLine_DropsLineBreaks()
+    {
+        var single = new TextBuffer(20);
+        Assert.IsTrue(single.Insert("a\r\nb\nc\rd\te\u0001"));
+        Assert.AreEqual("a b c d e", single.Text);
+        var multi = new TextBuffer(20, true);
+        Assert.IsTrue(multi.Insert("a\r\nb\rc\td\u0001"));
+        Assert.AreEqual("a\nb\nc\td", multi.Text);
+    }
+
+    [TestMethod]
+    public void Select_ClampsToLength()
+    {
+        var buffer = new TextBuffer(20);
+        buffer.SetText("abc");
+        buffer.Select(-5, 99);
+        Assert.AreEqual(0, buffer.Anchor);
+        Assert.AreEqual(3, buffer.Cursor);
+        Assert.AreEqual("abc", buffer.SelectedText);
+        buffer.ClearSelection();
+        Assert.IsFalse(buffer.HasSelection);
+        Assert.AreEqual(3, buffer.Cursor);
+    }
+
+    [TestMethod]
+    public void SetText_ClearsSelection()
+    {
+        var buffer = new TextBuffer(20);
+        buffer.SetText("abc");
+        buffer.Select(0, 2);
+        buffer.SetText("xyz");
+        Assert.IsFalse(buffer.HasSelection);
+        Assert.AreEqual(3, buffer.Anchor);
+        Assert.AreEqual(3, buffer.Cursor);
+    }
+
+    [TestMethod]
+    public void MoveTo_ClearsSelection()
+    {
+        var buffer = new TextBuffer(20);
+        buffer.SetText("abc");
+        buffer.Select(0, 2);
+        buffer.MoveTo(1);
+        Assert.IsFalse(buffer.HasSelection);
+        Assert.AreEqual(1, buffer.Anchor);
+    }
+
+    [TestMethod]
+    public void Left_WithSelection_GoesToSelectionStart()
+    {
+        var buffer = new TextBuffer(20);
+        buffer.SetText("abcd");
+        buffer.Select(1, 3);
+        Assert.IsTrue(buffer.Handle(Key(PhysicalKey.Left)));
+        Assert.AreEqual(1, buffer.Cursor);
+        Assert.IsFalse(buffer.HasSelection);
+        // Auch am Anfang des Textes hebt Links die Markierung auf.
+        buffer.Select(3, 0);
+        Assert.IsTrue(buffer.Handle(Key(PhysicalKey.Left)));
+        Assert.AreEqual(0, buffer.Cursor);
+        Assert.IsFalse(buffer.HasSelection);
+    }
+
+    [TestMethod]
+    public void Right_WithSelection_GoesToSelectionEnd()
+    {
+        var buffer = new TextBuffer(20);
+        buffer.SetText("abcd");
+        buffer.Select(3, 1);
+        Assert.IsTrue(buffer.Handle(Key(PhysicalKey.Right)));
+        Assert.AreEqual(3, buffer.Cursor);
+        Assert.IsFalse(buffer.HasSelection);
+    }
+
+    [TestMethod]
+    public void UpOnFirstLine_WithSelection_ClearsSelection()
+    {
+        var buffer = new TextBuffer(20, true);
+        buffer.SetText("ab\ncd");
+        buffer.Select(0, 1);
+        Assert.IsFalse(buffer.Handle(Key(PhysicalKey.Up), extend: true));
+        Assert.IsTrue(buffer.HasSelection);
+        Assert.IsTrue(buffer.Handle(Key(PhysicalKey.Up)));
+        Assert.IsFalse(buffer.HasSelection);
+        Assert.AreEqual(1, buffer.Cursor);
+        Assert.IsTrue(buffer.Handle(Key(PhysicalKey.Down), extend: true));
+        Assert.AreEqual("b\nc", buffer.SelectedText);
+    }
+
+    [TestMethod]
+    public void KeyDownWithIsTextKey_ChangesNothing()
+    {
+        var buffer = new TextBuffer(20);
+        buffer.SetText("abcd");
+        buffer.Select(1, 3);
+        int revision = buffer.Revision;
+        foreach (var key in new[] { PhysicalKey.Backspace, PhysicalKey.Delete, PhysicalKey.Left, PhysicalKey.Home, PhysicalKey.End })
+            Assert.IsFalse(buffer.Handle(Key(key, isTextKey: true), extend: true));
+        Assert.AreEqual("abcd", buffer.Text);
+        Assert.AreEqual((1, 2), buffer.Selection);
+        Assert.AreEqual(revision, buffer.Revision);
+    }
+
+    // Bedienbarkeit G7: Markieren und Zwischenablage im Textfeld. Strg+Buchstabe kommt als KeyDown ohne Text an.
+    private static void Control(UiPanel panel, byte letter)
+    {
+        panel.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Control));
+        panel.Handle(new(InputEventType.KeyDown, KeyCode: letter));
+        panel.Handle(new(InputEventType.KeyUp, KeyCode: letter));
+        panel.Handle(new(InputEventType.KeyUp, KeyCode: (byte)PhysicalKey.Control));
+    }
+
+    private static void ShiftRight(UiPanel panel, int count)
+    {
+        panel.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.LeftShift));
+        for (int index = 0; index < count; index++) panel.Handle(Key(PhysicalKey.Right));
+        panel.Handle(new(InputEventType.KeyUp, KeyCode: (byte)PhysicalKey.LeftShift));
+    }
+
+    [TestMethod]
+    public void CtrlA_ThenType_ReplacesAll()
+    {
+        var panel = new UiPanel(); var box = new UiTextBox(20); panel.Add(box);
+        box.SetText("alt");
+        Control(panel, 30);
+        Assert.IsTrue(box.HasSelection);
+        Assert.AreEqual("alt", box.SelectedText);
+        panel.Handle(new(InputEventType.Text, Character: 'n'));
+        Assert.AreEqual("n", box.Text);
+        Assert.IsFalse(box.HasSelection);
+    }
+
+    [TestMethod]
+    public void CtrlC_KeyDownWithoutText_CopiesOnly()
+    {
+        DesktopClipboard.Clear();
+        var panel = new UiPanel(); var box = new UiTextBox(20); panel.Add(box);
+        box.SetText("alt");
+        Control(panel, 30);
+        Control(panel, 46);
+        Assert.AreEqual("alt", DesktopClipboard.Text);
+        Assert.AreEqual("alt", box.Text);
+        Assert.AreEqual("alt", box.SelectedText);
+        DesktopClipboard.Clear();
+    }
+
+    [TestMethod]
+    public void ShiftDown_InWrappedText_ExtendsSelection()
+    {
+        var panel = new UiPanel();
+        var box = new UiTextBox(40, true) { Bounds = new(0, 0, 60, 80) };
+        panel.Add(box);
+        box.SetText("abcdefghij");
+        box.Draw(new PixelSurface(60, 80, new int[4800]), new UiPainter(new byte[4096], 8, 16), 0, 0, true);
+        panel.Handle(Key(PhysicalKey.Right));
+        panel.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.RightShift));
+        panel.Handle(Key(PhysicalKey.Down));
+        Assert.AreEqual("bcdefg", box.SelectedText);
+        Assert.AreEqual(7, box.Cursor);
+        panel.Handle(new(InputEventType.KeyUp, KeyCode: (byte)PhysicalKey.RightShift));
+        panel.Handle(Key(PhysicalKey.Up));
+        Assert.IsFalse(box.HasSelection);
+        Assert.AreEqual(1, box.Cursor);
+    }
+
+    [TestMethod]
+    public void ReadOnly_CtrlA_SelectsAll()
+    {
+        var panel = new UiPanel(); var box = new UiTextBox(100, true, true); panel.Add(box);
+        box.SetText("Zeile 1\nZeile 2");
+        Control(panel, 30);
+        Assert.AreEqual("Zeile 1\nZeile 2", box.SelectedText);
+        panel.Handle(new(InputEventType.Text, Character: 'x'));
+        panel.Handle(Key(PhysicalKey.Backspace));
+        Assert.AreEqual("Zeile 1\nZeile 2", box.Text);
+    }
+
+    [TestMethod]
+    public void Drag_SelectsRange()
+    {
+        var panel = new UiPanel();
+        var box = new UiTextBox(20) { Bounds = new(0, 0, 200, 30) };
+        panel.Add(box);
+        box.SetText("hallo welt");
+        panel.Handle(new(InputEventType.PointerDown, X: 6 + 2 * 8, Y: 10, Button: PointerButtons.Left));
+        panel.Handle(new(InputEventType.PointerMove, X: 6 + 7 * 8, Y: 10));
+        panel.Handle(new(InputEventType.PointerUp, X: 6 + 7 * 8, Y: 10, Button: PointerButtons.Left));
+        Assert.AreEqual("llo w", box.SelectedText);
+        Assert.AreEqual(7, box.Cursor);
+        // Nach dem Loslassen bewegt der Zeiger die Markierung nicht mehr.
+        box.Handle(new(InputEventType.PointerMove, X: 6 + 9 * 8, Y: 10));
+        Assert.AreEqual("llo w", box.SelectedText);
+        // Ziehen ueber den rechten Rand klemmt auf das Textende.
+        panel.Handle(new(InputEventType.PointerDown, X: 6, Y: 10, Button: PointerButtons.Left));
+        panel.Handle(new(InputEventType.PointerMove, X: 400, Y: 10));
+        Assert.AreEqual("hallo welt", box.SelectedText);
+    }
+
+    [TestMethod]
+    public void Drag_InScrolledSingleLine_KeepsTextUnderPointer()
+    {
+        // Review G7: Die waagrechte Verschiebung wurde bei jedem Zeichnen aus dem Cursor neu berechnet; ein stillstehender Zeiger
+        // markierte dadurch Bild fuer Bild weiter nach links (vorher: Cursor 5, markiert "56789abcdefghijklmno").
+        var panel = new UiPanel();
+        var box = new UiTextBox(40) { Bounds = new(0, 0, 100, 30) };
+        panel.Add(box);
+        box.SetText("0123456789abcdefghijklmnopqrst");
+        panel.Handle(Key(PhysicalKey.End));
+        var surface = new PixelSurface(100, 30, new int[3000]);
+        var painter = new UiPainter(new byte[4096], 8, 16);
+        box.Draw(surface, painter, 0, 0, true);
+        int x = 6 + 5 * 8 + 1;
+        panel.Handle(new(InputEventType.PointerDown, X: x, Y: 10, Button: PointerButtons.Left));
+        Assert.AreEqual(25, box.Cursor);
+        for (int frame = 0; frame < 5; frame++)
+        {
+            box.Draw(surface, painter, 0, 0, true);
+            panel.Handle(new(InputEventType.PointerMove, X: x, Y: 10));
+        }
+        Assert.AreEqual(25, box.Cursor);
+        Assert.IsFalse(box.HasSelection);
+        // Links ueber den Rand rollt das Feld je Zeigerbewegung um ein Zeichen nach.
+        panel.Handle(new(InputEventType.PointerMove, X: -5, Y: 10));
+        box.Draw(surface, painter, 0, 0, true);
+        panel.Handle(new(InputEventType.PointerMove, X: -5, Y: 10));
+        Assert.AreEqual(18, box.Cursor);
+        Assert.AreEqual("ijklmno", box.SelectedText);
+        panel.Handle(new(InputEventType.PointerUp, X: -5, Y: 10, Button: PointerButtons.Left));
+    }
+
+    [TestMethod]
+    public void ShiftHeld_WhileFocusing_ExtendsInNewField()
+    {
+        var panel = new UiPanel();
+        var first = new UiTextBox(20) { Bounds = new(0, 0, 200, 30) };
+        var second = new UiTextBox(20) { Bounds = new(0, 40, 200, 30) };
+        panel.Add(first);
+        panel.Add(second);
+        first.SetText("eins");
+        second.SetText("zwei");
+        // Klick bei gehaltener Umschalttaste in das zweite Feld.
+        panel.Handle(Key(PhysicalKey.LeftShift));
+        panel.Handle(new(InputEventType.PointerDown, X: 6 + 1, Y: 50, Button: PointerButtons.Left));
+        panel.Handle(new(InputEventType.PointerUp, X: 6 + 1, Y: 50, Button: PointerButtons.Left));
+        panel.Handle(Key(PhysicalKey.Right));
+        Assert.AreEqual("z", second.SelectedText);
+        // Umschalt+Tab zurueck in das erste Feld, Umschalt bleibt gehalten.
+        panel.Handle(Key(PhysicalKey.Tab));
+        Assert.IsTrue(first.Focused);
+        panel.Handle(Key(PhysicalKey.Right));
+        Assert.AreEqual("e", first.SelectedText);
+        panel.Handle(new(InputEventType.KeyUp, KeyCode: (byte)PhysicalKey.LeftShift));
+        panel.Handle(Key(PhysicalKey.Right));
+        Assert.IsFalse(first.HasSelection);
+    }
+
+    [TestMethod]
+    public void DoubleClick_SelectsWord()
+    {
+        long now = 1000;
+        var box = new UiTextBox(20) { Bounds = new(0, 0, 200, 30), GetMilliseconds = () => now };
+        box.SetText("hallo welt_2 x");
+        var click = new InputEvent(InputEventType.PointerDown, X: 6 + 8 * 8, Y: 10, Button: PointerButtons.Left);
+        box.Handle(click);
+        box.Handle(click with { Type = InputEventType.PointerUp });
+        now += 300;
+        box.Handle(click);
+        Assert.AreEqual("welt_2", box.SelectedText);
+        // Ein dritter Klick zaehlt wieder als einfacher Klick.
+        now += 100;
+        box.Handle(click);
+        Assert.IsFalse(box.HasSelection);
+        // Zu langsam: kein Doppelklick.
+        now += 451;
+        box.Handle(click);
+        Assert.IsFalse(box.HasSelection);
+        // Maskiert markiert der Doppelklick alles, damit keine Wortgrenze sichtbar wird.
+        box.Masked = true;
+        now += 1000;
+        box.Handle(click);
+        now += 10;
+        box.Handle(click);
+        Assert.AreEqual("hallo welt_2 x", box.SelectedText);
+    }
+
+    [TestMethod]
+    public void Copy_PutsSelectionIntoClipboard()
+    {
+        DesktopClipboard.Text = "vorher";
+        var panel = new UiPanel(); var box = new UiTextBox(20); panel.Add(box);
+        box.SetText("alt");
+        box.Copy();
+        Assert.AreEqual("vorher", DesktopClipboard.Text, "ohne Markierung bleibt die Ablage");
+        ShiftRight(panel, 2);
+        box.Copy();
+        Assert.AreEqual("al", DesktopClipboard.Text);
+        Assert.AreEqual("alt", box.Text);
+        DesktopClipboard.Clear();
+    }
+
+    [TestMethod]
+    public void Cut_RemovesAndCopies()
+    {
+        DesktopClipboard.Clear();
+        var panel = new UiPanel(); var box = new UiTextBox(20); panel.Add(box);
+        box.SetText("alt");
+        ShiftRight(panel, 2);
+        Control(panel, 45);
+        Assert.AreEqual("al", DesktopClipboard.Text);
+        Assert.AreEqual("t", box.Text);
+        Assert.AreEqual(0, box.Cursor);
+        DesktopClipboard.Clear();
+    }
+
+    [TestMethod]
+    public void Paste_InsertsAtCursor()
+    {
+        DesktopClipboard.Text = "XY";
+        var panel = new UiPanel(); var box = new UiTextBox(20); panel.Add(box);
+        box.SetText("ab");
+        panel.Handle(Key(PhysicalKey.Right));
+        Control(panel, 47);
+        Assert.AreEqual("aXYb", box.Text);
+        Assert.AreEqual(3, box.Cursor);
+        // Markierung wird ersetzt, Zeilenumbrueche werden im einzeiligen Feld zu Leerzeichen.
+        DesktopClipboard.Text = "1\n2";
+        Control(panel, 30);
+        Control(panel, 47);
+        Assert.AreEqual("1 2", box.Text);
+        // Leere Ablage aendert nichts, auch keine Markierung.
+        DesktopClipboard.Clear();
+        Control(panel, 30);
+        Control(panel, 47);
+        Assert.AreEqual("1 2", box.Text);
+        Assert.IsTrue(box.HasSelection);
+    }
+
+    [TestMethod]
+    public void Masked_CopyAndCut_LeaveClipboardUntouched()
+    {
+        DesktopClipboard.Text = "vorher";
+        var panel = new UiPanel(); var box = new UiTextBox(20) { Masked = true }; panel.Add(box);
+        box.SetText("geheim");
+        Control(panel, 30);
+        Control(panel, 46);
+        Control(panel, 45);
+        Assert.AreEqual("vorher", DesktopClipboard.Text);
+        Assert.AreEqual("geheim", box.Text);
+        DesktopClipboard.Clear();
+    }
+
+    [TestMethod]
+    public void ReadOnly_CutAndPaste_DoNothing_CopyWorks()
+    {
+        DesktopClipboard.Text = "neu";
+        var box = new UiTextBox(100, true, true);
+        box.SetText("Vorschau");
+        box.SelectAll();
+        box.Cut();
+        Assert.AreEqual("neu", DesktopClipboard.Text);
+        Assert.AreEqual("Vorschau", box.Text);
+        box.Paste();
+        Assert.AreEqual("Vorschau", box.Text);
+        box.Copy();
+        Assert.AreEqual("Vorschau", DesktopClipboard.Text);
+        DesktopClipboard.Clear();
+    }
+
+    [TestMethod]
+    public void Paste_LongerThanMaximum_Truncates()
+    {
+        DesktopClipboard.Text = "abcdefgh";
+        var box = new UiTextBox(5);
+        box.SetText("1");
+        box.Paste();
+        Assert.AreEqual("abcd1", box.Text);
+        Assert.AreEqual(4, box.Cursor);
+        DesktopClipboard.Clear();
+    }
+
+    [TestMethod]
+    public void PartialSelection_HighlightsOnlySelectedColumns()
+    {
+        var panel = new UiPanel();
+        var box = new UiTextBox(20) { Bounds = new(0, 0, 100, 30) };
+        panel.Add(box);
+        box.SetText("abcdef");
+        panel.Handle(Key(PhysicalKey.Right));
+        ShiftRight(panel, 2);
+        int[] pixels = new int[100 * 30];
+        box.Draw(new PixelSurface(100, 30, pixels), new UiPainter(new byte[4096], 8, 16), 0, 0, true);
+        int row = 6 + 8;
+        Assert.AreNotEqual(UiPainter.Muted, pixels[row * 100 + 6 + 0 * 8 + 1]);
+        Assert.AreEqual(UiPainter.Muted, pixels[row * 100 + 6 + 1 * 8 + 1]);
+        Assert.AreEqual(UiPainter.Muted, pixels[row * 100 + 6 + 2 * 8 + 7]);
+        Assert.AreNotEqual(UiPainter.Muted, pixels[row * 100 + 6 + 3 * 8 + 1]);
+        // Ohne Fokus des Fensters bleibt die Markierung unsichtbar, wie das fruehere Alles-Markieren.
+        Array.Clear(pixels);
+        box.Draw(new PixelSurface(100, 30, pixels), new UiPainter(new byte[4096], 8, 16), 0, 0, false);
+        Assert.AreNotEqual(UiPainter.Muted, pixels[row * 100 + 6 + 1 * 8 + 1]);
     }
 }

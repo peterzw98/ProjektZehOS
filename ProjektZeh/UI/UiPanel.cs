@@ -36,6 +36,8 @@ internal sealed class UiPanel
         if (Focused != null) { Focused.Handle(new(InputEventType.Reset)); Focused.Focused = false; }
         Focused = item;
         if (item != null) item.Focused = true;
+        // Gehaltenes Umschalt gilt auch im neuen Feld (Umschalt+Tab, Klick mit Umschalt), sonst erweitert erst ein erneutes Druecken.
+        if (item is UiTextBox box) box.SetShift(leftShift, rightShift);
     }
 
     public void Handle(InputEvent value)
@@ -64,9 +66,16 @@ internal sealed class UiPanel
                 }
                 return;
             }
-            if (control && down && value.KeyCode == 30 && Focused is UiTextBox box)
+            // Strg+Buchstabe liefert nur KeyDown ohne Textzeichen (Befund G7); Scancodes A=30, C=46, X=45, V=47.
+            if (control && down && Focused is UiTextBox box && value.KeyCode is 30 or 45 or 46 or 47)
             {
-                box.SelectAll();
+                switch (value.KeyCode)
+                {
+                    case 30: box.SelectAll(); break;
+                    case 46: box.Copy(); break;
+                    case 45: box.Cut(); break;
+                    default: box.Paste(); break;
+                }
                 return;
             }
         }
