@@ -153,6 +153,7 @@
     <Compile Include="..\ProjektZeh\Storage\Virtual\SystemInfoSnapshot.cs" Link="Storage\Virtual\SystemInfoSnapshot.cs" />
     <Compile Include="..\ProjektZeh\Storage\Virtual\DeviceFileSystem.cs" Link="Storage\Virtual\DeviceFileSystem.cs" />
     <Compile Include="..\ProjektZeh\Storage\Virtual\VirtualTree.cs" Link="Storage\Virtual\VirtualTree.cs" />
+    <Compile Include="..\ProjektZeh\Storage\Virtual\HandbookFiles.cs" Link="Storage\Virtual\HandbookFiles.cs" />
     <Compile Include="..\ProjektZeh\Storage\SystemPaths.cs" Link="Storage\SystemPaths.cs" />
     <Compile Include="..\ProjektZeh\Storage\RootPowerSequence.cs" Link="Storage\RootPowerSequence.cs" />
     <Compile Include="..\ProjektZeh\Storage\AppStorageGate.cs" Link="Storage\AppStorageGate.cs" />
@@ -177,6 +178,8 @@
     <Compile Include="..\ProjektZeh\Audio\AudioService.cs" Link="Audio\AudioService.cs" />
     <!-- Dasselbe Wurzelbundle wie im Kernel, damit TlsRoots.Load auf dem Host die ausgelieferte Datei liest. -->
     <EmbeddedResource Include="..\ProjektZeh\ThirdParty\CosmosHttp\cacert.pem" LogicalName="ZehOS.TlsRoots" Link="ThirdParty\cacert.pem" />
+    <EmbeddedResource Include="..\docs\handbuch\BEDIENUNG.md" LogicalName="ZehOS.Handbook.bedienung.md" Link="Handbook\BEDIENUNG.md" />
+    <EmbeddedResource Include="..\docs\handbuch\APPS.md" LogicalName="ZehOS.Handbook.apps.md" Link="Handbook\APPS.md" />
     <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
   </ItemGroup>
 </Project>

@@ -48,3 +48,9 @@ git -C "$tmp" apply --include='UI/ZehOS/ChromeHistoryRules.h' "$here/../../patch
 "$cxx" -std=c++20 -O2 -Wall -Wextra -Werror -I"$tmp/UI/ZehOS" "$here/test-history.cpp" -o "$tmp/test-history"
 "$tmp/test-history"
 python3 "$here/test-history-prune.py" "$tmp/test-history"
+# #1029: Eingabepuffer des Frontends (InputBatch.h aus Patch 20) mit dem zehos.h aus pkgs/libzehos.
+git -C "$tmp" apply --include='UI/ZehOS/InputBatch.h' "$here/../../patches/ui-zehos-20-eingabe-rueckstau.patch"
+mkdir -p "$tmp/include/zehos"
+cp "$here/../../../libzehos/zehos.h" "$tmp/include/zehos/zehos.h"
+"$cxx" -std=c++20 -O2 -Wall -Wextra -Werror -I"$tmp/UI/ZehOS" -I"$tmp/include" "$here/test-input.cpp" -o "$tmp/test-input"
+"$tmp/test-input"

@@ -811,6 +811,19 @@ public sealed class LinuxOomTests
     }
 
     [TestMethod]
+    public void ExitGroupSendsThreadsOutBeforeItWakesThem()
+    {
+        LinuxUserProcess process = Root();
+        bool? awake = null;
+        process.OnExit = _ => awake = process.IsAborted;
+
+        var a = new SyscallArgs { Number = LinuxSyscalls.ExitGroup };
+        _ = LinuxSyscalls.Dispatch(ref a, process);
+        Assert.AreEqual((bool?)false, awake, "#990: geweckte Threads riefen poll und futex im Ring 3 sonst gleich wieder auf");
+        Assert.IsTrue(process.IsAborted);
+    }
+
+    [TestMethod]
     public void ProcessLimitEndsNobodyElse()
     {
         LinuxUserProcess root = Root(maxBytes: 8 * Page);

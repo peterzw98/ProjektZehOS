@@ -187,7 +187,7 @@ internal sealed class CosmosNetworkService : INetworkService
             // Ein verlorenes UDP-Paket kann sonst den ganzen Abruf abbrechen (pkg install im Gast scheiterte mit DNS-Zeitlimit);
             // die Frage geht deshalb ohne Antwort einmal erneut hinaus, innerhalb derselben Frist.
             var asked = Stopwatch.StartNew(); bool repeated = false;
-            while (address is null && !clock.Expired)
+            while (address is null)
             {
                 token.ThrowIfCancellationRequested();
                 var sender = new Cosmos.Kernel.System.Network.EndPoint(Address4.Zero, 0);
@@ -197,6 +197,8 @@ internal sealed class CosmosNetworkService : INetworkService
                     if (parsed.IsOK()) address = new Address4((byte)(parsed.Value >> 24), (byte)(parsed.Value >> 16), (byte)(parsed.Value >> 8), (byte)parsed.Value);
                     else if (parsed.Status.Code != ResultCode.InvalidArgument) throw new IOException("DNS " + host + ": " + parsed.Status.Message);
                 }
+                // #990: Die Frist erst nach dem Puffer pruefen. Kommt dieser Thread spaet wieder dran, liegt die Antwort schon dort.
+                if (address is null && clock.Expired) break;
                 if (address is null && !repeated && asked.ElapsedMilliseconds >= DnsRetryMilliseconds) { client.Send(query); repeated = true; }
                 if (address is null) token.WaitHandle.WaitOne(10);
             }

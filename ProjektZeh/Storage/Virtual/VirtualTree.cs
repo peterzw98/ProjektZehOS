@@ -38,6 +38,9 @@ internal static class VirtualTree
         new("/sys", VirtualKind.Directory, 0x16D),
         new("/sys/block", VirtualKind.File, 0x124),
         new("/sys/devices", VirtualKind.File, 0x124),
+        new("/sys/doc", VirtualKind.Directory, 0x16D),
+        new("/sys/doc/apps.md", VirtualKind.File, 0x124),
+        new("/sys/doc/bedienung.md", VirtualKind.File, 0x124),
         new("/sys/kernel", VirtualKind.Directory, 0x16D),
         new("/sys/kernel/components", VirtualKind.File, 0x124),
     ];

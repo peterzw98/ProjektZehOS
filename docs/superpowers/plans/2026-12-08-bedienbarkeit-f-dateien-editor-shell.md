@@ -257,8 +257,8 @@ F14 aus der Übersicht entfällt als Paket (siehe Befund); FE trägt den Satz in
 ### F7 – Editor: Strg+S/O, Zeile und Spalte
 
 - Der Editor merkt sich Strg aus `KeyDown`/`KeyUp` (zurückgesetzt bei `Reset`); Strg+S (31) → `Save()`, Strg+O (24) → `Load()`; F2 und F3 bleiben.
-- Statuszeile rechts: `Zeile 12, Spalte 5` aus `document.CursorPosition`.
-- Tests: `CtrlS_Saves`; `CtrlO_Loads`; `CtrlS_KeyDownWithoutText_DoesNotInsertS`; `CtrlS_Repeat_SavesOnce`; `CursorPosition_AfterTwoLines_IsLine3Column1`; `CursorPosition_CountsTextLines_NotWrappedRows`; Golden `editor-notiz` neu erzeugen und ansehen.
+- `Zeile 12, Spalte 5` aus `document.CursorPosition`, rechts in der Zeile „Gespeicherter Stand“. Umgesetzt abweichend von „Statuszeile rechts“: Dort kürzte die Position bei 800 px Breite die Statusmeldung. `CursorPosition` zählt nur neu, wenn sich Revision oder Cursor geändert haben (Review F7, P3).
+- Tests: `CtrlS_Saves`; `CtrlO_Loads`; `CtrlS_KeyDownWithoutText_DoesNotInsertS`; `CtrlS_Repeat_SavesOnce`; `CursorPosition_AfterTwoLines_IsLine3Column1`; `CursorPosition_CountsTextLines_NotWrappedRows`; `CursorPosition_Cached_RecountsOnNewTextAtSameCursor`; Golden `editor-notiz` neu erzeugen und ansehen.
 
 ### F8 – Rückgängig, Wiederholen
 

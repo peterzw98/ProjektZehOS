@@ -14,6 +14,7 @@ using ProjektZeh.Scheduling;
 using ProjektZeh.Shared;
 using ProjektZeh.Shell;
 using ProjektZeh.Storage;
+using ProjektZeh.Storage.Virtual;
 using ProjektZeh.SystemServices;
 using ProjektZeh.UI;
 
@@ -174,6 +175,7 @@ internal sealed partial class Desktop
             new("Taskmanager", AppIcon.Tasks, OpenTaskManager),
             new("Pong", AppIcon.Pong, OpenPong),
             new("Einfuehrung", AppIcon.Menu, OpenIntro),
+            new("Hilfe", AppIcon.Menu, () => OpenEditor(HandbookFiles.Directory + "/bedienung.md")),
             // Programm „Apps“ (S6) nur mit Paketdienst: nicht in Recovery, Sicherheits-Recovery, Installer und Hosttests ohne Dienst.
             .. (settings?.Packages != null ? new ApplicationEntry[] { new("Apps", AppIcon.Packages, OpenPackages) } : []),
         ];
