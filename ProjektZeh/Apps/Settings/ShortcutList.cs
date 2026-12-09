@@ -62,7 +62,7 @@ internal static class ShortcutList
         {
             if (text.Length > 0) text.Append("\n\n");
             text.Append(group.Name);
-            foreach (var (keys, action) in group.Entries) text.Append("\n").Append(keys).Append("\n  ").Append(action);
+            foreach (var (keys, action) in group.Entries) text.Append('\n').Append(keys).Append("\n  ").Append(action);
         }
         return text.ToString();
     }
