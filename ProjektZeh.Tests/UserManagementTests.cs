@@ -274,6 +274,95 @@ public sealed class UserManagementTests
         Assert.AreEqual("hallo", adminFiles.ReadText(Path.Combine(root, "home", "alice", "notiz.txt")).Value);
     }
 
+    // Bedienbarkeit S2: Kontenliste und Rollenwechsel fuer die Seite „Benutzer“.
+    [TestMethod]
+    public void Accounts_NormalUser_Empty()
+    {
+        var admin = SetupAdministrator();
+        Assert.IsTrue(accounts.PrepareCreateUser(admin, "alice", false, UserPassword)().IsOK());
+        var alice = accounts.CreateSession();
+        Assert.IsTrue(accounts.PrepareLogin(alice, "alice", UserPassword)().IsOK());
+        Assert.AreEqual(0, accounts.Accounts(alice).Length);
+        Assert.AreEqual(0, accounts.Accounts(accounts.CreateSession()).Length);
+    }
+
+    [TestMethod]
+    public void Accounts_Admin_ListsSortedWithSelfFlag()
+    {
+        var admin = SetupAdministrator();
+        Assert.IsTrue(accounts.PrepareCreateUser(admin, "zora", false, UserPassword)().IsOK());
+        Assert.IsTrue(accounts.PrepareCreateUser(admin, "Bob", true, UserPassword)().IsOK());
+        CollectionAssert.AreEqual(new[]
+        {
+            new AccountInfo("admin", true, true), new AccountInfo("Bob", true, false), new AccountInfo("zora", false, false),
+        }, accounts.Accounts(admin));
+    }
+
+    [TestMethod]
+    public void SetRole_PromotesUser_LogsOutAllItsSessions()
+    {
+        var admin = SetupAdministrator();
+        Assert.IsTrue(accounts.PrepareCreateUser(admin, "alice", false, UserPassword)().IsOK());
+        var desktop = accounts.CreateSession();
+        var terminal = accounts.CreateSession();
+        Assert.IsTrue(accounts.PrepareLogin(desktop, "alice", UserPassword)().IsOK());
+        Assert.IsTrue(accounts.PrepareLogin(terminal, "alice", UserPassword)().IsOK());
+        Assert.IsTrue(accounts.SetRole(admin, "alice", true).IsOK());
+        Assert.IsNull(desktop.UserId);
+        Assert.IsNull(terminal.UserId, "Auch die Terminalsitzung des Kontos wird abgemeldet.");
+        Assert.IsNotNull(admin.UserId, "Der Ausfuehrende bleibt angemeldet.");
+        Assert.IsTrue(accounts.Load().IsOK());
+        Assert.IsTrue(accounts.PrepareLogin(admin, "admin", AdminPassword)().IsOK(), "Load meldet alle Sitzungen ab.");
+        var again = accounts.CreateSession();
+        Assert.IsTrue(accounts.PrepareLogin(again, "alice", UserPassword)().IsOK());
+        Assert.IsTrue(again.IsAdministrator, "Die neue Rolle ist gespeichert.");
+        Assert.IsTrue(accounts.SetRole(admin, "alice", false).IsOK());
+        Assert.IsTrue(accounts.PrepareLogin(again, "alice", UserPassword)().IsOK());
+        Assert.IsFalse(again.IsAdministrator);
+    }
+
+    [TestMethod]
+    public void SetRole_OwnAccount_Rejected()
+    {
+        var admin = SetupAdministrator();
+        var result = accounts.SetRole(admin, "admin", false);
+        Assert.AreEqual(ResultCode.InvalidArgument, result.Code);
+        Assert.IsTrue(admin.IsAdministrator);
+        Assert.IsTrue(accounts.Accounts(admin)[0].Administrator);
+    }
+
+    [TestMethod]
+    public void SetRole_UnknownName_Denied()
+    {
+        var admin = SetupAdministrator();
+        Assert.IsTrue(accounts.PrepareCreateUser(admin, "alice", false, UserPassword)().IsOK());
+        var alice = accounts.CreateSession();
+        Assert.IsTrue(accounts.PrepareLogin(alice, "alice", UserPassword)().IsOK());
+        Assert.IsFalse(accounts.SetRole(admin, "niemand", true).IsOK());
+        Assert.IsFalse(accounts.SetRole(alice, "alice", true).IsOK(), "Ohne Administratorrolle abgelehnt.");
+        Assert.IsFalse(alice.IsAdministrator);
+        Assert.IsNotNull(alice.UserId);
+    }
+
+    [TestMethod]
+    public void SetRole_SaveFails_RoleUnchanged()
+    {
+        var admin = SetupAdministrator();
+        Assert.IsTrue(accounts.PrepareCreateUser(admin, "alice", false, UserPassword)().IsOK());
+        var alice = accounts.CreateSession();
+        Assert.IsTrue(accounts.PrepareLogin(alice, "alice", UserPassword)().IsOK());
+        accounts.MetadataFiles.OpenTemporary = _ => throw new IOException("No space left on device");
+        var result = accounts.SetRole(admin, "alice", true);
+        accounts.MetadataFiles.OpenTemporary = null;
+        StringAssert.Contains(result.Message, FileAccessControl.UnsavedMessage);
+        Assert.IsTrue(accounts.IsReady, "Ein sauber gescheitertes Speichern sperrt nicht.");
+        Assert.IsFalse(accounts.Accounts(admin)[1].Administrator, "Die Rolle bleibt im Speicher unveraendert.");
+        Assert.IsNotNull(alice.UserId, "Ohne gespeicherte Aenderung bleibt die Sitzung angemeldet.");
+        Assert.IsTrue(accounts.Load().IsOK());
+        Assert.IsTrue(accounts.PrepareLogin(admin, "admin", AdminPassword)().IsOK(), "Load meldet alle Sitzungen ab.");
+        Assert.IsFalse(accounts.Accounts(admin)[1].Administrator);
+    }
+
     [TestMethod]
     public void Password_OwnChangeWorksForeignChangeNeedsAdministrator()
     {

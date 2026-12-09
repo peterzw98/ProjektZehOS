@@ -125,7 +125,10 @@ internal sealed class UiConfirm
             painter.Paragraph(surface, message, textX, textY + painter.GlyphHeight + TitleGap, textWidth);
 
             // Knoepfe rechtsbuendig; ihre Bounds sind relativ zum Inhalt wie die Zeigerereignisse, die Handle bekommt.
-            int buttonWidth = Math.Max(1, Math.Min(ButtonWidth, (cardWidth - 2 * Padding - UiLayout.Gap) / 2));
+            // Mindestens 160 px; laengere Beschriftungen (etwa "Rolle aendern" bei 16-px-Glyphen) verbreitern beide Knoepfe gleich,
+            // statt gekappt zu werden (UiButton laesst 16 px Rand). Obergrenze bleibt die halbe Karte.
+            int labelWidth = Math.Max(cancel.Label.Length, confirm.Label.Length) * painter.GlyphWidth + 32;
+            int buttonWidth = Math.Max(1, Math.Min(Math.Max(ButtonWidth, labelWidth), (cardWidth - 2 * Padding - UiLayout.Gap) / 2));
             int buttonsWidth = 2 * buttonWidth + UiLayout.Gap;
             UiLayout.Row(left + cardWidth - Padding - buttonsWidth, top + Padding + textHeight + ButtonGap, buttonsWidth, cancel, confirm);
             panel.Draw(surface, painter, x, y, active);

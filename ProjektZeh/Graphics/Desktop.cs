@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using ProjektZeh.Apps;
 using ProjektZeh.Apps.FileManager;
+using ProjektZeh.Apps.Packages;
 using ProjektZeh.Apps.Pong;
 using ProjektZeh.Apps.Settings;
 using ProjektZeh.Apps.TaskManager;
@@ -173,6 +174,8 @@ internal sealed partial class Desktop
             new("Taskmanager", AppIcon.Tasks, OpenTaskManager),
             new("Pong", AppIcon.Pong, OpenPong),
             new("Einfuehrung", AppIcon.Menu, OpenIntro),
+            // Programm „Apps“ (S6) nur mit Paketdienst: nicht in Recovery, Sicherheits-Recovery, Installer und Hosttests ohne Dienst.
+            .. (settings?.Packages != null ? new ApplicationEntry[] { new("Apps", AppIcon.Packages, OpenPackages) } : []),
         ];
         search = new(64, painter: painter);
         power = new("Ein/Aus", OpenPowerMenu) { Icon = AppIcon.Power };
@@ -285,6 +288,15 @@ internal sealed partial class Desktop
         }
         return CanOpenWindow() && OpenApplication("Einstellungen", AppIcon.Settings,
             new SettingsApp(painter, Preferences, display, () => now, CreateSettingsServices(), page), 640, 440, 1200, 820);
+    }
+
+    /// <summary>Programm „Apps“ (S6) wie OpenSettings: ein offenes Fenster kommt nach vorn; false ohne Paketdienst.</summary>
+    public bool OpenPackages()
+    {
+        if (settings?.Packages is not { } packages) return false;
+        if (ActivateExisting<PackageManagerApp>()) { sceneDirty = true; return true; }
+        return CanOpenWindow() && OpenApplication("Apps", AppIcon.Packages,
+            new PackageManagerApp(painter, packages, CreateSettingsServices()), 640, 440, 800, 560);
     }
 
     // Der Kernel liefert die Dienste, der Desktop ergaenzt, was nur er kennt: Energie, Abmelden, Fenster, Ton und Konto.
