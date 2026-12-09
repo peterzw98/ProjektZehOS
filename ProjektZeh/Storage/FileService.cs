@@ -1163,7 +1163,7 @@ internal sealed class FileService
                 return ResolvePath(path);
             });
             if (!resolved.IsOK()) return ResultObjectFactory.CreateFailure<int>(resolved.Status);
-            return ResultObjectFactory.CreateSuccess(ScanTree(resolved.Value!).Count);
+            return ResultObjectFactory.CreateSuccess(ScanTree(TreePath(resolved.Value!)).Count);
         }
         catch (Exception exception) when (FileErrors.IsFileError(exception))
         { return ResultObjectFactory.CreateFromException<int>(exception); }
@@ -1189,7 +1189,7 @@ internal sealed class FileService
                 if (!from.IsOK()) return ResultObjectFactory.CreateFailure<(string, string)>(from.Status);
                 var to = ResolvePath(target, creating: true);
                 if (!to.IsOK()) return ResultObjectFactory.CreateFailure<(string, string)>(to.Status);
-                return ResultObjectFactory.CreateSuccess((from.Value!, to.Value!));
+                return ResultObjectFactory.CreateSuccess((TreePath(from.Value!), TreePath(to.Value!)));
             });
             if (!resolved.IsOK()) return ResultObjectFactory.CreateFailure<int>(resolved.Status);
             var (from, to) = resolved.Value;
@@ -1214,7 +1214,7 @@ internal sealed class FileService
                 PauseBetweenSections();
                 string destination = targets[index];
                 step = entries[index].IsDirectory ? StorageLock.Run(() => CreateNewDirectoryStorageLocked(destination)) : CopyFile(entries[index].Path, destination);
-                if (!step.IsOK()) return PartialTree(step, created);
+                if (!step.IsOK()) return PartialTree(step, created, entries[index].Path);
                 created++;
             }
             return ResultObjectFactory.CreateSuccess(created);
@@ -1223,7 +1223,7 @@ internal sealed class FileService
         catch (Exception exception) when (FileErrors.IsFileError(exception))
         {
             var failed = ResultErr.CreateFromException(exception);
-            return created == 0 ? ResultObjectFactory.CreateFailure<int>(failed) : PartialTree(failed, created);
+            return PartialTree(failed, created);
         }
     }
 
@@ -1243,11 +1243,11 @@ internal sealed class FileService
             {
                 operationToken.ThrowIfCancellationRequested();
                 var full = ResolvePath(path);
-                if (full.IsOK()) RequireDeletableTreeStorageLocked(full.Value!);
+                if (full.IsOK()) RequireDeletableTreeStorageLocked(TreePath(full.Value!));
                 return full;
             });
             if (!resolved.IsOK()) return ResultObjectFactory.CreateFailure<int>(resolved.Status);
-            string root = resolved.Value!;
+            string root = TreePath(resolved.Value!);
             // Auch wenn der Aufrufer schon gezählt hat: Der Baum kann sich seitdem geändert haben.
             List<FileEntry> entries = ScanTree(root);
             StorageLock.Run(() =>
@@ -1257,6 +1257,16 @@ internal sealed class FileService
                 foreach (var entry in entries)
                     if (entry.IsDirectory && access.IsHome(entry.Path))
                         throw new IOException($"cause='ProtectedTree' message='Der Ordner enthaelt ein Benutzerverzeichnis: {entry.Path}'");
+                // Dieselbe Pruefung wie DeleteFile/DeleteDirectory, aber vorab: Fremde Eintraege und liegengebliebene Temp-Dateien
+                // (.zehos-*, nie verwaltbar) brechen ab, bevor etwas geloescht ist, und die Meldung nennt den Eintrag.
+                foreach (var entry in entries)
+                    try
+                    {
+                        AuthorizeStorageLocked(entry.Path, FilePermission.Write);
+                        AuthorizeStorageLocked(Path.GetDirectoryName(entry.Path)!, FilePermission.Write);
+                    }
+                    catch (UnauthorizedAccessException)
+                    { throw new UnauthorizedAccessException($"Zugriff verweigert: {entry.Path}"); }
             });
 
             // Umgekehrte Fundreihenfolge: Jeder Eintrag steht in der Liste hinter seinem Elternordner, also kommen Kinder zuerst.
@@ -1264,19 +1274,19 @@ internal sealed class FileService
             {
                 PauseBetweenSections();
                 var step = entries[index].IsDirectory ? DeleteDirectory(entries[index].Path) : DeleteFile(entries[index].Path);
-                if (!step.IsOK()) return deleted == 0 ? ResultObjectFactory.CreateFailure<int>(step) : PartialTree(step, deleted);
+                if (!step.IsOK()) return PartialTree(step, deleted, entries[index].Path);
                 deleted++;
             }
             PauseBetweenSections();
             var last = DeleteDirectory(root);
-            if (!last.IsOK()) return deleted == 0 ? ResultObjectFactory.CreateFailure<int>(last) : PartialTree(last, deleted);
+            if (!last.IsOK()) return PartialTree(last, deleted, root);
             return ResultObjectFactory.CreateSuccess(deleted + 1);
         }
         catch (OperationCanceledException) { return CancelledTree(deleted); }
         catch (Exception exception) when (FileErrors.IsFileError(exception))
         {
             var failed = ResultErr.CreateFromException(exception);
-            return deleted == 0 ? ResultObjectFactory.CreateFailure<int>(failed) : PartialTree(failed, deleted);
+            return PartialTree(failed, deleted);
         }
     }
 
@@ -1349,7 +1359,7 @@ internal sealed class FileService
     private void RequireCopyTargetStorageLocked(string from, string to)
     {
         StringComparison comparison = access?.Comparison ?? StringComparison.OrdinalIgnoreCase;
-        if (string.Equals(from, to, comparison) || to.StartsWith(Path.TrimEndingDirectorySeparator(from) + Path.DirectorySeparatorChar, comparison))
+        if (string.Equals(from, to, comparison) || to.StartsWith(ChildPrefix(from), comparison))
             throw new IOException("cause='TargetInsideSource' message='Das Ziel liegt im kopierten Ordner.'");
         if (File.Exists(to) || Directory.Exists(to) || (access?.IsTaken(to) ?? false))
             throw new IOException("Das Ziel existiert bereits.");
@@ -1389,12 +1399,23 @@ internal sealed class FileService
         if (access != null && access.IsHome(path))
             throw new IOException("cause='ProtectedTree' message='Ein Benutzerverzeichnis wird nicht rekursiv geloescht.'");
         if (string.Equals(path, CurrentDirectory, comparison) ||
-            CurrentDirectory.StartsWith(Path.TrimEndingDirectorySeparator(path) + Path.DirectorySeparatorChar, comparison))
+            CurrentDirectory.StartsWith(ChildPrefix(path), comparison))
             throw new IOException("Das Arbeitsverzeichnis oder dessen Elternverzeichnis darf nicht geloescht werden.");
     }
 
-    private static ResultObject<int> PartialTree(ResultErr failed, int count) =>
-        ResultObjectFactory.CreateFailure<int>(failed.Code, $"{failed.Message} (nach {count} Eintraegen)");
+    // Path.GetDirectoryName("a/b/") liefert "a/b"; ohne Normalisierung meldete "cp -r a b/" einen fehlenden Zielordner. Die Wurzel bleibt.
+    private static string TreePath(string path) => Path.TrimEndingDirectorySeparator(path);
+
+    // Fuer die Wurzel "/" ist das Praefix "/" selbst, nicht "//" (wie FileAccessControl.IsManagedPath).
+    private static string ChildPrefix(string directory) =>
+        Path.EndsInDirectorySeparator(directory) ? directory : directory + Path.DirectorySeparatorChar;
+
+    // Vor der ersten Aenderung nur die Meldung; danach mit Zahl und dem Eintrag, an dem es scheiterte.
+    private static ResultObject<int> PartialTree(ResultErr failed, int count, string? entry = null) => count == 0
+        ? ResultObjectFactory.CreateFailure<int>(failed)
+        : ResultObjectFactory.CreateFailure<int>(failed.Code, entry == null
+            ? $"{failed.Message} (nach {count} Eintraegen)"
+            : $"{failed.Message} (bei {entry}, nach {count} Eintraegen)");
 
     private static ResultObject<int> CancelledTree(int count) =>
         ResultObjectFactory.CreateFailure<int>(ResultCode.Failure, $"cause='Cancelled' message='Abgebrochen nach {count} Eintraegen.'");

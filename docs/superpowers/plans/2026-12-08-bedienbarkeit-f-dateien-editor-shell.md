@@ -210,12 +210,20 @@ F14 aus der Übersicht entfällt als Paket (siehe Befund); FE trägt den Satz in
 - Tests `FileServiceTests`: `CountTree_NestedFolders_CountsFilesAndFolders` (2 Ordner, 3 Dateien → 5); `CountTree_OverLimit_Fails` (501); `CountTree_WithSymlink_Fails`; `CopyTree_CopiesStructureAndContent`; `CopyTree_TargetExists_Rejected_NothingCreated`; `CopyTree_TargetInsideSource_Rejected`; `CopyTree_SourceIsFile_Rejected`; `CopyTree_Cancelled_ReportsCount_LeavesPartialTarget`; `CopyTree_RelativePaths_ResolvedOnce`; `DeleteTree_RemovesEverything_ReturnsCount`; `DeleteTree_ContainsWorkingDirectory_Rejected_NothingDeleted`; `DeleteTree_DepthOverLimit_Rejected`; `DeleteTree_WithSymlink_Rejected_NothingDeleted`; `DeleteTree_Cancelled_LeavesRest`; `DeleteTree_Root_Rejected`.
 - Tests `SecuredFileServiceTests`: `CopyTree_UnreadableFileInside_FailsAtThatFile`; `CopyTree_RightsFileTooFull_RejectedBeforeAnyChange`; `CopyTree_Result_OwnedByActor`; `DeleteTree_ForeignFileInside_Fails_ForeignFileStays`; `DeleteTree_HomeDirectory_Rejected`; `DeleteTree_ManagementRoot_Rejected`; `DeleteTree_RemovesRightsEntries`.
 - Abnahme zusätzlich im Gast auf einer **Kopie** des Datenimages: Ordner mit 200 Dateien kopieren und löschen, Dauer messen und im PR nennen, währenddessen ein zweites Terminal bedienen; Abbruch mit Strg+C; danach Rechtedatei und Image prüfen. Dauert das Kopieren länger als 60 s, die Grenze senken und den Wert im Plan nachtragen.
+- **Stand nach F1 (#1076, 9. Dezember):** Die Gastabnahme ist verschoben, weil F1 noch keinen Aufrufer im Gast hat. Sie wird **Abnahmepflicht von F2**
+  (über `cp -r`/`rm -r`) und ist spätestens in FE zu wiederholen: 200 Dateien kopieren und löschen mit Dauer, Strg+C, zweites Terminal, danach Rechtedatei
+  und Image prüfen. Dabei die 500er-Grenze gegen die 60-s-Vorgabe prüfen (Dauer für 200 Dateien hochrechnen oder 500 messen) und `MaximumTreeEntries`
+  bei Überschreitung in F2 senken und hier nachtragen.
+- F1 berührt außerhalb seiner Dateiliste `Security/AccountService.cs` (Haken `FreeCharacters`, `ComposeMetadata()` aus `Save` herausgezogen) und
+  `Security/FileAccessControl.cs` (`FreeCharacters`, `IsHome`). S2 ändert `AccountService.cs` ebenfalls (Kontenliste, `SetRole`); andere Stellen, beim
+  Zusammenführen beachten.
 
 ### F2 – Shell `rm -r`, `cp -r`
 
 - `rm -r <Verzeichnis>` → `files.DeleteTree`; `cp -r <Quelle> <Ziel>` → `files.CopyTree`. Ohne `-r` bleibt alles wie heute, auch die Ablehnung anderer Schalter. Ausgabe: `N Eintraege geloescht.` bzw. `N Eintraege kopiert.`.
 - Beschreibungstexte der Befehle und die Tabelle im Handbuch anpassen („niemals rekursiv“ entfällt; Grenze 500 nennen).
 - Tests `FileShellCommandsTests`: `RmR_DeletesTree_PrintsCount`; `Rm_WithoutR_OnDirectory_StillFails`; `RmR_OnFile_Fails`; `RmRf_UnknownSwitch_Rejected`; `CpR_CopiesTree`; `CpR_TargetExists_Fails`; `RmR_RunsAsFileWork_ShellStaysResponsive` (wie die bestehenden `UsesFiles`-Tests).
+- Abnahme zusätzlich: die aus F1 verschobene Gastprüfung (siehe F1, „Stand nach F1“) mit `cp -r`/`rm -r`, samt Prüfung der 500er-Grenze gegen 60 s.
 
 ### F3 – Dateimanager: Kopieren, Ausschneiden, Einfügen
 

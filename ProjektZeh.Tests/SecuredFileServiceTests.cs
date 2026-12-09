@@ -181,12 +181,38 @@ public sealed class SecuredFileServiceTests
 
             var deleted = alice.DeleteTree("baum");
 
+            // Review F1: Die Rechte werden vorab geprueft; nichts ist geloescht, und die Meldung nennt den fremden Eintrag.
             Assert.IsFalse(deleted.IsOK());
-            StringAssert.Contains(deleted.Status.Message, "nach 1 Eintraegen");
-            Assert.IsFalse(File.Exists(Path.Combine(root, "baum", "z.txt")), "z.txt kommt in umgekehrter Reihenfolge zuerst.");
+            StringAssert.Contains(deleted.Status.Message, Path.Combine(root, "baum", "m.txt"));
+            Assert.IsTrue(File.Exists(Path.Combine(root, "baum", "z.txt")));
             Assert.IsTrue(File.Exists(Path.Combine(root, "baum", "m.txt")));
             Assert.IsTrue(File.Exists(Path.Combine(root, "baum", "a.txt")));
             Assert.IsTrue(access.IsOwner(Path.Combine(root, "baum", "m.txt"), "2"));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [TestMethod]
+    public void DeleteTree_LeftoverTempFileInside_Rejected_NamesEntry_NothingDeleted()
+    {
+        var (root, access) = CreateManagedRoot();
+        try
+        {
+            var admin = new FileService(root, access: access, session: new UserSession("1", "alice", true, root));
+            Assert.IsTrue(admin.CreateDirectory("baum").IsOK());
+            foreach (string name in new[] { "a.txt", "b.txt" }) Assert.IsTrue(admin.WriteText($"baum/{name}", name).IsOK());
+            // Rest eines abgebrochenen Ersetzens; IsManagedPath lehnt .zehos-* immer ab, auch fuer Administratoren.
+            string leftover = Path.Combine(root, "baum", ".zehos-0123.tmp");
+            File.WriteAllText(leftover, "rest");
+
+            var deleted = admin.DeleteTree("baum");
+
+            Assert.IsFalse(deleted.IsOK());
+            StringAssert.Contains(deleted.Status.Message, leftover);
+            Assert.IsFalse(deleted.Status.Message.Contains("nach ", StringComparison.Ordinal), deleted.Status.Message);
+            Assert.IsTrue(File.Exists(Path.Combine(root, "baum", "a.txt")));
+            Assert.IsTrue(File.Exists(Path.Combine(root, "baum", "b.txt")));
+            Assert.IsTrue(access.Contains(Path.Combine(root, "baum", "a.txt")));
         }
         finally { Directory.Delete(root, true); }
     }

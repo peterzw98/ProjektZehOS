@@ -615,6 +615,30 @@ public sealed class FileServiceTests
     }
 
     [TestMethod]
+    public void CopyTree_TrailingSeparators_SameAsWithout()
+    {
+        CreateTree();
+
+        // Review F1: "cp -r baum kopie/" meldete einen fehlenden Zielordner, weil GetDirectoryName("…/kopie/") "…/kopie" liefert.
+        var copied = files.CopyTree("baum/", "kopie/");
+
+        Assert.IsTrue(copied.IsOK(), copied.Status.Message);
+        Assert.AreEqual(6, copied.Value);
+        Assert.AreEqual(5, CountEntries(Path.Combine(directory, "kopie")));
+    }
+
+    [TestMethod]
+    public void CopyTree_FromFileSystemRoot_TargetInsideSource()
+    {
+        // Fuer "/" ist das Kindpraefix "/" selbst; mit "//" griffe die Pruefung nicht, und erst die Eintragsgrenze haelte den Auftrag an.
+        var copied = files.CopyTree(Path.GetPathRoot(directory), "kopie");
+
+        Assert.IsFalse(copied.IsOK());
+        StringAssert.Contains(copied.Status.Message, "TargetInsideSource");
+        Assert.IsFalse(Directory.Exists(Path.Combine(directory, "kopie")));
+    }
+
+    [TestMethod]
     public void CopyTree_Cancelled_ReportsCount_LeavesPartialTarget()
     {
         CreateTree();
