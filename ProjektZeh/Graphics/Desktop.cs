@@ -480,10 +480,25 @@ internal sealed partial class Desktop
         RebuildShortcuts();
     }
 
+    /// <summary>G8: Gespeicherte Desktopsymbole und angeheftete Apps aus der Zeit vor den Umlauten tragen noch den alten Namen; er gilt wie der neue.</summary>
+    internal static string CurrentName(string name) =>
+        string.Equals(name, "Einfuehrung", StringComparison.OrdinalIgnoreCase) ? "Einführung" : name;
+
+    internal static bool SameName(string a, string b) =>
+        string.Equals(CurrentName(a), CurrentName(b), StringComparison.OrdinalIgnoreCase);
+
+    // Suche in beiden Schreibweisen: "einfuehrung" findet "Einführung", "ü" tippen geht auch.
+    internal static bool NameMatches(string name, string search) =>
+        name.Contains(search, StringComparison.OrdinalIgnoreCase) || Fold(name).Contains(Fold(search), StringComparison.OrdinalIgnoreCase);
+
+    private static string Fold(string text) =>
+        text.Replace("ä", "ae", StringComparison.Ordinal).Replace("ö", "oe", StringComparison.Ordinal).Replace("ü", "ue", StringComparison.Ordinal)
+            .Replace("Ä", "Ae", StringComparison.Ordinal).Replace("Ö", "Oe", StringComparison.Ordinal).Replace("Ü", "Ue", StringComparison.Ordinal)
+            .Replace("ß", "ss", StringComparison.Ordinal);
+
     private ApplicationEntry? FindApplication(string name)
     {
-        // G8: Gespeicherte Desktopsymbole und angeheftete Apps aus der Zeit vor den Umlauten tragen noch den alten Namen.
-        if (string.Equals(name, "Einfuehrung", StringComparison.OrdinalIgnoreCase)) name = "Einführung";
+        name = CurrentName(name);
         foreach (var app in applications) if (string.Equals(app.Name, name, StringComparison.OrdinalIgnoreCase)) return app;
         foreach (var app in external) if (string.Equals(app.Name, name, StringComparison.OrdinalIgnoreCase)) return app;
         return null;
@@ -541,7 +556,7 @@ internal sealed partial class Desktop
 
     private bool IsPinned(string name)
     {
-        foreach (string item in ShortcutNames) if (string.Equals(item, name, StringComparison.OrdinalIgnoreCase)) return true;
+        foreach (string item in ShortcutNames) if (SameName(item, name)) return true;
         return false;
     }
 
@@ -583,7 +598,7 @@ internal sealed partial class Desktop
     private void ToggleShortcut(string name)
     {
         var names = new List<string>(ShortcutNames);
-        int existing = names.FindIndex(item => string.Equals(item, name, StringComparison.OrdinalIgnoreCase));
+        int existing = names.FindIndex(item => SameName(item, name));
         if (existing >= 0) names.RemoveAt(existing);
         // Das Trennzeichen der Einstellungsdatei darf nicht im Namen stehen; mehr Symbole als Plaetze waeren unsichtbar.
         else if (name.Contains('|', StringComparison.Ordinal)) { SetMenuStatus("Dieser Name kann nicht auf den Desktop gelegt werden."); return; }
@@ -807,9 +822,9 @@ internal sealed partial class Desktop
     {
         matches.Clear();
         foreach (var app in applications)
-            if (app.Name.Contains(search.Text, StringComparison.OrdinalIgnoreCase)) matches.Add(app);
+            if (NameMatches(app.Name, search.Text)) matches.Add(app);
         foreach (var app in external)
-            if (app.Name.Contains(search.Text, StringComparison.OrdinalIgnoreCase)) matches.Add(app);
+            if (NameMatches(app.Name, search.Text)) matches.Add(app);
         var names = new string[matches.Count];
         var icons = new AppIcon[matches.Count];
         for (int index = 0; index < matches.Count; index++) (names[index], icons[index]) = (matches[index].Name, matches[index].Icon);

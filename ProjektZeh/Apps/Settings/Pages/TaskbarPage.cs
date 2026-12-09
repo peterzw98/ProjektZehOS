@@ -23,7 +23,7 @@ internal sealed class TaskbarPage : SettingsPageShell
         var list = new List<string>(known);
         var labels = new List<string>(known);
         foreach (string name in Current)
-            if (!list.Exists(item => string.Equals(item, name, StringComparison.OrdinalIgnoreCase)))
+            if (!list.Exists(item => Desktop.SameName(item, name)))
             {
                 list.Add(name);
                 labels.Add(name + " (nicht installiert)");
@@ -53,7 +53,7 @@ internal sealed class TaskbarPage : SettingsPageShell
     private string[] Current => preferences.Settings.Pins ?? Desktop.DefaultPins;
 
     private static int IndexIn(string[] pins, string name) =>
-        Array.FindIndex(pins, item => string.Equals(item, name, StringComparison.OrdinalIgnoreCase));
+        Array.FindIndex(pins, item => Desktop.SameName(item, name));
 
     private void Toggle(int index)
     {

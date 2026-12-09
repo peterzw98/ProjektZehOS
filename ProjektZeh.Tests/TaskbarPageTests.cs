@@ -31,11 +31,11 @@ public sealed class TaskbarPageTests
         UiPainter.SetTheme(true, 0);
     }
 
-    private (SettingsApp App, TaskbarPage Page, DesktopPreferences Preferences) Open(string[]? pins = null)
+    private (SettingsApp App, TaskbarPage Page, DesktopPreferences Preferences) Open(string[]? pins = null, string[]? apps = null)
     {
         var preferences = new DesktopPreferences(new FileService(directory));
         if (pins != null) preferences.Apply(preferences.Settings with { Pins = pins });
-        var app = new SettingsApp(Golden.Painter(), preferences, null, () => 0, new SettingsServices { TaskbarApps = () => Apps }, "desktop");
+        var app = new SettingsApp(Golden.Painter(), preferences, null, () => 0, new SettingsServices { TaskbarApps = () => apps ?? Apps }, "desktop");
         return (app, app.PageOf<TaskbarPage>(), preferences);
     }
 
@@ -95,6 +95,18 @@ public sealed class TaskbarPageTests
         Assert.IsFalse(page.boxes[6].ReadOnly);
         Click(app, page.boxes[6].Bounds);
         Assert.AreEqual("Probe", preferences.Settings.Pins![^1]);
+    }
+
+    // G8: Ein vor den Umlauten gespeicherter Pin "Einfuehrung" ist dieselbe App wie "Einführung", kein "(nicht installiert)"-Duplikat.
+    [TestMethod]
+    public void Page_LegacyPinWithoutUmlaut_IsTheSameAppAndRemovable()
+    {
+        var (app, page, preferences) = Open(["Terminal", "Einfuehrung"], ["Terminal", "Einführung"]);
+        Assert.AreEqual(2, page.boxes.Length);
+        Assert.AreEqual("Einführung", page.boxes[1].Label);
+        Assert.IsTrue(page.boxes[1].Checked);
+        Click(app, page.boxes[1].Bounds);
+        CollectionAssert.AreEqual(new[] { "Terminal" }, preferences.Settings.Pins);
     }
 
     [TestMethod]

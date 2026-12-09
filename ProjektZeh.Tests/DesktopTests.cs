@@ -387,6 +387,23 @@ public sealed class DesktopTests
         Assert.AreEqual("Einführung", desktop.Windows.ActiveWindow!.Title);
     }
 
+    // G8: Die Suche im Startmenü findet "Einführung" auch mit der Schreibweise ohne Umlaut (und mit Umlaut).
+    [TestMethod]
+    public void Menu_SearchWithoutUmlaut_FindsIntro()
+    {
+        Assert.IsTrue(Desktop.NameMatches("Einführung", "einfuehrung"));
+        Assert.IsTrue(Desktop.NameMatches("Einführung", "einführ"));
+        Assert.IsTrue(Desktop.NameMatches("Einführung", "ung"));
+        Assert.IsFalse(Desktop.NameMatches("Einführung", "pong"));
+        Assert.IsTrue(Desktop.SameName("Einfuehrung", "Einführung"));
+        Assert.IsFalse(Desktop.SameName("Einfuehrung", "Terminal"));
+
+        var desktop = new Desktop(1024, 768, new byte[4096], 8, 16, () => new ShellService(), () => new FileService("/data"));
+        LaunchFromMenu(desktop, "einfuehrung");
+        Assert.AreEqual(1, desktop.Windows.Count);
+        Assert.AreEqual("Einführung", desktop.Windows.ActiveWindow!.Title);
+    }
+
     [TestMethod]
     public void Menu_PackageAppWhileWorkerIsBusy_OpensNoWindowUntilWorkerIsFree()
     {
