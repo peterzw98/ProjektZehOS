@@ -443,7 +443,7 @@ public sealed class FileManagerJobTests : IDisposable
         Assert.AreEqual("Gelöscht: a", app.Status);
         Key(app, PhysicalKey.Delete);
         Finish(app);
-        StringAssert.StartsWith(app.Status, "\"c\" wirklich loeschen?");
+        StringAssert.StartsWith(app.Status, "\"c\" wirklich löschen?");
     }
 
     private static void TypePath(FileManagerApp app, string path)

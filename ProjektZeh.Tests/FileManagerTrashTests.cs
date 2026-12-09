@@ -247,7 +247,7 @@ public sealed class FileManagerTrashTests
         Key(app, PhysicalKey.Delete);
         Assert.IsTrue(File.Exists(target));
         Assert.IsFalse(string.IsNullOrEmpty(app.Status));
-        StringAssert.DoesNotMatch(app.Status, new System.Text.RegularExpressions.Regex("In den Papierkorb gelegt|wirklich loeschen"));
+        StringAssert.DoesNotMatch(app.Status, new System.Text.RegularExpressions.Regex("In den Papierkorb gelegt|wirklich löschen"));
     }
 
     [TestMethod]
