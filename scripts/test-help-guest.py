@@ -56,18 +56,20 @@ class HelpRun(base.Run):
         self.guest.qmp.line(line)
         time.sleep(pause)
 
+    def close_intro(self, account: str) -> None:
+        self.park_pointer()
+        intro = self.settle(f"{account}-einfuehrung")
+        for key in ("tab", "tab", "ret"):
+            self.guest.qmp.tap(key)
+        self.changed(f"{account}-einfuehrung-geschlossen", intro)
+        self.park_pointer()
+
     def flow(self) -> None:
         guest = self.guest
         self.boot("Desktop ist bereit")
         time.sleep(1)
         guest.login(first=True)
-        self.park_pointer()
-        intro = self.settle("einfuehrung")
-        guest.qmp.tap("tab")
-        guest.qmp.tap("tab")
-        guest.qmp.tap("ret")
-        self.changed("einfuehrung-geschlossen", intro)
-        self.park_pointer()
+        self.close_intro("admin")
         self.settle("arbeitsflaeche")
         before = self.screen("vor-terminal", keep=False)
         guest.launch("Terminal")
@@ -86,7 +88,7 @@ class HelpRun(base.Run):
             time.sleep(0.5)
         guest.wait("Benutzer angemeldet.", 40, mark)
         guest.desktop()
-        self.park_pointer()
+        self.close_intro(USER)
         empty = self.settle("bob-desktop")
         guest.qmp.tap("meta_l", hold=0.15)
         time.sleep(0.5)
