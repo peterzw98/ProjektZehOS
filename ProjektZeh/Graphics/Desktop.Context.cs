@@ -1,14 +1,73 @@
+using System;
 using ProjektZeh.Input;
+using ProjektZeh.UI;
 
 namespace ProjektZeh.Graphics;
 
-// Huellen aus Bedienbarkeit D0 greifen noch nicht auf Instanzdaten zu; das Paket, das sie fuellt, entfernt das Pragma.
-#pragma warning disable CA1822
-
-// Bedienbarkeit D4: Rechtsklickmenues auf Leiste und freier Flaeche. Huelle aus D0.
+// Bedienbarkeit D4: Rechtsklickmenues auf Leiste und freier Flaeche.
 internal sealed partial class Desktop
 {
-    private bool HandleContext(InputEvent value) => false;
+    // Eigene Instanz: Das Startmenue-Popup gehoert dem Startmenue und wird von dessen Zustand mitgeschlossen.
+    private UiPopupMenu? contextMenu;
 
-    private void CloseContext() { }
+    internal bool ContextOpen => contextMenu?.IsOpen == true;
+    internal UiRect ContextBounds => contextMenu?.Bounds ?? default;
+
+    private UiRect ContextArea => new(0, 0, width, height);
+
+    private bool HandleContext(InputEvent value)
+    {
+        if (contextMenu is { IsOpen: true })
+        {
+            contextMenu.Handle(value);
+            if (value.Type is InputEventType.KeyDown or InputEventType.PointerDown) sceneDirty = true;
+            return true;
+        }
+        if (value.Type != InputEventType.PointerDown || value.Button != PointerButtons.Right || menuOpen) return false;
+        (string, Action)[]? items = null;
+        if (value.Y >= height - BarHeight)
+        {
+            TaskWindows();
+            for (int index = 0; index < tasks.Count && items == null; index++)
+            {
+                if (!TaskBounds(index).Contains(value.X, value.Y)) continue;
+                Window window = tasks[index];
+                items =
+                [
+                    window.IsMinimized ? ("Wiederherstellen", () => Windows.ToggleTask(window)) : ("Minimieren", () => Windows.Minimize(window)),
+                    ("Schliessen", () => Windows.RequestClose(window))
+                ];
+            }
+            for (int index = 0; index < pinned.Length && items == null; index++)
+                if (PinnedBounds(index).Contains(value.X, value.Y)) { var entry = pinned[index]; items = [("Oeffnen", () => entry.Launch())]; }
+            if (items == null) return false;
+        }
+        else if (Windows.HitTest(value.X, value.Y) != null) return false;
+        else
+        {
+            int icon = desktopIcons.IndexAt(value.X, value.Y);
+            if (icon >= 0 && icon < shortcuts.Count)
+            {
+                var entry = shortcuts[icon];
+                items = [("Oeffnen", () => entry.Launch()), ("Vom Desktop entfernen", () => ToggleShortcut(entry.Name))];
+            }
+            else
+                items =
+                [
+                    ("Hintergrund aendern", () => OpenSettings("personalisierung")),
+                    ("Einstellungen", () => OpenSettings()),
+                    ("Terminal oeffnen", () => OpenTerminal())
+                ];
+        }
+        CloseNetworkFlyout();
+        contextMenu ??= new(painter);
+        contextMenu.Open(items, value.X, value.Y, ContextArea);
+        sceneDirty = true;
+        return true;
+    }
+
+    private void CloseContext()
+    {
+        if (contextMenu?.Close() == true) sceneDirty = true;
+    }
 }

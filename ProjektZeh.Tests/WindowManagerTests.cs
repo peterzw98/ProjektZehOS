@@ -427,12 +427,25 @@ public sealed class WindowManagerTests
         manager.SnapWindow(window, SnapZone.Right);
         // Mitte der Titelleiste des rechten Fensters (512..1023): x = 768.
         manager.Handle(new(InputEventType.PointerDown, X: 768, Y: 20, Button: PointerButtons.Left));
+        Assert.AreEqual(SnapZone.Right, window.Snap, "Ein Klick ohne Ziehen loest das Andocken nicht.");
+        manager.Handle(new(InputEventType.PointerMove, X: 700, Y: 60));
         Assert.AreEqual(SnapZone.None, window.Snap);
         Assert.AreEqual((400, 300), (window.Width, window.Height));
-        Assert.AreEqual(768 - 200, window.X, "Der Zeiger bleibt in der Mitte der Titelleiste.");
-        manager.Handle(new(InputEventType.PointerMove, X: 700, Y: 60));
         manager.Handle(new(InputEventType.PointerUp, X: 700, Y: 60, Button: PointerButtons.Left));
         AssertBounds(window, 700 - 200, 40, 400, 300);
+    }
+
+    [TestMethod]
+    public void ClickOnSnappedTitle_WithoutMove_KeepsSnap()
+    {
+        var manager = new WindowManager(1024, 728);
+        var window = new Window("Test", 100, 80, 400, 300, new ProbeApp());
+        manager.Add(window);
+        manager.SnapWindow(window, SnapZone.Right);
+        manager.Handle(new(InputEventType.PointerDown, X: 768, Y: 20, Button: PointerButtons.Left));
+        manager.Handle(new(InputEventType.PointerUp, X: 768, Y: 20, Button: PointerButtons.Left));
+        Assert.AreEqual(SnapZone.Right, window.Snap);
+        AssertBounds(window, 512, 0, 512, 728);
     }
 
     [TestMethod]
