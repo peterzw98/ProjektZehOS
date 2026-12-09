@@ -167,7 +167,7 @@ public sealed class Kernel : Sys.Kernel
         // Unter einem .zehos-Verzeichnis, das der normale Dateidienst nicht freigibt; nur PackageStore schreibt dort.
         var packageTrust = PackageTrust.FromBuild();
         packages = new(systemPaths.PackagesDirectory, packageTrust, CurrentVersion, PackageWrites);
-        packageStore2 = new(systemPaths.PackagesDirectory, packageTrust, CurrentVersion, PackageWrites);
+        packageStore2 = new(systemPaths.PackagesDirectory, packageTrust, CurrentVersion, PackageWrites, keepPrevious: true);
         string packageRoot = systemPaths.PackagesDirectory;
         packages2 = new(packageRoot, packageStore2, packageTrust, () =>
         {

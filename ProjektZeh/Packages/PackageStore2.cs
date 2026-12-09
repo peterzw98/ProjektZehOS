@@ -33,7 +33,8 @@ internal readonly record struct CatalogEntry2Key(string Id, PackageVersion2 Vers
 /// aus; nicht aktive Versionen entfernt nur <see cref="Reconcile"/>. Es laesst Versionen mit Nutzern (<see cref="Acquire"/>, N3-B3)
 /// liegen, darf also auch laufen, waehrend Paketprogramme Dateien eines aelteren Stands lesen.
 /// </remarks>
-internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVersion kernel, Func<IDisposable?>? tryBeginWrite = null)
+internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVersion kernel, Func<IDisposable?>? tryBeginWrite = null,
+    bool keepPrevious = false)
 {
     /// <summary>Hoechstens so viele Pakete in der aktiven Menge (wie im Katalog v2).</summary>
     internal const int MaximumPackages = 4096;
@@ -61,6 +62,11 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
 
     private string Packages => Path.Combine(root, "v2");
     private string ActivePath => Path.Combine(Packages, "active2");
+    private string PreviousPath => Path.Combine(Packages, "previous2");
+    private string InitializedPath => Path.Combine(Packages, "initialized2");
+    private const string InitializedText = "zehos-initialized 2\n";
+    /// <summary>Meldung von <see cref="Rollback"/>, wenn es keinen frueheren Stand gibt (auch: previous2 gleicht active2).</summary>
+    internal const string NoPreviousMessage = "Kein frueherer Paketstand vorhanden.";
 
     private sealed record ActiveLine(string Id, PackageVersion2 Version, bool Requested, string Sha256);
 
@@ -313,6 +319,16 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
         string? conflict = CheckSet(manifests);
         if (conflict != null) return ResultErr.CreateFailure(ResultCode.Failure, conflict);
         byte[] text = Format(lines);
+        // P4a: Den bisherigen Stand merken, bevor er ersetzt wird; nur wenn er lesbar war, als Datei vorlag und sich aendert.
+        if (keepPrevious && current.IsOK() && StorageLock.Run(() => File.Exists(ActivePath)))
+        {
+            byte[] before = Format(active);
+            if (!before.AsSpan().SequenceEqual(text))
+            {
+                Step("previous2 ersetzen");
+                StorageLock.Run(() => PackageStore.ReplaceFileStorageLocked(PreviousPath, before, MoveStorageLocked, textLine: true));
+            }
+        }
         Step("active2 ersetzen");
         StorageLock.Run(() =>
         {
@@ -320,6 +336,69 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
             PackageStore.ReplaceFileStorageLocked(ActivePath, text, MoveStorageLocked, textLine: true);
         });
         lock (gate) foreach (var line in lines) staged.Remove(Key(line.Id, line.Version));
+        EnsureInitialized();
+        return ResultErr.CreateSuccess();
+    }
+
+    /// <summary>
+    /// P4a: Macht den Stand aus previous2 wieder aktiv (genau ein frueherer Stand). Geprueft wird wie beim Aktivieren (Signatur,
+    /// Manifesthash, min-kernel, Regeln ueber Paketgrenzen), aber ohne Rueckstufungsverbot: previous2 schreibt nur
+    /// <see cref="Activate"/>, es nennt also nur Staende, die hier schon aktiv waren. Funktioniert auch, wenn active2 fehlt.
+    /// </summary>
+    public ResultErr Rollback(CancellationToken cancellation)
+    {
+        if (trust == null) return NoTrust();
+        if (!keepPrevious) return ResultErr.CreateFailure(ResultCode.Failure, "Rollback ist in diesem Bestand nicht eingeschaltet.");
+        var begun = Begin();
+        if (!begun.IsOK()) return begun;
+        try { return RollbackBegun(cancellation); }
+        catch (OperationCanceledException) { return ResultErr.CreateFailure(ResultCode.Failure, "Rollback abgebrochen; der bisherige Bestand gilt."); }
+        catch (Exception exception) when (FileErrors.IsFileError(exception))
+        {
+            return ResultErr.CreateFailure(ResultCode.Failure, "Rollback gescheitert; der bisherige Bestand gilt: " + exception.Message);
+        }
+        finally { End(); }
+    }
+
+    private ResultErr RollbackBegun(CancellationToken cancellation)
+    {
+        using var writer = BeginWrite();
+        Step("active2 abschliessen");
+        StorageLock.Run(() =>
+        {
+            PackageStore.RestorePendingStorageLocked(ActivePath, true);
+            PackageStore.RestorePendingStorageLocked(PreviousPath, true);
+        });
+        var target = ReadPreviousLines();
+        if (!target.IsOK()) return target.Status;
+        byte[] text = Format(target.Value!);
+        var current = ReadLines();
+        if (current.IsOK() && Format(current.Value!).AsSpan().SequenceEqual(text))
+            return ResultErr.CreateFailure(ResultCode.Failure, NoPreviousMessage);
+        var manifests = new PackageManifest2[target.Value!.Length];
+        long total = 0;
+        for (int index = 0; index < manifests.Length; index++)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            var line = target.Value[index];
+            var loaded = Load(VersionDirectory(line.Id, line.Version), line.Id, line.Version, line.Sha256, ref total);
+            if (!loaded.IsOK())
+                return ResultErr.CreateFailure(ResultCode.Failure, "Frueherer Paketstand ist nicht mehr vollstaendig: " + loaded.Status.Message);
+            var supported = RequireKernel(loaded.Value!);
+            if (!supported.IsOK()) return supported;
+            manifests[index] = loaded.Value!;
+        }
+        string? conflict = CheckSet(manifests);
+        if (conflict != null) return ResultErr.CreateFailure(ResultCode.Failure, conflict);
+        Step("active2 ersetzen");
+        StorageLock.Run(() => PackageStore.ReplaceFileStorageLocked(ActivePath, text, MoveStorageLocked, textLine: true));
+        // Ab hier gilt der fruehere Stand. Bleibt previous2 liegen, gleicht es active2 und zaehlt als "kein frueherer Stand".
+        try
+        {
+            Step("previous2 entfernen");
+            StorageLock.Run(() => File.Delete(PreviousPath));
+        }
+        catch (Exception exception) when (FileErrors.IsFileError(exception)) { /* siehe Kommentar darueber */ }
         return ResultErr.CreateSuccess();
     }
 
@@ -343,12 +422,19 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
             using var writer = BeginWrite();
             Step("active2 abschliessen");
             StorageLock.Run(() => PackageStore.RestorePendingStorageLocked(ActivePath, true));
+            if (keepPrevious) StorageLock.Run(() => PackageStore.RestorePendingStorageLocked(PreviousPath, true));
             string[]? directories = StorageLock.Run(() => Directory.Exists(Packages) ? Directory.GetDirectories(Packages) : null);
             if (directories == null) return ResultErr.CreateSuccess();
             var lines = ReadLines();
             if (!lines.IsOK()) return ResultErr.CreateFailure(ResultCode.Failure, lines.Status.Message + " Nichts aufgeraeumt.");
+            if (StorageLock.Run(() => File.Exists(ActivePath))) EnsureInitialized();
             var keep = new HashSet<string>(StringComparer.Ordinal);
             foreach (var line in lines.Value!) keep.Add(Key(line.Id, line.Version));
+            if (keepPrevious)
+            {
+                var kept = ReadPreviousLines();
+                if (kept.IsOK()) foreach (var line in kept.Value!) keep.Add(Key(line.Id, line.Version));
+            }
             lock (gate)
             {
                 foreach (string key in staged.Keys) keep.Add(key);
@@ -731,7 +817,7 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
         {
             bytes = StorageLock.Run(() =>
             {
-                string? path = EffectiveActivePathStorageLocked();
+                string? path = EffectivePathStorageLocked(ActivePath);
                 return path == null ? null : ReadSmallStorageLocked(path, MaximumActiveBytes);
             });
         }
@@ -739,15 +825,52 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
         {
             return Failure<ActiveLine[]>("active2 nicht lesbar: " + exception.Message);
         }
-        if (bytes == null) return ResultObjectFactory.CreateSuccess<ActiveLine[]>([]);
+        // P4a: Ohne Marker war der Bestand nie aktiv und ist leer. Mit Marker ist ein fehlendes active2 ein Schaden.
+        if (bytes == null)
+            return StorageLock.Run(() => File.Exists(InitializedPath))
+                ? Failure<ActiveLine[]>("active2 fehlt, obwohl der Bestand eingerichtet ist.")
+                : ResultObjectFactory.CreateSuccess<ActiveLine[]>([]);
         return Parse(bytes);
     }
 
-    // Welche Fassung RestorePendingStorageLocked(textLine: true) uebernehmen wuerde, ohne etwas zu veraendern.
-    private string? EffectiveActivePathStorageLocked()
+    // P4a: Zeilen von previous2 (gleiches Format wie active2). Fehlt die Datei, ist das NoPreviousMessage.
+    private ResultObject<ActiveLine[]> ReadPreviousLines()
     {
-        string old = ActivePath + ".old", temporary = ActivePath + ".new";
-        if (File.Exists(ActivePath)) return ActivePath;
+        byte[]? bytes;
+        try
+        {
+            bytes = StorageLock.Run(() =>
+            {
+                string? path = EffectivePathStorageLocked(PreviousPath);
+                return path == null ? null : ReadSmallStorageLocked(path, MaximumActiveBytes);
+            });
+        }
+        catch (Exception exception) when (FileErrors.IsFileError(exception))
+        {
+            return Failure<ActiveLine[]>("previous2 nicht lesbar: " + exception.Message);
+        }
+        if (bytes == null) return Failure<ActiveLine[]>(NoPreviousMessage);
+        var parsed = Parse(bytes);
+        return parsed.IsOK() ? parsed : Failure<ActiveLine[]>("previous2 ist beschaedigt: " + parsed.Status.Message);
+    }
+
+    // P4a: Marker "Bestand war schon einmal aktiv". Ein Fehler hier aendert kein Ergebnis; Reconcile schreibt ihn nach.
+    private void EnsureInitialized()
+    {
+        try
+        {
+            if (StorageLock.Run(() => File.Exists(InitializedPath))) return;
+            Step("initialized2 schreiben");
+            StorageLock.Run(() => FileService.WriteAllBytesCompleteStorageLocked(InitializedPath, Encoding.ASCII.GetBytes(InitializedText)));
+        }
+        catch (Exception exception) when (FileErrors.IsFileError(exception)) { /* Reconcile schreibt den Marker beim naechsten Einbinden. */ }
+    }
+
+    // Welche Fassung RestorePendingStorageLocked(textLine: true) uebernehmen wuerde, ohne etwas zu veraendern.
+    private static string? EffectivePathStorageLocked(string path)
+    {
+        string old = path + ".old", temporary = path + ".new";
+        if (File.Exists(path)) return path;
         if (File.Exists(old)) return old;
         if (!File.Exists(temporary)) return null;
         using var stream = new FileStream(temporary, FileMode.Open, FileAccess.Read);
