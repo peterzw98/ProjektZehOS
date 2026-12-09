@@ -267,6 +267,7 @@ internal sealed partial class ShellService
 
     private ResultErr SetAlias(string[] arguments, ITextOutput output)
     {
+        if (AliasesPending()) return AliasesPendingError();
         if (arguments.Length == 0)
         {
             foreach (var alias in aliases) output.WriteLine(alias.Key + "=" + string.Join(" ", alias.Value));
@@ -283,9 +284,14 @@ internal sealed partial class ShellService
         return ResultErr.CreateSuccess();
     }
 
+    // Ungeladene Aliase (Sperre war belegt): Liste/Aenderung waere unvollstaendig.
+    private bool AliasesPending() => !aliasState.Loaded && AliasPath(aliasState) != null;
+    private static ResultErr AliasesPendingError() => ResultErr.CreateFailure(ResultCode.Failure, "Aliase werden geladen, bitte wiederholen.");
+
     private ResultErr Unalias(string[] arguments, ITextOutput output)
     {
         if (arguments.Length != 1) return Invalid("Verwendung: unalias <Name>");
+        if (AliasesPending()) return AliasesPendingError();
         string name = arguments[0];
         var state = aliasState;
         if (!state.Items.Remove(name)) return ResultErr.CreateFailure(ResultCode.NotFound, "Unbekannter Alias: " + name);
@@ -316,7 +322,7 @@ internal sealed partial class ShellService
         ReferenceEquals(state, aliasState) && (getSessionGeneration?.Invoke() ?? sessionGeneration) == sessionGeneration &&
         files?.Session?.HomeDirectory is { Length: > 0 } home ? Path.Combine(home, ".aliases") : null;
 
-    private bool TryLoadAliases(string line, ITextOutput? output = null)
+    private bool TryLoadAliases(string line, ITextOutput? output = null, bool queued = false)
     {
         if (IsSystemLine(line)) return true;
         // Erst beim Ausfuehren einer Zeile laden. SyncIdentity darf auch auf einem Worker laufen.
@@ -324,7 +330,8 @@ internal sealed partial class ShellService
         if (state.Loaded) return true;
         if (AliasPath(state) is not string path) return true;
         // Nie auf den StorageLock warten: ohne Sperre laeuft die Zeile unaliased, Loaded bleibt false, das Laden folgt bei der naechsten Zeile.
-        if (!StorageLock.TryEnter(out var scope)) return true;
+        // Queue-Zeile (Poll): nicht unaliased ausfuehren, sie bleibt vorne und wird spaeter erneut versucht.
+        if (!StorageLock.TryEnter(out var scope)) return !queued;
         using (scope)
         {
             if (AliasPath(state) != path) return false;

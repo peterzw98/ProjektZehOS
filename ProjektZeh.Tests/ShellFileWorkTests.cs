@@ -598,6 +598,29 @@ public sealed class ShellFileWorkTests : IDisposable
     }
 
     [TestMethod]
+    public void AliasListAndUnaliasAreRejectedWhileAliasesAreNotLoaded()
+    {
+        var identity = new UserSession("u1", "anna", false, directory);
+        var own = new ShellService([], files: new FileService(directory, session: identity), fileTasks: tasks);
+        File.WriteAllText(Path.Combine(directory, ".aliases"), "a=echo beleg\n");
+        var output = new Output();
+        ResultErr? list = null, remove = null;
+        var blocker = new Thread(() => StorageLock.Run(() => { started.Set(); release.Wait(); })) { IsBackground = true };
+        blocker.Start();
+        try
+        {
+            Assert.IsTrue(started.Wait(5000));
+            var input = new Thread(() => { list = own.ExecuteLine("alias", output); remove = own.ExecuteLine("unalias a", output); }) { IsBackground = true };
+            input.Start();
+            Assert.IsTrue(input.Join(1000));
+        }
+        finally { release.Set(); blocker.Join(); }
+        Assert.IsFalse(list!.IsOK());
+        Assert.IsFalse(remove!.IsOK());
+        StringAssert.Contains(list!.Message, "geladen");
+    }
+
+    [TestMethod]
     public void FirstLineRunsUnaliasedWhenStorageLockIsHeldAndAliasesLoadLater()
     {
         var identity = new UserSession("u1", "anna", false, directory);
