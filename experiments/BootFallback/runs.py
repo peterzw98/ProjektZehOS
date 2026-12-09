@@ -4,7 +4,7 @@
 Dateien im Ordner --kit: a.elf (0.8.901), b.elf (0.8.902), kaputt-haengt.elf, n4*.efi, limine.efi.
 Die serielle Datei enthaelt OVMF-Konsole, Ausgabe des Vorschaltprogramms ("N4: ...") und das Kernelprotokoll hintereinander.
 """
-import argparse, json, os, random, re, shutil, socket, subprocess, sys, time
+import argparse, hashlib, json, os, random, re, shutil, socket, subprocess, sys, time
 from pathlib import Path
 
 ENV = dict(os.environ, MTOOLS_SKIP_CHECK="1")
@@ -141,6 +141,12 @@ SLOTS, CONF = "/boot/zehos-slots.txt", "/boot/limine/limine.conf"
 AFTER_FALLBACK = state(rejected="0.8.902").encode()
 
 
+def inplace(a):
+    """Mit -DN4_INPLACE raeumt der Rueckfall die Datei nicht auf; das waere Sache des Kernels."""
+    global AFTER_FALLBACK
+    if a.inplace: AFTER_FALLBACK = state(trial="b", tries=0).encode()
+
+
 def r1(a):
     w, d = new(a, "r1", a.efi, state()); before = boot_files(d); t = starts(once(w, d))
     return report("R1", t == ["N4:a", "K:0.8.901"] and boot_files(d) == before, f"{t}, Dateien unveraendert: {boot_files(d) == before}")
@@ -156,7 +162,7 @@ def r2(a):
     ok = ok and t3 == t2 and last == state(trial="b", tries=0).encode()
     # Rueckfall mit active=b und Probe a: der Rueckfall geht auf active, nicht immer auf A
     d.put(SLOTS, state(active="b", trial="a", tries=0)); t4 = starts(once(w, d))
-    ok = ok and t4 == ["N4:b", "K:0.8.902"] and d.get(SLOTS) == state(active="b", rejected="0.8.901").encode()
+    ok = ok and t4 == ["N4:b", "K:0.8.902"] and d.get(SLOTS) == (state(active="b", trial="a", tries=0) if a.inplace else state(active="b", rejected="0.8.901")).encode()
     return report("R2", ok, f"Probe {t}, danach active=b {t2}, letzter Versuch {t3}, Rueckfall auf active=b {t4}")
 
 
@@ -219,19 +225,21 @@ def r6(a):
 def r7(a):
     """Abbruch beim Schreiben: Schreibzugriffe auf 4 je Sekunde gedrosselt, kill -9 gleichmaessig ueber das Schreibfenster verteilt."""
     w, d = new(a, "r7-probe", a.efi, state(trial="b", tries=3)); clean_fsck = d.fsck()[1].count("\n")
-    g = Guest(d, w, drive=",iops_wr=4"); g.wait("N4: Probe, ein", 60); t0 = time.monotonic(); g.wait("gestellt", 120); window = time.monotonic() - t0
+    g = Guest(d, w, drive=",iops_wr=4"); g.wait(a.mark, 60); t0 = time.monotonic(); g.wait("gestellt", 120); window = time.monotonic() - t0
     writes = g.qmp("query-blockstats"); g.kill()
     print(f"INFO R7: Schreibfenster {window:.1f} s, Schreibzugriffe {[x['stats']['wr_operations'] for x in writes if x.get('qdev')]}", flush=True)
     ok = True; seen = {}
     for i in range(20):
         w, d = new(a, f"r7-{i:02}", a.efi, state(trial="b", tries=3)); g = Guest(d, w, drive=",iops_wr=4")
-        g.wait("N4: Probe, ein", 60); time.sleep(window * (i + 0.5) / 20); g.kill()
+        g.wait(a.mark, 60); time.sleep(window * (i + 0.5) / 20); g.kill()
         files = boot_files(d); left = {k.split("/")[-1]: (v or b"").count(b"\n") for k, v in files.items() if "slots" in k or k.endswith(("limine.conf", "limine.new"))}
         tries = re.search(rb"tries=(\d)", files.get("::" + SLOTS) or files.get("::/boot/zehos-slots.new") or b"")
         shutil.copyfile(w / "serial.log", w / "abbruch.log"); fs = d.fsck()[1]
         t = starts(once(w, d)); s = d.get(SLOTS)
-        good = len(t) == 2 and t[0] == "N4:b" and t[1] == "K:0.8.902" and s in (state(trial="b", tries=2).encode(), state(trial="b", tries=1).encode())
-        ok &= report(f"R7 {i:02}", good, f"nach Abbruch {left} tries={tries and tries.group(1).decode()}, fsck-Zeilen {fs.count(chr(10)) - clean_fsck:+d}; danach {t}, {re.search(rb'tries=.', s or b'?') and re.search(rb'tries=.', s).group().decode()}, Reste {[k for k in boot_files(d) if k.endswith('.new')]}")
+        after = d.fsck()[1].count("\n") - clean_fsck; kernels = [hashlib.sha256(d.get(f"/boot/kernel-{x}.elf")).digest() for x in "ab"]
+        good = len(t) == 2 and t[0] == "N4:b" and t[1] == "K:0.8.902" and s in (state(trial="b", tries=2).encode(), state(trial="b", tries=1).encode()) \
+            and kernels == [hashlib.sha256((a.kit / x).read_bytes()).digest() for x in ("a.elf", "b.elf")]
+        ok &= report(f"R7 {i:02}", good, f"nach Abbruch {left} tries={tries and tries.group(1).decode()}, fsck-Zeilen {fs.count(chr(10)) - clean_fsck:+d}; danach {t}, {re.search(rb'tries=.', s or b'?') and re.search(rb'tries=.', s).group().decode()}, fsck danach {after:+d}, Reste {[k for k in boot_files(d) if k.endswith('.new')]}")
     return ok
 
 
@@ -268,8 +276,9 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--kit", type=Path, required=True); p.add_argument("--installed", type=Path, required=True); p.add_argument("--work", type=Path, required=True)
     p.add_argument("--efi", default="n4t.efi"); p.add_argument("--seconds", type=int, default=120, help="Zeit, mit der --efi gebaut ist")
-    p.add_argument("--tco", nargs="*", default=["-global", "ICH9-LPC.noreboot=false"]); p.add_argument("cases", nargs="+")
-    a = p.parse_args(); a.base = a.work / "base" / "base.img"; result = True
+    p.add_argument("--tco", nargs="*", default=["-global", "ICH9-LPC.noreboot=false"]); p.add_argument("--inplace", action="store_true", help="--efi ist mit -DN4_INPLACE gebaut")
+    p.add_argument("cases", nargs="+")
+    a = p.parse_args(); inplace(a); a.mark = "N4: Vorschaltprogramm" if a.inplace else "N4: Probe, ein"; a.base = a.work / "base" / "base.img"; result = True
     if "prepare" in a.cases: prepare(a)
     for c in a.cases:
         if c == "prepare": continue

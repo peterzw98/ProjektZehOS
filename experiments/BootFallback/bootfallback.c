@@ -197,6 +197,17 @@ static status replace(file *root, const c16 *path, const c16 *fresh, const char 
     return OK;
 }
 
+// Gegenentwurf zu replace (Befund R7): gleich lange Datei an Ort und Stelle ueberschreiben. Der Inhalt liegt in einem Sektor; es wird kein
+// Cluster angelegt oder freigegeben, deshalb kann ein Abbruch das Dateisystem nicht beschaedigen.
+static status overwrite(file *root, const c16 *path, const char *text, u64 size) {
+    file *f; status r = root->open(root, &f, path, READ | WRITE, 0);
+    if (r) return fail("Zustand oeffnen", r);
+    u64 count = size; r = f->write(f, &count, text);
+    if (!r && count != size) r = VOLUME_CORRUPTED;
+    if (!r) r = f->flush(f);
+    status c = f->close(f); return r || c ? fail("Zustand ueberschreiben", r ? r : c) : OK;
+}
+
 static int same(const char *a, const char *b, u64 size) { while (size--) if (*a++ != *b++) return 0; return 1; }
 
 // Weg (a) zu F1: fertige Datei boot/limine/limine-<platz>.conf nach limine.conf kopieren, aber nur bei Unterschied. Damit schreibt ein
@@ -227,6 +238,13 @@ static status decide(file *root, char *slot, int *probing) {
         if (fresh) return rename(root, STATE_NEW, STATE);
         line("keine Probe"); return OK;
     }
+#ifdef N4_INPLACE
+    // Nur die Ziffer aendert sich. Sind die Versuche verbraucht, startet active ohne Schreiben; aufraeumen (trial, rejected) muss dann der Kernel.
+    if (s.tries == 0) { line("Versuche verbraucht, Rueckfall"); return OK; }
+    s.tries--;
+    if (format(&s, text) == size && !(r = overwrite(root, STATE, text, size))) { *slot = s.trial; *probing = 1; line("Probe, ein Versuch weniger"); }
+    return r;
+#endif
     if (s.tries > 0) { s.tries--; *slot = s.trial; *probing = 1; line("Probe, ein Versuch weniger"); }
     else {
         const char *v = s.trial == 'a' ? s.a : s.b; char *t = s.rejected; while ((*t++ = *v++)) { }
@@ -294,6 +312,7 @@ status EFIAPI efi_main(handle self, system_table *table) {
     status r = bs->handle_protocol(self, &LOADED_IMAGE, (void **)&me); if (r) return fail("LoadedImage", r);
     if ((r = bs->handle_protocol(me->device, &SIMPLE_FS, (void **)&volume))) return fail("Dateisystem", r);
     if ((r = volume->open_volume(volume, &root))) return fail("Wurzel", r);
+    line("Vorschaltprogramm");
     char slot; int probing;
     decide(root, &slot, &probing); // Fehler sind gemeldet; gestartet wird immer
     line(slot == 'a' ? "Platz a" : "Platz b");
