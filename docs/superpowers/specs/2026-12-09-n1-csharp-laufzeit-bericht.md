@@ -1,8 +1,8 @@
 # N1 Bericht: C#-Laufzeit (NativeAOT, musl) auf der ZehOS-ABI
 
 Stand: 2026-12-09, Experiment-Branch `experiment/n1-csharp-laufzeit` (Probe `experiments/Csharp.AotProbe/`), Kernel `origin/master` @ `0e18a3c9f`
-(Bau `cosmos build`, `ZehOSLinuxRun=true`, Werkzeuge 3.0.97-zehos.6-smp.24). Gastlauf unter QEMU/KVM. **Abbruchkriterium 1 hat gegriffen:**
-`hello` startet im Gast nicht; weitere Stufen wurden im Gast nicht gefahren.
+(Bau `cosmos build`, `ZehOSLinuxRun=true`, Werkzeuge 3.0.97-zehos.6-smp.24). Gastlauf unter QEMU/KVM. **Abbruchkriterium 1 hat gegriffen** (Abschnitte 1-6, Stand vor den Folgeversuchen):
+`hello` startet auf `origin/master` im Gast nicht (`mlock` fehlt). **Aktueller Stand: Abschnitte 7-9** (mit `mlock`/`membarrier`-Stub und `readlink`-Fix laufen alle acht Stufen 3/3 auf smp 1 und 4).
 
 ## 1. Baubefehle und Annahmen
 
@@ -77,9 +77,9 @@ wurde nicht gelesen, die Zuordnung der Zeilen zu dieser Funktion folgt aus der R
 
 ## 5. Messwerte
 
-Startzeit, Threads und Speicher im Leerlauf: nicht gemessen (`hello` läuft nicht). Linux-Referenz: ein Prozess mit 2 Threads beim Start (Hauptthread + `.NET Finalizer`), danach je GC-Hilfsthreads; zwei `clone` bei `hello`/`idle`.
+Stand vor den Folgeversuchen: nicht gemessen (`hello` lief nicht); Messwerte stehen jetzt in Abschnitt 9.2. Linux-Referenz: ein Prozess mit 2 Threads beim Start (Hauptthread + `.NET Finalizer`), danach je GC-Hilfsthreads; zwei `clone` bei `hello`/`idle`.
 
-## 6. Fehlt in der ABI
+## 6. Fehlt in der ABI (Stand vor Abschnitt 8/9; aktuelle Liste: 9.3)
 
 | Punkt | Schweregrad |
 | --- | --- |
@@ -91,9 +91,9 @@ Startzeit, Threads und Speicher im Leerlauf: nicht gemessen (`hello` läuft nich
 
 ## 7. Empfehlung zu Tor G0 (nach Abschnitt 9)
 
-**Kriterium 1 besteht**, wenn der Kernel `mlock`/`munlock`/`mlock2` und `membarrier` bereitstellt und `readlink` auf `/proc`-Komponenten wie Linux antwortet (Abschnitt 9). Mit diesen
+**Kriterium 1 besteht fuer die Probe**, wenn der Kernel `mlock`/`munlock`/`mlock2` und `membarrier` bereitstellt und `readlink` auf `/proc`-Komponenten wie Linux antwortet (Abschnitt 9). Mit diesen
 Aenderungen laufen alle acht Stufen (hello, gc, threads, timer, file, throw, env, mem) 3/3 auf smp 1 und smp 4. Vorschlag zum Kernel: Abschnitt 9.3. Offen vor einer Zusage:
-Korrektheit von `membarrier` bei smp 4 (Abschnitt 8, Grenze 1), `idle` ueber 60 s, 100-mal-`hello`, VMware, TCG. Die Entscheidung ueber Tor G0 trifft Peter.
+Korrektheit von `membarrier` bei smp 4 (Abschnitt 8, Grenze 1; das Experiment liefert 0 auch fuer REGISTER/GLOBAL, belegt ist nur, dass die Probe laeuft), `idle` ueber 60 s, 100-mal-`hello`, VMware, TCG. Die Entscheidung ueber Tor G0 trifft Peter.
 
 ## 8. Folgeversuch: mlock und membarrier als No-Op (2026-12-09)
 
@@ -133,7 +133,7 @@ Buendel mit acht Programmnamen (dieselbe Binaerdatei je Name), KVM, je smp 1 und
 ### 9.1 Ursache `ProcessPath` null
 Mit einer lokalen, nicht committeten Syscall-Spur (SYSTRACE, RLTRACE) ermittelt: Die Laufzeit holt den Programmpfad mit `realpath("/proc/self/exe")` (musl). musl versucht erst
 `open(O_PATH)`, scheitert und geht dann **komponentenweise per `readlink`** vor: `readlink("/proc")`, `readlink("/proc/self")`, `readlink("/proc/<pid>")`, `readlink("/proc/<pid>/exe")`.
-Der Kernel antwortet fuer `/proc` mit `-ENOENT` (es gibt kein /proc-Dateisystem), musl bricht ab, `ProcessPath` ist null. Ladybird ruft direkt `readlink("/proc/self/exe")` und ist deshalb nicht betroffen.
+Der Kernel antwortet fuer `/proc` mit `-ENOENT` (es gibt kein vollstaendiges /proc-Dateisystem; nur einzelne Dateien wie `/proc/self/status` liefert `LinuxProcFiles`), musl bricht ab, `ProcessPath` ist null. Ladybird ruft direkt `readlink("/proc/self/exe")` und ist deshalb nicht betroffen.
 Der Programmpfad (`ExePath`, `/bin/file`) war im Prozess gesetzt; die Probe war nicht falsch gestartet. Fix im Experiment (3 Zeilen in `DoReadlink`, `LinuxFileMetaSyscalls.cs`):
 `readlink("/proc")` und `readlink("/proc/<eigene pid>")` -> `-EINVAL` (existiert, kein Link); `readlink("/proc/self")` -> Pid als Text. Danach: `file` 3/3 auf smp 1 und 4 (ELF-Kopf `7F454C46`
 gelesen, Datei geschrieben, zurueckgelesen, geloescht). Nicht geprueft: andere Prozesse (`/proc/<fremde pid>`), `/proc/self/fd/N` per `open(O_PATH)`.
@@ -150,6 +150,7 @@ gelesen, Datei geschrieben, zurueckgelesen, geloescht). Nicht geprueft: andere P
 | Speicher im Leerlauf | `VmRSS` = `RssAnon` = 1944 kB (smp 1), 1948 kB (smp 4); `VmSize` ca. 940 MB (GC-Reservierung `PROT_NONE`, nicht belegt); `Environment.WorkingSet` 2,0 MB; Managed Heap 58 kB |
 | GC | gen0=341 gen2=20 wie in Abschnitt 8 (Linux 340/20) |
 
+Auffaellig und ungeklaert: `hello` auf smp 4 (84-143 ms) ist schneller als auf smp 1 (328-400 ms); n=3, keine Ursache untersucht.
 Grenzen: Zeiten sind Gesamtzeiten je Programm im Boot-Lauf (inklusive Laden aus der Platte), 3 Stichproben, kein Vergleich mit Linux auf demselben Host; `VmRSS` stammt aus dem Kernel-`/proc`.
 Nicht gemessen: `idle` ueber 60 s, 100-mal-`hello`, VMware, TCG, Speicher unter Last.
 
