@@ -326,6 +326,29 @@ public sealed class PackageStore2Tests
     }
 
     [TestMethod]
+    public void StageRejectsKernelAndPackedPackagesBeforeWriting()
+    {
+        const string h = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        foreach (var (id, runtime, path, extra, expected) in new[]
+        {
+            ("zehos-kernel", "zehos-kernel-v1", "boot/kernel.elf", "", "Kernelpakete"),
+            ("musl", "linux-x64-v1", "usr/bin/x", $"packed=zstd {h} 2 usr/bin/x\n", "Komprimierte Pakete"),
+        })
+        {
+            byte[] manifest = Encoding.UTF8.GetBytes($"zehos-package 3\nid={id}\nversion=1.2.5\nrelease=1\nruntime={runtime}\nlicense=MIT\nmin-kernel=0.9.0\nfile={h} 3 {path}\n{extra}end\n");
+            string directory = Path.Combine(Repo, id, "1.2.5-r1");
+            Directory.CreateDirectory(directory);
+            File.WriteAllBytes(Path.Combine(directory, "manifest"), manifest);
+            File.WriteAllBytes(Path.Combine(directory, "manifest.sig"), Sign(manifest));
+            var key = new CatalogEntry2Key(id, MuslR1.Parsed, PackageTrust.Sha256Hex(manifest));
+            var staged = Store().Stage(Source(), key, CancellationToken.None);
+            Assert.IsFalse(staged.IsOK());
+            StringAssert.Contains(staged.Status.Message, expected);
+            Assert.IsFalse(Directory.Exists(Path.Combine(Root, "v2", id, "1.2.5-r1")));
+        }
+    }
+
+    [TestMethod]
     public void StageRejectsBeforeOrWhileWritingAndLeavesNoDirectory()
     {
         var store = Store();

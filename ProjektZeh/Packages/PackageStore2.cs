@@ -390,6 +390,8 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
             var loaded = Load(VersionDirectory(line.Id, line.Version), line.Id, line.Version, line.Sha256, ref total);
             if (!loaded.IsOK())
                 return ResultErr.CreateFailure(ResultCode.Failure, "Frueherer Paketstand ist nicht mehr vollstaendig: " + loaded.Status.Message);
+            if (loaded.Value!.IsKernel)
+                return ResultErr.CreateFailure(ResultCode.InvalidArgument, "Kernelpakete installiert nur das Kernelupdate (update), nicht pkg.");
             var supported = RequireKernel(loaded.Value!);
             if (!supported.IsOK()) return supported;
             manifests[index] = loaded.Value!;
