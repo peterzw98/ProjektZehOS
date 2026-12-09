@@ -747,12 +747,13 @@ public sealed class FileServiceTests
         Directory.CreateDirectory(outside);
         File.WriteAllText(Path.Combine(outside, "wichtig.txt"), "bleibt");
         CreateLinkOrSkip(Path.Combine(root, "a", "b", "link"), outside);
+        // Ob GetFileSystemEntries der Verknuepfung folgt, haengt vom Betriebssystem ab (Linux ja, Windows nein): vorher/nachher vergleichen.
+        int before = CountEntries(root);
 
         var deleted = files.DeleteTree("baum");
 
         Assert.IsFalse(deleted.IsOK());
-        // GetFileSystemEntries folgt der Verknuepfung: fuenf Eintraege, die Verknuepfung und wichtig.txt dahinter.
-        Assert.AreEqual(7, CountEntries(root), "Fuenf Eintraege und die Verknuepfung bleiben.");
+        Assert.AreEqual(before, CountEntries(root), "Es darf nichts geloescht worden sein.");
         Assert.AreEqual("bleibt", File.ReadAllText(Path.Combine(outside, "wichtig.txt")));
     }
 
