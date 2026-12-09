@@ -391,8 +391,6 @@ internal class TcpConnection : IDisposable
                 {
                     SendEmptyPacket(TcpFlags.ACK);
                 }
-
-                Serial.WriteString("[TCP] Sequence number or segment data invalid, packet passed.\n");
             }
         }
     }
