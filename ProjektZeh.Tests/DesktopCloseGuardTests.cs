@@ -1,8 +1,10 @@
 using System.IO;
+using System.Threading;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ProjektZeh.Apps.TextEditor;
 using ProjektZeh.Graphics;
 using ProjektZeh.Input;
+using ProjektZeh.Security;
 using ProjektZeh.Shared;
 using ProjektZeh.Shell;
 using ProjektZeh.Storage;
@@ -105,6 +107,37 @@ public sealed class DesktopCloseGuardTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void DesktopRebootIgnoresPersistedAliasesAndStorageContention(bool holdStorage)
+    {
+        var home = Directory.CreateTempSubdirectory("zehos-power-alias-");
+        try
+        {
+            File.WriteAllText(Path.Combine(home.FullName, ".aliases"), "reboot=echo verdeckt\n");
+            var files = new FileService(home.FullName, session: new UserSession("1", "admin", true, home.FullName));
+            using var scenario = LoggedIn(files);
+            using var held = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            var blocker = new Thread(() => StorageLock.Run(() => { held.Set(); release.Wait(); })) { IsBackground = true };
+            if (holdStorage) blocker.Start();
+            try
+            {
+                if (holdStorage) Assert.IsTrue(held.Wait(5000));
+                PowerItem(scenario, 1);
+                Assert.AreEqual(1, reboots);
+            }
+            finally
+            {
+                release.Set();
+                if (holdStorage) blocker.Join();
+            }
+        }
+        finally { home.Delete(recursive: true); }
+    }
+
+    [TestMethod]
+
     public void KontoLogout_WithDirtyEditor_AsksLikeStartMenu()
     {
         using var scenario = LoggedIn();
@@ -130,10 +163,10 @@ public sealed class DesktopCloseGuardTests
         Assert.IsNull(scenario.Identity.UserId);
     }
 
-    private DesktopScenario LoggedIn()
+    private DesktopScenario LoggedIn(FileService? files = null)
     {
         var scenario = new DesktopScenario(withLogin: true, createShell: () => new ShellService(
-            new PowerShellCommands((_, _) => ResultErr.CreateSuccess(), () => reboots++, () => shutdowns++).Commands));
+            new PowerShellCommands((_, _) => ResultErr.CreateSuccess(), () => reboots++, () => shutdowns++).Commands, files: files));
         scenario.Line(DesktopScenario.AdminPassword);
         scenario.WaitForPassword();
         Assert.AreEqual("admin", scenario.Identity!.UserName);

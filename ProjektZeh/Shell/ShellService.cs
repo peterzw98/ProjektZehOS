@@ -165,6 +165,16 @@ internal sealed partial class ShellService
         return ExecuteFeatures(line, output);
     }
 
+    // Fest vorgegebene Desktopaktionen gehen direkt an den autorisierten Shellbefehl.
+    internal ResultErr ExecuteLiteralCommand(string name, ITextOutput output)
+    {
+        if (closed) return ResultErr.CreateFailure(ResultCode.Failure, "Sitzung geschlossen.");
+        if (FindCommand(name) is not { } command)
+            return ResultErr.CreateFailure(ResultCode.NotFound, "Unbekannter Befehl: " + name);
+        var allowed = authorize?.Invoke(command.Name) ?? ResultErr.CreateSuccess();
+        return allowed.IsOK() ? command.Execute([], output) : allowed;
+    }
+
     private const string HelpUsage = "help [Befehl]";
 
     public bool HasCommand(string name) => FindCommand(name) != null;

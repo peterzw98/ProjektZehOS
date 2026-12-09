@@ -150,6 +150,19 @@ public sealed class ShellFeatureTests
     }
 
     [TestMethod]
+    public void Unalias_CannotBeShadowedByPersistedOrInteractiveAlias()
+    {
+        using var home = new AliasHome();
+        Assert.IsTrue(home.Files.WriteText(".aliases", "unalias=echo verdeckt\na=echo hallo\n").IsOK());
+        var shell = home.Shell(); var output = new Output();
+        Assert.AreEqual(ResultCode.InvalidArgument, shell.ExecuteLine("alias Unalias=echo verdeckt", output).Code);
+        Assert.IsTrue(shell.ExecuteLine("unalias a", output).IsOK());
+        Assert.AreEqual(ResultCode.NotFound, shell.ExecuteLine("a", output).Code);
+        Assert.AreEqual(0, output.Lines.Count);
+    }
+
+    [TestMethod]
+
     public void Unalias_Unknown_Fails()
     {
         var shell = new ShellService(); var output = new Output();

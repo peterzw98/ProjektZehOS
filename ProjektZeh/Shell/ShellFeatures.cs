@@ -289,6 +289,8 @@ internal sealed partial class ShellService
         int equals = assignment.IndexOf('=');
         if (equals < 1) return ResultObjectFactory.CreateFailure<(string, string[])>(Invalid("Verwendung: alias Name=Befehl [Argumente ...]"));
         string name = assignment[..equals];
+        if (string.Equals(name, "unalias", StringComparison.OrdinalIgnoreCase))
+            return ResultObjectFactory.CreateFailure<(string, string[])>(Invalid("Der Befehl unalias kann nicht als Aliasname verwendet werden."));
         foreach (char character in name)
             if (!char.IsAsciiLetterOrDigit(character) && character != '_')
                 return ResultObjectFactory.CreateFailure<(string, string[])>(Invalid("Ungueltiger Aliasname."));
@@ -309,7 +311,9 @@ internal sealed partial class ShellService
         var state = aliasState;
         if (state.Loaded) return true;
         if (AliasPath(state) is not string path) return true;
-        if (fileJob is { IsBusy: true } || !StorageLock.TryEnter(out var scope)) return false;
+        StorageLock.Scope scope;
+        if (!runsFilesInBackground) scope = StorageLock.Enter();
+        else if (fileJob!.IsBusy || !StorageLock.TryEnter(out scope)) return false;
         using (scope)
         {
             if (AliasPath(state) != path) return false;

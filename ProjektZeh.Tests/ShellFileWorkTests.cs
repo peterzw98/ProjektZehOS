@@ -586,7 +586,7 @@ public sealed class ShellFileWorkTests : IDisposable
         var identity = new UserSession("u1", "anna", false, directory);
         var withHome = new FileService(directory, session: identity);
         File.WriteAllText(Path.Combine(directory, ".aliases"), "a=echo beleg\n");
-        var own = new ShellService(files: withHome);
+        var own = new ShellService([], files: withHome, fileTasks: tasks);
         var output = new Output();
         ResultErr? accepted = null;
         var blocker = new Thread(() => StorageLock.Run(() => { started.Set(); release.Wait(); })) { IsBackground = true };
