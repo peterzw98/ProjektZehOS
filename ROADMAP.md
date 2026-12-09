@@ -8,7 +8,7 @@ Die empfohlene Reihenfolge lautet: **Grundlage prüfen → Textshell → Ereigni
 
 Im Repository steht bisher ein kleiner C#-Kernel auf Basis von Cosmos Gen3 3.0.94, .NET 10 und x64. `ProjektZeh/Kernel.cs` gibt eine Startmeldung aus, liest mit `Console.ReadLine()` eine Zeile und gibt sie wieder aus. Eine eigene Shell, ein Fenstersystem und Anwendungen sind noch zu entwickeln.
 
-Build und Start über QEMU sowie ein VMware-Startskript sind dokumentiert. Das VMware-Skript erzeugt derzeit eine VM ohne Festplatte und ohne belegten Ton (`hdaudio` ist gesetzt, [#1093](https://github.com/peterzw98/ProjektZehOS/issues/1093)). Für dauerhafte Dateien muss später ein virtuelles Datenlaufwerk dazukommen.
+Build und Start über QEMU sowie ein VMware-Startskript sind dokumentiert. Das VMware-Skript erzeugt derzeit eine VM ohne Festplatte; es setzt `hdaudio`, Ton unter VMware ist seit dem Cosmos-Pin `smp.24` belegt ([#1093](https://github.com/peterzw98/ProjektZehOS/pull/1093), VMware Workstation unter Linux; mit dem Skript unter Windows nicht geprüft). Für dauerhafte Dateien muss später ein virtuelles Datenlaufwerk dazukommen.
 
 **Aktueller Stand am 12. November 2026:** Der normale Boot öffnet einen Desktop mit zwei unabhängigen Terminalfenstern. Fenster lassen sich aktivieren, verschieben und schließen; ein Starter öffnet weitere Terminals. Textshell-Recovery, Diagnose sowie die bereits vorhandenen Datei- und Energiekommandos bleiben erhalten. Die folgenden datierten Abschnitte dokumentieren die einzelnen Entwicklungsstände.
 
