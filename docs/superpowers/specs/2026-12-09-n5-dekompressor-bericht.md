@@ -27,17 +27,20 @@ Versuch nach [Protokoll N5](../plans/2026-12-09-pakete-ap-n5-dekompressor.md) (I
 
 ## 3. Messwerte (Mittel aus 3 Läufen; Gast 512 MiB, Platte AHCI, Datei auf FAT32)
 
-| Datei | entpackt | `.zst` | smp1 Entpacken+Hash | smp4 Entpacken+Hash | nur SHA-256 (smp1/smp4) | `.zst` nur lesen (smp1) |
+| Datei | entpackt | `.zst` | smp1 Entpacken+Hash | smp4 Entpacken+Hash | nur SHA-256 (smp1/smp4) | `.zst` lesen+hashen (smp1) |
 | --- | --- | --- | --- | --- | --- | --- |
 | zufall | 64 MiB | 64 MiB | 1821 ms (37 MB/s) | 1694 ms (40 MB/s) | 641 / 600 ms | 1693 ms |
 | text | 72 MiB | 6 KiB | 745 ms (101 MB/s) | 695 ms (109 MB/s) | 689 / 654 ms | 0 ms |
 | programm (WebContent) | 137 MiB | 35 MiB | 2293 ms (63 MB/s) | 2260 ms (64 MB/s) | 1252 / 1249 ms | 923 ms |
 
-- **Engpass sind Platte (rund 39 MB/s) und SHA-256 (rund 105 bis 115 MB/s), nicht der Dekompressor.** `programm`: Lesen 923 ms + Hash 1252 ms = 2175 ms gegen 2293 ms gemessen; der Entpackanteil liegt
-  grob bei 120 ms (Abschätzung aus der Differenz, kein eigener Zeitgeber, daher unsicher). Hochgerechnet in der Größenordnung von 1 GB/s; belastbar ist nur: Entpacken kostet gegenüber Lesen und Hashen wenig.
+- **Korrigiert nach Review (#1129):** Die Spalte „`.zst` lesen+hashen“ misst Lesen **und** SHA-256 der `.zst` (`Raw()` in `CosmosZstdProbe.cs`). Reines Lesen = Spalte minus
+  SHA-256 der `.zst`-Größe (bei rund 110 MB/s): `programm` 923 − rund 330 = rund 590 ms für 35 MiB, also rund 60 MB/s (nicht 39); `zufall` 1693 − rund 600 = rund 1050 ms für 64 MiB, ebenfalls rund 60 MB/s.
+- **Engpass sind Platte (rund 60 MB/s) und SHA-256 (rund 105 bis 115 MB/s), nicht der Dekompressor.** `programm`: Entpacken ≈ 2293 − (rund 590 Lesen + 1252 Hash der 137 MiB) = rund 450 ms,
+  das sind rund 300 MB/s Ausgabe (eine frühere Fassung nannte 120 ms und „1 GB/s“: falsch, weil der Hash doppelt gezählt wurde). Abschätzung aus Differenzen, kein eigener Zeitgeber, daher
+  unsicher; belastbar ist nur: Entpacken kostet gegenüber Lesen und Hashen wenig.
 - **Speicher:** freier Kernelspeicher vor/nach der Probe: smp1 482,06 → 466,46 MB (−15,6 MB), smp4 478,51 → 462,91 MB (−15,6 MB). Der Rückgang bleibt nach der Probe bestehen
   (Heap, kein Rücklauf); wie viel davon ZstdSharp ist (Fensterpuffer, Tabellen) und wie viel Puffer/Hash, wurde nicht getrennt gemessen.
-- **Abbildgröße (`ProjektZeh.elf`):** ohne Probe 26 727 872 Byte, mit Probe 27 260 152 Byte: **+532 280 Byte (+2,0 %)**, enthält auch den Probecode (rund 3 KiB) und den Stub.
+- **Abbildgröße (`ProjektZeh.elf`):** ohne Probe 26 727 872 Byte, mit Probe 27 260 152 Byte: **+532 280 Byte (+2,0 %)**, enthält auch den Probecode (rund 3 KiB) und den Stub. Der Anteil des Kompressorcodes (nur Dekompression nötig) und mögliches Trimmen wurden nicht untersucht.
 
 ## 4. Empfehlung für P3
 
@@ -46,6 +49,8 @@ mit `RhGetCurrentThunkContext` (oder Cosmos liefert das Symbol), die nicht getre
 
 ## 5. Hinweise für P3
 
+- Der Stub liefert 0: ein späterer Aufruf eines Delegate-Stubs liefe auf Nullkontext; besser abbrechen (im Entscheidungstext von P3 festhalten). Die `Rh*`-Liste in Cosmos `Kernel.cs` wurde nicht selbst nachgeprüft.
+- Der Test mit umgekipptem Byte gilt nur für dieses Byte: die SHA-256 im Paket bleibt Pflicht, Zstd-Prüfsumme ersetzt sie nicht.
 - Linker braucht `RhGetCurrentThunkContext` (siehe oben); ohne ihn bricht der native Bau ab.
 - Hash im Kernel mit BouncyCastle, nicht mit `System.Security.Cryptography.IncrementalHash`.
 - Puffer 64 KiB genügte; Strom lesen, nie die ganze Datei in den Speicher. Überlänge selbst begrenzen (die Bibliothek tut es nicht).
