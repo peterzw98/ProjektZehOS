@@ -236,6 +236,20 @@ public sealed partial class PackageIndex2Tests
     }
 
     [TestMethod]
+    public void Available_ButtonsFitIn800AndShowLabel()
+    {
+        var app = CatalogApp();
+        OpenAvailable(app);
+        var painter = Golden.Painter();
+        foreach (var button in new[] { app.upgrade!, app.install!, app.refresh!, app.cancel! })
+        {
+            Assert.IsTrue(button.Bounds.X + button.Bounds.Width <= 800, button.Label);
+            Assert.IsTrue(button.Label.Length * painter.GlyphWidth <= button.Bounds.Width - 16, button.Label);
+            Assert.IsTrue(button.Bounds.Y + button.Bounds.Height <= 560, button.Label);
+        }
+    }
+
+    [TestMethod]
     public void Available_ListsOnlyNotInstalled()
     {
         var app = CatalogApp();
