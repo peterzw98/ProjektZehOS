@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using ProjektZeh.Apps.Settings;
 using ProjektZeh.Graphics;
@@ -238,7 +239,8 @@ internal sealed class PackageManagerApp : IApplication
         int statusTop = height - 2 * line - 12;
         int barTop = statusTop - 6;
         int buttonTop = barTop - row - pad;
-        var row2 = Array.FindAll(new UiButton?[] { refresh, install, upgrade, cancel }, b => b != null)!;
+        var row2 = new List<UiButton>(4);
+        foreach (var candidate in new UiButton?[] { refresh, install, upgrade, cancel }) if (candidate != null) row2.Add(candidate);
         // Knopfbreite nach Beschriftung; passt die Reihe nicht ins Fenster, bricht sie nach oben um.
         int lines = 1, used = pad;
         foreach (var item in row2)
@@ -263,7 +265,7 @@ internal sealed class PackageManagerApp : IApplication
         {
             int w = item.Label.Length * painter.GlyphWidth + 32;
             if (next > pad && next + w + pad > width) { top += rowGap; next = pad; }
-            item!.Bounds = new(next, top, w, row);
+            item.Bounds = new(next, top, w, row);
             next += w + 8;
         }
         Refresh();
