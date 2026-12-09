@@ -41,7 +41,7 @@ Alle sieben Stufen außer `idle` meldeten `OK`, Exit 0 (`gc`: gen0=340 gen2=20; 
 
 | Stufe | smp | Läufe | bestanden | Symptom | vermutete Ursache |
 | --- | --- | --- | --- | --- | --- |
-| hello | 1 | 3 | 0 | keine Ausgabe, `LINUXRUN END exit 255`, kein FAULT | Laufzeitinitialisierung scheitert still (Hauptprogramm gibt −1 zurück), s. u. |
+| hello | 1 | 3 | 0 | keine Ausgabe, `LINUXRUN END exit 255`, kein FAULT | Abbruch vor `Main` (Exit 255 kommt nicht von `Main`, das liefert nur 0/1); Spur in Abschnitt 4a: `mlock` -ENOSYS |
 | hello | 4 | 2 | 0 | wie oben | wie oben |
 | gc, threads, timer, file, throw, env | 1/4 | 0 | – | nicht gefahren (Abbruchkriterium 1) | – |
 | Gegenprobe: musl-C `hello` als `static-pie` und `static` | 1 | je 1 | 1 | `HELLOC OK` | Lader und static-pie sind in Ordnung |
@@ -49,7 +49,7 @@ Alle sieben Stufen außer `idle` meldeten `OK`, Exit 0 (`gc`: gen0=340 gen2=20; 
 Eingrenzung: `static` gegen `dynamisch` zu tauschen ist nicht möglich (dynamisch braucht `ld-musl` in der Prozesswurzel; nicht versucht). Eine C-Sonde im Gast
 (`membarrier`, `mlock`, 33-GiB-Reservierung, Thread, `sysinfo`, `get_mempolicy`) zeigt als einzige Fehlschläge `membarrier`, `mlock`, `get_mempolicy` und fehlende `/sys`-Dateien.
 **Vermutung (durch die Syscall-Spur in 4a bestätigt, soweit es die Aufrufe betrifft):** Die NativeAOT-Laufzeit initialisiert `FlushProcessWriteBuffers`; ohne `membarrier`
-fällt sie auf eine `mprotect`-Hilfsseite zurück, die sie mit `mlock` festnagelt. `mlock` liefert `-ENOSYS`, die Initialisierung scheitert, `main` endet mit 255 ohne Ausgabe.
+fällt sie auf eine `mprotect`-Hilfsseite zurück, die sie mit `mlock` festnagelt. `mlock` liefert `-ENOSYS`, danach folgt `exit_group(-1)` (255) ohne Ausgabe, also Abbruch vor `Main`.
 Die Quelle der Laufzeit wurde dafür nicht gelesen; die Vermutung ist zu prüfen (`mlock` als No-op-Erfolg im Gast probieren).
 
 ## 4a. Syscall-Spur im Gast (nachgetragen, 2026-12-09)
@@ -83,7 +83,7 @@ Startzeit, Threads und Speicher im Leerlauf: nicht gemessen (`hello` läuft nich
 
 | Punkt | Schweregrad |
 | --- | --- |
-| `mlock` (Ausweichpfad von `membarrier`) | verhindert den Start (vermutet) |
+| `mlock` (Ausweichpfad von `membarrier`) | letzter Aufruf vor `exit_group(-1)` (Spur 4a); als Ursache belegt durch die Spur, nicht durch eine Gegenprobe mit `mlock`=0 |
 | `membarrier` | vermutlich Ausweichpfad; mit Mehrkernen TLB-Shootdown nötig (nicht geprüft) |
 | `get_mempolicy` | vermutlich harmlos (Rückgabe ignoriert), nicht geprüft |
 | `/proc/self/mountinfo`, `/proc/self/cgroup`, `/sys/fs/cgroup/*`, `/sys/devices/system/cpu/*`, `/sys/devices/system/node` | nur weniger genau (Limits, Cache-Größen); `-ENOENT` wird laut Linux-Spur toleriert |
