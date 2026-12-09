@@ -40,8 +40,8 @@ Hardware, die es für Ring 3 nicht gibt.
 
 - **Ziel:** Der Mechanismus aus L5 trägt neben dem Desktop auch Dienste ohne Fenster: Start beim Boot oder bei der Anmeldung, Überwachung, begrenzter
   Neustart, Anzeige im Taskmanager.
-- **Braucht:** L5, L1.
-- **Bereiche:** Laufverwaltung, Taskmanager, Manifest (Kennzeichen „Dienst“, mit P0 abstimmen).
+- **Braucht:** L5, L1, P0b (Kennzeichen „Dienst“ im Manifest).
+- **Bereiche:** Laufverwaltung, Taskmanager.
 - **Abnahmeskizze:** ein Testdienst läuft ohne Desktop in der Textshell, übersteht Abmelden nach festgelegter Regel und wird vor Energieaktionen
   beendet.
 
@@ -86,4 +86,4 @@ Hardware, die es für Ring 3 nicht gibt.
 
 ## Reihenfolge
 
-S2 nach L5. S3 nach L2. S1 nur nach E16. Alle drei liegen hinter Stufe 1 und stören deren kritischen Pfad nicht.
+S2 nach L5 und P0b. S3 nach L2 und L1. S1 nur nach E16. Alle drei liegen hinter Stufe 1 und stören deren kritischen Pfad nicht.

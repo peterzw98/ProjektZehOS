@@ -39,8 +39,8 @@ Die Ideensammlung wurde auf `315d08395` geschrieben. Geprüft auf `858507cc2`; Z
 | Punkt | Ideensammlung | Stand im Code | Folge für den Plan |
 | --- | --- | --- | --- |
 | Platzprüfung | fehlt | `PackageService2.CheckSpace` (`PackageService2.cs:578`) schätzt vorab; ohne `freeBytes`-Delegat entfällt sie | P2 schrumpft auf Wiederaufnahme und Katalog; Platzprüfung nur nachschärfen |
-| Format 1 | 128 MiB nur Format 1 | Format 1 (Wasm) ist entfernt; 128 MiB gilt nur für den Linux-Interpreter; Format 2: 1 GiB je Paket | keine Arbeit für Format 1 |
-| Manifest | „neues optionales Feld“ | Parser ist strikt (feste Reihenfolge, unbekannte Schlüssel ungültig, Kopf `zehos-package 2`, `PackageManifest2.cs:86`) | jedes neue Feld bricht alte Kernel; Formatänderungen bündeln (Block P0) |
+| Format 1 | 128 MiB nur Format 1 | Format 1 (Wasm) wird nicht mehr installiert oder gestartet, nur noch gelesen und entfernt (`PackageManifest.cs:21` trägt weiter die 128 MiB); Format 2: 1 GiB je Paket | keine Arbeit für Format 1 |
+| Manifest | „neues optionales Feld“ | Parser ist strikt (feste Reihenfolge, unbekannte Schlüssel ungültig, Kopf `zehos-package 2`, `PackageManifest2.cs:86`); beim Lesen sperrt **jede** Formatabweichung den ganzen Bestand (`docs/PACKAGE_FORMAT.md`, „Lesen“) | jedes neue Feld bricht alte Kernel; Formatänderungen bündeln (P0, P0b); Format-3-Pakete dürfen nicht aktiv sein, solange ein Rückfall auf einen Kernel ohne Format 3 möglich ist (Regel in P0, Kante zu K) |
 | `pkg` in Recovery | „aus Textshell und Recovery erreichbar“ | Recovery-, Sicherheits-Recovery- und Installer-Bau setzen `ZehOSPackages=false` (`ProjektZeh.csproj:44`) | eigener Block P4c, mit Entscheidung |
 | Limine-Startzähler | offen | Limine 10.8.5 (`scripts/build-cosmos.sh:51`) kennt laut `CONFIG.md` keinen Zähler, schreibt nichts und verzweigt nicht bedingt | Rückfall braucht einen Vorschalt-Loader oder UEFI `BootNext`; Prototyp N4 entscheidet |
 | Cosmos-Patch | `user-cr3` aus fremdem Fork | Cosmos kommt aus dem Branch `cosmos` dieses Repositorys (Pin `deploy/cosmos/COMMIT`, Version `3.0.97-zehos.6-smp.23`); Ring 3 braucht mehrere Patches | Patchbedarf ist je Block als Freigabepunkt markiert |
@@ -58,81 +58,116 @@ Bekannte Uneinheitlichkeit in der Doku (nicht Teil dieses Plans): `docs/LINUX_AB
 ## 3. Abhängigkeiten
 
 ```
-                 ┌────────────── N1 C#-Laufzeit ──┐
-                 │               N2 C#-Fenster ───┼──► TOR G0 (trägt C#?) ──► L3, L4, D1..D6
- Start ──────────┤               N3 Zweitlauf ────┼──► L1 (Befunde)
- (nach Merge     │               N4 Rückfall ─────┼──► TOR GK (Loader-Variante) ──► K2
-  von #1106)     │               N5 Komprimierung ┴──► P3
-                 │
-                 ├── P4a Rollback im Bestand ──► P4b pkg rollback ──► P4c Recovery   (P4a ──► P2d Platzprüfung)
-                 │         │                          │
-                 │         └──► P2b Wiederaufnahme ──► P3 Komprimierung
-                 ├── P0 Formatfahrplan ──► P3, K3
-                 ├── P1 Upload ohne Git (unabhängig)
-                 ├── P2a HTTP Range ──► P2b
-                 ├── P2c Katalog (unabhängig)
-                 │
-                 ├── K1 Startplätze A/B ──► K2 Rückfall ──► K4 Kaputt-Tests
-                 │                     └──► K3 Kernelpaket (braucht P0, P4a als Muster)
-                 │
-                 └── L0 CosmosLinuxRun zerlegen ──► L1 mehrere Läufe ──► L4c, L5, S1
-                                                └──► L2 Rechte je Prozess ──► L3, D3, S3
+ Start (nach Merge von #1106)
+   │
+   ├─ N1 C#-Laufzeit ─► N2 C#-Fenster ─► TOR G0 ─► L3-0, L4a, L4b, D0
+   ├─ N3 Zweitlauf ─► (Befunde für L1)
+   ├─ N4 Rückfall ─► TOR GK ─► K2
+   ├─ N5 Dekompressor ─► P3
+   │
+   ├─ P0 Formatfahrplan ─► P0b Parser Format 3 ─► K3, P3, L2c, L3a, L4d, S2
+   ├─ P4a Rollback ─► P4b pkg rollback ─► P4c Recovery
+   │        ├─► P2d Platzprüfung
+   │        └─► P2b Wiederaufnahme ─► P3 Komprimierung          (P2b braucht auch P2a)
+   ├─ P5 Paketcode ohne Lauf ─► P4c, K3 (Recovery), D6 (Installer)
+   ├─ P1 Upload ohne Git, P2a HTTP Range, P2c Katalog            (ohne Vorgänger)
+   │
+   ├─ K1 Startplätze ─► K2 Rückfall ─► K4 Kaputt-Tests
+   │               └─► K3 Kernelpaket
+   │
+   └─ L0 Zerlegen ─► L1a Laufregister ─► L1b..f, L4c, L5
+                              └─► L2a Identität ─► L2b ─► L2c ─► L3b
+                                            ├─► L2d
+                                            └─► L3a Dienstgerät ─► L3c..f
 
- TOR G0 ──► D0 Bau ∥ D1 Fassaden ──► D3 Stubs ──► D4 Start/Rückfall ──► D5 Prüfung ──► D6 Umschalten
-            L3a Dienstgerät ──► L3b..f ──┘      (D4 braucht P4b und L5)
-            L4a/b Bild, Eingabe ──► D2 Desktop-Prozess ──┘
+ TOR G0 ─► L3-0 Entwurf Protokoll ─► D1b..f Fassaden ─┐
+                                  └─► L3a             ├─► D3b..f Stubs ─► D4 ─► D5 ─► TOR GD ─► D6
+ TOR G0 ─► D0 Bau ─► D2 Desktop-Prozess (braucht L4a, L4b) ───────────────┘
+                     L4a, L4b ─► L4d Rolle ─► D4        (D4 braucht außerdem L5 und P4b)
 ```
 
 Harte Kanten (ohne sie ist der Folgeblock nicht abnehmbar):
 
 | Folgeblock | braucht | Grund |
 | --- | --- | --- |
-| alles in D, L3, L4 | Tor G0 | Sprache des Desktop-Pakets steht erst nach N1 und N2 fest |
-| L1, L2, L3 | L0 | alle drei ändern `Runtime/CosmosLinuxRun.cs` (3058 Zeilen, eine statische Klasse) |
-| L3 (Dienste) | L2a | Rechteprüfung der Dienstaufrufe braucht die Identität des Prozesses |
-| L4c (fremde Fenster) | L1 | Desktop und Apps sind verschiedene Läufe |
-| D2 | L4a, L4b | Desktop-Prozess braucht Bildfläche und Eingabe |
+| L3-0, L3, L4a, L4b, alles in D | Tor G0 | Sprache des Desktop-Pakets steht erst nach N1 und N2 fest |
+| L1a, L2a | L0 | beide ändern `Runtime/CosmosLinuxRun.cs` (3058 Zeilen, eine statische Klasse) |
+| L2a | L1a | beide ändern die Laufverwaltung; die Identität hängt am Laufregister |
+| L3a | L3-0, L2a, P0b | Protokoll, Identität des Aufrufers, Fähigkeit im Manifest |
+| L3b | L2c | Dateidienste setzen den vollen Dateizugriff voraus |
+| L4c | L1a, E5 | Desktop und Apps sind verschiedene Läufe |
+| L4d | L4a, L4b, P0b | Rolle wird über eine Fähigkeit im Manifest vergeben |
+| L2c, S2, K3, P3 | P0b | alle brauchen neue Manifestfelder; der Parser wird einmal erweitert |
+| D1 | L3-0 | Fassaden und Dienstgerät teilen das Auftragsmodell |
+| D2 | D0, L4a, L4b | Desktop-Prozess braucht Bau, Bildfläche und Eingabe |
 | D3 | D1 und L3 je Gruppe | Stub ersetzt die Fassade aus D1 durch Aufrufe über L3 |
-| D4 | P4b, L5 | ein kaputtes Desktop-Paket muss aus der Textshell zurückrollbar sein |
-| D6 | Tor GD (aus D5), E15 | Desktop erst aus dem Kernel entfernen, wenn der Gastlauf als Paket trägt |
+| D1d (Updates) | K3, falls K3 läuft | K3 ändert `UpdateController` und die Updateseite; die Fassade entsteht danach |
+| erste Aktivierung eines Format-3-Pakets | P0b im Feld und kein Startplatz mit älterem Kernel | sonst sperrt ein Kernel-Rückfall den ganzen Paketbestand |
+| D4 | D2, D3, L4d, L5, P4b (Tor GP) | ein kaputtes Desktop-Paket muss aus der Textshell zurückrollbar sein |
+| D6 | Tor GD, P5, P2d, E15 | Installer muss den Paketbestand vorbefüllen; Platzprüfung muss stehen |
 | P2b | P2a, P4a | Range im HTTP-Client; `PackageStore2.Stage` wird von P4a zuerst umgebaut |
 | P2d | P4a | Platzprüfung muss behaltene Rollback-Stände mitzählen |
-| P3 | P0, P2b, N5 | Format, Stage und Bibliothekswahl |
+| P3 | P0b, P2b, N5 | Format, Stage und Bibliothekswahl |
+| P4c | P4b, P5, E10 | Recovery-Bau hat heute keinen Paketcode |
 | K2 | Tor GK (N4), K1 | Variante des Rückfalls; Startplätze müssen existieren |
-| K3 | P0, K1 | Pakettyp `kernel`; Ziel ist der inaktive Startplatz |
+| K3 | P0b, K1, E2; für Recovery P5 | Pakettyp `kernel`; Ziel ist der inaktive Startplatz |
 | K4 | K2 | prüft den Rückfall |
-| S1 | L1 | Mischer und Programme sind verschiedene Läufe |
-| S3 | L2, L5 | Programme mit Benutzerrechten, Dienststart |
+| S1 | L1, L5, E16 | Mischer und Programme sind verschiedene Läufe |
+| S2 | L5, L1, P0b | Dienststart und Kennzeichen im Manifest |
+| S3 | L2, L1 | Programme mit Benutzerrechten |
 
-Weiche Kanten: K3 nutzt P4a als Muster, nicht als Code. L1 profitiert von den Befunden aus N3, kann aber ohne sie beginnen.
+Weiche Kanten: K3 nutzt P4a als Muster, nicht als Code. L1 profitiert von den Befunden aus N3, kann aber ohne sie beginnen. N3 ist mit dem Programm
+aus N2 aussagekräftiger, braucht es aber nicht.
 
 ## 4. Was parallel geht
 
-Parallel heißt hier: **keine gemeinsamen Dateien** und keine harte Kante. Fünf Stränge laufen nebeneinander, sobald #1106 gemergt ist:
+Parallel heißt hier: **keine gemeinsamen Dateien** und keine harte Kante. Sieben Stränge laufen nebeneinander, sobald #1106 gemergt ist:
 
-| Strang | Blöcke in Reihenfolge | Engstellen (ein Bearbeiter zur Zeit) |
+| Strang | Blöcke in Reihenfolge |
+| --- | --- |
+| Nachweise | N1 → N2; N3; N4; N5 (untereinander parallel) |
+| Paketbestand | P4a → P4b → P4c; nach P4a auch P2d und P2b → P3 |
+| Paketformat und -quelle | P0 → P0b; P2a; P2c; P5 (untereinander parallel) |
+| Server | P1 |
+| Kernelupdate | K1 → K2 → K4; K3 nach K1 und P0b |
+| Laufschicht | L0 → L1a → (L1b..f ∥ L2a → L2b → L2c) → L5; nach G0: L3-0 → L3a → L3b..f; L4a ∥ L4b → L4d; L4c |
+| Desktop | nach G0: D0 → D2; L3-0 → D1a → D1b..f → D3b..f; dann D4 → D5 → D6 |
+
+Engstellen über Phasen hinweg. In diesen Dateien arbeitet immer nur ein Block; die Reihenfolge ist die Spalte „nacheinander“:
+
+| Datei | Blöcke | nacheinander |
 | --- | --- | --- |
-| Nachweise | N1 → N2; N3; N4; N5 (untereinander parallel) | keine, alles unter `experiments/` und auf Wegwerfbranches |
-| Paketbestand | P4a → P4b → P4c; nach P4a auch P2d und P2b → P3 | `Packages/PackageStore2.cs`, `PackageService2.cs`, `Shell/PackageShellCommands.cs` |
-| Paketquelle | P2a; P2c; P0 (untereinander parallel) | `Network/CosmosNetworkService.cs` (P2a), `PackageCatalog2.cs` (P2c), `PackageManifest2.cs` (P0, ein Besitzer) |
-| Server | P1 | `deploy/package-repo/` |
-| Kernelupdate | K1 → K2 → K4; K3 nach K1 und P0 | `Installer/*InstallJob.cs`, `Update/*` |
-| Laufschicht | L0 → (L1 ∥ L2) → nach G0: L3a → L3b..f; L4a ∥ L4b → L4c, L4d; L5 | `Runtime/CosmosLinuxRun.cs` bis L0 fertig ist; `Kernel.cs` |
-| Desktop | nach G0: D0 ∥ D1b..f → D2, D3b..f → D4 → D5 → D6 | `Graphics/Desktop.cs`, `Apps/Settings/SettingsServices.cs` |
+| `Runtime/CosmosLinuxRun.cs` (nach L0: Laufverwaltung) | L0, L1a, L2a, L4d, L5 | in dieser Reihenfolge; vor L0 mit der laufenden Ladybird-Arbeit abstimmen |
+| `Kernel.cs` | P2d, P4c, P5, K2 (Markierung „gut gestartet“), L1b, L1d (Startmenü-Einträge, Z. 320), L3a, L5 | kleine Eingriffe, aber dieselbe Datei: je Welle ein Besitzer, der die Reihenfolge festlegt |
+| `Packages/PackageManifest2.cs` | nur P0b | alle anderen Blöcke benutzen die Felder, ändern den Parser nicht |
+| `Packages/PackageStore2.cs` | P4a → P2b → P3 | fest |
+| `Packages/PackageService2.cs` | P4a → P2d → P2b | fest |
+| `Runtime/InteractiveSession.cs` | L4b → L4d → L5 → D4 | fest |
+| `Update/UpdateService.cs` | K1 → K3 | K2 berührt nur die Markierung |
+| `Graphics/Desktop.cs` | nur D1f, danach D2 | L1d ändert das Startmenü in `Kernel.cs`, nicht hier |
+| `Apps/Settings/SettingsServices.cs` | D1c, D1d, D1f | ein Besitzer |
+| `ProjektZeh.csproj` | P5, P4c, D6 | fest |
+| `docs/PACKAGE_FORMAT.md`, `docs/LINUX_ABI.md`, `docs/PAKETE_ERSTELLEN.md` | viele | jeder Block nur in seinem eigenen Abschnitt |
 
-Wellen (Vorschlag, je Welle alles gleichzeitig möglich):
+Wellen, aus den harten Kanten abgeleitet (je Welle alles gleichzeitig möglich, sofern die Engstellen oben beachtet werden):
 
 | Welle | Blöcke | Endet mit |
 | --- | --- | --- |
-| 1 | N1, N3, N4, N5, P0, P1, P2a, P2c, P4a, K1, L0 | Tor GK (aus N4) |
-| 2 | N2, P4b, P2b, K2, K3, L1a, L2a | Tor G0 (aus N1, N2) |
-| 3 | P4c, P2d, K4, L1b..f, L2b..d, L3a, L4a, L4b, D0, D1b..f | Stufe 3 und Paketmanager (1), (2), (4) fertig |
-| 4 | L3b..f mit D3b..f (je Gruppe erst Server, dann Stub, derselbe Bearbeiter), L4c, L4d, L5, D2, P3 | Desktop-Paket startet im Gast |
-| 5 | D4, D5 | Abnahme Stufe 1 mit Rückfall |
-| 6 | D6, S1 bis S3 | Desktop nicht mehr im Kernel |
+| 1 | N1, N3, N4, N5, P0, P1, P2a, P2c, P4a, P5, K1, L0 | Tor GK (aus N4) |
+| 2 | N2, P0b, P4b, P2b, P2d, K2, L1a | Tore G0 (aus N2) und GP (aus P4b) |
+| 3 | P4c, P3, K3, K4, L1b..f, L2a, L4c, L5; nach G0: L3-0, L4a, L4b, D0 | Paketmanager und Stufe 3 fertig |
+| 4 | L2b, L2d, L3a, L4d, D1a → D1b..f, D2 | Desktop-Paket zeichnet im Gast |
+| 5 | L2c, L3c..f, danach je Gruppe D3c..f (derselbe Bearbeiter: erst Server, dann Stub) | – |
+| 6 | L3b, D3b | alle Dienstgruppen über die Grenze |
+| 7 | D4 | Start und Rückfall |
+| 8 | D5 | Tor GD |
+| 9 | D6; S2, S3 (S1 nur nach E16) | Desktop nicht mehr im Kernel |
 
 Die Tabelle zeigt, was sich logisch nicht stört. Wie viele Blöcke tatsächlich gleichzeitig laufen, begrenzen Bau- und Gastplätze der Rechner.
-Kritischer Pfad: N1 → N2 → G0 → L3a/L4 → D2/D3 → D4 → D5 → D6. Alles in P und K liegt daneben und kann vorher fertig sein.
+
+**Kritischer Pfad:** L0 → L1a → L2a → L3a → L3-Gruppen mit D3 → D4 → D5 → D6. Der längste Teil liegt im Kernel (L), nicht in den Nachweisen. N1 und N2
+müssen nur fertig sein, bevor Welle 3 die Blöcke hinter G0 anfängt; deshalb beginnen L0 und N1 am selben Tag. Alles in P und K liegt neben dem
+kritischen Pfad und kann vorher fertig sein.
 
 ## 5. Tore
 
@@ -140,8 +175,8 @@ Kritischer Pfad: N1 → N2 → G0 → L3a/L4 → D2/D3 → D4 → D5 → D6. All
 | --- | --- | --- | --- | --- |
 | G0 | N1, N2 | Läuft C# (NativeAOT `linux-musl-x64`) stabil auf der ZehOS-ABI, mit Fenster, GC und Threads, in vertretbarer Größe und Startzeit? | D und L3/L4 starten wie geplant | Peter entscheidet: Lücken der ABI schließen (neuer Block in L), Desktop in C oder Rust neu schreiben (laut Ideensammlung 100 bis 200 PT zusätzlich) oder Stufe 1 beim Desktop stoppen. L1 und L2 behalten ihren Wert in jedem Fall |
 | GK | N4 | Welche Rückfallvariante trägt auf QEMU (OVMF) und VMware? | K2 mit der gewählten Variante | bleibt nur der manuelle Menüeintrag; K1 und K3 lohnen trotzdem |
-| GP | P4b | Rollt ein absichtlich kaputtes Paket im Gast aus der Textshell zurück? | D4 darf sich darauf stützen | D6 (Umschalten) bleibt gesperrt |
-| GD | D5 | Trägt der Desktop als Paket in QEMU und VMware, mit Rückfall in die Textshell? | D6 | Desktop bleibt zusätzlich im Kernel |
+| GP | P4b | Rollt ein absichtlich kaputtes Paket im Gast aus der Textshell zurück? | D4 darf sich darauf stützen | D4 und damit D6 bleiben gesperrt |
+| GD | D5 | Trägt der Desktop als Paket in QEMU und VMware, mit Rückfall in die Textshell **und mit einem benutzbaren Terminal** (E17)? | D6 | Desktop bleibt zusätzlich im Kernel |
 
 L1 und L2 warten **nicht** auf G0: Mehrere Programme gleichzeitig und Dateirechte je Prozess nützen auch ohne Desktop-Umzug (heute meldet der zweite
 Start „Es laeuft schon ein Programm“).
@@ -156,17 +191,18 @@ Empfehlungen stammen aus der Recherche; entschieden ist nichts. „Blockiert“ 
 | E2 | Schlüssel für Kernelpakete: Paketschlüssel oder Updateschlüssel? | Updateschlüssel behalten und getrennt lassen; ein kompromittierter Paketschlüssel darf den Kernel nicht ersetzen | Peter | K3 |
 | E3 | Hosting und Upload-Zugang des Paketservers; wer darf hochladen, wo liegen GPL-Quellen? | Upload nur von Projektbenutzern, signiert wird weiter außerhalb des Servers | Peter, Lars | P1 |
 | E4 | Systemdienste: Gerät, Unix-Socket oder Syscalls? | Gerät mit Nachrichten (der Kernel ist der Server; Unix-Namen gelten nur je Lauf) | Peter | L3a |
-| E5 | Fenster fremder Programme: Kernel vermittelt oder Protokoll zwischen Prozessen? | Kernel vermittelt; vorhandene Pakete sprechen unverändert `/dev/zehos` | Peter | L4c |
+| E5 | Fenster fremder Programme: Kernel vermittelt oder Protokoll zwischen Prozessen? Bestimmt auch, ob L1 IPC zwischen Läufen braucht | Kernel vermittelt; vorhandene Pakete sprechen unverändert `/dev/zehos`; kein IPC zwischen Läufen | Peter | L1f, L4c |
 | E6 | Ein Desktop-Prozess mit allen eingebauten Apps oder ein Prozess je App? | ein Prozess; später einzelne Apps (Pong, Einführung) als Probe herauslösen | Peter | D0 |
 | E7 | Bleiben Anmeldung, Kennworteingabe und Sperrbildschirm im Kernel? | ja; der Desktop-Prozess startet erst nach der Anmeldung mit der Identität des Kontos | Peter | L3c, D4 |
 | E8 | .NET SDK im Native-Builder (neue Abhängigkeit, Version, Bezugsweg)? | ja, auf die Version aus `global.json` festgelegt | Peter | N1 für CI, D0 |
 | E9 | Übergang: Desktop zeitweise doppelt (Kernel und Paket) oder harter Schnitt? | doppelt bis Tor GD, dann D6 | Peter | D4 |
 | E10 | `pkg rollback` im Recovery-Bau: Paketdienst dort einschalten (ohne Linux-Lauf) oder nur in der Textshell des Normalbaus? | Bestandsteil ohne Netz und ohne Lauf einschalten | Peter | P4c |
 | E11 | Stufe 2 über Audio und Hilfsdienste hinaus? | nein, siehe Phase S | Peter | S4 bis S6 |
-| E12 | Alle Formatänderungen in einer Version `zehos-package 3` bündeln? | ja (Typ `kernel` und Komprimierungsfeld zusammen), sonst zwei Brüche für alte Kernel | Peter | P0 |
+| E12 | Alle Formatänderungen in einer Version `zehos-package 3` bündeln? | ja: Typ `kernel`, Komprimierungsfeld, neue Fähigkeiten (voller Dateizugriff, Systemdienste, Compositor) und Kennzeichen „Dienst“ zusammen, sonst mehrere Brüche für alte Kernel | Peter | P0 |
 | E13 | Neue Dateifähigkeit für vollen Zugriff nach Kontorechten: Name, wer darf sie bekommen? | eigene Fähigkeit, nur für Pakete des Herausgebers; Prüfung je Zugriff über `FileAccessControl` | Peter | L2c |
 | E14 | N3 als Wegwerf-Versuch oder als erster Teil von L1? | Wegwerf-Versuch; nur die Befundliste zählt | Peter | N3 |
 | E15 | Frische Installation ohne Netz: liefert der Installer das Desktop-Paket mit? | ja, sonst startet ein neu installiertes System ohne Desktop | Peter | D6 |
+| E17 | Terminal im Paket-Desktop: Kernelshell über die Grenze (L3e, D3e) oder natives Terminal mit Programm-Shell (S3)? Ohne eines von beiden hätte ein System nach D6 kein Terminalfenster | L3e als Pflicht für Tor GD; S3 zusätzlich | Peter | D6 |
 | E16 | Lohnt der Audio-Mischer als Prozess (324 Zeilen im Kernel, braucht neue Kernelgeräte)? | zurückstellen, bis Stufe 1 trägt | Peter | S1 |
 
 ## 7. Freigabepunkte
@@ -179,7 +215,7 @@ Diese Punkte halten einen Block an, egal was der Graph sagt:
 | Merge nach `packages` | P1 (Umstellung), P3 (erste komprimierte Pakete), K3 (erstes Kernelpaket), D6 (Desktop-Paket) | veröffentlicht sofort, nur auf ausdrücklichen Auftrag |
 | Schlüssel | K3 (E2), P1 (E3) | private Schlüssel nie im Repository, in Logs oder auf dem Server |
 | Neue Abhängigkeit | N1/D0 (.NET SDK im Builder), N5/P3 (Komprimierungsbibliothek), N4/K2 (Monocypher, falls der Loader selbst prüft) | Lizenz und Kompatibilität aus Primärquellen, Wahl begründen |
-| Paketvertrag | L2, L3, L4, P0, P3 | `docs/PAKETE_ERSTELLEN.md`, `docs/PACKAGE_FORMAT.md` und `docs/LINUX_ABI.md` im selben PR nachziehen |
+| Paketvertrag | L2, L3, L4, P0b, P3 | `docs/PAKETE_ERSTELLEN.md`, `docs/PACKAGE_FORMAT.md` und `docs/LINUX_ABI.md` im selben PR nachziehen |
 
 ## 8. Aufwand
 
@@ -189,7 +225,7 @@ Eigene Messungen gibt es nicht.
 | Phase | Ideensammlung | Anmerkung |
 | --- | --- | --- |
 | N | 3 bis 8 | N3 bis N5 kommen hinzu, je 1 bis 3 |
-| P | 21 bis 43 | P2 eher am unteren Rand (Platzprüfung vorhanden); P4c und P0 kommen hinzu |
+| P | 21 bis 43 | P2 eher am unteren Rand (Platzprüfung vorhanden); P0, P0b, P4c und P5 kommen hinzu |
 | K | 30 bis 60 | hängt an E1; das Vorschalt-Programm ist kleiner als ein Loader, der den Kernel selbst lädt |
 | L und D zusammen | 125 bis 235 | L0 und D1 sind zusätzliche Vorarbeit; E5 (Kernel vermittelt) spart das Protokoll zwischen Prozessen; die Dienstschnittstelle ist größer als angenommen |
 | S | 215 bis 480 | geplant sind nur S1 bis S3 (laut Ideensammlung 15 bis 30) |
@@ -202,7 +238,7 @@ Offene PRs außer #1106 gibt es nicht (Stand 9.12.).
 | --- | --- | --- |
 | #1106 Bedienbarkeit (offen, Draft) | `Graphics/Desktop*.cs`, `Apps/Packages/PackageManagerApp.cs`, `Packages/PackageOperations.cs`, Anmeldung | D1, D2, P4b; deshalb beginnt alles erst nach dem Merge |
 | Plan Anmeldebildschirm (8.12.) | `LoginScreen`, `InteractiveSession`, `AccountService` | E7, L3c, D4 |
-| Ladybird (pausiert) | `Processes/`, `Runtime/CosmosLinuxRun.cs`, `LinuxRunLimits` | L0, L1; vor L0 den Stand der `task/lb-*`-Branches klären |
+| Ladybird (aktiv: `fix/lb-1039-newtab` vom 9.12., `task/lb-*` vom 6. und 7.12.) | `Processes/`, `Runtime/CosmosLinuxRun.cs`, `LinuxRunLimits` | L0, L1: die Zerlegung in L0 kollidiert mit jedem offenen Ladybird-Branch; Zeitpunkt mit dem Lead der Ladybird-Arbeit abstimmen |
 | Multicore / Cosmos smp.24 | Cosmos-Pin, Threads, Signale | L1c, N1 (Speicherbarriere über `mprotect` braucht korrektes TLB-Shootdown auf allen Kernen) |
 | Audio (erledigt) | `Audio/`, `LinuxDspDevice`, `CosmosLinuxRun.Audio` | L1e, S1 |
 
@@ -219,6 +255,8 @@ unveränderlich; keine Issues oder PRs in Cosmos oder anderen Upstream-Repositor
 - Dass Limine nichts schreibt, ist aus dem Fehlen in `CONFIG.md` geschlossen, nicht aus dem Quelltext belegt.
 - UEFI `BootNext` wurde nicht an der Spezifikation geprüft (Seite nicht abrufbar).
 - Größe der ESP bestehender MBR-Installationen und ob zwei Kernel plus Sicherung hineinpassen (klärt K1).
-- Die Zahl der Dienstoperationen ist per `grep` geschätzt.
+- Die Zahl der Dienstoperationen ist per `grep` geschätzt; die genaue Liste entsteht in L3-0.
+- Ob Limine eine andere Konfigurationsdatei oder einen Eintrag von einem vorgeschalteten Programm übernimmt (klärt N4).
+- Secure Boot wurde nicht betrachtet; heute startet ZehOS ohne.
 - Die Patchliste im Branch `cosmos` (`PATCHES.md`) wurde nicht gelesen.
 - Binärgrößen von NativeAOT auf musl sind nicht gemessen.

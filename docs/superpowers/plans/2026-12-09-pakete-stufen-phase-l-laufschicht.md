@@ -29,7 +29,8 @@ Compositor-Rolle und einen Dienststart. L0 bis L2 nützen auch ohne Desktop-Umzu
 - **Ziel:** die statische Klasse in Dateien nach Aufgaben teilen (Laufverwaltung, Vorbereitung von Home und `/save`, Handler, Speicherbudget,
   Fensteranbindung), **ohne Verhaltensänderung**.
 - **Bereiche:** `Runtime/CosmosLinuxRun*.cs`.
-- **Braucht:** Stand der pausierten Ladybird-Branches (`task/lb-*`) geklärt, damit sie nicht gegen die Zerlegung laufen.
+- **Braucht:** Abstimmung mit der laufenden Ladybird-Arbeit (`fix/lb-1039-newtab` vom 9.12., `task/lb-*`): Die Zerlegung verschiebt fast jede
+  Zeile der Datei; offene Branches dort müssen vorher gemergt sein oder danach neu aufsetzen.
 - **Abnahmeskizze:** Hosttests und ein Gastlauf mit vorhandenen Paketen (Rechner, Doom, Ladybird) unverändert; der Diff verschiebt nur.
 - **Warum zuerst:** L1, L2 und L3 ändern alle diese Datei; ohne Zerlegung kann nur einer arbeiten.
 
@@ -40,9 +41,9 @@ Compositor-Rolle und einen Dienststart. L0 bis L2 nützen auch ohne Desktop-Umzu
 | L1a | Laufregister statt `busy` und `current`; Zuordnung Thread zu Lauf für die globalen Handler; PID je Lauf bleibt | Laufverwaltung, `LinuxRunGate.cs` | L0 |
 | L1b | `/data`-Halten als Zähler; Energieaktionen fragen alle Läufe; `finishedHome` je Lauf | Laufverwaltung, `Kernel.cs:333,1054` | L1a |
 | L1c | Speicherreserve, OOM-Opferwahl und Threadplätze über Läufe verteilen; Obergrenze für Läufe | Speicherbudget, `LinuxRunLimits.cs`, `LinuxOom` | L1a |
-| L1d | Start aus Startmenü, Shell und Terminal mit mehreren Läufen; Zuordnung Fenster und Terminal zu Lauf; Abbruch eines Laufs | Fensteranbindung, `Apps/Native/`, Shellbefehl `run` | L1a |
+| L1d | Start aus Startmenü, Shell und Terminal mit mehreren Läufen; Zuordnung Fenster und Terminal zu Lauf; Abbruch eines Laufs | Fensteranbindung, `Apps/Native/`, Shellbefehl `run`, Startmenü-Einträge in `Kernel.cs:320` | L1a |
 | L1e | `/dev/dsp` je Lauf am gemeinsamen Mischer (der Mischer kennt schon Besitzer) | `LinuxDspDevice.cs`, `Audio/` | L1a |
-| L1f | Netzquote und Loopback je Lauf prüfen; Namen bleiben je Lauf getrennt | `LinuxInetRemote.cs`, `LinuxUnixNames.cs` | L1a |
+| L1f | Netzquote und Loopback je Lauf prüfen; Namen bleiben je Lauf getrennt | `LinuxInetRemote.cs`, `LinuxUnixNames.cs` | L1a, E5 |
 
 - **Eingang:** Befundliste aus N3.
 - **Freigabepunkt:** L1c, falls mehr Threadregister oder eine andere Reserve einen Cosmos-Patch brauchen.
@@ -55,17 +56,16 @@ Compositor-Rolle und einen Dienststart. L0 bis L2 nützen auch ohne Desktop-Umzu
 
 | Teil | Inhalt | Bereiche | Braucht |
 | --- | --- | --- | --- |
-| L2a | Zuordnung Konto zu UID; ein Lauf trägt die Sitzung des Starters (auch nach Abmelden klar geregelt: Lauf endet oder verliert Rechte) | `Security/AccountService.cs`, `ElfLoader.cs`, `UserImage.cs`, `LinuxUserProcess.cs`, Laufverwaltung | L0 |
+| L2a | Zuordnung Konto zu UID; ein Lauf trägt die Sitzung des Starters (auch nach Abmelden klar geregelt: Lauf endet oder verliert Rechte) | `Security/AccountService.cs`, `ElfLoader.cs`, `UserImage.cs`, `LinuxUserProcess.cs`, Laufverwaltung | L1a |
 | L2b | Rechteprüfer in der Dateischicht der Prozesse: jeder Zugriff auf Plattenpfade geht durch `FileAccessControl` mit der Sitzung des Laufs | `Processes/Vfs/DirectoryFileStore.cs`, `LinuxFileSystem.cs`, `Storage/FileService.cs` (Weg ohne `ActiveSession`) | L2a |
-| L2c | neue Fähigkeit für vollen Dateizugriff nach Kontorechten (ganzes Home und freigegebene Orte, ohne 64-MiB-Kontingent) | `PackageManifest2.cs` (Fähigkeiten), Vorbereitung von Home, `docs/PAKETE_ERSTELLEN.md` | L2b, E13 |
+| L2c | neue Fähigkeit für vollen Dateizugriff nach Kontorechten (ganzes Home und freigegebene Orte, ohne 64-MiB-Kontingent) | Vorbereitung von Home, `docs/PAKETE_ERSTELLEN.md` (das Manifestfeld liest P0b) | L2b, P0b, E13 |
 | L2d | `stat`-Eigentümer und Modus aus den Kontorechten; `setuid`-Familie bewusst `-ENOSYS` oder `-EPERM`, dokumentiert | `LinuxSyscallsMore.cs`, `docs/LINUX_ABI.md` | L2a |
 
 - **Sicherheitsgewicht:** L2b ist eine Vertrauensgrenze. Der Block braucht Fehlerfalltests (fremdes Home, Elternordner ohne Recht, Umbenennen über
   Rechtegrenzen, symbolische Verweise) und ein Review mit Sicherheitsblick.
-- **Zu klären im Block:** L2c ändert das Manifest (neuer Wert für `capability`). Der strikte Parser alter Kernel lehnt ihn ab; mit P0 abstimmen.
 - **Abnahmeskizze:** Programm des Benutzers A kann Dateien von B nicht lesen, auch nicht über `..` oder Verweise; Administrator wie im Kernel;
   bestehende Pakete mit `files` verhalten sich wie vorher.
-- **Parallel:** zu L1 (andere Dateien nach L0). Gemeinsam mit L1a ist nur die Laufverwaltung: L1a und L2a nacheinander oder eng abgestimmt.
+- **Parallel:** L2a folgt auf L1a (beide ändern die Laufverwaltung). Danach läuft L2 neben L1b bis L1f in anderen Dateien.
 
 ### L3: Systemdienst-Schnittstelle (nach Tor G0)
 
@@ -75,7 +75,8 @@ Compositor-Rolle und einen Dienststart. L0 bis L2 nützen auch ohne Desktop-Umzu
 
 | Teil | Inhalt | Operationen grob | Braucht |
 | --- | --- | --- | --- |
-| L3a | Transport (Gerät mit Nachrichten, Versionsfeld), Rechtegerüst, **Auftragsmodell**: benannte Aufträge mit Fortschritt, Abbruch und Ergebnis als Ersatz für Closures in `UiJob` | – | L2a, E4 |
+| L3-0 | Entwurf (nur Doku): Nachrichtenformat, Versionsfeld, **Auftragsmodell** (benannte Aufträge mit Fortschritt, Abbruch und Ergebnis als Ersatz für Closures in `UiJob`), Liste der Operationen je Gruppe | – | G0, E4 |
+| L3a | Transport (Gerät mit Nachrichten), Rechtegerüst, Auftragsverwaltung im Kernel | – | L3-0, L2a, P0b |
 | L3b | Dateien: nur was POSIX nicht kann (Papierkorb, Ersetzen mit Sicherung, freier Platz, Laufwerkswechsel); normale Dateiarbeit läuft über L2 | wenige statt rund 26 | L3a, L2c |
 | L3c | Konto, Rechte, Kennwortaufträge, Anmeldeeinstellungen, Abmelden und Sperren | rund 25 | L3a, E7 |
 | L3d | Netzwerk, Speicher und Laufwerke, Updates, Pakete (alles Aufträge) | rund 25 | L3a |
@@ -87,7 +88,7 @@ Compositor-Rolle und einen Dienststart. L0 bis L2 nützen auch ohne Desktop-Umzu
 - **Senkrechter Schnitt:** Jeder Teil L3b bis L3f gehört mit seinem Stub D3b bis D3f zusammen und wird am besten vom selben Bearbeiter nacheinander
   gebaut (Server, dann Stub), damit das Protokoll nicht zweimal entworfen wird.
 - **Heikel:** L3e. Die Alternative ist ein Terminal, das eine Shell als Programm startet (toybox); das gehört zu S3 und ersetzt die Kernelshell
-  nicht. Empfehlung: L3e zuletzt, das Terminal bleibt bis dahin die letzte App im Kernel oder fehlt im Paket-Desktop.
+  nicht. L3e darf als letzte Gruppe kommen, ist aber Pflicht für Tor GD (E17): Nach D6 kann ein Terminal im Kernel nirgends mehr zeichnen.
 - **Abnahmeskizze:** je Teil Hosttests des Servers mit Rechtefällen (Normalbenutzer, Administrator, fehlende Fähigkeit, ungültige Nachricht,
   Überlänge); Ausnahmen erreichen die native Grenze nicht.
 - **Parallel:** L3b bis L3f nach L3a, je eigene Datei.
@@ -98,8 +99,8 @@ Compositor-Rolle und einen Dienststart. L0 bis L2 nützen auch ohne Desktop-Umzu
 | --- | --- | --- | --- |
 | L4a | Bildfläche für genau einen Prozess: Größe und Format abfragen, Fläche abbilden oder ohne Zwischenkopie übergeben, Teilflächen ausgeben | neues Gerät, `Graphics/DisplayService.cs`, Cosmos-Anzeige | G0; Messwerte aus N2 |
 | L4b | Eingabe für den Compositor unabhängig von Fenstern (Tasten, Text, Zeiger absolut und relativ); F4 und Esc-Rückfall bleiben im Kernel | neues Gerät, `Input/`, `Runtime/InteractiveSession.cs` | G0 |
-| L4c | Vermittlung: Fenster anderer Läufe (`/dev/zehos` unverändert) erscheinen beim Compositor als Flächen mit Titel und Größe; Eingabe, Fokus, Schließen und Zwischenablage gehen zurück | `LinuxZehosDevice.cs`, `ZehosDeviceProtocol.cs`, neues Compositor-Protokoll | L1a, E5 |
-| L4d | Rolle vergeben und entziehen: Fähigkeit im Manifest, höchstens ein Compositor, bei Absturz holt der Kernel Bild und Eingabe zurück | Laufverwaltung, `InteractiveSession.cs` | L4a, L4b |
+| L4c | Vermittlung: Fenster anderer Läufe (`/dev/zehos` unverändert) erscheinen beim Compositor als Flächen mit Titel und Größe; ihre Bilder werden in den Compositor abgebildet oder ein zweites Mal kopiert (Messung aus N2 entscheidet); Eingabe, Fokus, Schließen und Zwischenablage gehen zurück | `LinuxZehosDevice.cs`, `ZehosDeviceProtocol.cs`, neues Compositor-Protokoll | L1a, E5 |
+| L4d | Rolle vergeben und entziehen: Fähigkeit im Manifest, höchstens ein Compositor, bei Absturz holt der Kernel Bild und Eingabe zurück | Laufverwaltung, `InteractiveSession.cs` | L4a, L4b, P0b |
 
 - **Freigabepunkt:** L4a, falls das Abbilden des Bildpuffers einen Cosmos-Patch braucht (heute greift `DisplayService` per `UnsafeAccessor` auf
   `Canvas._display` zu).
@@ -120,13 +121,16 @@ Compositor-Rolle und einen Dienststart. L0 bis L2 nützen auch ohne Desktop-Umzu
 ## Reihenfolge und Parallelität
 
 ```
-L0 ──► L1a ──► L1b..f ──────────────► L5
-   └─► L2a ──► L2b ──► L2c
-           └─► L2d
-G0 ──► L3a ──► L3b..f          (L3a braucht L2a)
-G0 ──► L4a ∥ L4b ──► L4d
-       L1a ──► L4c
+L0 ──► L1a ──► L1b..f
+           ├─► L5
+           ├─► L4c                       (braucht E5)
+           └─► L2a ──► L2b ──► L2c ──► L3b
+                   ├─► L2d
+                   └─► L3a ──► L3c..f     (L3a braucht L3-0 und P0b)
+G0 ──► L3-0
+G0 ──► L4a ∥ L4b ──► L4d                 (L4d braucht P0b)
 ```
 
-Engstellen: die Laufverwaltung (L1a, L2a, L4d, L5 nacheinander), `Kernel.cs` (L1b, L3-Zusammenbau, L5), `PackageManifest2.cs` (L2c, L4d, mit P0
-abstimmen), `docs/LINUX_ABI.md` (jeder Block nur eigener Abschnitt).
+Engstellen: die Laufverwaltung (L1a → L2a → L4d → L5 nacheinander), `Kernel.cs` (L1b, L1d, L3a, L5; dazu P2d, P4c und P5 aus Phase P),
+`Runtime/InteractiveSession.cs` (L4b → L4d → L5, danach D4), `docs/LINUX_ABI.md` (jeder Block nur eigener Abschnitt). Den Manifest-Parser ändert
+kein Block dieser Phase; die Fähigkeiten für L2c, L3 und L4d liest P0b.

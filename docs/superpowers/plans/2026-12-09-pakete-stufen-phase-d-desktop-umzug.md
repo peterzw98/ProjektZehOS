@@ -49,13 +49,14 @@ Die Einstellungsseiten verteilen sich auf c, d und f; `SettingsServices.cs` hat 
 - **Ziel:** Zwischen Oberfläche und Diensten stehen Schnittstellen; Closures in `UiJob` sind durch benannte Aufträge ersetzt. Der Desktop läuft
   danach **weiter im Kernel**, mit unveränderten Hosttests und Golden-Bildern. Das ist der Schritt, der den Umzug vorbereitet, ohne Ring 3 zu
   brauchen.
-- **Teile:** D1b bis D1f nach der Gruppentabelle oben.
+- **Teile:** D1a stellt `UiJob` auf benannte Aufträge nach L3-0 um (einmal, vor den Gruppen). D1b bis D1f nach der Gruppentabelle oben. D1d wartet
+  bei den Updates auf K3, falls K3 gerade `UpdateController` umbaut.
 - **Bereiche:** `Apps/**`, `Graphics/Desktop*.cs`, `Apps/Settings/SettingsServices.cs`, `UI/UiJob.cs`, Tests.
-- **Braucht:** G0, #1106 gemergt. Das Auftragsmodell muss zu L3a passen: entweder L3a zuerst oder ein gemeinsamer Entwurf vor beiden.
-- **Engstellen:** `Graphics/Desktop.cs` (nur D1f), `SettingsServices.cs` (ein Besitzer), `UiJob.cs` (vor den Gruppen einmal umstellen).
+- **Braucht:** G0, #1106 gemergt, L3-0 (gemeinsamer Entwurf von Auftragsmodell und Operationen, damit Fassade und Dienstgerät zusammenpassen).
+- **Engstellen:** `Graphics/Desktop.cs` (nur D1f), `SettingsServices.cs` (ein Besitzer), `UiJob.cs` (nur D1a).
 - **Abnahmeskizze:** alle Hosttests und Golden-Bilder unverändert grün; im Diff kein Aufruf einer konkreten Dienstklasse aus `Apps/` und
   `Graphics/Desktop*` mehr; Gastlauf Desktop wie vorher.
-- **Parallel:** D1b bis D1f nebeneinander nach der Umstellung von `UiJob`.
+- **Parallel:** D1b bis D1f nebeneinander nach D1a.
 
 ### D2: Desktop-Prozess
 
@@ -81,7 +82,7 @@ Die Einstellungsseiten verteilen sich auf c, d und f; `SettingsServices.cs` hat 
   fehlt es, greift der Rückfall: Neustart, dann Desktop im Kernel (solange vorhanden, E9), dann Textshell mit Hinweis auf `pkg rollback`. Sperren
   und Abmelden nimmt dem Prozess Bild und Eingabe.
 - **Bereiche:** `Runtime/InteractiveSession.cs`, `Graphics/DisplayService.cs`, `Graphics/LoginScreen.cs`, Einstellung für die Wahl des Desktops.
-- **Braucht:** D2, L5, L4d, P4b (Tor GP), E7, E9.
+- **Braucht:** D2, D3, L5, L4d, P4b (Tor GP), E7, E9.
 - **Abnahmeskizze:** kaputtes Desktop-Paket installieren, anmelden: nach begrenzten Versuchen steht die Textshell, `pkg rollback` stellt den Desktop
   wieder her; F4 und Esc funktionieren, während der Paket-Desktop läuft; Recovery-Bau startet ohne Desktop-Paket.
 
@@ -91,14 +92,15 @@ Die Einstellungsseiten verteilen sich auf c, d und f; `SettingsServices.cs` hat 
 - **Bereiche:** `ProjektZeh.Tests/` (`DesktopScenario` mit austauschbaren Diensten), `scripts/test-*-guest.py`.
 - **Braucht:** D3, D4.
 - **Abnahmeskizze (Tor GD):** die Gastläufe aus #1106 (Desktop 1080 und 1024, Einstellungen, Dateien/Editor, Konto, Bildschirmfoto) bestehen mit dem
-  Paket-Desktop in QEMU und VMware; Golden-Bilder identisch; Speicherbedarf und Startzeit im Bericht.
+  Paket-Desktop in QEMU und VMware; ein Terminalfenster mit der Kernelshell ist benutzbar (Gruppe e, E17); Golden-Bilder identisch; Speicherbedarf und Startzeit im Bericht.
 
 ### D6: Umschalten
 
 - **Ziel:** Der Desktop wird aus dem Kernelabbild entfernt; Installer und ISO liefern das Desktop-Paket mit, damit ein frisch installiertes System
   ohne Netz einen Desktop hat.
 - **Bereiche:** `ProjektZeh.csproj` (Quellen und Schalter), `Installer/` (Paketbestand vorbefüllen), ISO-Bau, Handbuch, `ROADMAP.md`.
-- **Braucht:** Tor GD, E15. Freigabepunkt: Veröffentlichung des Desktop-Pakets in `packages`.
+- **Braucht:** Tor GD, P5 (Installer-Bau mit Paketbestand), P2d (Platzprüfung), E15. Freigabepunkt: Veröffentlichung des Desktop-Pakets in
+  `packages`.
 - **Zu klären im Block:** Was der Kernel für Anmeldung und Sperrbildschirm an UI-Quellen behält; ob der Installer-Assistent (`SetupWizard`) im
   Kernel bleibt (Empfehlung: ja, der Installer-Bau hat keine Pakete).
 - **Abnahmeskizze:** frische Installation ohne Netz startet in den Paket-Desktop; Update eines bestehenden Systems behält den Desktop; Kernelabbild
@@ -107,10 +109,10 @@ Die Einstellungsseiten verteilen sich auf c, d und f; `SettingsServices.cs` hat 
 ## Reihenfolge und Parallelität
 
 ```
-G0 ──► D0 ───────────────► D2 ──┐
-G0 ──► UiJob ──► D1b..f ──► D3b..f ──► D4 ──► D5 ──► GD ──► D6
-                 (D3 braucht L3 je Gruppe; D2 braucht L4a/b; D4 braucht L5, P4b)
+G0 ──► D0 ────────────────────────► D2 ──┐
+G0 ──► L3-0 ──► D1a ──► D1b..f ──► D3b..f ──► D4 ──► D5 ──► GD ──► D6
+       (D3 braucht L3 je Gruppe; D2 braucht L4a/b; D4 braucht L4d, L5, P4b; D6 braucht P5, P2d)
 ```
 
-Die Gruppen b bis f laufen in D1 und D3 nebeneinander. Die Terminalgruppe (e) ist die riskanteste und darf als letzte umziehen; bis dahin bleibt
-entweder das Terminal im Kernel-Desktop erreichbar oder der Paket-Desktop zeigt native Terminals erst mit S3.
+Die Gruppen b bis f laufen in D1 und D3 nebeneinander. Die Terminalgruppe (e) ist die riskanteste und darf als letzte umziehen, muss aber
+vor Tor GD fertig sein (E17): Solange der Desktop doppelt existiert (E9), bleibt das Terminal über den Kernel-Desktop erreichbar; nach D6 nicht mehr.

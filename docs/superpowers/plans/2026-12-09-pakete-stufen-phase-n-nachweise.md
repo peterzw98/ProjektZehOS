@@ -20,12 +20,15 @@ nur N2 baut auf N1 auf.
   endet sauber.
 - **Bereiche:** neues Verzeichnis unter `experiments/`, ein Paketrezept unter `pkgs/` oder ein lokaler Bau; kein Kernelcode. Fehlt etwas in der ABI,
   wird es **notiert, nicht eingebaut**.
-- **Braucht:** .NET-10-SDK mit NativeAOT für musl auf einem Baurechner (E8 nur für den Weg in den Builder; ein lokaler Bau genügt für den Nachweis).
+- **Braucht:** .NET-10-SDK mit NativeAOT für musl auf einem **Linux-Baurechner** (Alpine-Container oder WSL mit musl-Sysroot); NativeAOT baut nach
+  Stand der Recherche nicht von Windows für Linux, das ist beim Einrichten zu prüfen. E8 betrifft nur den Weg in den Builder; ein lokaler Bau
+  genügt für den Nachweis.
 - **Zu beobachten** (aus den Laufzeitquellen, `PalUnix.cpp`):
   - `membarrier` fehlt in der ABI; die Laufzeit weicht auf einen `mprotect`-Trick aus, der auf mehreren Kernen korrektes TLB-Shootdown braucht.
   - Thread-Anhalten per Signal (`pthread_kill`, in musl `tgkill`), Signalmaske je Thread, `sigaltstack`.
-  - `/proc/self/maps`, `/proc/self/auxv`, cgroup-Dateien (in der ABI-Tabelle nicht belegt).
-  - `madvise` ist ohne Wirkung: gibt der GC Speicher je zurück?
+  - `/proc/self/maps` gibt es (`docs/LINUX_ABI.md:787`), aber ohne Programmdatei und Versatz; `/proc/self/auxv` und cgroup-Dateien sind in der
+    ABI-Tabelle nicht belegt.
+  - `madvise` ist für die meisten Hinweise ohne Wirkung (`docs/LINUX_ABI.md:43`): gibt der GC Speicher je zurück?
 - **Liefert:** Bericht mit Liste „vorhanden, fehlt, falsch“ je Syscall und Datei, Größe der Binärdatei (mit und ohne `InvariantGlobalization`,
   `OptimizationPreference=Size`), Startzeit, Speicherbedarf im Leerlauf, Verhalten auf 1 und auf mehreren Kernen.
 - **Abnahmeskizze:** 100 Starts ohne Hänger; ein Lauf mit mindestens 1000 GC-Läufen über mehrere Threads endet mit Code 0; in QEMU und VMware.
@@ -37,7 +40,9 @@ nur N2 baut auf N1 auf.
 - **Bereiche:** `experiments/`; die Quellen aus `ProjektZeh/UI/` und `ProjektZeh/Graphics/` werden nur eingebunden, nicht geändert. Zeigt sich eine
   Abhängigkeit auf Nachbarordner (`Input`, `Shared`), wird sie gelistet; das ist die Vorarbeit für D0.
 - **Braucht:** N1.
-- **Liefert:** Zeit je Bild bei Fenstergröße und bei 1920×1080 (die Kopie je `PRESENT` sind rund 8 MB), Liste der Quellabhängigkeiten.
+- **Liefert:** Zeit je Bild bei Fenstergröße und bei 1920×1080 (die Kopie je `PRESENT` sind rund 8 MB), Liste der Quellabhängigkeiten. Für L4c
+  zusätzlich eine Abschätzung der **zweiten** Kopie: Ein Compositor im Ring 3 muss auch die Bilder fremder Läufe bekommen (heute kopiert der
+  Kernel sie in einen Doppelpuffer, `NativeWindowApp.cs:70`).
 - **Abnahmeskizze:** sichtbares Fenster mit bedienbarer Schaltfläche im Gast; Messwerte im Bericht. Der Vergleich mit dem Zeichnen im Kernel sagt,
   ob L4a (Bildfläche ohne Kopie) Pflicht oder Kür ist.
 
@@ -67,6 +72,9 @@ nur N2 baut auf N1 auf.
   | C nur Menü | wie heute, mit festen Startplätzen | kein automatischer Rückfall |
 
 - **Bereiche:** `experiments/`; Skript nach dem Muster von `scripts/test-power-commands.ps1`; Kopien der Images.
+- **Prüffragen zu Variante A:** Wie erfährt Limine den gewählten Platz (eigene Konfigurationsdatei je Platz, Umschreiben von `limine.conf` durch das
+  Vorschalt-Programm, oder lädt das Programm den Kernel doch selbst)? Das Vorschalt-Programm ist danach die einzige Komponente ohne Rückfall: Wie
+  wird es selbst aktualisiert, und was passiert bei einem Fehler darin? Verträgt sich der Weg mit Secure Boot, falls das später gewünscht wird?
 - **Liefert:** je Variante: geht oder geht nicht auf OVMF und VMware, Aufwand, Verhalten bei Stromausfall mitten im Umschalten.
 - **Abnahmeskizze:** Kernel, der sofort anhält, und Kernel, der nach dem Bildaufbau hängt; in beiden Fällen startet nach höchstens N Versuchen der
   alte Kernel. Ergebnis ist Tor GK und Entscheidung E1.

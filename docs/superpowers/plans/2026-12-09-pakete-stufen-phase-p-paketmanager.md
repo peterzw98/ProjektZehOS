@@ -10,7 +10,8 @@ Teil von [Pakete, Stufen 0 bis 3](2026-12-09-pakete-stufen-plan.md). Status: Pla
 | Thema | Stand | Quelle |
 | --- | --- | --- |
 | Bestand | `PackageStore2` (899 Zeilen): Stage, Activate, Reconcile mit `.wip/.new/.old`; Pfad `/data/.zehos-packages/v2/{active2,<id>/<ver>-r<rel>}` | `Packages/PackageStore2.cs`, `docs/PACKAGE_FORMAT.md:174` |
-| Rückstufen | verboten (Activate und Resolver); unbenutzte Versionen werden gleich nach Activate entfernt | `PackageStore2.cs:256` |
+| Rückstufen | verboten (Activate und Resolver); unbenutzte Versionen werden gleich nach Activate entfernt | `PackageStore2.cs:301` |
+| Lesen | jede Formatabweichung sperrt den ganzen Bestand, nicht nur das eine Paket | `docs/PACKAGE_FORMAT.md`, „Lesen“ |
 | Marker „v2 eingerichtet“ | fehlt, als offene Grenze dokumentiert | `docs/PACKAGE_FORMAT.md:178` |
 | Platzprüfung | `CheckSpace`: Inhalt plus 256 KiB je Paket; ohne `freeBytes`-Delegat übersprungen | `PackageService2.cs:578` |
 | HTTP | fest `GET … HTTP/1.0`, `Connection: close`, kein Range; Antworten außer `identity` abgelehnt | `Network/CosmosNetworkService.cs:336`, `Update/HttpUpdateResponse.cs:63` |
@@ -18,7 +19,7 @@ Teil von [Pakete, Stufen 0 bis 3](2026-12-09-pakete-stufen-plan.md). Status: Pla
 | Katalog | höchstens 4 MiB und 4096 Einträge, als `byte[]` im RAM | `PackageCatalog2.cs` |
 | Manifest | strikt: feste Feldreihenfolge, unbekannte Schlüssel ungültig, Kopf `zehos-package 2`; Pfade nur `usr/`, `lib/`, `etc/` | `PackageManifest2.cs:86,91` |
 | Server | `updater.sh`: `git archive` vom Branch `packages` nach `releases/<commit>`, Symlink `current`, alle 300 s; `publish.sh` fehlt | `deploy/package-repo/` |
-| `pkg` | im Normalbau in Textshell und Terminals; im Recovery- und Installer-Bau abgeschaltet | `Kernel.cs:591`, `ProjektZeh.csproj:44` |
+| `pkg` | im Normalbau in Textshell und Terminals; im Recovery- und Installer-Bau abgeschaltet | `Kernel.cs:593`, `ProjektZeh.csproj:44` |
 | Tests | `PackageStore2Tests` (772 Zeilen) bricht nach jedem Dateischritt ab (`CrashAfterEveryStep`) | `ProjektZeh.Tests/` |
 
 ## Blöcke
@@ -26,12 +27,26 @@ Teil von [Pakete, Stufen 0 bis 3](2026-12-09-pakete-stufen-plan.md). Status: Pla
 ### P0: Formatfahrplan (nur Doku, ein Besitzer)
 
 - **Ziel:** einmal festlegen, wie `zehos-package 3` aussieht, damit alte Kernel nur **einen** Bruch erleben: Feld für den Pakettyp (`kernel`),
-  Feld für Komprimierung je Datei, Regel für erlaubte Pfade des Typs `kernel`, Bedeutung der Größen (übertragen oder entpackt), Verhalten alter
+  Feld für Komprimierung je Datei, neue Fähigkeiten (voller Dateizugriff für L2c, Systemdienste für L3, Compositor für L4d), Kennzeichen „Dienst“
+  (S2), Regel für erlaubte Pfade des Typs `kernel`, Bedeutung der Größen (übertragen oder entpackt), Verhalten alter
   Kernel (lehnen am Kopf ab), Ablauf im Katalog, solange Kernel mit Format 2 im Feld sind.
 - **Bereiche:** `docs/PACKAGE_FORMAT.md` (Entwurfsabschnitt), kein Code.
 - **Braucht:** E12; für das Komprimierungsfeld genügt ein Platzhalter bis N5.
-- **Liefert:** die Vorgabe für P3 und K3. `PackageManifest2.cs` bekommt danach **einen** Besitzer je Zeitpunkt.
-- **Abnahmeskizze:** P3 und K3 lassen sich ohne weitere Formatfragen schneiden.
+- **Muss regeln:** Ein aktives Format-3-Paket sperrt auf einem Kernel ohne P0b den **ganzen** Bestand. Fällt Phase K auf einen solchen Kernel
+  zurück, wären alle Pakete weg, auch der Desktop. Entweder dürfen Format-3-Pakete erst aktiv werden, wenn kein Startplatz mehr einen älteren Kernel
+  enthält, oder der Bestand lernt in P0b, unbekannte Pakete einzeln zu überspringen (hilft nur Kerneln ab P0b).
+- **Liefert:** die Vorgabe für P0b.
+- **Abnahmeskizze:** P0b, P3, K3, L2c, L3a, L4d und S2 lassen sich ohne weitere Formatfragen schneiden.
+
+### P0b: Parser für Format 3
+
+- **Ziel:** `PackageManifest2` liest Format 2 und Format 3 mit **allen** in P0 festgelegten Feldern und Werten. Felder ohne Umsetzung (etwa
+  Komprimierung vor P3) werden gelesen und führen zu einer sauberen Ablehnung „noch nicht unterstützt“. Danach ändert kein anderer Block den Parser.
+- **Bereiche:** `Packages/PackageManifest2.cs`, `PackageCatalog2.cs` (falls der Katalog den Typ kennen muss), `scripts/package2.py`,
+  `PackageManifest2Tests` (725 Zeilen), `docs/PACKAGE_FORMAT.md`.
+- **Braucht:** P0.
+- **Abnahmeskizze:** Hosttests für jedes neue Feld (gültig, doppelt, falsche Reihenfolge, unbekannter Wert); Format-2-Pakete unverändert gültig;
+  ein Kernel vor P0b lehnt Format 3 am Kopf ab (im Gast mit dem Vorgängerabbild geprüft).
 
 ### P1: Veröffentlichen ohne Git-Branch
 
@@ -45,6 +60,15 @@ Teil von [Pakete, Stufen 0 bis 3](2026-12-09-pakete-stufen-plan.md). Status: Pla
 - **Abnahmeskizze:** Upload eines Testpakets auf einen Testserver; zweiter Upload derselben Version mit anderem Inhalt wird abgelehnt; `pkg update`
   im Gast sieht den neuen Stand; Zurückschalten auf den vorigen Stand geht.
 - **Parallel:** zu allem; eigene Dateien.
+
+### P5: Paketcode ohne Linux-Lauf
+
+- **Ziel:** Bestand, Katalog, Prüfung und Abruf lassen sich in Bauten ohne Linux-Lauf einschalten. Heute schaltet `ZehOSPackages=false` in Recovery,
+  Sicherheits-Recovery und Installer alles zusammen ab (`ProjektZeh.csproj:44`), und `ZehOSLinuxRun` verlangt `ZehOSPackages`.
+- **Bereiche:** `ProjektZeh.csproj` (Schalter trennen), `Kernel.cs` (`#if ZEHOS_PACKAGES` an 7 Stellen), Recovery- und Installer-Bau.
+- **Braucht:** nichts.
+- **Wird gebraucht von:** P4c (Rollback im Recovery-Bau), K3 (Kernelpaket aus dem Katalog im Recovery-Bau), D6 (Installer befüllt den Bestand).
+- **Abnahmeskizze:** Recovery-Bau mit Bestand, ohne Lauf, startet; Größe des Abbilds vorher und nachher im Bericht; Normalbau unverändert.
 
 ### P2a: HTTP Range im Client
 
@@ -80,9 +104,9 @@ Teil von [Pakete, Stufen 0 bis 3](2026-12-09-pakete-stufen-plan.md). Status: Pla
 ### P3: Komprimierung je Datei (optional)
 
 - **Ziel:** Dateien können komprimiert übertragen werden; der Hash gilt für den entpackten Inhalt; Grenzen gegen Entpackbomben.
-- **Bereiche:** `PackageManifest2.cs`, `PackageStore2.Stage` und `VerifyFile`, `PackageCatalog2` (Summen), `scripts/package2.py`,
+- **Bereiche:** `PackageStore2.Stage` und `VerifyFile` (das Feld liest P0b schon), `PackageCatalog2` (Summen), `scripts/package2.py`,
   `scripts/build-native-package.py`, `docs/PACKAGE_FORMAT.md`, `docs/PAKETE_ERSTELLEN.md`, neue Bibliothek im Kernel.
-- **Braucht:** P0, N5, P2b. Freigabepunkte: neue Abhängigkeit, erster Merge komprimierter Pakete nach `packages`.
+- **Braucht:** P0b, N5, P2b. Freigabepunkte: neue Abhängigkeit, erster Merge komprimierter Pakete nach `packages`.
 - **Abnahmeskizze:** Hosttests für beschädigten Strom, falsche Länge, Überschreiten der Entpackgrenze; Gastlauf mit einem großen Paket; alter Kernel
   lehnt das Paket sauber ab.
 
@@ -108,16 +132,27 @@ Teil von [Pakete, Stufen 0 bis 3](2026-12-09-pakete-stufen-plan.md). Status: Pla
 ### P4c: Rollback ohne Normalbau
 
 - **Ziel:** Rollback ist auch erreichbar, wenn der Normalbau nicht mehr sinnvoll bedienbar ist.
-- **Bereiche:** `ProjektZeh.csproj` (Schalter), `Kernel.cs` (`#if ZEHOS_PACKAGES`), Recovery-Bau.
-- **Braucht:** P4b, E10. Heute hängen `pkg` und der Linux-Lauf am selben Schalter; gebraucht wird der Bestand ohne Netz und ohne Lauf.
+- **Bereiche:** Befehlstabelle des Recovery-Baus in `Kernel.cs`, Recovery-Bau.
+- **Braucht:** P4b, P5, E10.
 - **Abnahmeskizze:** Recovery-Bau startet, `pkg rollback` schaltet zurück, Normalbau startet danach mit dem alten Stand.
 
 ## Reihenfolge und Parallelität
 
-| Block | P0 | P1 | P2a | P2b | P2c | P2d | P3 | P4a | P4b | P4c |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| braucht | E12 | E3 | – | P2a, P4a | – | P4a | P0, N5, P2b | – | P4a | P4b, E10 |
-| Engstelle | `PACKAGE_FORMAT.md` | – | `CosmosNetworkService.cs` | `PackageStore2.cs` | `PackageCatalog2.cs` | `PackageService2.cs` | `PackageStore2.cs`, `PackageManifest2.cs` | `PackageStore2.cs` | `PackageShellCommands.cs` | `Kernel.cs` |
+| Block | braucht | Engstelle |
+| --- | --- | --- |
+| P0 | E12 | `docs/PACKAGE_FORMAT.md` |
+| P0b | P0 | `PackageManifest2.cs` (einziger Block, der den Parser ändert) |
+| P1 | E3 | – |
+| P2a | – | `Network/CosmosNetworkService.cs` |
+| P2b | P2a, P4a | `PackageStore2.cs`, `PackageService2.cs` |
+| P2c | – | `PackageCatalog2.cs` |
+| P2d | P4a | `PackageService2.cs`, `Kernel.cs` |
+| P3 | P0b, N5, P2b | `PackageStore2.cs` |
+| P4a | – | `PackageStore2.cs`, `PackageService2.cs` |
+| P4b | P4a | `Shell/PackageShellCommands.cs`, `PackageOperations.cs` |
+| P4c | P4b, P5, E10 | `Kernel.cs` |
+| P5 | – | `ProjektZeh.csproj`, `Kernel.cs` |
 
-Gleichzeitig möglich: P0, P1, P2a, P2c, P4a. `PackageStore2.cs` wird nacheinander von P4a, P2b und P3 geändert, in dieser Reihenfolge.
+Gleichzeitig möglich: P0, P1, P2a, P2c, P4a, P5. `PackageStore2.cs` wird nacheinander von P4a, P2b und P3 geändert, `PackageService2.cs` von P4a,
+P2d und P2b. P2c und P0b teilen `PackageCatalog2.cs` nur, wenn der Katalog den Pakettyp führen soll; dann P2c nach P0b.
 `docs/PACKAGE_FORMAT.md` ändert jeder Block nur in seinem eigenen Abschnitt.

@@ -23,7 +23,8 @@ ohne Bedienung wieder der vorherige. Die Phase ist von L, D und S unabhängig.
 
 ### K1: Startplätze A und B
 
-- **Ziel:** Zwei gleichwertige Kernelplätze auf der ESP und eine Zustandsdatei (aktiver Platz, Platz im Versuch, Versuche übrig, Version je Platz).
+- **Ziel:** Zwei gleichwertige Kernelplätze auf der ESP und eine Zustandsdatei (aktiver Platz, Platz im Versuch, Versuche übrig, Version je Platz,
+  **zuletzt verworfene Version**, damit der alte Kernel sie nach einem Rückfall nicht sofort wieder anbietet).
   Der Installer legt beide an; bestehende Installationen (`.elf` und `.elf.bak`) werden beim ersten Update überführt.
 - **Bereiche:** `Installer/InstallJob.cs`, `GptInstallJob.cs` (`BootConfig`), `Update/FileUpdateTarget.cs`, `Update/UpdateService.cs`, Tests
   (`InstallJobTests`, `GptInstallTests`, `UpdateServiceTests`), `docs/handbuch/INSTALLATION.md`.
@@ -48,11 +49,14 @@ ohne Bedienung wieder der vorherige. Die Phase ist von L, D und S unabhängig.
 
 - **Ziel:** Der Kernel erscheint im Paketkatalog als Paket vom Typ `kernel`; `update` bezieht ihn über die Paketquelle (HTTPS statt Klartext),
   prüft ihn und schreibt ihn über `FileUpdateTarget` in den inaktiven Platz.
-- **Bereiche:** `PackageManifest2.cs` (Typ, erlaubter Pfad), `Update/UpdateController.cs`, `UpdateService.cs`, `CosmosHttpUpdateSource.cs`,
+- **Bereiche:** `Update/UpdateController.cs`, `UpdateService.cs`, `CosmosHttpUpdateSource.cs`,
   `Shell/`-Befehle für Update, Einstellungsseite Updates, `scripts/package2.py`, Release-Workflow, `docs/PACKAGE_FORMAT.md`.
-- **Braucht:** P0, K1, E2. Freigabepunkt: erster Merge eines Kernelpakets nach `packages`.
+- **Braucht:** P0b (Typ und erlaubter Pfad im Manifest), K1, E2; damit der Recovery-Bau aus dem Katalog aktualisieren kann, auch P5.
+  Freigabepunkt: erster Merge eines Kernelpakets nach `packages`.
 - **Empfehlung:** Das Kernelpaket geht **nicht** durch `PackageStore2` (der Bestand ist die schreibgeschützte Wurzel für Programme), sondern nur
   Katalog, Abruf und Prüfung werden geteilt. P4a dient als Muster für die Absturzfestigkeit, nicht als Code.
+- **Kante zu P:** Ein Rückfall auf einen Kernel ohne Format 3 sperrt den ganzen Paketbestand, sobald ein Format-3-Paket aktiv ist (Regel in P0).
+  K3 muss vor dem Schreiben prüfen, ob der Bestand zum Kernel im anderen Platz passt, und darf sonst das Aktivieren solcher Pakete nicht zulassen.
 - **Zu klären im Block:** Bleibt der alte Weg (`zehos-update 1`) für eine Übergangszeit? `min-kernel` in Paketen und Kernelversion müssen
   zusammenpassen, wenn ein Rückfall auf einen älteren Kernel fällt: Pakete, die den neuen Kernel verlangen, dürfen dann nicht aktiv bleiben
   (Bezug zu P4a).
@@ -72,7 +76,7 @@ ohne Bedienung wieder der vorherige. Die Phase ist von L, D und S unabhängig.
 ```
 N4 ──► GK ──┐
 K1 ─────────┼──► K2 ──► K4
-            └──► K3   (zusätzlich P0, E2)
+            └──► K3   (zusätzlich P0b, E2, für Recovery P5)
 ```
 
 K1 kann sofort beginnen und läuft parallel zu N4. K2 und K3 berühren verschiedene Dateien (Loader und Markierung gegenüber Paketquelle) und können
