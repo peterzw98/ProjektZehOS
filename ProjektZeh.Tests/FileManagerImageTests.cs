@@ -102,6 +102,29 @@ public sealed class FileManagerImageTests
     }
 
     [TestMethod]
+    public void Bmp_TopDown_ShowsImage()
+    {
+        var data = Bmp(64, 32);
+        BitConverter.GetBytes(-32).CopyTo(data, 22);
+        var app = Open("a.bmp", data);
+        Draw(app);
+        Assert.AreNotEqual((0, 0), app.PreviewImageSize);
+    }
+
+    [TestMethod]
+    public void Bmp_Resize_UsesCacheWithoutReading()
+    {
+        var app = Open("a.bmp", Bmp(200, 100));
+        Draw(app);
+        var before = app.PreviewImageSize;
+        File.Delete(Path.Combine(directory, "a.bmp"));
+        app.Draw(new PixelSurface(1900, H, new int[1900 * H]), 0, 0, 1900, H, true);
+        var after = app.PreviewImageSize;
+        Assert.IsTrue(after.Width > before.Width, $"{before} -> {after}");
+        Assert.AreEqual("", app.PreviewText);
+    }
+
+    [TestMethod]
     public void Txt_Selected_StillShowsText()
     {
         var app = Open("a.txt", "hallo"u8.ToArray());

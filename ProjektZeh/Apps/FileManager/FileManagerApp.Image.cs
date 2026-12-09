@@ -9,13 +9,14 @@ namespace ProjektZeh.Apps.FileManager;
 // BMP in der Vorschau (Bedienbarkeit F11).
 internal sealed partial class FileManagerApp
 {
-    // Eingepasster Puffer der Auswahl; das dekodierte Bild bleibt nicht erhalten (bis zu 16 MB). Bei Groessenaenderung wird neu gelesen.
+    // Dekodiertes Bild der Auswahl (bis 16 MiB), einmal je Auswahl; skaliert wird beim Zeichnen in imagePixels.
     private string? imagePath;
+    private WallpaperImage? imageSource;
     private int[] imagePixels = [];
     private int imageWidth;
     private int imageHeight;
     private string imageInfo = "";
-    // Vorschaugroesse, fuer die der laufende oder fertige Auftrag eingepasst wurde.
+    // Vorschaugroesse, fuer die imagePixels eingepasst wurde.
     private (int Width, int Height) imageRequested;
 
     /// <summary>Breite und Hoehe des eingepassten Vorschaubilds, fuer Tests; (0, 0) ohne Bild.</summary>
@@ -27,6 +28,7 @@ internal sealed partial class FileManagerApp
     private bool TryShowImage(FileEntry entry)
     {
         imagePath = null;
+        imageSource = null;
         imagePixels = [];
         if (virtualLocation != null || !entry.Path.EndsWith(".bmp", StringComparison.OrdinalIgnoreCase)) return false;
         if (sizes[list.SelectedIndex] > DesktopPreferences.MaximumImageBytes)
@@ -41,21 +43,14 @@ internal sealed partial class FileManagerApp
             if (running == Work.Preview) fileJob.Cancel();
             return true;
         }
-        int boxWidth = preview.Bounds.Width, boxHeight = preview.Bounds.Height - InfoHeight;
-        imageRequested = (preview.Bounds.Width, preview.Bounds.Height);
         Run(Work.Preview, "", () => ReadImage(entry.Path), result =>
         {
             if (!string.Equals(Selected?.Path, entry.Path, StringComparison.Ordinal)) return;
             if (!result.IsOK()) { preview.SetText(result.Status.Message); return; }
-            var image = result.Value!;
-            var (width, height) = ImageFit.Fit(boxWidth, boxHeight, image.Width, image.Height);
-            if (width <= 0) return;
-            var buffer = new int[width * height];
-            image.Fit(buffer, width, height);
-            imagePixels = buffer;
-            imageWidth = width;
-            imageHeight = height;
-            imageInfo = $"{image.Width} x {image.Height}";
+            imageSource = result.Value!;
+            imageInfo = $"{imageSource.Width} x {imageSource.Height}";
+            imageRequested = default;
+            imageWidth = imageHeight = 0;
             imagePath = entry.Path;
         }, _ => { });
         return true;
@@ -66,16 +61,28 @@ internal sealed partial class FileManagerApp
     {
         var bytes = files.ReadBytes(path, DesktopPreferences.MaximumImageBytes);
         if (!bytes.IsOK()) return ResultObjectFactory.CreateFailure<WallpaperImage>(bytes.Status);
-        try { return ResultObjectFactory.CreateSuccess(WallpaperImage.Decode(bytes.Value!)); }
-        catch (ArgumentException exception) { return ResultObjectFactory.CreateFromException<WallpaperImage>(exception); }
+        try { return ResultObjectFactory.CreateSuccess(WallpaperImage.Decode(bytes.Value!, BufferAllocation.TryAllocateInts)); }
+        catch (Exception exception) when (exception is ArgumentException or OutOfMemoryException) { return ResultObjectFactory.CreateFromException<WallpaperImage>(exception); }
     }
 
     /// <summary>Zeichnet das Vorschaubild in bounds (Bildschirmkoordinaten); ohne Bild nichts.</summary>
     private void DrawPreviewImage(PixelSurface surface, UiRect bounds)
     {
         if (imagePath == null || !string.Equals(Selected?.Path, imagePath, StringComparison.Ordinal)) return;
-        // Fenstergroesse geaendert: neu einpassen (liest die Datei erneut), nur einmal je Groesse.
-        if (imageRequested != (bounds.Width, bounds.Height)) { ShowPreview(); return; }
+        if (imageSource == null || bounds.Width <= 0) return;
+        // Neu einpassen nur bei geaenderter Groesse, aus dem Zwischenspeicher ohne Lesen.
+        if (imageRequested != (bounds.Width, bounds.Height))
+        {
+            imageRequested = (bounds.Width, bounds.Height);
+            var (width, height) = ImageFit.Fit(bounds.Width, bounds.Height - InfoHeight, imageSource.Width, imageSource.Height);
+            if (width <= 0) { imageWidth = imageHeight = 0; imagePixels = []; }
+            else if (BufferAllocation.TryAllocateInts(width * height) is { } buffer)
+            {
+                imageSource.Fit(buffer, width, height);
+                imagePixels = buffer; imageWidth = width; imageHeight = height;
+            }
+        }
+        if (imageWidth <= 0) return;
         int left = bounds.X + (bounds.Width - imageWidth) / 2, top = bounds.Y + (bounds.Height - InfoHeight - imageHeight) / 2;
         surface.DrawPixels(imagePixels, left, top, imageWidth, imageHeight);
         painter.Text(surface, imageInfo, bounds.X + 4, bounds.Y + bounds.Height - painter.GlyphHeight - 2, bounds.Width - 8, UiPainter.Secondary);
