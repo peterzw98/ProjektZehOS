@@ -26,7 +26,7 @@ Strg+Z und Strg+Y wurden deshalb mit den qcodes `y` und `z` gedrückt; das entsp
 | FE-9 | F6 | Entf auf `Ordner1 (Kopie)`: Rückfrage mit Zahl, Fokus auf Abbrechen, Esc lässt den Ordner stehen; erneut, **Loeschen**: „Geloescht: … mit 1 Eintraegen“ | Q-1080 | bestanden, Befund 5 |
 | FE-10 | F4 | Entf auf Datei im Benutzerverzeichnis: ohne Rückfrage in den Papierkorb, `.Papierkorb` sichtbar; Ort *Papierkorb*: Name, alter Ordner, Zeit; **Wiederherstellen**; erneut löschen, **Papierkorb leeren** mit Rückfrage | Q-1080, bob (nur Entf), N | bestanden, Befund 1 behoben |
 | FE-11 | F12 | Startmenü **Hilfe**: Editor mit `/sys/doc/bedienung.md`, Umlaute lesbar, Bild ab blättert; als bob ebenso | Q-1080, bob, R | bestanden |
-| FE-12 | F12 | Speichern in `/sys/doc` scheitert, Text bleibt | R, N | bestanden, Befund 2 |
+| FE-12 | F12 | Speichern in `/sys/doc` scheitert, Text bleibt | R, N | bestanden, Befund 2 behoben |
 | FE-13 | Rechte | bob sieht unter `/data/home` nur den eigenen Ordner | bob | bestanden |
 | FE-14 | – | Recovery: Textshell, Anmeldung, F4, Dateien und Hilfe öffnen | R | bestanden |
 
@@ -40,8 +40,9 @@ Befunde:
    Einträge dort, und Strg+X/V tun nichts (`FileManagerApp.Trash.cs`, `FileManagerApp.Shortcuts.cs`, Test `TrashPlace_NoCutPasteOrNewFile`, ohne Fix rot).
    Im Nachlauf N bestätigt: Das Menü im Papierkorb zeigt nur Oeffnen, Aktualisieren, Kopieren, Eigenschaften, Wiederherstellen, Endgueltig loeschen,
    Papierkorb leeren; Strg+V legt nichts hinein, Strg+X nimmt nichts heraus (danach fügt Strg+V im Benutzerverzeichnis die vorher kopierte Datei ein).
-2. **Offen (P3):** Speichern in `/sys/doc` zeigt (Recovery und normales ISO, Nachlauf N) die Rohform des Fehlers („cause='ForeignMount' message='Der Pfad liegt in …“) statt der Meldung für nur
-   lesbare Orte, die der Plan nennt. Die Statuszeile der Hilfe bietet außerdem „Strg+S: speichern“ an.
+2. **Behoben (fix/hilfe-speichern):** Speichern in `/sys/doc` zeigte die Rohform des Fehlers („cause='ForeignMount' …“), und die Statuszeile der Hilfe bot
+   „Strg+S: speichern“ an. Jetzt: nach dem Öffnen „Nur lesbar. Strg+O: andere Datei“, beim Speichern „Nur lesbar: unter anderem Pfad speichern.“
+   (`TextEditorApp`); `FileService` lehnt Schreiben unter `/proc`, `/sys` und `/dev` mit `cause='VirtualReadOnly'` ab (Tests in `HandbookTests`).
 3. **Offen (P3):** Die Editor-Meldung „Ungespeichert: zuerst speichern oder Fenster schliessen“ ist bei 800 px Fensterbreite abgeschnitten.
 4. **Offen (P3):** Bei 1024×768 ist der Hinweis rechts der Suchzeile abgeschnitten („Enter: weiter | Umschalt+Ent“).
 5. **Offen (P3):** Die Statuszeile nach dem Einfügen nennt den Quellnamen („Eingefuegt: notiz.txt“) statt der Kopie; die Auswahl bleibt auf der Quelle.

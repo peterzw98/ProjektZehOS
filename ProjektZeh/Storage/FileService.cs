@@ -573,6 +573,13 @@ internal sealed class FileService
         Action<ReplaceState>? report = null)
     {
         operationToken.ThrowIfCancellationRequested();
+        // /proc, /sys und /dev sind nie Ziel von System.IO: im Gast meldete der Pfadwaechter sonst nur 'ForeignMount' (FE Befund 2),
+        // auf dem Host laege die Datei unter der Wurzel.
+        if (IsVirtualPath(path))
+        {
+            return ResultErr.CreateFailure(ResultCode.Failure, "cause='VirtualReadOnly' message='/proc, /sys und /dev sind nur lesbar.'");
+        }
+
         var resolved = ResolvePath(path, creating: true);
         if (!resolved.IsOK())
         {
