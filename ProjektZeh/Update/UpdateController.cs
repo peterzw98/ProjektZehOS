@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading;
 using ProjektZeh.Shared;
 using ProjektZeh.Storage;
 
@@ -16,8 +17,16 @@ internal sealed class UpdateController(UpdateVersion currentVersion, Func<Update
     private UpdateService? service;
     private string? activeSource;
     private bool restartRequired;
+    // Shell (Hauptschleife) und Einstellungsseite (Worker) teilen den Controller; service und activeSource aendert nur, wer busy haelt.
+    private int busy;
     private string ConfigPath => configPath ?? System.IO.Path.Combine(root, ".zehos-update.conf");
     public string CurrentVersion => currentVersion.ToString();
+    /// <summary>true, solange Check, Install, InstallOffline oder SetSource laeuft; ein zweiter Aufruf wird abgelehnt (Bedienbarkeit S8).</summary>
+    public bool IsBusy => Volatile.Read(ref busy) != 0;
+    internal static ResultErr Busy => ResultErr.CreateFailure(ResultCode.Failure, "Update laeuft bereits.");
+
+    private bool TryBegin() => Interlocked.CompareExchange(ref busy, 1, 0) == 0;
+    private void End() => Volatile.Write(ref busy, 0);
 
     public ResultObject<string> GetSource()
     {
@@ -37,6 +46,13 @@ internal sealed class UpdateController(UpdateVersion currentVersion, Func<Update
 
     public ResultErr SetSource(string text)
     {
+        if (!TryBegin()) return Busy;
+        try { return SetSourceCore(text); }
+        finally { End(); }
+    }
+
+    private ResultErr SetSourceCore(string text)
+    {
         if (!UpdateEndpoint.TryParse(text, out var endpoint))
             return ResultErr.CreateFailure(ResultCode.InvalidArgument, "Updatequelle muss host[:port] sein (Port 1–65535).");
         var saved = files.WriteText(ConfigPath, endpoint + "\n");
@@ -46,12 +62,26 @@ internal sealed class UpdateController(UpdateVersion currentVersion, Func<Update
 
     public ResultObject<UpdateManifest> Check()
     {
+        if (!TryBegin()) return ResultObjectFactory.CreateFailure<UpdateManifest>(Busy);
+        try { return CheckCore(); }
+        finally { End(); }
+    }
+
+    private ResultObject<UpdateManifest> CheckCore()
+    {
         if (restartRequired) return ResultObjectFactory.CreateFailure<UpdateManifest>(ResultCode.Failure, "Die Kernelersetzung wurde bereits versucht. Zuerst neu starten.");
         var ready = Prepare();
         return ready.IsOK() ? service!.Check() : ResultObjectFactory.CreateFailure<UpdateManifest>(ready);
     }
 
     public ResultErr Install(byte[]? kernel = null)
+    {
+        if (!TryBegin()) return Busy;
+        try { return InstallCore(kernel); }
+        finally { End(); }
+    }
+
+    private ResultErr InstallCore(byte[]? kernel)
     {
         if (restartRequired) return ResultErr.CreateFailure(ResultCode.Failure, "Die Kernelersetzung wurde bereits versucht. Zuerst neu starten.");
         var ready = Prepare();
@@ -63,6 +93,13 @@ internal sealed class UpdateController(UpdateVersion currentVersion, Func<Update
     }
 
     public ResultErr InstallOffline(string file)
+    {
+        if (!TryBegin()) return Busy;
+        try { return InstallOfflineCore(file); }
+        finally { End(); }
+    }
+
+    private ResultErr InstallOfflineCore(string file)
     {
         if (restartRequired) return ResultErr.CreateFailure(ResultCode.Failure, "Die Kernelersetzung wurde bereits versucht. Zuerst neu starten.");
         try
