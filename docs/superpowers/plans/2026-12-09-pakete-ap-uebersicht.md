@@ -10,7 +10,7 @@ Zuerst lesen: [Regeln für alle Pakete](2026-12-09-pakete-ap-00-regeln.md).
 
 | Stufe | Bedeutung |
 | --- | --- |
-| A | probeweise umgesetzt: Ein kleines Modell (Haiku 5.5) hat das Paket auf `master` nach den Schritten umgesetzt, die genannten Tests liefen grün |
+| A | probeweise umgesetzt: Ein kleines Modell (Haiku 5.5) hat das Paket auf `master` nach den Schritten umgesetzt; gelaufen sind **nur** die Testklassen des Pakets (P4a: `PackageStore2Tests`, 33 Tests; K1a: `BootSlotsTests` und `BootOptionsTests`, 30 Tests). Der volle Hosttestlauf, der native Bau und Gastläufe stehen aus. Bei P4a wirkt der neue Marker `initialized2` in jedem Bestand; ob ein Test außerhalb der Klasse davon betroffen ist, zeigt erst der volle Lauf |
 | B | Werkzeug geprüft: Das mitgelieferte Skript läuft auf `master` durch und besteht seine Selbstprüfung; der Bau wurde nicht ausgeführt |
 | C | wörtlich vorgegeben, **nicht gebaut**: Code und Tests stehen Zeile für Zeile im Paket, sind aber nur aus dem gelesenen Code abgeleitet |
 | D | Entwurf: Vertrag, Verhalten und Tests sind festgelegt, der Code nicht Zeile für Zeile; braucht ein mittleres Modell |

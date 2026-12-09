@@ -88,7 +88,11 @@ Fehlermeldungen (wörtlich):
 | --- | --- |
 | `runningVersion` oder gemerkte Version fehlt | `Version fuer den Startplatz fehlt; Update abgebrochen.` |
 | `runningSlot != null`, aber keine Zustandsdatei | `Zustandsdatei der Startplaetze fehlt, obwohl der Kernel aus einem Startplatz laeuft; Update gesperrt.` |
-| Umstellung, laufender Kernel nicht lesbar | `Laufender Kernel <pfad> nicht lesbar; Update gesperrt: <ursache>` |
+| Umstellung, laufender Kernel vorhanden, aber nicht lesbar | `Laufender Kernel <pfad> nicht lesbar; Update gesperrt: <ursache>` |
+
+Kein installiertes System: Läuft der Kernel ohne `zehos.slot` **und** liegt unter der Updatewurzel weder eine Zustandsdatei noch der alte
+Kernel (`boot/ProjektZeh.elf` beziehungsweise `.elf.bak`), dann ist das kein installiertes System (Start vom ISO mit Datenplatte, wie in
+Gastproben). In diesem Fall verhält sich das Ziel genau wie bisher: Marker schreiben, `boot/ProjektZeh.elf` schreiben. Keine Umstellung.
 
 ## Dateien
 
@@ -214,6 +218,12 @@ internal sealed class FileUpdateTarget(string root = "/data", Func<string, int?>
     private ResultErr Migrate(byte[] kernel, bool runningFromMain)
     {
         string source = runningFromMain ? LegacyKernel : LegacyKernel + ".bak";
+        // Kein installiertes System (Start vom ISO mit Datenplatte): wie vor K1b eine Datei samt Marker schreiben, nichts umstellen.
+        if (!files.GetFileSize(Full(source)).IsOK())
+        {
+            var marked = files.WriteText(Full(LegacyVersion), pendingVersion + "\n");
+            return marked.IsOK() ? files.WriteBytes(Full(LegacyKernel), kernel, runningFromMain) : marked;
+        }
         var old = files.ReadBytes(Full(source), UpdateManifest.MaximumKernelBytes);
         if (!old.IsOK())
             return ResultErr.CreateFailure(ResultCode.Failure, "Laufender Kernel " + source + " nicht lesbar; Update gesperrt: " + old.Status.Message);
@@ -381,13 +391,14 @@ Füge direkt **vor** der Zeile mit `[TestMethod]`, die über `public void Endpoi
             var noVersion = new FileUpdateTarget(root, slots: true, runningSlot: 'a', runningVersion: "0.1.0");
             StringAssert.Contains(noVersion.ReplaceKernel([2], true).Message, "Version fuer den Startplatz fehlt");
 
-            // Umstellung ohne lesbaren laufenden Kernel.
+            // Kein installiertes System (kein alter Kernel, keine Zustandsdatei): Verhalten wie vor K1b.
             File.Delete(Path.Combine(root, "boot", "zehos-slots.txt"));
-            var legacy = new FileUpdateTarget(root, slots: true, runningSlot: null, runningVersion: "0.1.0");
-            Assert.IsTrue(legacy.WriteVersion("0.2.0").IsOK());
-            var unreadable = legacy.ReplaceKernel([2], true);
-            Assert.IsFalse(unreadable.IsOK());
-            StringAssert.StartsWith(unreadable.Message, "Laufender Kernel boot/ProjektZeh.elf nicht lesbar; Update gesperrt: ");
+            var live = new FileUpdateTarget(root, slots: true, runningSlot: null, runningVersion: "0.1.0");
+            Assert.IsTrue(live.WriteVersion("0.2.0").IsOK());
+            Assert.IsTrue(live.ReplaceKernel([5], true).IsOK());
+            CollectionAssert.AreEqual(new byte[] { 5 }, File.ReadAllBytes(Path.Combine(root, "boot", "ProjektZeh.elf")));
+            Assert.AreEqual("0.2.0\n", File.ReadAllText(Path.Combine(root, "boot", "zehos-version.txt")));
+            Assert.IsFalse(File.Exists(Path.Combine(root, "boot", "zehos-slots.txt")));
         }
         finally { Directory.Delete(root, true); }
     }
@@ -471,3 +482,6 @@ wird der Story-Branch erst danach.
   höchstens 256 MiB; die ESP im GPT-Layout hat 512 MiB.
 - Der Installer legt weiter das alte Layout an (K1c).
 - Die Meldungen des Updatedienstes sprechen noch vom „Rückfalleintrag“.
+- Gastproben, die `update install` beim Start vom ISO mit Datenplatte fahren, sehen das alte Verhalten (kein installiertes System). Geprüft
+  wurde per Suche in `ProjektZeh/`, `scripts/` und `.github/`: Außer Installer, Updateziel und den zwei Gastskripten aus K1c nennt nur der
+  Hostbau der Installer-Payload die Datei `ProjektZeh.elf`; das bleibt.

@@ -99,12 +99,12 @@ Erwartet:
 ```bash
 git show origin/master:ProjektZeh/Runtime/CosmosLinuxRun.cs | tr -d '\r' | sed -n '33,3056p' | grep -v '^[[:space:]]*$' | sort > /tmp/l0-alt.txt
 for f in ProjektZeh/Runtime/CosmosLinuxRun.cs ProjektZeh/Runtime/CosmosLinuxRun.*.cs; do
-  tr -d '\r' < "$f" | awk 'body && !/^}$/ && !/^#endif$/ {print} /^{$/ {body=1}'
+  tr -d '\r' < "$f" | sed '1,/^{$/d' | head -n -2      # ohne Kopf bis zur ersten "{" und ohne die letzten zwei Zeilen ("}" und "#endif")
 done | grep -v '^[[:space:]]*$' | sort > /tmp/l0-neu.txt
 diff /tmp/l0-alt.txt /tmp/l0-neu.txt && echo GLEICH
 ```
 
-Erwartet: `GLEICH`. Jede andere Ausgabe: anhalten und melden. Nimm die Ausgabe `GLEICH` in den PR-Text auf.
+Erwartet: `GLEICH` (so vom Planer an der Skriptausgabe auf `master` @ `96ac5bc6e` geprüft). Jede andere Ausgabe: anhalten und melden. Nimm die Ausgabe `GLEICH` in den PR-Text auf.
 
 ### 4. Doku (`docs/LINUX_ABI.md`)
 

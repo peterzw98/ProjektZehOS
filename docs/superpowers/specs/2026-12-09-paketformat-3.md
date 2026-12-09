@@ -101,9 +101,10 @@ Die Reihenfolge der `capability`-Zeilen ist fest: `net`, `storage`, `files`, `us
 Alle drei sind dem Herausgeber vorbehalten (Entscheidung E13). Technisch folgt das schon daraus, dass nur der Herausgeber Manifeste signiert;
 `docs/PAKETE_ERSTELLEN.md` nennt sie als „nicht für fremde Pakete“.
 
-Ein Kernel ab P0b, der eine dieser Fähigkeiten liest, aber noch nicht umsetzt, **startet** das Programm nicht: Text
-`<id> braucht die Faehigkeit <name>, die dieser Kernel noch nicht kann.` Installieren und Aktivieren bleiben erlaubt (der Schutz davor ist
-`min-kernel`).
+Ein Kernel ab P0b liest diese Fähigkeiten, wertet sie aber erst aus, wenn der jeweilige Block (L2c, L3a, L4d) gemergt ist; bis dahin
+startet ein solches Programm wie ohne die Fähigkeit. Der Schutz davor ist `min-kernel`: Ein Paket, das eine der Fähigkeiten braucht, nennt die
+Version, die sie umsetzt. Der Block, der eine Fähigkeit umsetzt, ergänzt zugleich die Startsperre für Kernel-Bauten, in denen sie abgeschaltet
+ist (Text: `<id> braucht die Faehigkeit <name>, die dieser Kernel nicht kann.`).
 
 ## 6. Zusatz D: Komprimierung je Datei (`packed=`)
 

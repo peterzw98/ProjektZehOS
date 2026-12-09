@@ -138,8 +138,10 @@ Füge direkt **vor** der Zeile mit `[TestMethod]`, die über `public void ShellR
         var v1 = new PackageStore(Root, Trust, Kernel);
         var tasks = new Scheduling.BackgroundTaskService();
         var logged = new List<string>();
+        // Installieren geht nur in einem Kernel mit Linux-Lauf; die Rettungstabelle laeuft danach wie im Recovery-Bau ohne ihn.
+        var setup = Session(v1, service, tasks, null, nativeRun: true);
+        var normal = setup.Commands.Single();
         var session = Session(v1, service, tasks, logged, nativeRun: false);
-        var normal = session.Commands.Single();
         var rescue = session.RescueCommands.Single();
         var output = new Output();
         try
@@ -148,13 +150,13 @@ Füge direkt **vor** der Zeile mit `[TestMethod]`, die über `public void ShellR
             Assert.AreEqual("pkg list|rollback|cancel", rescue.Usage);
             // Ausgangslage ueber die normale Tabelle: installieren, dann musl aktualisieren.
             Assert.IsTrue(normal.Execute(["update", "--from", Repo], output).IsOK());
-            Result(session);
+            Result(setup);
             Assert.IsTrue(normal.Execute(["install", "--from", Repo, "app"], output).IsOK());
-            Result(session);
+            Assert.AreEqual("app 1.0.0-r1 installiert (nativ, mit musl 1.2.5-r1, libfoo 1.0.0-r1).", Result(setup));
             Publish(MuslR2);
             PublishCatalog(2, MuslR2, FooR1, AppR1);
             Assert.IsTrue(normal.Execute(["upgrade", "--from", Repo], output).IsOK());
-            Assert.AreEqual("musl 1.2.5-r2 aktualisiert (nativ).", Result(session));
+            Assert.AreEqual("musl 1.2.5-r2 aktualisiert (nativ).", Result(setup));
 
             foreach (string[] refused in new[] { new[] { "install", "app" }, new[] { "upgrade" }, new[] { "remove", "app" }, new[] { "update" },
                 new[] { "source" }, new[] { "resolve", "/usr/bin/app" }, new[] { "rollback", "x" }, Array.Empty<string>() })
@@ -221,5 +223,5 @@ Version B aktiv):
 ## Bekannte Grenzen (in den PR-Text übernehmen)
 
 - Sicherheits-Recovery und Installer haben weiterhin kein `pkg`.
-- Die Größe des Recovery-Abbilds ändert sich nicht messbar, weil der Paketcode schon enthalten war; im PR trotzdem die Größe von
-  `ProjektZeh/output-x64/ProjektZeh.elf` vorher und nachher nennen.
+- Die Größe des Recovery-Abbilds kann wachsen: Der Paketcode wird zwar schon gebaut, aber NativeAOT entfernt Unerreichbares, und der
+  Befehlsweg wird erst jetzt erreichbar. Im PR die Größe von `ProjektZeh/output-x64/ProjektZeh.elf` vorher und nachher nennen.
