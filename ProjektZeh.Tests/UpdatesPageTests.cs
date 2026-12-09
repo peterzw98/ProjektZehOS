@@ -201,7 +201,10 @@ public sealed class UpdatesPageTests
         Confirm(app);
         Assert.IsTrue(page.Installing);
         Assert.IsTrue(app.HasUnsavedWork);
+        app.Select("system");
+        Assert.AreEqual("system", app.PageId);
         Assert.IsFalse(app.RequestClose());
+        Assert.AreEqual(page.Id, app.PageId);
         StringAssert.Contains(page.Status, "Bitte warten");
         Assert.IsTrue(page.StatusIsError);
         gate.Set();
