@@ -28,17 +28,26 @@ internal sealed class UiTextBox(int maximumLength, bool multiline = false, bool 
     public string Text => buffer.Text;
     public int Cursor => buffer.Cursor;
     public int FirstRow { get; private set; }
+    // Zuletzt gezaehlte Cursorposition (Review F7, P3): Der Editor fragt sie bei jedem Zeichnen ab; gezaehlt wird nur neu, wenn sich Text
+    // (Revision) oder Cursor geaendert haben, sonst liefe je Bild eine Schleife ueber bis zu 64k Zeichen.
+    private int positionRevision = -1;
+    private int positionCursor = -1;
+    private (int Line, int Column) position = (1, 1);
     /// <summary>Zeile und Spalte des Cursors, beide ab 1 (F7). Gezaehlt in Textzeilen bis zum Zeilenumbruch, nicht in umbrochenen Zeilen.</summary>
     public (int Line, int Column) CursorPosition
     {
         get
         {
-            string text = buffer.Text;
             int cursor = buffer.Cursor;
+            if (positionRevision == buffer.Revision && positionCursor == cursor) return position;
+            string text = buffer.Text;
             int line = 1, start = 0;
             for (int index = 0; index < cursor; index++)
                 if (text[index] == '\n') { line++; start = index + 1; }
-            return (line, cursor - start + 1);
+            position = (line, cursor - start + 1);
+            positionRevision = buffer.Revision;
+            positionCursor = cursor;
+            return position;
         }
     }
     public int Revision => buffer.Revision;
