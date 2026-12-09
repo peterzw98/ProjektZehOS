@@ -137,13 +137,31 @@ def measure(args, tools) -> int:
     try:
         guest.wait("Desktop ist bereit", 300)
         guest.connect()
-        guest.login(first=False)
+        time.sleep(2)
+        # Seit #1092 zeigt die Anmeldung bei einem Konto nur das Kennwortfeld (Konto vorgewaehlt).
+        for attempt in range(2):
+            login = guest.mark()
+            guest.qmp.line(tools.TEST_PASSWORD)
+            try:
+                guest.wait("Benutzer angemeldet.", 120, login)
+                break
+            except TimeoutError:
+                guest.shot("anmeldung")
+                if attempt:
+                    raise
+        time.sleep(1)
         guest.shell()
         guest.dhcp()
         guest.desktop()
         mark = guest.mark()
         guest.launch("ladybird")
-        guest.wait("LINUXRUN OUT " + b"ZEHOS_FRAME ".hex().upper(), 300, mark)
+        # Das veroeffentlichte Paket (r5) schreibt kein ZEHOS_FRAME ins Protokoll: mit der Marke oder nach --start-seconds weiter;
+        # das Foto belegt das offene Fenster.
+        try:
+            guest.wait("LINUXRUN OUT " + b"ZEHOS_FRAME ".hex().upper(), args.start_seconds, mark)
+        except TimeoutError:
+            pass
+        guest.shot("gestartet")
         time.sleep(5)
         load = hogs(args.hogs, args.cpus)
         time.sleep(2)
@@ -203,6 +221,7 @@ def main() -> int:
     parser.add_argument("--memory", default="2560M")
     parser.add_argument("--free-mib", type=int, default=3072, help="prepare: freier Platz der neuen Platte")
     parser.add_argument("--rounds", type=int, default=30)
+    parser.add_argument("--start-seconds", type=float, default=90, help="Hoechstens so lange auf das erste Bild warten")
     parser.add_argument("--deadline", type=float, default=5, help="Sekunden bis zur Anfrage fuer 'ok' (wie im Befund)")
     parser.add_argument("--listen", type=float, default=30, help="Sekunden, die auf eine spaete Anfrage gewartet wird")
     parser.add_argument("--hogs", type=int, default=0, help="Rechenprozesse auf dem Host als Last")
