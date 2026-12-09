@@ -2,6 +2,7 @@ using System;
 using System.Buffers.Binary;
 using System.IO;
 using System.IO.Compression;
+using ProjektZeh.Graphics;
 using ProjektZeh.UI;
 
 namespace ProjektZeh.Tests;
@@ -28,7 +29,8 @@ internal static class ScreenshotSupport
         int height = BinaryPrimitives.ReadInt32LittleEndian(file.AsSpan(24));
         int width = BinaryPrimitives.ReadInt32LittleEndian(file.AsSpan(28));
         if (file.Length < headerSize + 256 * glyphBytes) return null;
-        return (file.AsSpan(headerSize, 256 * glyphBytes).ToArray(), width, height);
+        // Wie CosmosGermanFont im Kernel: Ä, Ö, Ü, € und weitere liegen in der Schrift an anderen Stellen (G8).
+        return (GermanFont.Normalize(file.AsSpan(headerSize, 256 * glyphBytes).ToArray(), width, height), width, height);
     }
 
     public static void WritePng(string path, int width, int height, int[] pixels)

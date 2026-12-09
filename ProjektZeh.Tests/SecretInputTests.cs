@@ -3,6 +3,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ProjektZeh.Input;
 using ProjektZeh.Shell;
 using ProjektZeh.Apps.Terminal;
+using ProjektZeh.Security;
 using ProjektZeh.Shared;
 
 namespace ProjektZeh.Tests;
@@ -66,12 +67,12 @@ public sealed class SecretInputTests
             Assert.IsTrue(first.ExecuteLine("secret", output).IsOK());
             Assert.IsTrue(second.ExecuteLine("secret", output).IsOK());
             first.Close(); second.Close();
-            Assert.IsTrue(ShellService.HasRunningPasswordOperations);
+            Assert.IsTrue(PasswordJobs.Shared.HasRunning);
             Assert.IsFalse(third.ExecuteLine("secret", output).IsOK());
             Assert.IsTrue(third.IsSecretInput);
             Assert.IsFalse(third.IsBusy);
             release.Set();
-            Assert.IsTrue(SpinWait.SpinUntil(() => !ShellService.HasRunningPasswordOperations, 5000));
+            Assert.IsTrue(SpinWait.SpinUntil(() => !PasswordJobs.Shared.HasRunning, 5000));
             Assert.IsTrue(SpinWait.SpinUntil(() => { first.Poll(output); second.Poll(output); return !first.IsBusy && !second.IsBusy; }, 5000));
             Assert.IsFalse(applied);
             Assert.IsTrue(third.ExecuteLine("secret", output).IsOK());
@@ -81,7 +82,7 @@ public sealed class SecretInputTests
         finally
         {
             release.Set();
-            SpinWait.SpinUntil(() => !ShellService.HasRunningPasswordOperations, 5000);
+            SpinWait.SpinUntil(() => !PasswordJobs.Shared.HasRunning, 5000);
             first.Close(); second.Close(); third.Close();
         }
     }

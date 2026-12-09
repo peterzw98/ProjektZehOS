@@ -55,6 +55,9 @@ public sealed class DesktopAppTests
         var editor = (TextEditorApp)desktop.Windows.ActiveWindow!.Application;
         Click(editor, 20, 130); Type(editor, "eigene Datei");
         editor.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.F2));
+        // Neue Datei: Speichern fragt im Dateidialog nach dem Namen (F10); Enter uebernimmt den Vorschlag neu.txt.
+        Assert.IsTrue(editor.Picker.IsOpen);
+        editor.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Enter));
         string target = Path.Combine(directory, "neu.txt");
         Assert.AreEqual("eigene Datei", File.ReadAllText(target));
         identity.Logout();

@@ -26,6 +26,7 @@ public sealed class TextEditorJobTests : IDisposable
     private readonly string directory = Directory.CreateTempSubdirectory("zehos-editor-").FullName;
     private readonly string file;
     private bool failWrites;
+    private int writes;
 
     public TextEditorJobTests()
     {
@@ -102,6 +103,31 @@ public sealed class TextEditorJobTests : IDisposable
         Save(editor);
         Assert.AreEqual("andere Datei", File.ReadAllText(other), "der alte Text darf nicht unter dem neuen Pfad landen");
         Assert.AreEqual("aalt", File.ReadAllText(file));
+    }
+
+    [TestMethod]
+    public void ClosePromptRemainsWhenAnEarlierSaveTargetCheckFinishes()
+    {
+        string target = Path.Combine(directory, "neu.txt");
+        File.WriteAllText(target, "bestehend");
+        var editor = Open("");
+        Click(editor, 20, 130);
+        Type(editor, "neu");
+        Key(editor, PhysicalKey.F2);
+        Assert.IsTrue(SpinWait.SpinUntil(() => { manager.Update(0); return !editor.Picker.Loading; }, 5000));
+        Assert.IsTrue(editor.Picker.IsOpen);
+
+        Hold();
+        Key(editor, PhysicalKey.Enter);
+        Entered();
+        CloseWindow();
+        Assert.IsTrue(editor.CloseConfirmationVisible);
+        Release(editor);
+
+        Assert.IsTrue(editor.CloseConfirmationVisible);
+        Assert.IsFalse(editor.Overwrite.IsOpen);
+        Assert.IsTrue(editor.IsDirty);
+        Assert.AreEqual("bestehend", File.ReadAllText(target));
     }
 
     [TestMethod]
@@ -264,9 +290,11 @@ public sealed class TextEditorJobTests : IDisposable
         });
         string target = Path.Combine(directory, "neu.txt");
         var editor = Open(target, limited);
-        Key(editor, PhysicalKey.F3);
+        // F3 zeigt seit F10 den Dateidialog; Enter im Pfadfeld laedt weiter direkt.
+        Click(editor, 20, 20);
+        Key(editor, PhysicalKey.Enter);
         refuse = false;
-        Key(editor, PhysicalKey.F3);
+        Key(editor, PhysicalKey.Enter);
         Finish(editor);
         Click(editor, 20, 130);
         Type(editor, "x");
@@ -275,11 +303,171 @@ public sealed class TextEditorJobTests : IDisposable
         Assert.AreEqual("x", File.ReadAllText(target));
     }
 
+    // F7: Strg+S/Strg+O neben F2/F3; Strg+Buchstabe liefert nur KeyDown ohne Textzeichen (InputService, Befund G7).
+    [TestMethod]
+    public void CtrlS_Saves()
+    {
+        var editor = OpenLoaded();
+        Type(editor, "neu ");
+        Control(editor, 31);
+        Finish(editor);
+        Assert.IsFalse(editor.IsDirty);
+        Assert.AreEqual("neu alt", File.ReadAllText(file));
+    }
+
+    [TestMethod]
+    public void CtrlO_Loads()
+    {
+        var editor = OpenLoaded();
+        File.WriteAllText(file, "von aussen");
+        Control(editor, 24);
+        // Strg+O zeigt den Dateidialog (F10) mit der aktuellen Datei vorausgewaehlt; Enter laedt sie.
+        Finish(editor);
+        Assert.IsTrue(editor.Picker.IsOpen);
+        Key(editor, PhysicalKey.Enter);
+        Finish(editor);
+        Type(editor, "x");
+        Assert.IsTrue(editor.IsDirty);
+        editor.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Control));
+        editor.Handle(new(InputEventType.KeyDown, KeyCode: 31));
+        Finish(editor);
+        Assert.AreEqual("xvon aussen", File.ReadAllText(file));
+    }
+
+    [TestMethod]
+    public void CtrlS_KeyDownWithoutText_DoesNotInsertS()
+    {
+        var editor = OpenLoaded();
+        Control(editor, 31);
+        Finish(editor);
+        int saved = writes;
+        Assert.IsTrue(saved > 0);
+        // Nach dem Loslassen von Strg ist S wieder ein gewoehnlicher Buchstabe und speichert nicht.
+        editor.Handle(new(InputEventType.KeyUp, KeyCode: (byte)PhysicalKey.Control));
+        editor.Handle(new(InputEventType.KeyDown, KeyCode: 31, IsTextKey: true));
+        editor.Handle(new(InputEventType.Text, Character: 's'));
+        Assert.AreEqual("salt", editor.Document.Text);
+        Assert.AreEqual(saved, writes);
+        Assert.IsTrue(editor.IsDirty);
+    }
+
+    [TestMethod]
+    public void CtrlS_Repeat_SavesOnce()
+    {
+        var editor = OpenLoaded();
+        Type(editor, "a");
+        Control(editor, 31);
+        Finish(editor);
+        int saved = writes;
+        Hold();
+        for (int i = 0; i < 3; i++) editor.Handle(new(InputEventType.KeyDown, KeyCode: 31, IsRepeat: true));
+        Assert.IsFalse(entered.Wait(200), "gehaltene Taste startet keinen weiteren Auftrag");
+        release.Set();
+        Assert.AreEqual(saved, writes);
+        Assert.AreEqual("aalt", File.ReadAllText(file));
+    }
+
+    [TestMethod]
+    public void Ctrl_ReleasedByReset_SIsTextAgain()
+    {
+        var editor = OpenLoaded();
+        entered.Reset();
+        editor.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Control));
+        editor.Handle(new(InputEventType.Reset));
+        editor.Handle(new(InputEventType.KeyDown, KeyCode: 31, IsTextKey: true));
+        Assert.IsFalse(entered.Wait(200));
+        Assert.AreEqual(0, writes);
+    }
+
+    [TestMethod]
+    public void CursorPosition_AfterTwoLines_IsLine3Column1()
+    {
+        var box = new UiTextBox(100, true);
+        Assert.AreEqual((1, 1), box.CursorPosition);
+        foreach (char character in "ab\ncd\n")
+            box.Handle(character == '\n' ? new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Enter) : new(InputEventType.Text, Character: character));
+        Assert.AreEqual((3, 1), box.CursorPosition);
+        box.Handle(new(InputEventType.Text, Character: 'x'));
+        Assert.AreEqual((3, 2), box.CursorPosition);
+    }
+
+    [TestMethod]
+    public void CursorPosition_CountsTextLines_NotWrappedRows()
+    {
+        // 60 px breit: 6 Spalten; "abcdefghij" belegt zwei Umbruchzeilen, bleibt aber Textzeile 1.
+        var box = new UiTextBox(100, true) { Bounds = new(0, 0, 60, 80) };
+        box.SetText("abcdefghij\nz");
+        box.Draw(new PixelSurface(60, 80, new int[4800]), painter, 0, 0, true);
+        for (int i = 0; i < 8; i++) box.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Right));
+        Assert.AreEqual((1, 9), box.CursorPosition);
+        box.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.End));
+        box.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Right));
+        box.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.End));
+        Assert.AreEqual((2, 2), box.CursorPosition);
+    }
+
+    [TestMethod]
+    public void CursorPosition_Cached_RecountsOnNewTextAtSameCursor()
+    {
+        // Review F7, P3: Die Position wird zwischengespeichert; neuer Text bei gleichem Cursorindex muss neu gezaehlt werden.
+        var box = new UiTextBox(100, true);
+        box.SetText("ab\ncd");
+        for (int i = 0; i < 3; i++) box.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Right));
+        Assert.AreEqual((2, 1), box.CursorPosition);
+        Assert.AreEqual((2, 1), box.CursorPosition);
+        box.SetText("x\ny\nz");
+        for (int i = 0; i < 3; i++) box.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Right));
+        Assert.AreEqual(3, box.Cursor);
+        Assert.AreEqual((2, 2), box.CursorPosition);
+        box.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Right));
+        Assert.AreEqual((3, 1), box.CursorPosition);
+    }
+
+    // F8: Rueckgaengig bis zum gespeicherten Stand macht den Editor wieder unveraendert (Textvergleich in IsDirty).
+    [TestMethod]
+    public void Editor_UndoToSavedText_IsNotDirty()
+    {
+        var editor = OpenLoaded();
+        Type(editor, "neu ");
+        Assert.IsTrue(editor.IsDirty);
+        Control(editor, 21);
+        Assert.IsFalse(editor.IsDirty);
+        Control(editor, 44);
+        Assert.IsTrue(editor.IsDirty);
+        Assert.AreEqual("neu alt", editor.Document.Text);
+    }
+
+    // Laden setzt den Text neu: Strg+Z holt den Inhalt vor dem Laden nicht zurueck.
+    [TestMethod]
+    public void Editor_Load_ClearsUndo()
+    {
+        var editor = OpenLoaded();
+        Type(editor, "x");
+        Save(editor);
+        File.WriteAllText(file, "von aussen");
+        Control(editor, 24);
+        Finish(editor);
+        Key(editor, PhysicalKey.Enter);
+        Finish(editor);
+        Control(editor, 21);
+        Assert.AreEqual("von aussen", editor.Document.Text);
+        Assert.IsFalse(editor.IsDirty);
+    }
+
+    private static void Control(TextEditorApp editor, byte key)
+    {
+        editor.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Control));
+        editor.Handle(new(InputEventType.KeyDown, KeyCode: key));
+        editor.Handle(new(InputEventType.KeyUp, KeyCode: key));
+        editor.Handle(new(InputEventType.KeyUp, KeyCode: (byte)PhysicalKey.Control));
+    }
+
     private TextEditorApp Open(string path, BackgroundTaskService? service = null)
     {
         var files = new FileService(directory, (from, to, overwrite) =>
         {
             if (failWrites) throw new IOException("Schreibfehler");
+            writes++;
             File.Move(from, to, overwrite);
         }, pathGuard: (_, _) =>
         {

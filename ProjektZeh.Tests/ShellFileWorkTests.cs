@@ -16,6 +16,7 @@ namespace ProjektZeh.Tests;
 
 /// <summary>Dateibefehle als Auftrag neben der Ereignisschleife (#926): Ausgabe, Vorauspuffer, Abbruch, Abmeldung, Tab.</summary>
 [TestClass]
+[DoNotParallelize]
 public sealed class ShellFileWorkTests : IDisposable
 {
     private readonly BackgroundTaskService tasks = new();
@@ -51,6 +52,7 @@ public sealed class ShellFileWorkTests : IDisposable
     [TestMethod]
     public void OtherTerminalAndEditorStayUsableWhileCopyHangs()
     {
+        Assert.IsTrue(shell.ExecuteLine("echo", new Output()).IsOK());
         File.WriteAllText(Path.Combine(directory, "a"), "inhalt");
         var slow = new FileService(directory, isRegularFile: _ => { started.Set(); release.Wait(CancellationToken.None); return true; });
         var copying = new TerminalApp(CreateShell(slow), new byte[4096], 8, 16, 120);
@@ -69,6 +71,23 @@ public sealed class ShellFileWorkTests : IDisposable
         Assert.AreEqual("inhalt", File.ReadAllText(Path.Combine(directory, "b")));
         Assert.AreEqual("echo halb", copying.Editor.Text);
         Assert.AreEqual("zehos> cp a b", Text(copying));
+    }
+
+    [TestMethod]
+    public void RmR_RunsAsFileWork_ShellStaysResponsive()
+    {
+        Assert.IsTrue(shell.ExecuteLine("echo", new Output()).IsOK());
+        Directory.CreateDirectory(Path.Combine(directory, "d"));
+        File.WriteAllText(Path.Combine(directory, "d", "a"), "x");
+        var slow = new FileService(directory, isRegularFile: _ => { started.Set(); release.Wait(CancellationToken.None); return true; });
+        var removing = new TerminalApp(CreateShell(slow), new byte[4096], 8, 16, 120);
+        Enter(removing, "rm -r d");
+        Assert.IsTrue(started.Wait(5000));
+        Enter(terminal, "echo frei");
+        Assert.AreEqual("zehos> echo frei\nfrei", Text(terminal));
+        release.Set();
+        Wait(removing);
+        Assert.IsFalse(Directory.Exists(Path.Combine(directory, "d")));
     }
 
     [TestMethod]
@@ -579,6 +598,86 @@ public sealed class ShellFileWorkTests : IDisposable
     }
 
     [TestMethod]
+    public void AliasListAndUnaliasAreRejectedWhileAliasesAreNotLoaded()
+    {
+        var identity = new UserSession("u1", "anna", false, directory);
+        var own = new ShellService([], files: new FileService(directory, session: identity), fileTasks: tasks);
+        File.WriteAllText(Path.Combine(directory, ".aliases"), "a=echo beleg\n");
+        var output = new Output();
+        ResultErr? list = null, remove = null;
+        var blocker = new Thread(() => StorageLock.Run(() => { started.Set(); release.Wait(); })) { IsBackground = true };
+        blocker.Start();
+        try
+        {
+            Assert.IsTrue(started.Wait(5000));
+            var input = new Thread(() => { list = own.ExecuteLine("alias", output); remove = own.ExecuteLine("unalias a", output); }) { IsBackground = true };
+            input.Start();
+            Assert.IsTrue(input.Join(1000));
+        }
+        finally { release.Set(); blocker.Join(); }
+        Assert.IsFalse(list!.IsOK());
+        Assert.IsFalse(remove!.IsOK());
+        StringAssert.Contains(list!.Message, "geladen");
+    }
+
+    [TestMethod]
+    public void FirstLineRunsUnaliasedWhenStorageLockIsHeldAndAliasesLoadLater()
+    {
+        var identity = new UserSession("u1", "anna", false, directory);
+        var withHome = new FileService(directory, session: identity);
+        File.WriteAllText(Path.Combine(directory, ".aliases"), "a=echo beleg\n");
+        var own = new ShellService([], files: withHome, fileTasks: tasks);
+        var output = new Output();
+        var blocker = new Thread(() => StorageLock.Run(() => { started.Set(); release.Wait(); })) { IsBackground = true };
+        var input = new Thread(() => own.ExecuteLine("a", output)) { IsBackground = true };
+        blocker.Start();
+        try
+        {
+            Assert.IsTrue(started.Wait(5000));
+            input.Start();
+            Assert.IsTrue(input.Join(1000), "Die erste Zeile darf nie am Dateispeicher warten.");
+            Assert.IsFalse(own.Poll(output), "Nichts wird vorgemerkt.");
+        }
+        finally
+        {
+            release.Set();
+            blocker.Join();
+            if (input.IsAlive) input.Join();
+        }
+        output.Clear();
+        Assert.IsTrue(own.ExecuteLine("a", output).IsOK());
+        Assert.IsTrue(own.Poll(output) || output.Text.Contains("beleg"));
+        StringAssert.Contains(output.Text, "beleg");
+    }
+
+    [TestMethod]
+    public void UnloadedAliasesCloseTheQueueAfterTheFirstLine()
+    {
+        var identity = new UserSession("u1", "anna", false, directory);
+        var withHome = new FileService(directory, session: identity);
+        File.WriteAllText(Path.Combine(directory, ".aliases"), "lr=run\n");
+        var own = new ShellService([new("run", "run", "Test", true, (_, _) => { })], files: withHome, fileTasks: tasks);
+        var view = new TerminalApp(own, new byte[4096], 8, 16, 120);
+        own.Complete("cat al", 6, (_, _) => { });
+        Assert.IsTrue(own.WillQueue("lr"));
+        Enter(view, "lr");
+        Assert.IsTrue(own.MasksInput, "Ein gespeicherter Alias wird erst beim Abarbeiten der Zeile geladen.");
+    }
+
+    [TestMethod]
+    public void QueuedUnaliasCanRevealAProgramAndClosesQueue()
+    {
+        var own = new ShellService([Hang(), new("run", "run", "Test", true, (_, _) => { })], files: files, fileTasks: tasks);
+        var view = new TerminalApp(own, new byte[4096], 8, 16, 120);
+        Enter(view, "alias run=echo");
+        Enter(view, "hang");
+        Assert.IsTrue(started.Wait(5000));
+        Enter(view, "unalias run");
+        Assert.IsTrue(own.MasksInput, "Die Entfernung kann run oder einen Kontobefehl wieder erreichbar machen.");
+    }
+
+    [TestMethod]
+
     public void ProgramStartWaitsForARunningCompletion()
     {
         Type(terminal, "cat al");

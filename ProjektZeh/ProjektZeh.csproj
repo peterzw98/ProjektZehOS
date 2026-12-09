@@ -173,6 +173,8 @@
 
   <ItemGroup>
     <EmbeddedResource Include="ThirdParty/CosmosHttp/cacert.pem" LogicalName="ZehOS.TlsRoots" />
+    <EmbeddedResource Include="../docs/handbuch/BEDIENUNG.md" LogicalName="ZehOS.Handbook.bedienung.md" />
+    <EmbeddedResource Include="../docs/handbuch/APPS.md" LogicalName="ZehOS.Handbook.apps.md" />
   </ItemGroup>
   <ItemGroup Condition="'$(ZehOSNetworkProbe)' == 'true' and '$(ZehOSNetworkProbeCaPath)' != ''">
     <EmbeddedResource Include="$(ZehOSNetworkProbeCaPath)" LogicalName="ZehOS.NetworkProbeCa" />

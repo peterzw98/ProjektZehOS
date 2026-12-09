@@ -38,6 +38,30 @@ public sealed class AccountServiceTests
     }
 
     [TestMethod]
+    public void FreeCharacters_WiredToStoredMetadata()
+    {
+        // Review F1: CopyTree prueft den Platz nur, wenn der AccountService den Haken setzt; bei null entfiele die Pruefung still.
+        string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var accounts = new AccountService(root, new PasswordHasher(bytes => RandomNumberGenerator.Fill(bytes)));
+            var admin = accounts.CreateSession();
+            Assert.IsTrue(accounts.PrepareRecovery(admin, "admin", "admin-password-123")().IsOK());
+            string metadata = Path.Combine(root, AccountService.MetadataFile);
+            Assert.IsNotNull(accounts.Access.FreeCharacters);
+            Assert.AreEqual(1024 * 1024 - File.ReadAllText(metadata).Length, accounts.Access.FreeCharacters!());
+
+            int before = accounts.Access.FreeCharacters!();
+            var files = new FileService(root, access: accounts.Access, session: admin);
+            Assert.IsTrue(files.CreateDirectory("neu").IsOK());
+            Assert.AreEqual(1024 * 1024 - File.ReadAllText(metadata).Length, accounts.Access.FreeCharacters!());
+            Assert.IsTrue(accounts.Access.FreeCharacters!() < before, "Jeder neue Eintrag belegt Platz.");
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [TestMethod]
     public void MissingAccountFile_OffersSetupOnlyWhenNotBlockedByDiskSelection()
     {
         string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));

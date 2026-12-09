@@ -30,9 +30,9 @@ internal sealed class TerminalWorkspaceApp : IApplication
     private const int Gap = 8;
     private const int PaneInset = 3;
     private static readonly string[] MenuItems = ["Neuer Tab          Ctrl+Shift+T", "Nebeneinander      Ctrl+Shift+E",
-        "Uebereinander      Ctrl+Shift+H", "Naechste Ansicht   Ctrl+Shift+N", "Ansicht schliessen Ctrl+Shift+W",
-        "Kopieren           Ctrl+Shift+C", "Einfuegen          Ctrl+Shift+V", "Alles auswaehlen", "Ausgabe suchen     Ctrl+Shift+F",
-        "Profil wechseln", "Schrift groesser   Ctrl++", "Schrift kleiner    Ctrl+-", "Schrift normal     Ctrl+0"];
+        "Übereinander       Ctrl+Shift+H", "Nächste Ansicht    Ctrl+Shift+N", "Ansicht schließen  Ctrl+Shift+W",
+        "Kopieren           Ctrl+Shift+C", "Einfügen           Ctrl+Shift+V", "Alles auswählen", "Ausgabe suchen     Ctrl+Shift+F",
+        "Profil wechseln", "Schrift größer     Ctrl++", "Schrift kleiner    Ctrl+-", "Schrift normal     Ctrl+0"];
     private readonly Func<ShellService> createShell;
     private readonly byte[] font;
     private readonly int glyphWidth;
@@ -139,7 +139,7 @@ internal sealed class TerminalWorkspaceApp : IApplication
         if (tab.Leaves.Count >= MaximumViews ||
             (vertical ? leaf.Bounds.Width < 324 : leaf.Bounds.Height < 196))
         {
-            status = "Zu wenig Platz oder bereits vier Ansichten. Fenster vergroessern.";
+            status = "Zu wenig Platz oder bereits vier Ansichten. Fenster vergrößern.";
             return false;
         }
         leaf.Terminal!.Handle(new(InputEventType.Reset));

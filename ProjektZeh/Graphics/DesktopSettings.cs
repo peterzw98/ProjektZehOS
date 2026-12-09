@@ -23,10 +23,21 @@ internal sealed record DesktopSettings
     public const int MaximumShortcuts = 32;
     /// <summary>Namen der Desktopverknuepfungen; <see langword="null"/> bedeutet die eingebaute Standardauswahl.</summary>
     public string[]? Shortcuts { get; init; }
+    /// <summary>Hoher Kontrast (Seite „Bedienhilfen“, S9).</summary>
+    public bool HighContrast { get; init; }
+    public const int MaximumPins = 6;
+    /// <summary>In der Taskleiste angeheftete Apps (S10); <see langword="null"/> bedeutet Dateien, Terminal, Einstellungen.</summary>
+    public string[]? Pins { get; init; }
+    /// <summary>Die Einfuehrung wurde gezeigt (D9).</summary>
+    public bool IntroShown { get; init; }
 
     public string Serialize() => $"version=2\ndark={Dark}\naccent={Accent}\nwallpaper={Wallpaper}\nimage={Image}\nvolume={Volume}\nmuted={Muted}\n" +
         (DisplayConfirmed && DisplayMode.IsSupportedSize(Width, Height) ? $"displayConfirmed=True\nwidth={Width}\nheight={Height}\n" : "") +
-        (Shortcuts == null ? "" : $"shortcuts={string.Join('|', Shortcuts)}\n");
+        (Shortcuts == null ? "" : $"shortcuts={string.Join('|', Shortcuts)}\n") +
+        // Neue Schluessel nur, wenn sie vom Standard abweichen: Dateien ohne diese Wahl bleiben Zeichen fuer Zeichen gleich.
+        (HighContrast ? "highContrast=True\n" : "") +
+        (Pins == null ? "" : $"pins={string.Join('|', Pins)}\n") +
+        (IntroShown ? "introShown=True\n" : "");
 
     public static DesktopSettings Parse(string text)
     {
@@ -55,6 +66,11 @@ internal sealed record DesktopSettings
                 case "shortcuts" when data.Length <= 2048:
                     var names = data.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
                     value = value with { Shortcuts = names.Length <= MaximumShortcuts ? names : names[..MaximumShortcuts] }; break;
+                case "highContrast" when bool.TryParse(data, out bool contrast): value = value with { HighContrast = contrast }; break;
+                case "pins" when data.Length <= 2048:
+                    var pins = data.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                    value = value with { Pins = pins.Length <= MaximumPins ? pins : pins[..MaximumPins] }; break;
+                case "introShown" when bool.TryParse(data, out bool intro): value = value with { IntroShown = intro }; break;
             }
         }
         if (value.Wallpaper == CustomWallpaper && value.Image.Length == 0) value = value with { Wallpaper = 0 };
@@ -112,10 +128,10 @@ internal sealed class DesktopPreferences
             if (Settings.Wallpaper == DesktopSettings.CustomWallpaper && !LoadImage(Settings.Image).IsOK())
             {
                 Settings = Settings with { Wallpaper = 0 };
-                SetStatus("Eigenes Hintergrundbild fehlt oder ist ungueltig; Standardbild aktiv.", true);
+                SetStatus("Eigenes Hintergrundbild fehlt oder ist ungültig; Standardbild aktiv.", true);
             }
         }
-        UiPainter.SetTheme(Settings.Dark, Settings.Accent);
+        UiPainter.SetTheme(Settings.Dark, Settings.Accent, Settings.HighContrast);
     }
 
     /// <summary>Uebernimmt die Werte sofort und versucht sie dauerhaft zu speichern.</summary>
@@ -123,7 +139,7 @@ internal sealed class DesktopPreferences
     {
         Settings = settings;
         Revision++;
-        UiPainter.SetTheme(settings.Dark, settings.Accent);
+        UiPainter.SetTheme(settings.Dark, settings.Accent, settings.HighContrast);
         return Save();
     }
 
@@ -133,7 +149,7 @@ internal sealed class DesktopPreferences
         var result = LoadImage(path);
         if (!result.IsOK())
         {
-            SetStatus("Bild nicht uebernommen: " + result.Message + " Bisheriger Hintergrund bleibt.", true);
+            SetStatus("Bild nicht übernommen: " + result.Message + " Bisheriger Hintergrund bleibt.", true);
             return result;
         }
         return Apply(Settings with { Wallpaper = DesktopSettings.CustomWallpaper, Image = path });
@@ -152,7 +168,7 @@ internal sealed class DesktopPreferences
         var result = files.WriteText(FileName, Settings.Serialize());
         if (result.IsOK()) SetStatus("Gespeichert in " + files.CurrentDirectory.TrimEnd('/') + "/" + FileName, false);
         // Die technische Ursache steht im Ergebnis; sichtbar bleibt eine kurze, verstaendliche Meldung.
-        else SetStatus("Nur fuer diese Sitzung: Speichern fehlgeschlagen (Datenlaufwerk eingebunden?).", true);
+        else SetStatus("Nur für diese Sitzung: Speichern fehlgeschlagen (Datenlaufwerk eingebunden?).", true);
         return result;
     }
 

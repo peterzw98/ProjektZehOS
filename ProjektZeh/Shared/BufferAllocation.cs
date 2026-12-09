@@ -34,6 +34,21 @@ internal static class BufferAllocation
         }
     }
 
+    /// <summary>Wie <see cref="TryAllocate(int)"/> fuer Pixelpuffer: null, wenn der Heap keinen liefert.</summary>
+    public static int[]? TryAllocateInts(int length)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(length);
+        try
+        {
+            int[] buffer = new int[length];
+            return IsMissing(buffer) ? null : buffer;
+        }
+        catch (OutOfMemoryException)
+        {
+            return null;
+        }
+    }
+
     // Nicht inlinen: JIT/ILC sehen newarr als nie null an und wuerden einen direkten Vergleich entfernen.
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static bool IsMissing(object? value) => value is null;

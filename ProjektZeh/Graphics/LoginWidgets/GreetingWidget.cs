@@ -8,7 +8,7 @@ internal sealed class GreetingWidget : LoginWidget
 {
     private const int Padding = 12;
     public override string Id => "greeting";
-    public override string Title => "Begruessung";
+    public override string Title => "Begrüßung";
 
     internal static string[] Lines(UiPainter painter, in LoginWidgetContext context)
     {

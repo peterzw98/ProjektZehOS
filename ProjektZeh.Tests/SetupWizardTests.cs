@@ -54,7 +54,7 @@ public sealed class SetupWizardTests
         Assert.AreEqual(SetupPage.License, wizard.Page);
         Press(wizard, PhysicalKey.Space);
         Press(wizard, PhysicalKey.Tab);
-        Assert.AreEqual("< Zurueck", Label(wizard));
+        Assert.AreEqual("< Zurück", Label(wizard));
         Press(wizard, PhysicalKey.Enter);
         Assert.AreEqual(SetupPage.Welcome, wizard.Page);
         Press(wizard, PhysicalKey.Enter);
@@ -67,7 +67,7 @@ public sealed class SetupWizardTests
     {
         var service = new FakeInstallService(new InstallDisk("disk1", 64UL << 30, 2, IsBlank: false)) { Job = new FakeJob(1) };
         var wizard = ReachConfirm(service);
-        Assert.IsInstanceOfType<SetupCheckBox>(wizard.FocusedControl);
+        Assert.IsInstanceOfType<UiCheckBox>(wizard.FocusedControl);
         Press(wizard, PhysicalKey.Enter);
         Press(wizard, PhysicalKey.Tab);
         Press(wizard, PhysicalKey.Tab);
@@ -76,7 +76,7 @@ public sealed class SetupWizardTests
         Press(wizard, PhysicalKey.Tab);
         Press(wizard, PhysicalKey.Space);
         Press(wizard, PhysicalKey.Tab);
-        Assert.AreEqual("< Zurueck", Label(wizard));
+        Assert.AreEqual("< Zurück", Label(wizard));
         Press(wizard, PhysicalKey.Enter);
         Assert.AreEqual(SetupPage.Disk, wizard.Page);
         Press(wizard, PhysicalKey.Enter);
@@ -94,7 +94,7 @@ public sealed class SetupWizardTests
     {
         var service = new FakeInstallService(new InstallDisk("disk2", 8UL << 30, 0, IsBlank: false)) { Job = new FakeJob(1) };
         var wizard = ReachConfirm(service);
-        Assert.IsInstanceOfType<SetupCheckBox>(wizard.FocusedControl);
+        Assert.IsInstanceOfType<UiCheckBox>(wizard.FocusedControl);
         Press(wizard, PhysicalKey.Space);
         Press(wizard, PhysicalKey.Enter);
         CollectionAssert.AreEqual(new[] { ("disk2", true) }, service.BeginCalls);
@@ -145,7 +145,7 @@ public sealed class SetupWizardTests
     {
         var wizard = ReachDisk(new FakeInstallService(new InstallDisk("disk0", 1UL << 30, 0, IsBlank: true)));
         Assert.IsInstanceOfType<SetupDiskList>(wizard.FocusedControl);
-        string[] expected = ["Aktualisieren", "< Zurueck", "Weiter >", "Abbrechen"];
+        string[] expected = ["Aktualisieren", "< Zurück", "Weiter >", "Abbrechen"];
         foreach (string label in expected)
         {
             Press(wizard, PhysicalKey.Tab);
@@ -169,7 +169,7 @@ public sealed class SetupWizardTests
         var wizard = ReachConfirm(service);
         Press(wizard, PhysicalKey.Enter);
         Assert.AreEqual(SetupPage.Error, wizard.Page);
-        Assert.AreEqual("< Zurueck", Label(wizard));
+        Assert.AreEqual("< Zurück", Label(wizard));
         Press(wizard, PhysicalKey.Enter);
         Assert.AreEqual(SetupPage.Confirm, wizard.Page);
     }

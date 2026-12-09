@@ -108,7 +108,7 @@ internal sealed class CoinPanel
         if (state == CoinState.Choosing) kopf.Selected = zahl.Selected = false;
         string text = state switch
         {
-            CoinState.Flipping => "Die Muenze faellt ...",
+            CoinState.Flipping => "Die Münze fällt ...",
             CoinState.Won => "Richtig!",
             CoinState.Lost => "Falsch. ZehOS wird ausgeschaltet.",
             _ => Message.Length > 0 ? Message : "Kopf oder Zahl? (Taste K oder Z)"

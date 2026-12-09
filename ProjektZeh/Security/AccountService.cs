@@ -122,6 +122,7 @@ internal sealed class AccountService
         // Review #862, Befund 21: Die Zuordnung nach einem Programmlauf loest ein Programm aus, kein Benutzer. Auch ein Schreibfehler
         // (volle Platte) sperrt dabei nicht; FileAccessControl nimmt die neuen Eintraege zurueck (siehe Save).
         Access.PersistAdopted = () => Save(lockOnWriteFailure: false);
+        Access.FreeCharacters = () => StorageLock.Run(() => MaximumMetadataLength - ComposeMetadata().Length);
         HomeFiles = home => new FileService(home, pathGuard: pathGuard, directoryEntryLimit: directoryEntryLimit, tryBeginWrite: tryBeginWrite);
     }
 
@@ -617,6 +618,42 @@ internal sealed class AccountService
         return saved;
     });
 
+    /// <summary>Konten fuer die Seite „Benutzer“ (Bedienbarkeit S2): leer ohne Administrator, sortiert wie <see cref="LoginNames"/>.</summary>
+    /// <remarks>Liest wie LoginNames ohne Sperre; Lock ersetzt das Woerterbuch nur.</remarks>
+    public AccountInfo[] Accounts(UserSession actor)
+    {
+        if (!IsAdmin(actor)) return [];
+        var current = accounts;
+        var result = new List<AccountInfo>(current.Count);
+        foreach (var account in current.Values) result.Add(new(account.Name, account.Administrator, account.Id == actor.UserId));
+        result.Sort(static (left, right) => StringComparer.OrdinalIgnoreCase.Compare(left.Name, right.Name));
+        return result.ToArray();
+    }
+
+    /// <summary>
+    /// Aendert die Rolle eines fremden Kontos (Bedienbarkeit S2). Abgelehnt: kein Administrator, unbekannter Name, eigenes Konto.
+    /// Alle Sitzungen des Kontos (auch Terminalansichten) werden abgemeldet, damit keine Sitzung mit der alten Rolle weiterlaeuft.
+    /// Gespeichert mit SaveOrUndo wie DeleteUser.
+    /// </summary>
+    public ResultErr SetRole(UserSession actor, string name, bool administrator) => StorageLock.Run(() =>
+    {
+        if (!IsAdmin(actor) || !accounts.TryGetValue(name, out var target)) return FileAccessControl.Denied();
+        // Der Ausfuehrende ist selbst Administrator und darf sich nicht herabstufen; damit bleibt immer mindestens einer erhalten.
+        if (target.Id == actor.UserId)
+            return ResultErr.CreateFailure(ResultCode.InvalidArgument, "Die eigene Rolle kann nicht geaendert werden.");
+        if (target.Administrator == administrator) return ResultErr.CreateSuccess();
+        using var writer = tryBeginWrite?.Invoke();
+        if (tryBeginWrite != null && writer == null) return WriteBlocked();
+        accounts[target.Name] = target with { Administrator = administrator };
+        var saved = SaveOrUndo(() => accounts[target.Name] = target);
+        // Ohne gespeicherte Aenderung gilt die alte Rolle weiter, dann bleiben die Sitzungen angemeldet.
+        if (!saved.IsOK()) return saved;
+        lock (sessions)
+            foreach (var session in sessions)
+                if (session.UserId == target.Id) session.Logout();
+        return saved;
+    });
+
     /// <summary>
     /// Prueft die Befehlstabelle. Ohne geladene Konten bleiben Einrichtung, Recovery und Energieaktionen erreichbar;
     /// die Befehle selbst pruefen dann weiterhin ihre eigenen Voraussetzungen.
@@ -885,10 +922,7 @@ internal sealed class AccountService
     /// </param>
     private ResultErr Save(bool lockOnWriteFailure = true) => StorageLock.Run(() =>
     {
-        var text = new StringBuilder(Header);
-        foreach (var account in accounts.Values)
-            text.Append(account.Id).Append('|').Append(account.Name).Append('|').Append(account.Administrator ? "admin" : "user").Append('|').Append(account.PasswordHash).Append('\n');
-        text.Append(Separator).Append(Access.Serialize());
+        var text = ComposeMetadata();
         // Vorab pruefen: Die gespeicherte Datei bleibt unveraendert, der Aufrufer verwirft nur seine Aenderung.
         if (text.Length > MaximumMetadataLength) return ResultErr.CreateFailure(ResultCode.Failure, FileAccessControl.FullMessage);
         string content = text.ToString();
@@ -905,6 +939,15 @@ internal sealed class AccountService
         Saved?.Invoke();
         return ResultErr.CreateSuccess();
     });
+
+    // Inhalt der Kontendatei wie gespeichert; nur unter StorageLock.
+    private StringBuilder ComposeMetadata()
+    {
+        var text = new StringBuilder(Header);
+        foreach (var account in accounts.Values)
+            text.Append(account.Id).Append('|').Append(account.Name).Append('|').Append(account.Administrator ? "admin" : "user").Append('|').Append(account.PasswordHash).Append('\n');
+        return text.Append(Separator).Append(Access.Serialize());
+    }
 
     /// <summary>
     /// Sauber gescheitert ist ein Speichern nur, wenn der Dateidienst das Ziel als unveraendert meldet (Temp anlegen, schreiben, spuelen,
@@ -1003,7 +1046,7 @@ internal sealed class AccountService
         { return ResultErr.CreateFromException(exception); }
     }
 
-    private static bool ValidName(string name)
+    internal static bool ValidName(string name)
     {
         if (name.Length is < 1 or > 32) return false;
         foreach (char character in name)
@@ -1011,3 +1054,6 @@ internal sealed class AccountService
         return true;
     }
 }
+
+/// <summary>Ein Konto, wie die Seite „Benutzer“ es zeigt; IsSelf = das Konto des Ausfuehrenden.</summary>
+internal readonly record struct AccountInfo(string Name, bool Administrator, bool IsSelf);

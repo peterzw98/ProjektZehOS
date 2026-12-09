@@ -62,7 +62,7 @@ internal sealed class LoginScreen
         messages = new(Math.Max(1, Math.Min(680, width - 2 * Margin) / painter.GlyphWidth), 8);
         login = new(session.Accounts, session.Shell, messages);
         input = new(128, painter: painter) { Focused = true };
-        coinButton = new("Muenzwurf", OpenCoin);
+        coinButton = new("Münzwurf", OpenCoin);
         Resize(width, height);
         input.Submitted = Submit;
         ReadNames();
@@ -129,7 +129,7 @@ internal sealed class LoginScreen
         int coinTop = badgeTop + line + 12;
         coinArea = new(x, coinTop, FieldWidth, Math.Min(200, badgeTop + block - coinTop));
         if (coinPanel != null) coinPanel.Bounds = coinArea;
-        int buttonWidth = "Muenzwurf".Length * painter.GlyphWidth + 32;
+        int buttonWidth = "Münzwurf".Length * painter.GlyphWidth + 32;
         coinButton.Bounds = new(width - Margin - buttonWidth, height - Margin - (line + 12), buttonWidth, line + 12);
     }
 
@@ -329,7 +329,7 @@ internal sealed class LoginScreen
         input.Bounds = useField;
         input.Masked = true;
         input.Draw(surface, painter, 0, 0, true);
-        string status = login.IsBusy ? "Kennwort wird geprueft ..." : "";
+        string status = login.IsBusy ? "Kennwort wird geprüft ..." : "";
         int top = useField.Y + useField.Height + 8;
         // Meldungen duerfen breiter sein als das Feld; zentriert, damit zwei Zeilen im Puffer lesbar bleiben.
         int first = Math.Max(0, messages.Count - MessageLines);
@@ -358,7 +358,7 @@ internal sealed class LoginScreen
         input.Masked = login.IsSecret;
         painter.Text(surface, $"ZehOS - {login.Title}", x, bounds.Y + 16, textWidth);
         if (session.Accounts.NeedsSetup) painter.Text(surface, "Noch kein Benutzer vorhanden.", x, bounds.Y + 16 + line, textWidth, SecondaryText);
-        painter.Text(surface, login.IsBusy ? "Kennwort wird geprueft ..." : login.Prompt, x, bounds.Y + 2 * line + 20, textWidth);
+        painter.Text(surface, login.IsBusy ? "Kennwort wird geprüft ..." : login.Prompt, x, bounds.Y + 2 * line + 20, textWidth);
         input.Draw(surface, painter, 0, 0, true);
         // Lange Meldungen umbrechen im Puffer; die letzten zwei Zeilen zeigen das Ergebnis.
         for (int index = System.Math.Max(0, messages.Count - 2); index < messages.Count; index++)

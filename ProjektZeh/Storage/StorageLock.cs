@@ -104,7 +104,20 @@ internal static class StorageLock
         return new Scope(requested, Stopwatch.GetTimestamp(), caller, file);
     }
 
-    /// <summary>Gibt die mit <see cref="Enter"/> genommene Sperre frei.</summary>
+    /// <summary>Versucht einen Zugriff der Ereignisschleife, die bei belegtem Speicher spaeter fortsetzt.</summary>
+    internal static bool TryEnter(out Scope scope, [CallerMemberName] string caller = "", [CallerFilePath] string file = "")
+    {
+        if (!Monitor.TryEnter(Gate))
+        {
+            scope = default;
+            return false;
+        }
+        long entered = Stopwatch.GetTimestamp();
+        scope = new Scope(entered, entered, caller, file);
+        return true;
+    }
+
+    /// <summary>Gibt die genommene Sperre frei.</summary>
     public readonly struct Scope(long requested, long entered, string caller, string file) : IDisposable
     {
         public void Dispose()
