@@ -210,11 +210,14 @@ public sealed partial class PackageIndex2Tests
     }
 
     // Bedienbarkeit S7: Reiter „Verfuegbar“.
-    private PackageManagerApp CatalogApp(bool administrator = true, BackgroundTaskService? tasks = null, Func<ResultObject<IPackageSource>>? open = null)
+    private PackageManagerApp CatalogApp(bool administrator = true, BackgroundTaskService? tasks = null, Func<ResultObject<IPackageSource>>? open = null,
+        Func<string, ResultErr>? authorize = null, bool trust = true)
     {
         var operations = SourceOperations(open: open);
+        // Ohne Trust: dasselbe Verzeichnis, aber ein Store ohne Paketschluessel (wie ein Build ohne ZehOSPackageKeyPath).
+        if (!trust) operations = new PackageOperations(new PackageStore(Root, null, Kernel), Installed().Item2, () => ResultObjectFactory.CreateSuccess<IPackageSource>(new DirectoryPackageSource(Repo)), true);
         var (accounts, admin, user) = Accounts();
-        var app = new PackageManagerApp(Golden.Painter(), operations, AppServices(accounts, administrator ? admin : user, operations, tasks));
+        var app = new PackageManagerApp(Golden.Painter(), operations, AppServices(accounts, administrator ? admin : user, operations, tasks, authorize));
         Draw(app);
         return app;
     }
@@ -301,6 +304,21 @@ public sealed partial class PackageIndex2Tests
         OpenAvailable(app);
         Assert.IsTrue(app.StatusIsError);
         Assert.AreEqual("Quelle nicht erreichbar.", app.Status);
+    }
+
+    [TestMethod]
+    public void Admin_WithoutPkgRight_NoAvailableTab() =>
+        AssertNoCatalog(CatalogApp(authorize: command => command == "pkg" ? ResultErr.CreateFailure(ResultCode.Failure, "pkg gesperrt") : ResultErr.CreateSuccess()));
+
+    [TestMethod]
+    public void Admin_WithoutTrust_NoAvailableTab() => AssertNoCatalog(CatalogApp(trust: false));
+
+    private static void AssertNoCatalog(PackageManagerApp app)
+    {
+        Click(app, app.TabButton(1));
+        Assert.AreEqual(0, app.Tab);
+        Assert.IsNull(app.Catalog, "Ohne Trust/pkg-Recht wird kein Katalog geladen.");
+        Assert.IsFalse(app.IsBusy);
     }
 
     [TestMethod]
