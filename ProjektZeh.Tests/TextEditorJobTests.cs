@@ -392,6 +392,35 @@ public sealed class TextEditorJobTests : IDisposable
         Assert.AreEqual((3, 1), box.CursorPosition);
     }
 
+    // F8: Rueckgaengig bis zum gespeicherten Stand macht den Editor wieder unveraendert (Textvergleich in IsDirty).
+    [TestMethod]
+    public void Editor_UndoToSavedText_IsNotDirty()
+    {
+        var editor = OpenLoaded();
+        Type(editor, "neu ");
+        Assert.IsTrue(editor.IsDirty);
+        Control(editor, 21);
+        Assert.IsFalse(editor.IsDirty);
+        Control(editor, 44);
+        Assert.IsTrue(editor.IsDirty);
+        Assert.AreEqual("neu alt", editor.Document.Text);
+    }
+
+    // Laden setzt den Text neu: Strg+Z holt den Inhalt vor dem Laden nicht zurueck.
+    [TestMethod]
+    public void Editor_Load_ClearsUndo()
+    {
+        var editor = OpenLoaded();
+        Type(editor, "x");
+        Save(editor);
+        File.WriteAllText(file, "von aussen");
+        Control(editor, 24);
+        Finish(editor);
+        Control(editor, 21);
+        Assert.AreEqual("von aussen", editor.Document.Text);
+        Assert.IsFalse(editor.IsDirty);
+    }
+
     private static void Control(TextEditorApp editor, byte key)
     {
         editor.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Control));
