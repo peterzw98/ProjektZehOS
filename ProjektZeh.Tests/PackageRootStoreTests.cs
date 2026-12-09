@@ -54,22 +54,56 @@ public sealed partial class PackageIndex2Tests
     }
 
     [TestMethod]
+    public void RunRegistryFillsToTheLimitAndLeaveIsIdempotent()
+    {
+        var runs = new LinuxRunRegistry<object>(2);
+        Assert.IsFalse(runs.Any);
+        Assert.IsTrue(runs.TryEnter(null));
+        Assert.IsTrue(runs.TryEnter(null));
+        Assert.IsFalse(runs.TryEnter(null));
+        Assert.AreEqual(2, runs.Count);
+        runs.Leave();
+        runs.Leave();
+        runs.Leave(); // doppelte Freigabe wirkungslos
+        Assert.AreEqual(0, runs.Count);
+        Assert.IsTrue(runs.TryEnter(null));
+    }
+
+    [TestMethod]
+    public void RunRegistryPublishesAndUnpublishesRuns()
+    {
+        var runs = new LinuxRunRegistry<object>(2);
+        object a = new(), b = new(), c = new();
+        Assert.IsTrue(runs.Publish(a));
+        Assert.IsTrue(runs.Publish(b));
+        Assert.IsFalse(runs.Publish(c));
+        Assert.AreSame(a, runs.Get(0));
+        runs.Unpublish(a);
+        runs.Unpublish(a);
+        Assert.IsNull(runs.Get(0));
+        Assert.AreSame(b, runs.Get(1));
+        Assert.IsTrue(runs.Publish(c));
+        Assert.AreSame(c, runs.Get(0));
+    }
+
+    [TestMethod]
     public void BusyRunReleasesTheHandedOverBinding()
     {
         // Review B2, P2: Run kehrt bei belegtem Lauf vor seinem try zurueck; die abgegebene Bindung darf dort nicht liegen bleiben.
         var (_, service) = Installed();
         var lease = service.Bind().Value!;
-        int busy = 1;
-        Assert.IsFalse(LinuxRunGate.TryEnter(ref busy, lease));
-        Assert.AreEqual(1, busy);
+        var runs = new LinuxRunRegistry<object>(1);
+        Assert.IsTrue(runs.TryEnter(null));
+        Assert.IsFalse(runs.TryEnter(lease));
+        Assert.AreEqual(1, runs.Count);
         Assert.IsTrue(lease.Released);
         Assert.AreEqual(0, service.BoundUsers().Length);
 
         // Freier Lauf: die Bindung gehoert danach dem Lauf und bleibt bestehen.
         var held = service.Bind().Value!;
-        busy = 0;
-        Assert.IsTrue(LinuxRunGate.TryEnter(ref busy, held));
-        Assert.AreEqual(1, busy);
+        runs.Leave();
+        Assert.IsTrue(runs.TryEnter(held));
+        Assert.AreEqual(1, runs.Count);
         Assert.IsFalse(held.Released);
         Assert.AreEqual(1, service.BoundUsers().Single().Users);
         held.Dispose();

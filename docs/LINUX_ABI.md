@@ -185,7 +185,7 @@ Grenzen (Review V2, bewusst offen):
   Nicht umgesetzt: VMIN/VTIME (immer wie VMIN 1), mehrzeilige Bearbeitung, Echo im Rohmodus.
   Ohne Sitzung (Gastprobe über die serielle Schnittstelle) bleibt `-ENOTTY`: stdout voll gepuffert wie bei einer Umleitung, die erwarteten Ausgaben bleiben gleich.
 - Brücke im Kernel: `ProjektZeh/Runtime/CosmosLinuxRun.cs` und die Teildateien `CosmosLinuxRun.*.cs` (L0: nach Aufgaben geteilt), seit #932 im Standardbau (aus mit `-p:ZehOSLinuxRun=false`, Recovery, Installer); dann gibt es `run [NAME=WERT...] <datei> [argumente...]` (ladbarer Teil des ELF bis 128 MiB,
-  ein Programm zugleich, eigener Kernelthread mit eigener `UserPageTable`). Aus der Shell läuft es neben der Ereignisschleife (V3 stdin): der Befehl kehrt
+  ein Programm zugleich (im Normalbau; mit `-p:ZehOSMultiRun=true` bis zu vier, noch ohne die Punkte aus L1b bis L1f: /data-Halten, Energie, Speicher, Fenster, Ton, Netz), eigener Kernelthread mit eigener `UserPageTable`). Aus der Shell läuft es neben der Ereignisschleife (V3 stdin): der Befehl kehrt
   sofort zurück, die Shell holt die Ausgabe je Bild ab, Enter-Zeilen gehen an fd 0, Strg+C oder Esc bricht ab (`signal 2`), ein zweites Strg+C gibt das
   Fenster frei, falls das Programm nicht endet; ohne Zeitgrenze. Jeder Schreibaufruf auf fd 1/2 geht zusätzlich hexadezimal ins serielle Protokoll
   (`LINUXRUN OUT <hex>`, ein Stück zu höchstens 4 KiB je Zeile, auch im Fenster); die Gastskripte vergleichen darüber Bytes. Grenze (#735 P3-5): Der
