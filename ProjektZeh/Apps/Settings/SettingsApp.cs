@@ -44,7 +44,7 @@ internal sealed class SettingsApp : IApplication
             new TimePage(services, painter),
             new StoragePage(services, painter),
             new UpdatesPage(services, painter),
-            new UsersPage(services),
+            new UsersPage(services, painter),
             new LoginPage(painter, services.Login, services.Actor),
             new ShortcutsPage(painter),
         ];

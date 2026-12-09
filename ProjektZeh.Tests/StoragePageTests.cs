@@ -187,6 +187,52 @@ public sealed class StoragePageTests
         Assert.AreEqual(0, storage.Unmounts);
     }
 
+    [TestMethod]
+    public void Unmount_DisabledWhenNotMounted()
+    {
+        var app = App(Services(admin) with { DiskSpace = _ => ResultObjectFactory.CreateFailure<(long, long)>(ResultCode.Failure, "nicht eingebunden") });
+        var page = app.PageOf<StoragePage>();
+        Assert.IsFalse(page.unmount.Enabled);
+    }
+
+    [TestMethod]
+    public void Run_DeniedAfterPrompt_DoesNotUnmount()
+    {
+        var app = App(Services(admin));
+        var page = app.PageOf<StoragePage>();
+        Click(app, page.unmount);
+        denied = "disk";
+        ConfirmYes(app);
+        Assert.IsTrue(page.StatusIsError);
+        Assert.AreEqual(0, storage.Unmounts);
+        Assert.AreEqual(0, changed);
+    }
+
+    [TestMethod]
+    public void Run_WindowDirtyAfterPrompt_Aborts()
+    {
+        var app = App(Services(admin));
+        var page = app.PageOf<StoragePage>();
+        Click(app, page.unmount);
+        closeAllowed = false;
+        ConfirmYes(app);
+        Assert.AreEqual(2, closeAsked);
+        Assert.IsTrue(page.StatusIsError);
+        Assert.AreEqual(0, storage.Unmounts);
+    }
+
+    [TestMethod]
+    public void Mount_ServiceFails_ShowsMessage()
+    {
+        storage.Fail = "Mount gescheitert.";
+        var (app, page) = Open(1);
+        Click(app, page.mount);
+        ConfirmYes(app);
+        Assert.IsTrue(page.StatusIsError);
+        StringAssert.Contains(page.Status, "gescheitert");
+        Assert.AreEqual(0, changed);
+    }
+
     private sealed class FakeStorage : IStorageService
     {
         public int Unmounts;
