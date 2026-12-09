@@ -10,6 +10,9 @@ nach dem Merge von `master` ab. Gelesen wurde nur; nichts wurde gebaut oder im G
 **Feinheit:** Die Phasendateien enthalten **Blöcke**, noch keine fertigen Arbeitspakete. Jeder Block nennt Ziel, berührte Bereiche, Voraussetzungen,
 Ergebnis und eine Abnahmeskizze. Signaturen, Testnamen und Branchnamen fehlen absichtlich; sie entstehen, wenn ein Block beauftragt wird.
 
+Arbeitspakete zu den Wellen 1 und 2: [Übersicht der Arbeitspakete](2026-12-09-pakete-ap-uebersicht.md). Dort steht auch, was sich beim
+Ausarbeiten gegenüber diesem Plan geändert hat (P5 geht in P4c auf, K1 ist dreigeteilt, P2c misst nur).
+
 Phasen:
 
 | Kürzel | Phase | Entspricht | Datei |
