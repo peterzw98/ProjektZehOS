@@ -30,15 +30,20 @@ internal sealed class CosmosHttpsPackageSource(string baseUrl) : IPackageSource
         }
     }
 
-    public ResultErr Copy(string path, long size, Stream target, CancellationToken cancellation)
+    public ResultErr Copy(string path, long size, Stream target, CancellationToken cancellation, long offset = 0)
     {
+        if (offset != 0 && (offset < 0 || offset >= size)) return ResultErr.CreateFailure(ResultCode.InvalidArgument, path + ": Ungueltiger Versatz.");
         try
         {
             CosmosNetworkService.Download(baseUrl + path, Roots(), stream =>
             {
-                if (HttpUpdateResponse.ReadLength(stream, size) != size) throw new IOException("Groesse passt nicht zum Manifest.");
+                if (offset == 0)
+                {
+                    if (HttpUpdateResponse.ReadLength(stream, size) != size) throw new IOException("Groesse passt nicht zum Manifest.");
+                }
+                else HttpUpdateResponse.ReadRangeHeader(stream, offset, size);
                 byte[] buffer = new byte[BufferBytes];
-                for (long left = size; left > 0;)
+                for (long left = size - offset; left > 0;)
                 {
                     int read = stream.Read(buffer, 0, (int)Math.Min(buffer.Length, left));
                     if (read <= 0) throw new EndOfStreamException("Download unvollstaendig.");
@@ -46,7 +51,7 @@ internal sealed class CosmosHttpsPackageSource(string baseUrl) : IPackageSource
                     left -= read;
                 }
                 return true;
-            }, cancellation);
+            }, cancellation, offset);
             return ResultErr.CreateSuccess();
         }
         catch (Exception exception) when (exception is not OperationCanceledException)

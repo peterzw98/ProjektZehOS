@@ -360,7 +360,7 @@ public sealed class PackageService2Tests
             return result;
         }
 
-        public ResultErr Copy(string path, long size, Stream target, CancellationToken cancellation) => inner.Copy(path, size, target, cancellation);
+        public ResultErr Copy(string path, long size, Stream target, CancellationToken cancellation, long offset = 0) => inner.Copy(path, size, target, cancellation, offset);
     }
 
     [TestMethod]
