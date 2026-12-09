@@ -50,7 +50,7 @@ internal sealed class DesktopNotices
         if (current != null)
         {
             if (shownAt < 0) shownAt = milliseconds;
-            else if (milliseconds - shownAt >= ShowMilliseconds) { current = null; result = true; }
+            else if (milliseconds - shownAt >= ShowMilliseconds) { current = null; last = null; result = true; } // Dedupe gilt nur, solange die Meldung steht
         }
         if (current == null && queue.Count > 0)
         {

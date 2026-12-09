@@ -132,9 +132,14 @@ public sealed class DesktopNoticesTests
     public void Logout_ClearsHistory()
     {
         using var scenario = new DesktopScenario(withLogin: true);
+        scenario.Identity!.Login("u1", "admin", true, "/home/admin");
+        scenario.Frame();
         scenario.Desktop.Notify("A");
-        scenario.Line("");
-        Assert.IsNotNull(scenario.Desktop.LastNotice);
+        Assert.AreEqual(1, scenario.Desktop.Notices.History.Count);
+        scenario.Identity.Logout();
+        scenario.Frame();
+        Assert.AreEqual(0, scenario.Desktop.Notices.History.Count);
+        Assert.IsNull(scenario.Desktop.Notices.Current);
     }
 
     [TestMethod]
@@ -148,11 +153,26 @@ public sealed class DesktopNoticesTests
         scenario.Frame();
         scenario.RightClick(300, 300);
         Assert.IsTrue(scenario.Desktop.ContextOpen);
+        scenario.Desktop.Notices.ToggleHistory();
+        Assert.IsTrue(scenario.Desktop.HistoryOpen);
         Assert.AreEqual(0L, app.Present(new uint[8], 4, 2, false, null));
         Assert.IsTrue(app.SetFullscreen(true));
         scenario.Frame();
         Assert.IsNotNull(scenario.Desktop.Windows.FullscreenWindow);
         Assert.IsFalse(scenario.Desktop.ContextOpen);
+        Assert.IsFalse(scenario.Desktop.HistoryOpen);
+    }
+
+    [TestMethod]
+    public void Add_SameTextAfterExpiry_ShownAgain()
+    {
+        var notices = Create();
+        notices.Add("A", true);
+        notices.Update(0);
+        Assert.IsTrue(notices.Update(DesktopNotices.ShowMilliseconds));
+        notices.Add("A", true);
+        Assert.IsTrue(notices.Update(DesktopNotices.ShowMilliseconds + 1));
+        Assert.AreEqual("A", notices.Current);
     }
 
     private sealed class NullSink : ProjektZeh.Processes.Syscalls.IZehosWindowSink

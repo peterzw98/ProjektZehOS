@@ -12,6 +12,7 @@ internal sealed partial class Desktop
 
     internal bool VolumeOpen => volumeOpen;
     internal bool HistoryOpen => notices.IsHistoryOpen;
+    internal DesktopNotices Notices => notices;
     internal bool ContextOpen => contextMenu?.IsOpen == true;
     internal UiRect ContextBounds => contextMenu?.Bounds ?? default;
 
