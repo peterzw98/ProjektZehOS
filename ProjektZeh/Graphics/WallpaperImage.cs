@@ -6,7 +6,10 @@ namespace ProjektZeh.Graphics;
 
 internal sealed record WallpaperImage(int Width, int Height, int[] Pixels)
 {
-    public static WallpaperImage Decode(byte[] data)
+    public static WallpaperImage Decode(byte[] data) => Decode(data, null);
+
+    /// <summary>Mit <paramref name="allocate"/> (null = Standard) wird der Pixelpuffer geschuetzt angelegt; fehlt er, folgt OutOfMemoryException.</summary>
+    public static WallpaperImage Decode(byte[] data, Func<int, int[]?>? allocate)
     {
         if (data.Length < 54 || data[0] != 'B' || data[1] != 'M') throw new ArgumentException("Erwartet wird ein unkomprimiertes 24-/32-Bit-BMP.");
         int Read(int offset) => BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(offset, 4));
@@ -36,7 +39,7 @@ internal sealed record WallpaperImage(int Width, int Height, int[] Pixels)
         }
         int height = Math.Abs(rawHeight), stride = (width * (depth / 8) + 3) & ~3;
         if (start < 0 || (long)start + (long)stride * height > data.Length) throw new ArgumentException("Die BMP-Datei ist unvollstaendig.");
-        var pixels = new int[width * height];
+        var pixels = allocate == null ? new int[width * height] : allocate(width * height) ?? throw new InsufficientMemoryException();
         for (int y = 0; y < height; y++)
         {
             int source = start + (rawHeight > 0 ? height - y - 1 : y) * stride;
