@@ -41,7 +41,7 @@ Nach jedem Lauf startet der Treiber ein drittes Programm in einem neuen Terminal
 | V9 Netz | hält | Je 20 Verbindungen mit richtigem Echo, DNS in beiden Läufen, `127.0.0.1:5555` in beiden gebunden (Loopback je Lauf). | L12 |
 | V10 Fenster | hält | Zwei Rechner: „42“ im zweiten, „7“ im ersten. Schließen des ersten beendet nur dessen Lauf. | L4, L5 |
 | V11 Paketbindung | hält | Upgrade bei zwei laufenden Nutzern: Beide lesen danach noch `text r1`, ein neuer Start bekommt r2. | L13 |
-| V12 CPU-Menge | hält | Beide Läufe melden dieselbe Menge (3 von 4), je vier rechnende Threads verteilen sich. | L3b |
+| V12 CPU-Menge | hält | Beide Läufe melden dieselbe Menge (3 von 4 CPUs, bei `--smp 1` die eine), je vier rechnende Threads verteilen sich. | L3b |
 
 ## Läufe L1 bis L14
 
@@ -50,25 +50,25 @@ Variante `hold`, soweit nichts anderes dabeisteht.
 | Nr. | `--smp 4` | `--smp 1` |
 | --- | --- | --- |
 | L1 zwei `tick` | beide laufen, Ausgabe im richtigen Terminal | ebenso; `base`: zweiter Start abgewiesen, `/data` ungeschützt |
-| L2 Strg+C im ersten | `signal 2`, der andere läuft zu Ende | @@l2@@ |
-| L2b Strg+C im zweiten, dritter Start | Platz wird wieder belegt, alle enden richtig | @@l2b@@ |
-| L3 Absturz im zweiten (zweimal) | nur der eigene Lauf endet | @@l3@@ |
-| L3b zweimal vier rechnende Threads | beide enden mit 0 | @@l3b@@ |
-| L4 Rechner und `tick` | beide laufen | @@l4@@ |
-| L5 zwei Fenster | Eingabe und Schließen richtig zugeordnet | @@l5@@ |
-| L6 `fork`, `kill`, `wait` | 2 × 25 Runden ohne Fehler | @@l6@@ |
-| L7 Speicher, je ein Prozess | erster Lauf endet bei 208 MiB, der zweite wächst bis 352 MiB | @@l7@@ |
+| L2 Strg+C im ersten | `signal 2`, der andere läuft zu Ende | ebenso |
+| L2b Strg+C im zweiten, dritter Start | Platz wird wieder belegt, alle enden richtig | ebenso |
+| L3 Absturz im zweiten (zweimal) | nur der eigene Lauf endet | ebenso |
+| L3b zweimal vier rechnende Threads | beide enden mit 0 | beide enden mit 0; solange beide rechnen, bekommt jeder etwa die Hälfte |
+| L4 Rechner und `tick` | beide laufen | ebenso |
+| L5 zwei Fenster | Eingabe und Schließen richtig zugeordnet | ebenso |
+| L6 `fork`, `kill`, `wait` | 2 × 25 Runden ohne Fehler | ebenso |
+| L7 Speicher, je ein Prozess | erster Lauf endet bei 208 MiB, der zweite wächst bis 352 MiB | umgekehrt: der zweite endet bei 144 MiB, der erste wächst bis 368 MiB |
 | L7b Speicher, je ein Kind | beide Kinder enden (223 und 142 MiB) | nicht vorgesehen |
 | L7c Speicherfresser neben `tick` | `tick` bleibt unberührt | nicht vorgesehen |
-| L7d ruhender großer Lauf, kleiner Anforderer | der kleine verliert sein Kind bei 45 MiB | @@l7d@@ |
-| L8 je 400 Threads | Register voll, erster 400, zweiter 84 Threads | @@l8@@ |
-| L9 `disk unmount`, `shutdown` | abgelehnt, auch nachdem ein Lauf geendet hat; `base`: Aushängen gelingt | @@l9@@ |
-| L10 `capability=files` zweimal | beide Dateien vollständig geschrieben und für das Konto sichtbar; seriell nur eine Zuordnungszeile (1 Eintrag) | @@l10@@ |
-| L11 Ton | beide Töne gemischt | @@l11@@ |
-| L12 Netz | 2 × 20 Verbindungen richtig | @@l12@@ |
-| L13 Upgrade unter zwei Läufen | beide behalten r1 | @@l13@@ |
-| L14 C#-Programm aus N1 | ausgelassen: Das Programm endet im Gast schon allein mit 255 (N1, PR #1133). V12 prüft L3b. | ebenso |
-| L15 gemeinsame Wurzel (Zusatz) | Sperren wirken nicht, `mmap` veraltet | @@l15@@ |
+| L7d ruhender großer Lauf, kleiner Anforderer | der kleine verliert sein Kind bei 45 MiB | ebenso, das Kind endet bei 49 MiB |
+| L8 je 400 Threads | Register voll, erster 400, zweiter 84 Threads | Register voll, erster 400, zweiter 86 Threads |
+| L9 `disk unmount`, `shutdown` | abgelehnt, auch nachdem ein Lauf geendet hat; `base`: Aushängen gelingt | abgelehnt, auch nachdem ein Lauf geendet hat (`base` hier nicht gefahren) |
+| L10 `capability=files` zweimal | beide Dateien vollständig geschrieben und für das Konto sichtbar; seriell nur eine Zuordnungszeile (1 Eintrag) | ebenso |
+| L11 Ton | beide Töne gemischt | ebenso |
+| L12 Netz | 2 × 20 Verbindungen richtig | ebenso |
+| L13 Upgrade unter zwei Läufen | beide behalten r1 | ebenso |
+| L14 C#-Programm aus N1 | ausgelassen: Auf dieser Basis fehlt `mlock`, das Programm endet schon allein mit 255 (N1, PR #1133; läuft erst mit dem Experiment-Kernel von dort). V12 prüft L3b; nachholen, sobald `mlock` und `membarrier` im Kernel sind. | ebenso |
+| L15 gemeinsame Wurzel (Zusatz) | Sperren wirken nicht, `mmap` veraltet | ebenso |
 
 ## Neu gefundene Annahmen
 
