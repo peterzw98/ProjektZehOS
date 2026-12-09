@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using ProjektZeh.Input;
 using ProjektZeh.Shared;
 using ProjektZeh.Storage;
@@ -41,18 +43,17 @@ internal sealed partial class Desktop
         // Dienst und Job gehoeren zusammen (Token, Kontomomentaufnahme): beide nur einmal anlegen.
         var files = screenshotFiles ??= createFiles();
         var job = screenshotJob ??= new FileJob(files, fileTasks);
-        // Nie Vorhandenes ersetzen: WriteBytes tauscht das Ziel aus, darum den ersten freien Namen waehlen.
         var started = job.Start("Bildschirmfoto", () =>
         {
-            while (true)
-            {
-                var name = $"Bildschirmfoto-{stamp}-{++screenshotCount}.bmp";
-                var path = Path.Combine(home, name);
-                var probe = files.GetFileSize(path).Status;
-                if (probe.IsOK()) continue;
-                // Nur NotFound heisst frei; jeder andere Fehler (Verzeichnis, gesperrt, unlesbar) bricht ab statt zu ersetzen.
-                return (name, written: probe.Code == ResultCode.NotFound ? files.WriteBytes(path, data) : probe);
-            }
+            // Nie Vorhandenes ersetzen: WriteBytes tauscht das Ziel aus, darum den ersten Namen waehlen, den das Verzeichnis nicht
+            // listet. Ein Fehlen per GetFileSize zu pruefen taugt im Gast nicht: das Rechtesystem lehnt dort ein nicht vorhandenes Blatt
+            // als "verweigert" ab. Listenfehler (kein Home, gesperrt) brechen ab statt zu ersetzen.
+            var listed = files.ListEntries(home);
+            if (!listed.IsOK()) return (name: "", written: listed.Status);
+            var taken = new HashSet<string>(listed.Value!.Select(Path.GetFileName)!, StringComparer.OrdinalIgnoreCase);
+            string name;
+            while (taken.Contains(name = $"Bildschirmfoto-{stamp}-{++screenshotCount}.bmp")) { }
+            return (name, written: files.WriteBytes(Path.Combine(home, name), data));
         }, result => Notify(result.written.IsOK() ? "Bildschirmfoto gespeichert: " + result.name : "Bildschirmfoto fehlgeschlagen: " + result.written.Message,
             !result.written.IsOK()), error => Notify("Bildschirmfoto fehlgeschlagen: " + error.Message, true), cancellable: false);
         if (!started.IsOK()) Notify("Bildschirmfoto fehlgeschlagen: " + started.Message, true);
