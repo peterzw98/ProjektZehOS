@@ -49,6 +49,9 @@ internal sealed class IntroApp : IApplication
 
     public bool IsCloseRequested => closeRequested;
 
+    /// <summary>Fuer Tests: Lage des Knopfs "Schliessen" nach dem letzten Draw.</summary>
+    internal UiRect CloseBounds => close.Bounds;
+
     public void Start() { }
     public void Update(long milliseconds) { }
     public void Handle(InputEvent value) => panel.Handle(value);
@@ -59,7 +62,9 @@ internal sealed class IntroApp : IApplication
         int row = Math.Max(32, painter.GlyphHeight + 12);
         text.Bounds = new UiRect(8, 8, width - 16, Math.Max(40, height - 24 - 2 * row));
         again.Bounds = new UiRect(8, height - 8 - 2 * row - 4, width - 16, row);
-        close.Bounds = new UiRect(width - 8 - 160, height - 8 - row, 160, row);
+        // Breite nach Beschriftung wie UiConfirm (UiButton laesst 16 px Rand); fest 160 px kappte "Schliessen" bei 16-px-Glyphen (DE).
+        int closeWidth = Math.Max(160, close.Label.Length * painter.GlyphWidth + 32);
+        close.Bounds = new UiRect(width - 8 - closeWidth, height - 8 - row, closeWidth, row);
         panel.Draw(surface, painter, x, y, active);
     }
 

@@ -238,21 +238,33 @@ internal sealed class PackageManagerApp : IApplication
         int statusTop = height - 2 * line - 12;
         int barTop = statusTop - 6;
         int buttonTop = barTop - row - pad;
-        int buttonWidth = Math.Max(1, Math.Min((width - 2 * pad) / 2, 18 * painter.GlyphWidth + 48));
-        int tabWidth = 11 * painter.GlyphWidth + 48;
+        var row2 = Array.FindAll(new UiButton?[] { refresh, install, upgrade, cancel }, b => b != null)!;
+        // Knopfbreite nach Beschriftung; passt die Reihe nicht ins Fenster, bricht sie nach oben um.
+        int lines = 1, used = pad;
+        foreach (var item in row2)
+        {
+            int w = item.Label.Length * painter.GlyphWidth + 32;
+            if (used > pad && used + w + pad > width) { lines++; used = pad; }
+            used += w + 8;
+        }
+        int rowGap = row + 8;
+        int firstTop = buttonTop - (lines - 1) * rowGap;
         int listTop = pad + row + pad / 2;
+        int tabWidth = 11 * painter.GlyphWidth + 48;
         for (int index = 0; index < tabButtons.Length; index++)
             if (catalogAllowed || index % 2 == 0) tabButtons[index].Bounds = new(pad + index % 2 * (tabWidth + 8), pad, tabWidth, row);
         bool buttons = tab == 1 || remove != null;
-        int listHeight = Math.Max(row, (buttons ? buttonTop : statusTop) - pad - listTop);
+        int buttonsTop = tab == 1 ? firstTop : buttonTop;
+        int listHeight = Math.Max(row, (buttons ? buttonsTop : statusTop) - pad - listTop);
         list.Bounds = catalogList.Bounds = new(pad, listTop, Math.Max(1, width - 2 * pad), listHeight);
         if (remove != null) remove.Bounds = new(pad, buttonTop, Math.Min(width - 2 * pad, 10 * painter.GlyphWidth + 48), row);
-        int next = pad;
-        foreach (var button in new UiButton?[] { refresh, install, upgrade, cancel })
+        int next = pad, top = firstTop;
+        foreach (var item in row2)
         {
-            if (button == null) continue;
-            button.Bounds = new(next, buttonTop, buttonWidth, row);
-            next += buttonWidth + 8;
+            int w = item.Label.Length * painter.GlyphWidth + 32;
+            if (next > pad && next + w + pad > width) { top += rowGap; next = pad; }
+            item!.Bounds = new(next, top, w, row);
+            next += w + 8;
         }
         Refresh();
         surface.FillRectangle(x, y, width, height, UiPainter.Background);

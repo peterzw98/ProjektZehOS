@@ -16,6 +16,18 @@ public sealed class IntroTests
     private static bool IntroOpen(DesktopScenario scenario) => scenario.Desktop.Windows.ActiveWindow?.Application is IntroApp;
 
     [TestMethod]
+    public void CloseButton_FitsLabel_With16pxGlyphs()
+    {
+        // DE: im Gast stand "Schliesse" (160 px fuer 10 Zeichen zu 16 px plus Rand).
+        var painter = Golden.Painter();
+        var app = new IntroApp(painter, _ => { });
+        var (width, height) = IntroApp.PreferredSize(painter);
+        app.Draw(new PixelSurface(width, height, new int[width * height]), 0, 0, width, height, true);
+        Assert.IsTrue(app.CloseBounds.Width >= "Schliessen".Length * painter.GlyphWidth + 32, $"Breite {app.CloseBounds.Width}");
+        Assert.IsTrue(app.CloseBounds.X + app.CloseBounds.Width <= width);
+    }
+
+    [TestMethod]
     public void FirstLogin_WithIntroduce_OpensIntro()
     {
         using var scenario = new DesktopScenario(introduce: true);

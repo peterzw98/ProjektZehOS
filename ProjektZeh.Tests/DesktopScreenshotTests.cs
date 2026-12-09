@@ -20,7 +20,8 @@ public sealed class DesktopScreenshotTests
         var shots = Shots(s);
         Assert.AreEqual(1, shots.Length);
         Assert.AreEqual(54 + 1024 * 3 * 768, new FileInfo(shots[0]).Length);
-        StringAssert.StartsWith(s.Desktop.LastNotice, "Bildschirmfoto gespeichert: Bildschirmfoto-20260102-030405-1.bmp");
+        // Ortszeit wie die Uhr der Leiste (DE: im Gast trug der Name UTC): 03:04:05 UTC ist 04:04:05 MEZ.
+        StringAssert.StartsWith(s.Desktop.LastNotice, "Bildschirmfoto gespeichert: Bildschirmfoto-20260102-040405-1.bmp");
     }
 
     [TestMethod]
@@ -36,7 +37,7 @@ public sealed class DesktopScreenshotTests
     public void ExistingFile_IsNeverOverwritten()
     {
         using var s = new DesktopScenario();
-        var taken = Path.Combine(s.Root, "Bildschirmfoto-20260102-030405-1.bmp");
+        var taken = Path.Combine(s.Root, "Bildschirmfoto-20260102-040405-1.bmp");
         File.WriteAllBytes(taken, [7]);
         CtrlAltP(s);
         CollectionAssert.AreEqual(new byte[] { 7 }, File.ReadAllBytes(taken));
@@ -47,13 +48,13 @@ public sealed class DesktopScreenshotTests
     public void ExistingDirectoryWithThatName_NothingIsReplaced()
     {
         using var s = new DesktopScenario();
-        var taken = Path.Combine(s.Root, "Bildschirmfoto-20260102-030405-1.bmp");
+        var taken = Path.Combine(s.Root, "Bildschirmfoto-20260102-040405-1.bmp");
         Directory.CreateDirectory(taken);
         CtrlAltP(s);
         Assert.IsTrue(Directory.Exists(taken));
         // Der belegte Name wird uebersprungen, das Foto landet unter dem naechsten.
         Assert.AreEqual(1, Shots(s).Count(File.Exists));
-        StringAssert.StartsWith(s.Desktop.LastNotice, "Bildschirmfoto gespeichert: Bildschirmfoto-20260102-030405-2.bmp");
+        StringAssert.StartsWith(s.Desktop.LastNotice, "Bildschirmfoto gespeichert: Bildschirmfoto-20260102-040405-2.bmp");
     }
 
     [TestMethod]
