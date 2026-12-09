@@ -1,0 +1,174 @@
+diff --git a/UI/ZehOS/InputBatch.h b/UI/ZehOS/InputBatch.h
+new file mode 100644
+index 00000000..945d9fb9
+--- /dev/null
++++ b/UI/ZehOS/InputBatch.h
+@@ -0,0 +1,76 @@
++/* SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++
++#include <array>
++#include <cstddef>
++#include <optional>
++#include <zehos/zehos.h>
++
++// #1029: Eingabepuffer zwischen Worker (liest /dev/zehos) und Hauptthread (Hub-Eventloop). Nur Standard-C++, damit der Hosttest
++// (tests/chrome-draw/test-input.cpp) dieselbe Quelle prueft; Size ist im Frontend Gfx::IntSize.
++namespace ZehOS::Input {
++
++template<typename Size>
++struct Batch {
++    static constexpr size_t capacity = 128;
++    // append legt bei einem Reset bis zu zwei Eintraege an (gemerkte Bildbestaetigung und Reset) fuer ein gelesenes Ereignis.
++    static constexpr size_t reset_reserve = 2;
++
++    std::array<zehos_event, capacity> events {};
++    size_t size { 0 };
++    std::optional<Size> viewport;
++    std::optional<zehos_event> confirmed_frame;
++    std::optional<bool> fullscreen; // letzter Stand aus ZEHOS_EV_FULLSCREEN
++
++    // Ein voller Puffer verwirft alles Gesammelte wie ein Reset. Das bleibt als letzte Grenze; der Worker liest nach room() aber
++    // nie so viel, dass es eintritt (#1029).
++    void append(zehos_event event)
++    {
++        if (event.type == ZEHOS_EV_FULLSCREEN) {
++            fullscreen = event.code != 0;
++            return;
++        }
++        if (event.type == ZEHOS_EV_RESIZE) {
++            if (event.x > 0 && event.x <= ZEHOS_MAX_WIDTH && event.y > 0 && event.y <= ZEHOS_MAX_HEIGHT)
++                viewport = Size { event.x, event.y };
++            return;
++        }
++        if (event.type == ZEHOS_EV_RESET || size == events.size()) {
++            size = 0;
++            // Tastenzustaende fallen weg; die zuletzt gezeichnete Geometrie bleibt gueltig.
++            if (confirmed_frame.has_value())
++                events[size++] = *confirmed_frame;
++            events[size++] = { ZEHOS_EV_RESET, 0, 0, 0 };
++        }
++        if (event.type == ZEHOS_EV_FRAME)
++            confirmed_frame = event;
++        if (event.type != ZEHOS_EV_RESET)
++            events[size++] = event;
++    }
++
++    // Wie viele Ereignisse der Worker dem Kernel noch abnehmen darf, ohne dass append ueberlaeuft. Steht der Hauptthread (etwa
++    // waehrend posix_spawn eines WebContent fuer einen neuen Tab unter Host-Last), bleiben weitere Ereignisse im Fach des Kernels
++    // (1024, docs/LINUX_ABI.md) statt hier mit allem Gesammelten zu verfallen. Jedes Ereignis waechst den Puffer um hoechstens
++    // eins, ein Reset setzt ihn auf hoechstens reset_reserve zurueck; nach room() Ereignissen ist er also hoechstens voll.
++    size_t room() const
++    {
++        return size + reset_reserve >= capacity ? 0 : capacity - size - reset_reserve;
++    }
++};
++
++// Worker: hoechstens limit Ereignisse ueber poll (zehos_poll_event: 1 Ereignis, 0 keins, < 0 Fehler) nach batch holen.
++// Liefert 0 oder den Fehler von poll.
++template<typename Size, typename Poll>
++int poll_into(Batch<Size>& batch, size_t limit, Poll&& poll)
++{
++    for (size_t i = 0; i < limit; ++i) {
++        zehos_event event;
++        auto result = poll(&event);
++        if (result <= 0)
++            return result < 0 ? result : 0;
++        batch.append(event);
++    }
++    return 0;
++}
++
++}
+diff --git a/UI/ZehOS/main.cpp b/UI/ZehOS/main.cpp
+index a3469e55..481eae23 100755
+--- a/UI/ZehOS/main.cpp
++++ b/UI/ZehOS/main.cpp
+@@ -6,6 +6,7 @@
+ #include "ChromeHistory.h"
+ #include "ChromeHistoryPage.h"
+ #include "ChromeSearch.h"
++#include "InputBatch.h"
+ #include <AK/Function.h>
+ #include <AK/HashMap.h>
+ #include <AK/HashTable.h>
+@@ -111,37 +112,8 @@ constexpr auto keys = [] {
+     return table;
+ }();
+ 
+-struct InputBatch {
+-    std::array<zehos_event, 128> events {};
+-    size_t size { 0 };
+-    Optional<Gfx::IntSize> viewport;
+-    Optional<zehos_event> confirmed_frame;
+-    Optional<bool> fullscreen;  // letzter Stand aus ZEHOS_EV_FULLSCREEN
+-
+-    void append(zehos_event event)
+-    {
+-        if (event.type == ZEHOS_EV_FULLSCREEN) {
+-            fullscreen = event.code != 0;
+-            return;
+-        }
+-        if (event.type == ZEHOS_EV_RESIZE) {
+-            if (event.x > 0 && event.x <= ZEHOS_MAX_WIDTH && event.y > 0 && event.y <= ZEHOS_MAX_HEIGHT)
+-                viewport = Gfx::IntSize { event.x, event.y };
+-            return;
+-        }
+-        if (event.type == ZEHOS_EV_RESET || size == events.size()) {
+-            size = 0;
+-            // Tastenzustaende fallen weg; die zuletzt gezeichnete Geometrie bleibt gueltig.
+-            if (confirmed_frame.has_value())
+-                events[size++] = *confirmed_frame;
+-            events[size++] = { ZEHOS_EV_RESET, 0, 0, 0 };
+-        }
+-        if (event.type == ZEHOS_EV_FRAME)
+-            confirmed_frame = event;
+-        if (event.type != ZEHOS_EV_RESET)
+-            events[size++] = event;
+-    }
+-};
++// #1029: Puffer und Lesegrenze in InputBatch.h (Hosttest tests/chrome-draw/test-input.cpp).
++using InputBatch = ZehOS::Input::Batch<Gfx::IntSize>;
+ 
+ class InputTranslator {
+ public:
+@@ -376,9 +348,9 @@ public:
+         std::lock_guard lock(m_lock);
+         auto batch = m_input;
+         m_input.size = 0;
+-        m_input.viewport.clear();
+-        m_input.confirmed_frame.clear();
+-        m_input.fullscreen.clear();
++        m_input.viewport.reset();
++        m_input.confirmed_frame.reset();
++        m_input.fullscreen.reset();
+         return batch;
+     }
+ 
+@@ -487,16 +459,17 @@ private:
+ 
+     int collect_input(Gfx::IntSize displayed_size, bool discard_pointer_down)
+     {
+-        InputBatch input;
+-        for (size_t i = 0; i < input.events.size(); ++i) {
+-            zehos_event event;
+-            auto result = zehos_poll_event(m_fd, &event);
+-            if (result < 0)
+-                return result;
+-            if (result == 0)
+-                break;
+-            input.append(event);
++        // #1029: Nur so viel lesen, wie m_input noch fasst. Vorher las der Worker immer bis zu 128 Ereignisse; stand der Hauptthread
++        // (neuer Tab, Host-Last), lief m_input ueber und append verwarf alle gesammelten Tasten (Adresse weg, Enter allein).
++        // Nur der Worker fuellt m_input, der Hauptthread leert ihn: der Platz kann bis zum Anhaengen nur wachsen.
++        size_t room;
++        {
++            std::lock_guard lock(m_lock);
++            room = m_input.room();
+         }
++        InputBatch input;
++        if (auto result = ZehOS::Input::poll_into(input, room, [this](zehos_event* event) { return zehos_poll_event(m_fd, event); }); result < 0)
++            return result;
+ 
+         if (input.viewport.has_value())
+             m_pointer_viewport = *input.viewport;
