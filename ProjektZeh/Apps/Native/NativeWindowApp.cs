@@ -67,7 +67,11 @@ internal sealed class NativeWindowApp : IApplication, IZehosWindow
     private readonly object gate = new();
     private readonly AppInputBuffer input = new();
     private readonly List<AppInputEvent> drained = new();
+    // #1034: frame ist das zuletzt abgegebene Bild (Draw liest es unter gate). spare ist der zweite Puffer, in den Present außerhalb von gate
+    // kopiert; unter gate werden nur die Verweise getauscht. null, solange ein Present ihn zum Kopieren hält.
     private uint[] frame = [];
+    private uint[]? spare = [];
+    private readonly Action<uint[], uint[], int> copyPixels;
     private int frameWidth, frameHeight, frameRevision, drawnRevision = -1;
     private int[] scaled = [];
     private int[] sourceColumns = [], sourceRows = [];
@@ -80,10 +84,14 @@ internal sealed class NativeWindowApp : IApplication, IZehosWindow
     private bool fullscreenRequested, fullscreenPending;
     private int userClosed;
 
-    internal NativeWindowApp(NativeWindowHost host, string title, int width, int height, IZehosWindowSink sink)
+    /// <param name="copyPixels">Kopiert ein Bild in den Puffer des Fensters (Quelle, Ziel, Pixel); null = <see cref="Array.Copy(Array, Array, int)"/>.
+    /// Nur Tests setzen ihn, um eine Kopie mitten im Lauf anzuhalten.</param>
+    internal NativeWindowApp(NativeWindowHost host, string title, int width, int height, IZehosWindowSink sink,
+        Action<uint[], uint[], int>? copyPixels = null)
     {
         this.host = host;
         this.sink = sink;
+        this.copyPixels = copyPixels ?? ((source, target, count) => Array.Copy(source, target, count));
         Title = title.Length == 0 ? "Programm" : title;
         Width = width;
         Height = height;
@@ -132,6 +140,7 @@ internal sealed class NativeWindowApp : IApplication, IZehosWindow
     public long Present(uint[] pixels, int width, int height, bool wait, ILinuxAbort? abort)
     {
         bool show = false;
+        uint[]? buffer;
         lock (gate)
         {
             if (Volatile.Read(ref userClosed) != 0 || released) return -32; // EPIPE
@@ -164,9 +173,27 @@ internal sealed class NativeWindowApp : IApplication, IZehosWindow
 
             presentWaiting = false;
             if (Volatile.Read(ref userClosed) != 0 || released) return -32;
-            int count = width * height;
-            if (frame.Length < count) frame = new uint[count];
-            Array.Copy(pixels, frame, count);
+            buffer = spare;
+            spare = null;
+        }
+
+        // #1034: Kopie (bei Full HD 8 MB) und Allokation außerhalb von gate. Hielt der Programmthread gate dabei und wurde mit einer
+        // CPU mitten darin verdrängt, wartete der Desktop in Draw, bis der Klassenscheduler diesen Normal-Thread wieder an die Reihe
+        // nahm, also hinter allen rechenbereiten Threads des Programms: Der Desktop stand dann Hunderte Millisekunden bis Sekunden.
+        int count = width * height;
+        if (buffer is null || buffer.Length < count) buffer = new uint[count];
+        copyPixels(pixels, buffer, count);
+        lock (gate)
+        {
+            // Nach dem Schließen gilt das Bild nicht mehr (wie vor der Kopie); der Puffer bleibt für nichts liegen.
+            if (Volatile.Read(ref userClosed) != 0 || released)
+            {
+                spare = buffer;
+                return -32;
+            }
+
+            spare = frame;
+            frame = buffer;
             frameWidth = width;
             frameHeight = height;
             frameRevision++;

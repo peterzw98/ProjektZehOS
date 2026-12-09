@@ -223,4 +223,82 @@ public sealed class NativeWindowAppTests
         lock (sink.Events) Assert.IsTrue(sink.Full.Contains((11, 2, 8, 4)), "Folge 2, 8x4");
         Assert.AreEqual(unchecked((int)0xff778899), pixels[16 * 64]);
     }
+
+    [TestMethod]
+    public void DrawDoesNotWaitWhileProgramCopiesFrame()
+    {
+        // #1034: Mit einer CPU wurde der Programmthread mitten in der Kopie verdrängt; hielt er dabei gate, stand der Desktop in Draw,
+        // bis der Scheduler den Thread wieder an die Reihe nahm (gemessen bis 8,7 s). Die Kopie hält hier an, Draw muss trotzdem enden.
+        var copying = new ManualResetEventSlim();
+        var resume = new ManualResetEventSlim();
+        int copies = 0;
+        var pixels = new int[64 * 64];
+        var surface = new PixelSurface(64, 64, pixels);
+        var sink = new Sink();
+        var app = new NativeWindowApp(new NativeWindowHost(), "Probe", 4, 2, sink, (source, target, count) =>
+        {
+            Array.Copy(source, target, count);
+            if (Interlocked.Increment(ref copies) != 2) return;
+            copying.Set();
+            resume.Wait(TimeSpan.FromSeconds(30));
+        });
+        try
+        {
+            Assert.AreEqual(-11L, app.Present(new uint[8] { 0x112233, 0, 0, 0, 0, 0, 0, 0 }, 4, 2, false, null), "erstes Bild macht sichtbar");
+            app.Draw(surface, 0, 0, 64, 64, true);
+            Assert.AreEqual(0L, app.Present(new uint[8] { 0x112233, 0, 0, 0, 0, 0, 0, 0 }, 4, 2, false, null));
+            Task<long> second = Task.Run(() => app.Present(new uint[8] { 0x445566, 0, 0, 0, 0, 0, 0, 0 }, 4, 2, true, null));
+            Assert.IsTrue(copying.Wait(TimeSpan.FromSeconds(30)), "zweites Bild wird kopiert");
+
+            Task draw = Task.Run(() => app.Draw(surface, 0, 0, 64, 64, true));
+            Assert.IsTrue(draw.Wait(TimeSpan.FromSeconds(10)), "Draw wartet nicht auf die Kopie des Programms");
+            Assert.AreEqual(unchecked((int)0xff112233), pixels[16 * 64], "bis zum Tausch bleibt das alte Bild unversehrt");
+
+            resume.Set();
+            Assert.IsTrue(second.Wait(TimeSpan.FromSeconds(30)));
+            Assert.AreEqual(0L, second.Result);
+            app.Draw(surface, 0, 0, 64, 64, true);
+            Assert.AreEqual(unchecked((int)0xff445566), pixels[16 * 64], "nach dem Tausch das neue Bild");
+        }
+        finally
+        {
+            resume.Set();
+        }
+    }
+
+    [TestMethod]
+    public void FrameCopiedWhileUserClosesIsDropped()
+    {
+        // #1034: Die Kopie läuft ohne gate; wird das Fenster währenddessen geschlossen, gilt das Bild nicht mehr (-EPIPE wie vor der Kopie).
+        var copying = new ManualResetEventSlim();
+        var resume = new ManualResetEventSlim();
+        int copies = 0;
+        var pixels = new int[64 * 64];
+        var surface = new PixelSurface(64, 64, pixels);
+        var sink = new Sink();
+        var app = new NativeWindowApp(new NativeWindowHost(), "Probe", 4, 2, sink, (source, target, count) =>
+        {
+            Array.Copy(source, target, count);
+            if (Interlocked.Increment(ref copies) != 2) return;
+            copying.Set();
+            resume.Wait(TimeSpan.FromSeconds(30));
+        });
+        try
+        {
+            Assert.AreEqual(-11L, app.Present(new uint[8] { 0x112233, 0, 0, 0, 0, 0, 0, 0 }, 4, 2, false, null));
+            app.Draw(surface, 0, 0, 64, 64, true);
+            Assert.AreEqual(0L, app.Present(new uint[8] { 0x112233, 0, 0, 0, 0, 0, 0, 0 }, 4, 2, false, null));
+            Task<long> second = Task.Run(() => app.Present(new uint[8] { 0x445566, 0, 0, 0, 0, 0, 0, 0 }, 4, 2, true, null));
+            Assert.IsTrue(copying.Wait(TimeSpan.FromSeconds(30)));
+            Assert.IsTrue(app.RequestClose());
+            resume.Set();
+            Assert.IsTrue(second.Wait(TimeSpan.FromSeconds(30)));
+            Assert.AreEqual(-32L, second.Result, "EPIPE nach dem Schließen");
+            Assert.AreEqual(1, Volatile.Read(ref sink.Closed));
+        }
+        finally
+        {
+            resume.Set();
+        }
+    }
 }
