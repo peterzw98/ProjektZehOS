@@ -486,6 +486,274 @@ public sealed class FileServiceTests
         Assert.IsFalse(File.Exists(Path.Combine(directory, "kopie.bin")));
         CollectionAssert.AreEqual(new[] { Path.Combine(directory, "quelle.bin") }, Directory.GetFileSystemEntries(directory));
     }
+
+    // F1: rekursives Zaehlen, Kopieren, Loeschen. Baum: baum/a/, baum/a/b/, baum/a/x.txt, baum/a/b/y.txt, baum/z.txt.
+    private string CreateTree(string name = "baum")
+    {
+        string root = Path.Combine(directory, name);
+        Directory.CreateDirectory(Path.Combine(root, "a", "b"));
+        File.WriteAllText(Path.Combine(root, "a", "x.txt"), "x");
+        File.WriteAllText(Path.Combine(root, "a", "b", "y.txt"), "yy");
+        File.WriteAllText(Path.Combine(root, "z.txt"), "zzz");
+        return root;
+    }
+
+    private static int CountEntries(string root) => Directory.GetFileSystemEntries(root, "*", SearchOption.AllDirectories).Length;
+
+    private sealed class Lease : IDisposable { public void Dispose() { } }
+
+    [TestMethod]
+    public void CountTree_NestedFolders_CountsFilesAndFolders()
+    {
+        CreateTree();
+
+        var counted = files.CountTree("baum");
+
+        Assert.IsTrue(counted.IsOK(), counted.Status.Message);
+        Assert.AreEqual(5, counted.Value);
+        Assert.IsFalse(files.CountTree("baum/a/b/y.txt").IsOK(), "Eine Datei ist kein Baum.");
+    }
+
+    [TestMethod]
+    public void CountTree_OverLimit_Fails()
+    {
+        string root = Path.Combine(directory, "voll");
+        Directory.CreateDirectory(root);
+        for (int index = 0; index < FileService.MaximumTreeEntries; index++) File.WriteAllText(Path.Combine(root, $"{index}.txt"), "");
+        Assert.AreEqual(FileService.MaximumTreeEntries, files.CountTree("voll").Value, "Genau an der Grenze gilt noch.");
+
+        File.WriteAllText(Path.Combine(root, "eine-zu-viel.txt"), "");
+        var counted = files.CountTree("voll");
+
+        Assert.IsFalse(counted.IsOK());
+        StringAssert.Contains(counted.Status.Message, "TreeTooLarge");
+    }
+
+    [TestMethod]
+    public void CountTree_WithSymlink_Fails()
+    {
+        string root = CreateTree();
+        string outside = Path.Combine(directory, "draussen");
+        Directory.CreateDirectory(outside);
+        File.CreateSymbolicLink(Path.Combine(root, "a", "link"), outside);
+
+        var counted = files.CountTree("baum");
+
+        Assert.IsFalse(counted.IsOK());
+        StringAssert.Contains(counted.Status.Message, "Symlink");
+    }
+
+    [TestMethod]
+    public void CopyTree_CopiesStructureAndContent()
+    {
+        CreateTree();
+
+        var copied = files.CopyTree("baum", "kopie");
+
+        Assert.IsTrue(copied.IsOK(), copied.Status.Message);
+        Assert.AreEqual(6, copied.Value, "Zielordner und fuenf Eintraege");
+        string target = Path.Combine(directory, "kopie");
+        Assert.AreEqual(5, CountEntries(target));
+        Assert.AreEqual("x", File.ReadAllText(Path.Combine(target, "a", "x.txt")));
+        Assert.AreEqual("yy", File.ReadAllText(Path.Combine(target, "a", "b", "y.txt")));
+        Assert.AreEqual("zzz", File.ReadAllText(Path.Combine(target, "z.txt")));
+        Assert.AreEqual(5, CountEntries(Path.Combine(directory, "baum")), "Die Quelle bleibt.");
+    }
+
+    [TestMethod]
+    public void CopyTree_TargetExists_Rejected_NothingCreated()
+    {
+        CreateTree();
+        Directory.CreateDirectory(Path.Combine(directory, "kopie"));
+        File.WriteAllText(Path.Combine(directory, "datei"), "");
+
+        var copied = files.CopyTree("baum", "kopie");
+        var onFile = files.CopyTree("baum", "datei");
+
+        Assert.IsFalse(copied.IsOK());
+        Assert.IsFalse(onFile.IsOK());
+        Assert.AreEqual(0, CountEntries(Path.Combine(directory, "kopie")));
+        Assert.AreEqual("", File.ReadAllText(Path.Combine(directory, "datei")));
+    }
+
+    [TestMethod]
+    public void CopyTree_TargetInsideSource_Rejected()
+    {
+        CreateTree();
+
+        var inside = files.CopyTree("baum", "baum/a/kopie");
+        var same = files.CopyTree("baum", "baum/../baum");
+
+        Assert.IsFalse(inside.IsOK());
+        StringAssert.Contains(inside.Status.Message, "TargetInsideSource");
+        Assert.IsFalse(same.IsOK());
+        Assert.AreEqual(5, CountEntries(Path.Combine(directory, "baum")));
+    }
+
+    [TestMethod]
+    public void CopyTree_SourceIsFile_Rejected()
+    {
+        CreateTree();
+
+        var copied = files.CopyTree("baum/z.txt", "kopie");
+
+        Assert.IsFalse(copied.IsOK());
+        StringAssert.Contains(copied.Status.Message, "NotDirectory");
+        Assert.IsFalse(Directory.Exists(Path.Combine(directory, "kopie")));
+        Assert.IsFalse(File.Exists(Path.Combine(directory, "kopie")));
+    }
+
+    [TestMethod]
+    public void CopyTree_MissingTargetParent_Rejected_NothingCreated()
+    {
+        CreateTree();
+
+        var copied = files.CopyTree("baum", "fehlt/kopie");
+
+        Assert.IsFalse(copied.IsOK());
+        Assert.IsFalse(Directory.Exists(Path.Combine(directory, "fehlt")), "Kein mkdir -p fuer das Ziel.");
+    }
+
+    [TestMethod]
+    public void CopyTree_Cancelled_ReportsCount_LeavesPartialTarget()
+    {
+        CreateTree();
+        using var cancel = new System.Threading.CancellationTokenSource();
+        int leases = 0;
+        var service = new FileService(directory, tryBeginWrite: () =>
+        {
+            if (++leases == 3) cancel.Cancel();
+            return new Lease();
+        });
+        service.BeginOperation(null, cancel.Token);
+
+        var copied = service.CopyTree("baum", "kopie");
+
+        Assert.IsFalse(copied.IsOK());
+        StringAssert.Contains(copied.Status.Message, "Cancelled");
+        string target = Path.Combine(directory, "kopie");
+        int present = CountEntries(target) + 1;
+        Assert.IsTrue(present is > 1 and < 6, $"Teilstand erwartet, gefunden {present}.");
+        StringAssert.Contains(copied.Status.Message, $"nach {present} Eintraegen");
+        Assert.AreEqual(0, Directory.GetFiles(target, ".zehos-*", SearchOption.AllDirectories).Length, "Keine Temp-Datei bleibt liegen.");
+    }
+
+    [TestMethod]
+    public void CopyTree_RelativePaths_ResolvedOnce()
+    {
+        CreateTree();
+        string elsewhere = Path.Combine(directory, "anderswo");
+        Directory.CreateDirectory(elsewhere);
+        FileService? service = null;
+        // Wechselt das Arbeitsverzeichnis mitten im Auftrag, darf das weder Quelle noch Ziel verschieben.
+        service = new FileService(directory, tryBeginWrite: () =>
+        {
+            service!.ResetDirectory(elsewhere);
+            return new Lease();
+        });
+
+        var copied = service.CopyTree("baum", "kopie");
+
+        Assert.IsTrue(copied.IsOK(), copied.Status.Message);
+        Assert.AreEqual(5, CountEntries(Path.Combine(directory, "kopie")));
+        Assert.AreEqual(0, CountEntries(elsewhere));
+    }
+
+    [TestMethod]
+    public void DeleteTree_RemovesEverything_ReturnsCount()
+    {
+        CreateTree();
+
+        var deleted = files.DeleteTree("baum");
+
+        Assert.IsTrue(deleted.IsOK(), deleted.Status.Message);
+        Assert.AreEqual(6, deleted.Value);
+        Assert.IsFalse(Directory.Exists(Path.Combine(directory, "baum")));
+        Assert.IsFalse(files.DeleteTree("baum/../fehlt").IsOK());
+    }
+
+    [TestMethod]
+    public void DeleteTree_ContainsWorkingDirectory_Rejected_NothingDeleted()
+    {
+        string root = CreateTree();
+        Assert.IsTrue(files.ChangeDirectory("baum/a/b").IsOK());
+
+        var parent = files.DeleteTree(root);
+        var self = files.DeleteTree(".");
+
+        Assert.IsFalse(parent.IsOK());
+        Assert.IsFalse(self.IsOK());
+        Assert.AreEqual(5, CountEntries(root));
+    }
+
+    [TestMethod]
+    public void DeleteTree_DepthOverLimit_Rejected()
+    {
+        string root = Path.Combine(directory, "tief");
+        string deepest = root;
+        for (int level = 1; level <= FileService.MaximumTreeDepth; level++) deepest = Path.Combine(deepest, $"e{level}");
+        Directory.CreateDirectory(deepest);
+        File.WriteAllText(Path.Combine(root, "oben.txt"), "");
+        Assert.AreEqual(FileService.MaximumTreeDepth + 1, files.CountTree("tief").Value, "Genau an der Grenze gilt noch.");
+
+        Directory.CreateDirectory(Path.Combine(deepest, "zu-tief"));
+        var deleted = files.DeleteTree("tief");
+
+        Assert.IsFalse(deleted.IsOK());
+        StringAssert.Contains(deleted.Status.Message, "TreeTooDeep");
+        Assert.IsTrue(File.Exists(Path.Combine(root, "oben.txt")));
+        Assert.IsTrue(Directory.Exists(Path.Combine(deepest, "zu-tief")));
+    }
+
+    [TestMethod]
+    public void DeleteTree_WithSymlink_Rejected_NothingDeleted()
+    {
+        string root = CreateTree();
+        string outside = Path.Combine(directory, "draussen");
+        Directory.CreateDirectory(outside);
+        File.WriteAllText(Path.Combine(outside, "wichtig.txt"), "bleibt");
+        File.CreateSymbolicLink(Path.Combine(root, "a", "b", "link"), outside);
+
+        var deleted = files.DeleteTree("baum");
+
+        Assert.IsFalse(deleted.IsOK());
+        // GetFileSystemEntries folgt der Verknuepfung: fuenf Eintraege, die Verknuepfung und wichtig.txt dahinter.
+        Assert.AreEqual(7, CountEntries(root), "Fuenf Eintraege und die Verknuepfung bleiben.");
+        Assert.AreEqual("bleibt", File.ReadAllText(Path.Combine(outside, "wichtig.txt")));
+    }
+
+    [TestMethod]
+    public void DeleteTree_Cancelled_LeavesRest()
+    {
+        string root = CreateTree();
+        using var cancel = new System.Threading.CancellationTokenSource();
+        int leases = 0;
+        var service = new FileService(directory, tryBeginWrite: () =>
+        {
+            if (++leases == 2) cancel.Cancel();
+            return new Lease();
+        });
+        service.BeginOperation(null, cancel.Token);
+
+        var deleted = service.DeleteTree("baum");
+
+        Assert.IsFalse(deleted.IsOK());
+        StringAssert.Contains(deleted.Status.Message, "Abgebrochen nach 2 Eintraegen");
+        Assert.AreEqual(3, CountEntries(root), "Zwei der fuenf Eintraege sind geloescht, der Rest bleibt.");
+    }
+
+    [TestMethod]
+    public void DeleteTree_Root_Rejected()
+    {
+        // Sicherheitsnetz, falls die Pruefung versagt: Ohne Schreiblease scheitert jede Loeschung.
+        var guarded = new FileService(directory, tryBeginWrite: () => null);
+
+        var deleted = guarded.DeleteTree("/");
+
+        Assert.IsFalse(deleted.IsOK());
+        StringAssert.Contains(deleted.Status.Message, "ProtectedTree");
+        Assert.IsFalse(guarded.DeleteTree(Path.GetPathRoot(directory)).IsOK());
+    }
 }
 
 /// <summary>Liefert je Read hoechstens sieben Bytes, wie Geraete- oder Netzstroeme.</summary>

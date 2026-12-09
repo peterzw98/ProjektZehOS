@@ -122,6 +122,7 @@ internal sealed class AccountService
         // Review #862, Befund 21: Die Zuordnung nach einem Programmlauf loest ein Programm aus, kein Benutzer. Auch ein Schreibfehler
         // (volle Platte) sperrt dabei nicht; FileAccessControl nimmt die neuen Eintraege zurueck (siehe Save).
         Access.PersistAdopted = () => Save(lockOnWriteFailure: false);
+        Access.FreeCharacters = () => StorageLock.Run(() => MaximumMetadataLength - ComposeMetadata().Length);
         HomeFiles = home => new FileService(home, pathGuard: pathGuard, directoryEntryLimit: directoryEntryLimit, tryBeginWrite: tryBeginWrite);
     }
 
@@ -885,10 +886,7 @@ internal sealed class AccountService
     /// </param>
     private ResultErr Save(bool lockOnWriteFailure = true) => StorageLock.Run(() =>
     {
-        var text = new StringBuilder(Header);
-        foreach (var account in accounts.Values)
-            text.Append(account.Id).Append('|').Append(account.Name).Append('|').Append(account.Administrator ? "admin" : "user").Append('|').Append(account.PasswordHash).Append('\n');
-        text.Append(Separator).Append(Access.Serialize());
+        var text = ComposeMetadata();
         // Vorab pruefen: Die gespeicherte Datei bleibt unveraendert, der Aufrufer verwirft nur seine Aenderung.
         if (text.Length > MaximumMetadataLength) return ResultErr.CreateFailure(ResultCode.Failure, FileAccessControl.FullMessage);
         string content = text.ToString();
@@ -905,6 +903,15 @@ internal sealed class AccountService
         Saved?.Invoke();
         return ResultErr.CreateSuccess();
     });
+
+    // Inhalt der Kontendatei wie gespeichert; nur unter StorageLock.
+    private StringBuilder ComposeMetadata()
+    {
+        var text = new StringBuilder(Header);
+        foreach (var account in accounts.Values)
+            text.Append(account.Id).Append('|').Append(account.Name).Append('|').Append(account.Administrator ? "admin" : "user").Append('|').Append(account.PasswordHash).Append('\n');
+        return text.Append(Separator).Append(Access.Serialize());
+    }
 
     /// <summary>
     /// Sauber gescheitert ist ein Speichern nur, wenn der Dateidienst das Ziel als unveraendert meldet (Temp anlegen, schreiben, spuelen,
