@@ -227,6 +227,7 @@ internal sealed partial class FileManagerApp : IApplication
             }
         }
         if (writable) items.Add(("Ordner neu", () => BeginNaming(NameMode.NewFolder)));
+        if (writable) items.Add(("Neue Datei", () => BeginNaming(NameMode.NewFile)));
         items.Add(("Aktualisieren", () => { if (!Busy) LoadDirectory(Location, false); }));
         MoreContextItems(items);
         TrashContextItems(items);
@@ -284,6 +285,8 @@ internal sealed partial class FileManagerApp : IApplication
     internal bool ConfirmOpen => confirm.IsOpen;
     /// <summary>Beschriftungen des zuletzt geoeffneten Kontextmenues, fuer Tests.</summary>
     internal string[] MenuLabels { get; private set; } = [];
+    /// <summary>Umriss des offenen Kontextmenues (nach Klemmung), fuer Tests.</summary>
+    internal UiRect MenuBounds => contextMenu.Bounds;
 
     /// <param name="index">Stelle im Verlauf, zu der Zurueck/Vor fuehrt; sonst die angezeigte.</param>
     internal void LoadDirectory(string destination, bool remember, int index = -1)
@@ -407,6 +410,7 @@ internal sealed partial class FileManagerApp : IApplication
 
     private void LoadFailed(ResultErr error)
     {
+        selectAfterLoad = null;
         if (next != null) return;
         status = (outcome + " " + Describe(error)).Trim();
         outcome = "";
@@ -420,6 +424,7 @@ internal sealed partial class FileManagerApp : IApplication
         if (naming != NameMode.None) EndNaming("");
         // Neu geladen: Die Auswahl bleibt, auch eine waehrend des Auftrags getroffene; sonst traefe Entf oder Enter den ersten Eintrag.
         string? selected = string.Equals(Location, view.Location, StringComparison.Ordinal) ? Selected?.Path : null;
+        if (selectAfterLoad != null) { selected = selectAfterLoad; selectAfterLoad = null; }
         virtualLocation = isVirtual ? view.Location : null;
         trashed = view.Trash;
         if (!isVirtual) directory = view.Location;

@@ -80,14 +80,17 @@ internal sealed class UiPanel
                 }
                 return;
             }
-            // Strg+Buchstabe liefert nur KeyDown ohne Textzeichen (Befund G7); Scancodes A=30, C=46, X=45, V=47.
-            if (control && down && Focused is UiTextBox box && value.KeyCode is 30 or 45 or 46 or 47)
+            // Strg+Buchstabe liefert nur KeyDown ohne Textzeichen (Befund G7); Scancodes A=30, C=46, X=45, V=47,
+            // Z=21 und Y=44 nach der Beschriftung der deutschen Tastatur (F8, FE7).
+            if (control && down && Focused is UiTextBox box && value.KeyCode is 21 or 30 or 44 or 45 or 46 or 47)
             {
                 switch (value.KeyCode)
                 {
                     case 30: box.SelectAll(); break;
                     case 46: box.Copy(); break;
                     case 45: box.Cut(); break;
+                    case 21: box.Undo(); break;
+                    case 44: box.Redo(); break;
                     default: box.Paste(); break;
                 }
                 return;

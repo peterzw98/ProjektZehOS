@@ -59,7 +59,7 @@ public sealed class FileManagerTrashTests
         app.Handle(new(InputEventType.PointerDown, X: 300, Y: FirstRowY, Button: PointerButtons.Right));
         int index = Array.IndexOf(app.MenuLabels, label);
         Assert.IsTrue(index >= 0, $"Menue ohne \"{label}\": {string.Join(", ", app.MenuLabels)}");
-        Click(app, 310, FirstRowY + 4 + index * 36 + 10);
+        Click(app, 310, app.MenuBounds.Y + 4 + index * 36 + 10);
     }
 
     // Rueckfrage bestaetigen: Fokus liegt auf "Abbrechen", Tab wechselt zum bestaetigenden Knopf.

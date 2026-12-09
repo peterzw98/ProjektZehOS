@@ -519,6 +519,7 @@ public sealed class FileServiceTests
     {
         string root = Path.Combine(directory, "voll");
         Directory.CreateDirectory(root);
+        Assert.AreEqual(300, FileService.MaximumTreeEntries, "Grenze aus der 60-s-Vorgabe (F2-Gastmessung).");
         for (int index = 0; index < FileService.MaximumTreeEntries; index++) File.WriteAllText(Path.Combine(root, $"{index}.txt"), "");
         Assert.AreEqual(FileService.MaximumTreeEntries, files.CountTree("voll").Value, "Genau an der Grenze gilt noch.");
 
@@ -747,12 +748,13 @@ public sealed class FileServiceTests
         Directory.CreateDirectory(outside);
         File.WriteAllText(Path.Combine(outside, "wichtig.txt"), "bleibt");
         CreateLinkOrSkip(Path.Combine(root, "a", "b", "link"), outside);
+        // Ob GetFileSystemEntries der Verknuepfung folgt, haengt vom Betriebssystem ab (Linux ja, Windows nein): vorher/nachher vergleichen.
+        int before = CountEntries(root);
 
         var deleted = files.DeleteTree("baum");
 
         Assert.IsFalse(deleted.IsOK());
-        // GetFileSystemEntries folgt der Verknuepfung: fuenf Eintraege, die Verknuepfung und wichtig.txt dahinter.
-        Assert.AreEqual(7, CountEntries(root), "Fuenf Eintraege und die Verknuepfung bleiben.");
+        Assert.AreEqual(before, CountEntries(root), "Es darf nichts geloescht worden sein.");
         Assert.AreEqual("bleibt", File.ReadAllText(Path.Combine(outside, "wichtig.txt")));
     }
 

@@ -74,6 +74,22 @@ public sealed class ShellFileWorkTests : IDisposable
     }
 
     [TestMethod]
+    public void RmR_RunsAsFileWork_ShellStaysResponsive()
+    {
+        Directory.CreateDirectory(Path.Combine(directory, "d"));
+        File.WriteAllText(Path.Combine(directory, "d", "a"), "x");
+        var slow = new FileService(directory, isRegularFile: _ => { started.Set(); release.Wait(CancellationToken.None); return true; });
+        var removing = new TerminalApp(CreateShell(slow), new byte[4096], 8, 16, 120);
+        Enter(removing, "rm -r d");
+        Assert.IsTrue(started.Wait(5000));
+        Enter(terminal, "echo frei");
+        Assert.AreEqual("zehos> echo frei\nfrei", Text(terminal));
+        release.Set();
+        Wait(removing);
+        Assert.IsFalse(Directory.Exists(Path.Combine(directory, "d")));
+    }
+
+    [TestMethod]
     public void OutputComesOnlyFromPollAndKeepsCommandOrder()
     {
         Enter(terminal, "hang");

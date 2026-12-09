@@ -180,8 +180,8 @@ public sealed class FileManagerDeleteTreeTests
         app.Handle(new(InputEventType.PointerDown, X: 300, Y: FirstRowY, Button: PointerButtons.Right));
         int index = Array.IndexOf(app.MenuLabels, "Loeschen");
         Assert.IsTrue(index >= 0);
-        app.Handle(new(InputEventType.PointerDown, X: 310, Y: FirstRowY + 4 + index * 36 + 10, Button: PointerButtons.Left));
-        app.Handle(new(InputEventType.PointerUp, X: 310, Y: FirstRowY + 4 + index * 36 + 10, Button: PointerButtons.Left));
+        app.Handle(new(InputEventType.PointerDown, X: 310, Y: app.MenuBounds.Y + 4 + index * 36 + 10, Button: PointerButtons.Left));
+        app.Handle(new(InputEventType.PointerUp, X: 310, Y: app.MenuBounds.Y + 4 + index * 36 + 10, Button: PointerButtons.Left));
         app.Update(2000);
         Assert.IsTrue(app.ConfirmOpen);
         StringAssert.Contains(app.TreePrompt, "4 Eintraegen");

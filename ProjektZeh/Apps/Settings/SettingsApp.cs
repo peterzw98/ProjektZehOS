@@ -36,7 +36,7 @@ internal sealed class SettingsApp : IApplication
             new SystemPage(services, clock),
             new KontoPage(painter, services.Konto),
             new DisplayPage(preferences, display, clock),
-            new PersonalizationPage(painter, preferences),
+            new PersonalizationPage(painter, preferences, services),
             new AccessibilityPage(preferences),
             new TaskbarPage(services, preferences),
             new SoundPage(preferences, services.Audio),

@@ -194,7 +194,7 @@ public sealed class FileManagerTests
     private static void RightClick(FileManagerApp app, int x, int y) =>
         app.Handle(new(InputEventType.PointerDown, X: x, Y: y, Button: PointerButtons.Right));
 
-    private static void ClickMenuItem(FileManagerApp app, int menuX, int menuY, int index) => Click(app, menuX + 10, menuY + 4 + index * 36 + 10);
+    private static void ClickMenuItem(FileManagerApp app, int menuX, int menuY, int index, int originY = 0) => Click(app, menuX + 10, app.MenuBounds.Y - originY + 4 + index * 36 + 10);
 
     [TestMethod]
     public void RightClick_OnEntry_SelectsItAndOpensMenu()
@@ -282,7 +282,7 @@ public sealed class FileManagerTests
         RightClick(app, 300, FirstRowY);
         app.Draw(surface, 100, 50, 796, 526, true);
         Assert.IsTrue(app.IsMenuOpen);
-        ClickMenuItem(app, 300, FirstRowY, 3);
+        ClickMenuItem(app, 300, FirstRowY, 3, 50);
         StringAssert.Contains(app.Status, "wirklich loeschen");
         RightClick(app, 300, FirstRowY);
         app.Draw(surface, 140, 50, 796, 526, true);

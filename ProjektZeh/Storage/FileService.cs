@@ -987,9 +987,10 @@ internal sealed class FileService
         { return ResultErr.CreateFromException(exception); }
     }
 
-    public ResultErr Touch(string? path) => StorageLock.Run(() => TouchStorageLocked(path));
+    /// <param name="createNew">Schlaegt bei vorhandener Datei fehl (kein Race zwischen Pruefung und Anlegen).</param>
+    public ResultErr Touch(string? path, bool createNew = false) => StorageLock.Run(() => TouchStorageLocked(path, createNew));
 
-    private ResultErr TouchStorageLocked(string? path)
+    private ResultErr TouchStorageLocked(string? path, bool createNew)
     {
         operationToken.ThrowIfCancellationRequested();
         var resolved = ResolvePath(path, creating: true);
@@ -1001,7 +1002,7 @@ internal sealed class FileService
             writer = BeginWrite();
             registered = AuthorizeStorageLocked(resolved.Value!, FilePermission.Write, true);
             EnsureDirectoryEntryAvailableStorageLocked(resolved.Value!);
-            using (var stream = new FileStream(resolved.Value!, FileMode.OpenOrCreate, FileAccess.Write, FileShare.None))
+            using (var stream = new FileStream(resolved.Value!, createNew ? FileMode.CreateNew : FileMode.OpenOrCreate, FileAccess.Write, FileShare.None))
                 stream.Flush(true);
             // Cosmos 3.0.94 bestaetigt Zeitstempel ohne Aenderung; auf dem Host werden sie aktualisiert.
             File.SetLastWriteTimeUtc(resolved.Value!, DateTime.UtcNow);
@@ -1147,9 +1148,10 @@ internal sealed class FileService
 
     /// <summary>
     /// Grenzen rekursiver Aufträge (F1, Entscheidung FE2): Jeder angelegte oder gelöschte Eintrag speichert die Rechtedatei einzeln
-    /// neu, und ein Auftrag ist nicht atomar. Die Tiefe begrenzt zusätzlich Pfadlänge und Stapel.
+    /// neu, und ein Auftrag ist nicht atomar. Die Tiefe begrenzt zusätzlich Pfadlänge und Stapel. 300 statt 500 hält die 60-s-Vorgabe
+    /// (F2-Gast, QEMU KVM: cp -r mit 499 Einträgen 41-66 s).
     /// </summary>
-    internal const int MaximumTreeEntries = 500, MaximumTreeDepth = 32;
+    internal const int MaximumTreeEntries = 300, MaximumTreeDepth = 32;
 
     // Platz je Rechteeintrag neben dem Base64-Pfad: "P|", "|", Kontokennung (32 Zeichen) und Zeilenende, mit Reserve.
     private const int RightsEntryOverhead = 64;

@@ -65,7 +65,11 @@ public sealed class NonUtf8FileTests
     {
         var editor = new TextEditorApp(new FileService(directory), painter, "./latin1.txt");
         editor.Start();
+        // F3 zeigt den Dateidialog (F10) mit der Datei vorausgewaehlt; Enter laedt sie erneut (und scheitert erneut).
         editor.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.F3));
+        Assert.IsTrue(editor.Picker.IsOpen);
+        editor.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Enter));
+        Assert.IsFalse(editor.Picker.IsOpen);
         editor.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.F2));
         CollectionAssert.AreEqual(Latin1, File.ReadAllBytes(file));
     }

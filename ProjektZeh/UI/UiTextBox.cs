@@ -8,7 +8,7 @@ namespace ProjektZeh.UI;
 
 internal sealed class UiTextBox(int maximumLength, bool multiline = false, bool readOnly = false, UiPainter? painter = null) : UiControl
 {
-    private readonly TextBuffer buffer = new(maximumLength, multiline);
+    private readonly TextBuffer buffer = new(maximumLength, multiline, undo: true);
     private readonly List<int> rows = [0];
     private int revision = -1;
     private int columns;
@@ -52,14 +52,34 @@ internal sealed class UiTextBox(int maximumLength, bool multiline = false, bool 
     }
     public int Revision => buffer.Revision;
     public Action? Submitted { get; set; }
-    /// <summary>Zeigt Sternchen statt des Inhalts, etwa fuer Kennwoerter.</summary>
-    public bool Masked { get; set; }
+    /// <summary>Zeigt Sternchen statt des Inhalts, etwa fuer Kennwoerter. Maskierte Felder fuehren keinen Rueckgaengig-Verlauf
+    /// (Review F8, P3); das Setzen verwirft einen vorhandenen. LoginScreen setzt es bei jedem Zeichnen, daher nur bei Wechsel.</summary>
+    public bool Masked
+    {
+        get => !buffer.History;
+        set { if (value == buffer.History) buffer.History = !value; }
+    }
+    // Aendern nur, wenn das Feld weder schreibgeschuetzt noch gesperrt ist: UiPanel leitet Strg+Buchstabe an das Feld mit Fokus,
+    // auch wenn der Besitzer es waehrend einer Arbeit sperrt (Review F8, P3: Strg+Z beim Oeffnen).
+    private bool Editable => !readOnly && Enabled;
 
     // Markieren und Zwischenablage (Bedienbarkeit G7). Die Markierung liegt im TextBuffer (GE4); schreibgeschuetzte Felder lassen sich
     // markieren und kopieren, nur Aendern bleibt gesperrt (GE7). Maskierte Felder geben nichts an die Zwischenablage (GE5).
     /// <summary>Zeitquelle fuer den Doppelklick, wie bei UiList.</summary>
     public Func<long> GetMilliseconds { get; set; } = () => Environment.TickCount64;
     public bool HasSelection => buffer.HasSelection;
+    public int SelectionStart => buffer.Selection.Start;
+    public int SelectionLength => buffer.Selection.Length;
+    /// <summary>Zeigt die Markierung auch ohne Fokus (Editor-Suche, F9: der Fokus bleibt in der Suchzeile).</summary>
+    public bool AlwaysShowSelection { get; init; }
+
+    /// <summary>Markiert <paramref name="length"/> Zeichen ab <paramref name="start"/> (Cursor am Ende) und bringt die Stelle ins Bild (F9).</summary>
+    public void Select(int start, int length)
+    {
+        start = Math.Clamp(start, 0, buffer.Length);
+        buffer.Select(start, Math.Clamp(start + Math.Max(0, length), start, buffer.Length));
+        followCursor = true;
+    }
     public string SelectedText => buffer.SelectedText;
 
     /// <summary>Legt die Markierung in DesktopClipboard.Text; nichts bei Masked oder ohne Markierung.</summary>
@@ -69,22 +89,34 @@ internal sealed class UiTextBox(int maximumLength, bool multiline = false, bool 
         DesktopClipboard.Text = buffer.SelectedText;
     }
 
-    /// <summary>Copy und Entfernen der Markierung; nichts bei readOnly oder Masked.</summary>
+    /// <summary>Copy und Entfernen der Markierung; nichts bei readOnly, gesperrt oder Masked.</summary>
     public void Cut()
     {
-        if (readOnly || Masked || !buffer.HasSelection) return;
+        if (!Editable || Masked || !buffer.HasSelection) return;
         Copy();
         buffer.DeleteSelection();
         followCursor = true;
     }
 
-    /// <summary>Fuegt DesktopClipboard.Text am Cursor ein und ersetzt dabei die Markierung; nichts bei readOnly oder leerer Ablage.
+    /// <summary>Fuegt DesktopClipboard.Text am Cursor ein und ersetzt dabei die Markierung; nichts bei readOnly, gesperrt oder leerer Ablage.
     /// Einzeilige Felder bekommen Zeilenumbrueche als Leerzeichen, zu langer Text wird gekuerzt (TextBuffer.Insert).</summary>
     public void Paste()
     {
-        if (readOnly) return;
+        if (!Editable) return;
         string clip = DesktopClipboard.Text;
         if (clip.Length > 0 && buffer.Insert(clip)) followCursor = true;
+    }
+
+    /// <summary>Strg+Z (F8): nimmt den letzten Schritt zurueck, auch Ausschneiden und Einfuegen; nichts bei readOnly oder gesperrt.</summary>
+    public void Undo()
+    {
+        if (Editable && buffer.Undo()) followCursor = true;
+    }
+
+    /// <summary>Strg+Y (F8); nichts bei readOnly oder gesperrt.</summary>
+    public void Redo()
+    {
+        if (Editable && buffer.Redo()) followCursor = true;
     }
 
     public void SetText(string value)
@@ -220,7 +252,7 @@ internal sealed class UiTextBox(int maximumLength, bool multiline = false, bool 
             firstColumn = Math.Clamp(firstColumn, 0, Math.Max(0, Text.Length - columns + 1));
         }
         var (selectionStart, selectionLength) = buffer.Selection;
-        bool showSelection = selectionLength > 0 && active && Focused;
+        bool showSelection = selectionLength > 0 && active && (Focused || AlwaysShowSelection);
         for (int row = FirstRow; row < Math.Min(rows.Count, FirstRow + visibleRows); row++)
         {
             int start = Math.Min(RowEnd(row), rows[row] + firstColumn);
