@@ -300,6 +300,8 @@ internal sealed partial class ShellService
         string name = assignment[..equals];
         if (string.Equals(name, "unalias", StringComparison.OrdinalIgnoreCase))
             return ResultObjectFactory.CreateFailure<(string, string[])>(Invalid("Der Befehl unalias kann nicht als Aliasname verwendet werden."));
+        if (IsSystemCommand(name))
+            return ResultObjectFactory.CreateFailure<(string, string[])>(Invalid("Systembefehle (shutdown, reboot, logout, exit) koennen nicht als Aliasname verwendet werden."));
         foreach (char character in name)
             if (!char.IsAsciiLetterOrDigit(character) && character != '_')
                 return ResultObjectFactory.CreateFailure<(string, string[])>(Invalid("Ungueltiger Aliasname."));

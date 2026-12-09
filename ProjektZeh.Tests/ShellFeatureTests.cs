@@ -174,6 +174,19 @@ public sealed class ShellFeatureTests
     }
 
     [TestMethod]
+    public void SystemCommand_AliasRejectedAndExitStillExitsAfterOtherLines()
+    {
+        using var home = new AliasHome();
+        var shell = home.Shell(); var output = new Output();
+        Assert.IsTrue(shell.ExecuteLine("echo x", output).IsOK());
+        Assert.AreEqual(ResultCode.InvalidArgument, shell.ExecuteLine("alias exit=echo verdeckt", output).Code);
+        Assert.AreEqual(ResultCode.InvalidArgument, shell.ExecuteLine("alias Logout=echo x", output).Code);
+        Assert.IsTrue(shell.ExecuteLine("exit", output).IsOK());
+        Assert.IsTrue(shell.ExitRequested);
+        Assert.AreEqual(1, output.Lines.Count);
+    }
+
+    [TestMethod]
 
     public void Unalias_Unknown_Fails()
     {
