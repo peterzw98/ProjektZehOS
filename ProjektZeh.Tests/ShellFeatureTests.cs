@@ -215,6 +215,23 @@ public sealed class ShellFeatureTests
     }
 
     [TestMethod]
+    public void Unalias_KeepsHandWrittenSensitiveLine()
+    {
+        using var home = new AliasHome();
+        Assert.IsTrue(home.Files.WriteText(".aliases", "x=passwd\na=echo hallo\n").IsOK());
+        var shell = home.Shell(); var output = new Output();
+        Assert.IsTrue(shell.ExecuteLine("unalias a", output).IsOK());
+        Assert.AreEqual("x=passwd", home.Files.ReadText(".aliases").Value!.TrimEnd());
+    }
+
+    [TestMethod]
+    public void AliasFile_MissingDirectory_IsErrorNotEmpty()
+    {
+        using var home = new AliasHome();
+        Assert.IsFalse(home.Files.ReadText("fehlt/.aliases", allowMissing: true).IsOK(), "fehlendes Verzeichnis ist ein Fehler, nicht leer");
+    }
+
+    [TestMethod]
     public void Alias_WriteFails_WarnsButKeepsSessionAlias()
     {
         using var home = new AliasHome();

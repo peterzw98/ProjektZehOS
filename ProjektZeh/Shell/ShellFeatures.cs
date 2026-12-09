@@ -381,7 +381,7 @@ internal sealed partial class ShellService
             int count = 0;
             foreach (var (key, tokens) in saved)
             {
-                if (TargetsSensitive(saved, tokens[0])) continue;
+                // Handgeschriebene Zeilen auf sensible Befehle bleiben erhalten (werden beim Laden ohnehin ignoriert).
                 if (++count > MaximumAliases) return Invalid("Hoechstens 32 gespeicherte Aliase.");
                 content.Append(key).Append('=');
                 for (int i = 0; i < tokens.Length; i++)
