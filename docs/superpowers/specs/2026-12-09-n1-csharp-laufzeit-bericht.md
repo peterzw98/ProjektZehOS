@@ -89,12 +89,11 @@ Startzeit, Threads und Speicher im Leerlauf: nicht gemessen (`hello` läuft nich
 | `/proc/self/mountinfo`, `/proc/self/cgroup`, `/sys/fs/cgroup/*`, `/sys/devices/system/cpu/*`, `/sys/devices/system/node` | nur weniger genau (Limits, Cache-Größen); `-ENOENT` wird laut Linux-Spur toleriert |
 | nicht geprüft: Verhalten der GC-Suspension (`tkill` + Signalhandler), `sigaltstack` unter Last | – |
 
-## 7. Empfehlung zu Tor G0
+## 7. Empfehlung zu Tor G0 (nach Abschnitt 9)
 
-Trägt noch nicht: `hello` scheitert vor der ersten Ausgabe, an `mlock` (Spur 4a). Nächster Versuch (Kernelarbeit, nicht Teil von N1): `mlock`/`munlock` als Erfolg ohne Wirkung,
-`get_mempolicy` und `membarrier` je Entscheidung, dann N1 ab Stufe `hello` wiederholen. Die Entscheidung über Tor G0 trifft Peter.
-
-Nicht geprüft: VMware (Schritt 7), alle Gaststufen außer `hello`, Messungen (Schritt 6), 100-mal-`hello`.
+**Kriterium 1 besteht**, wenn der Kernel `mlock`/`munlock`/`mlock2` und `membarrier` bereitstellt und `readlink` auf `/proc`-Komponenten wie Linux antwortet (Abschnitt 9). Mit diesen
+Aenderungen laufen alle acht Stufen (hello, gc, threads, timer, file, throw, env, mem) 3/3 auf smp 1 und smp 4. Vorschlag zum Kernel: Abschnitt 9.3. Offen vor einer Zusage:
+Korrektheit von `membarrier` bei smp 4 (Abschnitt 8, Grenze 1), `idle` ueber 60 s, 100-mal-`hello`, VMware, TCG. Die Entscheidung ueber Tor G0 trifft Peter.
 
 ## 8. Folgeversuch: mlock und membarrier als No-Op (2026-12-09)
 
@@ -125,3 +124,44 @@ ohne echten TLB-Shootdown fuer `mlock`-lose Seiten korrekt ist, zeigt der Lauf n
 Ein echtes `mlock` (Seiten festhalten) oder `membarrier(PRIVATE_EXPEDITED)` mit IPI/Shootdown wuerde die Annahme absichern. (2) Nicht gefahren: `idle`, 100-mal-`hello`, Messungen (Start, Speicher), `get_mempolicy`
 (kommt in der Spur nicht vor), VMware, TCG. (3) Argumente der Probe stammen aus dem Namen, nicht aus einer echten Befehlszeile. (4) Je Lauf liefen alle sieben Programme nacheinander im selben Boot.
 
+
+## 9. Folgeversuch 2: Stufe file, Messungen, Syscall-Liste (2026-12-09)
+
+Experiment-Branch `experiment/n1-mlock-stub` @ `b6145ad8b` (**nie mergen**; enthaelt den Probe-Branch `experiment/n1-csharp-laufzeit` per Merge). Gleiche Baukette wie Abschnitt 8,
+Buendel mit acht Programmnamen (dieselbe Binaerdatei je Name), KVM, je smp 1 und smp 4, **3 Laeufe je smp, 6/6 Laeufe bestanden** (alle acht Programme Exit 0).
+
+### 9.1 Ursache `ProcessPath` null
+Mit einer lokalen, nicht committeten Syscall-Spur (SYSTRACE, RLTRACE) ermittelt: Die Laufzeit holt den Programmpfad mit `realpath("/proc/self/exe")` (musl). musl versucht erst
+`open(O_PATH)`, scheitert und geht dann **komponentenweise per `readlink`** vor: `readlink("/proc")`, `readlink("/proc/self")`, `readlink("/proc/<pid>")`, `readlink("/proc/<pid>/exe")`.
+Der Kernel antwortet fuer `/proc` mit `-ENOENT` (es gibt kein /proc-Dateisystem), musl bricht ab, `ProcessPath` ist null. Ladybird ruft direkt `readlink("/proc/self/exe")` und ist deshalb nicht betroffen.
+Der Programmpfad (`ExePath`, `/bin/file`) war im Prozess gesetzt; die Probe war nicht falsch gestartet. Fix im Experiment (3 Zeilen in `DoReadlink`, `LinuxFileMetaSyscalls.cs`):
+`readlink("/proc")` und `readlink("/proc/<eigene pid>")` -> `-EINVAL` (existiert, kein Link); `readlink("/proc/self")` -> Pid als Text. Danach: `file` 3/3 auf smp 1 und 4 (ELF-Kopf `7F454C46`
+gelesen, Datei geschrieben, zurueckgelesen, geloescht). Nicht geprueft: andere Prozesse (`/proc/<fremde pid>`), `/proc/self/fd/N` per `open(O_PATH)`.
+
+### 9.2 Messwerte (KVM, QEMU; nur Probe, keine Last)
+
+| Groesse/Wert | Messung |
+| --- | --- |
+| Binaergroesse (static-pie, Speed, invariant) | 1 589 360 B (ohne Stufe `mem`), 1 613 968 B (mit `mem`; die Gaststufen laufen mit der groesseren Datei) |
+| Startzeit `hello` (Kernel-Zeile `time`, Laden bis Exit) | smp 1: 328/391/400 ms; smp 4: 140/143/84 ms |
+| Startzeit andere Stufen (gesamt) | gc 393-470 ms (smp 1) / 198-293 ms (smp 4); threads 847-902 / 674-745 ms; throw 220-268 / 73-132 ms; env 256-280 / 73-133 ms; file 283-293 / 92-149 ms |
+| `timer` | 5 x 200 ms + 10 Timeraufrufe: 1,55-1,82 s auf beiden |
+| Threads im Leerlauf (`/proc/self/status`, nach 2 s Schlaf) | `Threads: 2` (Haupt + Finalizer, wie Linux) |
+| Speicher im Leerlauf | `VmRSS` = `RssAnon` = 1944 kB (smp 1), 1948 kB (smp 4); `VmSize` ca. 940 MB (GC-Reservierung `PROT_NONE`, nicht belegt); `Environment.WorkingSet` 2,0 MB; Managed Heap 58 kB |
+| GC | gen0=341 gen2=20 wie in Abschnitt 8 (Linux 340/20) |
+
+Grenzen: Zeiten sind Gesamtzeiten je Programm im Boot-Lauf (inklusive Laden aus der Platte), 3 Stichproben, kein Vergleich mit Linux auf demselben Host; `VmRSS` stammt aus dem Kernel-`/proc`.
+Nicht gemessen: `idle` ueber 60 s, 100-mal-`hello`, VMware, TCG, Speicher unter Last.
+
+### 9.3 Benoetigte Syscalls und Vorschlag zum Kernel
+
+| Syscall | Bedarf | Experiment | Vorschlag (eigene PRs, nicht in N1) |
+| --- | --- | --- | --- |
+| `mlock` (149), `munlock` (150), `mlock2` (325) | Start der Laufzeit: Hilfsseite fuer `FlushProcessWriteBuffers` (Ausweichpfad ohne `membarrier`); ohne sie Exit 255 vor `Main` | liefert 0 | Als Erfolg ohne Wirkung belassen (kein Swap in ZehOS, Seiten ohnehin resident); `RLIMIT_MEMLOCK` nicht erzwingen. Beschraenkt auf eigene, gemappte Bereiche pruefen (`-ENOMEM` bei ungemappt, wie Linux). |
+| `membarrier` (324) | GC-Suspension (342 Aufrufe bei `gc`, 52 bei `threads` unter Linux) | liefert 0 (QUERY = nichts unterstuetzt, Laufzeit nimmt den mprotect/mlock-Pfad) | Zwei Wege: (a) wie im Experiment, wenn der mprotect-Pfad bei smp 4 mit TLB-Shootdown korrekt ist (zu beweisen; Kernel meldet bei `threads` smp 4 Abschuesse); (b) `MEMBARRIER_CMD_PRIVATE_EXPEDITED` (+ REGISTER) mit IPI/Barriere auf allen CPUs des Prozesses. Empfehlung: (a) zunaechst, (b) wenn ein Stresstest scheitert. Entscheidung Senior. |
+| `readlink` auf `/proc`, `/proc/self`, `/proc/<pid>` | `Environment.ProcessPath` (musl `realpath`) | Sonderfaelle in `DoReadlink` | Im Kernel dauerhaft: `/proc` und `/proc/<pid>` als Verzeichnis (`-EINVAL` bei readlink), `/proc/self` als Link auf die Pid. Alternativ `open(O_PATH)` fuer `/proc/self/exe`. |
+| `get_mempolicy` | kommt in der Spur nicht vor | nicht implementiert | nicht noetig |
+
+Ausserdem (aus Abschnitt 3, nicht noetig fuer die acht Stufen, nur genauer): `/sys/devices/system/cpu/*`, `/sys/fs/cgroup/*`, `/proc/self/mountinfo`; die Laufzeit toleriert ihr Fehlen.
+
+Nicht geprueft: Argumente der Probe stammen aus dem Programmnamen; je Lauf liefen die acht Programme nacheinander im selben Boot; `mem` und `file` wurden nur im Gast gefahren, `mem` nicht auf Linux.
