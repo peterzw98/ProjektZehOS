@@ -259,6 +259,13 @@ internal sealed class WindowManager
         }
         if (moving != null)
         {
+            // Angedockt wird erst beim ersten echten Ziehen geloest; ein Klick auf die Titelleiste aendert nichts.
+            if (value.Type is InputEventType.PointerMove or InputEventType.PointerUp && edges == 0 && moving.Snap != SnapZone.None &&
+                (value.X != startX || value.Y != startY))
+            {
+                Unsnap(moving, startX);
+                initial = (moving.X, moving.Y, moving.Width, moving.Height);
+            }
             if (value.Type is InputEventType.PointerMove or InputEventType.PointerUp) Move(value.X, value.Y);
             if (value.Type == InputEventType.PointerUp && value.Button == PointerButtons.Left)
             {
@@ -308,7 +315,6 @@ internal sealed class WindowManager
                     (value.Y < hit.Y + 4 ? 4 : 0) | (value.Y >= hit.Y + hit.Height - 5 ? 8 : 0);
                 if (edges != 0 || (!hit.IsMaximized && value.Y < hit.ContentY))
                 {
-                    if (edges == 0 && hit.Snap != SnapZone.None) Unsnap(hit, value.X);
                     moving = hit;
                     startX = value.X;
                     startY = value.Y;
