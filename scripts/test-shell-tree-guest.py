@@ -73,10 +73,10 @@ def main() -> int:
         guest.login(first=True)
         guest.shell()
         # Rechte gelten je Eintrag: Die Testdateien gehoeren niemandem, der Benutzer uebernimmt sie vorab (ohne Messung).
-        for folder, count in (("t200", 200), ("t498", 498)):
+        for folder, anzahl in (("t200", 200), ("t498", 498)):
             guest.qmp.line(f"security adopt /data/{folder} tester")
             time.sleep(0.5)
-            for index in range(count):
+            for index in range(anzahl):
                 guest.qmp.line(f"security adopt /data/{folder}/f{index:03d}.txt tester")
                 time.sleep(0.3)
         time.sleep(3)
