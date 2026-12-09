@@ -85,6 +85,9 @@ internal sealed class SettingsApp : IApplication
         throw new InvalidOperationException(typeof(T).Name + " fehlt.");
     }
 
+    /// <summary>Fuer Tests: alle Seiten in Vertragsreihenfolge, auch unsichtbare.</summary>
+    internal string[] AllIds() => Array.ConvertAll(all, item => item.Id);
+
     internal string[] SidebarIds()
     {
         var ids = new string[shown.Length];

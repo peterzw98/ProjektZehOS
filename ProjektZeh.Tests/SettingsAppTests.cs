@@ -215,4 +215,86 @@ public sealed class SettingsAppTests
         Assert.IsFalse(display.Pending);
         Assert.AreEqual(1, switches);
     }
+
+    private static KontoDienst Konto() => new(() => "anna", () => "/home/anna", false,
+        (_, _) => () => () => ResultErr.CreateSuccess(), (_, _) => () => () => ResultErr.CreateSuccess(),
+        _ => ResultErr.CreateSuccess(), () => null, () => { });
+
+    [TestMethod]
+    public void Settings_PageOrder_MatchesContract()
+    {
+        var (app, _) = CreateApp();
+        CollectionAssert.AreEqual(new[] { "system", "konto", "anzeige", "personalisierung", "bedienhilfen", "desktop", "ton",
+            "netzwerk", "zeit", "speicher", "updates", "benutzer", "anmeldung", "kuerzel" }, app.AllIds());
+    }
+
+    [TestMethod]
+    public void Settings_HiddenPages_NotInSidebar()
+    {
+        var (app, _) = CreateApp();
+        CollectionAssert.AreEqual(new[] { "anzeige", "personalisierung", "ton" }, app.SidebarIds(), "Ohne Konto und ohne Administrator nur die drei Seiten.");
+        var withKonto = new SettingsApp(Golden.Painter(), new DesktopPreferences(new FileService(root)), null, () => 0, new SettingsServices { Konto = Konto() });
+        CollectionAssert.AreEqual(new[] { "konto", "anzeige", "personalisierung", "ton" }, withKonto.SidebarIds());
+    }
+
+    [TestMethod]
+    public void Settings_DefaultPage_IsAnzeige()
+    {
+        var app = new SettingsApp(Golden.Painter(), new DesktopPreferences(new FileService(root)), null, () => 0, new SettingsServices { Konto = Konto() });
+        Assert.AreEqual("anzeige", app.PageId, "Konto steht zuerst in der Leiste, geoeffnet wird trotzdem Anzeige.");
+        Assert.AreEqual("ton", new SettingsApp(Golden.Painter(), new DesktopPreferences(new FileService(root)), null, () => 0, page: "ton").PageId);
+        Assert.AreEqual("anzeige", new SettingsApp(Golden.Painter(), new DesktopPreferences(new FileService(root)), null, () => 0, page: "system").PageId,
+            "Eine unsichtbare Startseite faellt auf Anzeige zurueck.");
+    }
+
+    [TestMethod]
+    public void Settings_Select_UnknownId_KeepsPage()
+    {
+        var (app, _) = CreateApp();
+        app.Select("ton");
+        app.Select("gibtsnicht");
+        Assert.AreEqual("ton", app.PageId);
+        app.Select("benutzer");
+        Assert.AreEqual("ton", app.PageId, "Unsichtbare Seiten lassen sich nicht waehlen.");
+    }
+
+    [TestMethod]
+    public void Settings_TabOrder_SidebarThenActivePageOnly()
+    {
+        var app = new SettingsApp(Golden.Painter(), new DesktopPreferences(new FileService(root)), null, () => 0, new SettingsServices { Konto = Konto() }, "personalisierung");
+        app.Draw(new PixelSurface(1024, 655, new int[1024 * 655]), 0, 0, 1024, 655, true);
+        var own = app.PageOf<PersonalizationPage>().Controls;
+        var others = new System.Collections.Generic.List<UiControl>();
+        others.AddRange(app.PageOf<KontoPage>().Controls);
+        others.AddRange(app.PageOf<SoundPage>().Controls);
+        others.AddRange(app.PageOf<DisplayPage>().Controls);
+        var seen = new System.Collections.Generic.HashSet<UiControl>();
+        int sidebar = 0;
+        for (int step = 0; step < 2 * own.Count + 4; step++)
+        {
+            Press(app, PhysicalKey.Tab);
+            Assert.IsFalse(others.Exists(control => control.Focused), $"Tab {step + 1} erreicht ein Steuerelement einer anderen Seite.");
+            var focused = System.Linq.Enumerable.FirstOrDefault(own, control => control.Focused);
+            if (focused == null) sidebar++;
+            else seen.Add(focused);
+        }
+        Assert.AreEqual(own.Count, seen.Count, "Alle Steuerelemente der Seite sind per Tab erreichbar.");
+        Assert.IsTrue(sidebar >= 1, "Tab kehrt zur Seitenleiste zurueck.");
+        Assert.AreEqual("personalisierung", app.PageId);
+    }
+
+    [TestMethod]
+    public void Settings_Sidebar_LastEntryReachableAt1024x655()
+    {
+        var app = new SettingsApp(Golden.Painter(), new DesktopPreferences(new FileService(root)), null, () => 0, new SettingsServices { Konto = Konto() });
+        var surface = new PixelSurface(1024, 655, new int[1024 * 655]);
+        app.Draw(surface, 0, 0, 1024, 655, true);
+        var ids = app.SidebarIds();
+        for (int step = 0; step < ids.Length; step++) Press(app, PhysicalKey.Down);
+        app.Draw(surface, 0, 0, 1024, 655, true);
+        Assert.AreEqual(ids[^1], app.PageId, "Pfeil nach unten erreicht den letzten Eintrag.");
+        Press(app, PhysicalKey.Home);
+        for (int step = 0; step < ids.Length; step++) Press(app, PhysicalKey.Up);
+        Assert.AreEqual(ids[0], app.PageId, "Pfeil nach oben erreicht den ersten Eintrag.");
+    }
 }

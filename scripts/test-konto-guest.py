@@ -23,6 +23,8 @@ spec.loader.exec_module(base)
 tools = base.tools
 
 CONFIRM_X, CONFIRM_Y = 910, 470
+# Bedienbarkeit S0: Konto ist der erste Eintrag der Seitenleiste (Zeilen 40 px bei 16x32-Schrift), fuer alle Kontoarten gleich.
+KONTO_Y = 178
 ADMIN, USER, NEW_NAME = tools.TEST_USER, "bob", "tester2"
 PASSWORD, USER_PASSWORD, NEW_PASSWORD = tools.TEST_PASSWORD, "bobkennwort12", "neueskennwort1"
 
@@ -76,9 +78,7 @@ class KontoRun(base.Run):
         self.guest.qmp.tap("ret")
         time.sleep(2)
         self.screen("pers-bild")
-        self.guest.qmp.tap("down"); time.sleep(0.5)
-        self.guest.qmp.tap("down"); time.sleep(0.5)
-        self.click(500, 356)  # Seite "Konto" (die Tasten gehen nach dem Klick ins Pfadfeld dorthin)
+        self.click(500, KONTO_Y)  # Seite "Konto"
         self.screen("konto")
         self.rename_attempt(NEW_NAME, "falsches-kennwort1", "rename-falsch")
         self.rename_attempt(USER, PASSWORD, "rename-vergeben")
@@ -152,7 +152,7 @@ class KontoRun(base.Run):
         self.verify_home("neustart")
         self.close_terminal()  # sonst deckt es die Einstellungen ab
         self.park_pointer()
-        self.open_konto(356)
+        self.open_konto(KONTO_Y)
         self.screen("konto-neustart")
         # Admin: falsches Altkennwort, dann Wechsel mit sofort geschlossenem Fenster.
         self.change_password("falsches-kennwort1", NEW_PASSWORD, "pw-admin-falsch")
@@ -169,7 +169,7 @@ class KontoRun(base.Run):
         if not self.text_login(USER, USER_PASSWORD, "login-bob"):
             raise AssertionError("bob kann sich nicht anmelden")
         self.guest.desktop()
-        self.open_konto(312)
+        self.open_konto(KONTO_Y)
         self.screen("konto-bob")
         self.change_password("falsches-kennwort1", NEW_PASSWORD, "pw-bob-falsch")
         self.change_password(USER_PASSWORD, NEW_PASSWORD, "pw-bob-ok")

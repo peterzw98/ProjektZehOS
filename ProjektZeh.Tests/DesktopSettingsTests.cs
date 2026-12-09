@@ -18,6 +18,36 @@ namespace ProjektZeh.Tests;
 public sealed class DesktopSettingsTests
 {
     [TestMethod]
+    public void DesktopSettings_NewKeys_RoundTrip()
+    {
+        var settings = new DesktopSettings { HighContrast = true, Pins = ["Terminal", "Pong"], IntroShown = true };
+        var parsed = DesktopSettings.Parse(settings.Serialize());
+        Assert.IsTrue(parsed.HighContrast);
+        Assert.IsTrue(parsed.IntroShown);
+        CollectionAssert.AreEqual(new[] { "Terminal", "Pong" }, parsed.Pins);
+        Assert.AreEqual(settings.Serialize(), parsed.Serialize());
+        Assert.IsNull(DesktopSettings.Parse("highContrast=vielleicht\nintroShown=1").Pins);
+        Assert.IsFalse(DesktopSettings.Parse("highContrast=vielleicht\nintroShown=1").HighContrast);
+    }
+
+    [TestMethod]
+    public void DesktopSettings_DefaultValues_SerializeUnchanged()
+    {
+        // Text vor Bedienbarkeit S0: Dateien ohne neue Wahl bleiben Zeichen fuer Zeichen gleich.
+        Assert.AreEqual("version=2\ndark=True\naccent=0\nwallpaper=0\nimage=\nvolume=80\nmuted=False\n", new DesktopSettings().Serialize());
+        Assert.AreEqual("version=2\ndark=True\naccent=0\nwallpaper=0\nimage=\nvolume=80\nmuted=False\nshortcuts=Pong\n",
+            new DesktopSettings { Shortcuts = ["Pong"] }.Serialize());
+    }
+
+    [TestMethod]
+    public void DesktopSettings_Pins_MoreThanSix_Truncated()
+    {
+        var parsed = DesktopSettings.Parse("pins=a|b|c|d|e|f|g|h");
+        CollectionAssert.AreEqual(new[] { "a", "b", "c", "d", "e", "f" }, parsed.Pins);
+        Assert.AreEqual(DesktopSettings.MaximumPins, parsed.Pins!.Length);
+    }
+
+    [TestMethod]
     public void Settings_RoundtripAndInvalidValues_UseValidatedDefaults()
     {
         var settings = DesktopSettings.Parse("version=2\ndisplayConfirmed=True\ndark=false\naccent=2\nwallpaper=1\nwidth=1920\nheight=1080\nimage=/data/wall.bmp");

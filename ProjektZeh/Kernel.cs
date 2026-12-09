@@ -108,6 +108,8 @@ public sealed class Kernel : Sys.Kernel
     private CosmosClassScheduler scheduler = null!;
     private readonly MessageDemoService messages;
     private UserSession desktopIdentity = null!;
+    // Gespeicherte Netzwerkwahl (Bedienbarkeit S0, Inhalt S3); entsteht mit den Konten, die Automatik liest sie verzoegert.
+    private NetworkPreferences? networkPreferences;
 
     public Kernel()
     {
@@ -119,7 +121,7 @@ public sealed class Kernel : Sys.Kernel
         ProjektZeh.Input.AppInputBuffer.Report = text => Cosmos.Kernel.System.Diagnostics.Log.WriteString(text + "\n");
         systemFiles = new CosmosSystemFiles(VersionText, GetElapsedMilliseconds, systemLog);
         automaticNetwork = new(networkService, tasks,
-            text => Cosmos.Kernel.System.Diagnostics.Log.WriteString("NET " + text + "\n"));
+            text => Cosmos.Kernel.System.Diagnostics.Log.WriteString("NET " + text + "\n"), () => networkPreferences?.Settings ?? new());
 #if ZEHOS_INSTALLER
         installer = new CosmosInstallService(CurrentVersion.ToString(), () =>
         {
@@ -159,6 +161,7 @@ public sealed class Kernel : Sys.Kernel
         };
         // Die Ersteinrichtung setzt ein tatsaechlich eingebundenes /data voraus (nicht nur eine fehlende Datei).
         accounts.IsDataMounted = () => StorageLock.Run(() => VfsManager.TryGetMount(systemPaths.AdminRoot, out _));
+        networkPreferences = new(accounts);
         // Unter einem .zehos-Verzeichnis, das der normale Dateidienst nicht freigibt; nur PackageStore schreibt dort.
         var packageTrust = PackageTrust.FromBuild();
         packages = new(systemPaths.PackagesDirectory, packageTrust, CurrentVersion, PackageWrites);
@@ -189,18 +192,86 @@ public sealed class Kernel : Sys.Kernel
 #endif
         // disk unmount: erst speichern, was noch vorgemerkt ist; scheitert das, bleibt /data eingehaengt und laesst sich aufraeumen.
         storage.BeforeUnmount = SaveRevocationsBeforeUnmount;
-        interactive = new InteractiveSession(CreateShell(desktopIdentity), () => CreateTerminalShell(desktopIdentity),
-            () => new FileService(desktopIdentity.HomeDirectory ?? systemPaths.StartDirectory, access: accounts.Access, session: desktopIdentity,
-                diskSpace: CosmosSystemInfo.DiskSpace, directoryEntryLimit: CosmosDirectoryEntryLimit.ForDirectory,
-                virtualSource: systemFiles.Produce, isRegularFile: CosmosSystemFiles.IsRegularFile),
-            output, GetElapsedMilliseconds, systemLog, accounts, desktopIdentity, new CosmosSystemInfo(storage, VersionText, topology).Sections,
+        FileService CreateDesktopFiles() => new(desktopIdentity.HomeDirectory ?? systemPaths.StartDirectory, access: accounts.Access, session: desktopIdentity,
+            diskSpace: CosmosSystemInfo.DiskSpace, directoryEntryLimit: CosmosDirectoryEntryLimit.ForDirectory,
+            virtualSource: systemFiles.Produce, isRegularFile: CosmosSystemFiles.IsRegularFile);
+        var systemInfo = new CosmosSystemInfo(storage, VersionText, topology);
+        interactive = new InteractiveSession(CreateShell(desktopIdentity), () => CreateTerminalShell(desktopIdentity), CreateDesktopFiles,
+            output, GetElapsedMilliseconds, systemLog, accounts, desktopIdentity, systemInfo.Sections,
             ListNativeApplications, () => networkService.Status, fileTasks, audio
 #if !ZEHOS_INSTALLER && !ZEHOS_RECOVERY
             // Muenzwurf am Anmeldebildschirm: nur im Standardbau (Recovery und Installer bekommen keinen Weg zum Ausschalten).
             , () => Power.ShutdownNow(new DiscardOutput()), CosmosSaltSource.Fill
 #endif
+#if !ZEHOS_INSTALLER
+            // Benannt, weil davor je nach Bau optionale Parameter entfallen; der Installer hat keine Einstellungsseiten.
+            , settings: CreateSettingsServices(CreateDesktopFiles, systemInfo)
+#endif
             );
     }
+
+#if !ZEHOS_INSTALLER
+    /// <summary>
+    /// Dienste der Einstellungsseiten (Bedienbarkeit S0, SE10): dieselben Instanzen wie in CreateShell, fuer das Desktopkonto.
+    /// Im Installer gibt es keine; Recovery und Sicherheits-Recovery bekommen keinen Laufwerksdienst (SE3), ohne ZEHOS_PACKAGES kein „Apps“.
+    /// </summary>
+    private Apps.Settings.SettingsServices CreateSettingsServices(Func<FileService> createFiles, CosmosSystemInfo systemInfo)
+    {
+        var identity = desktopIdentity;
+        return new()
+        {
+            Accounts = accounts,
+            Actor = identity,
+            Authorize = command => accounts.Authorize(identity, command),
+            Tasks = tasks,
+            Version = VersionText,
+            SystemLines = systemInfo.SystemLines,
+            Network = networkService,
+            NetworkPreferences = networkPreferences,
+#if !ZEHOS_RECOVERY
+            Storage = SecurityRecovery ? null : storage,
+#endif
+            StorageChanged = OnStorageChanged,
+            DiskSpace = CosmosSystemInfo.DiskSpace,
+#if ZEHOS_PACKAGES
+            Packages = new PackageOperations(packages, packages2, OpenPackageSource, LinuxRun),
+#endif
+            Updates = updates,
+            CreateFiles = createFiles,
+            FileTasks = fileTasks,
+        };
+    }
+#endif
+
+#if ZEHOS_PACKAGES
+    private const bool LinuxRun =
+#if ZEHOS_LINUX_RUN
+        true;
+#else
+        false;
+#endif
+#endif
+
+    /// <summary>Nach jedem Laufwerkswechsel (disk mount/use/init/unmount und Seite „Speicher“): Konten und Netzwerkwahl neu lesen.</summary>
+    private void OnStorageChanged()
+    {
+        accounts.SetupBlockedReason = null;
+        accounts.Load();
+        networkPreferences?.Load();
+        ReportRenameNotice();
+        ReconcilePackages();
+        systemLog.Information("Storage", "Laufwerksaenderung abgeschlossen.");
+    }
+
+#if ZEHOS_PACKAGES
+    /// <summary>Die eingestellte Paketquelle (pkg source) als HTTPS-Quelle, wie pkg ohne Verzeichnisangabe.</summary>
+    private ResultObject<IPackageSource> OpenPackageSource()
+    {
+        var url = packages.ReadSource();
+        return url.IsOK() ? ResultObjectFactory.CreateSuccess<IPackageSource>(new CosmosHttpsPackageSource(url.Value!))
+            : ResultObjectFactory.CreateFailure<IPackageSource>(url.Status);
+    }
+#endif
 
     private PowerShellCommands? powerCommands;
     private PowerShellCommands Power => powerCommands ??=
@@ -512,7 +583,7 @@ public sealed class Kernel : Sys.Kernel
 #else
             .. new UpdateShellCommands(updates, () => accounts.IsAdmin(identity)).Commands,
 #endif
-            .. new StorageShellCommands(storage, () => SecurityRecovery || accounts.IsAdmin(identity), () => { accounts.SetupBlockedReason = null; accounts.Load(); ReportRenameNotice(); ReconcilePackages(); systemLog.Information("Storage", "Laufwerksaenderung abgeschlossen."); }, text => systemLog.Information("Storage", "Befehl: " + text)).Commands,
+            .. new StorageShellCommands(storage, () => SecurityRecovery || accounts.IsAdmin(identity), OnStorageChanged, text => systemLog.Information("Storage", "Befehl: " + text)).Commands,
             .. new AccountShellCommands(accounts, identity, files, prepare => shell!.BeginSecretInput(prepare), SecurityRecovery,
                 name => shell!.HasCommand(name)).Commands,
             .. network.Commands,
@@ -676,6 +747,8 @@ public sealed class Kernel : Sys.Kernel
         accounts.SetupWindowOpen = true;
         var security = accounts.Load();
         accounts.SetupWindowOpen = false;
+        var network = networkPreferences?.Load();
+        if (network is { } loaded && !loaded.IsOK()) systemLog.Error("Network", "Netzwerkeinstellungen: " + loaded.Message);
         if (ReportRenameNotice() is { } renameNotice) output.WriteLine("WARNUNG Konten: " + renameNotice);
 #if ZEHOS_GPT_GUEST_PROBE
         // Der Gasttest braucht den Identitaetszustand und das Ergebnis der Boot-Ersteinrichtung ohne Bildschirm-OCR.

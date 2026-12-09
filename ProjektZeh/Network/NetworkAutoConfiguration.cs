@@ -5,12 +5,16 @@ using ProjektZeh.Shared;
 
 namespace ProjektZeh.Network;
 
-internal sealed class NetworkAutoConfiguration(INetworkService network, BackgroundTaskService tasks, Action<string> log)
+internal sealed class NetworkAutoConfiguration(INetworkService network, BackgroundTaskService tasks, Action<string> log,
+    Func<NetworkSettings>? settings = null)
 {
     public const int RetryMilliseconds = 10000;
     /// <summary>Standard-Zeitserver (freigegeben von Peter, 17.11.2026).</summary>
     public const string TimeServer = "pool.ntp.org";
     private const int TimeAttempts = 3;
+    // Gespeicherte Wahl der Seite „Netzwerk“ (Bedienbarkeit S0/S3), verzoegert gelesen, weil die Automatik vor den Konten entsteht.
+    // Ein unveraenderlicher Datensatz, je Lauf einmal gelesen. Statische Adressen wertet erst S3 aus.
+    private string TimeServerName => settings?.Invoke().TimeServer is { Length: > 0 } server ? server : TimeServer;
     private readonly object gate = new();
     private bool enabled;
     private bool running;
@@ -39,7 +43,7 @@ internal sealed class NetworkAutoConfiguration(INetworkService network, Backgrou
     private void Work(BackgroundTaskContext context)
     {
         string? error = null;
-        try { Run(network, context, log); }
+        try { Run(network, context, log, timeServer: TimeServerName); }
         catch (OperationCanceledException) { }
         catch (Exception exception) { error = exception.Message; }
         lock (gate) failure = error;
@@ -63,7 +67,7 @@ internal sealed class NetworkAutoConfiguration(INetworkService network, Backgrou
     }
 
     public static void Run(INetworkService network, BackgroundTaskContext context, Action<string> log,
-        int retryMilliseconds = RetryMilliseconds)
+        int retryMilliseconds = RetryMilliseconds, string timeServer = TimeServer)
     {
         string? previous = null;
         int timeAttempts = 0;
@@ -83,7 +87,7 @@ internal sealed class NetworkAutoConfiguration(INetworkService network, Backgrou
             if (status.Address != null && timeAttempts < TimeAttempts && !ProjektZeh.SystemServices.SystemClock.IsSynchronized)
             {
                 timeAttempts++;
-                var time = network.Execute("time", [TimeServer], context.Token);
+                var time = network.Execute("time", [timeServer], context.Token);
                 if (context.Token.IsCancellationRequested) return;
                 log(time.IsOK() ? time.Value ?? "Uhr abgeglichen." : "Zeitabgleich fehlgeschlagen: " + time.Status.Message);
             }

@@ -21,10 +21,15 @@ internal sealed class CosmosSystemInfo(IStorageService storage, string version, 
     [
         new("Datentraeger", ReadStorage),
         new("Netzwerk", ReadNetwork),
-        new("System", () => [version, "CPU-Topologie", .. topology.DescribeLines(),
-            "Speicherverwaltung: Cosmos-Seitenverwalter, Seiten zu 4 KiB",
-            "Grafik: " + (Cosmos.Kernel.System.Graphics.Canvas.GetFullScreen().Name ?? "unbekannt")])
+        new("System", () => [version, .. SystemDetails()])
     ];
+
+    /// <summary>Seite „System“ der Einstellungen (Bedienbarkeit S0): Abschnitt „System“ ohne die Versionszeile, dazu die Speicherzahlen.</summary>
+    public string[] SystemLines() => [.. SystemDetails(), MemoryText()];
+
+    private string[] SystemDetails() => ["CPU-Topologie", .. topology.DescribeLines(),
+        "Speicherverwaltung: Cosmos-Seitenverwalter, Seiten zu 4 KiB",
+        "Grafik: " + (Cosmos.Kernel.System.Graphics.Canvas.GetFullScreen().Name ?? "unbekannt")];
 
     // Oeffentliche Zaehler des Seitenverwalters (Cosmos MemoryDiagnostics), einzeln gelesen: kein gemeinsamer Stand.
     public static (ulong Total, ulong Free) PhysicalMemory() =>
