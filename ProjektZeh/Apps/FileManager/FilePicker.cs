@@ -158,6 +158,7 @@ internal sealed class FilePicker
         if (!save) { Activate(Selected); return; }
         string value = name.Text.Trim();
         if (value.Length == 0) return;
+        if (value == "..") { Up(); return; }
         string target;
         try { target = Path.GetFullPath(value, directory); }
         catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)

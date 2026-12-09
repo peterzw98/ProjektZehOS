@@ -211,13 +211,13 @@ public sealed partial class PackageIndex2Tests
 
     // Bedienbarkeit S7: Reiter „Verfuegbar“.
     private PackageManagerApp CatalogApp(bool administrator = true, BackgroundTaskService? tasks = null, Func<ResultObject<IPackageSource>>? open = null,
-        Func<string, ResultErr>? authorize = null, bool trust = true)
+        Func<string, ResultErr>? authorize = null, bool trust = true, UiPainter? painter = null)
     {
         var operations = SourceOperations(open: open);
         // Ohne Trust: dasselbe Verzeichnis, aber ein Store ohne Paketschluessel (wie ein Build ohne ZehOSPackageKeyPath).
         if (!trust) operations = new PackageOperations(new PackageStore(Root, null, Kernel), Installed().Item2, () => ResultObjectFactory.CreateSuccess<IPackageSource>(new DirectoryPackageSource(Repo)), true);
         var (accounts, admin, user) = Accounts();
-        var app = new PackageManagerApp(Golden.Painter(), operations, AppServices(accounts, administrator ? admin : user, operations, tasks, authorize));
+        var app = new PackageManagerApp(painter ?? Golden.Painter(), operations, AppServices(accounts, administrator ? admin : user, operations, tasks, authorize));
         Draw(app);
         return app;
     }
@@ -236,17 +236,35 @@ public sealed partial class PackageIndex2Tests
     }
 
     [TestMethod]
-    public void Available_ButtonsFitIn800AndShowLabel()
+    [DataRow(false, 1)]
+    [DataRow(true, 2)]
+    public void Available_ButtonsFitIn800AndShowLabel(bool largeFont, int expectedRows)
     {
-        var app = CatalogApp();
+        var painter = largeFont ? Golden.Painter() : new UiPainter(new byte[4096], 8, 16);
+        var app = CatalogApp(painter: painter);
         OpenAvailable(app);
-        var painter = Golden.Painter();
-        foreach (var button in new[] { app.upgrade!, app.install!, app.refresh!, app.cancel! })
+        UiButton[] buttons = [app.upgrade!, app.install!, app.refresh!, app.cancel!];
+        Assert.AreEqual(expectedRows, buttons.Select(button => button.Bounds.Y).Distinct().Count());
+        int catalogBottom = app.catalogList.Bounds.Y + app.catalogList.Bounds.Height;
+        int progressTop = 560 - 2 * (painter.GlyphHeight + 4) - 18;
+        foreach (var button in buttons)
         {
             Assert.IsTrue(button.Bounds.X + button.Bounds.Width <= 800, button.Label);
             Assert.IsTrue(button.Label.Length * painter.GlyphWidth <= button.Bounds.Width - 16, button.Label);
-            Assert.IsTrue(button.Bounds.Y + button.Bounds.Height <= 560, button.Label);
+            Assert.IsTrue(button.Bounds.Y >= catalogBottom, button.Label);
+            Assert.IsTrue(button.Bounds.Y + button.Bounds.Height <= progressTop, button.Label);
         }
+    }
+
+    [TestMethod]
+    public void Available_TooWideButtonStaysWithinContent()
+    {
+        const int width = 224, height = 560;
+        var app = CatalogApp();
+        OpenAvailable(app);
+        app.Draw(new PixelSurface(width, height, new int[width * height]), 0, 0, width, height, true);
+        foreach (var button in new[] { app.upgrade!, app.install!, app.refresh!, app.cancel! })
+            Assert.IsTrue(button.Bounds.X + button.Bounds.Width <= width - 16, button.Label);
     }
 
     [TestMethod]

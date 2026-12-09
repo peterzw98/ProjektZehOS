@@ -410,8 +410,8 @@ internal sealed partial class FileManagerApp : IApplication
 
     private void LoadFailed(ResultErr error)
     {
-        selectAfterLoad = null;
         if (next != null) return;
+        selectAfterLoad = null;
         status = (outcome + " " + Describe(error)).Trim();
         outcome = "";
     }
@@ -508,6 +508,7 @@ internal sealed partial class FileManagerApp : IApplication
 
     private void ShowPreview()
     {
+        ClearPreviewImage();
         preview.SetText("");
         previewWanted = false;
         // Ohne sichtbare Vorschau keine Plattenarbeit in der gemeinsamen Ereignisschleife.
@@ -685,7 +686,7 @@ internal sealed partial class FileManagerApp : IApplication
         preview.Bounds = previewWidth > 0 ? new(width - previewWidth - 8, body + header, previewWidth, bodyHeight) : default;
         bool previewShown = preview.Enabled;
         preview.Enabled = previewWidth > 0;
-        if (preview.Enabled && !previewShown) ShowPreview();
+        if (preview.Enabled != previewShown) ShowPreview();
         name.Bounds = this.naming != NameMode.None ? new(content, body + header + bodyHeight + 8, width - content - 8, bar) : default;
     }
 

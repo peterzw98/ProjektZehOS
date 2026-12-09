@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using ProjektZeh.Shared;
 using ProjektZeh.Storage;
 
 namespace ProjektZeh.Apps.FileManager;
@@ -21,13 +20,11 @@ internal sealed partial class FileManagerApp
         string title = Path.GetFileName(folder);
         string text = $"Zaehle {title} ... (Esc bricht ab)";
         // Lesen wie Laden: Esc oder ein Ordnerwechsel bricht ab, ohne dass etwas geaendert ist.
-        Request(false, text, () => Run(Work.Load, text, () => files.CountTree(folder), counted =>
+        Request(false, text, () => Run(Work.Load, text, () => files.CountTree(folder, countLinkRootAsEmpty: true), counted =>
         {
             if (next != null) return;
-            // Ein Ordner, der selbst Verknuepfung ist, liess sich vor F6 loeschen (nur der Link verschwindet): bisheriger Weg.
-            bool linkRoot = !counted.IsOK() && IsLinkRoot(counted.Status, folder);
-            if (!counted.IsOK() && !linkRoot) { LoadFailed(counted.Status); return; }
-            if (linkRoot || counted.Value == 0)
+            if (!counted.IsOK()) { LoadFailed(counted.Status); return; }
+            if (counted.Value == 0)
             {
                 // Leer: erste Stufe des bisherigen Wegs; das naechste Loeschen desselben Ordners nimmt DeleteDirectory.
                 pendingDelete = folder;
@@ -46,12 +43,6 @@ internal sealed partial class FileManagerApp
         }, LoadFailed), historyIndex, Location);
         return true;
     }
-
-    // Nur die Wurzel selbst: Eine Verknuepfung tiefer im Baum bleibt ein Fehler, der Ordner ist dann ja nicht leer.
-    // FileService.ScanTree meldet sie als "cause='Symlink' ...: <Pfad>'" mit dem Pfad ohne abschliessenden Trenner.
-    private static bool IsLinkRoot(ResultErr error, string folder) =>
-        error.Message.StartsWith("cause='Symlink'", StringComparison.Ordinal)
-        && error.Message.EndsWith(": " + Path.TrimEndingDirectorySeparator(folder) + "'", StringComparison.Ordinal);
 
     /// <summary>DeleteTree prueft Grenzen und Rechte selbst erneut; der Baum kann seit dem Zaehlen gewachsen sein.</summary>
     private void DeleteTreeConfirmed(string folder, string title)

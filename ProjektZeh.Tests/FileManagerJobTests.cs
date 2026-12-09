@@ -140,6 +140,27 @@ public sealed class FileManagerJobTests : IDisposable
     }
 
     [TestMethod, Timeout(Limit, CooperativeCancellation = true)]
+    public void NewFileSelectionSurvivesAReplacedReload()
+    {
+        var app = Start();
+        app.Draw(new PixelSurface(796, 526, new int[796 * 526]), 0, 0, 796, 526, true);
+        app.Handle(new(InputEventType.PointerDown, X: 300, Y: FirstRowY, Button: PointerButtons.Right));
+        int item = Array.IndexOf(app.MenuLabels, "Neue Datei");
+        Assert.IsTrue(item >= 0);
+        Click(app, 310, app.MenuBounds.Y + 14 + item * 36);
+
+        Hold(root, cancelled: true);
+        Key(app, PhysicalKey.Enter);
+        Assert.IsTrue(SpinWait.SpinUntil(() => { app.Update(0); return reached.IsSet; }, 5000));
+        app.LoadDirectory(root, false);
+        Release(app);
+
+        string created = In("Neue Datei.txt");
+        Assert.IsTrue(File.Exists(created));
+        Assert.AreEqual(created, app.SelectedPath);
+    }
+
+    [TestMethod, Timeout(Limit, CooperativeCancellation = true)]
     public void WhileLoadingTheOldViewStaysAndWriteActionsAreOff()
     {
         var app = Start();

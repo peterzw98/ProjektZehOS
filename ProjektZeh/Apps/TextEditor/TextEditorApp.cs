@@ -290,6 +290,8 @@ internal sealed class TextEditorApp : IApplication
         if (files.IsVirtualPath(target)) { RejectReadOnly(close); return; }
         var started = fileJob.Start("Editor: Ziel pruefen", () => FileExists(target), exists =>
         {
+            // Eine spaeter geoeffnete Schliessen-Rueckfrage entscheidet jetzt ueber den ungespeicherten Text.
+            if (closing && !close) return;
             // Ohne Ordnerliste ist offen, ob die Datei schon da ist: nichts schreiben, die Meldung zeigen.
             if (!exists.IsOK()) { status = exists.Status.Message; return; }
             if (!exists.Value) { SaveTo(target, close); return; }
