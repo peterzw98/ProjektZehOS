@@ -433,6 +433,9 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
             if (keepPrevious)
             {
                 var kept = ReadPreviousLines();
+                // Lesefehler (IO) ist kein Beweis, dass previous2 wertlos ist: nichts loeschen. Nur Parse-Schaden oder Fehlen wird ignoriert.
+                if (!kept.IsOK() && kept.Status.Message.StartsWith("previous2 nicht lesbar", StringComparison.Ordinal))
+                    return ResultErr.CreateFailure(ResultCode.Failure, kept.Status.Message + " Nichts aufgeraeumt.");
                 if (kept.IsOK()) foreach (var line in kept.Value!) keep.Add(Key(line.Id, line.Version));
             }
             lock (gate)

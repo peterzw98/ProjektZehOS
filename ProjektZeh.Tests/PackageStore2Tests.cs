@@ -910,6 +910,19 @@ public sealed class PackageStore2Tests
     }
 
     [TestMethod]
+    public void IoErrorOnPreviousFileMakesReconcileDeleteNothing()
+    {
+        var store = Store(keep: true);
+        Install(store, MuslR1);
+        Install(store, MuslR2);
+        File.WriteAllBytes(PreviousFile, new byte[PackageStore2.MaximumActiveBytes + 1]); // Lesen wirft IOException (zu gross), kein Parse-Schaden
+        var result = Store(keep: true).Reconcile();
+        Assert.IsFalse(result.IsOK());
+        Assert.IsTrue(result.Message.Contains("previous2 nicht lesbar"), result.Message);
+        CollectionAssert.AreEqual(new[] { "musl/1.2.5-r1", "musl/1.2.5-r2" }, VersionDirectories(Root));
+    }
+
+    [TestMethod]
     public void CrashDuringActivateWithPreviousKeepsOldOrNewSet() =>
         CrashAfterEveryStep(prepare: store => Install(store, MuslR1), operation: store => Install(store, MuslR2, Hello),
             oldSet: Describe(MuslR1), newSet: Describe(MuslR2, Hello), minimumSteps: 15, keep: true);
