@@ -31,7 +31,7 @@ internal sealed partial class Desktop
     private void NetworkChanged(NetworkStatus previous, NetworkStatus current) { }
 
     /// <summary>Reset (auch F4/Esc ueber Suspend): Win-Zustand, Tooltip, Kontextmenue und Verlauf.</summary>
-    private void ResetOverlays() { }
+    private void ResetOverlays() { ResetWinKey(); }
 
     /// <summary>Esc: schliesst offene Ueberlagerungen; true, wenn etwas offen war.</summary>
     private bool CloseOverlays() => false;
