@@ -439,6 +439,45 @@ public sealed class PackageService2Tests
     }
 
     [TestMethod]
+    public void RollbackRestoresPreviousChainAndUpgradeWorksAgain()
+    {
+        var store = new PackageStore2(Root, Trust, Kernel, null, keepPrevious: true);
+        InstallChain(store);
+        foreach (var pkg in new[] { MuslR2, FooR2, AppR2 }) Publish(pkg);
+        PublishCatalog(2, [MuslR2, FooR2, AppR2]);
+        var steps = new List<string>();
+        var service = new PackageService2(Root, store, Trust) { ServiceStep = steps.Add };
+        Assert.IsTrue(service.Update(Source(), CancellationToken.None).IsOK());
+        Assert.IsTrue(service.Upgrade(Source(), CancellationToken.None).IsOK());
+        Assert.AreEqual("app 2.0.0-r1 requested,libfoo 1.1.0-r1 auto,musl 1.2.5-r2 auto", Describe(store));
+        // Der fruehere Stand bleibt nach dem Upgrade liegen.
+        CollectionAssert.AreEqual(new[] { "app/1.0.0-r1", "app/2.0.0-r1", "libfoo/1.0.0-r1", "libfoo/1.1.0-r1", "musl/1.2.5-r1", "musl/1.2.5-r2" },
+            VersionDirectories(Root));
+
+        steps.Clear();
+        var rolled = service.Rollback(CancellationToken.None);
+        Assert.IsTrue(rolled.IsOK(), rolled.Status.Message);
+        CollectionAssert.AreEqual(new[] { "app 1.0.0-r1", "libfoo 1.0.0-r1", "musl 1.2.5-r1" }, rolled.Value);
+        CollectionAssert.AreEqual(new[] { "zuruecksetzen", "index", "aufraeumen" }, steps);
+        Assert.AreEqual(ChainR1, Describe(store));
+        CollectionAssert.AreEqual(new[] { "app/1.0.0-r1", "libfoo/1.0.0-r1", "musl/1.2.5-r1" }, VersionDirectories(Root));
+        var index = service.CurrentIndex();
+        Assert.IsTrue(index.IsOK(), index.Status.Message);
+        Assert.AreEqual(3, index.Value!.Packages.Length);
+
+        var again = service.Rollback(CancellationToken.None);
+        Assert.IsFalse(again.IsOK());
+        Assert.AreEqual(PackageStore2.NoPreviousMessage, again.Status.Message);
+        Assert.AreEqual(ChainR1, Describe(store));
+
+        // Nichts ist gesperrt: Das Upgrade installiert die zurueckgenommenen Versionen erneut.
+        var upgraded = service.Upgrade(Source(), CancellationToken.None);
+        Assert.IsTrue(upgraded.IsOK(), upgraded.Status.Message);
+        Assert.IsTrue(upgraded.Value!.Changed);
+        Assert.AreEqual("app 2.0.0-r1 requested,libfoo 1.1.0-r1 auto,musl 1.2.5-r2 auto", Describe(store));
+    }
+
+    [TestMethod]
     public void UpgradeSwitchesWholeChainAtOnceAndKeepsFlags()
     {
         var store = Store();

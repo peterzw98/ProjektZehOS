@@ -44,6 +44,7 @@ pkg install [--from <Verzeichnis>] <id>... aus dem Katalog installieren, samt Ab
 pkg upgrade [--from <Verzeichnis>] [<id>]  auf Katalogversionen aktualisieren (Admin)
 pkg remove <id>                            Paket aus jedem Bestand entfernen, in dem es liegt, auch ein altes Wasm-Paket (Admin)
 pkg remove --unused                        automatisch installierte Pakete ohne Nutzer entfernen (Admin)
+pkg rollback                               letzten Paketwechsel zurücknehmen, genau ein Schritt (Admin, Hintergrundauftrag)
 pkg resolve <pfad>                         Pfad im Paketindex nachschlagen (Diagnose)
 pkg cancel                                 Abbruch des laufenden Auftrags dieser Sitzung anfordern
 ```
