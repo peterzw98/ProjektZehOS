@@ -529,13 +529,23 @@ public sealed class FileServiceTests
         StringAssert.Contains(counted.Status.Message, "TreeTooLarge");
     }
 
+    // Verknuepfungen anzulegen braucht unter Windows besondere Rechte; ohne sie ist der Test nicht aussagekraeftig statt rot.
+    private static void CreateLinkOrSkip(string link, string target)
+    {
+        try { File.CreateSymbolicLink(link, target); }
+        catch (Exception exception) when (exception is UnauthorizedAccessException or IOException)
+        {
+            Assert.Inconclusive("Symlinks sind hier nicht erlaubt: " + exception.Message);
+        }
+    }
+
     [TestMethod]
     public void CountTree_WithSymlink_Fails()
     {
         string root = CreateTree();
         string outside = Path.Combine(directory, "draussen");
         Directory.CreateDirectory(outside);
-        File.CreateSymbolicLink(Path.Combine(root, "a", "link"), outside);
+        CreateLinkOrSkip(Path.Combine(root, "a", "link"), outside);
 
         var counted = files.CountTree("baum");
 
@@ -736,7 +746,7 @@ public sealed class FileServiceTests
         string outside = Path.Combine(directory, "draussen");
         Directory.CreateDirectory(outside);
         File.WriteAllText(Path.Combine(outside, "wichtig.txt"), "bleibt");
-        File.CreateSymbolicLink(Path.Combine(root, "a", "b", "link"), outside);
+        CreateLinkOrSkip(Path.Combine(root, "a", "b", "link"), outside);
 
         var deleted = files.DeleteTree("baum");
 
