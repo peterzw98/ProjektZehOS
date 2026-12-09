@@ -143,6 +143,70 @@ public sealed class TextEditorDialogTests : IDisposable
         Assert.IsFalse(editor.IsDirty);
     }
 
+    // Review F10 (P2): Speichern-und-Schliessen eines neuen Dokuments nimmt den Vorschlag neu.txt ohne Dialog, ersetzt eine vorhandene aber nur nach Rueckfrage.
+    [TestMethod]
+    public void SaveAndClose_NewDocument_ExistingSuggestion_AsksBeforeOverwrite()
+    {
+        string target = Path.Combine(directory, "neu.txt");
+        File.WriteAllText(target, "vorher");
+        var editor = Editor();
+        editor.Document.SetText("Entwurf");
+        Assert.IsFalse(editor.RequestClose());
+        Assert.IsTrue(editor.CloseConfirmationVisible);
+        Click(editor, 620, 150); // "Speichern"
+        Assert.IsTrue(editor.Overwrite.IsOpen);
+        Assert.IsFalse(editor.CloseConfirmationVisible, "die Frage liegt nicht hinter der Rueckfrage beim Schliessen");
+        Assert.IsFalse(editor.IsCloseRequested);
+        Assert.AreEqual("vorher", File.ReadAllText(target));
+        Key(editor, PhysicalKey.Escape);
+        Assert.IsFalse(editor.Overwrite.IsOpen);
+        Assert.AreEqual("vorher", File.ReadAllText(target), "Abbrechen ersetzt nichts");
+        Assert.IsTrue(editor.IsDirty);
+        Assert.IsFalse(editor.IsCloseRequested, "Abbrechen laesst das Fenster offen");
+
+        Assert.IsFalse(editor.RequestClose());
+        Click(editor, 620, 150);
+        Key(editor, PhysicalKey.Tab); // von "Abbrechen" zu "Ersetzen"
+        Key(editor, PhysicalKey.Enter);
+        Assert.AreEqual("Entwurf", File.ReadAllText(target));
+        Assert.IsFalse(editor.IsDirty);
+        Assert.IsTrue(editor.IsCloseRequested);
+    }
+
+    [TestMethod]
+    public void SaveAndClose_NewDocument_FreeSuggestion_SavesAndCloses()
+    {
+        var editor = Editor();
+        editor.Document.SetText("Entwurf");
+        Assert.IsFalse(editor.RequestClose());
+        Click(editor, 620, 150);
+        Assert.IsFalse(editor.Overwrite.IsOpen);
+        Assert.IsFalse(editor.Picker.IsOpen);
+        Assert.AreEqual("Entwurf", File.ReadAllText(Path.Combine(directory, "neu.txt")));
+        Assert.IsTrue(editor.IsCloseRequested);
+    }
+
+    // Ein Ordner gleichen Namens ist keine vorhandene Datei: keine Rueckfrage, das Schreiben scheitert mit Meldung und ersetzt nichts.
+    [TestMethod]
+    public void SaveNew_FolderWithSameName_NoOverwriteQuestion()
+    {
+        Directory.CreateDirectory(Path.Combine(directory, "ordner.txt"));
+        var editor = Editor();
+        editor.Document.SetText("x");
+        Key(editor, PhysicalKey.F2);
+        Type(editor, "ordner.txt");
+        Key(editor, PhysicalKey.Enter);
+        Assert.IsFalse(editor.Overwrite.IsOpen);
+        Assert.IsTrue(Directory.Exists(Path.Combine(directory, "ordner.txt")));
+        Assert.IsTrue(editor.IsDirty);
+    }
+
+    private static void Click(TextEditorApp editor, int x, int y)
+    {
+        editor.Handle(new(InputEventType.PointerDown, X: x, Y: y, Button: PointerButtons.Left));
+        editor.Handle(new(InputEventType.PointerUp, X: x, Y: y, Button: PointerButtons.Left));
+    }
+
     [TestMethod]
     public void SaveWithChangedPath_SavesDirectly()
     {

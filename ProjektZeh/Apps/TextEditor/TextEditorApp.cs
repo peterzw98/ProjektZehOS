@@ -279,23 +279,51 @@ internal sealed class TextEditorApp : IApplication
     private void SaveDialog()
     {
         var (folder, name) = SplitPath();
-        picker.Open(folder, true, name, null, chosen =>
-        {
-            // Ein Ordner gleichen Namens gilt nicht als vorhanden; das Schreiben lehnt ihn dann mit der Meldung des FileService ab.
-            var started = fileJob.Start("Editor: Ziel pruefen", () => files.GetFileSize(chosen).IsOK(), exists =>
-            {
-                if (!exists) { SaveTo(chosen); return; }
-                overwrite.Ask("Datei ersetzen?", Path.GetFileName(chosen) + " ist schon vorhanden. Ersetzen?", "Ersetzen", () => SaveTo(chosen), danger: true);
-            }, error => status = error.Message);
-            if (!started.IsOK()) status = started.Message;
-        });
+        picker.Open(folder, true, name, null, chosen => SaveChecked(chosen, false));
     }
 
-    private void SaveTo(string target)
+    /// <summary>Speichert unter target; liegt dort schon eine Datei, erst nach Rueckfrage. Die Pruefung laeuft als Auftrag.</summary>
+    private void SaveChecked(string target, bool close)
+    {
+        var started = fileJob.Start("Editor: Ziel pruefen", () => FileExists(target), exists =>
+        {
+            // Ohne Ordnerliste ist offen, ob die Datei schon da ist: nichts schreiben, die Meldung zeigen.
+            if (!exists.IsOK()) { status = exists.Status.Message; return; }
+            if (!exists.Value) { SaveTo(target, close); return; }
+            // Die Rueckfrage beim Schliessen deckte die Frage sonst zu; "Abbrechen" laesst das Fenster offen und den Text ungespeichert.
+            closing = false;
+            overwrite.Ask("Datei ersetzen?", Path.GetFileName(target) + " ist schon vorhanden. Ersetzen?", "Ersetzen", () => SaveTo(target, close), danger: true);
+        }, error => status = error.Message);
+        if (!started.IsOK()) status = started.Message;
+    }
+
+    /// <summary>Ob im Ordner von target eine Datei dieses Namens steht, aus der Ordnerliste (F10-Review): Ein Fehler von GetFileSize
+    /// unterscheidet nicht zwischen fehlend und unlesbar, im Gast meldet es fuer eine fehlende Datei "verweigert" (D8).
+    /// Ein Ordner gleichen Namens zaehlt nicht; das Schreiben lehnt ihn mit der Meldung des FileService ab.
+    /// Namen ohne Gross-/Kleinschreibung wie auf FAT; auf ext2 fragt das bei reinem Schreibunterschied vorsichtshalber nach.</summary>
+    private ResultObject<bool> FileExists(string target)
+    {
+        // Nur Zeichenketten wie SplitPath: ResolvePath fragt den Pfadwaechter, und der meldet fuer eine fehlende Datei im Gast "Pfadkomponente fehlt".
+        string full;
+        try { full = Path.GetFullPath(target, files.CurrentDirectory); }
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+        { return ResultObjectFactory.CreateFailure<bool>(ResultCode.InvalidArgument, exception.Message); }
+        string? folder = Path.GetDirectoryName(full);
+        string name = Path.GetFileName(full);
+        if (string.IsNullOrEmpty(folder) || name.Length == 0) return ResultObjectFactory.CreateSuccess(false);
+        var listed = files.ListDirectory(folder);
+        if (!listed.IsOK()) return ResultObjectFactory.CreateFailure<bool>(listed.Status);
+        foreach (var entry in listed.Value!)
+            if (!entry.IsDirectory && string.Equals(Path.GetFileName(entry.Path), name, StringComparison.OrdinalIgnoreCase))
+                return ResultObjectFactory.CreateSuccess(true);
+        return ResultObjectFactory.CreateSuccess(false);
+    }
+
+    private void SaveTo(string target, bool close = false)
     {
         path.SetText(target);
         suggestedPath = null;
-        Save();
+        Save(close);
     }
 
     private void New()
@@ -313,11 +341,12 @@ internal sealed class TextEditorApp : IApplication
     private void Save(bool close = false)
     {
         if (RejectWhileBusy()) return;
-        // Neue Datei mit unveraendertem Vorschlag: erst Ort und Namen waehlen (F10). Beim Speichern-und-Schliessen bleibt der direkte Weg,
-        // damit die Rueckfrage beim Schliessen nicht hinter einem Dialog haengt.
-        if (!close && suggestedPath != null && string.Equals(path.Text, suggestedPath, StringComparison.Ordinal))
+        // Neue Datei mit unveraendertem Vorschlag: erst Ort und Namen waehlen (F10). Beim Speichern-und-Schliessen bleibt der Vorschlag,
+        // damit die Rueckfrage beim Schliessen nicht hinter einem Dialog haengt; eine vorhandene Datei ersetzt auch er nur nach Rueckfrage.
+        if (suggestedPath != null && string.Equals(path.Text, suggestedPath, StringComparison.Ordinal))
         {
-            SaveDialog();
+            if (close) SaveChecked(path.Text, true);
+            else SaveDialog();
             return;
         }
         // Auf der Schleife festhalten: Waehrend des Speicherns darf weitergetippt werden.
