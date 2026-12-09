@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Net.Sockets;
+using Cosmos.Kernel.Plugs.System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using Cosmos.Build.API.Attributes;
 using Cosmos.Kernel.System.Diagnostics;
@@ -14,15 +15,15 @@ public static class IPAddressPlug
     public const int IPv6AddressBytes = 16;
 
     // Store address data per instance (public for cross-assembly access when patched)
-    public static readonly Dictionary<int, uint> _addresses = [];
+    public static readonly Dictionary<nint, uint> _addresses = [];
 
     // Use object memory address as unique ID (RuntimeHelpers.GetHashCode not available in bare metal)
-    public static unsafe int GetId(IPAddress aThis) => (int)*(nint*)Unsafe.AsPointer(ref aThis);
+    public static nint GetId(IPAddress aThis) => SocketKey.Of(aThis);
 
     [PlugMember(".ctor")]
     public static void Ctor(IPAddress aThis, long address)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         _addresses[id] = (uint)address;
     }
 
@@ -41,7 +42,7 @@ public static class IPAddressPlug
     [PlugMember(".ctor")]
     public static void Ctor(IPAddress aThis, byte[] address)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         if (address.Length == IPv4AddressBytes)
         {
             _addresses[id] = (uint)((address[0] << 0) | (address[1] << 8) | (address[2] << 16) | (address[3] << 24));
@@ -67,7 +68,7 @@ public static class IPAddressPlug
     [PlugMember]
     public static byte[] GetAddressBytes(IPAddress aThis)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         uint addr = _addresses.TryGetValue(id, out uint a) ? a : 0;
         return
         [
@@ -81,7 +82,7 @@ public static class IPAddressPlug
     [PlugMember]
     public static string ToString(IPAddress aThis)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         uint addr = _addresses.TryGetValue(id, out uint a) ? a : 0;
         // Use simple string concatenation with manual byte conversion to avoid resource loading
         return ByteToString((byte)(addr & 0xFF)) + "." +
@@ -178,7 +179,7 @@ public static class IPAddressPlug
     // Helper to get raw address value (public for cross-assembly access)
     public static uint GetAddress(IPAddress aThis)
     {
-        int id = GetId(aThis);
+        nint id = GetId(aThis);
         return _addresses.TryGetValue(id, out uint a) ? a : 0;
     }
 }
