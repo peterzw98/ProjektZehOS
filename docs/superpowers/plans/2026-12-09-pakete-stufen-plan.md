@@ -202,17 +202,17 @@ Start „Es laeuft schon ein Programm“).
 | E16 | Audio-Mischer als Prozess | zurückgestellt | S1 ruht |
 | E17 | Terminal im Paket-Desktop | Kernelshell über die Dienstschnittstelle ist Pflicht für Tor GD; natives Terminal (S3) zusätzlich | L3e, D3e |
 | E6 | Prozesse | **ein Prozess je App** (gegen die Empfehlung „ein Prozess“) | siehe Phase D, Abschnitt „Folgen von E6“; N1 misst Speicher und Threads je Prozess |
+| E2 | Schlüssel für Kernelpakete | der bisherige Kernelupdate-Schlüssel, getrennt vom Paketschlüssel | K3 |
+| E4 | Systemdienste | Gerät mit Nachrichten und Versionsfeld, keine neuen Syscalls | L3-0, L3a |
+| E5 | Fenster fremder Programme | zuerst vermittelt der Kernel (A); das Protokoll zwischen Prozessen (B) ist das spätere Ziel | L1f ohne IPC zwischen Läufen, L4c; L4c so schneiden, dass die Vermittlung ersetzbar bleibt; B bekommt nach Stufe 1 einen eigenen Plan |
 | – | Zerlegung von `CosmosLinuxRun.cs` gegenüber Ladybird | erst offene Ladybird-Branches mergen, dann L0 | L0 braucht einen Termin vom Lead der Ladybird-Arbeit |
 
 ### Noch offen
 
-| Nr. | Frage | Stand | Entscheidet | Blockiert |
-| --- | --- | --- | --- | --- |
-| E2 | Schlüssel für Kernelpakete: Paketschlüssel oder Updateschlüssel? | nicht beantwortet; Empfehlung: Updateschlüssel behalten und getrennt lassen | Peter | K3 |
-| E4 | Systemdienste: Gerät mit Nachrichten (A) oder neue Syscalls (C)? | Peter schwankt zwischen A und C; Empfehlung A: Syscalls außerhalb der Linux-Nummern kennt musl nicht, jede Operation erweitert die ABI dauerhaft, und ein Gerät mit Versionsfeld lässt sich im Hosttest prüfen | Peter | L3-0 |
-| E5 | Fenster fremder Programme: Kernel vermittelt (A) oder Protokoll zwischen Prozessen (B)? | Peter neigt zu B als langfristig besser; Empfehlung: mit A beginnen, B als späteren Schritt offenhalten (Begründung unten) | Peter | L1f, L4c |
+Keine Entscheidung blockiert mehr einen Block. Zu bestätigen bleibt nur die Lesart von E15 („im Installer wählbar“ statt „immer dabei“), spätestens
+bei D6. Tor GK kann E1 noch einmal öffnen.
 
-Zu E5: B ist der Aufbau von Wayland und hält den Kernel auf Dauer kleiner. Es braucht aber IPC zwischen Läufen (Sockets, Dateiübergabe und geteilten
+Begründung zu E5: B ist der Aufbau von Wayland und hält den Kernel auf Dauer kleiner. Es braucht aber IPC zwischen Läufen (Sockets, Dateiübergabe und geteilten
 Speicher über Laufgrenzen, samt Regeln, wer mit wem reden darf), und alle vorhandenen Pakete (SDL3, Ladybird, Doom, `libzehos`) müssten auf das
 neue Protokoll oder eine Übersetzungsschicht umziehen. A ist nicht langsamer, wenn der Kernel die Bildpuffer in den Compositor abbildet statt
 kopiert. A verbaut B nicht: Die Vermittlung in L4c lässt sich später durch ein Protokoll zwischen Prozessen ersetzen, ohne dass D2 neu geschrieben
