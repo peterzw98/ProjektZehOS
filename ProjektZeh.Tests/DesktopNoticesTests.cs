@@ -18,6 +18,16 @@ public sealed class DesktopNoticesTests
     private static DesktopNotices Create() => new(Golden.Painter(), () => now);
 
     [TestMethod]
+    public void Lines_BreakAtSpaces_LongWordCut()
+    {
+        // DE: im Gast brach "Es sind schon acht Fenster offen ..." mitten im Wort um ("Fe|nster").
+        CollectionAssert.AreEqual(new[] { "Es sind schon acht", "Fenster offen. Bitte", "zuerst eines", "schliessen." },
+            DesktopNotices.Lines("Es sind schon acht Fenster offen. Bitte zuerst eines schliessen.", 21));
+        CollectionAssert.AreEqual(new[] { "abcdef", "gh ij" }, DesktopNotices.Lines("abcdefgh ij", 6));
+        CollectionAssert.AreEqual(new[] { "" }, DesktopNotices.Lines("", 6));
+    }
+
+    [TestMethod]
     public void Add_ShowsImmediately_HidesAfter5s()
     {
         var notices = Create();

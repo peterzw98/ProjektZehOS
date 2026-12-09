@@ -111,11 +111,28 @@ internal sealed class DesktopNotices
             bottom = top - 8;
         }
         if (current is not { } notice) return;
-        int lines = Math.Max(1, (notice.Text.Length + perLine - 1) / perLine), height2 = lines * painter.GlyphHeight + 24;
+        var lines = Lines(notice.Text, perLine);
+        int height2 = lines.Count * painter.GlyphHeight + 24;
         int noticeTop = Math.Max(0, bottom - height2);
         UiPainter.RoundFrame(surface, left, noticeTop, BoxWidth, height2, 10, 1, notice.Error ? UiPainter.Danger : UiPainter.Border, UiPainter.Background);
-        for (int line = 0; line < lines; line++)
-            painter.Text(surface, notice.Text.AsSpan(line * perLine, Math.Min(perLine, notice.Text.Length - line * perLine)),
-                left + Pad, noticeTop + Pad + line * painter.GlyphHeight, BoxWidth - 2 * Pad);
+        for (int line = 0; line < lines.Count; line++)
+            painter.Text(surface, lines[line], left + Pad, noticeTop + Pad + line * painter.GlyphHeight, BoxWidth - 2 * Pad);
+    }
+
+    /// <summary>Bricht an Leerzeichen um; ein Wort laenger als eine Zeile wird hart geteilt.</summary>
+    internal static List<string> Lines(string text, int perLine)
+    {
+        perLine = Math.Max(1, perLine);
+        var result = new List<string>();
+        string rest = text;
+        while (rest.Length > perLine)
+        {
+            int cut = rest.LastIndexOf(' ', perLine);
+            if (cut <= 0) cut = perLine;
+            result.Add(rest[..cut]);
+            rest = rest[cut..].TrimStart();
+        }
+        result.Add(rest);
+        return result;
     }
 }
