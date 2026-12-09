@@ -10,6 +10,8 @@ internal sealed partial class Desktop
     // Eigene Instanz: Das Startmenue-Popup gehoert dem Startmenue und wird von dessen Zustand mitgeschlossen.
     private UiPopupMenu? contextMenu;
 
+    internal bool VolumeOpen => volumeOpen;
+    internal bool HistoryOpen => notices.IsHistoryOpen;
     internal bool ContextOpen => contextMenu?.IsOpen == true;
     internal UiRect ContextBounds => contextMenu?.Bounds ?? default;
 
