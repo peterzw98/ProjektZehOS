@@ -85,4 +85,96 @@ public sealed class DesktopContextMenuTests
         Assert.IsFalse(scenario.Desktop.ContextOpen);
         Assert.IsNotNull(scenario.Desktop.Windows.ActiveWindow);
     }
+
+    // Zeile n (0-basiert) des offenen Kontextmenues; Zeilenhoehe wie UiPopupMenu (Glyphenhoehe + 20, Rand 4).
+    private static void ClickRow(DesktopScenario scenario, int row)
+    {
+        var b = scenario.Desktop.ContextBounds;
+        scenario.Click(b.X + 20, b.Y + 4 + row * (Golden.Font().Height + 20) + 10);
+    }
+
+    [TestMethod]
+    public void RightClick_IconUnderWindow_GoesToWindow()
+    {
+        using var scenario = new DesktopScenario();
+        scenario.Desktop.OpenTerminal();
+        var window = scenario.Desktop.Windows.ActiveWindow!;
+        scenario.RightClick(window.X + 20, window.Y + 20);
+        Assert.IsFalse(scenario.Desktop.ContextOpen);
+    }
+
+    [TestMethod]
+    public void RightClick_Icon_Remove_UpdatesShortcuts()
+    {
+        using var scenario = new DesktopScenario();
+        scenario.RightClick(30, 30);
+        Assert.IsTrue(scenario.Desktop.ContextOpen);
+        ClickRow(scenario, 1);
+        Assert.IsFalse(scenario.Desktop.ContextOpen);
+        CollectionAssert.DoesNotContain(scenario.Desktop.Preferences.Settings.Shortcuts!, "Terminal");
+    }
+
+    [TestMethod]
+    public void RightClick_TaskButton_Close_AsksEditorWithDraft()
+    {
+        using var scenario = new DesktopScenario();
+        Assert.IsTrue(scenario.Desktop.OpenEditor());
+        var window = scenario.Desktop.Windows.ActiveWindow!;
+        var editor = (Apps.TextEditor.TextEditorApp)window.Application;
+        for (int tab = 0; tab < 4; tab++) scenario.Key(PhysicalKey.Tab);
+        scenario.Text("x");
+        Assert.IsTrue(editor.IsDirty);
+        var task = scenario.Desktop.TaskBounds(0);
+        scenario.RightClick(task.X + 4, task.Y + 4);
+        ClickRow(scenario, 1);
+        Assert.IsTrue(editor.CloseConfirmationVisible);
+        Assert.AreEqual(1, scenario.Desktop.Windows.Count);
+    }
+
+    [TestMethod]
+    public void RightClick_TaskButton_Minimize_InactiveWindow_MinimizesIt()
+    {
+        using var scenario = new DesktopScenario();
+        scenario.Desktop.OpenTerminal();
+        var first = scenario.Desktop.Windows.ActiveWindow!;
+        scenario.Desktop.OpenFiles();
+        Assert.AreNotSame(first, scenario.Desktop.Windows.ActiveWindow);
+        var task = scenario.Desktop.TaskBounds(0);
+        scenario.RightClick(task.X + 4, task.Y + 4);
+        ClickRow(scenario, 0);
+        Assert.IsTrue(first.IsMinimized);
+    }
+
+    [TestMethod]
+    public void RightClick_MinimizedTask_OffersRestore()
+    {
+        using var scenario = new DesktopScenario();
+        scenario.Desktop.OpenTerminal();
+        var window = scenario.Desktop.Windows.ActiveWindow!;
+        scenario.Desktop.Windows.Minimize(window);
+        scenario.Frame();
+        var task = scenario.Desktop.TaskBounds(0);
+        scenario.RightClick(task.X + 4, task.Y + 4);
+        ClickRow(scenario, 0);
+        Assert.IsFalse(window.IsMinimized);
+    }
+
+    [TestMethod]
+    public void HandleEscape_ClosesContextMenu_StaysOnDesktop()
+    {
+        using var scenario = new DesktopScenario();
+        scenario.RightClick(300, 300);
+        Assert.IsTrue(scenario.Escape());
+        Assert.IsFalse(scenario.Desktop.ContextOpen);
+        Assert.IsTrue(scenario.Escape() == false, "Zweites Esc ohne Menue wechselt zur Textshell.");
+    }
+
+    [TestMethod]
+    public void AltTab_ClosesContextMenu()
+    {
+        using var scenario = new DesktopScenario();
+        scenario.RightClick(300, 300);
+        scenario.Chord(PhysicalKey.Alt, PhysicalKey.Tab);
+        Assert.IsFalse(scenario.Desktop.ContextOpen);
+    }
 }
