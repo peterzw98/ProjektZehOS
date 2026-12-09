@@ -67,7 +67,7 @@ internal sealed class CosmosNetworkService : INetworkService
         bool configured = config != null && !config.Address.Equals(Address4.Zero);
         var servers = DnsConfig.Nameservers;
         string[] dns = new string[servers.Count];
-        for (int i = 0; i < dns.Length; i++) dns[i] = servers[i].ToString();
+        for (int i = 0; i < dns.Length; i++) dns[i] = $"{servers[i]}";
         var read = new NetworkDetails($"{adapter.Name}", $"{adapter.MacAddress}",
             configured ? config!.Address.ToString() : null, configured ? config!.SubnetMask.ToString() : null,
             configured ? config!.DefaultGateway.ToString() : null, dns);
