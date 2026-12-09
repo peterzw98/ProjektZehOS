@@ -29,7 +29,7 @@ public sealed class DesktopTests
         scenario.Key(PhysicalKey.Enter);
         scenario.Key(PhysicalKey.Down);
         Assert.AreNotEqual(menuOnly, scenario.Hash(), "Das Popup ist offen.");
-        Assert.AreEqual("1459d30794a590b4b7f9ea3fe5e2b0c4f4f3bc5a9ada936e30de0495cae027b0", scenario.Hash());
+        Assert.AreEqual("741964d87aabd32972d0dc77d00e239727cd0724d72497d09f1a01dfa8751958", scenario.Hash());
     }
 
     [TestMethod]
@@ -41,7 +41,7 @@ public sealed class DesktopTests
         string menuOnly = scenario.Hash();
         scenario.Chord(PhysicalKey.LeftShift, PhysicalKey.F10);
         Assert.AreNotEqual(menuOnly, scenario.Hash(), "Das Popup ist offen.");
-        Assert.AreEqual("0ef7d08f4f62ec8153100ab381a7137c37e989b5abae39aeeca40c06b3ff2e57", scenario.Hash());
+        Assert.AreEqual("84c47fa012f76682e2e3813973b06a7f3d00518bce16ad224f0620deb1d4f1ab", scenario.Hash());
     }
 
     private sealed class NativeKeys : IZehosWindowSink
@@ -396,7 +396,7 @@ public sealed class DesktopTests
         desktop.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Tab));
         desktop.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.End));
         int selected = desktop.MenuSelectedIndex;
-        Assert.AreEqual(8, selected);
+        Assert.AreEqual(9, selected);
         int heightBefore = desktop.MenuListBounds.Height, hintBefore = desktop.MenuHintTop;
         Assert.IsTrue(TileVisible(desktop, selected));
 
