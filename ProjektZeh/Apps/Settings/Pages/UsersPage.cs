@@ -210,11 +210,16 @@ internal sealed class UsersPage : SettingsPageShell
     {
         int row = painter.GlyphHeight + 8, label = painter.GlyphHeight + 4, gap = 12;
         int button = Math.Max(1, Math.Min((area.Width - 2 * gap) / 3, 16 * painter.GlyphWidth + 24));
+        // "Rolle aendern" ist die laengste Beschriftung: bei schmalem Fenster (1024 x 768) bekommt dieser Knopf seine Breite,
+        // die beiden kuerzeren teilen sich den Rest (SE-Gastbefund).
+        int roleWidth = Math.Max(button, role.Label.Length * painter.GlyphWidth + 32);
+        roleWidth = Math.Max(1, Math.Min(roleWidth, area.Width - 2 * gap - 2));
+        if (2 * (button + gap) + roleWidth > area.Width) button = Math.Max(1, (area.Width - 2 * gap - roleWidth) / 2);
         int buttons = area.Y + area.Height - row;
         list.Bounds = new(area.X, area.Y, area.Width, Math.Max(row, buttons - gap - area.Y));
         create.Bounds = new(area.X, buttons, button, row);
         delete.Bounds = new(area.X + button + gap, buttons, button, row);
-        role.Bounds = new(area.X + 2 * (button + gap), buttons, button, row);
+        role.Bounds = new(area.X + 2 * (button + gap), buttons, roleWidth, row);
 
         int wide = Math.Min(area.Width, 480);
         int y = area.Y + label;
