@@ -80,7 +80,6 @@ internal static unsafe partial class CosmosLinuxRun
             + (UserPageTable.TotalPages * AddressSpaceMap.PageSize >> 20).ToString() + " MiB, Grenze je Prozess " + (ProcessMaxBytes >> 20).ToString() + " MiB");
     }
 
-    /// <summary>Trägt den Thread in <see cref="Running.Threads"/> ein (alle Prozesse des Laufs zusammen); false, wenn voll oder abgebrochen.</summary>
     /// <summary>
     /// V43b (laser risk1 P2): Seiten des Kernelstapels eines neuen Threads (<see cref="Cosmos.Kernel.Core.Scheduler.SchedulerThread.DefaultStackSize"/>,
     /// 256 KiB). Er kommt nicht über <see cref="UserPageTable.AllocateFrame"/> und darf die Reserve deshalb nehmen; 256 Threads wären 64 MiB.

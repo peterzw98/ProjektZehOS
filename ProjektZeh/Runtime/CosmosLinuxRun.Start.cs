@@ -204,10 +204,6 @@ internal static unsafe partial class CosmosLinuxRun
         }
     }
 
-    /// <summary>
-    /// Startet das Programm als Vordergrundprogramm der Shell und kehrt sofort zurück. Das Ende meldet der Programmthread selbst
-    /// (Statuszeile in der Sitzung, LINUXRUN END im seriellen Protokoll).
-    /// </summary>
     /// <summary>V26: argv[0] als Pfad im Prozess (relativ zum Start-Arbeitsverzeichnis); null ohne Programmpfad in der Wurzel.</summary>
     private static string? StartPathOf(string[] argv, string? cwd, string? exePath)
     {
@@ -219,6 +215,10 @@ internal static unsafe partial class CosmosLinuxRun
         return LinuxPath.Normalize(argv[0][0] == '/' ? argv[0] : (cwd ?? "/") + "/" + argv[0]);
     }
 
+    /// <summary>
+    /// Startet das Programm als Vordergrundprogramm der Shell und kehrt sofort zurück. Das Ende meldet der Programmthread selbst
+    /// (Statuszeile in der Sitzung, LINUXRUN END im seriellen Protokoll).
+    /// </summary>
     private static ResultErr StartForeground(byte[] elf, string[] arguments, string[] envp, ShellService shell, string? root, string? exePath,
         ILinuxFileStore? store = null, IDisposable? lease = null, HomeGrant? home = null)
     {
