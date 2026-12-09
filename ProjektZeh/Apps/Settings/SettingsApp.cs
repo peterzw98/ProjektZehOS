@@ -99,7 +99,12 @@ internal sealed class SettingsApp : IApplication
 
     // Eine laufende Update-Installation laesst sich nicht abbrechen: Schliessen, Abmelden und Herunterfahren fragen vorher (G1).
     public bool HasUnsavedWork => PageOf<UpdatesPage>().Installing;
-    public bool RequestClose() => PageOf<UpdatesPage>().RequestClose();
+    // Die Meldung zeichnet nur die aktive Seite: bei laufender Installation vorher auf Updates wechseln, sonst bleibt die Sperre stumm.
+    public bool RequestClose()
+    {
+        if (HasUnsavedWork) Select(PageOf<UpdatesPage>().Id);
+        return PageOf<UpdatesPage>().RequestClose();
+    }
 
     public void Update(long milliseconds)
     {
