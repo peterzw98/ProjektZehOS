@@ -508,6 +508,54 @@ public sealed class PackageService2Tests
     }
 
     [TestMethod]
+    public void LowSpaceDropsPreviousStateOnceAndRetries()
+    {
+        var store = new PackageStore2(Root, Trust, Kernel, null, keepPrevious: true);
+        // Derselbe Dienst begleitet den ganzen Test: Sein Index haelt sonst die erste Version fest.
+        var plain = InstallChain(store);
+        // Zweiter Stand, damit ein frueherer Stand existiert: musl r2.
+        Publish(MuslR2);
+        PublishCatalog(2, [MuslR2, FooR1, AppR1]);
+        Assert.IsTrue(plain.Update(Source(), CancellationToken.None).IsOK());
+        Assert.IsTrue(plain.Upgrade(Source(), CancellationToken.None).IsOK());
+        string previous = Path.Combine(Root, "v2", "previous2");
+        Assert.IsTrue(File.Exists(previous));
+        CollectionAssert.Contains(VersionDirectories(Root), "musl/1.2.5-r1");
+
+        foreach (var pkg in new[] { FooR2, AppR2 }) Publish(pkg);
+        PublishCatalog(3, [MuslR2, FooR2, AppR2]);
+        Assert.IsTrue(plain.Update(Source(), CancellationToken.None).IsOK());
+
+        // Erste Abfrage meldet zu wenig, jede weitere genug: Der Auftrag muss den frueheren Stand verwerfen und dann gelingen.
+        int asked = 0;
+        var steps = new List<string>();
+        var progress = new List<string>();
+        var service = new PackageService2(Root, store, Trust,
+            () => ResultObjectFactory.CreateSuccess(asked++ == 0 ? 0L : long.MaxValue)) { ServiceStep = steps.Add };
+        var upgraded = service.Upgrade(Source(), CancellationToken.None, value => progress.Add(value.Phase + ": " + value.Path));
+        Assert.IsTrue(upgraded.IsOK(), upgraded.Status.Message);
+        Assert.AreEqual(2, asked);
+        CollectionAssert.AreEqual(new[] { "frueheren Stand verwerfen", "aufraeumen" }, steps.Take(2).ToArray());
+        CollectionAssert.Contains(progress, "Platz schaffen: frueherer Paketstand verworfen");
+        Assert.IsFalse(VersionDirectories(Root).Contains("musl/1.2.5-r1"), "Die Versionen des verworfenen Stands sind entfernt.");
+        Assert.AreEqual("app 2.0.0-r1 requested,libfoo 1.1.0-r1 auto,musl 1.2.5-r2 auto", Describe(store));
+        // Activate hat wieder einen frueheren Stand geschrieben: Das Upgrade laesst sich zuruecknehmen.
+        Assert.IsTrue(File.Exists(previous));
+
+        // Kein frueherer Stand und zu wenig Platz: Fehler wie bisher, ohne Zusatz.
+        Assert.IsTrue(store.DropPrevious().Value);
+        Assert.IsFalse(store.DropPrevious().Value, "Zweites Verwerfen findet nichts.");
+        Publish(MuslR1 with { Version = "1.2.5-r3" });
+        PublishCatalog(4, [MuslR1 with { Version = "1.2.5-r3" }, FooR2, AppR2]);
+        var tight = Service(store, () => ResultObjectFactory.CreateSuccess(0L));
+        Assert.IsTrue(tight.Update(Source(), CancellationToken.None).IsOK());
+        var refused = tight.Upgrade(Source(), CancellationToken.None);
+        Assert.IsFalse(refused.IsOK());
+        StringAssert.Contains(refused.Status.Message, "Zu wenig Platz");
+        Assert.IsFalse(refused.Status.Message.Contains("schon verworfen", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
     public void FullDiskIsDetectedBeforeStagingAndDuringStaging()
     {
         var store = Store();

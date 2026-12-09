@@ -526,7 +526,18 @@ internal sealed class PackageService2(string root, PackageStore2 store, PackageT
         if (entries.Length == 0 && !flagged) return ResultObjectFactory.CreateSuccess(new PackageChange2([], [], false));
 
         var space = CheckSpace(entries);
-        if (!space.IsOK()) return ResultObjectFactory.CreateFailure<PackageChange2>(space);
+        if (!space.IsOK())
+        {
+            // P2d: Der fruehere Stand (pkg rollback) belegt Platz. Reicht es sonst nicht, wird er verworfen und neu gerechnet.
+            var dropped = store.DropPrevious();
+            if (!dropped.IsOK() || !dropped.Value) return ResultObjectFactory.CreateFailure<PackageChange2>(space);
+            Step("frueheren Stand verwerfen"); // erst jetzt: ohne früheren Stand läuft der Schritt nicht (Tabelle oben)
+            progress?.Invoke(new PackageProgress("Platz schaffen", "frueherer Paketstand verworfen", 0, 0));
+            CollectBegun();
+            space = CheckSpace(entries);
+            if (!space.IsOK())
+                return Fail(space.Code, space.Message + " Der fruehere Paketstand wurde dafuer schon verworfen.");
+        }
         foreach (var entry in entries)
         {
             cancellation.ThrowIfCancellationRequested();
