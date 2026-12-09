@@ -60,6 +60,7 @@ internal sealed record BootSlots(char Active, string? VersionA, string? VersionB
         char? trialSlot = trial == "none" ? null : trial[0];
         var slots = new BootSlots(active[0], versionA, versionB, trialSlot, left, versionRejected);
         if (slots.VersionOf(slots.Active) == null) return Invalid("aktiver Platz ist leer");
+        if (trialSlot == slots.Active) return Invalid("trial darf nicht active sein");
         if (trialSlot is { } probe ? slots.VersionOf(probe) == null : left != 0) return Invalid("trial und tries passen nicht");
         return ResultObjectFactory.CreateSuccess(slots);
     }
