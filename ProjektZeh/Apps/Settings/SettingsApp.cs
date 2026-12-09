@@ -97,6 +97,10 @@ internal sealed class SettingsApp : IApplication
 
     public void Start() { }
 
+    // Eine laufende Update-Installation laesst sich nicht abbrechen: Schliessen, Abmelden und Herunterfahren fragen vorher (G1).
+    public bool HasUnsavedWork => PageOf<UpdatesPage>().Installing;
+    public bool RequestClose() => PageOf<UpdatesPage>().RequestClose();
+
     public void Update(long milliseconds)
     {
         foreach (var item in all) item.Update(milliseconds);

@@ -6,6 +6,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ProjektZeh.Apps.Settings;
 using ProjektZeh.Graphics;
 using ProjektZeh.Input;
+using ProjektZeh.Scheduling;
 using ProjektZeh.Security;
 using ProjektZeh.Shared;
 using ProjektZeh.Shell;
@@ -172,6 +173,41 @@ public sealed class UpdatesPageTests
         Assert.IsFalse(page.check.Enabled);
         Assert.IsFalse(page.install.Enabled);
         Assert.AreEqual(0, power.Count);
+        Assert.IsFalse(app.HasUnsavedWork, "nach der Installation wieder schliessbar");
+        Assert.IsTrue(app.RequestClose());
+    }
+
+    [TestMethod]
+    public void RequestClose_BeforeAndAfterInstall_Allowed()
+    {
+        var app = App(Services(admin));
+        var page = Checked(app);
+        Assert.IsTrue(app.RequestClose());
+        Click(app, page.install);
+        Confirm(app);
+        Assert.IsFalse(page.Installing);
+    }
+
+    [TestMethod]
+    public void RequestClose_WhileInstalling_Blocked_UntilDone()
+    {
+        var tasks = new BackgroundTaskService();
+        var app = App(Services(admin) with { Tasks = tasks });
+        var page = Checked(app);
+        Assert.IsTrue(System.Threading.SpinWait.SpinUntil(() => { app.Update(0); Draw(app); return page.install.Enabled; }, 5000));
+        using var gate = new System.Threading.ManualResetEvent(false);
+        source.During = () => gate.WaitOne(5000);
+        Click(app, page.install);
+        Confirm(app);
+        Assert.IsTrue(page.Installing);
+        Assert.IsTrue(app.HasUnsavedWork);
+        Assert.IsFalse(app.RequestClose());
+        StringAssert.Contains(page.Status, "Bitte warten");
+        Assert.IsTrue(page.StatusIsError);
+        gate.Set();
+        Assert.IsTrue(System.Threading.SpinWait.SpinUntil(() => { app.Update(0); return !page.Installing; }, 5000));
+        Assert.IsFalse(app.HasUnsavedWork);
+        Assert.IsTrue(app.RequestClose());
     }
 
     [TestMethod]

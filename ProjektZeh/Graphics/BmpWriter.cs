@@ -1,5 +1,6 @@
 using System;
 using System.Buffers.Binary;
+using ProjektZeh.Shared;
 
 namespace ProjektZeh.Graphics;
 
@@ -8,14 +9,17 @@ internal static class BmpWriter
 {
     /// <summary>
     /// 24-Bit-BMP ohne Kompression, Zeilen von unten nach oben, auf 4 Byte aufgefuellt; pixels als 0xAARRGGBB in Zeilenreihenfolge von oben.
+    /// Null, wenn der Heap keinen Puffer liefert.
     /// </summary>
-    public static byte[] Encode(ReadOnlySpan<int> pixels, int width, int height)
+    public static byte[]? Encode(ReadOnlySpan<int> pixels, int width, int height)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
         if (pixels.Length < (long)width * height) throw new ArgumentException("Zu wenige Pixel.", nameof(pixels));
         int stride = (width * 3 + 3) & ~3;
-        var data = new byte[54 + stride * height];
+        // Cosmos liefert bei erschoepftem Heap null statt OutOfMemoryException: null heisst "zu wenig Speicher".
+        var data = BufferAllocation.TryAllocate(54 + stride * height);
+        if (data is null) return null;
         data[0] = (byte)'B';
         data[1] = (byte)'M';
         BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(2), data.Length);

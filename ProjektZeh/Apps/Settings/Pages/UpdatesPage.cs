@@ -26,7 +26,7 @@ internal sealed class UpdatesPage : SettingsPage
     private string source = "";
     private bool filled;
     private UpdateManifest? found;
-    private bool installed;
+    private bool installed, installing;
     private string statusText = "";
     private bool statusError;
 
@@ -51,6 +51,16 @@ internal sealed class UpdatesPage : SettingsPage
     public override bool CapturesEscape => confirm.IsOpen;
     internal bool IsBusy => job.IsBusy;
     internal bool ConfirmOpen => confirm.IsOpen;
+
+    /// <summary>true, solange die Installation laeuft; sie laesst sich nicht abbrechen, das Fenster bleibt dann offen.</summary>
+    internal bool Installing => installing;
+
+    internal bool RequestClose()
+    {
+        if (!installing) return true;
+        Report("Das Update wird installiert. Bitte warten, bis es fertig ist.", true);
+        return false;
+    }
 
     private void Report(string text, bool error) { statusText = text; statusError = error; }
 
@@ -96,8 +106,10 @@ internal sealed class UpdatesPage : SettingsPage
     {
         if (job.IsBusy || installed || found == null || !Allowed()) return;
         var updates = services.Updates!;
+        installing = true;
         Start("update install", () => updates.Install(), result =>
         {
+            installing = false;
             if (!result.IsOK()) { Report(result.Message, true); return; }
             installed = true;
             Report(UpdateShellCommands.InstalledMessage, false);
@@ -106,8 +118,8 @@ internal sealed class UpdatesPage : SettingsPage
 
     private void Start<T>(string name, Func<T> work, Action<T> done, string running)
     {
-        var started = job.Start(name, _ => work(), done, failure => Report(failure.Message, true));
-        if (!started.IsOK()) { Report(started.Message, true); return; }
+        var started = job.Start(name, _ => work(), done, failure => { installing = false; Report(failure.Message, true); });
+        if (!started.IsOK()) { installing = false; Report(started.Message, true); return; }
         if (job.IsBusy) Report(running, false);
     }
 
@@ -130,6 +142,7 @@ internal sealed class UpdatesPage : SettingsPage
     {
         // Ein laufender Auftrag endet trotzdem (kein Abbrechen); sein Ergebnis verfaellt.
         job.Close();
+        installing = false;
         confirm.Cancel();
         filled = false;
     }

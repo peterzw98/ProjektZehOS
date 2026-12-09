@@ -36,9 +36,8 @@ internal sealed partial class Desktop
         if (!screenshotPending) return;
         screenshotPending = false;
         sceneDirty = true;
-        byte[] data;
-        try { data = BmpWriter.Encode(scene, width, height); }
-        catch (OutOfMemoryException) { Notify("Bildschirmfoto fehlgeschlagen: Zu wenig Speicher.", true); return; }
+        var data = BmpWriter.Encode(scene, width, height);
+        if (data is null) { Notify("Bildschirmfoto fehlgeschlagen: Zu wenig Speicher.", true); return; }
         var home = session?.Identity.HomeDirectory ?? "";
         // Ortszeit wie die Uhr der Leiste, nicht UTC.
         var stamp = LocalTime.FromUtc(getUtcNow()).Time.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
