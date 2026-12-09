@@ -6,6 +6,7 @@ using System.Linq;
 using ProjektZeh.Input;
 using ProjektZeh.Shared;
 using ProjektZeh.Storage;
+using ProjektZeh.SystemServices;
 
 namespace ProjektZeh.Graphics;
 
@@ -39,7 +40,8 @@ internal sealed partial class Desktop
         try { data = BmpWriter.Encode(scene, width, height); }
         catch (OutOfMemoryException) { Notify("Bildschirmfoto fehlgeschlagen: Zu wenig Speicher.", true); return; }
         var home = session?.Identity.HomeDirectory ?? "";
-        var stamp = getUtcNow().ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+        // Ortszeit wie die Uhr der Leiste, nicht UTC.
+        var stamp = LocalTime.FromUtc(getUtcNow()).Time.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
         // Dienst und Job gehoeren zusammen (Token, Kontomomentaufnahme): beide nur einmal anlegen.
         var files = screenshotFiles ??= createFiles();
         var job = screenshotJob ??= new FileJob(files, fileTasks);
