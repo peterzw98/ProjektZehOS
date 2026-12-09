@@ -1,0 +1,116 @@
+# Phase D: Desktop-Umzug (Stufe 1, Paketseite)
+
+Teil von [Pakete, Stufen 0 bis 3](2026-12-09-pakete-stufen-plan.md). Status: Planentwurf, nicht beauftragt.
+
+**Zweck:** Desktop und eingebaute Apps laufen als ein signiertes Paket im Ring 3. Die ganze Phase beginnt erst nach **Tor G0** und nach dem Merge von
+#1106. Sie geht von C# aus; fällt G0 negativ aus, ist diese Datei neu zu schreiben.
+
+## Ausgangslage
+
+| Thema | Stand | Quelle |
+| --- | --- | --- |
+| Zusammenbau | `Desktop` bekommt Dienste per Konstruktor; einziger `new Desktop` in `DisplayService` | `Graphics/Desktop.cs:128`, `DisplayService.cs:43` |
+| Schnittstellen | nur `IApplication`, `INetworkService`, `IStorageService`; sonst konkrete Klassen | `Apps/IApplication.cs` |
+| Teilfassade | `SettingsServices` (Record mit Diensten und Funcs) für die Einstellungsseiten | `Apps/Settings/SettingsServices.cs` |
+| Aufträge | `UiJob` reicht Closures an `BackgroundTaskService`; die Arbeit läuft im Kernel-Worker | `UI/UiJob.cs` |
+| Umfang | `Apps/` 42 Dateien, rund 7200 Zeilen; `Graphics/` rund 4700; `UI/` 13 Dateien, rund 1800 | – |
+| Cosmos | `UI/`, `Apps/` und fast ganz `Graphics/` sind frei von Cosmos; Ausnahmen `DisplayService.cs`, `CosmosGermanFont.cs` | – |
+| Nachbarn | UI-Quellen benutzen `Input`, `Shared`, `Storage`, `Security`, `Scheduling`, `Network`, `Runtime` (CoinFlip) | – |
+| Rückfall | Fehler beim Start oder Zeichnen führen über `FailGraphics` in die Textshell; F4 und Esc im Kernel | `Runtime/InteractiveSession.cs:72-196` |
+| Tests | Hostprojekt bindet `UI/**`, `Apps/**` und die Desktopquellen ein; rund 77 Testdateien, 44 Golden-Bilder; `DesktopScenario` baut echte Dienste | `ProjektZeh.Tests.csproj:120-144` |
+| Builder | kein .NET im Native-Builder | `deploy/native-builder/Containerfile` |
+
+Gruppen (gleiche Buchstaben wie die Dienstgruppen L3b bis L3f, damit Server, Fassade und Stub zusammenpassen):
+
+| Gruppe | Dienste | Betroffene Oberfläche |
+| --- | --- | --- |
+| b Dateien | `FileService`, `FileJob` | Dateimanager (rund 1500 Zeilen mit Papierkorb und Auswahl-Dialog), Editor, Bildbetrachter, Handbuch |
+| c Konto | Konten, Rechte, Kennwortaufträge, Anmeldeeinstellungen | Einstellungsseiten Konto, Benutzer, Anmeldung |
+| d Netz, Speicher, Pakete, Updates | `INetworkService`, `IStorageService`, `PackageOperations`, `UpdateController` | Einstellungsseiten Netzwerk, Laufwerke, Updates; Paketverwaltung |
+| e Terminal | `ShellService` mit Rohtasten, Pager, verdeckter Eingabe | `TerminalApp`, `TerminalWorkspaceApp` (rund 1100 Zeilen) |
+| f Rahmen | Sitzung, Energie, Audio, Zeit, Systemwerte, Anzeige | Desktop, Fensterverwaltung, Taskleiste, Startmenü, Meldungen, Taskmanager, Bildschirmfoto, übrige Einstellungsseiten |
+| frei | keine | Pong, Einführung |
+
+Die Einstellungsseiten verteilen sich auf c, d und f; `SettingsServices.cs` hat deshalb einen Besitzer, der die Reihenfolge der Gruppen dort regelt.
+
+## Blöcke
+
+### D0: Bau und Paket für C#
+
+- **Ziel:** Ein C#-Projekt für `linux-musl-x64` (NativeAOT) wird im Native-Builder und in der CI gebaut und als Paket verpackt; die gemeinsamen
+  Quellen (`UI/`, `PixelSurface`, Schrift, Fensterlogik) werden von Kernel, Hosttests und Paket eingebunden.
+- **Bereiche:** `deploy/native-builder/`, `pkgs/<desktop>/`, `scripts/build-native-package.py`, Workflow `native-packages.yml`, neue Projektdatei.
+- **Braucht:** G0, E8, E6; Abhängigkeitsliste aus N2.
+- **Abnahmeskizze:** Die CI baut ein Paket mit einer leeren Fensterfläche; es startet im Gast.
+- **Parallel:** zu D1 und zu L3, L4.
+
+### D1: Fassaden im Kernel
+
+- **Ziel:** Zwischen Oberfläche und Diensten stehen Schnittstellen; Closures in `UiJob` sind durch benannte Aufträge ersetzt. Der Desktop läuft
+  danach **weiter im Kernel**, mit unveränderten Hosttests und Golden-Bildern. Das ist der Schritt, der den Umzug vorbereitet, ohne Ring 3 zu
+  brauchen.
+- **Teile:** D1b bis D1f nach der Gruppentabelle oben.
+- **Bereiche:** `Apps/**`, `Graphics/Desktop*.cs`, `Apps/Settings/SettingsServices.cs`, `UI/UiJob.cs`, Tests.
+- **Braucht:** G0, #1106 gemergt. Das Auftragsmodell muss zu L3a passen: entweder L3a zuerst oder ein gemeinsamer Entwurf vor beiden.
+- **Engstellen:** `Graphics/Desktop.cs` (nur D1f), `SettingsServices.cs` (ein Besitzer), `UiJob.cs` (vor den Gruppen einmal umstellen).
+- **Abnahmeskizze:** alle Hosttests und Golden-Bilder unverändert grün; im Diff kein Aufruf einer konkreten Dienstklasse aus `Apps/` und
+  `Graphics/Desktop*` mehr; Gastlauf Desktop wie vorher.
+- **Parallel:** D1b bis D1f nebeneinander nach der Umstellung von `UiJob`.
+
+### D2: Desktop-Prozess
+
+- **Ziel:** Hauptschleife im Paket: Bildfläche (L4a), Eingabe (L4b), Fensterverwaltung für eigene Apps und für vermittelte Fenster fremder Läufe
+  (L4c, ersetzt `NativeWindowApp` auf der Kernelseite), Zeiger, Zwischenablage.
+- **Bereiche:** neues Paketprojekt; `Graphics/WindowManager.cs` und `Desktop*.cs` als gemeinsame Quellen.
+- **Braucht:** D0, L4a, L4b; für fremde Fenster L4c.
+- **Abnahmeskizze:** Desktop-Paket zeigt Hintergrund, Taskleiste und die freien Apps (Pong, Einführung), dazu ein natives Fenster (Rechner);
+  Bildrate und Eingabeverzögerung im Bericht.
+
+### D3: Stubs über die Dienstschnittstelle
+
+- **Ziel:** Jede Fassade aus D1 bekommt eine Umsetzung, die über L3 mit dem Kernel spricht.
+- **Teile:** D3b bis D3f passend zu L3b bis L3f; je Teil derselbe Bearbeiter wie der Server (senkrechter Schnitt).
+- **Bereiche:** Paketprojekt (Client-Bibliothek), Fakes für Hosttests.
+- **Braucht:** D1 und L3 der jeweiligen Gruppe.
+- **Abnahmeskizze:** je Gruppe laufen die App-Tests gegen Fake und im Gast gegen den Kernel; Rechtefälle wie im Kernel (Normalbenutzer sieht keine
+  Verwaltung).
+
+### D4: Start, Übergang und Rückfall
+
+- **Ziel:** Nach der Anmeldung (bleibt im Kernel, E7) startet der Kernel das Desktop-Paket über L5 mit der Identität des Kontos. Stürzt es ab oder
+  fehlt es, greift der Rückfall: Neustart, dann Desktop im Kernel (solange vorhanden, E9), dann Textshell mit Hinweis auf `pkg rollback`. Sperren
+  und Abmelden nimmt dem Prozess Bild und Eingabe.
+- **Bereiche:** `Runtime/InteractiveSession.cs`, `Graphics/DisplayService.cs`, `Graphics/LoginScreen.cs`, Einstellung für die Wahl des Desktops.
+- **Braucht:** D2, L5, L4d, P4b (Tor GP), E7, E9.
+- **Abnahmeskizze:** kaputtes Desktop-Paket installieren, anmelden: nach begrenzten Versuchen steht die Textshell, `pkg rollback` stellt den Desktop
+  wieder her; F4 und Esc funktionieren, während der Paket-Desktop läuft; Recovery-Bau startet ohne Desktop-Paket.
+
+### D5: Prüfung
+
+- **Ziel:** dieselbe Prüftiefe wie heute: Hosttests gegen Fassaden, Golden-Bilder mit demselben Zeichner, Gastskripte für den Desktop als Paket.
+- **Bereiche:** `ProjektZeh.Tests/` (`DesktopScenario` mit austauschbaren Diensten), `scripts/test-*-guest.py`.
+- **Braucht:** D3, D4.
+- **Abnahmeskizze (Tor GD):** die Gastläufe aus #1106 (Desktop 1080 und 1024, Einstellungen, Dateien/Editor, Konto, Bildschirmfoto) bestehen mit dem
+  Paket-Desktop in QEMU und VMware; Golden-Bilder identisch; Speicherbedarf und Startzeit im Bericht.
+
+### D6: Umschalten
+
+- **Ziel:** Der Desktop wird aus dem Kernelabbild entfernt; Installer und ISO liefern das Desktop-Paket mit, damit ein frisch installiertes System
+  ohne Netz einen Desktop hat.
+- **Bereiche:** `ProjektZeh.csproj` (Quellen und Schalter), `Installer/` (Paketbestand vorbefüllen), ISO-Bau, Handbuch, `ROADMAP.md`.
+- **Braucht:** Tor GD, E15. Freigabepunkt: Veröffentlichung des Desktop-Pakets in `packages`.
+- **Zu klären im Block:** Was der Kernel für Anmeldung und Sperrbildschirm an UI-Quellen behält; ob der Installer-Assistent (`SetupWizard`) im
+  Kernel bleibt (Empfehlung: ja, der Installer-Bau hat keine Pakete).
+- **Abnahmeskizze:** frische Installation ohne Netz startet in den Paket-Desktop; Update eines bestehenden Systems behält den Desktop; Kernelabbild
+  ist messbar kleiner.
+
+## Reihenfolge und Parallelität
+
+```
+G0 ──► D0 ───────────────► D2 ──┐
+G0 ──► UiJob ──► D1b..f ──► D3b..f ──► D4 ──► D5 ──► GD ──► D6
+                 (D3 braucht L3 je Gruppe; D2 braucht L4a/b; D4 braucht L5, P4b)
+```
+
+Die Gruppen b bis f laufen in D1 und D3 nebeneinander. Die Terminalgruppe (e) ist die riskanteste und darf als letzte umziehen; bis dahin bleibt
+entweder das Terminal im Kernel-Desktop erreichbar oder der Paket-Desktop zeigt native Terminals erst mit S3.
