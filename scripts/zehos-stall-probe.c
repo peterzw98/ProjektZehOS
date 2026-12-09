@@ -4,7 +4,7 @@
  * PRESENT ruft. Hielt der Kernel beim Kopieren des Bildes die Fenstersperre, die auch der Desktop beim Zeichnen nimmt, und wurde der
  * Programmthread darin verdraengt, wartete der Desktop eine ganze Runde dieser Warteschlange ab.
  * HOG_MIB belegt zusaetzlich so viel Speicher und beschreibt jede Seite (Speicherdruck wie bei vielen Ladybird-Tabs).
- * Das Programm endet nach SECONDS Sekunden von selbst (das Fenster geht zu), damit das Skript danach im Terminal weitertippen kann.
+ * Das Programm gibt SECONDS Sekunden lang Bilder ab, haelt das Fenster dann LINGER Sekunden offen und endet von selbst.
  * Ausgaben gehen ohne Terminal als "LINUXRUN OUT" ins serielle Protokoll ("ZLAST ..."). */
 #define _GNU_SOURCE
 #include <zehos/zehos.h>
@@ -25,6 +25,11 @@
 #endif
 #ifndef SECONDS
 #define SECONDS 60
+#endif
+/* Nach dem Messabschnitt bleibt das Fenster so lange ohne neue Bilder offen; das Skript schaltet die Messung in dieser Zeit ab,
+ * damit das Ende des Laufs (Threads, Prozess, Zuordnung von Home-Dateien auf der Hauptschleife) nicht mitgemessen wird. */
+#ifndef LINGER
+#define LINGER 0
 #endif
 /* Wie zehos-window-probe: groesser als 800x560, der Desktop setzt das Fenster mittig. */
 #define WIDTH 1000
@@ -110,8 +115,16 @@ int main(void)
     stop = 1;
     for (int i = 0; i < started; i++)
         pthread_join(threads[i], NULL);
-    zehos_close(fd);
     snprintf(line, sizeof line, "ZLAST done frames=%ld slowest_ms=%d\n", frames, (int)(slowest * 1000));
     say(line);
+    for (double until = now() + LINGER; now() < until && !zehos_should_exit(fd);) {
+        zehos_event ev;
+        while (zehos_poll_event(fd, &ev) == 1)
+            ;
+        struct timespec nap = { 0, 50000000L };
+        nanosleep(&nap, NULL);
+    }
+    zehos_close(fd);
+    say("ZLAST exit\n");
     return 0;
 }

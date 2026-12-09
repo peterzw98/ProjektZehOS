@@ -7,8 +7,8 @@ rechenbereiten Threads wieder an die Reihe nahm. Die Probe (scripts/zehos-stall-
 --threads Threads rechnend; --hog-mib belegt und beschreibt dazu Speicher (mit --memory 6144M ueber der 4-GiB-Grenze).
 
 Ablauf: Paket mit Testschluessel auf eine frische Datenplatte (qcow2 aus vvfat, vorhandene Images werden nicht gelesen), Anmeldung,
-pkg install, Desktop, Terminal mit "frametimes on", Probe aus dem Startmenue; sie endet nach --seconds von selbst. Danach
-"frametimes off" im Terminal; gelesen wird der Anteil "desktop" (Zusammensetzen des Bildes, Median/p95/Maximum in ms) der seriellen
+pkg install, Desktop, Terminal mit "frametimes on", Probe aus dem Startmenue; sie gibt --seconds lang Bilder ab. Danach
+Klick ins Terminal und "frametimes off", waehrend das Fenster der Probe noch offen ist (mit --with-exit erst nach dem Ende des Laufs); gelesen wird der Anteil "desktop" (Zusammensetzen des Bildes, Median/p95/Maximum in ms) der seriellen
 Zeile "FRAMETIMES", dazu "schleife" (Abstand zweier Runden der Hauptschleife; mit dieser Probe wartete der Desktop vor der Korrektur
 schon in Update auf die Fenstersperre, also ausserhalb von "desktop"). Grenze wie im Issue: beide Maxima unter --limit-ms (150).
 Ergebnis als Zeile "DESKTOP_STALL ...".
@@ -28,6 +28,10 @@ import time
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
+# So lange haelt die Probe ihr Fenster nach dem Messabschnitt offen (ohne --with-exit).
+LINGER_SECONDS = 30
+# Sichtbarer Teil des ersten Terminals (oben links) neben dem mittig gesetzten Fenster der Probe (1000x740 bei 460,142) auf 1920x1080.
+TERMINAL_POINT = (250, 400)
 
 
 def load(name: str, file: str):
@@ -46,13 +50,13 @@ def parse_phase(line: str, phase: str) -> tuple[float, float, float, int]:
     return float(median), float(p95), float(maximum), int(count)
 
 
-def build_probe(cc: str, libzehos: Path, out: Path, threads: int, hog_mib: int, seconds: int) -> bytes:
+def build_probe(cc: str, libzehos: Path, out: Path, threads: int, hog_mib: int, seconds: int, linger: int) -> bytes:
     include = out / "include" / "zehos"
     include.mkdir(parents=True)
     include.joinpath("zehos.h").write_bytes((libzehos / "zehos.h").read_bytes())
     target = out / "zlast"
     subprocess.run([cc, "-static", "-O2", "-Wall", "-Wextra", "-Werror", f"-DTHREADS={threads}", f"-DHOG_MIB={hog_mib}",
-                    f"-DSECONDS={seconds}", "-I", str(out / "include"), "-I", str(libzehos), "-o", str(target),
+                    f"-DSECONDS={seconds}", f"-DLINGER={linger}", "-I", str(out / "include"), "-I", str(libzehos), "-o", str(target),
                     str(ROOT / "scripts/zehos-stall-probe.c"), str(libzehos / "libzehos.c"), "-lpthread"], check=True)
     return target.read_bytes()
 
@@ -68,6 +72,8 @@ def main() -> int:
     parser.add_argument("--threads", type=int, default=16, help="rechnende Threads der Probe")
     parser.add_argument("--hog-mib", type=int, default=0, help="von der Probe belegter und beschriebener Speicher")
     parser.add_argument("--seconds", type=int, default=60, help="Laufzeit der Probe")
+    parser.add_argument("--with-exit", action="store_true",
+                        help="Ende des Laufs mitmessen (Probe schliesst das Fenster selbst, danach frametimes off)")
     parser.add_argument("--limit-ms", type=float, default=150.0, help="Grenze fuer das Maximum des Anteils desktop")
     parser.add_argument("--work", type=Path, help="Arbeitsordner (Standard .tools/desktop-stall-guest/<zufaellig>)")
     args = parser.parse_args()
@@ -75,7 +81,8 @@ def main() -> int:
     window = load("zehos_window_guest", "test-zehos-window-guest.py")
     work = (args.work or ROOT / ".tools/desktop-stall-guest" / uuid.uuid4().hex[:12]).resolve()
     work.mkdir(parents=True)
-    elf = build_probe(args.cc, args.libzehos.resolve(), work / "build", args.threads, args.hog_mib, args.seconds)
+    elf = build_probe(args.cc, args.libzehos.resolve(), work / "build", args.threads, args.hog_mib, args.seconds,
+                      0 if args.with_exit else LINGER_SECONDS)
     repo = work / "seed" / "repo1"
     window.package(args.key.resolve(), repo, work / "scratch", "zlast", elf)
     subprocess.run([sys.executable, str(ROOT / "scripts/package2.py"), "catalog", "--key", str(args.key.resolve()), "--repo",
@@ -108,11 +115,18 @@ def main() -> int:
         window.wait_output(guest, "ZLAST done", args.seconds + 120, mark)
         done = next(line for line in window.output_since(guest, mark).splitlines() if line.startswith("ZLAST done"))
         guest.log(done)
-        guest.wait("LINUXRUN END", 60, mark)
-        time.sleep(2)
+        if args.with_exit:
+            guest.wait("LINUXRUN END", 60, mark)
+            time.sleep(2)
+        else:
+            # Das Fenster der Probe bleibt offen; ein Klick in den sichtbaren Teil des Terminals links davon gibt ihm den Fokus.
+            guest.qmp.click(*TERMINAL_POINT, *guest.size)
+            time.sleep(1)
         off = guest.mark()
         guest.qmp.line("frametimes off")
         guest.wait("FRAMETIMES", 60, off)
+        if not args.with_exit:
+            guest.wait("LINUXRUN END", LINGER_SECONDS + 60, mark)
         time.sleep(0.5)
         line = next(text[text.index("FRAMETIMES"):] for text in window.serial_since(guest, off).splitlines() if "FRAMETIMES" in text)
         guest.log(line.strip())
