@@ -33,7 +33,7 @@ public sealed class KontoPageTests
         () => loggedOut = true);
 
     private SettingsApp App(UiPainter painter) =>
-        new(painter, new DesktopPreferences(new FileService(root)), null, () => 0, null, null, konto: Dienst());
+        new(painter, new DesktopPreferences(new FileService(root)), null, () => 0, new SettingsServices { Konto = Dienst() });
 
     private static void Press(SettingsApp app, PhysicalKey key) => app.Handle(new(InputEventType.KeyDown, KeyCode: (byte)key));
 
@@ -46,9 +46,8 @@ public sealed class KontoPageTests
 
     private static SettingsApp OnKonto(SettingsApp app)
     {
-        Press(app, PhysicalKey.Tab);
-        Press(app, PhysicalKey.Down); Press(app, PhysicalKey.Down); Press(app, PhysicalKey.Down);
-        Assert.AreEqual(3, app.Page, "Ohne Administratorseite ist Konto die vierte Seite (nach Ton).");
+        app.Select("konto");
+        Assert.AreEqual("konto", app.PageId);
         return app;
     }
 
@@ -61,7 +60,7 @@ public sealed class KontoPageTests
         var app = OnKonto(App(new UiPainter(new byte[256 * 64], 16, 32)));
         for (int view = 0; view < 2; view++)
         {
-            if (view == 1) Click(app, app.Konto!.toPassword);
+            if (view == 1) Click(app, app.PageOf<KontoPage>().toPassword);
             var a = new int[w * h]; var b = new int[(w + dx) * (h + dy)];
             app.Draw(new PixelSurface(w, h, a), 0, 0, w, h, true);
             app.Draw(new PixelSurface(w + dx, h + dy, b), dx, dy, w, h, true);
@@ -78,16 +77,16 @@ public sealed class KontoPageTests
         const int w = 1024, h = 720;
         var pixels = new int[w * h];
         Draw(app, pixels, w, h);
-        foreach (var b in app.Konto!.AllBounds())
+        foreach (var b in app.PageOf<KontoPage>().AllBounds())
             Assert.IsTrue(b.X >= 0 && b.X + b.Width <= w && b.Y >= 0 && b.Y + b.Height <= app.StatusTop, $"{b} nicht vollstaendig sichtbar");
         Golden.Check("einstellungen-konto", w, h, pixels);
-        Click(app, app.Konto.toPassword);
+        Click(app, app.PageOf<KontoPage>().toPassword);
         Draw(app, pixels, w, h);
         Golden.Check("einstellungen-konto-kennwort", w, h, pixels);
-        Click(app, app.Konto.back);
-        Click(app, app.Konto.toRename);
-        app.Konto.newName.SetText("berta"); app.Konto.renamePassword.SetText("geheim");
-        Click(app, app.Konto.next);
+        Click(app, app.PageOf<KontoPage>().back);
+        Click(app, app.PageOf<KontoPage>().toRename);
+        app.PageOf<KontoPage>().newName.SetText("berta"); app.PageOf<KontoPage>().renamePassword.SetText("geheim");
+        Click(app, app.PageOf<KontoPage>().next);
         Draw(app, pixels, w, h);
         Golden.Check("einstellungen-konto-umbenennen", w, h, pixels);
     }
@@ -96,7 +95,7 @@ public sealed class KontoPageTests
     public void PasswordChangeRunsInBackgroundAndShowsResult()
     {
         var app = OnKonto(App(new UiPainter(new byte[4096], 8, 16)));
-        var konto = app.Konto!;
+        var konto = app.PageOf<KontoPage>();
         Click(app, konto.toPassword);
         konto.oldPassword.SetText("altaltaltalt1"); konto.newPassword.SetText("neuneuneuneu1"); konto.repeat.SetText("anders");
         Click(app, konto.savePassword);
@@ -115,7 +114,7 @@ public sealed class KontoPageTests
     public void WrongPasswordShowsErrorAndRenameNeedsConfirmation()
     {
         var app = OnKonto(App(new UiPainter(new byte[4096], 8, 16)));
-        var konto = app.Konto!;
+        var konto = app.PageOf<KontoPage>();
         Click(app, konto.toRename);
         konto.newName.SetText("berta"); konto.renamePassword.SetText("falsch");
         Click(app, konto.next);
@@ -133,7 +132,7 @@ public sealed class KontoPageTests
     {
         var app = OnKonto(App(new UiPainter(new byte[4096], 8, 16)));
         Draw(app, new int[1024 * 720], 1024, 720);
-        Click(app, app.Konto!.logout);
+        Click(app, app.PageOf<KontoPage>().logout);
         Assert.IsTrue(loggedOut);
     }
 
@@ -146,7 +145,7 @@ public sealed class KontoPageTests
         Assert.IsTrue(scenario.Desktop.OpenSettings());
         var window = scenario.Desktop.Windows.ActiveWindow!;
         var app = OnKonto((SettingsApp)window.Application);
-        var konto = app.Konto!;
+        var konto = app.PageOf<KontoPage>();
         Draw(app, new int[1024 * 720], 1024, 720);
         Click(app, konto.toPassword);
         konto.oldPassword.SetText(DesktopScenario.AdminPassword); konto.newPassword.SetText("neues-kennwort-123"); konto.repeat.SetText("neues-kennwort-123");

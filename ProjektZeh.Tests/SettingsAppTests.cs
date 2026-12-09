@@ -40,11 +40,8 @@ public sealed class SettingsAppTests
         var audio = new ProjektZeh.Audio.AudioService(new ProjektZeh.Audio.AudioMixer(), new DesktopSettingsTests.SilentOutput { Available = device });
         if (device) Assert.IsTrue(audio.Start().IsOK());
         var preferences = new DesktopPreferences(new FileService(root));
-        var app = new SettingsApp(Golden.Painter(), preferences, null, () => 0, audio: audio);
-        Press(app, PhysicalKey.Tab);
-        Press(app, PhysicalKey.Down);
-        Press(app, PhysicalKey.Down);
-        Assert.AreEqual(SettingsApp.SoundPage, app.Page);
+        var app = new SettingsApp(Golden.Painter(), preferences, null, () => 0, new SettingsServices { Audio = audio }, "ton");
+        Assert.AreEqual("ton", app.PageId);
         app.Draw(new PixelSurface(1024, 655, new int[1024 * 655]), 0, 0, 1024, 655, true);
         return (app, audio, preferences);
     }
@@ -60,7 +57,7 @@ public sealed class SettingsAppTests
     public void SoundPage_SliderChangesMasterVolume()
     {
         var (app, audio, preferences) = CreateSoundApp();
-        var b = app.volume.Bounds;
+        var b = app.PageOf<SoundPage>().volume.Bounds;
         Pointer(app, b, b.X + b.Width / 4);
         Assert.IsTrue(audio.Mixer.MasterVolume is > 20 and < 30, $"Lautstaerke {audio.Mixer.MasterVolume}");
         Assert.AreEqual(audio.Mixer.MasterVolume, preferences.Settings.Volume, "Nach dem Loslassen gespeichert.");
@@ -71,7 +68,7 @@ public sealed class SettingsAppTests
     public void SoundPage_MuteTogglesMixer()
     {
         var (app, audio, preferences) = CreateSoundApp();
-        var b = app.mute.Bounds;
+        var b = app.PageOf<SoundPage>().mute.Bounds;
         Pointer(app, b, b.X + 4);
         Assert.IsTrue(audio.Mixer.Muted);
         Assert.IsTrue(preferences.Settings.Muted);
@@ -84,8 +81,8 @@ public sealed class SettingsAppTests
     public void SoundPage_WithoutDevice_DisablesControls()
     {
         var (app, audio, _) = CreateSoundApp(false);
-        Assert.IsFalse(app.volume.Enabled || app.mute.Enabled || app.testTone.Enabled);
-        var b = app.volume.Bounds;
+        Assert.IsFalse(app.PageOf<SoundPage>().volume.Enabled || app.PageOf<SoundPage>().mute.Enabled || app.PageOf<SoundPage>().testTone.Enabled);
+        var b = app.PageOf<SoundPage>().volume.Bounds;
         Pointer(app, b, b.X + b.Width / 2);
         Assert.AreEqual(80, audio.Mixer.MasterVolume);
     }
@@ -97,9 +94,9 @@ public sealed class SettingsAppTests
         var first = audio.Mixer.Open(7, "ClassiCube")!;
         var second = audio.Mixer.Open(7, "ClassiCube")!;
         app.Draw(new PixelSurface(1024, 655, new int[1024 * 655]), 0, 0, 1024, 655, true);
-        Assert.IsTrue(app.ownerVolumes[0].Enabled);
-        Assert.IsFalse(app.ownerVolumes[1].Enabled, "Zwei Straeme desselben Besitzers sind eine Zeile.");
-        var b = app.ownerVolumes[0].Bounds;
+        Assert.IsTrue(app.PageOf<SoundPage>().ownerVolumes[0].Enabled);
+        Assert.IsFalse(app.PageOf<SoundPage>().ownerVolumes[1].Enabled, "Zwei Straeme desselben Besitzers sind eine Zeile.");
+        var b = app.PageOf<SoundPage>().ownerVolumes[0].Bounds;
         Pointer(app, b, b.X);
         Assert.AreEqual(0, first.Volume);
         Assert.AreEqual(0, second.Volume);
@@ -113,7 +110,7 @@ public sealed class SettingsAppTests
         var (app, audio, _) = CreateSoundApp();
         Assert.IsTrue(audio.PlayTestTone().IsOK());
         app.Draw(new PixelSurface(1024, 655, new int[1024 * 655]), 0, 0, 1024, 655, true);
-        Assert.IsFalse(app.ownerVolumes[0].Enabled);
+        Assert.IsFalse(app.PageOf<SoundPage>().ownerVolumes[0].Enabled);
     }
 
     [TestMethod]
@@ -125,7 +122,7 @@ public sealed class SettingsAppTests
         {
             app.Draw(new PixelSurface(w, h, new int[w * h]), 0, 0, w, h, true);
             if (w == 1000) Golden.Check("einstellungen-ton", w, h, new PixelSurfaceCapture(app, w, h).Pixels);
-            foreach (var b in app.SoundControlBounds())
+            foreach (var b in app.PageOf<SoundPage>().ControlBounds())
             {
                 Assert.IsTrue(b.X >= 0 && b.X + b.Width <= w, $"{w}x{h}: {b} ragt seitlich heraus.");
                 Assert.IsTrue(b.Y >= 0 && b.Y + b.Height <= app.StatusTop, $"{w}x{h}: {b} nicht ueber der Statuszeile ({app.StatusTop}).");
@@ -197,7 +194,7 @@ public sealed class SettingsAppTests
         Press(app, PhysicalKey.Tab);
         Press(app, PhysicalKey.Tab);
         Press(app, PhysicalKey.Down);
-        Assert.AreEqual(SettingsApp.PersonalizationPage, app.Page);
+        Assert.AreEqual("personalisierung", app.PageId);
     }
 
     [TestMethod]

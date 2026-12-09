@@ -68,6 +68,8 @@ internal sealed class Desktop
     private string clock = "";
     private string menuStatus = "";
     private readonly DesktopSession? session;
+    // Dienste der Einstellungsseiten vom Kernel (Bedienbarkeit S0); null im Installer und in Tests ohne Kernel.
+    private readonly SettingsServices? settings;
     private readonly LoginScreen? login;
     /// <summary>Einstellungen des Anmeldebildschirms (fuer die Einstellungsseite); null ohne Sitzung.</summary>
     public LoginPreferences? LoginPreferences { get; }
@@ -105,8 +107,9 @@ internal sealed class Desktop
         DisplaySettings? display = null, TaskManagerSection[]? systemSections = null, DesktopSession? session = null,
         Func<ExternalApplication[]>? listExternal = null, Func<NetworkStatus>? getNetwork = null,
         Func<DateTime>? getUtcNow = null, BackgroundTaskService? fileTasks = null,
-        ProjektZeh.Audio.AudioService? audio = null)
+        ProjektZeh.Audio.AudioService? audio = null, SettingsServices? settings = null)
     {
+        this.settings = settings;
         this.fileTasks = fileTasks;
         volumeMute = new("Stumm", ToggleVolumeMute);
         this.audio = audio;
@@ -140,7 +143,7 @@ internal sealed class Desktop
             new("Terminal", AppIcon.Terminal, OpenTerminal),
             new("Dateien", AppIcon.Files, OpenFiles),
             new("Texteditor", AppIcon.Editor, () => OpenEditor()),
-            new("Einstellungen", AppIcon.Settings, OpenSettings),
+            new("Einstellungen", AppIcon.Settings, () => OpenSettings()),
             new("Taskmanager", AppIcon.Tasks, OpenTaskManager),
             new("Pong", AppIcon.Pong, OpenPong),
         ];
@@ -239,8 +242,34 @@ internal sealed class Desktop
         }
         return OpenApplication(app.Name, AppIcon.Pong, created, 640, 400 + Window.TitleHeight, 680, 440 + Window.TitleHeight);
     }
-    public bool OpenSettings() => ActivateExisting<SettingsApp>() || Windows.Count < MaximumWindows && OpenApplication("Einstellungen",
-        AppIcon.Settings, new SettingsApp(painter, Preferences, display, () => now, LoginPreferences, session?.Identity, audio, CreateKonto()), 640, 440, 1200, 820);
+    /// <summary>
+    /// Oeffnet die Einstellungen auf der Seite page (ohne Angabe „Anzeige“); ein offenes Fenster kommt nach vorn und wechselt nur
+    /// dann die Seite, wenn page genannt ist. Unbekannte oder unsichtbare Seiten lassen die Auswahl unveraendert.
+    /// </summary>
+    public bool OpenSettings(string? page = null)
+    {
+        if (ActivateExisting<SettingsApp>())
+        {
+            if (page != null) (Windows.ActiveWindow?.Application as SettingsApp)?.Select(page);
+            sceneDirty = true;
+            return true;
+        }
+        return Windows.Count < MaximumWindows && OpenApplication("Einstellungen", AppIcon.Settings,
+            new SettingsApp(painter, Preferences, display, () => now, CreateSettingsServices(), page), 640, 440, 1200, 820);
+    }
+
+    // Der Kernel liefert die Dienste, der Desktop ergaenzt, was nur er kennt: Energie, Abmelden, Fenster, Ton und Konto.
+    private SettingsServices CreateSettingsServices() => (settings ?? new()) with
+    {
+        Accounts = settings?.Accounts ?? session?.Accounts,
+        Actor = settings?.Actor ?? session?.Identity,
+        Login = LoginPreferences,
+        RunPower = RunPower,
+        Logout = RequestLogout,
+        RequestCloseAll = Windows.RequestCloseAll,
+        Audio = audio,
+        Konto = CreateKonto(),
+    };
     /// <summary>Seite „Konto“: Arbeit laeuft ueber die Shell-Sitzung, also im Kennwort-Worker mit dessen Grenzen und Fehlertexten.</summary>
     private KontoDienst? CreateKonto()
     {
@@ -640,14 +669,15 @@ internal sealed class Desktop
         return true;
     }
 
-    private void RunPower(string command)
+    /// <summary>Energieaktion mit Rueckfrage (G1); false, wenn ein Fenster ablehnt oder der Befehl nicht ausgefuehrt wurde.</summary>
+    private bool RunPower(string command)
     {
         // Erst fragen, dann vorbereiten: Die Rückfrage des Fensters ist die Meldung, das Startmenü darf sie nicht verdecken.
         if (!Windows.RequestCloseAll())
         {
             CloseMenu();
             sceneDirty = true;
-            return;
+            return false;
         }
         // Die Shellbefehle haengen das Datenlaufwerk vorher aus und brechen bei Fehlern ab.
         var output = new TerminalBuffer(120);
@@ -662,6 +692,7 @@ internal sealed class Desktop
             SetMenuStatus("Energieaktion fehlgeschlagen: " + error.Message);
         }
         finally { shell.Close(); }
+        return false;
     }
 
     private void FilterApplications()
@@ -793,7 +824,7 @@ internal sealed class Desktop
             if (display != null && saved.DisplayConfirmed && mode != display.Current && Array.IndexOf(display.Modes, mode) >= 0)
             {
                 display.Apply(mode, milliseconds);
-                if (display.Pending) OpenSettings();
+                if (display.Pending) OpenSettings(SettingsApp.DefaultPage);
             }
         }
         // Apps aktualisieren Uhr, Cursor, Messwerte und Spiele zeitgesteuert; dann die Szene neu zeichnen.
@@ -1100,8 +1131,7 @@ internal sealed class Desktop
 
     public bool OpenSoundSettings()
     {
-        if (!OpenSettings()) return false;
-        (Windows.ActiveWindow?.Application as SettingsApp)?.ShowPage(SettingsApp.SoundPage);
+        if (!OpenSettings("ton")) return false;
         sceneDirty = true;
         return true;
     }

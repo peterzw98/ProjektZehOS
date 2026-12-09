@@ -112,15 +112,11 @@ public sealed class DesktopCloseGuardTests
         Assert.IsTrue(scenario.Desktop.OpenSettings());
         scenario.Frame();
         var settings = (ProjektZeh.Apps.Settings.SettingsApp)scenario.Desktop.Windows.ActiveWindow!.Application;
-        var konto = settings.Konto;
-        Assert.IsNotNull(konto, "Mit Benutzersitzung hat Einstellungen die Seite Konto.");
-        // Konto ist die letzte Seite (vierte, fuer Administratoren mit Anmeldebildschirm die fuenfte); der Knopf ist nur dort
-        // freigegeben, Draw setzt den Zustand.
-        for (int page = 3; page <= 4 && !konto.logout.Enabled; page++)
-        {
-            settings.ShowPage(page);
-            settings.Draw(new PixelSurface(1024, 720, new int[1024 * 720]), 0, 0, 1024, 720, true);
-        }
+        var konto = settings.PageOf<ProjektZeh.Apps.Settings.KontoPage>();
+        Assert.IsTrue(konto.Visible, "Mit Benutzersitzung hat Einstellungen die Seite Konto.");
+        // Der Knopf ist nur auf der Seite Konto freigegeben, Draw setzt den Zustand.
+        settings.Select("konto");
+        settings.Draw(new PixelSurface(1024, 720, new int[1024 * 720]), 0, 0, 1024, 720, true);
         Assert.IsTrue(konto.logout.Enabled);
         konto.logout.Handle(new(InputEventType.KeyDown, (byte)PhysicalKey.Enter));
         Assert.AreEqual("admin", scenario.Identity!.UserName, "Abmelden auf der Seite Konto laeuft ueber dieselbe Rueckfrage.");
