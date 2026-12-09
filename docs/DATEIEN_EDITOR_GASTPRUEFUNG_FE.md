@@ -53,7 +53,7 @@ Befunde:
 Nicht geprüft (offen):
 
 - **F2, F13** sind noch nicht in der Story: `rm -r`, `cp -r`, Alias nach Neustart, `help <Befehl>`; ebenso die aus F1 verschobene Gastabnahme
-  (200 Dateien kopieren und löschen mit Dauer, Strg+C, zweites Terminal, 500er-Grenze gegen 60 s). Im Explorer wurde nur ein Ordner mit einer Datei kopiert und gelöscht.
+  (200 Dateien kopieren und löschen mit Dauer, Strg+C, zweites Terminal, Grenze gegen 60 s; F2 hat sie inzwischen auf 300 Einträge gesenkt, gilt auch für Explorer-Löschen/-Kopieren). Im Explorer wurde nur ein Ordner mit einer Datei kopiert und gelöscht.
 - Abbruch eines laufenden Kopier- oder Löschauftrags mit Esc, Eigenschaften eines Ordners, Sortieren nach Größe und Typ, Umschalt+Entf, Papierkorb-Grenze 400.
 - Natives Programm mit Endlosschleife schließen (`LINUXRUN WINDOW SIGTERM/SIGKILL`); braucht einen `ZehOSLinuxRun`-Bau.
 - Dateidialog im Speichermodus und **Durchsuchen** in der Personalisierung (in F10 beim Autor im Gast belegt, hier nicht wiederholt).
