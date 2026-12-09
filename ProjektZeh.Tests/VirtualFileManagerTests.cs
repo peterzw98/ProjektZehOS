@@ -3,6 +3,7 @@ using System.IO;
 using System.Text;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ProjektZeh.Apps.FileManager;
+using ProjektZeh.Graphics;
 using ProjektZeh.Input;
 using ProjektZeh.Security;
 using ProjektZeh.Shared;
@@ -92,5 +93,18 @@ public sealed class VirtualFileManagerTests
         app.LoadDirectory("/proc/version", true);
         Assert.AreEqual(directory, app.Location, "Eine Datei ist kein Ort.");
         Assert.AreNotEqual(string.Empty, app.Status);
+    }
+
+    [TestMethod]
+    public void Menu_InVirtualLocation_HasNoWriteActions()
+    {
+        var app = Start();
+        app.Update(1000);
+        app.Draw(new PixelSurface(796, 526, new int[796 * 526]), 0, 0, 796, 526, true);
+        app.LoadDirectory("/proc", true);
+        Assert.AreEqual("/proc", app.Location);
+        app.Handle(new(InputEventType.PointerDown, X: 300, Y: 148, Button: PointerButtons.Right));
+        Assert.IsTrue(app.IsMenuOpen);
+        CollectionAssert.AreEqual(new[] { "Oeffnen", "Aktualisieren" }, app.MenuLabels);
     }
 }
