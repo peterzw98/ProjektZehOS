@@ -259,6 +259,9 @@ internal static partial class LinuxSyscalls
             return r;
         }
 
+        // N1-Probe (nie mergen): musl-realpath (NativeAOT ProcessPath) liest "/proc/self/exe" ohne O_PATH komponentenweise per readlink.
+        if (path == "/proc" || path == "/proc/" + p.Pid) return -MetaErr.EINVAL;
+        if (path == "/proc/self") { byte[] pb = Encoding.UTF8.GetBytes(p.Pid.ToString()); return p.Memory.TryWrite(buf, pb) ? pb.Length : -MetaErr.EFAULT; }
         string target;
         // V12/V29: /proc/self/exe und /proc/<pid>/exe eines Prozesses im Lauf; ein /proc-Dateisystem gibt es nicht (Ladybird sucht damit
         // seine ICU-Daten neben dem Programm). Liegt das Programm außerhalb der Prozesswurzel, fehlt der Link wie ein nicht vorhandener Pfad.

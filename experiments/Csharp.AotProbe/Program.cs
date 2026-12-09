@@ -24,6 +24,14 @@ static string Run(string stage)
     switch (stage)
     {
         case "hello": case "idle": return "";
+        case "mem":
+        {
+            Thread.Sleep(2000);
+            var keep = new System.Text.StringBuilder();
+            foreach (var l in File.ReadAllLines("/proc/self/status"))
+                if (l.StartsWith("Threads") || l.StartsWith("Vm") || l.StartsWith("Rss")) keep.Append(l.Replace('\t', ' ')).Append("; ");
+            return $"{keep} ws={Environment.WorkingSet} heap={GC.GetTotalMemory(false)}";
+        }
         case "gc":
         {
             var keep = new object[1];
