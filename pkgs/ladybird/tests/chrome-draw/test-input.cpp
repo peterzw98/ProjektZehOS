@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
+#include <optional>
+#include <utility>
 #include <random>
 #include <string>
 #include <vector>
@@ -28,7 +30,9 @@ void check(bool ok, char const* what)
     }
 }
 
-// Kernel-Fach von /dev/zehos (LinuxZehosDevice, 1024 Ereignisse); hier ohne Grenze, damit nur das Frontend Ereignisse verlieren kann.
+// Kernel-Fach von /dev/zehos (LinuxZehosDevice, 1024 Ereignisse); hier absichtlich ohne Grenze, damit nur das Frontend Ereignisse
+// verlieren kann. Der Test belegt also nicht, dass bei sehr langem Stillstand nichts verloren geht: dann verwirft der Kernel
+// still das aelteste Ereignis (Grenze in InputBatch.h, room()).
 struct Kernel {
     std::deque<zehos_event> queue;
 
@@ -42,14 +46,20 @@ struct Kernel {
     }
 };
 
-// Worker-Durchlauf wie Presentation::collect_input (ohne Zeigerfilter): lokal sammeln, dann an m_input anhaengen.
-// overflow zaehlt, wie oft append auf einen vollen Puffer traf (das verwirft alles Gesammelte).
+// Worker-Durchlauf wie Presentation::collect_input: lokal sammeln, dann an m_input anhaengen. Der Zeigerfilter
+// (discard_pointer_down, verwirft BUTTON_DOWN bei alten Kerneln) ist nicht nachgebildet; er laesst nur weg und kann den Puffer
+// deshalb nicht ueber room() hinaus fuellen. overflow zaehlt, wie oft append auf einen vollen Puffer traf (das verwirft alles
+// Gesammelte), im lokalen wie im gemeinsamen Puffer.
 void collect(Kernel& kernel, Batch& pending, size_t limit, int& overflow)
 {
     Batch input;
-    int result = ZehOS::Input::poll_into(input, limit, [&](zehos_event* event) { return kernel.poll(event); });
+    // poll_into haengt jedes gelieferte Ereignis sofort an input an; ist input in diesem Moment voll, laeuft es ueber.
+    int result = ZehOS::Input::poll_into(input, limit, [&](zehos_event* event) {
+        int polled = kernel.poll(event);
+        overflow += polled > 0 && input.size == Batch::capacity;
+        return polled;
+    });
     check(result == 0, "poll_into ohne Fehler");
-    overflow += input.size > Batch::capacity;
     for (size_t i = 0; i < input.size; ++i) {
         overflow += pending.size == Batch::capacity;
         pending.append(input.events[i]);
@@ -158,7 +168,32 @@ void test_stalled_main_thread()
     check(same(got, typed), "neuer Ablauf: alle Ereignisse in Reihenfolge");
 }
 
-// Zufaellige Folgen mit Reset, Bildbestaetigung, Groesse und Vollbild bei zufaellig stehendem Hauptthread.
+// Vergleichsmodell: dieselben Regeln wie Batch::append, aber ohne Platzgrenze. Was der Hauptthread hiermit bekaeme, ist die
+// Eingabe ohne jeden Kapazitaetsverlust, einschliesslich der gewollten Verwerfung durch einen Reset aus dem Kernel.
+struct Unbounded {
+    std::vector<zehos_event> events;
+    std::optional<zehos_event> confirmed_frame;
+
+    void append(zehos_event event)
+    {
+        if (event.type == ZEHOS_EV_FULLSCREEN || event.type == ZEHOS_EV_RESIZE)
+            return;
+        if (event.type == ZEHOS_EV_RESET) {
+            events.clear();
+            if (confirmed_frame.has_value())
+                events.push_back(*confirmed_frame);
+            events.push_back({ ZEHOS_EV_RESET, 0, 0, 0 });
+            return;
+        }
+        if (event.type == ZEHOS_EV_FRAME)
+            confirmed_frame = event;
+        events.push_back(event);
+    }
+};
+
+// Zufaellige Folgen mit Reset, Bildbestaetigung, Groesse und Vollbild bei zufaellig stehendem Hauptthread. Der Takt (wie viele
+// Ereignisse jeder Worker-Durchlauf las, wann der Hauptthread abholte) wird aufgezeichnet und mit dem Vergleichsmodell wiederholt:
+// Der Hauptthread muss genau dasselbe bekommen, auch bei Folgen mit Reset.
 void test_random()
 {
     std::mt19937 random(1029);
@@ -177,27 +212,48 @@ void test_random()
         Batch pending;
         int overflow = 0;
         std::vector<zehos_event> got;
+        std::vector<std::pair<size_t, bool>> schedule; // je Durchlauf: gelesene Ereignisse, ob der Hauptthread danach abholte
         while (!kernel.queue.empty() || pending.size) {
+            size_t before = kernel.queue.size();
             collect(kernel, pending, pending.room(), overflow);
-            if (random() % 4 == 0) {
+            bool took = random() % 4 == 0;
+            schedule.push_back({ before - kernel.queue.size(), took });
+            if (took) {
                 auto part = take(pending);
                 got.insert(got.end(), part.begin(), part.end());
             }
         }
-
-        // Ein Reset aus dem Kernel (Fokusverlust) verwirft gewollt, was der Hauptthread noch nicht abgeholt hat; was genau, haengt
-        // vom Takt ab. Deshalb: nie ein Ueberlauf, und bei Folgen ohne Reset kommen alle Ereignisse in Reihenfolge an.
         check(overflow == 0, "Zufall: kein Ueberlauf");
+
+        Unbounded model_pending;
+        std::vector<zehos_event> expected;
+        size_t next = 0;
+        for (auto [read, took] : schedule) {
+            Unbounded model_input;
+            for (size_t i = 0; i < read; ++i)
+                model_input.append(stream[next++]);
+            for (auto const& event : model_input.events)
+                model_pending.append(event);
+            if (took) {
+                expected.insert(expected.end(), model_pending.events.begin(), model_pending.events.end());
+                model_pending.events.clear();
+                model_pending.confirmed_frame.reset();
+            }
+        }
+        check(next == stream.size(), "Zufall: der Worker hat alles gelesen");
+        check(same(got, expected), "Zufall: Hauptthread bekommt dasselbe wie ohne Platzgrenze");
+
+        // Ohne Reset aus dem Kernel kommt zudem jedes Ereignis (ausser Groesse und Vollbild) genau einmal in Reihenfolge an.
         bool has_reset = false;
         for (auto const& event : stream)
             has_reset |= event.type == ZEHOS_EV_RESET;
         if (!has_reset) {
-            std::vector<zehos_event> expected;
+            std::vector<zehos_event> all;
             for (auto const& event : stream) {
                 if (event.type != ZEHOS_EV_RESIZE && event.type != ZEHOS_EV_FULLSCREEN)
-                    expected.push_back(event);
+                    all.push_back(event);
             }
-            check(same(got, expected), "Zufall ohne Reset: alle Ereignisse in Reihenfolge");
+            check(same(got, all), "Zufall ohne Reset: alle Ereignisse in Reihenfolge");
         }
         if (failures)
             return;

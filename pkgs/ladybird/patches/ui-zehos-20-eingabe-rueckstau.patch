@@ -1,9 +1,9 @@
 diff --git a/UI/ZehOS/InputBatch.h b/UI/ZehOS/InputBatch.h
 new file mode 100644
-index 00000000..945d9fb9
+index 00000000..9e1b2650
 --- /dev/null
 +++ b/UI/ZehOS/InputBatch.h
-@@ -0,0 +1,76 @@
+@@ -0,0 +1,80 @@
 +/* SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +
@@ -58,6 +58,10 @@ index 00000000..945d9fb9
 +    // waehrend posix_spawn eines WebContent fuer einen neuen Tab unter Host-Last), bleiben weitere Ereignisse im Fach des Kernels
 +    // (1024, docs/LINUX_ABI.md) statt hier mit allem Gesammelten zu verfallen. Jedes Ereignis waechst den Puffer um hoechstens
 +    // eins, ein Reset setzt ihn auf hoechstens reset_reserve zurueck; nach room() Ereignissen ist er also hoechstens voll.
++    // Grenze: Der Verlust verschiebt sich nur. Steht der Hauptthread so lange, dass auch das Kernelfach voll ist (bei etwa 40
++    // Ereignissen/s Tippen und Zeigerbewegung nach gut 25 s), verwirft der Kernel still das aelteste Ereignis, also gerade Strg+T
++    // und den Anfang der Adresse, ohne Reset. Bei room() == 0 liest der Worker auch RESIZE, FULLSCREEN und RESET erst spaeter;
++    // sie wirken verzoegert und gehen wie alles andere nur verloren, wenn auch das Kernelfach ueberlaeuft.
 +    size_t room() const
 +    {
 +        return size + reset_reserve >= capacity ? 0 : capacity - size - reset_reserve;
