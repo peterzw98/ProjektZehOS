@@ -68,7 +68,7 @@ internal sealed partial class FileManagerApp
         if (!entry.IsDirectory && string.Equals(title, Trash.IndexName, StringComparison.OrdinalIgnoreCase)
             && string.Equals(Path.GetFileName(Path.GetDirectoryName(entry.Path)), Trash.FolderName, StringComparison.OrdinalIgnoreCase))
         {
-            status = "Der Index des Papierkorbs laesst sich nicht loeschen.";
+            status = "Der Index des Papierkorbs lässt sich nicht löschen.";
             return true;
         }
         // Die zweite Stufe einer Umschalt+Entf-Rueckfrage bestaetigt, auch ohne Umschalt.
@@ -78,7 +78,7 @@ internal sealed partial class FileManagerApp
         {
             // Erste Stufe der bisherigen Rueckfrage; das zweite Loeschen derselben Datei loescht endgueltig.
             pendingDelete = entry.Path;
-            status = $"{Trash.NotStorableMessage} \"{title}\" endgueltig loeschen? Erneut Loeschen waehlen.";
+            status = $"{Trash.NotStorableMessage} \"{title}\" endgültig löschen? Erneut Löschen wählen.";
             return true;
         }
         // Scheitert Put, meldet Write den Fehler; ersatzweise endgueltig loeschen waere Datenverlust ohne Rueckfrage.
@@ -90,8 +90,8 @@ internal sealed partial class FileManagerApp
     {
         if (CurrentTrash is not { } trash) return;
         string title = Path.GetFileName(entry.Path);
-        confirm.Ask("Endgueltig loeschen", $"\"{title}\" wird endgueltig geloescht und laesst sich nicht wiederherstellen.", "Loeschen",
-            () => Write($"Loesche {title} ...", "Endgueltig geloescht: " + title, () => trash.Delete(title)), danger: true);
+        confirm.Ask("Endgültig löschen", $"\"{title}\" wird endgültig gelöscht und lässt sich nicht wiederherstellen.", "Löschen",
+            () => Write($"Lösche {title} ...", "Endgültig gelöscht: " + title, () => trash.Delete(title)), danger: true);
     }
 
     private void TrashContextItems(List<(string Label, Action Run)> items)
@@ -99,16 +99,16 @@ internal sealed partial class FileManagerApp
         if (trashed == null) return;
         // Im Papierkorb gibt es nur seine eigenen Aktionen; Umbenennen, neue Eintraege, Ausschneiden oder Einfuegen gingen am Index
         // vorbei (eingefuegte Dateien waeren im Papierkorb unsichtbar, ausgeschnittene verloeren ihre Wiederherstellen-Zeile).
-        items.RemoveAll(item => item.Label is "Bearbeiten" or "Umbenennen" or "Loeschen" or "Ordner neu" or "Neue Datei" or "Ausschneiden" or "Einfuegen");
+        items.RemoveAll(item => item.Label is "Bearbeiten" or "Umbenennen" or "Löschen" or "Ordner neu" or "Neue Datei" or "Ausschneiden" or "Einfügen");
         if (Busy || CurrentTrash is not { } trash) return;
         if (Selected is { IsDirectory: false } entry)
         {
             string title = Path.GetFileName(entry.Path);
             items.Add(("Wiederherstellen", () => Write($"Stelle {title} wieder her ...", "Wiederhergestellt: " + title, () => trash.Restore(title))));
-            items.Add(("Endgueltig loeschen", () => AskDeleteFromTrash(entry)));
+            items.Add(("Endgültig löschen", () => AskDeleteFromTrash(entry)));
         }
         if (entries.Length > 0)
-            items.Add(("Papierkorb leeren", () => confirm.Ask("Papierkorb leeren", $"{entries.Length} Dateien werden endgueltig geloescht.", "Leeren",
+            items.Add(("Papierkorb leeren", () => confirm.Ask("Papierkorb leeren", $"{entries.Length} Dateien werden endgültig gelöscht.", "Leeren",
                 () => Write("Leere den Papierkorb ...", "Papierkorb geleert.", () => trash.Empty().Status), danger: true)));
     }
 }

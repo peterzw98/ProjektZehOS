@@ -78,7 +78,7 @@ internal sealed class TimePage : SettingsPage
         string host = server.Text.Trim();
         if (!NetworkSettings.IsValidTimeServer(host))
         {
-            Report("Zeitserver ungueltig (1 bis 253 Zeichen: Buchstaben, Ziffern, '.', '-').", true);
+            Report("Zeitserver ungültig (1 bis 253 Zeichen: Buchstaben, Ziffern, '.', '-').", true);
             return;
         }
         var network = services.Network!;

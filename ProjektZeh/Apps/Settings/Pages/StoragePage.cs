@@ -36,7 +36,7 @@ internal sealed class StoragePage : SettingsPage
         visible = services.Storage != null && services.Accounts != null && services.Actor != null && services.Accounts.IsAdmin(services.Actor);
         confirm = new UiConfirm(painter);
         mount = new("Einbinden", AskMount);
-        unmount = new("Aushaengen", AskUnmount);
+        unmount = new("Aushängen", AskUnmount);
         refresh = new("Aktualisieren", Load);
         controls = [devices, mount, unmount, refresh];
     }
@@ -74,12 +74,12 @@ internal sealed class StoragePage : SettingsPage
     private static string Size(long bytes) =>
         bytes >= 1L << 30 ? $"{bytes / (double)(1L << 30):0.0} GiB" : $"{bytes / (double)(1L << 20):0.0} MiB";
 
-    private void AskUnmount() => Ask("Aushaengen", null);
+    private void AskUnmount() => Ask("Aushängen", null);
 
     private void AskMount()
     {
         int index = devices.SelectedIndex;
-        if (index < 0 || index >= known.Length) { Report("Zuerst ein Laufwerk waehlen.", true); return; }
+        if (index < 0 || index >= known.Length) { Report("Zuerst ein Laufwerk wählen.", true); return; }
         Ask("Einbinden", known[index].Name);
     }
 
@@ -114,7 +114,7 @@ internal sealed class StoragePage : SettingsPage
         var result = name == null ? services.Storage!.Unmount() : services.Storage!.Mount(name);
         if (!result.IsOK()) { Report(result.Message, true); return; }
         services.StorageChanged?.Invoke();
-        Report(name == null ? "Ausgehaengt." : "Eingebunden.", false);
+        Report(name == null ? "Ausgehängt." : "Eingebunden.", false);
         Load();
     }
 

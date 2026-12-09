@@ -11,7 +11,7 @@ namespace ProjektZeh.Apps.Settings;
 /// </summary>
 internal sealed class AccessibilityPage : SettingsPage
 {
-    private const string Note = "Schwarz, Weiss und reine Signalfarben fuer Fenster, Menues und Taskleiste. Farbschema und Akzentfarbe " +
+    private const string Note = "Schwarz, Weiß und reine Signalfarben für Fenster, Menüs und Taskleiste. Farbschema und Akzentfarbe " +
         "wirken dann nicht. Nicht erfasst: Schatten, Desktopsymbole, Mauszeiger, Terminalprofile und Paket-Apps.";
     private readonly DesktopPreferences preferences;
     internal readonly UiCheckBox highContrast = new("Hoher Kontrast");

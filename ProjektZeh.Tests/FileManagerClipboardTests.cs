@@ -85,7 +85,7 @@ public sealed class FileManagerClipboardTests
         Control(app, V);
         Assert.AreEqual("inhalt", File.ReadAllText(In("a (Kopie).txt")));
         Assert.AreEqual("inhalt", File.ReadAllText(In("a.txt")));
-        StringAssert.Contains(app.Status, "Eingefuegt");
+        StringAssert.Contains(app.Status, "Eingefügt");
     }
 
     [TestMethod]
@@ -133,7 +133,7 @@ public sealed class FileManagerClipboardTests
         Assert.AreEqual("verschoben", File.ReadAllText(In("ziel", "b.txt")));
         Assert.IsNull(FileClipboard.Get(0));
         Control(app, V);
-        Assert.AreEqual("Nichts zum Einfuegen.", app.Status);
+        Assert.AreEqual("Nichts zum Einfügen.", app.Status);
     }
 
     // Review F3 P2: Scheitert das Verschieben, bleiben Quelle und Ablage; der Benutzer kann es erneut versuchen.
@@ -342,7 +342,7 @@ public sealed class FileManagerClipboardTests
         app.LoadDirectory(In("ordner"), true);
         Control(app, V);
         Assert.AreEqual(0, Directory.GetFileSystemEntries(In("ordner")).Length, "CopyTree lehnt ein Ziel in der Quelle ab.");
-        Assert.IsFalse(app.Status.StartsWith("Eingefuegt", StringComparison.Ordinal), app.Status);
+        Assert.IsFalse(app.Status.StartsWith("Eingefügt", StringComparison.Ordinal), app.Status);
     }
 
     [TestMethod]
@@ -356,7 +356,7 @@ public sealed class FileManagerClipboardTests
         session.Logout();
         session.Login("alice", "alice", false, directory);
         Control(app, V);
-        Assert.AreEqual("Nichts zum Einfuegen.", app.Status);
+        Assert.AreEqual("Nichts zum Einfügen.", app.Status);
         Assert.AreEqual(1, Directory.GetFiles(directory).Length);
     }
 
@@ -391,7 +391,7 @@ public sealed class FileManagerClipboardTests
         Control(app, V);
         Assert.AreEqual("/proc, /sys und /dev sind nur lesbar.", app.Status);
         RightClick(app, 300, FirstRowY + 20 * ListRow);
-        CollectionAssert.DoesNotContain(app.MenuLabels, "Einfuegen");
+        CollectionAssert.DoesNotContain(app.MenuLabels, "Einfügen");
     }
 
     [TestMethod]
@@ -404,7 +404,7 @@ public sealed class FileManagerClipboardTests
         File.Delete(In("a.txt"));
         Control(app, V);
         Assert.AreEqual(0, Directory.GetFiles(directory).Length);
-        Assert.IsTrue(app.Status.Length > 0 && !app.Status.StartsWith("Eingefuegt", StringComparison.Ordinal), app.Status);
+        Assert.IsTrue(app.Status.Length > 0 && !app.Status.StartsWith("Eingefügt", StringComparison.Ordinal), app.Status);
     }
 
     [TestMethod]
@@ -431,12 +431,12 @@ public sealed class FileManagerClipboardTests
         RightClick(app, 300, FirstRowY);
         int copy = Array.IndexOf(app.MenuLabels, "Kopieren");
         Assert.IsTrue(copy >= 0);
-        CollectionAssert.DoesNotContain(app.MenuLabels, "Einfuegen", "Ohne gemerkten Eintrag gibt es nichts einzufuegen.");
+        CollectionAssert.DoesNotContain(app.MenuLabels, "Einfügen", "Ohne gemerkten Eintrag gibt es nichts einzufuegen.");
         ClickMenuItem(app, 300, FirstRowY, copy);
         Assert.IsFalse(app.IsMenuOpen);
         // Freie Flaeche: nur Ordner neu, Aktualisieren, Einfuegen.
         RightClick(app, 300, FirstRowY + 2 * ListRow);
-        int paste = Array.IndexOf(app.MenuLabels, "Einfuegen");
+        int paste = Array.IndexOf(app.MenuLabels, "Einfügen");
         Assert.IsTrue(paste >= 0, string.Join(",", app.MenuLabels));
         ClickMenuItem(app, 300, FirstRowY + 2 * ListRow, paste);
         Assert.IsTrue(File.Exists(In("a (Kopie).txt")));

@@ -143,11 +143,11 @@ internal sealed class SoundPage : SettingsPage
     {
         int left = x + area.X, inner = area.Width;
         int glyph = painter.GlyphWidth;
-        painter.Text(surface, HasDevice ? "Ausgabegeraet: " + audio!.DeviceName : "Kein Audiogeraet gefunden", left, y + area.Y, inner,
+        painter.Text(surface, HasDevice ? "Ausgabegerät: " + audio!.DeviceName : "Kein Audiogerät gefunden", left, y + area.Y, inner,
             HasDevice ? UiPainter.Foreground : UiPainter.Warning);
         int textY = (painter.GlyphHeight + 8 - painter.GlyphHeight) / 2;
         var tint = HasDevice ? UiPainter.Foreground : UiPainter.Secondary;
-        painter.Text(surface, "Lautstaerke", left, y + volume.Bounds.Y + textY, labelWidth, tint);
+        painter.Text(surface, "Lautstärke", left, y + volume.Bounds.Y + textY, labelWidth, tint);
         volume.Draw(surface, painter, x, y, active);
         painter.Text(surface, volume.Value.ToString(CultureInfo.InvariantCulture), volume.Bounds.X + volume.Bounds.Width + 8 + x, y + volume.Bounds.Y + textY, 4 * glyph, tint);
         mute.Draw(surface, painter, x, y, active);

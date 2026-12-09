@@ -115,7 +115,7 @@ public sealed class FileManagerCreateTests
         app.Handle(new(InputEventType.Text, Character: '/'));
         Key(app, PhysicalKey.Enter);
         app.Update(3000);
-        StringAssert.Contains(app.Status, "Ungueltiger Name");
+        StringAssert.Contains(app.Status, "Ungültiger Name");
         Assert.IsFalse(File.Exists(Path.Combine(root, "Neue Datei.txt")));
     }
 
@@ -124,7 +124,7 @@ public sealed class FileManagerCreateTests
     {
         Seed();
         var app = Start();
-        Menu(app, "Sortieren: Groesse");
+        Menu(app, "Sortieren: Größe");
         CollectionAssert.AreEqual(new[] { "zdir", "small.zip", "mid.bmp", "big.txt" }, Order(app, 4));
     }
 
@@ -144,7 +144,7 @@ public sealed class FileManagerCreateTests
         var app = Start();
         Click(app, 300, FirstRowY + 3 * 36);
         string before = app.SelectedPath!;
-        Menu(app, "Sortieren: Groesse");
+        Menu(app, "Sortieren: Größe");
         Assert.AreEqual(before, app.SelectedPath);
     }
 
@@ -169,6 +169,6 @@ public sealed class FileManagerCreateTests
         var app = Start();
         Menu(app, "Eigenschaften");
         app.Update(3000);
-        StringAssert.Contains(app.Status, "Ordner | 3 Eintraege | 128 B");
+        StringAssert.Contains(app.Status, "Ordner | 3 Einträge | 128 B");
     }
 }

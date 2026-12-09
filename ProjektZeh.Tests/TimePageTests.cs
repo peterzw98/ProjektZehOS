@@ -163,7 +163,7 @@ public sealed class TimePageTests
             Type(app, page.server, bad);
             Click(app, page.sync);
             Assert.IsTrue(page.StatusIsError, bad);
-            StringAssert.Contains(page.Status, "Zeitserver ungueltig");
+            StringAssert.Contains(page.Status, "Zeitserver ungültig");
         }
         Assert.AreEqual(0, network.Calls.Count);
         Assert.IsFalse(File.Exists(Path.Combine(root, NetworkPreferences.FileName)));

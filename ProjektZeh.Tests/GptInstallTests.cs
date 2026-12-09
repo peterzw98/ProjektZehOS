@@ -452,7 +452,7 @@ public sealed class GptInstallTests
         // Leere Platte: ohne GPT-Haken keine Loeschbestaetigung; der Fokus bleibt wie bisher auf Installieren.
         for (int guard = 0; wizard.FocusedControl is not UiCheckBox { Label: "GPT mit ext2-Root (32 bis 128 GiB)" }; guard++)
         {
-            Assert.IsFalse(wizard.FocusedControl is UiCheckBox { Label: "Alle Daten auf min loeschen" }, "Loeschbestaetigung erst mit GPT-Haken.");
+            Assert.IsFalse(wizard.FocusedControl is UiCheckBox { Label: "Alle Daten auf min löschen" }, "Loeschbestaetigung erst mit GPT-Haken.");
             Assert.IsTrue(guard < 8);
             Press(wizard, PhysicalKey.Tab);
         }
@@ -462,7 +462,7 @@ public sealed class GptInstallTests
         Assert.AreEqual(0, service.Calls.Count);
 
         Press(wizard, PhysicalKey.Tab);
-        for (int guard = 0; wizard.FocusedControl is not UiCheckBox { Label: "Alle Daten auf min loeschen" }; guard++)
+        for (int guard = 0; wizard.FocusedControl is not UiCheckBox { Label: "Alle Daten auf min löschen" }; guard++)
         {
             Assert.IsTrue(guard < 8, "Mit GPT-Haken erscheint die Loeschbestaetigung.");
             Press(wizard, PhysicalKey.Tab);

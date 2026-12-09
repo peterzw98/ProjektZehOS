@@ -128,7 +128,7 @@ internal sealed class DesktopPreferences
             if (Settings.Wallpaper == DesktopSettings.CustomWallpaper && !LoadImage(Settings.Image).IsOK())
             {
                 Settings = Settings with { Wallpaper = 0 };
-                SetStatus("Eigenes Hintergrundbild fehlt oder ist ungueltig; Standardbild aktiv.", true);
+                SetStatus("Eigenes Hintergrundbild fehlt oder ist ungültig; Standardbild aktiv.", true);
             }
         }
         UiPainter.SetTheme(Settings.Dark, Settings.Accent, Settings.HighContrast);
@@ -149,7 +149,7 @@ internal sealed class DesktopPreferences
         var result = LoadImage(path);
         if (!result.IsOK())
         {
-            SetStatus("Bild nicht uebernommen: " + result.Message + " Bisheriger Hintergrund bleibt.", true);
+            SetStatus("Bild nicht übernommen: " + result.Message + " Bisheriger Hintergrund bleibt.", true);
             return result;
         }
         return Apply(Settings with { Wallpaper = DesktopSettings.CustomWallpaper, Image = path });
@@ -168,7 +168,7 @@ internal sealed class DesktopPreferences
         var result = files.WriteText(FileName, Settings.Serialize());
         if (result.IsOK()) SetStatus("Gespeichert in " + files.CurrentDirectory.TrimEnd('/') + "/" + FileName, false);
         // Die technische Ursache steht im Ergebnis; sichtbar bleibt eine kurze, verstaendliche Meldung.
-        else SetStatus("Nur fuer diese Sitzung: Speichern fehlgeschlagen (Datenlaufwerk eingebunden?).", true);
+        else SetStatus("Nur für diese Sitzung: Speichern fehlgeschlagen (Datenlaufwerk eingebunden?).", true);
         return result;
     }
 

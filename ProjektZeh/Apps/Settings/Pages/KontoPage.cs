@@ -39,13 +39,13 @@ internal sealed class KontoPage : SettingsPage
     {
         this.painter = painter;
         this.konto = konto;
-        toPassword = new("Kennwort aendern", () => Show(View.Password));
-        toRename = new("Name aendern", () => Show(View.Rename));
+        toPassword = new("Kennwort ändern", () => Show(View.Password));
+        toRename = new("Name ändern", () => Show(View.Rename));
         logout = new("Abmelden", () => Dienst.Logout());
         savePassword = new("Speichern", SavePassword) { Primary = true };
         next = new("Weiter", NextRename) { Primary = true };
         confirm = new("Umbenennen und abmelden", Rename) { Primary = true };
-        back = new("Zurueck", Back);
+        back = new("Zurück", Back);
         oldPassword = Secret(); newPassword = Secret(); repeat = Secret(); renamePassword = Secret();
         newName = new UiTextBox(32, painter: painter);
         repeat.Submitted = SavePassword;
@@ -86,9 +86,9 @@ internal sealed class KontoPage : SettingsPage
     private void SavePassword()
     {
         if (busy) return;
-        if (newPassword.Text != repeat.Text) { Fail("Die Kennwoerter stimmen nicht ueberein."); return; }
+        if (newPassword.Text != repeat.Text) { Fail("Die Kennwörter stimmen nicht überein."); return; }
         if (newPassword.Text.Length < 12 || newPassword.Text.Length > 128) { Fail("Das neue Kennwort braucht 12 bis 128 Zeichen."); return; }
-        Begin(Dienst.ChangePassword(oldPassword.Text, newPassword.Text), "Kennwort wird geaendert ...");
+        Begin(Dienst.ChangePassword(oldPassword.Text, newPassword.Text), "Kennwort wird geändert ...");
     }
 
     private void NextRename()
@@ -122,7 +122,7 @@ internal sealed class KontoPage : SettingsPage
         bool renaming = view == View.Confirm;
         if (result.IsOK())
         {
-            statusText = renaming ? "Konto umbenannt." : "Kennwort geaendert.";
+            statusText = renaming ? "Konto umbenannt." : "Kennwort geändert.";
             IsError = false;
             view = View.Overview;
             Clear();
@@ -219,7 +219,7 @@ internal sealed class KontoPage : SettingsPage
                 next.Draw(surface, painter, x, y, active); back.Draw(surface, painter, x, y, active);
                 break;
             default:
-                painter.Paragraph(surface, $"Konto wird in \"{newName.Text}\" umbenannt. Sie werden abgemeldet; ungespeicherte Entwuerfe gehen verloren.",
+                painter.Paragraph(surface, $"Konto wird in \"{newName.Text}\" umbenannt. Sie werden abgemeldet; ungespeicherte Entwürfe gehen verloren.",
                     x + left, top, inner, UiPainter.Warning);
                 confirm.Draw(surface, painter, x, y, active); back.Draw(surface, painter, x, y, active);
                 break;

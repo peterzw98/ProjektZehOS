@@ -24,7 +24,7 @@ internal sealed class TaskManagerApp : IApplication
     private readonly string[] cards = new string[12];
     private string[] labels = [];
     private string[] lines = [];
-    private string status = "Schliessen fragt die Anwendung; ungespeicherte Inhalte bleiben geschuetzt.";
+    private string status = "Schließen fragt die Anwendung; ungespeicherte Inhalte bleiben geschützt.";
     private long nextRefresh;
     private int shownSection = -1;
     private int width = 760;
@@ -39,10 +39,10 @@ internal sealed class TaskManagerApp : IApplication
         this.desktopMetrics = desktopMetrics;
         this.sections = sections;
         focus = new("Aktivieren", FocusSelected) { Primary = true };
-        close = new("Schliessen...", CloseSelected);
+        close = new("Schließen...", CloseSelected);
         list.Activated = FocusSelected;
         var titles = new string[2 + sections.Length];
-        titles[OverviewSection] = "Uebersicht";
+        titles[OverviewSection] = "Übersicht";
         titles[ApplicationsSection] = "Anwendungen";
         for (int index = 0; index < sections.Length; index++) titles[2 + index] = sections[index].Title;
         sidebar.SetItems(titles);
@@ -94,7 +94,7 @@ internal sealed class TaskManagerApp : IApplication
             Window? window = index < count ? windows.GetWindow(index) : null;
             rows[index] = window;
             if (window == null) continue;
-            string state = window.IsMinimized ? "minimiert" : windows.ActiveWindow == window ? "aktiv" : "geoeffnet";
+            string state = window.IsMinimized ? "minimiert" : windows.ActiveWindow == window ? "aktiv" : "geöffnet";
             labels[index] = $"{window.Title,-24} {state,-10} {window.Width} x {window.Height}";
         }
         if (selected != null) list.Select(Array.IndexOf(rows, selected, 0, count));
@@ -109,11 +109,11 @@ internal sealed class TaskManagerApp : IApplication
         cards[2] = "nur Desktop-Arbeit";
         cards[3] = "Arbeitsspeicher";
         cards[4] = metrics.HasPhysicalMemory
-            ? $"{metrics.FreeMemory / 1048576} / {metrics.TotalMemory / 1048576} MiB frei" : "physisch nicht verfuegbar";
+            ? $"{metrics.FreeMemory / 1048576} / {metrics.TotalMemory / 1048576} MiB frei" : "physisch nicht verfügbar";
         cards[5] = metrics.ManagedBytes > 0 ? $"GC-Heap {metrics.ManagedBytes / 1024} KiB" : "GC-Heap: keine Angabe";
-        cards[6] = "Bildrate (bei Aenderung)";
+        cards[6] = "Bildrate (bei Änderung)";
         cards[7] = desktopMetrics.HasSample ? $"{desktopMetrics.FramesPerSecond} FPS" : "Messung startet";
-        cards[8] = desktopMetrics.HasSample ? $"laengstes Bild {desktopMetrics.MaximumFrameMilliseconds} ms" : "";
+        cards[8] = desktopMetrics.HasSample ? $"längstes Bild {desktopMetrics.MaximumFrameMilliseconds} ms" : "";
         long seconds = metrics.UptimeMilliseconds / 1000;
         cards[9] = "Betriebszeit";
         cards[10] = $"{seconds / 3600}:{seconds / 60 % 60:00}:{seconds % 60:00}";
@@ -136,7 +136,7 @@ internal sealed class TaskManagerApp : IApplication
         if (window == null) return;
         // Die normale Schliessanfrage erhaelt die Rueckfrage bei ungespeicherten Inhalten.
         windows.RequestClose(window);
-        status = "Schliessanfrage gesendet; Rueckfragen in der Anwendung beantworten.";
+        status = "Schließanfrage gesendet; Rückfragen in der Anwendung beantworten.";
         RefreshApplications();
     }
 
@@ -165,7 +165,7 @@ internal sealed class TaskManagerApp : IApplication
 
     private string SectionTitle => Section switch
     {
-        OverviewSection => "Systemuebersicht",
+        OverviewSection => "Systemübersicht",
         ApplicationsSection => "Laufende Anwendungen",
         _ => sections[Section - 2].Title
     };

@@ -367,6 +367,26 @@ public sealed class DesktopTests
         Assert.AreEqual(opened, desktop.CloseMenu());
     }
 
+    // G8: Ein vor den Umlauten gespeichertes Desktopsymbol "Einfuehrung" startet weiter die Einführung.
+    [TestMethod]
+    public void DesktopIcon_LegacyNameWithoutUmlaut_StillOpensIntro()
+    {
+        var desktop = new Desktop(1024, 768, new byte[4096], 8, 16, () => new ShellService(), () => new FileService("/data"));
+        desktop.Preferences.Apply(desktop.Preferences.Settings with { Shortcuts = ["Einfuehrung"] });
+        LaunchFromMenu(desktop, "gibtesnicht");
+        Assert.IsTrue(desktop.CloseMenu());
+
+        for (int click = 0; click < 2; click++)
+        {
+            desktop.Update(1000 + click * 200);
+            desktop.Handle(new(InputEventType.PointerDown, X: 60, Y: 58, Button: PointerButtons.Left));
+            desktop.Handle(new(InputEventType.PointerUp, X: 60, Y: 58, Button: PointerButtons.Left));
+        }
+
+        Assert.AreEqual(1, desktop.Windows.Count);
+        Assert.AreEqual("Einführung", desktop.Windows.ActiveWindow!.Title);
+    }
+
     [TestMethod]
     public void Menu_PackageAppWhileWorkerIsBusy_OpensNoWindowUntilWorkerIsFree()
     {

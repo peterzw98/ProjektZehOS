@@ -33,7 +33,7 @@ internal sealed partial class FileManagerApp
         if (virtualLocation != null || !entry.Path.EndsWith(".bmp", StringComparison.OrdinalIgnoreCase)) return false;
         if (sizes[list.SelectedIndex] > DesktopPreferences.MaximumImageBytes)
         {
-            preview.SetText($"Bild zu gross (Grenze {DesktopPreferences.MaximumImageBytes / (1024 * 1024)} MiB).");
+            preview.SetText($"Bild zu groß (Grenze {DesktopPreferences.MaximumImageBytes / (1024 * 1024)} MiB).");
             return true;
         }
         if (fileJob.IsBusy)
