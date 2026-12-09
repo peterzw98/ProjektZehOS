@@ -1033,6 +1033,30 @@ Bis `3.0.97-zehos.6-smp.9` gaben die Allokationshelfer von Cosmos (`RhpNewFast`,
 
 Pin `3.0.97-zehos.6-smp.22`, QEMU 10.2.2 q35 mit KVM, Probe `-p:ZehOSStorageRootProbe=true`, `test-storage-ext2-root.py --size 2 --memory 512M`, 1 und 4 CPUs: Läufe 1 bis 5 je einmal bestanden (Lauf 1 PASS=29, Lauf 2 PASS=11, Abbruch nach 0,3/2/7/20 s, Reparatur mit `e2fsck -fy` Exit 1 und danach Exit 0, Lauf 4 Image unverändert, Lauf 5 PASS=7, `e2fsck -fn` Exit 0). Davor Lauf 1 allein: 512 MiB je dreimal (die Protokolle der ersten vier gingen verloren), 384, 256 und 192 MiB je einmal, alle PASS=29. Der Fehler von `smp.10` und `smp.11` (Allokation scheitert in `g` oder `l2`) tritt nicht mehr auf. Wahrscheinliche, nicht bewiesene Ursache der Besserung: `ext2-inode-cache-evict` (#670, seit `smp.13`); die Zwischenstände wurden nicht getestet. Mindestspeicher: Für diese Probe sind 512 MiB belegt; 192 MiB sind nur im Lauf 1 bestanden und kein Produktprofil. Tabelle und Grenzen: [STORAGE_3_0_97_FINDINGS.md](STORAGE_3_0_97_FINDINGS.md#e40-mit-512-mib-auf-pin-smp22-7-dezember-2026-927). Nicht geprüft: VMware, echte Hardware, Dauerlast, größere Roots.
 
+## Pin `3.0.97-zehos.6-smp.24`: HDA unter VMware, TCP nach dem eigenen FIN, Socket-Schlüssel (9. Dezember 2026)
+
+Cosmos `f0aa92c5b` (cosmos PRs #1093, #1096, #1098 und #1099, alle gemergt) bringt gegenüber `smp.23` vier Patches. Einen ZehOS-Umweg dafür gab es nicht; im Pin-PR entfällt nichts.
+
+- `vmware-hda-corbrp`: Der HDA-Treiber startet unter VMware (`15ad:1977`); vorher brach er mit „the command ring pointers did not reset“ ab, ZehOS hatte keinen Ton. Dazu quittiert er den Pufferabschluss ohne Interruptleitung und öffnet einen Mischer zwischen Wandler und Pin.
+- `tcp-serielle-zeile`: keine serielle Zeile „Sequence number or segment data invalid“ mehr je Segment außerhalb des Empfangsfensters (#990).
+- `tcp-finwait-daten`: Daten, die nach dem eigenen FIN ankommen, beantwortet Cosmos mit RST statt sie zu ignorieren (#1036); `FIN_WAIT1` wartet auf das ACK des eigenen FIN; `NetworkStack.Update` lässt kein Paket mehr in der Sendewarteschlange liegen.
+- `socket-schluessel`: Die Sockettabellen nehmen die volle 64-Bit-Objektadresse als Schlüssel statt der unteren 32 Bit (#1037).
+
+Geprüft, je ein Lauf, wenn nichts anderes steht (QEMU 10 q35, isolierte Wegwerfplatten):
+
+- Cosmos-Quellbau `scripts/build-cosmos.sh`; Cosmos-Hosttests (`tests/Cosmos.Kernel.Tests.System`) 506 bestanden, 0 Fehler, 2 übersprungen. ZehOS-Hosttests 3021/3021 (`-warnaserror`), Skripttests 662 ohne Fehler, `test_build_cosmos` 17/17.
+- Nativer Bau normal, Thread-, SMP-, Netzprobe, Recovery und `-p:ZehOSLinuxRun=true` je 0 Warnungen, 0 Fehler; 4 ZehOS-Plugs gebunden.
+- Plattformmatrix `scripts/guest-suites/e7e-matrix.json`: 40/40 (1, 2, 4, 4 mit 2 Threads je Kern, 8 mit 2 Threads je Kern; KVM und TCG; Boot, Thread-, SMP-Probe, Recovery mit `shutdown`).
+- `test-network.py` mit 1 und 4 CPUs (KVM): `NETWORK_PROBE PASS`; im Mitschnitt je 19 Verbindungen, 18 mit genau einem FIN des Gasts, keine Daten hinter dem eigenen FIN, eine abgelehnte (RST).
+- `test-desktop-storage-guest.py` mit 4 CPUs: 8/8 Schritte. `test-power-commands.py` (`reboot`, dann `shutdown`) mit 1 und 4 CPUs: je 1/1.
+- Paketdienst: `test-package2-all.py` (`live`) mit 1 und 4 CPUs bestanden; `guest` scheiterte dort beide Male erst beim Wiederanmelden nach `reboot`, weil das Skript nach #1031 den Namen als Kennwort tippt (alle Schritte davor bestanden). Mit einer lokalen Hülle, die nach dem Neustart nur das Kennwort tippt: `guest` mit 1 und 4 CPUs je PASS (21 Schritte, 7 Starts).
+- `test-audio-desktop-guest.py` (KVM, 4 CPUs): Spitze stumm 0, bei Lautstärke 30 1704, bei 80 4543.
+- Ladybird-Tabprobe (KVM, 4 CPUs, 6144 MiB, 6 Tabs, 3 Runden): bestanden, kein weißer Tab, kein „Unable to resolve host“, am Host kein Socket in `CLOSE-WAIT`.
+- VMware Workstation 26.0.1 unter Linux, 4096 MiB, `hdaudio`, Ton nur auf eine eigene Null-Senke: Anmeldung, Desktop, `audio volume 100`, `audio test` mit 2 und 4 vCPUs: „Mischer laeuft“, „Testton gespielt“, kein „neu gestartet“ bis 35 s danach, `shutdown` beendet die VM. Die Aufnahme vom Strom der VM zeigt 440,0 Hz als stärkste Frequenz, Spitze 8000, 0,92 s über 1000 (je ein Lauf mit 2 und 4 vCPUs; drei frühere Läufe nahmen von der stumm geschalteten Senke auf und belegen nur die Gastseite).
+- Ladybird unter VMware (wie #990: 4096 MiB, NAT, 6 Tabs, 3 Runden, 16 Dauerläufern auf dem Host, Hostlast im Mittel 19 bis 23): mit 4 vCPUs vier Läufe, mit 2 vCPUs einer, alle bestanden, kein weißer Tab, kein „Unable to resolve host“, kein „Unable to connect“; im seriellen Protokoll keine Zeile „segment data invalid“ mehr. Ladybird meldete in drei der vier Läufe mit 4 vCPUs „Timed out waiting for detached WebContent page close acknowledgement“ (10, 5 und 6 Mal, einmal dazu ein Force-kill), mit 2 vCPUs nie. Gegenprobe abwechselnd mit demselben `master` (`4a3919944`) auf `smp.23`, gleiche Bedingungen: zwei Läufe mit 0 und 5 solchen Meldungen. Die Meldung kommt also auch ohne diesen Pin vor; ob sie mit `smp.24` häufiger ist, ist mit 4 gegen 2 Läufen weder belegt noch ausgeschlossen. Die Sockets der VMware-NAT in `CLOSE-WAIT` am Host stiegen über die sieben Läufe beider Stände von 0 auf 10 (Ursache nicht gemessen).
+
+Nicht geprüft: VMware unter Windows und mit `start-vmware.ps1`, längere Audiowiedergabe unter VMware, `dsptone` und zwei Ströme unter VMware, `test-audio-guest.py` und `test-linux-inet-guest.py` (kein `musl-gcc` auf dem Prüfrechner), Paketprobe `dyn` (dito), ein echter Zusammenstoß zweier Socket-Schlüssel, UEFI-Start unter QEMU, echte Hardware.
+
 ## Pin `3.0.97-zehos.6-smp.23`: RAM aus allen Blöcken, xHCI und TCP-FIN in Cosmos (#995, #996, 8. Dezember 2026)
 
 Cosmos `87aea0553` (cosmos PRs #1025, #1026 und #1027) bringt gegenüber `smp.22` drei Patches. Die Messungen unten liefen mit dem Probebau `5be8a2e3b`, der denselben Quellbaum hat:
