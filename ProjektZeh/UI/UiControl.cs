@@ -43,7 +43,9 @@ internal sealed class UiPainter(byte[] font, int glyphWidth, int glyphHeight)
             Dark = true;
             Background = Panel = Color(0xff000000);
             Foreground = Secondary = Border = Color(0xffffffff);
-            Muted = Color(0xff000000);
+            // Grau statt Schwarz: Muted ist Flaeche aktiver Knoepfe, Alles-markieren, Spuren und Hinterlegungen; als Schwarz waere es vom
+            // Hintergrund nicht zu unterscheiden (deaktivierte Knoepfe fuellen Background). Weiss darauf hat noch ueber 10:1 Kontrast.
+            Muted = Color(0xff404040);
             Accent = Color(0xffffff00);
             AccentText = Color(0xff000000);
             Selection = Color(0xff0000ff);

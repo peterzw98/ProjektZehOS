@@ -41,7 +41,7 @@ public sealed class AccessibilityPageTests
                 Assert.AreEqual(C(0xffffffff), UiPainter.Foreground, at);
                 Assert.AreEqual(C(0xffffffff), UiPainter.Secondary, at);
                 Assert.AreEqual(C(0xffffffff), UiPainter.Border, at);
-                Assert.AreEqual(C(0xff000000), UiPainter.Muted, at);
+                Assert.AreEqual(C(0xff404040), UiPainter.Muted, at);
                 Assert.AreEqual(C(0xffffff00), UiPainter.Accent, at);
                 Assert.AreEqual(C(0xff000000), UiPainter.AccentText, at);
                 Assert.AreEqual(C(0xff0000ff), UiPainter.Selection, at);
@@ -49,6 +49,37 @@ public sealed class AccessibilityPageTests
                 Assert.AreEqual(C(0xff60ff60), UiPainter.Success, at);
                 Assert.AreEqual(C(0xffffff00), UiPainter.Warning, at);
             }
+    }
+
+    [TestMethod]
+    public void HighContrast_MutedAndDisabled_DistinctFromBackground()
+    {
+        // Review-P2 S9: Mit Muted = Schwarz waren Alles-markieren unsichtbar und deaktivierte Knoepfe wie aktive.
+        UiPainter.SetTheme(true, 0, highContrast: true);
+        var painter = Golden.Painter();
+        int FillAt(UiControl control)
+        {
+            var pixels = new int[200 * 80];
+            control.Draw(new PixelSurface(200, 80, pixels), painter, 0, 0, true);
+            return pixels[20 * 200 + 80];
+        }
+        int enabled = FillAt(new UiButton("", () => { }) { Bounds = new(0, 0, 160, 40) });
+        int disabled = FillAt(new UiButton("", () => { }) { Bounds = new(0, 0, 160, 40), Enabled = false });
+        Assert.AreEqual(UiPainter.Muted, enabled);
+        Assert.AreEqual(UiPainter.Background, disabled);
+        Assert.AreNotEqual(enabled, disabled);
+
+        var box = new UiTextBox(40, painter: painter) { Bounds = new(0, 0, 200, 80), Focused = true };
+        box.SetText("Kontrast");
+        box.SelectAll();
+        var boxPixels = new int[200 * 80];
+        box.Draw(new PixelSurface(200, 80, boxPixels), painter, 0, 0, true);
+        int selected = 0;
+        for (int y = 6; y < 6 + painter.GlyphHeight; y++)
+            for (int x = 6; x < 6 + 8 * painter.GlyphWidth; x++)
+                if (boxPixels[y * 200 + x] == UiPainter.Muted) selected++;
+        Assert.IsTrue(selected > 0, "Markierung sichtbar");
+        Assert.AreNotEqual(UiPainter.Background, UiPainter.Muted);
     }
 
     [TestMethod]
