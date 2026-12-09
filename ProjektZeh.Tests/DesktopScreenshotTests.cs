@@ -44,6 +44,18 @@ public sealed class DesktopScreenshotTests
     }
 
     [TestMethod]
+    public void ExistingDirectoryWithThatName_NothingIsReplaced()
+    {
+        using var s = new DesktopScenario();
+        var taken = Path.Combine(s.Root, "Bildschirmfoto-20260102-030405-1.bmp");
+        Directory.CreateDirectory(taken);
+        CtrlAltP(s);
+        Assert.IsTrue(Directory.Exists(taken));
+        Assert.AreEqual(0, Shots(s).Count(File.Exists));
+        StringAssert.StartsWith(s.Desktop.LastNotice, "Bildschirmfoto fehlgeschlagen");
+    }
+
+    [TestMethod]
     public void CtrlAltP_WithoutAlt_DoesNothing()
     {
         using var s = new DesktopScenario();
