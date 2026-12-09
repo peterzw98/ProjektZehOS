@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """L0: zerlegt ProjektZeh/Runtime/CosmosLinuxRun.cs in partial-Dateien, ohne eine Zeile zu aendern.
 
-Aufruf vom Repository-Stamm:  python3 split_linuxrun.py [--check]
+Aufruf vom Repository-Stamm:  python3 docs/superpowers/plans/2026-12-09-pakete-ap-l0-split_linuxrun.py [--check]
 --check schreibt nichts und prueft nur, ob die Datei dem erwarteten Stand entspricht.
 """
 import hashlib, pathlib, sys

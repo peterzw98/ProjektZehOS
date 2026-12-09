@@ -174,6 +174,5 @@ Zeilenvergleich alt/neu: GLEICH.
 
 - `git blame` zeigt für die verschobenen Zeilen diesen Commit; die Vorgeschichte findet `git log --follow` beziehungsweise `git blame -C -C`.
 - Dokumente mit alten Zeilennummern (`docs/N5J_PRUEFSTELLEN.md`, ältere Pläne) werden nicht nachgezogen.
-- Zwei Kommentare stehen wie bisher über dem falschen Member (über `StartPathOf` und über `KernelStackPages`); sie wurden bewusst mitverschoben,
-  nicht korrigiert.
+- Zwei Kommentare über dem falschen Member (`StartPathOf`, `KernelStackPages`) wurden nach dem Review von Hand korrigiert (Kommentar zu `StartForeground` verschoben, verwaiste Zeile entfernt); nur Kommentare, kein Code.
 - Jeder offene Branch, der die alte Datei ändert, bekommt nach dem Merge Konflikte und muss seine Änderung in die passende Teildatei übertragen.
