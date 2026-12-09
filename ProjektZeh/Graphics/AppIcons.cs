@@ -1,6 +1,6 @@
 namespace ProjektZeh.Graphics;
 
-internal enum AppIcon { Menu, Files, Terminal, Editor, Settings, Tasks, Pong, Network, Power, Speaker, SpeakerMuted }
+internal enum AppIcon { Menu, Files, Terminal, Editor, Settings, Tasks, Pong, Network, Power, Speaker, SpeakerMuted, Packages }
 
 /// <summary>Einfache Liniensymbole, direkt mit den vorhandenen Zeichenfunktionen gezeichnet.</summary>
 internal static class AppIcons
@@ -74,6 +74,15 @@ internal static class AppIcons
                 Line(surface, x + 17, y + 13, x + 17, y + 8, color);
                 Line(surface, x + 17, y + 8, x + 14, y + 4, color);
                 surface.FillRectangle(x + 9, y + 1, 2, 9, color);
+                break;
+            case AppIcon.Packages:
+                // Karton: Umriss, Deckelkante, Klebestreifen.
+                Outline(surface, x, y + 4, 20, 15, color);
+                surface.FillRectangle(x, y + 8, 20, 2, color);
+                surface.FillRectangle(x + 9, y + 4, 2, 6, color);
+                Line(surface, x, y + 4, x + 4, y, color);
+                Line(surface, x + 15, y, x + 18, y + 4, color);
+                surface.FillRectangle(x + 4, y, 12, 2, color);
                 break;
             case AppIcon.Pong:
                 surface.FillRectangle(x + 1, y + 3, 3, 13, color);
