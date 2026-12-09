@@ -21,6 +21,8 @@ internal sealed partial class FileManagerApp
         if (!control || panel.Focused != list || value.KeyCode is not (CopyKey or CutKey or PasteKey)) return false;
         // Gehaltenes Strg+V legte sonst je Wiederholung eine weitere Kopie an.
         if (value.IsRepeat) return true;
+        // Im Papierkorb nur Kopieren, wie im Menue (TrashContextItems): Ausschneiden und Einfuegen gingen am Index vorbei.
+        if (trashed != null && value.KeyCode != CopyKey) return true;
         switch (value.KeyCode)
         {
             case CopyKey: CopySelected(false); break;

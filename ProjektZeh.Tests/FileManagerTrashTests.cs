@@ -161,6 +161,43 @@ public sealed class FileManagerTrashTests
             CollectionAssert.Contains(app.MenuLabels, label);
     }
 
+    // FE-Gastpruefung: Im Papierkorb boten Menue und Strg+X/V Ausschneiden, Einfuegen und Neue Datei an; das umging den Index
+    // (eingefuegte Dateien unsichtbar im Papierkorb, ausgeschnittene ohne Wiederherstellen-Zeile).
+    [TestMethod]
+    public void TrashPlace_NoCutPasteOrNewFile()
+    {
+        File.WriteAllText(Path.Combine(home, "a.txt"), "x");
+        File.WriteAllText(Path.Combine(home, "b.txt"), "y");
+        var app = Start(home);
+        Click(app, 300, FirstRowY);
+        Key(app, PhysicalKey.Delete);
+        Click(app, 300, FirstRowY + ListRow);
+        Assert.AreEqual(Path.Combine(home, "b.txt"), app.SelectedPath, "Zeile 0 ist der Ordner .Papierkorb.");
+        Ctrl(app, 46);
+        app.LoadDirectory(TrashFolder, true);
+        app.Handle(new(InputEventType.PointerDown, X: 300, Y: FirstRowY, Button: PointerButtons.Right));
+        foreach (string label in new[] { "Neue Datei", "Ausschneiden", "Einfuegen" })
+            CollectionAssert.DoesNotContain(app.MenuLabels, label);
+        Key(app, PhysicalKey.Escape);
+        Ctrl(app, 47);
+        app.Update(1000);
+        Assert.IsFalse(File.Exists(Path.Combine(TrashFolder, "b.txt")), "Strg+V legt nichts am Index vorbei in den Papierkorb.");
+        Ctrl(app, 45);
+        app.LoadDirectory(home, true);
+        Ctrl(app, 47);
+        app.Update(1000);
+        Assert.IsTrue(File.Exists(Path.Combine(TrashFolder, "a.txt")), "Strg+X im Papierkorb nimmt die Datei nicht heraus.");
+        FileClipboard.Clear();
+    }
+
+    private static void Ctrl(FileManagerApp app, byte letter)
+    {
+        app.Handle(new(InputEventType.KeyDown, KeyCode: (byte)PhysicalKey.Control));
+        app.Handle(new(InputEventType.KeyDown, KeyCode: letter));
+        app.Handle(new(InputEventType.KeyUp, KeyCode: letter));
+        app.Handle(new(InputEventType.KeyUp, KeyCode: (byte)PhysicalKey.Control));
+    }
+
     [TestMethod]
     public void TrashPlace_Delete_AsksThenDeletesPermanently()
     {
