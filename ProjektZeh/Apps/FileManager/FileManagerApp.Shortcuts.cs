@@ -42,9 +42,13 @@ internal sealed partial class FileManagerApp
         }
         if (writable && FileClipboard.Get(Generation) != null) items.Add(("Einfuegen", PasteClipboard));
         // F5: Sortieren und Eigenschaften.
-        items.Add(("Sortieren: Name", () => SortBy(SortKey.Name)));
-        items.Add(("Sortieren: Groesse", () => SortBy(SortKey.Size)));
-        items.Add(("Sortieren: Typ", () => SortBy(SortKey.Type)));
+        // Der Papierkorb behaelt seine Reihenfolge (OrderEntries), also kein wirkungsloser Eintrag.
+        if (trashed == null)
+        {
+            items.Add(("Sortieren: Name", () => SortBy(SortKey.Name)));
+            items.Add(("Sortieren: Groesse", () => SortBy(SortKey.Size)));
+            items.Add(("Sortieren: Typ", () => SortBy(SortKey.Type)));
+        }
         if (Selected != null) items.Add(("Eigenschaften", ShowProperties));
     }
 

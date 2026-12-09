@@ -987,9 +987,10 @@ internal sealed class FileService
         { return ResultErr.CreateFromException(exception); }
     }
 
-    public ResultErr Touch(string? path) => StorageLock.Run(() => TouchStorageLocked(path));
+    /// <param name="createNew">Schlaegt bei vorhandener Datei fehl (kein Race zwischen Pruefung und Anlegen).</param>
+    public ResultErr Touch(string? path, bool createNew = false) => StorageLock.Run(() => TouchStorageLocked(path, createNew));
 
-    private ResultErr TouchStorageLocked(string? path)
+    private ResultErr TouchStorageLocked(string? path, bool createNew)
     {
         operationToken.ThrowIfCancellationRequested();
         var resolved = ResolvePath(path, creating: true);
@@ -1001,7 +1002,7 @@ internal sealed class FileService
             writer = BeginWrite();
             registered = AuthorizeStorageLocked(resolved.Value!, FilePermission.Write, true);
             EnsureDirectoryEntryAvailableStorageLocked(resolved.Value!);
-            using (var stream = new FileStream(resolved.Value!, FileMode.OpenOrCreate, FileAccess.Write, FileShare.None))
+            using (var stream = new FileStream(resolved.Value!, createNew ? FileMode.CreateNew : FileMode.OpenOrCreate, FileAccess.Write, FileShare.None))
                 stream.Flush(true);
             // Cosmos 3.0.94 bestaetigt Zeitstempel ohne Aenderung; auf dem Host werden sie aktualisiert.
             File.SetLastWriteTimeUtc(resolved.Value!, DateTime.UtcNow);
