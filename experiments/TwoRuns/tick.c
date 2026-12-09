@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
@@ -74,9 +75,9 @@ static int do_mem(int mib)
         char *p = mmap(0, 1 << 20, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         if (p == MAP_FAILED) { say("mmap errno %d bei %d MiB", errno, i); break; }
         for (int o = 0; o < 1 << 20; o += 4096) p[o] = (char)(i + o / 4096);
-        if (i % 16 == 0) { say("%d MiB", i); ms(50); }
+        if (i % 16 == 0) { say("%d MiB", i); ms(700); }
     }
-    for (int i = 0; i < 10; i++) { say("halte %d", i); ms(1000); }
+    for (int i = 0; i < 30; i++) { say("halte %d", i); ms(1000); }
     return 0;
 }
 
@@ -142,6 +143,47 @@ static int do_file(const char *dir)
     return 0;
 }
 
+/* Dieselbe Wurzel in zwei Laeufen: Sperren (flock, fcntl) und Sicht auf Aenderungen des anderen (read und mmap). */
+static int do_lock(int secs)
+{
+    int fd = open("/sperre", O_RDWR | O_CREAT, 0644);
+    struct flock l = {.l_type = F_WRLCK, .l_whence = SEEK_SET, .l_len = 1};
+    int r1 = flock(fd, LOCK_EX | LOCK_NB), e1 = r1 ? errno : 0;
+    int r2 = fcntl(fd, F_SETLK, &l), e2 = r2 ? errno : 0;
+    say("flock %d errno %d, fcntl %d errno %d", r1, e1, r2, e2);
+    ms(secs * 1000);
+    return 0;
+}
+
+static int do_write(int n)
+{
+    int fd = open("/geteilt", O_RDWR | O_CREAT | O_TRUNC, 0644);
+    char b[4096];
+    for (int i = 1; i <= n; i++) {
+        memset(b, 0, sizeof b);
+        snprintf(b, sizeof b, "%d", i);
+        ssize_t w = pwrite(fd, b, sizeof b, 0);
+        say("schreibe %d -> %zd", i, w);
+        ms(1000);
+    }
+    return 0;
+}
+
+static int do_read(int n)
+{
+    int fd = open("/geteilt", O_RDONLY);
+    if (fd < 0) { say("lesen errno %d", errno); return 1; }
+    for (int i = 0; i < n; i++) {
+        char b[32] = "";
+        ssize_t r = pread(fd, b, 31, 0);
+        char *m = mmap(0, 4096, PROT_READ, MAP_PRIVATE, fd, 0);
+        say("pread %zd '%s' mmap '%s' %s", r, b, m == MAP_FAILED ? "-" : m, m != MAP_FAILED && !strcmp(b, m) ? "gleich" : "VERALTET");
+        if (m != MAP_FAILED) munmap(m, 4096);
+        ms(1000);
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     const char *art = argc > 1 ? argv[1] : "tick";
@@ -161,13 +203,21 @@ int main(int argc, char **argv)
         return 0;
     }
     if (!strcmp(art, "threads")) {
+        /* je Prozess hoechstens 64 Threads (LinuxUserProcess.MaxThreads): Rest in Kindprozesse */
+        while (n > 60) {
+            pid_t c = fork();
+            if (c < 0) { say("fork errno %d bei rest %d", errno, n); break; }
+            n -= 60;
+            if (c == 0) { n = 60; break; }
+            ms(50);
+        }
         int i = 0, r = 0;
         pthread_attr_t at;
         pthread_attr_init(&at);
         pthread_attr_setstacksize(&at, 16384);
         for (; i < n; i++) { pthread_t t; if ((r = pthread_create(&t, &at, idle, 0))) break; }
-        say("threads %d von %d, letzter fehler %d", i, n, r);
-        for (int k = 0; k < 20; k++) { say("threads leben %d", k); ms(1000); }
+        say("pid %d threads %d von %d, letzter fehler %d", getpid(), i, n, r);
+        for (int k = 0; k < 20; k++) { if (getpid() == 1) say("threads leben %d", k); ms(1000); }
         return 0;
     }
     if (!strcmp(art, "spin")) {
@@ -177,6 +227,9 @@ int main(int argc, char **argv)
         return 0;
     }
     if (!strcmp(art, "net")) return do_net(argc > 4 ? argv[4] : "10.0.2.2", n);
+    if (!strcmp(art, "lock")) return do_lock(n);
+    if (!strcmp(art, "write")) return do_write(n);
+    if (!strcmp(art, "read")) return do_read(n);
     if (!strcmp(art, "dsp")) return do_dsp(n ? n : 440);
     if (!strcmp(art, "file")) return do_file(argc > 4 ? argv[4] : "Downloads");
     for (int i = 0; i < (n ? n : 60); i++) { say("tick %d", i); ms(1000); }

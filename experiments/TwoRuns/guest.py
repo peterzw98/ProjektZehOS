@@ -57,7 +57,7 @@ class Run:
         if packages:
             live.build_seed(key, seed, self.dir / "scratch", 60)
             home.PROGRAM = self.args.tick.resolve()
-            for repo, generation in (("repo1", 1), ("repo2", 2)):
+            for repo, generation in (("repo1", 11), ("repo2", 12)):
                 for pid in ("musl", "rechner"):
                     rech.package(key, seed / repo, self.args.build, pid)
                 for pid, caps in (("filer", ["files"]), ("netter", ["net"])):
@@ -76,7 +76,7 @@ class Run:
         g.shell("security adopt /data/n3 tester", "security adopt /data/n3/tick tester")
         time.sleep(2)
         if packages:
-            g.pkg("update --from /data/repo1", "Katalog geladen (Generation 1", 300)
+            g.pkg("update --from /data/repo1", "Katalog geladen (Generation 11", 300)
             for p in ("rechner", "lang", "filer", "netter"):
                 g.pkg(f"install --from /data/repo1 {p}", f"{p} ", 300)
         g.desktop()
@@ -190,8 +190,8 @@ def l5(r):
     for i in (1, 2):
         r.g.launch("Rechner"); time.sleep(6); r.shot(f"rechner{i}")
     r.g.qmp.text("42"); time.sleep(1); r.shot("42-im-zweiten")
-    r.g.qmp.tap("alt", "tab"); time.sleep(1); r.g.qmp.text("7"); time.sleep(1); r.shot("7-im-ersten")
-    r.g.qmp.tap("alt", "f4"); time.sleep(8); r.shot("eins-zu")
+    r.g.qmp.click(300, 122, 1920, 1080); time.sleep(1); r.g.qmp.text("7"); time.sleep(1); r.shot("7-im-ersten")
+    r.g.qmp.click(841, 128, 1920, 1080); time.sleep(8); r.shot("erstes-zu")
 
 
 def l6(r):
@@ -209,6 +209,12 @@ def l7b(r):
 def l7c(r):
     """Ein Unbeteiligter neben einem Speicherfresser."""
     r.boot(); r.terminals(); r.both("run tick tick A 40", "run tick memkind B 500", 1); r.ends(2, 90)
+
+
+def l7d(r):
+    """A haelt viel und ruht, B will wenig: wen trifft es?"""
+    r.boot(); r.terminals(); r.both("run tick mem A 320", "run tick tick B 14", 1); r.ends(1, 40)
+    r.type(2, "run tick memkind C 160"); r.ends(3, 90)
 
 
 def l8(r):
@@ -253,6 +259,12 @@ def l13(r):
     r.g.pkg("upgrade --from /data/repo2", "lang 1.0.0-r2 aktualisiert", 120)
     r.ends(2, 120); m = r.g.mark()
     r.g.qmp.line("run --pkg /usr/bin/lang"); time.sleep(4); print("neu:", live.output_since(r.g, m))
+
+
+def l15(r):
+    """Zusatz: zwei Laeufe auf derselben Wurzel (Sperren, Lese-Cache)."""
+    r.boot(); r.terminals(); r.both("run tick lock A 8", "run tick lock B 4"); r.ends(2, 30)
+    r.both("run tick write A 14", "run tick read B 8"); r.ends(4, 40)
 
 
 def main():
