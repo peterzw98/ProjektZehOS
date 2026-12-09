@@ -1,0 +1,74 @@
+# N1 Bericht: C#-Laufzeit (NativeAOT, musl) auf der ZehOS-ABI
+
+Stand: 2026-12-09, Experiment-Branch `experiment/n1-csharp-laufzeit` (Probe `experiments/Csharp.AotProbe/`), Kernel `origin/master` @ `0e18a3c9f`
+(Bau `cosmos build`, `ZehOSLinuxRun=true`, Werkzeuge 3.0.97-zehos.6-smp.24). Gastlauf unter QEMU/KVM. **Abbruchkriterium 1 hat gegriffen:**
+`hello` startet im Gast nicht; weitere Stufen wurden im Gast nicht gefahren.
+
+## 1. Baubefehle und Annahmen
+
+- Podman statt Docker (Docker-Socket ohne Recht): `podman run --rm -v "$PWD":/src:Z -w /src/experiments/Csharp.AotProbe mcr.microsoft.com/dotnet/sdk:10.0-alpine sh -c 'apk add --no-cache clang build-base zlib-dev zlib-static >/dev/null && dotnet publish -c Release -o /src/experiments/Csharp.AotProbe/out'`
+- Abbild vorhanden, SDK 10.0.405. Pakete `clang build-base zlib-dev zlib-static` genügen. Die Probe braucht `using System; System.IO; System.Threading;` (kein `ImplicitUsings`).
+- `StaticExecutable=true` ergibt `static-pie linked` (`file`). Es gibt kein `PT_INTERP`; `PT_TLS` vorhanden.
+- Nicht geprüft: NativeAOT von Windows aus. Die ISO muss mit `cosmos build` gebaut werden; `dotnet build` allein aktualisiert `output-x64/ProjektZeh.iso` nicht.
+  PATH muss die Werkzeuge der Version aus `deploy/cosmos/VERSION` enthalten.
+
+## 2. Größen
+
+| Variante | Bytes |
+| --- | --- |
+| Standard (invariant, statisch, Speed) | 1 589 360 |
+| ohne `InvariantGlobalization` (ICU nur bei Bedarf geladen) | 1 704 560 |
+| `OptimizationPreference=Size` | 1 540 144 |
+| ohne `StaticExecutable` (dynamisch gegen musl, `PT_INTERP` musl) | 1 507 104 |
+
+## 3. Linux-Gegenprobe (Host, Debian, statisches Programm)
+
+Alle sieben Stufen außer `idle` meldeten `OK`, Exit 0 (`gc`: gen0=340 gen2=20; `threads`: sum=8000000; `timer`: ms=1500; `env`: 12 CPUs, Version 10.0.16).
+`strace -f` (in Alpine-Container, ptrace erlaubt) für `hello`/`gc`/`threads`/`idle`:
+
+| Aufruf | Beobachtung | Stand in ZehOS (Probe im Gast, C-Programm) |
+| --- | --- | --- |
+| `membarrier` (QUERY, REGISTER_PRIVATE_EXPEDITED, danach je GC ein Aufruf) | 342 Aufrufe bei `gc`, 52 bei `threads` | **fehlt** `-ENOSYS` |
+| `mlock` auf Hilfsseite | im Linux-Lauf nicht sichtbar (membarrier gelingt); die Laufzeit nutzt es nur im Ausweichpfad | **fehlt** `-ENOSYS` |
+| `get_mempolicy(NULL,NULL,0,NULL,0)` | beim Start | **fehlt** `-ENOSYS` |
+| `mmap` 33 GB `PROT_NONE` + `madvise(DONTDUMP)` | GC-Region | vorhanden (auch 17 TiB `NORESERVE` ok) |
+| `mprotect`, `munmap`, `madvise`, `mremap` (33 Fehlschläge ENOMEM wie ABI) | GC, Stackmessung | vorhanden bzw. wie Linux |
+| `clone` (Thread), `tkill`+`rt_sigreturn` (400 bei `threads`, Suspension), `futex`, `gettid`, `set_tid_address`, `sigaltstack`, `prctl(PR_SET_NAME)` | | vorhanden |
+| `sysinfo`, `sched_getaffinity` (1 CPU), `prlimit64`, `statfs("/sys/fs/cgroup")`, `pipe2`, `getdents64`, `lseek` | | vorhanden |
+| geöffnete Dateien | `/sys/devices/system/cpu/possible`, `/sys/devices/system/cpu/cpu0/cache/index0-3/{size,level}`, `/sys/devices/system/node` (Verzeichnis), `/proc/self/mountinfo`, `/proc/self/cgroup`, `/sys/fs/cgroup/{cpu.max,memory.max}`, `/proc/meminfo` | im Gast nur `/proc/meminfo`; die übrigen `-ENOENT` (die Laufzeit toleriert Fehlen, soweit aus dem Linux-Lauf erkennbar) |
+
+## 4. Beobachtungstabelle (Gast, KVM)
+
+| Stufe | smp | Läufe | bestanden | Symptom | vermutete Ursache |
+| --- | --- | --- | --- | --- | --- |
+| hello | 1 | 3 | 0 | keine Ausgabe, `LINUXRUN END exit 255`, kein FAULT | Laufzeitinitialisierung scheitert still (Hauptprogramm gibt −1 zurück), s. u. |
+| hello | 4 | 2 | 0 | wie oben | wie oben |
+| gc, threads, timer, file, throw, env | 1/4 | 0 | – | nicht gefahren (Abbruchkriterium 1) | – |
+| Gegenprobe: musl-C `hello` als `static-pie` und `static` | 1 | je 1 | 1 | `HELLOC OK` | Lader und static-pie sind in Ordnung |
+
+Eingrenzung: `static` gegen `dynamisch` zu tauschen ist nicht möglich (dynamisch braucht `ld-musl` in der Prozesswurzel; nicht versucht). Eine C-Sonde im Gast
+(`membarrier`, `mlock`, 33-GiB-Reservierung, Thread, `sysinfo`, `get_mempolicy`) zeigt als einzige Fehlschläge `membarrier`, `mlock`, `get_mempolicy` und fehlende `/sys`-Dateien.
+**Vermutung (nicht durch Änderung am Kernel bestätigt, das ist nicht erlaubt):** Die NativeAOT-Laufzeit initialisiert `FlushProcessWriteBuffers`; ohne `membarrier`
+fällt sie auf eine `mprotect`-Hilfsseite zurück, die sie mit `mlock` festnagelt. `mlock` liefert `-ENOSYS`, die Initialisierung scheitert, `main` endet mit 255 ohne Ausgabe.
+Die Quelle der Laufzeit wurde dafür nicht gelesen; die Vermutung ist zu prüfen (`mlock` als No-op-Erfolg im Gast probieren).
+
+## 5. Messwerte
+
+Startzeit, Threads und Speicher im Leerlauf: nicht gemessen (`hello` läuft nicht). Linux-Referenz: ein Prozess mit 2 Threads beim Start (Hauptthread + `.NET Finalizer`), danach je GC-Hilfsthreads; zwei `clone` bei `hello`/`idle`.
+
+## 6. Fehlt in der ABI
+
+| Punkt | Schweregrad |
+| --- | --- |
+| `mlock` (Ausweichpfad von `membarrier`) | verhindert den Start (vermutet) |
+| `membarrier` | vermutlich Ausweichpfad; mit Mehrkernen TLB-Shootdown nötig (nicht geprüft) |
+| `get_mempolicy` | vermutlich harmlos (Rückgabe ignoriert), nicht geprüft |
+| `/proc/self/mountinfo`, `/proc/self/cgroup`, `/sys/fs/cgroup/*`, `/sys/devices/system/cpu/*`, `/sys/devices/system/node` | nur weniger genau (Limits, Cache-Größen); `-ENOENT` wird laut Linux-Spur toleriert |
+| nicht geprüft: Verhalten der GC-Suspension (`tkill` + Signalhandler), `sigaltstack` unter Last | – |
+
+## 7. Empfehlung zu Tor G0
+
+Trägt noch nicht: `hello` scheitert vor der ersten Ausgabe, vermutlich an `mlock`. Nächster Versuch (Kernelarbeit, nicht Teil von N1): `mlock`/`munlock` als Erfolg ohne Wirkung,
+`get_mempolicy` und `membarrier` je Entscheidung, dann N1 ab Stufe `hello` wiederholen. Die Entscheidung über Tor G0 trifft Peter.
+
+Nicht geprüft: VMware (Schritt 7), alle Gaststufen außer `hello`, Messungen (Schritt 6), 100-mal-`hello`.
