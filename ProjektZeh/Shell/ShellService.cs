@@ -106,10 +106,10 @@ internal sealed partial class ShellService
         Func<long?>? getUptimeMilliseconds = null, string? version = null, Func<string, ResultErr>? authorize = null, FileService? files = null, Func<string>? getDate = null, Func<string>? getMemory = null, Func<int>? getSessionGeneration = null,
         BackgroundTaskService? fileTasks = null)
     {
-        this.getSessionGeneration = getSessionGeneration;
-        sessionGeneration = getSessionGeneration?.Invoke() ?? 0;
+        this.getSessionGeneration = getSessionGeneration ?? (files?.Session is { } identity ? () => identity.Generation : null);
+        sessionGeneration = this.getSessionGeneration?.Invoke() ?? 0;
         this.files = files;
-        if (files != null) fileJob = new(files, fileTasks, getSessionGeneration);
+        if (files != null) fileJob = new(files, fileTasks, this.getSessionGeneration);
         runsFilesInBackground = files != null && fileTasks != null;
         this.getDate = getDate;
         this.getMemory = getMemory;
@@ -119,7 +119,7 @@ internal sealed partial class ShellService
         this.version = version;
         commands =
         [
-            new ShellCommand("help", "help", "Zeigt die verfuegbaren Befehle.", false, WriteHelp),
+            new ShellCommand("help", HelpUsage, "Zeigt die verfuegbaren Befehle oder die Hilfe zu einem Befehl.", true, WriteHelp),
             new ShellCommand("echo", "echo [Text ...]", "Gibt die Argumente als Text aus.", true, WriteEcho),
             new ShellCommand("clear", "clear", "Leert die Konsole.", false, ClearOutput),
             new ShellCommand("about", "about", "Zeigt Informationen ueber ZehOS.", false, WriteAbout),
@@ -161,22 +161,45 @@ internal sealed partial class ShellService
             passwordJob = posted.Value;
             return ResultErr.CreateSuccess();
         }
+        if (output != null && !string.IsNullOrWhiteSpace(line) && !TryLoadAliases()) return QueueLine(line, echo: false);
         return ExecuteFeatures(line, output);
     }
 
-    public bool HasCommand(string name)
+    // Fest vorgegebene Desktopaktionen gehen direkt an den autorisierten Shellbefehl.
+    internal ResultErr ExecuteLiteralCommand(string name, ITextOutput output)
     {
-        foreach (ShellCommand command in commands)
-            if (string.Equals(command.Name, name, StringComparison.OrdinalIgnoreCase)) return true;
-        return false;
+        if (closed) return ResultErr.CreateFailure(ResultCode.Failure, "Sitzung geschlossen.");
+        if (FindCommand(name) is not { } command)
+            return ResultErr.CreateFailure(ResultCode.NotFound, "Unbekannter Befehl: " + name);
+        var allowed = authorize?.Invoke(command.Name) ?? ResultErr.CreateSuccess();
+        return allowed.IsOK() ? command.Execute([], output) : allowed;
     }
 
-    private void WriteHelp(string[] arguments, ITextOutput output)
+    private const string HelpUsage = "help [Befehl]";
+
+    public bool HasCommand(string name) => FindCommand(name) != null;
+
+    private ShellCommand? FindCommand(string name)
     {
         foreach (ShellCommand command in commands)
+            if (string.Equals(command.Name, name, StringComparison.OrdinalIgnoreCase)) return command;
+        return null;
+    }
+
+    private ResultErr WriteHelp(string[] arguments, ITextOutput output)
+    {
+        if (arguments.Length > 1) return Invalid("Verwendung: " + HelpUsage);
+        if (arguments.Length == 1)
         {
+            if (FindCommand(arguments[0]) is not { } command)
+                return ResultErr.CreateFailure(ResultCode.NotFound, "Unbekannter Befehl: " + arguments[0]);
             output.WriteLine($"{command.Usage} - {command.Description}");
+            return ResultErr.CreateSuccess();
         }
+
+        foreach (ShellCommand command in commands)
+            output.WriteLine($"{command.Usage} - {command.Description}");
+        return ResultErr.CreateSuccess();
     }
 
     private static void WriteEcho(string[] arguments, ITextOutput output)
