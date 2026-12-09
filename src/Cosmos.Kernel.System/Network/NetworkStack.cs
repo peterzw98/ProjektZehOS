@@ -185,14 +185,34 @@ public static class NetworkStack
             s_updating = true;
         }
 
-        try
+        // ZehOS patch tcp-finwait-daten, see PATCHES.md: the pump clears its
+        // flag and looks at the queues again in one step under the lock, and
+        // goes on when they are not empty. A packet queued after the pump's
+        // last pass, by a caller that still found the flag set, was left in
+        // the queue until the next Update; a RST the receive path queued
+        // right behind our FIN never went out, since the connection sent
+        // nothing more. The flag was cleared outside the lock before.
+        while (true)
         {
-            IPv4OutgoingBuffer.Send();
-            IPv6OutgoingBuffer.Send();
-        }
-        finally
-        {
-            Volatile.Write(ref s_updating, false);
+            try
+            {
+                IPv4OutgoingBuffer.Send();
+                IPv6OutgoingBuffer.Send();
+            }
+            catch
+            {
+                Volatile.Write(ref s_updating, false);
+                throw;
+            }
+
+            using (NetworkStackLock.Enter())
+            {
+                if (!IPv4OutgoingBuffer.HasPending && !IPv6OutgoingBuffer.HasPending)
+                {
+                    s_updating = false;
+                    return;
+                }
+            }
         }
     }
 

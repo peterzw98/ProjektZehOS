@@ -123,6 +123,8 @@ public class Kernel : Sys.Kernel
         TR.Run("TCP_CloseNoPeerFin", TestTCPCloseWithoutPeerFin);
         TR.Run("TCP_ConnectRefused", TestTCPConnectRefused);
         TR.Run("TCP_PeerClosesFirst", TestTCPPeerClosesFirst);
+        TR.Run("TCP_CloseMidDownload", TestTCPCloseMidDownload);
+        TR.Run("TCP_CloseMidDownloadZeroWindow", TestTCPCloseMidDownloadZeroWindow);
 
         // DNS tests
         TR.Run("DNS_ClientCreate", TestDNSClientCreate);
@@ -1472,6 +1474,97 @@ public class Kernel : Sys.Kernel
         catch (Exception)
         {
             Assert.True(false, "TCP peer-closes-first test failed with exception");
+        }
+    }
+
+    // ZehOS patch tcp-finwait-daten, see PATCHES.md: the kernel closes in the
+    // middle of a download. The data the peer still sends after our FIN is
+    // answered with RST, which ends the peer's send at once. Before, it was
+    // neither taken nor acknowledged, and the peer resent it for minutes: the
+    // peer reports "open". The first test closes with the window open, the
+    // second after the unread bytes filled the receive buffer, so all the
+    // peer may send are zero-window probes.
+    private static void TestTCPCloseMidDownload()
+    {
+        CloseMidDownload(waitForFullBuffer: false);
+    }
+
+    private static void TestTCPCloseMidDownloadZeroWindow()
+    {
+        CloseMidDownload(waitForFullBuffer: true);
+    }
+
+    private static void CloseMidDownload(bool waitForFullBuffer)
+    {
+        if (!NetworkManager.Ready)
+        {
+            Assert.True(false, "Network device not ready");
+            return;
+        }
+
+        if (!s_networkConfigured)
+        {
+            TestDHCPConfiguration();
+        }
+
+        try
+        {
+            byte[] buffer = new byte[4096];
+            using (Socket download = new(DotNetAddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
+            {
+                download.ReceiveTimeout = 5000;
+                download.Connect(IPAddress.Parse("10.0.2.2"), TcpClientPort);
+                download.Send(Encoding.ASCII.GetBytes("COSMOS_STREAM"), 0, 13, SocketFlags.None);
+
+                int total = 0;
+                while (total < 64 * 1024)
+                {
+                    int read = download.Receive(buffer, 0, buffer.Length, SocketFlags.None);
+                    if (read == 0)
+                    {
+                        break;
+                    }
+
+                    total += read;
+                }
+
+                Log.WriteString("[Test] Read before close: ");
+                Log.WriteNumber((ulong)total);
+
+                if (waitForFullBuffer)
+                {
+                    // 256 KiB is the receive buffer's limit (TcpConnection.ReceiveBufferLimit).
+                    int waited = 0;
+                    while (download.Available < 256 * 1024 && waited < 5000)
+                    {
+                        TimerManager.Wait(100);
+                        waited += 100;
+                    }
+                }
+
+                Log.WriteString(", unread at close: ");
+                Log.WriteNumber((ulong)download.Available);
+                Log.WriteString("\n");
+                Assert.True(total >= 64 * 1024, "The download should deliver 64 KiB before the close");
+                Assert.True(!waitForFullBuffer || download.Available >= 256 * 1024,
+                    "The unread bytes should fill the receive buffer");
+            }
+
+            using Socket query = new(DotNetAddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            query.ReceiveTimeout = 30000;
+            query.Connect(IPAddress.Parse("10.0.2.2"), TcpClientPort);
+            query.Send(Encoding.ASCII.GetBytes("COSMOS_STREAM_RESULT"), 0, 20, SocketFlags.None);
+            int count = query.Receive(buffer, 0, buffer.Length, SocketFlags.None);
+            string result = Encoding.ASCII.GetString(buffer, 0, count);
+            Log.WriteString("[Test] How the peer's download ended: ");
+            Log.WriteString(result);
+            Log.WriteString("\n");
+            Assert.True(result.StartsWith("reset", StringComparison.Ordinal) || result.StartsWith("closed", StringComparison.Ordinal),
+                "The kernel's close should end the peer's download, not leave it resending");
+        }
+        catch (Exception)
+        {
+            Assert.True(false, "TCP close-mid-download test failed with exception");
         }
     }
 

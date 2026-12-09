@@ -348,6 +348,10 @@ internal class TcpConnection : IDisposable
             // In TIME_WAIT, just ignore packets (we've already sent final ACK)
             Serial.WriteString("[TCP] Packet received in TIME_WAIT, ignoring\n");
         }
+        else if (Status is Status.FIN_WAIT1 or Status.FIN_WAIT2 && IsNewDataAfterClose(packet))
+        {
+            AbortOnDataAfterClose(packet);
+        }
         else
         {
             // Check sequence number and segment data. ZehOS patch
@@ -666,31 +670,97 @@ internal class TcpConnection : IDisposable
     }
 
     /// <summary>
+    /// ZehOS patch tcp-finwait-daten, see PATCHES.md: whether a segment in
+    /// FIN_WAIT1 or FIN_WAIT2 carries bytes past RcvNxt. Our FIN goes out only
+    /// when the owner closes the socket; Cosmos has no half-close, so nobody
+    /// reads these bytes any more. The check is the window check below with
+    /// one allowance, as Linux makes it: a segment that starts at RcvNxt
+    /// counts at a zero window too. A reader that stopped reading before it
+    /// closed leaves the window shut, and the peer's probes would otherwise
+    /// only be acknowledged, for as long as it keeps probing. Sequence numbers
+    /// are compared modulo 2^32. Without the ACK bit a segment is dropped in
+    /// these states (RFC 9293 section 3.10.7.4) and gets no RST either.
+    /// </summary>
+    internal bool IsNewDataAfterClose(TcpPacket packet)
+    {
+        if (packet._rst || !packet._ack || packet.TcpDataLength == 0)
+        {
+            return false;
+        }
+
+        uint end = packet.SequenceNumber + (uint)packet.TcpDataLength;
+        bool endsPastRcvNxt = (int)(end - TCB.RcvNxt) > 0;
+        bool startsInWindow = (int)(packet.SequenceNumber - (TCB.RcvNxt + TCB.RcvWnd)) <= 0;
+        return endsPastRcvNxt && startsInWindow;
+    }
+
+    /// <summary>
+    /// ZehOS patch tcp-finwait-daten, see PATCHES.md: answers bytes after our
+    /// FIN with RST and closes. RFC 9293 section 3.6.1 lets a host close both
+    /// directions at once (MAY-1) and then wants a RST for data that comes
+    /// after the CLOSE (SHOULD-2); Linux does the same. Before, the segment
+    /// was neither taken nor acknowledged and the peer resent it for minutes,
+    /// holding its socket and a NAT entry. Acknowledging and dropping instead
+    /// would have it send the rest of the answer, a whole download, into the
+    /// void. The RST takes its sequence number from the segment's ACK field,
+    /// which is exactly what the peer expects next, whether our FIN reached
+    /// it or not (RFC 5961 checks a RST for that). Status first: the send
+    /// pumps the stack, which may hand this connection the next segment.
+    /// </summary>
+    private void AbortOnDataAfterClose(TcpPacket packet)
+    {
+        Status = Status.CLOSED;
+        SendEmptyPacket(TcpFlags.RST, packet.AckNumber);
+    }
+
+    /// <summary>
     /// Process FIN_WAIT1 Status.
     /// </summary>
     public void ProcessFinWait1(TcpPacket packet)
     {
+        // ZehOS patch tcp-finwait-daten, see PATCHES.md: a RST closes, it was
+        // taken for an ACK. Only the ACK that covers our FIN leads to
+        // FIN_WAIT2 or, with the peer's FIN, to TIME_WAIT; one for earlier
+        // data did before, and the FIN it still had to acknowledge was then
+        // never waited for. A peer's FIN that comes with an ACK short of
+        // ours leads to CLOSING (RFC 9293 section 3.10.7.4).
+        if (packet._rst)
+        {
+            Status = Status.CLOSED;
+            return;
+        }
+
         if (packet._ack)
         {
+            if (TCB.SndUna < packet.AckNumber && packet.AckNumber <= TCB.SndNxt)
+            {
+                TCB.SndUna = packet.AckNumber;
+            }
+
+            bool ourFinAcked = packet.AckNumber == TCB.SndNxt;
             if (packet._fin)
             {
-                TCB.RcvNxt++;
+                if (!TakeFin(packet))
+                {
+                    return;
+                }
 
-                SendEmptyPacket(TcpFlags.ACK);
-
-                WaitAndClose();
+                if (ourFinAcked)
+                {
+                    WaitAndClose();
+                }
+                else
+                {
+                    Status = Status.CLOSING;
+                }
             }
-            else
+            else if (ourFinAcked)
             {
                 Status = Status.FIN_WAIT2;
             }
         }
-        else if (packet._fin)
+        else if (packet._fin && TakeFin(packet))
         {
-            TCB.RcvNxt++;
-
-            SendEmptyPacket(TcpFlags.ACK);
-
             Status = Status.CLOSING;
         }
     }
@@ -700,20 +770,45 @@ internal class TcpConnection : IDisposable
     /// </summary>
     public void ProcessFinWait2(TcpPacket packet)
     {
-        if (packet._fin)
-        {
-            TCB.RcvNxt++;
-
-            SendEmptyPacket(TcpFlags.ACK);
-
-            WaitAndClose();
-        }
-        else if (packet._rst)
+        if (packet._rst)
         {
             Status = Status.CLOSED;
 
             Serial.WriteString("[TCP] Connection reset in FIN_WAIT2!\n");
         }
+        else if (packet._fin && TakeFin(packet))
+        {
+            WaitAndClose();
+        }
+    }
+
+    /// <summary>
+    /// ZehOS patch tcp-finwait-daten, see PATCHES.md: takes the peer's FIN in
+    /// FIN_WAIT1 or FIN_WAIT2 and acknowledges it, if it sits at RcvNxt.
+    /// After a gap it is not taken; the ACK carries RcvNxt, so the peer resends
+    /// what is missing, which then ends in a RST. Before, a FIN after a gap
+    /// was taken and acknowledged a byte that never came (the follow-up task
+    /// from tcp-passives-fin). A FIN with data and ACK never reaches here, it
+    /// ends in a RST before; one with data but without ACK is dropped (RFC 9293
+    /// section 3.10.7.4), it moved RcvNxt by one and left the data out.
+    /// </summary>
+    /// <returns>Whether the FIN was taken.</returns>
+    private bool TakeFin(TcpPacket packet)
+    {
+        if (packet.TcpDataLength > 0)
+        {
+            return false;
+        }
+
+        if (packet.SequenceNumber != TCB.RcvNxt)
+        {
+            SendEmptyPacket(TcpFlags.ACK);
+            return false;
+        }
+
+        TCB.RcvNxt++;
+        SendEmptyPacket(TcpFlags.ACK);
+        return true;
     }
 
     /// <summary>

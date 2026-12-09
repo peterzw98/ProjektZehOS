@@ -55,6 +55,12 @@ internal static class IPv4OutgoingBuffer
     private static readonly List<BufferEntry> s_queue = [];
 
     /// <summary>
+    /// ZehOS patch tcp-finwait-daten, see PATCHES.md: whether packets wait to
+    /// be sent. Under the stack's lock.
+    /// </summary>
+    internal static bool HasPending => s_queue.Count > 0;
+
+    /// <summary>
     /// Adds a packet to the buffer, resolving the sending device from the
     /// packet's source address.
     /// </summary>
