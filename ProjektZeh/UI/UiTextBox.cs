@@ -68,6 +68,18 @@ internal sealed class UiTextBox(int maximumLength, bool multiline = false, bool 
     /// <summary>Zeitquelle fuer den Doppelklick, wie bei UiList.</summary>
     public Func<long> GetMilliseconds { get; set; } = () => Environment.TickCount64;
     public bool HasSelection => buffer.HasSelection;
+    public int SelectionStart => buffer.Selection.Start;
+    public int SelectionLength => buffer.Selection.Length;
+    /// <summary>Zeigt die Markierung auch ohne Fokus (Editor-Suche, F9: der Fokus bleibt in der Suchzeile).</summary>
+    public bool AlwaysShowSelection { get; init; }
+
+    /// <summary>Markiert <paramref name="length"/> Zeichen ab <paramref name="start"/> (Cursor am Ende) und bringt die Stelle ins Bild (F9).</summary>
+    public void Select(int start, int length)
+    {
+        start = Math.Clamp(start, 0, buffer.Length);
+        buffer.Select(start, Math.Clamp(start + Math.Max(0, length), start, buffer.Length));
+        followCursor = true;
+    }
     public string SelectedText => buffer.SelectedText;
 
     /// <summary>Legt die Markierung in DesktopClipboard.Text; nichts bei Masked oder ohne Markierung.</summary>
@@ -240,7 +252,7 @@ internal sealed class UiTextBox(int maximumLength, bool multiline = false, bool 
             firstColumn = Math.Clamp(firstColumn, 0, Math.Max(0, Text.Length - columns + 1));
         }
         var (selectionStart, selectionLength) = buffer.Selection;
-        bool showSelection = selectionLength > 0 && active && Focused;
+        bool showSelection = selectionLength > 0 && active && (Focused || AlwaysShowSelection);
         for (int row = FirstRow; row < Math.Min(rows.Count, FirstRow + visibleRows); row++)
         {
             int start = Math.Min(RowEnd(row), rows[row] + firstColumn);
