@@ -47,6 +47,18 @@ public sealed class HandbookTests
     }
 
     [TestMethod]
+    public void VirtualDoc_ContainsNoLocalPaths()
+    {
+        // Release-Pfadpruefung (check-release-paths.py): keine Home-Pfade eines Autors im eingebetteten Handbuch.
+        foreach (string name in HandbookFiles.Names)
+        {
+            string text = HandbookFiles.Read(HandbookFiles.Directory + "/" + name)!;
+            foreach (string muster in new[] { "/home/", "/Users/", "/root/", "C:\\Users\\" })
+                Assert.IsFalse(text.Contains(muster, StringComparison.OrdinalIgnoreCase), $"{name}: enthaelt {muster}");
+        }
+    }
+
+    [TestMethod]
     public void VirtualDoc_WithinTextLimit_InBytes()
     {
         // ReadVirtual prueft Bytes (UTF-8, Umlaute zaehlen doppelt), nicht Zeichen: sonst scheitert der Editor erst im Gast.
