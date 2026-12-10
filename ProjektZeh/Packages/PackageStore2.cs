@@ -113,14 +113,14 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
             return ResultObjectFactory.CreateFailure<PackageManifest2>(ResultCode.InvalidArgument, "Ungueltiger Katalogeintrag.");
         var begun = Begin();
         if (!begun.IsOK()) return ResultObjectFactory.CreateFailure<PackageManifest2>(begun);
-        try { return StageBegun(source, expected, cancellation, progress); }
+        try { return StageBegun(source, expected, progress, cancellation); }
         catch (OperationCanceledException) { return ResultObjectFactory.CreateFailure<PackageManifest2>(ResultCode.Failure, "Stufen abgebrochen."); }
         // Wie PackageStore.Install: Quellen lesen auch aus dem Netz; jeder Fehler wird zum Ergebnis, die Stufe ist dann entfernt.
         catch (Exception exception) { return ResultObjectFactory.CreateFromException<PackageManifest2>(exception); }
         finally { End(); }
     }
 
-    private ResultObject<PackageManifest2> StageBegun(IPackageSource source, CatalogEntry2Key expected, CancellationToken cancellation, Action<PackageProgress>? progress)
+    private ResultObject<PackageManifest2> StageBegun(IPackageSource source, CatalogEntry2Key expected, Action<PackageProgress>? progress, CancellationToken cancellation)
     {
         string prefix = expected.Id + "/" + expected.Version + "/";
         var manifestBytes = source.Read(prefix + "manifest", PackageManifest2.MaximumBytes, cancellation);
@@ -185,7 +185,7 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
         }
         lock (gate) staged.Remove(key);
         ResultErr written;
-        try { written = WriteVersion(source, prefix, manifest, signature.Value!, target, cancellation, progress); }
+        try { written = WriteVersion(source, prefix, manifest, signature.Value!, target, progress, cancellation); }
         catch (Exception)
         {
             // Auch bei Abbruch oder Dateifehler keine halbe Stufe liegen lassen; scheitert das, entfernt Reconcile sie.
@@ -201,7 +201,7 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
         return parsed;
     }
 
-    private ResultErr WriteVersion(IPackageSource source, string prefix, PackageManifest2 manifest, byte[] signature, string target, CancellationToken cancellation, Action<PackageProgress>? progress)
+    private ResultErr WriteVersion(IPackageSource source, string prefix, PackageManifest2 manifest, byte[] signature, string target, Action<PackageProgress>? progress, CancellationToken cancellation)
     {
         // Reste eines abgebrochenen Versuchs derselben Version: nur erreichbar, wenn active2 lesbar ist, sie nicht nennt und kein
         // laufender Prozess sie gebunden hat (oben geprueft); sie waren also nie aktiv oder werden nicht mehr benutzt und werden verworfen.
@@ -236,6 +236,8 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
                 completed += count;
                 progress?.Invoke(new("Lade", where, completed, total));
             });
+            // Vor dem ersten (womoeglich haengenden) Netzlesen: sonst zeigt der Schritt noch "Datei anlegen".
+            Step("Datei laden " + file.Path);
             try { copied = source.Copy(prefix + "files/" + file.Path, file.Size, hashing, cancellation); }
             finally
             {
