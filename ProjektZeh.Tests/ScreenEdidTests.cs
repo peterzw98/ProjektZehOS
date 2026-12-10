@@ -37,10 +37,12 @@ public sealed class ScreenEdidTests
     }
 
     [TestMethod]
-    public void DesktopStartsOnOversizedFramebufferButOffersOnlySupported()
+    public void StartAndOfferShareOneSizeRange()
     {
-        Assert.IsTrue(DisplayMode.CanStartWith(3840, 2160));
-        Assert.IsTrue(DisplayMode.IsSupportedSize(3840, 2160));
-        Assert.IsFalse(DisplayMode.CanStartWith(800, 600));
+        foreach (var (w, h, ok) in new[] { (1920, 1080, true), (3840, 2160, true), (3840, 2400, true), (3841, 2400, false), (3840, 2401, false), (1023, 720, false), (1024, 719, false), (800, 600, false) })
+        {
+            Assert.AreEqual(ok, DisplayMode.CanStartWith(w, h), $"{w}x{h}");
+            Assert.AreEqual(ok, DisplayMode.IsSupportedSize(w, h), $"{w}x{h}");
+        }
     }
 }
