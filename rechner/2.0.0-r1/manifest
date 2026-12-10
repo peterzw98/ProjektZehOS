@@ -1,0 +1,13 @@
+zehos-package 2
+id=rechner
+version=2.0.0
+release=1
+runtime=linux-x64-v1
+license=GPL-3.0-or-later
+name=Rechner
+entry=usr/bin/rechner
+memory-mib=8
+depends=musl>=1.2.6-r3
+exec=cd46fc35576abf82472c4fc7c2c8cc060461db885715d11e0cd2411ffbadfc93 26976 usr/bin/rechner
+file=3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986 35149 usr/share/licenses/rechner/COPYING
+end
