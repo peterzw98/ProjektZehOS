@@ -111,8 +111,17 @@ Grenzen (Review V2, bewusst offen):
   Reserve bedienbar bleibt, ist nicht im Gast geprüft (kein Gastprogramm treibt Tabellen bis dorthin). Die Tabellen in die Grenze je Prozess einzurechnen
   braucht einen Cosmos-Patch.
 - Grenze je Prozess (#973, `LinuxRunLimits.ProcessMaxBytes`, Hosttests `LinuxThreadsTests` und `LinuxOomTests`): private Seiten und die Frames seiner memfds
-  zusammen höchstens die Hälfte des Speichers ohne Kernel-Reserve, mindestens 512 MiB. Das sind 512 MiB bis 1152 MiB nutzbarem Speicher (wie vor #973), 1196 MiB
-  bei 2521, 1964 MiB bei 4056 (QEMU q35 mit 4096 MiB) (gerechnet) und 2988 MiB bei 6103 (mit 6144 MiB, gemessen). Kinder erben den Wert. Ein Seitenfehler darüber endet mit SIGKILL, auch bei freiem Speicher; davor steht einmal je
+  zusammen höchstens die Hälfte des Speichers ohne Kernel-Reserve, seit #1156 darüber bis zu drei Viertel, solange 768 MiB für alles andere bleiben, mindestens
+  512 MiB. Das sind (gerechnet) 512 MiB bis 1152 MiB nutzbarem Speicher (wie vor #973), die Hälfte bis 1536 MiB, dann 768 MiB weniger als der nutzbare Speicher
+  und ab 3072 MiB drei Viertel: 1625 MiB bei 2521 MiB Gesamtspeicher und 2925 MiB bei 4028 (VM mit 4 GiB; bis #1156 1950). Anlass: Mit YouTube erreichte WebContent dort nach etwa
+  7 Minuten 1948 MiB, während 1482 MiB frei waren (Zeile `LINUXRUN LIMIT` im `serial.log` aus Peters VM, VMware, 4 GiB, 10. Dezember 2026; im Auftrag zu #1156 genannt,
+  das Protokoll liegt nicht im Repository). Die höhere Grenze schiebt das Ende nur hinaus, wenn der Prozess weiter wächst.
+  Geprüft mit Ladybird 0.0.0-r6 (10. Dezember 2026, QEMU/KVM, 4 vCPUs, 4096 MiB, Grenze 2945 MiB, ein Gast ohne Neustart dazwischen): Eine Testseite, die Speicher
+  belegt, erreichte die Grenze fünfmal (viermal mit Blöcken von 16 MiB, einmal mit Blöcken von 3000 Byte), dabei waren noch 175 bis 736 MiB frei. Jedes Mal endete nur dieser
+  WebContent. Zweimal hielt daneben ein anderer Tab 2055 MiB: Der freie Speicher fiel auf die Reserve von 128 MiB, der Kernel beendete den zu diesem Zeitpunkt größeren Tab, der
+  wachsende lief bis zu seiner Grenze weiter. Kein Kernelhalt und keine `OutOfMemoryException` im Protokoll; ein Tab mit einer anderen Adresse, der Browser, YouTube (Startseite)
+  und der Desktop liefen danach weiter. Tabs derselben Adresse können sich einen WebContent teilen und enden dann gemeinsam (einmal gesehen). Nicht geprüft: VMware und
+  Wachstum durch Videos bis an die Grenze. Kinder erben den Wert. Ein Seitenfehler darüber endet mit SIGKILL, auch bei freiem Speicher; davor steht einmal je
   Prozess `LINUXRUN LIMIT pid …` mit Prozess, privaten Seiten, memfd-Frames, Grenze und freiem Speicher im seriellen Protokoll. Liegt der Prozess selbst darunter, nennt die
   Zeile den Erzeuger einer fremden memfd als Grund; die Zahlen bleiben die des Anforderers. Schreibt der Kernel in
   einem Aufruf in eine neue Seite, bekommt das Programm an der Grenze stattdessen `-EFAULT`, ohne diese Zeile.
