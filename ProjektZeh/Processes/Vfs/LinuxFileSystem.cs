@@ -88,6 +88,14 @@ internal sealed class LinuxFileSystem : ILinuxFileSystem, ILinuxFsStats
         _nodes = new Dictionary<string, LinuxFileNode>(StringComparer.Ordinal); // Schlüssel schon gefaltet (NodeKey)
     }
 
+    /// <summary>
+    /// #1122: Dateisystem eines Laufs von der Platte (Paketwurzel oder Datenplatte), immer mit Lese-Cache. Paketläufe (N3-B2, nach V40) liefen
+    /// ohne Cache: Jeder Seitenfehler las von der Platte unter <c>_memGate</c> und StorageLock; im KVM-Ersatz für Hostlast brauchten neue
+    /// WebContent so 4 bis 19 s für den Start (mit Cache, sobald er warm ist, unter 0,3 s), und Ladybird meldete Close-Timeouts.
+    /// </summary>
+    public static LinuxFileSystem ForDiskRun(ILinuxFileStore store, ILinuxDescriptor terminal, uint uid, uint gid) =>
+        new(store, terminal, uid: uid, gid: gid, readCacheBytes: LinuxReadCache.DefaultMaxBytes);
+
     public uint Uid { get; }
 
     public uint Gid { get; }

@@ -182,6 +182,28 @@ public sealed class LinuxReadCacheTests
         Assert.AreEqual(0, f.Close());
     }
 
+    [TestMethod]
+    public void DiskRunsOfEveryKindReadPagesThroughTheCache()
+    {
+        // #1122: Paketläufe bauten ihr Dateisystem ohne readCacheBytes; jeder Seitenfehler ging an die Platte.
+        LinuxFileSystem fs = LinuxFileSystem.ForDiskRun(new MemoryFileStore(), new Term(), 1000, 1000);
+        Assert.AreEqual(0, fs.Open("/f", ORdWr | OCreat, 0x1A4, out ILinuxFile? created));
+        Assert.AreEqual(Block, created!.Write(Pattern(Block)));
+        Assert.AreEqual(0, created.Close());
+        ILinuxPageSource a = Source(fs, "/f", 0, out ILinuxFile fa);
+        ILinuxPageSource b = Source(fs, "/f", 0, out ILinuxFile fb);
+        byte[] dst = new byte[4096];
+
+        Assert.AreEqual(4096, a.ReadAt(0, dst));
+        Assert.AreEqual(4096, b.ReadAt(0, dst));
+        Assert.IsNotNull(fs.ReadCache);
+        Assert.AreEqual(1, fs.ReadCache.Misses);
+        Assert.AreEqual(1, fs.ReadCache.Hits);
+        Assert.AreEqual(1000u, fs.Uid);
+        Close(a, fa);
+        Close(b, fb);
+    }
+
     private static LinuxFileSystem NewFs(byte[] content)
     {
         var fs = new LinuxFileSystem(new MemoryFileStore(), new Term(), readCacheBytes: 1 << 20);

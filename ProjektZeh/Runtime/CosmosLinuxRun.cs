@@ -1792,7 +1792,7 @@ internal static unsafe class CosmosLinuxRun
         ILinuxFileSystem? fileSystem = null;
         if (run.Store != null)
         {
-            fileSystem = new LinuxFileSystem(MountSave(run), run.Terminal, uid: (uint)image.Uid, gid: (uint)image.Gid);
+            fileSystem = LinuxFileSystem.ForDiskRun(MountSave(run), run.Terminal, (uint)image.Uid, (uint)image.Gid);
         }
         else if (run.Root != null)
         {
@@ -1807,7 +1807,7 @@ internal static unsafe class CosmosLinuxRun
 
             // V34: Eigentümer der Dateien = Benutzer des Prozesses (AT_UID/getuid); sonst meldet stat 0, und Ladybird lehnt sein Crash-Verzeichnis ab.
             // V40: Lese-Cache für Dateiseiten aller Prozesse des Laufs (Ladybird startet WebContent dreimal aus derselben 175-MB-Datei).
-            fileSystem = new LinuxFileSystem(store.Value!, run.Terminal, uid: (uint)image.Uid, gid: (uint)image.Gid, readCacheBytes: LinuxReadCache.DefaultMaxBytes);
+            fileSystem = LinuxFileSystem.ForDiskRun(store.Value!, run.Terminal, (uint)image.Uid, (uint)image.Gid);
         }
 
         UserPageTable? table = UserPageTable.TryCreate();
