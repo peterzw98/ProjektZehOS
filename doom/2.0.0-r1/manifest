@@ -1,0 +1,16 @@
+zehos-package 2
+id=doom
+version=2.0.0
+release=1
+runtime=linux-x64-v1
+license=GPL-2.0-or-later AND BSD-3-Clause
+name=Doom
+entry=usr/bin/doom
+memory-mib=48
+depends=musl>=1.2.6-r3
+exec=04b4dbd7399e6b99b149c8f7b30533e66f5e65fbd7a3f8c0b730f33d8d555fd9 504560 usr/bin/doom
+file=7323bcc168c5a45ff10749b339960e98314740a734c30d4b9f3337001f9e703d 28795076 usr/share/doom/freedoom1.wad
+file=7c62f2c520769c798774f416637eec4921e5f0aafdac1245ae7c8a8cf65fe102 1644 usr/share/licenses/doom/COPYING-freedoom.txt
+file=8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643 18092 usr/share/licenses/doom/COPYING-zehos
+file=8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643 18092 usr/share/licenses/doom/LICENSE-doomgeneric.txt
+end
