@@ -27,6 +27,14 @@ internal static class NetworkRetry
         }
     }
 
+    /// <summary>Macht einen Fehler nach geschriebenen Bytes endgueltig (EndOfStream wird nie wiederholt), Meldung bleibt erhalten.</summary>
+    internal static T NoRetryAfterWrite<T>(Func<T> body, Func<bool> wrote)
+    {
+        try { return body(); }
+        catch (Exception exception) when (wrote() && exception is not OperationCanceledException)
+        { throw new EndOfStreamException(exception.Message, exception); }
+    }
+
     // FileNotFound (404) und EndOfStream (Abbruch nach Beginn des Schreibens) sind IOExceptions, aber kein Verbindungsfehler.
     private static bool IsTransient(Exception exception) =>
         exception is SocketException || exception is IOException and not (FileNotFoundException or EndOfStreamException or DirectoryNotFoundException);

@@ -46,4 +46,25 @@ public sealed class NetworkRetryTests
             Assert.AreEqual(1, calls);
         }
     }
+
+    [TestMethod]
+    public void FailureAfterWrittenBytesIsNotRetried()
+    {
+        int calls = 0;
+        bool wrote = false;
+        var thrown = Assert.ThrowsException<EndOfStreamException>(() => NetworkRetry.Run(() =>
+            NetworkRetry.NoRetryAfterWrite<int>(() => { calls++; wrote = true; throw new IOException("Netzwerk-Zeitlimit erreicht."); }, () => wrote),
+            CancellationToken.None, 0));
+        Assert.AreEqual(1, calls);
+        StringAssert.Contains(thrown.Message, "Zeitlimit");
+    }
+
+    [TestMethod]
+    public void FailureBeforeFirstByteIsStillRetried()
+    {
+        int calls = 0;
+        Assert.AreEqual(7, NetworkRetry.Run(() => NetworkRetry.NoRetryAfterWrite(() =>
+        { if (++calls < 3) throw new IOException("x"); return 7; }, () => false), CancellationToken.None, 0));
+        Assert.AreEqual(3, calls);
+    }
 }
