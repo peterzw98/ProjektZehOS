@@ -66,10 +66,12 @@ internal class VmwareSvgaState : IDisplay, IDisplayModes, IHardwareCursor, ISvga
         new(1920, 1200, 1920 * BytesPerPixel, BitsPerPixel),
         new(2048, 1536, 2048 * BytesPerPixel, BitsPerPixel),
         new(2560, 1080, 2560 * BytesPerPixel, BitsPerPixel),
+        new(2560, 1440, 2560 * BytesPerPixel, BitsPerPixel),
         new(2560, 1600, 2560 * BytesPerPixel, BitsPerPixel),
         new(2560, 2048, 2560 * BytesPerPixel, BitsPerPixel),
         new(3200, 2048, 3200 * BytesPerPixel, BitsPerPixel),
         new(3200, 2400, 3200 * BytesPerPixel, BitsPerPixel),
+        new(3840, 2160, 3840 * BytesPerPixel, BitsPerPixel),
         new(3840, 2400, 3840 * BytesPerPixel, BitsPerPixel),
     ];
 
