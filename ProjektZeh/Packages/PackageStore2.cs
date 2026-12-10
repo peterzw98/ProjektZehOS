@@ -347,6 +347,36 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
     }
 
     /// <summary>
+    /// P2d: Verwirft den frueheren Stand (previous2 samt Zwischenfassungen), damit <see cref="Reconcile"/> dessen Versionen entfernen
+    /// kann. Liefert true, wenn etwas geloescht wurde. Der aktive Stand bleibt unberuehrt.
+    /// </summary>
+    public ResultObject<bool> DropPrevious()
+    {
+        if (!keepPrevious) return ResultObjectFactory.CreateSuccess(false);
+        var begun = Begin();
+        if (!begun.IsOK()) return ResultObjectFactory.CreateFailure<bool>(begun);
+        try
+        {
+            using var writer = BeginWrite();
+            bool dropped = false;
+            foreach (string suffix in new[] { "", ".wip", ".new", ".old" })
+            {
+                string path = PreviousPath + suffix;
+                if (!StorageLock.Run(() => File.Exists(path))) continue;
+                Step("previous2 entfernen" + suffix);
+                StorageLock.Run(() => File.Delete(path));
+                dropped = true;
+            }
+            return ResultObjectFactory.CreateSuccess(dropped);
+        }
+        catch (Exception exception) when (FileErrors.IsFileError(exception))
+        {
+            return ResultObjectFactory.CreateFailure<bool>(ResultCode.Failure, "Frueherer Paketstand nicht verworfen: " + exception.Message);
+        }
+        finally { End(); }
+    }
+
+    /// <summary>
     /// P4a: Macht den Stand aus previous2 wieder aktiv (genau ein frueherer Stand). Geprueft wird wie beim Aktivieren (Signatur,
     /// Manifesthash, min-kernel, Regeln ueber Paketgrenzen), aber ohne Rueckstufungsverbot: previous2 schreibt nur
     /// <see cref="Activate"/>, es nennt also nur Staende, die hier schon aktiv waren. Funktioniert auch, wenn active2 fehlt.
