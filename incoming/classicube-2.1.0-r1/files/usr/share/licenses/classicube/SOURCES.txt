@@ -1,0 +1,6 @@
+ZehOS ClassiCube (native, N5-F, sounds AUD-9)
+
+ClassiCube: https://github.com/ClassiCube/ClassiCube commit 2b01bee867fe81331d0a898e7ad40a71882131de (BSD-3-Clause)
+Recipe: pkgs/classicube in https://github.com/peterzw98/ProjektZehOS (patches/, Platform_ZehOS.c, Window_ZehOS.c, Audio_ZehOS.c)
+Sounds: audio/default.zip from Minetest Game commit 9e895af6e9feb98332fa1a778001442f5669bc20 (CC0-1.0, CC-BY-3.0, CC-BY-SA-3.0), see audio-SOUNDS.txt
+libzehos: pkgs/libzehos (GPL-2.0-or-later); the combined program is distributed under GPL-2.0-or-later.
