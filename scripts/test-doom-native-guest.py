@@ -152,6 +152,9 @@ def main() -> int:
         guest.pkg("update --from /data/repo1", "Katalog geladen (Generation 1, 2 Pakete).", 300)
         guest.pkg("install --from /data/repo1 doom", "doom 2.0.0-r1 installiert (nativ, mit musl 1.2.6-r3).", 600)
         guest.desktop()
+        # Die Einfuehrung (Willkommensfenster) steht nach der ersten Anmeldung auf dem Desktop und verfaelscht das Fensterrechteck.
+        guest.qmp.click(1388, 837, *guest.size)
+        time.sleep(1.5)
         base = Picture(guest.shot("desktop-leer"))
 
         mark, box = start(guest, base)
