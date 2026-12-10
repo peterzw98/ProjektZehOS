@@ -35,7 +35,7 @@ internal sealed class DisplayService
         canvas = Canvas.GetFullScreen();
         if (canvas.Mode.ColorDepth != ColorDepth.ColorDepth32 || !DisplayMode.CanStartWith(canvas.Width, canvas.Height))
             throw new InvalidOperationException(
-                $"Der Desktop benoetigt 1024x720 bis 3840x2160 mit 32 Bit, gemeldet: {canvas.Width}x{canvas.Height}.");
+                $"Der Desktop benoetigt 1024x720 bis 3840x2400 mit 32 Bit, gemeldet: {canvas.Width}x{canvas.Height}.");
         // Standardwahl: die EDID-Aufloesung des Bildschirms, wenn der Treiber sie anbietet (sonst bleibt, was Limine lieferte).
         if (CosmosScreenEdid.Native() is { } native && (native.Width != canvas.Width || native.Height != canvas.Height)
             && DisplayMode.CanStartWith(native.Width, native.Height) && Array.IndexOf(ReadModes(new(canvas.Width, canvas.Height)), native) >= 0)
