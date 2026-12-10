@@ -1,0 +1,21 @@
+{
+  "files": {
+    "usr/bin/rechner": "cd46fc35576abf82472c4fc7c2c8cc060461db885715d11e0cd2411ffbadfc93",
+    "usr/share/licenses/rechner/COPYING": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+  },
+  "image": "localhost/zehos-native-builder@sha256:9735544d3fbe4619c772b99ed48f9fe59a9f251818694b94d8b93034c6b4e824",
+  "license": "GPL-3.0-or-later",
+  "recipe": {
+    "COPYING": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+    "app_native.c": "0cba6903e62b6f2a9331698c344ae9fc6bb422a81adcfedcb856a44d769f1d75",
+    "build.sh": "9191ef43e10c109587ebf6e5b477ff73df25680873846321fb3dc2b79b9bdf69",
+    "calc.c": "88f3d7064553f50926d5215ce218af23318a5333b680675ec03864e7d5546176",
+    "calc.h": "7b5a42e92c241f8c9a5e4557664c202d99d210076572518c278a8e0fc0f94fc8",
+    "calc_test.c": "0f10b92361724f3e011bc1b7a57390e446d04cfa39c280d4247bed3ab3c4b3e0",
+    "libzehos.c": "2efbaff8398f973f89b0ef60a874fc56a4a7c0f9fc4b5f4334f09d32e3654351",
+    "manifest.toml": "dceb113403e474a399d299e7ad541c700c610476f42e59af733b5a9717ba6210",
+    "package.toml": "9424f084c307080b58b6ca40329815e85b8101c51ca19b11e2f8382d3689364b",
+    "zehos.h": "f874f9012f85cbe79e9bf42f37e62c8d395e76ef225ddd0012db7afda973fec8"
+  },
+  "sources": []
+}
