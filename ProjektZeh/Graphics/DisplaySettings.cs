@@ -8,7 +8,7 @@ internal readonly record struct DisplayMode(int Width, int Height)
     public override string ToString() => $"{Width} x {Height}";
     // Untergrenze: Arbeitsflaeche ueber der Taskleiste muss Standardfenster von 800 x 560 aufnehmen.
     // Obergrenze des Angebots und der gespeicherten Wahl (Leistung der Software-Zeichnung, siehe docs/COSMOS_SUPPORT.md).
-    public static bool IsSupportedSize(int width, int height) => width is >= 1024 and <= 1920 && height is >= 720 and <= 1080;
+    public static bool IsSupportedSize(int width, int height) => width is >= 1024 and <= 3840 && height is >= 720 and <= 2400;
     // Was der Desktop beim Start hinnimmt, wenn Limine ein anderes Bild liefert als bestellt (etwa 4K-Bildschirm, 1080p nicht im Modus-Verzeichnis).
     public static bool CanStartWith(int width, int height) => width is >= 1024 and <= 3840 && height is >= 720 and <= 2160;
 }

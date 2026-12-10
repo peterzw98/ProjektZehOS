@@ -40,7 +40,7 @@ public sealed class ScreenEdidTests
     public void DesktopStartsOnOversizedFramebufferButOffersOnlySupported()
     {
         Assert.IsTrue(DisplayMode.CanStartWith(3840, 2160));
-        Assert.IsFalse(DisplayMode.IsSupportedSize(3840, 2160));
+        Assert.IsTrue(DisplayMode.IsSupportedSize(3840, 2160));
         Assert.IsFalse(DisplayMode.CanStartWith(800, 600));
     }
 }
