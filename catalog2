@@ -1,5 +1,5 @@
 zehos-catalog 2
-generation=6
+generation=7
 package=ca-certificates 2026.10.20-r1 8be9d35f1cdde278d6edcce530a6be8e533d49354aa206449ad6c1b2f419856b 195517
 package=fonts-dejavu 2.37.0-r1 7b3776ea0115037ba7611e25025e88dc222c3f0adf6ce7c9f2b6510c4d630265 10226469
 package=icu-data 78.3.0-r1 fa0d56c2ca5a430f83e46593c446641c2f4fac28f33c09c17f61f9cd608599ac 33134950
@@ -31,10 +31,16 @@ package=musl 1.2.6-r3 aaa4244fe828a2d1e09e5ca0d34040b1af371d54af11859ebd57fa8be8
 provides=so:libc.musl-x86_64.so.1
 package=musl-dev 1.2.6-r3 1fcce21ccff5ec7b5023fb0a3fec857c2cc01418882dbb7b784a6f390331a4a5 509741
 depends=musl>=1.2.6-r3
+package=netsurf 2.0.0-r1 917a2072045d0e2fd19d0ec6d7b8b0db64c66ca51e85554d7c5d4eb08f52bbcd 4468464
+depends=ca-certificates>=2026.10.20-r1
+depends=libcurl>=8.23.0-r2
+depends=musl>=1.2.6-r3
 package=openssl 3.5.9-r2 74e79f77450f6cbda752cd1d13330cf8a2b1f1280518c2fae49be612ca2c077f 10583646
 depends=musl>=1.2.6-r3
 provides=so:libcrypto.so.3
 provides=so:libssl.so.3
+package=rechner 2.0.0-r1 994cccf029de81c5fe667d78be13d6f950ab0037e83131f8527d16b6b50eff66 62125
+depends=musl>=1.2.6-r3
 package=sdl2-compat 2.32.74-r1 88ddc4ab236ba0dbf10310bd25f66feea3a2e53ac8786f74791183f3b05eafd6 599107
 depends=musl>=1.2.6-r3
 depends=sdl3>=3.4.22-r1
