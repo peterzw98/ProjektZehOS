@@ -36,6 +36,16 @@ internal sealed class DisplayService
         if (canvas.Mode.ColorDepth != ColorDepth.ColorDepth32 || !DisplayMode.CanStartWith(canvas.Width, canvas.Height))
             throw new InvalidOperationException(
                 $"Der Desktop benoetigt 1024x720 bis 3840x2160 mit 32 Bit, gemeldet: {canvas.Width}x{canvas.Height}.");
+        // Standardwahl: die EDID-Aufloesung des Bildschirms, wenn der Treiber sie anbietet (sonst bleibt, was Limine lieferte).
+        if (CosmosScreenEdid.Native() is { } native && (native.Width != canvas.Width || native.Height != canvas.Height)
+            && DisplayMode.CanStartWith(native.Width, native.Height) && Array.IndexOf(ReadModes(new(canvas.Width, canvas.Height)), native) >= 0)
+        {
+            var first = canvas;
+            try { canvas = Canvas.GetFullScreen(new Mode(native.Width, native.Height, ColorDepth.ColorDepth32)); }
+            catch (ArgumentOutOfRangeException) { canvas = first; }
+            if (canvas.Width != native.Width || canvas.Height != native.Height)
+                try { canvas = Canvas.GetFullScreen(new Mode(first.Width, first.Height, ColorDepth.ColorDepth32)); } catch (ArgumentOutOfRangeException) { }
+        }
         surface = CreateSurface();
         var current = new DisplayMode(canvas.Width, canvas.Height);
         Display = new DisplaySettings(current, ReadModes(current), SetMode, () => new(canvas.Width, canvas.Height), CosmosScreenEdid.Native());

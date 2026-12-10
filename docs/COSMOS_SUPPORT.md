@@ -1163,3 +1163,7 @@ Geprüft mit Pin `3.0.97-zehos.6-smp.22`, `-p:ZehOSAudioProbe=true` (`CosmosAudi
 - QEMU meldet `audio: Could not create a backend for voice 'adc'` (Eingang, hier unbenutzt).
 - Einbindung (AUD-1 bis AUD-11): Mischer und `/dev/dsp` auf dem `AudioManager`; die Aussagen dieses Abschnitts gelten für den Treiber, nicht für die Oberfläche. Hörbar ist Ton nur mit einem Audiogerät am Host: QEMU braucht `-audiodev <backend>,id=…` und `-device intel-hda -device hda-duplex,audiodev=…` (`start-qemu.ps1 -AudioBackend`, Windows `dsound`); ohne `intel-hda` startet der Kernel stumm.
 - Offen: VMware (`sound.virtualDev = "hdaudio"` ist gesetzt, nicht gestartet); Latenz nach Gehör nicht geprüft; Bedienbarkeit der Shell während des Endlosstroms nicht geprüft (die Probe blockiert den Kernelthread im `Sleep`, die Ticks liefen weiter).
+
+## Pin `3.0.97-zehos.6-smp.25`: VMware-SVGA-Modi 2560x1440 und 3840x2160 (10. Dezember 2026)
+
+Patch `svga-modes` (Branch `cosmos`, `patches/svga-modes.md`): zwei Einträge in der Modusliste von `VmwareSvgaState`. ZehOS wählt beim Start die EDID-Auflösung, wenn der Treiber sie anbietet. Geprüft: QEMU/KVM mit `-vga vmware`, die Protokollzeile `Anzeige …, Modi:` nennt beide Modi. Nicht geprüft: Umschalten im Gast (QEMU-VRAM-Vorgabe 16 MiB reicht für 4K nicht, `vgamem_mb=64` nötig), VMware, EDID-Standardwahl (QEMU liefert mit `-vga vmware` keine EDID).
