@@ -320,4 +320,4 @@ Der erste Klick in eine neu geöffnete Einstellungsseite (Grenze oben bei der Ga
 - **Vorrat:** 85 ms im Kernel (vier Abholungen des Mischers). `SNDCTL_DSP_GETODELAY` zählt den Ring der Soundkarte nicht mit; der Patch rechnet dafür fest 75 ms hinzu, damit das Bild dem Ton nicht vorausläuft. Der Wert folgt aus vier Perioden zu 21 ms im HDA-Treiber und ist nicht nach Gehör geprüft.
 - **Ohne Tongerät** (`open` liefert `-ENODEV`) bleibt es beim stummen Abspielen; Videos laufen weiter.
 - **Grenzen:** keine Aufnahme (Mikrofon), keine Geräteauswahl. H.264 und AAC fehlen weiter (Patente); VP8, VP9, AV1, Opus, Vorbis, MP3 und FLAC sind im Paket.
-- **Prüfung:** Patchfolge auf dem Quellarchiv angewendet, `PlaybackStreamOss.cpp` mit GCC 14 und Clang 19 gegen die Ladybird-Header übersetzt. **Offen:** Bau im Builder und Gastlauf.
+- **Prüfung:** Patchfolge auf dem Quellarchiv angewendet; `AudioServer` einzeln im Alpine-Builder gebaut und im Gast geprüft (KVM, vier vCPUs, WAV-Aufnahme des Testtons). **Offen:** voller Bau nach `build-headless.sh`, VMware, Gleichlauf nach Gehör. Einzelheiten im [Befund](../../docs/superpowers/plans/2026-12-10-ladybird-video-befund.md).
