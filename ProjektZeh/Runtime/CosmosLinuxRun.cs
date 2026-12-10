@@ -2476,15 +2476,23 @@ internal static unsafe class CosmosLinuxRun
         process.StartThread = child => StartChild(run, table, process, child);
         process.OnThreadExit = (_, code) => UserMode.LeaveCurrent((ulong)code);
         process.OnSignalPending = target => RequestSignalWork(run, process, target);
-        process.OnOomVictim = (victim, frames) => Serial("LINUXRUN OOM pid " + victim.Pid + " " + victim.ExePath + " "
-            + (frames * (long)AddressSpaceMap.PageSize >> 20) + " MiB privat, angefordert von pid " + process.Pid + " " + process.ExePath + ", frei "
-            + (UserPageTable.FreePages * AddressSpaceMap.PageSize >> 20) + " MiB, Reserve "
-            + (UserPageTable.ReservedPages * AddressSpaceMap.PageSize >> 20) + " MiB");
-        process.OnMemoryLimit = (frames, files) => Serial("LINUXRUN LIMIT pid " + process.Pid + " " + process.ExePath + " "
-            + (frames * (long)AddressSpaceMap.PageSize >> 20) + " MiB privat, " + (files * (long)AddressSpaceMap.PageSize >> 20)
-            + " MiB memfd, Grenze " + (process.MaxBytes >> 20) + " MiB je Prozess"
-            + ((ulong)(frames + files) * AddressSpaceMap.PageSize < process.MaxBytes ? ", erreicht vom Erzeuger einer fremden memfd" : "") + ", frei "
-            + (UserPageTable.FreePages * AddressSpaceMap.PageSize >> 20) + " MiB");
+        process.OnOomVictim = (victim, frames) =>
+        {
+            ProjektZeh.Processes.LinuxMemoryNotice.ReportEnded();
+            Serial("LINUXRUN OOM pid " + victim.Pid + " " + victim.ExePath + " "
+                + (frames * (long)AddressSpaceMap.PageSize >> 20) + " MiB privat, angefordert von pid " + process.Pid + " " + process.ExePath + ", frei "
+                + (UserPageTable.FreePages * AddressSpaceMap.PageSize >> 20) + " MiB, Reserve "
+                + (UserPageTable.ReservedPages * AddressSpaceMap.PageSize >> 20) + " MiB");
+        };
+        process.OnMemoryLimit = (frames, files) =>
+        {
+            ProjektZeh.Processes.LinuxMemoryNotice.ReportEnded();
+            Serial("LINUXRUN LIMIT pid " + process.Pid + " " + process.ExePath + " "
+                + (frames * (long)AddressSpaceMap.PageSize >> 20) + " MiB privat, " + (files * (long)AddressSpaceMap.PageSize >> 20)
+                + " MiB memfd, Grenze " + (process.MaxBytes >> 20) + " MiB je Prozess"
+                + ((ulong)(frames + files) * AddressSpaceMap.PageSize < process.MaxBytes ? ", erreicht vom Erzeuger einer fremden memfd" : "") + ", frei "
+                + (UserPageTable.FreePages * AddressSpaceMap.PageSize >> 20) + " MiB");
+        };
         process.StartVfork = (child, stack) => StartVfork(run, child, stack);
         process.CreatePages = () =>
         {

@@ -957,6 +957,7 @@ internal sealed partial class Desktop
         }
         SyncSession();
         PollKontoJob();
+        if (!IsLocked && Processes.LinuxMemoryNotice.TakeEnded() is string ended) Notify(ended, error: true); // gesperrt bleibt sie vorgemerkt
         if (notices.Update(milliseconds)) sceneDirty = true;
         if (screenshotJob?.Poll() == true) sceneDirty = true;
         if (tooltip.Update(milliseconds, hoverX, hoverY, labelAt)) sceneDirty = true;
