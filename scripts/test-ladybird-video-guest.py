@@ -54,7 +54,7 @@ async function run(name,set){
         frames:q1.total-q0.total,dropped:q1.dropped-q0.dropped,raf_fps:+((raf-r0)/s).toFixed(1),rvfc_fps:+((vf-f0)/s).toFixed(1)});
       v.pause();await sleep(.5);const a=v.currentTime;await sleep(2);r.paused_drift=+(v.currentTime-a).toFixed(3);
       v.currentTime=20;await sleep(3);r.seek_to=v.currentTime;r.seeking=v.seeking;
-      await v.play();await sleep(2);r.after_seek=v.currentTime;v.pause();
+      await Promise.race([v.play(),sleep(5)]);await sleep(2);r.after_seek=v.currentTime;v.pause();
     }
   }catch(e){r.exception=String(e)}
   if(v.error)r.error=v.error.code+': '+v.error.message;
