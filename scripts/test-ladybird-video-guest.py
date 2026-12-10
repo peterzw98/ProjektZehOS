@@ -8,7 +8,7 @@ Unterbefehle (Arbeitsordner --work; der Gast laeuft zwischen den Aufrufen weiter
   url/key/click/wheel/shot  Bedienung des laufenden Gasts.    stop  Gast beenden.
 Die Testseite /v.html?t=<Schritte> arbeitet die Schritte der Reihe nach ab und meldet je Schritt eine JSON-Zeile an /log. Sie beginnt nach
 einem Klick in die Seite, weil Ladybird play() sonst ablehnt (?klick=0 ohne Klick):
-  caps, netz, vp9-360, vp9-720, av1-360, h264-360, h264-720, mse, https.
+  caps, netz, vp9-360, vp9-720, av1-360, h264-360, h264-720, mse, https, blob-vp9-720 (vorab ganz geladen: misst das Dekodieren ohne Netz).
 Clips (je 30 s, 30 Bilder/s, Ton 440 Hz): vp9-360.webm vp9-720.webm av1-360.webm h264-360.mp4 h264-720.mp4 mse-v.webm mse-a.webm.
 Je Clip: spielen (--play s), Pause 2 s (Zeit muss stehen), Sprung auf 20 s, Bilder aus getVideoPlaybackQuality.
 Die Bildrate nur mit einer ISO ohne seriellen Programmspiegel messen (ZehOSLinuxRunMirror aus), sonst bremst das Protokoll.
@@ -73,6 +73,7 @@ async function mse(){const ms=new MediaSource();v.src=URL.createObjectURL(ms);aw
    await log({step:s,bytes:n,sekunden:+d.toFixed(2),KiB_s:Math.round(n/1024/d)})}
   else if(s=='mse')await run(s,mse);
   else if(s=='https')await run(s,()=>{v.src='https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.webm'});
+  else if(s.startsWith('blob-')){const b=await(await fetch('/m/'+s.slice(5)+'.webm')).blob();await run(s,()=>{v.src=URL.createObjectURL(b)})}
   else await run(s,()=>{v.src='/m/'+s+(s.startsWith('h264')?'.mp4':'.webm')});}
  await log({step:'fertig'})})();
 </script>"""
