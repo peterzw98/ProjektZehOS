@@ -186,7 +186,7 @@ internal sealed class InteractiveSession(ShellService shell, Func<ShellService> 
             graphics = true;
             systemLog.Information("Desktop", "Desktop ist bereit.");
             // Zeigt seriell, ob der Treiber einen Laufzeitwechsel der Aufloesung erlaubt (nur bei mehreren Modi).
-            systemLog.Information("Desktop", $"Anzeige {display.Display.Current}, Modi: {string.Join(", ", display.Display.Modes)}");
+            systemLog.Information("Desktop", $"Anzeige {display.Display.Current}, Modi: {string.Join(", ", display.Display.Modes)}, Bildschirm (EDID): {(display.Display.Native is { } native ? native.ToString() : "unbekannt, " + CosmosScreenEdid.Detail)}");
         }
         catch (Exception exception)
         {
