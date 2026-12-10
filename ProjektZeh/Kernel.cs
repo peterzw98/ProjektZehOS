@@ -94,6 +94,9 @@ public sealed class Kernel : Sys.Kernel
     private readonly BackgroundTaskService tasks = new();
     // Kennwortbaustein (SK): dieselbe Instanz nutzen alle Shells; Energieaktionen warten, solange er rechnet.
     private readonly PasswordJobs passwordJobs = PasswordJobs.Shared;
+    // Einstellungen der Oberflaeche im Hintergrund speichern (#1156); eigener Worker, damit keine Kennwortoperation davor wartet.
+    private static readonly DedicatedWorker settingsWorker = new();
+    private readonly DeferredSave settingsSave = new(settingsWorker.Post);
     // Dateiauftraege (#926) getrennt von tasks: net, pkg und messages duerfen einem ls keinen Platz nehmen. Klasse Normal, weil ein
     // verdraengter Worker die Speicher-Sperre haelt. Installer und Recovery bleiben synchron (null), dort haengt nichts an Threads.
     private readonly BackgroundTaskService? fileTasks = CreateFileTasks();
@@ -209,6 +212,7 @@ public sealed class Kernel : Sys.Kernel
             // Benannt, weil davor je nach Bau optionale Parameter entfallen; der Installer hat keine Einstellungsseiten.
             , settings: CreateSettingsServices(CreateDesktopFiles, systemInfo)
 #endif
+            , deferredSave: settingsSave
             );
     }
 
@@ -787,6 +791,7 @@ public sealed class Kernel : Sys.Kernel
         // Zwei genuegen fuer ein ls neben einem cp; mehr waechst bei Bedarf.
         if (fileTasks != null) LogWorkerStart("2 Datei-Worker", fileTasks.StartWorkers(2));
         LogWorkerStart("Kennwort-Worker", passwordJobs.Start());
+        LogWorkerStart("Einstellungs-Worker", settingsWorker.Start());
 #if ZEHOS_LINUX_RUN
         // Langlaeufer beim Boot anlegen, solange der Heap noch frei von Netz- und App-Muell ist; spaeter nur wiederverwenden.
         // Den Netzworker teilen alle Connectoren der Paketlaeufe (LinuxInetRemote).
@@ -932,6 +937,7 @@ public sealed class Kernel : Sys.Kernel
 
         // Vor Stop(): StopAll lehnt das Warten unter der Speicher-Sperre mit einer Ausnahme ab; die Automatik bliebe sonst aus.
         StorageLock.EnsureNotHeld("Energieaktion");
+        settingsSave.Flush();
         automaticNetwork.Stop();
         if (!tasks.StopAll(2000))
         {

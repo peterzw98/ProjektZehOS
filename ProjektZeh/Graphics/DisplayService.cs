@@ -29,7 +29,7 @@ internal sealed class DisplayService
     public DisplayService(Func<ShellService> createShell, Func<FileService> createFiles, InputService input,
         TaskManagerSection[] sections, DesktopSession session, Func<Apps.ExternalApplication[]>? listExternal = null,
         Func<NetworkStatus>? getNetwork = null, BackgroundTaskService? fileTasks = null,
-        ProjektZeh.Audio.AudioService? audio = null, Apps.Settings.SettingsServices? settings = null)
+        ProjektZeh.Audio.AudioService? audio = null, Apps.Settings.SettingsServices? settings = null, DeferredSave? deferredSave = null)
     {
         this.input = input;
         canvas = Canvas.GetFullScreen();
@@ -42,7 +42,7 @@ internal sealed class DisplayService
         var font = CosmosGermanFont.Default;
         desktop = new Desktop(canvas.Width, canvas.Height, font.Data, font.Width, font.Height, createShell, createFiles,
             Display, sections, session, listExternal, getNetwork, fileTasks: fileTasks, audio: audio, settings: settings,
-            introduce: Introduce);
+            introduce: Introduce, deferredSave: deferredSave);
         SyncInput();
     }
 

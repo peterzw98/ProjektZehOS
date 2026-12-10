@@ -1,4 +1,6 @@
 using System;
+using System.Threading;
+using ProjektZeh.Scheduling;
 using ProjektZeh.Shared;
 using ProjektZeh.Storage;
 using ProjektZeh.UI;
@@ -110,6 +112,10 @@ internal sealed class DesktopPreferences
     public const int MaximumImageBytes = 16 * 1024 * 1024;
     public const string FileName = "zehos-desktop.conf";
     private readonly FileService files;
+    private readonly DeferredSave? deferred;
+    // Ein Schreibvorgang zur Zeit, vor StorageLock: sonst koennte der Worker einen aelteren Stand nach dem neueren schreiben.
+    private readonly object saveSync = new();
+    private int backgroundSaves;
     public DesktopSettings Settings { get; private set; } = new();
     public WallpaperImage? CustomImage { get; private set; }
     public string Status { get; private set; } = "Noch nicht gespeichert";
@@ -117,9 +123,14 @@ internal sealed class DesktopPreferences
     /// <summary>Steigt bei jeder sichtbaren Aenderung, damit der Desktop Vorberechnetes erneuert.</summary>
     public int Revision { get; private set; }
 
-    public DesktopPreferences(FileService files)
+    /// <summary>Steigt nach jedem Speichern im Hintergrund, damit der Desktop den neuen Status zeichnet.</summary>
+    public int BackgroundSaves => Volatile.Read(ref backgroundSaves);
+
+    /// <param name="deferred">Speichert <see cref="ApplyDeferred"/> im Hintergrund; null (Hosttests): sofort.</param>
+    public DesktopPreferences(FileService files, DeferredSave? deferred = null)
     {
         this.files = files;
+        this.deferred = deferred;
         var loaded = files.ReadText(FileName);
         if (loaded.IsOK())
         {
@@ -137,10 +148,34 @@ internal sealed class DesktopPreferences
     /// <summary>Uebernimmt die Werte sofort und versucht sie dauerhaft zu speichern.</summary>
     public ResultErr Apply(DesktopSettings settings)
     {
+        Use(settings);
+        return Save();
+    }
+
+    /// <summary>
+    /// Wie <see cref="Apply"/>, speichert aber im Hintergrund, damit die Oberflaeche nicht auf die Platte wartet (Lautstaerke und
+    /// Stumm bei laufendem Video, #1156). Das Ergebnis steht danach in <see cref="Status"/>.
+    /// </summary>
+    public void ApplyDeferred(DesktopSettings settings)
+    {
+        Use(settings);
+        if (deferred == null) { Save(); return; }
+        SetStatus("Wird gespeichert …", false);
+        deferred.Run(() =>
+        {
+            Save();
+            Interlocked.Increment(ref backgroundSaves);
+        });
+    }
+
+    /// <summary>Wartet, bis ein Speichern im Hintergrund fertig ist (vor einem Benutzerwechsel).</summary>
+    public void Flush() => deferred?.Flush();
+
+    private void Use(DesktopSettings settings)
+    {
         Settings = settings;
         Revision++;
         UiPainter.SetTheme(settings.Dark, settings.Accent, settings.HighContrast);
-        return Save();
     }
 
     /// <summary>Laedt ein eigenes Bild; bei Fehlern bleibt der bisherige Hintergrund unveraendert.</summary>
@@ -165,11 +200,14 @@ internal sealed class DesktopPreferences
 
     public ResultErr Save()
     {
-        var result = files.WriteText(FileName, Settings.Serialize());
-        if (result.IsOK()) SetStatus("Gespeichert in " + files.CurrentDirectory.TrimEnd('/') + "/" + FileName, false);
-        // Die technische Ursache steht im Ergebnis; sichtbar bleibt eine kurze, verstaendliche Meldung.
-        else SetStatus("Nur für diese Sitzung: Speichern fehlgeschlagen (Datenlaufwerk eingebunden?).", true);
-        return result;
+        lock (saveSync)
+        {
+            var result = files.WriteText(FileName, Settings.Serialize());
+            if (result.IsOK()) SetStatus("Gespeichert in " + files.CurrentDirectory.TrimEnd('/') + "/" + FileName, false);
+            // Die technische Ursache steht im Ergebnis; sichtbar bleibt eine kurze, verstaendliche Meldung.
+            else SetStatus("Nur für diese Sitzung: Speichern fehlgeschlagen (Datenlaufwerk eingebunden?).", true);
+            return result;
+        }
     }
 
     private void SetStatus(string text, bool error)
