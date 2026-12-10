@@ -111,8 +111,10 @@ Grenzen (Review V2, bewusst offen):
   Reserve bedienbar bleibt, ist nicht im Gast geprüft (kein Gastprogramm treibt Tabellen bis dorthin). Die Tabellen in die Grenze je Prozess einzurechnen
   braucht einen Cosmos-Patch.
 - Grenze je Prozess (#973, `LinuxRunLimits.ProcessMaxBytes`, Hosttests `LinuxThreadsTests` und `LinuxOomTests`): private Seiten und die Frames seiner memfds
-  zusammen höchstens die Hälfte des Speichers ohne Kernel-Reserve, mindestens 512 MiB. Das sind 512 MiB bis 1152 MiB nutzbarem Speicher (wie vor #973), 1196 MiB
-  bei 2521, 1964 MiB bei 4056 (QEMU q35 mit 4096 MiB) (gerechnet) und 2988 MiB bei 6103 (mit 6144 MiB, gemessen). Kinder erben den Wert. Ein Seitenfehler darüber endet mit SIGKILL, auch bei freiem Speicher; davor steht einmal je
+  zusammen höchstens die Hälfte des Speichers ohne Kernel-Reserve, seit #1156 darüber bis zu drei Viertel, solange 768 MiB für alles andere bleiben, mindestens
+  512 MiB. Das sind (gerechnet) 512 MiB bis 1152 MiB nutzbarem Speicher (wie vor #973), die Hälfte bis 1536 MiB, dann 768 MiB weniger als der nutzbare Speicher
+  und ab 3072 MiB drei Viertel: 1625 MiB bei 2521 MiB Gesamtspeicher und 2925 MiB bei 4028 (VM mit 4 GiB; bis #1156 1950). Anlass: Mit YouTube erreichte WebContent dort nach etwa
+  7 Minuten 1948 MiB, während 1482 MiB frei waren. Die höhere Grenze schiebt das Ende nur hinaus, wenn der Prozess weiter wächst. Kinder erben den Wert. Ein Seitenfehler darüber endet mit SIGKILL, auch bei freiem Speicher; davor steht einmal je
   Prozess `LINUXRUN LIMIT pid …` mit Prozess, privaten Seiten, memfd-Frames, Grenze und freiem Speicher im seriellen Protokoll. Liegt der Prozess selbst darunter, nennt die
   Zeile den Erzeuger einer fremden memfd als Grund; die Zahlen bleiben die des Anforderers. Schreibt der Kernel in
   einem Aufruf in eine neue Seite, bekommt das Programm an der Grenze stattdessen `-EFAULT`, ohne diese Zeile.
