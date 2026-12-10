@@ -1,0 +1,32 @@
+{
+  "files": {
+    "usr/bin/doom": "04b4dbd7399e6b99b149c8f7b30533e66f5e65fbd7a3f8c0b730f33d8d555fd9",
+    "usr/share/doom/freedoom1.wad": "7323bcc168c5a45ff10749b339960e98314740a734c30d4b9f3337001f9e703d",
+    "usr/share/licenses/doom/COPYING-freedoom.txt": "7c62f2c520769c798774f416637eec4921e5f0aafdac1245ae7c8a8cf65fe102",
+    "usr/share/licenses/doom/COPYING-zehos": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
+    "usr/share/licenses/doom/LICENSE-doomgeneric.txt": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643"
+  },
+  "image": "localhost/zehos-native-builder@sha256:9735544d3fbe4619c772b99ed48f9fe59a9f251818694b94d8b93034c6b4e824",
+  "license": "GPL-2.0-or-later AND BSD-3-Clause",
+  "recipe": {
+    "COPYING": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
+    "build.sh": "92a1ecfaadddb2f56de2a7290aa9cc372164ecced6555d619aec4e36e4b75f1e",
+    "doomgeneric_native.c": "c936e3e22ce4a6f9bc7747b1ad46ddb1f28c1b2329174bdc6739a4337bf3a764",
+    "libzehos.c": "2efbaff8398f973f89b0ef60a874fc56a4a7c0f9fc4b5f4334f09d32e3654351",
+    "manifest.toml": "ae01ecdcd2d4f97329e359498b4b1ab6a67a65a3dd5d4f2eec1845f72d0b1374",
+    "package.toml": "65350cf467941f69e7c47a0c0bd6fecc6557b01d70f57f81017c9aa6c8bdaffe",
+    "zehos.h": "f874f9012f85cbe79e9bf42f37e62c8d395e76ef225ddd0012db7afda973fec8"
+  },
+  "sources": [
+    {
+      "name": "doomgeneric-e257a09.tar.gz",
+      "sha256": "26f8f60daa6c6e4d3c01e5eac9fb700d592dede803d13ac848154ff356b2a2e7",
+      "url": "https://github.com/ozkl/doomgeneric/archive/e257a09527062bfb986b6e5e0780839b6cbd5b71.tar.gz"
+    },
+    {
+      "name": "freedoom-0.13.0.zip",
+      "sha256": "3f9b264f3e3ce503b4fb7f6bdcb1f419d93c7b546f4df3e874dd878db9688f59",
+      "url": "https://github.com/freedoom/freedoom/releases/download/v0.13.0/freedoom-0.13.0.zip"
+    }
+  ]
+}
