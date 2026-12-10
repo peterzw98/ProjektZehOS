@@ -19,8 +19,8 @@ internal sealed class CosmosHttpsPackageSource(string baseUrl) : IPackageSource
     {
         try
         {
-            return ResultObjectFactory.CreateSuccess(CosmosNetworkService.Download(baseUrl + path, Roots(),
-                stream => HttpUpdateResponse.Read(stream, maximumBytes), cancellation));
+            return ResultObjectFactory.CreateSuccess(NetworkRetry.Run(() => CosmosNetworkService.Download(baseUrl + path, Roots(),
+                stream => HttpUpdateResponse.Read(stream, maximumBytes), cancellation), cancellation));
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -34,9 +34,12 @@ internal sealed class CosmosHttpsPackageSource(string baseUrl) : IPackageSource
     {
         try
         {
-            CosmosNetworkService.Download(baseUrl + path, Roots(), stream =>
+            long start = target.CanSeek ? target.Position : -1;
+            NetworkRetry.Run(() => CosmosNetworkService.Download(baseUrl + path, Roots(), stream =>
             {
-                if (HttpUpdateResponse.ReadLength(stream, size) != size) throw new IOException("Groesse passt nicht zum Manifest.");
+                // Nach geschriebenen Bytes nur wiederholen, wenn das Ziel auf den Anfang zurueckgesetzt werden kann.
+                if (start >= 0) { target.Position = start; target.SetLength(start); }
+                if (HttpUpdateResponse.ReadLength(stream, size) != size) throw new InvalidDataException("Groesse passt nicht zum Manifest.");
                 byte[] buffer = new byte[BufferBytes];
                 for (long left = size; left > 0;)
                 {
@@ -46,7 +49,7 @@ internal sealed class CosmosHttpsPackageSource(string baseUrl) : IPackageSource
                     left -= read;
                 }
                 return true;
-            }, cancellation);
+            }, cancellation), cancellation);
             return ResultErr.CreateSuccess();
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
