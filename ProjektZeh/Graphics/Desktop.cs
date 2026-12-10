@@ -111,6 +111,8 @@ internal sealed partial class Desktop
     private long networkSample = -1;
     private bool networkFlyoutOpen;
     // AUD-7: Lautstaerkefeld ueber dem Lautsprechersymbol; Wert wirkt sofort, gespeichert wird nach der Geste.
+    private readonly DeferredSave? deferredSave;
+    private int preferenceSaves;
     private bool volumeOpen, volumeDirty, volumeSyncing;
     private readonly UiSlider volumeSlider = new();
     private readonly UiButton volumeMute;
@@ -130,8 +132,10 @@ internal sealed partial class Desktop
         DisplaySettings? display = null, TaskManagerSection[]? systemSections = null, DesktopSession? session = null,
         Func<ExternalApplication[]>? listExternal = null, Func<NetworkStatus>? getNetwork = null,
         Func<DateTime>? getUtcNow = null, BackgroundTaskService? fileTasks = null,
-        ProjektZeh.Audio.AudioService? audio = null, SettingsServices? settings = null, bool introduce = false)
+        ProjektZeh.Audio.AudioService? audio = null, SettingsServices? settings = null, bool introduce = false,
+        DeferredSave? deferredSave = null)
     {
+        this.deferredSave = deferredSave;
         this.introduce = introduce;
         this.settings = settings;
         this.fileTasks = fileTasks;
@@ -156,7 +160,7 @@ internal sealed partial class Desktop
         this.createFiles = createFiles;
         this.display = display;
         this.systemSections = systemSections ?? [];
-        Preferences = new DesktopPreferences(createFiles());
+        Preferences = new DesktopPreferences(createFiles(), deferredSave);
         volumeSlider.Changed = value => { if (!volumeSyncing) { audio?.Apply(value, Preferences.Settings.Muted); volumeDirty = true; } };
         ApplySavedVolume();
         painter = new(font, glyphWidth, glyphHeight);
@@ -943,6 +947,7 @@ internal sealed partial class Desktop
     public void Update(long milliseconds)
     {
         ShowNativeWindows();
+        if (Preferences.BackgroundSaves is var saves && saves != preferenceSaves) { preferenceSaves = saves; sceneDirty = true; }
         if (getNetwork != null && milliseconds / 500 != networkSample)
         {
             networkSample = milliseconds / 500;
@@ -1019,7 +1024,10 @@ internal sealed partial class Desktop
         login!.Reset();
         LoginPreferences!.Load();
         display?.Revert();
-        Preferences = new DesktopPreferences(createFiles());
+        // Erst fertig speichern: Meldet sich derselbe Benutzer wieder an, liest er sonst den alten Stand.
+        Preferences.Flush();
+        Preferences = new DesktopPreferences(createFiles(), deferredSave);
+        preferenceSaves = 0;
         // Abgemeldet bleibt die Lautstaerke des letzten Benutzers, statt auf die Vorgaben des gesperrten Kontos zu fallen.
         if (!IsLocked) ApplySavedVolume();
         RebuildShortcuts();
@@ -1261,7 +1269,7 @@ internal sealed partial class Desktop
     private void SaveVolume()
     {
         volumeDirty = false;
-        Preferences.Apply(Preferences.Settings with { Volume = volumeSlider.Value, Muted = volumeMute.Selected });
+        Preferences.ApplyDeferred(Preferences.Settings with { Volume = volumeSlider.Value, Muted = volumeMute.Selected });
         sceneDirty = true;
     }
 
