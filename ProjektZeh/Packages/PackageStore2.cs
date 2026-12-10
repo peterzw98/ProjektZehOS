@@ -236,9 +236,13 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
                 completed += count;
                 progress?.Invoke(new("Lade", where, completed, total));
             });
-            // Vor dem ersten (womoeglich haengenden) Netzlesen: sonst zeigt der Schritt noch "Datei anlegen".
-            Step("Datei laden " + file.Path);
-            try { copied = source.Copy(prefix + "files/" + file.Path, file.Size, hashing, cancellation); }
+            try
+            {
+                // Vor dem ersten (womoeglich haengenden) Netzlesen: sonst zeigt der Schritt noch "Datei anlegen".
+                // Im try: wirft der Schritt (Absturz im Test), muss die Datei trotzdem geschlossen werden (Windows: gesperrt).
+                Step("Datei laden " + file.Path);
+                copied = source.Copy(prefix + "files/" + file.Path, file.Size, hashing, cancellation);
+            }
             finally
             {
                 // Cosmos kuerzt bei vollem Datentraeger still: die gespeicherte Laenge lesen. Ein Fehler hier darf den Fehler aus
