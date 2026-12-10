@@ -52,6 +52,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Paketfenster wie bei der Wasm-Fassung: Inhalt 798x519 ab 33,120 beim ersten Fenster, jedes weitere 28 Pixel versetzt,
 # nach drei Fenstern wieder von vorn (Desktop.cs, sequence % 3).
 LEFT, TOP, WIDTH, HEIGHT, CASCADE = 33, 120, 798, 519, 28
+# Das Willkommensfenster der Sitzung belegt den ersten Kaskadenplatz; ClassiCube liegt daher bei run % 3 + 1.
 
 
 def load(name: str, file: str):
@@ -153,7 +154,7 @@ def main() -> int:
     def view(pixels: bytes, run: int) -> bytes:
         # Ausschnitt um das Fadenkreuz, damit ziehende Wolken am Rand nicht zaehlen (wie test-classicube-desktop.py).
         width = guest.size[0]
-        left, top = LEFT + CASCADE * (run % 3) + 199, TOP + CASCADE * (run % 3) + 130
+        left, top = LEFT + CASCADE * (run % 3 + 1) + 199, TOP + CASCADE * (run % 3 + 1) + 130
         return b"".join(pixels[(row * width + left) * 3:(row * width + left + 400) * 3] for row in range(top, top + 260))
 
     def difference(first: bytes, second: bytes) -> int:
@@ -219,7 +220,7 @@ def main() -> int:
     def close_window(run: int, mark: int) -> float:
         # X der Titelleiste wie bei der Wasm-Fassung (812,100 beim ersten Fenster).
         closed = guest.mark()
-        guest.qmp.click(812 + CASCADE * (run % 3), 100 + CASCADE * (run % 3), *guest.size)
+        guest.qmp.click(812 + CASCADE * (run % 3 + 1), 100 + CASCADE * (run % 3 + 1), *guest.size)
         t_closed = wait_at("LINUXRUN WINDOW CLOSED", 30, closed)
         t_end = wait_at("LINUXRUN END exit 0", 30, closed)
         if "LINUXRUN WINDOW SIG" in serial_since(closed):
@@ -229,7 +230,7 @@ def main() -> int:
         return t_end - t_closed
 
     def click(run: int, x: int, y: int) -> None:
-        guest.qmp.click(LEFT + CASCADE * (run % 3) + x, TOP + CASCADE * (run % 3) + y, *guest.size)
+        guest.qmp.click(LEFT + CASCADE * (run % 3 + 1) + x, TOP + CASCADE * (run % 3 + 1) + y, *guest.size)
         time.sleep(.5)
 
     def open_launcher(run: int) -> int:
@@ -256,7 +257,7 @@ def main() -> int:
             for _ in range(32):
                 guest.qmp.tap("backspace")
             guest.qmp.text(address)
-        guest.qmp.move(LEFT + CASCADE * (run % 3), TOP + CASCADE * (run % 3), *guest.size)
+        guest.qmp.move(LEFT + CASCADE * (run % 3 + 1), TOP + CASCADE * (run % 3 + 1), *guest.size)
         time.sleep(.5)
         return view(capture(f"eingaben-{run}"), run)
 
@@ -271,7 +272,7 @@ def main() -> int:
     # Speicherdialog "Save" bei 0,+20, in der Liste von "Load level" der erste Eintrag bei 0,-100, "Done" bei 0,+213
     # (wie test-classicube-desktop.py).
     def save_level(run: int, name: str) -> None:
-        left, top = LEFT + CASCADE * (run % 3) + 399, TOP + CASCADE * (run % 3) + 259
+        left, top = LEFT + CASCADE * (run % 3 + 1) + 399, TOP + CASCADE * (run % 3 + 1) + 259
         pause = view(capture(f"pausenmenue-speichern-{run}"), run)
         guest.qmp.click(left + 160, top + 50, *guest.size)
         time.sleep(2)
@@ -295,7 +296,7 @@ def main() -> int:
 
     def load_level(run: int, fresh: bytes, name: str) -> None:
         # Die Liste ist alphabetisch; der erste Eintrag ist der erwartete Name (wasmalt allein, danach nativ).
-        left, top = LEFT + CASCADE * (run % 3) + 399, TOP + CASCADE * (run % 3) + 259
+        left, top = LEFT + CASCADE * (run % 3 + 1) + 399, TOP + CASCADE * (run % 3 + 1) + 259
         guest.qmp.click(left + 160, top, *guest.size)
         time.sleep(2)
         capture(f"load-level-liste-{name}")
@@ -332,7 +333,7 @@ def main() -> int:
         time.sleep(3)
         save_level(run, "wasmalt")
         closed = guest.mark()
-        guest.qmp.click(812 + CASCADE * (run % 3), 100 + CASCADE * (run % 3), *guest.size)
+        guest.qmp.click(812 + CASCADE * (run % 3 + 1), 100 + CASCADE * (run % 3 + 1), *guest.size)
         guest.wait_finished("classicube", closed)
         guest.log("Speicherstand: Wasm-Fassung 1.1.0 hat wasmalt gespeichert und ist beendet")
 
@@ -420,7 +421,7 @@ def main() -> int:
             time.sleep(2)
             width, height = guest.size
             for dy in range(1, 9):
-                guest.qmp.move(LEFT + CASCADE * (run % 3) + 399, TOP + CASCADE * (run % 3) + 259 + 25 * dy, width, height)
+                guest.qmp.move(LEFT + CASCADE * (run % 3 + 1) + 399, TOP + CASCADE * (run % 3 + 1) + 259 + 25 * dy, width, height)
                 time.sleep(.1)
             time.sleep(1)
             capture(f"mp-blick-boden-{run}")
@@ -580,18 +581,18 @@ def main() -> int:
                 # Messanzeige (Testfassung) alle 5 s im Chat; zwei Fenster abwarten und fotografieren.
                 time.sleep(12)
                 capture("messung")
-                guest.qmp.click(LEFT + CASCADE * (run % 3) + 399, TOP + CASCADE * (run % 3) + 259, *guest.size)
+                guest.qmp.click(LEFT + CASCADE * (run % 3 + 1) + 399, TOP + CASCADE * (run % 3 + 1) + 259, *guest.size)
                 time.sleep(2)
                 state = idle_threshold(view(capture("nach-fang"), run), run)
                 guest.qmp.hold("w", 1.5)
                 state = changed(state, "bewegung-w", "W veraendert die Ansicht nicht", run)
                 width, height = guest.size
                 for dx in range(1, 9):
-                    guest.qmp.move(LEFT + CASCADE * (run % 3) + 399 + 20 * dx, TOP + CASCADE * (run % 3) + 259, width, height)
+                    guest.qmp.move(LEFT + CASCADE * (run % 3 + 1) + 399 + 20 * dx, TOP + CASCADE * (run % 3 + 1) + 259, width, height)
                     time.sleep(.1)
                 state = changed(state, "blick-maus", "Mausbewegung dreht den Blick nicht", run)
                 for dy in range(1, 9):
-                    guest.qmp.move(LEFT + CASCADE * (run % 3) + 399 + 160, TOP + CASCADE * (run % 3) + 259 + 55 * dy, width, height)
+                    guest.qmp.move(LEFT + CASCADE * (run % 3 + 1) + 399 + 160, TOP + CASCADE * (run % 3 + 1) + 259 + 55 * dy, width, height)
                     time.sleep(.1)
                 state = changed(state, "blick-boden", "Blick nach unten veraendert die Ansicht nicht", run)
                 button("right")
@@ -605,7 +606,7 @@ def main() -> int:
                         raise RuntimeError(f"Block abbauen: kein Ton in der Aufnahme (Spitze {peak})")
                     sounds_off(run)
                     # Nach dem Menue ist der Zeiger frei; Klick in die Mitte faengt ihn wieder.
-                    guest.qmp.click(LEFT + CASCADE * (run % 3) + 399, TOP + CASCADE * (run % 3) + 259, *guest.size)
+                    guest.qmp.click(LEFT + CASCADE * (run % 3 + 1) + 399, TOP + CASCADE * (run % 3 + 1) + 259, *guest.size)
                     time.sleep(2)
                     _, silent = dig_sound(run, view(capture("vor-stumm"), run), "ton-aus")
                     if silent > 1000:
