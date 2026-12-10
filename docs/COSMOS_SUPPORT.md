@@ -1166,4 +1166,4 @@ Geprüft mit Pin `3.0.97-zehos.6-smp.22`, `-p:ZehOSAudioProbe=true` (`CosmosAudi
 
 ## Pin `3.0.97-zehos.6-smp.25`: VMware-SVGA-Modi 2560x1440 und 3840x2160 (10. Dezember 2026)
 
-Patch `svga-modes` (Branch `cosmos`, `patches/svga-modes.md`): zwei Einträge in der Modusliste von `VmwareSvgaState`. ZehOS wählt beim Start die EDID-Auflösung, wenn der Treiber sie anbietet. Geprüft: QEMU/KVM mit `-vga vmware`, die Protokollzeile `Anzeige …, Modi:` nennt beide Modi. Nicht geprüft: Umschalten im Gast (QEMU-VRAM-Vorgabe 16 MiB reicht für 4K nicht, `vgamem_mb=64` nötig), VMware, EDID-Standardwahl (QEMU liefert mit `-vga vmware` keine EDID).
+Patch `svga-modes` (Branch `cosmos`, `patches/svga-modes.md`): zwei Einträge in der Modusliste von `VmwareSvgaState`. ZehOS soll beim Start die EDID-Auflösung wählen, wenn der Treiber sie anbietet (nicht im Gast geprüft). Geprüft: QEMU/KVM mit `-vga vmware`, die Protokollzeile `Anzeige …, Modi:` nennt beide Modi. Nicht geprüft: Umschalten im Gast (QEMU-VRAM-Vorgabe 16 MiB reicht für 4K nicht, `vgamem_mb=64` nötig), VMware, EDID-Standardwahl (QEMU liefert mit `-vga vmware` keine EDID).

@@ -45,6 +45,9 @@ internal sealed class DisplayService
             catch (ArgumentOutOfRangeException) { canvas = first; }
             if (canvas.Width != native.Width || canvas.Height != native.Height)
                 try { canvas = Canvas.GetFullScreen(new Mode(first.Width, first.Height, ColorDepth.ColorDepth32)); } catch (ArgumentOutOfRangeException) { }
+            // Scheiterte auch die Wiederherstellung, gilt die Startpruefung erneut.
+            if (!DisplayMode.CanStartWith(canvas.Width, canvas.Height))
+                throw new InvalidOperationException($"Der Desktop benoetigt 1024x720 bis 3840x2400, gemeldet: {canvas.Width}x{canvas.Height}.");
         }
         surface = CreateSurface();
         var current = new DisplayMode(canvas.Width, canvas.Height);
