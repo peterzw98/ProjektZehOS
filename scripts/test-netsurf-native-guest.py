@@ -16,7 +16,7 @@ legt alle Pakete signiert auf eine frische Datenplatte (qcow2; vorhandene Images
      startet trotzdem die native Version; "run --pkg netsurf --wasm" oeffnet die Wasm-Version. Bildvergleich der Startseite: Anteil der
      Punkte, die nicht Seitenhintergrund sind, im Seitenbereich nativ gegen Wasm (Abweichung hoechstens WASM_TOLERANCE Prozentpunkte).
 Die Seiten unterscheiden sich durch Farbflaechen (Mindestzahl Punkte im Bildschirmfoto). Protokolle und Bilder unter
-.tools/netsurf-native-guest/. CPU-Zahl ueber ZEHOS_QEMU_SMP (etwa 1 und 4). Fenster: erstes Paketfenster 800x560, Inhalt ab 33,120.
+.tools/netsurf-native-guest/. CPU-Zahl ueber ZEHOS_QEMU_SMP (etwa 1 und 4). Fenster: erstes Paketfenster 800x560, Inhalt ab 61,148 (Desktop nach #1106; vorher 33,120).
 """
 import argparse
 import http.server
@@ -38,9 +38,9 @@ BASE_COLOUR, MIXED_COLOUR, UNTRUSTED = "c0c000", "00a0ff", "ff0040"
 # #836: Warnseite (Hintergrund aus pkgs/netsurf/zehos_warn.h), Seiten mit Formular und Antworten auf das Formular.
 WARN_COLOUR, FORM_COLOUR, POST_COLOUR, GET_COLOUR = "fff0d8", "40c0c0", "8000ff", "00c080"
 MIN_POINTS = 4000
-ADDRESS = (33 + 284, 120 + 13)  # Adresszeile im Inhalt (wie test-netsurf-desktop.py)
-CLOSE = (812, 100)              # X des ersten Paketfensters
-MAXIMIZE, RESTORE = (776, 100), (1864, 20)  # Knopf im ersten Paketfenster / im maximierten Fenster (wie test-netsurf-desktop.py)
+ADDRESS = (61 + 284, 148 + 13)  # Adresszeile im Inhalt (wie test-netsurf-desktop.py)
+CLOSE = (841, 128)              # X des ersten Paketfensters
+MAXIMIZE, RESTORE = (804, 128), (1864, 20)  # Knopf im ersten Paketfenster / im maximierten Fenster (wie test-netsurf-desktop.py)
 LARGE = (1, 40)                 # Inhalt des maximierten Fensters (1918x983 bei 1920x1080)
 WASM_TOLERANCE = 0.5
 WARN_LINK, WARN_BUTTON = (80, 171), (80, 171)  # Link bzw. Schaltflaeche der Warnseite relativ zur Seitenecke (Bildschirmfoto bestaetigt)
@@ -241,8 +241,8 @@ def main() -> int:
                 raise RuntimeError(f"{name}: Farbe #{colour} {'fehlt' if present else 'ist unerwartet da'}")
             time.sleep(1)
 
-    def address(url: str, origin: tuple = (33, 120)) -> None:
-        guest.qmp.click(ADDRESS[0] - 33 + origin[0], ADDRESS[1] - 120 + origin[1], *guest.size)
+    def address(url: str, origin: tuple = (61, 148)) -> None:
+        guest.qmp.click(ADDRESS[0] - 61 + origin[0], ADDRESS[1] - 148 + origin[1], *guest.size)
         guest.qmp.tap("home")
         for _ in range(64):
             guest.qmp.tap("delete", hold=0.005)
@@ -352,6 +352,11 @@ def main() -> int:
         if args.wasm_package:
             guest.pkg("install-local /data/pkgs/netsurf/1.0.0", "netsurf 1.0.0 installiert.", 600)
         guest.desktop()
+        # Einfuehrungsfenster des ersten Desktop-Starts schliessen (sonst verschiebt es das erste Paketfenster, wie bei test-help-guest.py).
+        time.sleep(3)
+        for key in ("tab", "tab", "ret"):
+            guest.qmp.tap(key)
+        time.sleep(1)
 
         open_app()
         time.sleep(2)
