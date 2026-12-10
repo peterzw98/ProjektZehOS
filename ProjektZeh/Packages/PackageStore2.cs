@@ -142,6 +142,10 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
         var manifest = parsed.Value!;
         if (manifest.Id != expected.Id || manifest.Version != expected.Version)
             return ResultObjectFactory.CreateFailure<PackageManifest2>(ResultCode.InvalidArgument, "Manifest nennt eine andere Kennung oder Version als der Katalog.");
+        if (manifest.IsKernel)
+            return ResultObjectFactory.CreateFailure<PackageManifest2>(ResultCode.InvalidArgument, "Kernelpakete installiert nur das Kernelupdate (update), nicht pkg.");
+        if (manifest.Packed.Length > 0)
+            return ResultObjectFactory.CreateFailure<PackageManifest2>(ResultCode.Failure, "Komprimierte Pakete kann dieser Kernel noch nicht laden.");
         // Vor jedem Dateizugriff: Eine Version, die dieser Kernel nicht aktivieren wuerde, laedt nichts.
         var supported = RequireKernel(manifest);
         if (!supported.IsOK()) return ResultObjectFactory.CreateFailure<PackageManifest2>(supported);
@@ -311,6 +315,8 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
             if (sha == null) return ResultErr.CreateFailure(ResultCode.Failure, $"{id} {version} ist nicht gestuft.");
             var loaded = Load(VersionDirectory(id, version), id, version, sha, ref total);
             if (!loaded.IsOK()) return loaded.Status;
+            if (loaded.Value!.IsKernel)
+                return ResultErr.CreateFailure(ResultCode.InvalidArgument, "Kernelpakete installiert nur das Kernelupdate (update), nicht pkg.");
             var supported = RequireKernel(loaded.Value!);
             if (!supported.IsOK()) return supported;
             manifests[index] = loaded.Value!;
@@ -414,6 +420,8 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
             var loaded = Load(VersionDirectory(line.Id, line.Version), line.Id, line.Version, line.Sha256, ref total);
             if (!loaded.IsOK())
                 return ResultErr.CreateFailure(ResultCode.Failure, "Frueherer Paketstand ist nicht mehr vollstaendig: " + loaded.Status.Message);
+            if (loaded.Value!.IsKernel)
+                return ResultErr.CreateFailure(ResultCode.InvalidArgument, "Kernelpakete installiert nur das Kernelupdate (update), nicht pkg.");
             var supported = RequireKernel(loaded.Value!);
             if (!supported.IsOK()) return supported;
             manifests[index] = loaded.Value!;

@@ -555,6 +555,38 @@ internal sealed class PackageService2(string root, PackageStore2 store, PackageT
         return Switched(new PackageChange2(entries, [], true));
     }
 
+    /// <summary>
+    /// <c>pkg rollback</c> (P4b): macht den Stand vor dem letzten Wechsel wieder aktiv (<see cref="PackageStore2.Rollback"/>), baut
+    /// den Index neu und raeumt auf. Liefert die jetzt aktiven Pakete als "id version", nach id sortiert. Der Katalog bleibt, wie er
+    /// ist: Ein spaeteres pkg upgrade bietet die zurueckgenommenen Versionen wieder an.
+    /// </summary>
+    public ResultObject<string[]> Rollback(CancellationToken cancellation)
+    {
+        if (trust == null) return ResultObjectFactory.CreateFailure<string[]>(NoTrust());
+        var begun = Begin();
+        if (!begun.IsOK()) return ResultObjectFactory.CreateFailure<string[]>(begun);
+        try
+        {
+            cancellation.ThrowIfCancellationRequested();
+            Step("zuruecksetzen");
+            var rolled = store.Rollback(cancellation);
+            if (!rolled.IsOK()) return ResultObjectFactory.CreateFailure<string[]>(rolled);
+            var switched = Switched(new PackageChange2([], [], true));
+            if (!switched.IsOK()) return ResultObjectFactory.CreateFailure<string[]>(switched.Status);
+            var active = store.ReadActive();
+            if (!active.IsOK()) return ResultObjectFactory.CreateFailure<string[]>(active.Status);
+            var names = new string[active.Value!.Length];
+            for (int index = 0; index < names.Length; index++)
+                names[index] = active.Value[index].Manifest.Id + " " + active.Value[index].Manifest.Version;
+            return ResultObjectFactory.CreateSuccess(names);
+        }
+        catch (OperationCanceledException)
+        {
+            return ResultObjectFactory.CreateFailure<string[]>(ResultCode.Failure, "Paketauftrag abgebrochen; der bisherige Bestand gilt.");
+        }
+        finally { End(); }
+    }
+
     private ResultObject<PackageChange2> Shrink(Func<IReadOnlyList<InstalledPackage2>, ResultObject<string[]>> select, CancellationToken cancellation)
     {
         if (trust == null) return ResultObjectFactory.CreateFailure<PackageChange2>(NoTrust());
