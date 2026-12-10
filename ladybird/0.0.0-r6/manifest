@@ -1,0 +1,36 @@
+zehos-package 2
+id=ladybird
+version=0.0.0
+release=6
+runtime=linux-x64-v1
+license=BSD-2-Clause
+name=Ladybird
+entry=usr/lib/ladybird/bin/ladybird-zehos
+capability=net
+capability=files
+memory-mib=1536
+depends=ca-certificates>=2026.10.20-r1
+depends=fonts-dejavu>=2.37.0-r1
+depends=icu-data>=78.3.0-r1
+depends=ladybird-libs>=0.0.0-r4
+depends=libcurl>=8.23.0-r1
+depends=libcxx>=15.2.0-r5
+depends=libzehos>=1.1.0-r1
+depends=musl>=1.2.6-r3
+depends=openssl>=3.5.9-r2
+exec=416feb1d7aeca2176a21e084d6bccb366919405034980b6bc3b49305d7b97fda 2472544 usr/lib/ladybird/bin/AudioServer
+exec=b970d5aebfeafed14ac3df8e752076f5e399300afb2d7c4f96f9e998ffe6a30d 20133360 usr/lib/ladybird/bin/Compositor
+exec=800377a813e0d999eab89ef0e17ea3c5419ba8aa5a8084e1140e8f1c84bb4518 21310680 usr/lib/ladybird/bin/Hub
+exec=5c3ae8af52fc27f2d49009852ac5964726052907db82fa61d2921b6ed6519bcd 9540400 usr/lib/ladybird/bin/ImageDecoder
+exec=591e2c3d736b81ae98726029a9ee0ace48a957a23826294031824f010ebf36b0 11422448 usr/lib/ladybird/bin/MediaServer
+exec=6a2a81121d67e92abb7b55a4d52e5d09ba9a4d43dd286668df5810c7bffde94d 6307296 usr/lib/ladybird/bin/RequestServer
+exec=2f4a37d3ea0e1b45848b39dc8eb61e043b4d5feb5a8af72f4b9739ea11e715df 1534496 usr/lib/ladybird/bin/SystemProbe
+exec=af74b4deef9a976ab617196fa0dba871563acc3f7061e0996a34d7fd442d9cc2 8940280 usr/lib/ladybird/bin/VideoDecoderServer
+exec=bd51ada996eb8b1821a74b85cf515bf1a5a988acb30f11f81ec41055a134e472 104550960 usr/lib/ladybird/bin/WebContent
+exec=f3db3e399e0164b41f90de43a0fb1c44923f474f64df87c1db8dd3cc6954ccf9 3385960 usr/lib/ladybird/bin/WebDriver
+exec=2ee10691fec724a529a0b76069ef1eba39cfc5baed638e7918931548bb9b0347 10984416 usr/lib/ladybird/bin/WebRTCClient
+exec=ffca9c3c8e2ea65f66028fad33080c0a273b7cecb0e4adb56d3f43f8c9057c9c 17386936 usr/lib/ladybird/bin/js
+exec=e2e51c573747d24014c5eba23c4b9c4a7cfaefa05b2c40fafbf33fce21b3e453 20298992 usr/lib/ladybird/bin/ladybird-zehos
+file=275f18944ac7ba41acabbb468387c1c9e8e2f81f7d49e6442dafe37c25ffeea7 1342 usr/share/licenses/ladybird/LICENSE
+link=usr/bin/ladybird ../lib/ladybird/bin/ladybird-zehos
+end
