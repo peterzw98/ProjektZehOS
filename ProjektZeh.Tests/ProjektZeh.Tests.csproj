@@ -130,6 +130,7 @@
     <Compile Include="..\ProjektZeh\Graphics\BmpWriter.cs" Link="Graphics\BmpWriter.cs" />
     <Compile Include="..\ProjektZeh\Graphics\DesktopSettings.cs" Link="Graphics\DesktopSettings.cs" />
     <Compile Include="..\ProjektZeh\Graphics\DisplaySettings.cs" Link="Graphics\DisplaySettings.cs" />
+    <Compile Include="..\ProjektZeh\Graphics\ScreenEdid.cs" Link="Graphics\ScreenEdid.cs" />
     <Compile Include="..\ProjektZeh\Graphics\WallpaperImage.cs" Link="Graphics\WallpaperImage.cs" />
     <Compile Include="..\ProjektZeh\Graphics\AppIcons.cs" Link="Graphics\AppIcons.cs" />
     <Compile Include="..\ProjektZeh\UI\**\*.cs" Link="UI\%(RecursiveDir)%(Filename)%(Extension)" />
