@@ -1,0 +1,5 @@
+homepage_url:file:///usr/share/netsurf/pages/index.html
+ca_bundle:/etc/ssl/certs/ca-certificates.crt
+max_fetchers:16
+max_fetchers_per_host:6
+enable_javascript:0
