@@ -22,7 +22,7 @@ internal sealed class PackageShellCommands(PackageStore store, PackageService2 n
     Action<string>? log = null, Func<int>? getSessionGeneration = null, bool? nativeRunBuiltIn = null)
 {
     private const string Usage = "pkg list|source [<https-URL>]|update [--from <Verzeichnis>]|install [--from <Verzeichnis>] <id>..."
-        + "|upgrade [--from <Verzeichnis>] [<id>]|remove <id>|remove --unused|resolve <pfad>|cancel";
+        + "|upgrade [--from <Verzeichnis>] [<id>]|remove <id>|remove --unused|rollback|resolve <pfad>|cancel";
 
     // Native Pakete startet nur ein Bau mit ZEHOS_LINUX_RUN (seit #932 Standard). Testnaht: Der Hostbuild hat kein ZEHOS_LINUX_RUN
     // (wie -p:ZehOSLinuxRun=false), die Tests pruefen beide Kernelvarianten.
@@ -108,6 +108,7 @@ internal sealed class PackageShellCommands(PackageStore store, PackageService2 n
         {
             "source" => rest.Count == 1,
             "remove" => rest.Count == 1,
+            "rollback" => rest.Count == 0,
             "install" => rest.Count >= 1,
             "update" => rest.Count == 0,
             "upgrade" => rest.Count <= 1,
@@ -126,6 +127,8 @@ internal sealed class PackageShellCommands(PackageStore store, PackageService2 n
                 return written;
             case "remove":
                 return Remove(argument, output);
+            case "rollback":
+                return Start(output, token => Text(Operations.Rollback(token)));
         }
         var opened = OpenSource(from);
         if (!opened.IsOK()) return opened.Status;

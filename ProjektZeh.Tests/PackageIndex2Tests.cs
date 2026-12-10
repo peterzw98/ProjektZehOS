@@ -358,6 +358,50 @@ public sealed partial class PackageIndex2Tests
             () => administrator, logged == null ? null : logged.Add, null, nativeRun);
 
     [TestMethod]
+    public void ShellRollbackRestoresPreviousSetForAdministratorsOnly()
+    {
+        foreach (var package in new[] { MuslR1, FooR1, AppR1 }) Publish(package);
+        PublishCatalog(1, MuslR1, FooR1, AppR1);
+        var store = new PackageStore2(Root, Trust, Kernel, null, keepPrevious: true);
+        var service = new PackageService2(Root, store, Trust);
+        var v1 = new PackageStore(Root, Trust, Kernel);
+        var tasks = new Scheduling.BackgroundTaskService();
+        var logged = new List<string>();
+        var session = Session(v1, service, tasks, logged, nativeRun: true);
+        var pkg = session.Commands.Single();
+        var output = new Output();
+        try
+        {
+            Assert.IsTrue(pkg.Execute(["update", "--from", Repo], output).IsOK());
+            Assert.AreEqual("Katalog geladen (Generation 1, 3 Pakete).", Result(session));
+            Assert.IsTrue(pkg.Execute(["install", "--from", Repo, "app"], output).IsOK());
+            Assert.AreEqual("app 1.0.0-r1 installiert (nativ, mit musl 1.2.5-r1, libfoo 1.0.0-r1).", Result(session));
+            Publish(MuslR2);
+            PublishCatalog(2, MuslR2, FooR1, AppR1);
+            Assert.IsTrue(pkg.Execute(["upgrade", "--from", Repo], output).IsOK());
+            Assert.AreEqual("musl 1.2.5-r2 aktualisiert (nativ).", Result(session));
+
+            Assert.AreEqual(ResultCode.InvalidArgument, pkg.Execute(["rollback", "musl"], output).Code);
+            var guest = Session(v1, service, tasks, null, nativeRun: true, administrator: false).Commands.Single();
+            var denied = guest.Execute(["rollback"], output);
+            Assert.IsFalse(denied.IsOK());
+            Assert.AreEqual("pkg rollback erfordert Administratorrechte.", denied.Message);
+
+            Assert.IsTrue(pkg.Execute(["rollback"], output).IsOK());
+            Assert.AreEqual("Paketstand zurueckgesetzt (nativ): app 1.0.0-r1, libfoo 1.0.0-r1, musl 1.2.5-r1. pkg upgrade wuerde die zurueckgenommenen Versionen erneut installieren.",
+                Result(session));
+            logged.Clear();
+            Assert.IsTrue(pkg.Execute(["list"], output).IsOK());
+            CollectionAssert.AreEqual(new[] { "app 1.0.0-r1 installiert (nativ, angefordert)", "libfoo 1.0.0-r1 installiert (nativ, automatisch)",
+                "musl 1.2.5-r1 installiert (nativ, automatisch, Update 1.2.5-r2)" }, logged);
+
+            Assert.IsTrue(pkg.Execute(["rollback"], output).IsOK());
+            Assert.AreEqual("Kein frueherer Paketstand vorhanden.", Result(session));
+        }
+        finally { Assert.IsTrue(tasks.StopAll(2000)); }
+    }
+
+    [TestMethod]
     public void ShellCommandsUpdateInstallResolveUpgradeAndRemoveNative()
     {
         foreach (var package in new[] { MuslR1, FooR1, AppR1 }) Publish(package);
