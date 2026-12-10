@@ -233,7 +233,7 @@ class Run:
         mark = guest.mark()
         guest.shell("logout")
         guest.wait("Benutzer abgemeldet.", 30, mark)
-        guest.login(first=False, timeout=self.relogin_timeout)
+        guest.login(first=False, timeout=self.relogin_timeout, textshell=True)
         guest.desktop()
         self.screen("wieder-desktop")
         self.shutdown_from_textshell(lambda: guest.shell("shutdown"))

@@ -421,7 +421,7 @@ class StorageRun(base.Run):
         self.line_while_copying("logout", before)
         self.guest.wait("Benutzer abgemeldet.", 120, mark)
         self.require_stopped(before)
-        self.guest.login(first=False, timeout=self.relogin_timeout)
+        self.guest.login(first=False, timeout=self.relogin_timeout, textshell=True)
         self.guest.desktop()
         self.screen("wieder-angemeldet")
         self.shutdown()
