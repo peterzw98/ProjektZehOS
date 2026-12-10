@@ -64,7 +64,7 @@ internal sealed class PackageShellCommands(PackageStore store, PackageService2 n
         {
             int percent = (int)(value.CompletedBytes * 100 / value.TotalBytes);
             string bar = new string('#', percent / 5).PadRight(20, '-');
-            text = $"{value.Phase} {value.Path} [{bar}] {percent} % ({value.CompletedBytes / 1048576}/{value.TotalBytes / 1048576} MB)";
+            text = $"{value.Phase} {value.Path} [{bar}] {percent} % ({(value.TotalBytes < 1048576 ? $"{value.CompletedBytes / 1024}/{value.TotalBytes / 1024} KB" : $"{value.CompletedBytes / 1048576}/{value.TotalBytes / 1048576} MB")})";
         }
         else text = $"{value.Phase} {value.Path} ...";
         if (text == lastProgress) return null;
