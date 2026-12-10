@@ -33,12 +33,12 @@ internal sealed class DisplayService
     {
         this.input = input;
         canvas = Canvas.GetFullScreen();
-        if (canvas.Mode.ColorDepth != ColorDepth.ColorDepth32 || !DisplayMode.IsSupportedSize(canvas.Width, canvas.Height))
+        if (canvas.Mode.ColorDepth != ColorDepth.ColorDepth32 || !DisplayMode.CanStartWith(canvas.Width, canvas.Height))
             throw new InvalidOperationException(
-                $"Der Desktop benoetigt 1024x720 bis 1920x1080 mit 32 Bit, gemeldet: {canvas.Width}x{canvas.Height}.");
+                $"Der Desktop benoetigt 1024x720 bis 3840x2160 mit 32 Bit, gemeldet: {canvas.Width}x{canvas.Height}.");
         surface = CreateSurface();
         var current = new DisplayMode(canvas.Width, canvas.Height);
-        Display = new DisplaySettings(current, ReadModes(current), SetMode, () => new(canvas.Width, canvas.Height));
+        Display = new DisplaySettings(current, ReadModes(current), SetMode, () => new(canvas.Width, canvas.Height), CosmosScreenEdid.Native());
         var font = CosmosGermanFont.Default;
         desktop = new Desktop(canvas.Width, canvas.Height, font.Data, font.Width, font.Height, createShell, createFiles,
             Display, sections, session, listExternal, getNetwork, fileTasks: fileTasks, audio: audio, settings: settings,

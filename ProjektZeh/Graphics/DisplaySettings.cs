@@ -7,21 +7,27 @@ internal readonly record struct DisplayMode(int Width, int Height)
 {
     public override string ToString() => $"{Width} x {Height}";
     // Untergrenze: Arbeitsflaeche ueber der Taskleiste muss Standardfenster von 800 x 560 aufnehmen.
+    // Obergrenze des Angebots und der gespeicherten Wahl (Leistung der Software-Zeichnung, siehe docs/COSMOS_SUPPORT.md).
     public static bool IsSupportedSize(int width, int height) => width is >= 1024 and <= 1920 && height is >= 720 and <= 1080;
+    // Was der Desktop beim Start hinnimmt, wenn Limine ein anderes Bild liefert als bestellt (etwa 4K-Bildschirm, 1080p nicht im Modus-Verzeichnis).
+    public static bool CanStartWith(int width, int height) => width is >= 1024 and <= 3840 && height is >= 720 and <= 2160;
 }
 
 internal sealed class DisplaySettings
 {
     private readonly Func<DisplayMode, ResultErr> setMode;
     private readonly Func<DisplayMode>? readMode;
-    public DisplaySettings(DisplayMode current, DisplayMode[] modes, Func<DisplayMode, ResultErr> setMode, Func<DisplayMode>? readMode = null)
+    public DisplaySettings(DisplayMode current, DisplayMode[] modes, Func<DisplayMode, ResultErr> setMode, Func<DisplayMode>? readMode = null, DisplayMode? native = null)
     {
+        Native = native;
         Current = current;
         Modes = modes;
         this.setMode = setMode;
         this.readMode = readMode;
     }
     private DisplayMode previous;
+    /// <summary>Bevorzugte Aufloesung laut EDID, falls Limine sie lieferte.</summary>
+    public DisplayMode? Native { get; }
     public DisplayMode Current { get; private set; }
     public DisplayMode[] Modes { get; }
     public bool Pending { get; private set; }
