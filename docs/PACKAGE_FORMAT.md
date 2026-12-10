@@ -130,6 +130,12 @@ end
 - Linkketten: Der Parser folgt jedem Ziel durch die Links desselben Manifests (ohne Groß-/Kleinschreibung). Ungültig ist, wenn ein Schritt auf den Link selbst, einen seiner Ordner oder einen Pfad unter ihm zeigt, mehr als 40 Links aufeinander folgen (damit auch jeder Kreis über mehrere Links) oder der Pfad dabei länger als 200 Zeichen würde. Links auf Pfade anderer Pakete kann erst der Bestand (P3) prüfen.
 - Pfade (auch von `entry` und `link`): wie Version 1, dazu `+` als Zeichen, höchstens 200 Zeichen, beginnend mit `usr/`, `lib/` oder `etc/`. Doppelte Pfade (auch nur in Groß-/Kleinschreibung verschieden, auch `link` gegen `exec`/`file`) sind ungültig, ebenso ein Pfad, der zugleich Ordner eines anderen ist.
 
+### Format 3 (Zusätze)
+
+Seit P0b liest der Parser neben `zehos-package 2` auch `zehos-package 3`. Format 3 ist Format 2 mit vier Zusätzen: Kernelpaket (`runtime=zehos-kernel-v1`), Dienstkennzeichen (`start=boot|login`), die Fähigkeiten `userfiles`, `system`, `compositor` und komprimierte Dateien (`packed=zstd …`). Ein Manifest im Format 3 muss `min-kernel` tragen; ein Paket ohne Zusatz bleibt Format 2. Die vollständige Festlegung steht in [specs/2026-12-09-paketformat-3.md](superpowers/specs/2026-12-09-paketformat-3.md). **Noch offen (Spec §8.4):** Ein aktives Manifest mit unbekannter Kopfzeile (Format 4) sperrt vorerst weiterhin den ganzen Bestand; das Auslassen einzelner Pakete (`nicht lesbar (neueres Format)`) kommt in einem späteren Block.
+
+Stand der Umsetzung: Der Parser liest alle Zusätze. Der Bestand lehnt Kernelpakete ab („Kernelpakete installiert nur das Kernelupdate (update), nicht pkg.“) und lädt noch keine komprimierten Pakete („Komprimierte Pakete kann dieser Kernel noch nicht laden.“). `start` und die neuen Fähigkeiten haben noch keine Wirkung.
+
 ### Katalog
 
 Implementierung `ProjektZeh/Packages/PackageCatalog2.cs` (`PackageCatalog2.Parse`, wirft nie) und `PackageResolver.cs`. Die Signatur ist wie bei Version 1 über genau die übergebenen Bytes zu prüfen (`PackageTrust`); `Parse` prüft nur die Form. Meldungen geben Eingabetext wie beim Manifest nur gekürzt und auf druckbares ASCII gefiltert wieder. UTF-8 ohne BOM, nur LF, höchstens 4 MiB und 4096 Einträge:
