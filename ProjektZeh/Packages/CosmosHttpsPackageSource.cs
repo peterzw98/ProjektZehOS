@@ -19,8 +19,8 @@ internal sealed class CosmosHttpsPackageSource(string baseUrl) : IPackageSource
     {
         try
         {
-            return ResultObjectFactory.CreateSuccess(CosmosNetworkService.Download(baseUrl + path, Roots(),
-                stream => HttpUpdateResponse.Read(stream, maximumBytes), cancellation));
+            return ResultObjectFactory.CreateSuccess(NetworkRetry.Run(() => CosmosNetworkService.Download(baseUrl + path, Roots(),
+                stream => HttpUpdateResponse.Read(stream, maximumBytes), cancellation), cancellation));
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -34,19 +34,22 @@ internal sealed class CosmosHttpsPackageSource(string baseUrl) : IPackageSource
     {
         try
         {
-            CosmosNetworkService.Download(baseUrl + path, Roots(), stream =>
+            bool wrote = false;
+            NetworkRetry.Run(() => CosmosNetworkService.Download(baseUrl + path, Roots(), stream => NetworkRetry.NoRetryAfterWrite(() =>
             {
-                if (HttpUpdateResponse.ReadLength(stream, size) != size) throw new IOException("Groesse passt nicht zum Manifest.");
+                // Nach dem ersten geschriebenen Byte nicht wiederholen: das Ziel (HashingStream) laesst sich nicht zuruecksetzen.
+                if (HttpUpdateResponse.ReadLength(stream, size) != size) throw new InvalidDataException("Groesse passt nicht zum Manifest.");
                 byte[] buffer = new byte[BufferBytes];
                 for (long left = size; left > 0;)
                 {
                     int read = stream.Read(buffer, 0, (int)Math.Min(buffer.Length, left));
                     if (read <= 0) throw new EndOfStreamException("Download unvollstaendig.");
+                    wrote = true;
                     target.Write(buffer, 0, read);
                     left -= read;
                 }
                 return true;
-            }, cancellation);
+            }, () => wrote), cancellation), cancellation);
             return ResultErr.CreateSuccess();
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
