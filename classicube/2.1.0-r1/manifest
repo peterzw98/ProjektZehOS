@@ -1,0 +1,24 @@
+zehos-package 2
+id=classicube
+version=2.1.0
+release=1
+runtime=linux-x64-v1
+license=GPL-2.0-or-later AND BSD-3-Clause AND CC-BY-SA-3.0 AND CC-BY-3.0
+name=ClassiCube
+entry=usr/bin/classicube
+capability=net
+capability=storage
+memory-mib=64
+depends=musl>=1.2.6-r3
+exec=5bed3207b6853caa1f50e2400c1c7a68dbafb62dbddc5264dbc6b0ee02e9789a 766432 usr/bin/classicube
+file=2dd210555f391561ef9476c1005267406d283a3d13cec6905b7833f6a789272b 1100524 usr/share/classicube/audio/default.zip
+file=0748bfbbb7988c7a66134a21a69d0afdf3a34fa65b02987abb51f1ffe93421cc 25521 usr/share/classicube/texpacks/default.zip
+file=189b1af95d661151e054cea10c91b3d754e4de4d3fecfb074c1fb29476f7167b 18431 usr/share/licenses/classicube/COPYING
+file=fed8a0a34773a20ab4c768ce80cbb2f5e74c985eacba8d9e619dd9e9bb427fce 552 usr/share/licenses/classicube/SOURCES.txt
+file=9395bff3abc90fdeaeedfd1f77d99e296b44fd5e1e71d683e034196588feb57c 22599 usr/share/licenses/classicube/audio-CC-BY-SA-3.0.txt
+file=f4e7f373b9b996950337e8d41a4a2939c2d90b7725e9baf3d5084a22717ad328 7169 usr/share/licenses/classicube/audio-CC0-1.0.txt
+file=4022620406df9ea463205396029ee876b227d0b26e9ae14a7a0b560f336df7dd 12790 usr/share/licenses/classicube/audio-SOUNDS.txt
+file=a3c404fb40407b79841d8c1d93f76ff406004a880a16cea29d74d767438dd48f 17224 usr/share/licenses/classicube/classicube-license.txt
+file=9395bff3abc90fdeaeedfd1f77d99e296b44fd5e1e71d683e034196588feb57c 22599 usr/share/licenses/classicube/texpack-CC-BY-SA-3.0.txt
+file=65ec6aaef2a9cb5ca6bbd7040d9ffb4dc8ec2bbea8d9df685bdbfd8ed1400340 8272 usr/share/licenses/classicube/texpack-TEXTURES.txt
+end

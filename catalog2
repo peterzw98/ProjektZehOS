@@ -1,6 +1,8 @@
 zehos-catalog 2
-generation=8
+generation=9
 package=ca-certificates 2026.10.20-r1 8be9d35f1cdde278d6edcce530a6be8e533d49354aa206449ad6c1b2f419856b 195517
+package=classicube 2.1.0-r1 1108135ec1de68d86a0c722b30d74517b60f24385ead8a7c179a133df4dc344a 2002113
+depends=musl>=1.2.6-r3
 package=doom 2.0.0-r1 9d547d6ec107069f1065483bd81b82e3e88ed64ab8e7f29cef3f8f5109eafb87 29337464
 depends=musl>=1.2.6-r3
 package=fonts-dejavu 2.37.0-r1 7b3776ea0115037ba7611e25025e88dc222c3f0adf6ce7c9f2b6510c4d630265 10226469
