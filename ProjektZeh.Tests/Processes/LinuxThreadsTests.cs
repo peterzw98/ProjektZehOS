@@ -5,6 +5,7 @@ using System.Threading;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ProjektZeh.Processes;
 using ProjektZeh.Processes.Syscalls;
+using ProjektZeh.Processes.Vfs;
 using ProjektZeh.Shell;
 
 namespace ProjektZeh.Tests.Processes;
@@ -207,6 +208,30 @@ public sealed class LinuxThreadsTests
     [DataRow(32UL, 64UL, 512UL, DisplayName = "weniger als die Reserve: kein Unterlauf")]
     public void ProzessgrenzeFolgtDemSpeicherDerVm(ulong totalMiB, ulong reservedMiB, ulong expectedMiB) =>
         Assert.AreEqual(expectedMiB, LinuxRunLimits.ProcessMaxBytes(totalMiB << 20, reservedMiB << 20) >> 20);
+
+    [TestMethod]
+    [DataRow(512UL, 64UL, 32UL, DisplayName = "512 MiB: Reserve 64, Cache 32")]
+    [DataRow(768UL, 96UL, 48UL, DisplayName = "768 MiB: Reserve 96, Cache 48")]
+    [DataRow(1024UL, 128UL, 64UL, DisplayName = "1 GiB: Reserve 128, Cache 64")]
+    [DataRow(4096UL, 128UL, 64UL, DisplayName = "4 GiB: Reserve 128, Cache 64")]
+    [DataRow(65536UL, 128UL, 64UL, DisplayName = "64 GiB: Obergrenzen")]
+    [DataRow(128UL, 64UL, 32UL, DisplayName = "kleiner Gast: Reserve-Untergrenze")]
+    public void LeseCacheFolgtDerKernelReserve(ulong totalMiB, ulong reserveMiB, ulong cacheMiB)
+    {
+        // #1122: Der Cache liegt auf dem Kernel-Heap; er bekommt höchstens die halbe Reserve.
+        ulong reservePages = LinuxRunLimits.KernelReservePages((totalMiB << 20) / AddressSpaceMap.PageSize);
+        Assert.AreEqual(reserveMiB, reservePages * AddressSpaceMap.PageSize >> 20);
+        Assert.AreEqual((long)cacheMiB << 20, LinuxRunLimits.ReadCacheBytes(reservePages * AddressSpaceMap.PageSize));
+    }
+
+    [TestMethod]
+    public void LeseCacheUnterDerUntergrenzeEntfaellt()
+    {
+        Assert.AreEqual(LinuxRunLimits.MinReadCacheBytes, LinuxRunLimits.ReadCacheBytes(32UL << 20));
+        Assert.AreEqual(0, LinuxRunLimits.ReadCacheBytes((32UL << 20) - 2));
+        Assert.AreEqual(0, LinuxRunLimits.ReadCacheBytes(0));
+        Assert.AreEqual(LinuxReadCache.DefaultMaxBytes, LinuxRunLimits.ReadCacheBytes(ulong.MaxValue));
+    }
 
     [TestMethod]
     public void ProzessgrenzePasstImmerInLong()

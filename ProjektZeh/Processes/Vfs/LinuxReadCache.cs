@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using ProjektZeh.Shared;
 
 namespace ProjektZeh.Processes.Vfs;
 
@@ -33,7 +34,8 @@ internal sealed class LinuxReadCache
     /// </summary>
     public const int BlockBytes = 4096;
 
-    /// <summary>Standardgrenze im Kernel (Gast mit 512 MiB): 16384 Seiten. WebContent allein berührt ~8300 verschiedene Seiten (V39).</summary>
+    /// <summary>Höchste Grenze im Kernel: 16384 Seiten. WebContent allein berührt ~8300 verschiedene Seiten (V39); die Grenze eines Laufs
+    /// hängt vom Speicher ab (<see cref="LinuxRunLimits.ReadCacheBytes"/>).</summary>
     public const long DefaultMaxBytes = 64L << 20;
 
     private readonly record struct Key(LinuxFileNode Node, long Generation, long Block);
@@ -42,12 +44,17 @@ internal sealed class LinuxReadCache
     private readonly Dictionary<Key, byte[]> _blocks = new();
     private readonly Queue<Key> _order = new();
     private readonly long _maxBytes;
+    private readonly Func<int, byte[]?> _allocate;
     private long _bytes;
+    private long _noMemory;
 
-    public LinuxReadCache(long maxBytes)
+    /// <param name="maxBytes">Grenze aller Blöcke.</param>
+    /// <param name="allocate">Neuer Block oder null ohne Heap; Vorgabe <see cref="BufferAllocation.TryAllocate(int)"/> (Tests setzen eigene).</param>
+    public LinuxReadCache(long maxBytes, Func<int, byte[]?>? allocate = null)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxBytes, (long)BlockBytes);
         _maxBytes = maxBytes;
+        _allocate = allocate ?? BufferAllocation.TryAllocate;
     }
 
     /// <summary>Treffer (Block aus dem Cache).</summary>
@@ -55,6 +62,9 @@ internal sealed class LinuxReadCache
 
     /// <summary>Fehlschläge (Block von der Platte gelesen).</summary>
     public long Misses { get; private set; }
+
+    /// <summary>#1122: Blöcke, die mangels Heap ohne Cache gelesen oder nicht aufgehoben wurden.</summary>
+    public long NoMemory => Interlocked.Read(ref _noMemory);
 
     /// <summary>Belegte Bytes aller Blöcke.</summary>
     public long Bytes
@@ -81,7 +91,14 @@ internal sealed class LinuxReadCache
         {
             long at = offset + done;
             long block = at / BlockBytes;
-            byte[]? data = Block(file, node, block, out long error);
+            byte[]? data = Block(file, node, block, out long error, out bool noMemory);
+            if (noMemory)
+            {
+                // #1122: Kein Heap für einen Block. Der Seitenfehler läuft unter _memGate und darf daran nicht scheitern: ohne Cache lesen.
+                long direct = file.ReadAt(at, dst.Slice(done));
+                return direct < 0 ? (done > 0 ? done : direct) : done + direct;
+            }
+
             if (data == null)
             {
                 return done > 0 ? done : error;
@@ -105,9 +122,10 @@ internal sealed class LinuxReadCache
         return done;
     }
 
-    private byte[]? Block(ILinuxStoreFile file, LinuxFileNode node, long block, out long error)
+    private byte[]? Block(ILinuxStoreFile file, LinuxFileNode node, long block, out long error, out bool noMemory)
     {
         error = 0;
+        noMemory = false;
         long generation = Volatile.Read(ref node.Generation);
         var key = new Key(node, generation, block);
         lock (_gate)
@@ -122,7 +140,14 @@ internal sealed class LinuxReadCache
         }
 
         // Ohne Sperre lesen: Die Platte nimmt StorageLock, und andere Prozesse sollen derweil Treffer bekommen.
-        byte[] data = new byte[BlockBytes];
+        byte[]? data = _allocate(BlockBytes);
+        if (data == null)
+        {
+            _ = Interlocked.Increment(ref _noMemory);
+            noMemory = true;
+            return null;
+        }
+
         int got = 0;
         long start = block * BlockBytes;
         while (got < BlockBytes)
@@ -144,7 +169,16 @@ internal sealed class LinuxReadCache
 
         if (got < BlockBytes)
         {
-            Array.Resize(ref data, got);
+            byte[]? shorter = _allocate(got);
+            if (shorter == null)
+            {
+                _ = Interlocked.Increment(ref _noMemory);
+                noMemory = true;
+                return null;
+            }
+
+            data.AsSpan(0, got).CopyTo(shorter);
+            data = shorter;
         }
 
         lock (_gate)
@@ -153,7 +187,14 @@ internal sealed class LinuxReadCache
             // Schreiben), aber nicht aufheben.
             if (Volatile.Read(ref node.Generation) == generation && !_blocks.ContainsKey(key))
             {
-                InsertLocked(key, data);
+                try
+                {
+                    InsertLocked(key, data);
+                }
+                catch (OutOfMemoryException)
+                {
+                    _ = Interlocked.Increment(ref _noMemory); // Wachsen von Tabelle oder Reihe scheiterte: Block liefern, nicht aufheben
+                }
             }
         }
 
@@ -170,8 +211,10 @@ internal sealed class LinuxReadCache
             }
         }
 
-        _blocks[key] = data;
+        // Reihe zuerst: Scheitert danach das Wachsen der Tabelle, bleibt nur ein Schlüssel ohne Block in der Reihe (beim Verdrängen
+        // übersprungen), nie ein Block, den niemand verdrängt.
         _order.Enqueue(key);
+        _blocks[key] = data;
         _bytes += data.Length;
     }
 }

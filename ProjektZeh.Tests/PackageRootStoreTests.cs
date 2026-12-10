@@ -220,6 +220,34 @@ public sealed partial class PackageIndex2Tests
     }
 
     [TestMethod]
+    public void PackageRunSharesPagesOfVerifiedFilesThroughTheReadCache()
+    {
+        // #1122: Paketläufe bauten ihr Dateisystem ohne Lese-Cache; jeder Seitenfehler las von der Platte.
+        var (_, service) = Installed();
+        using var lease = service.Bind().Value!;
+        var checks = new List<string>();
+        var store = new PackageRootStore(lease.Index, new MemoryFileStore()) { OnVerify = checks.Add };
+        var fs = LinuxFileSystem.ForDiskRun(store, new TerminalDescriptor(new Lines()), 1000, 1000, 1 << 20);
+        Assert.AreEqual(0, fs.Open("/usr/bin/app", LinuxFileSystem.ORdOnly, 0, out ILinuxFile? first));
+        Assert.AreEqual(0, fs.Open("/usr/bin/app", LinuxFileSystem.ORdOnly, 0, out ILinuxFile? second));
+        ILinuxPageSource a = ((ILinuxPageSourceFile)first!).OpenPageSource()!;
+        ILinuxPageSource b = ((ILinuxPageSourceFile)second!).OpenPageSource()!;
+        byte[] page = new byte[4096];
+
+        Assert.AreEqual(6, a.ReadAt(0, page));
+        Assert.AreEqual(6, b.ReadAt(0, page));
+        Assert.AreEqual("app r1", Encoding.ASCII.GetString(page, 0, 6));
+        Assert.AreEqual(1L, fs.ReadCache?.Misses, "die Platte einmal");
+        Assert.AreEqual(1L, fs.ReadCache?.Hits, "die zweite Abbildung aus dem Cache");
+        CollectionAssert.AreEqual(new[] { "usr/bin/app" }, checks);
+        Assert.AreEqual(-LinuxErrno.EROFS, fs.Open("/usr/bin/app", LinuxFileSystem.ORdWr, 0, out _));
+        a.Release();
+        b.Release();
+        Assert.AreEqual(0, first.Close());
+        Assert.AreEqual(0, second!.Close());
+    }
+
+    [TestMethod]
     public void ManyOpensOfOneFileShareOneHostStreamAndReleaseItOnLastClose()
     {
         // N6-D: Cosmos erlaubt nur 64 offene Host-Dateien; viele Oeffnungen derselben Paketdatei teilen darum einen Strom.

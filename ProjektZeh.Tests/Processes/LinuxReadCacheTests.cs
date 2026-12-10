@@ -183,25 +183,25 @@ public sealed class LinuxReadCacheTests
     }
 
     [TestMethod]
-    public void DiskRunsOfEveryKindReadPagesThroughTheCache()
+    public void WithoutHeapForABlockPagesAreReadDirectlyAndNotKept()
     {
-        // #1122: Paketläufe bauten ihr Dateisystem ohne readCacheBytes; jeder Seitenfehler ging an die Platte.
-        LinuxFileSystem fs = LinuxFileSystem.ForDiskRun(new MemoryFileStore(), new Term(), 1000, 1000);
-        Assert.AreEqual(0, fs.Open("/f", ORdWr | OCreat, 0x1A4, out ILinuxFile? created));
-        Assert.AreEqual(Block, created!.Write(Pattern(Block)));
-        Assert.AreEqual(0, created.Close());
-        ILinuxPageSource a = Source(fs, "/f", 0, out ILinuxFile fa);
-        ILinuxPageSource b = Source(fs, "/f", 0, out ILinuxFile fb);
-        byte[] dst = new byte[4096];
+        // #1122: Der Cache liest im Seitenfehler unter _memGate; fehlender Heap darf den Fehler nicht scheitern lassen.
+        byte[] content = Pattern(2 * Block + 10);
+        var file = new CountingFile(content);
+        bool heap = false;
+        var cache = new LinuxReadCache(1 << 20, length => heap ? new byte[length] : null);
+        var node = new LinuxFileNode();
+        byte[] dst = new byte[Block + 20];
 
-        Assert.AreEqual(4096, a.ReadAt(0, dst));
-        Assert.AreEqual(4096, b.ReadAt(0, dst));
-        Assert.IsNotNull(fs.ReadCache);
-        Assert.AreEqual(1, fs.ReadCache.Misses);
-        Assert.AreEqual(1, fs.ReadCache.Hits);
-        Assert.AreEqual(1000u, fs.Uid);
-        Close(a, fa);
-        Close(b, fb);
+        Assert.AreEqual(Block + 20, cache.Read(file, node, Block - 10, dst));
+        CollectionAssert.AreEqual(content.AsSpan(Block - 10, Block + 20).ToArray(), dst);
+        Assert.AreEqual(0L, cache.Bytes);
+        Assert.IsTrue(cache.NoMemory > 0);
+
+        heap = true;
+        Assert.AreEqual(10, cache.Read(file, node, 2 * Block, dst.AsSpan(0, 10)));
+        CollectionAssert.AreEqual(content.AsSpan(2 * Block, 10).ToArray(), dst.AsSpan(0, 10).ToArray());
+        Assert.AreEqual(10L, cache.Bytes, "kurzer Block am Dateiende, mit Heap wieder aufgehoben");
     }
 
     private static LinuxFileSystem NewFs(byte[] content)

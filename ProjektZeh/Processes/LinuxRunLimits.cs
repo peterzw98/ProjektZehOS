@@ -43,6 +43,37 @@ internal static class LinuxRunLimits
         Math.Max(MinProcessBytes, totalBytes > reservedBytes ? (totalBytes - reservedBytes) / 2 : 0);
 
     /// <summary>
+    /// V43: Seiten, die Nutzer-Frames dem Kernel lassen (<c>UserPageTable.ReservedPages</c>): ein Achtel des Speichers, mindestens
+    /// 64 MiB, höchstens 128 MiB. Ohne Reserve nahmen die Frames aller Programme (Ladybird: mehrere Prozesse je bis
+    /// <see cref="ProcessMaxBytes"/>) dem Kernel-Heap die letzte Seite, und der Kernel hielt mit OutOfMemoryException an; mit ihr
+    /// scheitert der Seitenfehler oder mmap des Programms.
+    /// </summary>
+    public static ulong KernelReservePages(ulong totalPages) => Math.Clamp(totalPages / 8, ReserveMinPages, ReserveMaxPages);
+
+    /// <summary>Untergrenze der Reserve (<see cref="KernelReservePages"/>).</summary>
+    public const ulong ReserveMinPages = (64UL << 20) / AddressSpaceMap.PageSize;
+
+    /// <summary>Obergrenze der Reserve (<see cref="KernelReservePages"/>).</summary>
+    public const ulong ReserveMaxPages = (128UL << 20) / AddressSpaceMap.PageSize;
+
+    /// <summary>Kleinste sinnvolle Grenze des Lese-Caches (<see cref="ReadCacheBytes"/>).</summary>
+    public const long MinReadCacheBytes = 16L << 20;
+
+    /// <summary>
+    /// #1122: Grenze des Lese-Caches eines Laufs (<see cref="Vfs.LinuxReadCache"/>): die halbe Kernel-Reserve, höchstens
+    /// <see cref="Vfs.LinuxReadCache.DefaultMaxBytes"/>. Die Blöcke liegen auf dem Kernel-Heap, also in dem Speicher, den die Reserve
+    /// freihält; die andere Hälfte bleibt dem übrigen Kernel. Gast mit 512 MiB: 32 MiB, 768 MiB: 48 MiB, ab 1 GiB: 64 MiB. Unter
+    /// <see cref="MinReadCacheBytes"/> kein Cache: Ein WebContent-Start berührt etwa 5600 Dateiseiten (rund 22 MiB); ein viel kleinerer
+    /// FIFO-Cache verdrängt beim Start die eigenen Seiten, Wiederholungen träfen kaum, und der Speicher wäre ohne Nutzen gebunden.
+    /// Mit der heutigen Reserve (mindestens 64 MiB) tritt das nicht ein.
+    /// </summary>
+    public static long ReadCacheBytes(ulong reservedBytes)
+    {
+        long bytes = (long)Math.Min((ulong)Vfs.LinuxReadCache.DefaultMaxBytes, reservedBytes / 2);
+        return bytes < MinReadCacheBytes ? 0 : bytes;
+    }
+
+    /// <summary>
     /// Trägt <paramref name="item"/> in den ersten freien Platz ein; -1, wenn alle belegt sind (clone, fork und posix_spawn melden dann
     /// <c>-EAGAIN</c>). Der Aufrufer hält die Sperre über <paramref name="slots"/>.
     /// </summary>

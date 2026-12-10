@@ -880,6 +880,13 @@ Plattformunabhängig in `ProjektZeh/Processes/LinuxFilePages.cs` und `LinuxUserP
 - **Sperren:** Der Seitenfehler liest unter der Speichersperre des Prozesses (`_memGate`), ohne die Dateisperre (`FileGate`); die Quelle ist gezählt
   und wird erst mit dem letzten Ausschnitt geschlossen. Der Ring-3-Seitenfehler läuft in Cosmos mit eingeschalteten Interrupts
   (`UserMode.HandleFault`, Cosmos `5790fa7`, `UserMode.cs:214`); Plattenzugriffe sind dort deshalb so zulässig wie in einem Systemaufruf.
+- **Lese-Cache (V40, #1122):** Seiten aus Dateien (Seitenfehler, `MAP_SHARED`-Ablagen) liest jeder Lauf über einen Cache aller seiner Prozesse
+  (`LinuxReadCache`), Läufe von der Datenplatte wie Paketläufe (bis #1122 nur die von der Datenplatte). Grenze: die halbe Kernel-Reserve, höchstens
+  64 MiB (`LinuxRunLimits.ReadCacheBytes`: 32 MiB bei 512 MiB Gast, 48 MiB bei 768 MiB, ab 1 GiB 64 MiB); die Blöcke liegen auf dem Kernel-Heap und
+  zählen weder in `/proc/meminfo` noch im Speicherhinweis vor dem Start. Fehlt Heap für einen Block, liest der Seitenfehler ohne Cache. Der Cache sieht nur
+  Änderungen über Deskriptoren und Ablagen desselben Laufs; schreibt etwas anderes in dieselbe Datei (eine andere App, ein zweiter Lauf auf derselben
+  Wurzel), kann eine danach erstmals berührte Seite veraltet sein. In Paketläufen betrifft das die beschreibbaren Plattenordner (`~/.ladybird`,
+  `~/Downloads`, `/save`); Seiten aus dem Arbeitsspeicher unter `/tmp` und `~` belegen im Cache doppelt.
 - **`SIGBUS` (V30-P3):** Scheitert das Lesen im Seitenfehler oder liegt die Dateiseite ganz hinter dem Dateiende (schon bei `mmap` oder nach
   `ftruncate` kleiner), meldet der Seitenfehler `SIGBUS` mit `BUS_ADRERR` und der Fehleradresse (Linux `filemap_fault`/`mm_fault_error`); ein
   Handler läuft wie bei V24, ohne Handler endet der Prozess mit Signal 7. Ein Kernelzugriff auf eine solche Seite liefert `-EFAULT` ohne Signal.

@@ -69,7 +69,8 @@ internal sealed class LinuxFileSystem : ILinuxFileSystem, ILinuxFsStats
     private readonly Dictionary<string, LinuxFileNode> _nodes;
     private int _nodeSweepAt = 64;
 
-    // V40: Lese-Cache für Dateiseiten aller Prozesse des Laufs; null ohne Cache (Speicher im Arbeitsspeicher braucht keinen).
+    // V40: Lese-Cache für Dateiseiten aller Prozesse des Laufs; null ohne Cache. Er unterscheidet die Speicher unter der Wurzel nicht:
+    // In Paketläufen landen auch Seiten aus dem Arbeitsspeicher (/tmp, ~) darin, doppelt belegt innerhalb der Grenze.
     private readonly LinuxReadCache? _readCache;
 
     /// <param name="store">Speicher der Prozesswurzel.</param>
@@ -89,12 +90,11 @@ internal sealed class LinuxFileSystem : ILinuxFileSystem, ILinuxFsStats
     }
 
     /// <summary>
-    /// #1122: Dateisystem eines Laufs von der Platte (Paketwurzel oder Datenplatte), immer mit Lese-Cache. Paketläufe (N3-B2, nach V40) liefen
-    /// ohne Cache: Jeder Seitenfehler las von der Platte unter <c>_memGate</c> und StorageLock; im KVM-Ersatz für Hostlast brauchten neue
-    /// WebContent so 4 bis 19 s für den Start (mit Cache, sobald er warm ist, unter 0,3 s), und Ladybird meldete Close-Timeouts.
+    /// #1122: Dateisystem eines Laufs von der Platte (Paketwurzel oder Datenplatte) mit Lese-Cache, Grenze aus
+    /// <see cref="LinuxRunLimits.ReadCacheBytes"/>. Paketläufe bekamen keinen Cache, und jeder Seitenfehler las unter <c>_memGate</c> von der Platte.
     /// </summary>
-    public static LinuxFileSystem ForDiskRun(ILinuxFileStore store, ILinuxDescriptor terminal, uint uid, uint gid) =>
-        new(store, terminal, uid: uid, gid: gid, readCacheBytes: LinuxReadCache.DefaultMaxBytes);
+    public static LinuxFileSystem ForDiskRun(ILinuxFileStore store, ILinuxDescriptor terminal, uint uid, uint gid, long readCacheBytes) =>
+        new(store, terminal, uid: uid, gid: gid, readCacheBytes: readCacheBytes);
 
     public uint Uid { get; }
 

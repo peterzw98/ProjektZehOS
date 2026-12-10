@@ -30,17 +30,6 @@ namespace ProjektZeh.Runtime;
 /// </summary>
 internal static unsafe class CosmosLinuxRun
 {
-    /// <summary>
-    /// V43: Seiten, die Nutzer-Frames dem Kernel lassen (<see cref="UserPageTable.ReservedPages"/>): ein Achtel des Speichers,
-    /// mindestens 64 MiB, höchstens 128 MiB. Ohne Reserve nahmen die Frames aller Programme (Ladybird: mehrere Prozesse je bis
-    /// <see cref="LinuxRunLimits.ProcessMaxBytes"/>) dem Kernel-Heap die letzte Seite, und der Kernel hielt mit OutOfMemoryException an; mit ihr
-    /// scheitert der Seitenfehler oder mmap des Programms.
-    /// </summary>
-    private const ulong ReserveMinPages = (64UL << 20) / AddressSpaceMap.PageSize;
-
-    /// <summary>Obergrenze der Reserve (<see cref="ReserveMinPages"/>).</summary>
-    private const ulong ReserveMaxPages = (128UL << 20) / AddressSpaceMap.PageSize;
-
     /// <summary>Größter ladbarer Teil eines Programms (V28: ohne Debugabschnitte, <see cref="FileService.ReadExecutable"/>).</summary>
     public const int MaxFileSize = 128 << 20;
 
@@ -1209,7 +1198,10 @@ internal static unsafe class CosmosLinuxRun
         return LinuxMemoryNotice.Low((free > reserved ? free - reserved : 0) * AddressSpaceMap.PageSize >> 20, PackageOf(exePath, lease)?.MemoryMiB);
     }
 
-    private static ulong KernelReservePages => Math.Clamp(UserPageTable.TotalPages / 8, ReserveMinPages, ReserveMaxPages);
+    private static ulong KernelReservePages => LinuxRunLimits.KernelReservePages(UserPageTable.TotalPages);
+
+    /// <summary>#1122: Grenze des Lese-Caches eines Laufs aus der Kernel-Reserve (<see cref="LinuxRunLimits.ReadCacheBytes"/>).</summary>
+    private static long ReadCacheBytes => LinuxRunLimits.ReadCacheBytes(KernelReservePages * AddressSpaceMap.PageSize);
 
     // Kinder erben den Wert (fork, vfork, execve).
     private static ulong ProcessMaxBytes =>
@@ -1217,7 +1209,7 @@ internal static unsafe class CosmosLinuxRun
 
     private static string? JoinNotices(string? first, string? second) => first == null ? second : second == null ? first : first + " " + second;
 
-    /// <summary>Setzt die Kernel-Reserve (<see cref="ReserveMinPages"/>) beim ersten Programm; Threadkontext, vor jedem Prozess.</summary>
+    /// <summary>Setzt die Kernel-Reserve (<see cref="LinuxRunLimits.KernelReservePages"/>) beim ersten Programm; Threadkontext, vor jedem Prozess.</summary>
     private static void ReserveKernelPages()
     {
         if (UserPageTable.ReservedPages != 0)
@@ -1789,10 +1781,11 @@ internal static unsafe class CosmosLinuxRun
     private static void Execute(Running run, UserImage image, byte[] elf)
     {
         Volatile.Write(ref run.Thread, FaultIsolation.CurrentSchedulerThread());
+        // V40/#1122: Beide Zweige lesen Dateiseiten über den Lese-Cache des Laufs (Ladybird startet WebContent oft aus derselben großen Datei).
         ILinuxFileSystem? fileSystem = null;
         if (run.Store != null)
         {
-            fileSystem = LinuxFileSystem.ForDiskRun(MountSave(run), run.Terminal, (uint)image.Uid, (uint)image.Gid);
+            fileSystem = LinuxFileSystem.ForDiskRun(MountSave(run), run.Terminal, (uint)image.Uid, (uint)image.Gid, ReadCacheBytes);
         }
         else if (run.Root != null)
         {
@@ -1806,8 +1799,7 @@ internal static unsafe class CosmosLinuxRun
             }
 
             // V34: Eigentümer der Dateien = Benutzer des Prozesses (AT_UID/getuid); sonst meldet stat 0, und Ladybird lehnt sein Crash-Verzeichnis ab.
-            // V40: Lese-Cache für Dateiseiten aller Prozesse des Laufs (Ladybird startet WebContent dreimal aus derselben 175-MB-Datei).
-            fileSystem = LinuxFileSystem.ForDiskRun(store.Value!, run.Terminal, (uint)image.Uid, (uint)image.Gid);
+            fileSystem = LinuxFileSystem.ForDiskRun(store.Value!, run.Terminal, (uint)image.Uid, (uint)image.Gid, ReadCacheBytes);
         }
 
         UserPageTable? table = UserPageTable.TryCreate();
