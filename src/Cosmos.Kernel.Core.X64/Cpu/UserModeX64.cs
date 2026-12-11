@@ -211,7 +211,9 @@ internal sealed unsafe partial class UserModeX64 : UserModeArch
         WriteMsr(KernelGsBaseMsr, 0);
 
         WriteMsr(SysenterCsMsr, 0);
-        WriteMsr(StarMsr, ((ulong)Gdt.UserBaseSelector << 48) | ((ulong)Gdt.KernelCodeSelector << 32));
+        // ZehOS patch sysret-ss-rpl, see PATCHES.md
+        // The base carries RPL 3: sysretq forces it into SS on Intel, AMD loads STAR[63:48] + 8 as it is.
+        WriteMsr(StarMsr, ((ulong)(Gdt.UserBaseSelector | 3) << 48) | ((ulong)Gdt.KernelCodeSelector << 32));
         WriteMsr(LstarMsr, s_syscallAddress);
         WriteMsr(SfmaskMsr, FlagTrap | FlagInterrupt | FlagDirection | FlagNested | FlagAlignment);
         WriteMsr(EferMsr, X64CpuNative.ReadMsr(EferMsr) | EferSyscall);
