@@ -1172,7 +1172,7 @@ Patch `svga-modes` (Branch `cosmos`, `patches/svga-modes.md`): zwei Einträge in
 
 ## Cosmos-Patch `wake-checks`: Schlafende alle 2 ms wecken (#1173, 11. Dezember 2026)
 
-Cosmos weckt schlafende Threads nur im Scheduler-Tick ihrer CPU, also alle 10 ms. Ein Bildtakt von 60 Hz (16,7 ms) geht darin nicht auf: Ladybird zeigte bei 720p60 nur rund 38 Bilder/s, obwohl der Decoder kein Bild verlor. Der Patch (Branch `cosmos`, `patches/wake-checks.md`) bietet `SchedulerManager.WakeChecksPerTick` an. `Kernel.InstallScheduler` setzt den Wert 5: Der LAPIC-Timer löst alle 2 ms aus, vier von fünf Interrupts wecken nur abgelaufene Schläfer. Der Tick bleibt 10 ms lang, Zeitscheiben, Aushungerungsgrenze und Ausgleich zählen unverändert.
+Cosmos weckt schlafende Threads nur im Scheduler-Tick ihrer CPU, also alle 10 ms. Ein Bildtakt von 60 Hz (16,7 ms) geht darin nicht auf: Ladybird zeigte bei 720p60 nur rund 38 Bilder/s, obwohl der Decoder kein Bild verlor. Der Patch (Branch `cosmos`, `patches/wake-checks.md`) bietet `SchedulerManager.WakeChecksPerTick` an. `Kernel.InstallScheduler` setzt den Wert 5: Der LAPIC-Timer löst alle 2 ms aus, vier von fünf Interrupts wecken nur abgelaufene Schläfer. Der Tick bleibt 10 ms lang, der Ausgleich zählt unverändert in Ticks. Zeitscheiben und Aushungerungsgrenze taten das zunächst nicht, siehe „Scheiben und Aushungerung“.
 
 - **Wirkung auf vorhandenen Code:** `Thread.Sleep(1)` dauert rund 2 statt 10 ms. Schleifen, die damit warten, laufen bis zu fünfmal so oft, auch die Hauptschleife (`CosmosMainLoopIdle`).
 - **Testkern Threading** (Cosmos, QEMU, 1 und 4 vCPUs): `Sleep(1)` im Mittel 10,0 → 2,0 ms auf jeder CPU, dabei 99 bis 100 Ticks je Sekunde.
@@ -1184,12 +1184,25 @@ Cosmos weckt schlafende Threads nur im Scheduler-Tick ihrer CPU, also alle 10 ms
   | neuer Cosmos-Stand, Wert 1 | 38,7 (36,7-38,8) | 12,7 ms | 111 % (109-114) |
   | neuer Cosmos-Stand, Wert 5 | 50,6 (47,2-52,1) | 9,9 ms | 151 % (146-154) |
 
-- **Gast, Video mit 2 vCPUs** (sonst wie oben, je 5 Läufe im Wechsel): kaum Gewinn, der größte Bildabstand wird eher schlechter. Verloren gingen mit Wert 5 in einem Lauf 7 Bilder, sonst keine. Grund ist die CPU, nicht der Weckabstand: Im laufenden Video (je 1 Lauf) ist vCPU 1 zu 93 bis 96 % belegt, vCPU 0 zu 5 %. CPU 0 gehört seit E7-A den Interrupts (`CosmosBootOptions.MoveMainToWorkers`), mit 2 vCPUs teilen sich also Oberfläche, Browser und Decoder eine CPU.
+- **Gast, Video mit 2 vCPUs** (sonst wie oben, je 5 Läufe im Wechsel, vor der Korrektur unten): kaum Gewinn, der größte Bildabstand wird eher schlechter. Verloren gingen mit Wert 5 in einem Lauf 7 Bilder, sonst keine. Grund ist die CPU, nicht der Weckabstand: Im laufenden Video (je 1 Lauf) ist vCPU 1 zu 93 bis 96 % belegt, vCPU 0 zu 5 %. CPU 0 gehört seit E7-A den Interrupts (`CosmosBootOptions.MoveMainToWorkers`), mit 2 vCPUs teilen sich also Oberfläche, Browser und Decoder eine CPU.
 
   | 2 vCPUs, Stand | gezeigte Bilder/s | Abgabe bis Anzeige | größter Bildabstand | CPU des QEMU-Prozesses |
   | --- | --- | --- | --- | --- |
   | smp.25 mit poll-Behebung (#1174) | 28,8 (28,6-29,0) | 11,4 ms | 87 ms (81-101) | 75 % (74-78) |
   | neuer Cosmos-Stand, Wert 5 | 30,1 (29,4-30,8) | 8,6 ms | 108 ms (88-131) | 86 % (85-89) |
+
+- **Scheiben und Aushungerung:** Jedes Wecken im Interrupt löst eine Auswahl aus (`PickNext`), auch zwischen zwei Ticks. `ClassRunQueues` zählte die Aushungerung je Auswahl, und ein Geweckter derselben Klasse beendete die Scheibe des Laufenden. Hostmodell (eine CPU, 4 s: ein Interaktiv-Thread mit 0,5 ms Arbeit je Wecken, zwei rechnende Normal-Threads, ein rechnender Hintergrund-Thread): Mit 1 Weckprüfung wartete der Hintergrund höchstens 40,5 ms, mit 5 nur 8,5 ms, und einer der beiden Normal-Threads kam praktisch nicht mehr an die Reihe. Seitdem gilt:
+  - Je Tick zählt höchstens eine Auswahl oder abgelaufene Scheibe zur Aushungerung. Im Modell wartet der Hintergrund höchstens 70,5 ms, mit 1 wie mit 5 Weckprüfungen, und bekommt 11,9 % der CPU. Das ist auch ohne den Patch weniger als vorher (19,5 %).
+  - Der Laufende behält seine Scheibe, wenn jemand derselben Klasse wach wird. Höhere Klassen verdrängen weiter sofort. Ein geweckter Normal-Thread wartet dadurch bis zu eine Scheibe (20 ms) je Thread vor ihm.
+  - Wer wegen Aushungerung läuft, behält die CPU bis zum nächsten Tick, auch gegen Interaktiv. Sonst nähme ihm die nächste Weckprüfung sie nach höchstens 2 ms.
+- **Messung der Korrektur** (wie oben, beide Stände mit Wert 5, je 5 Läufe im Wechsel; Median und Spanne): Die gezeigten Bilder je Sekunde ändern sich nicht nachweisbar. Mit 2 vCPUs meldet die Seite in jedem Lauf etwas weniger Bilder als vorher (Median 36,4 statt 38,3/s). Der größere Bildabstand mit 2 vCPUs kommt nicht nachweisbar von diesem Fehler, die Spannen überdecken sich. Das erste Paar mit 2 vCPUs lief zeitweise neben einem anderen Bau oder Gast. Der Leerlauf ist mit der Korrektur nicht neu gemessen.
+
+  | vCPUs, Stand | gezeigte Bilder/s | `requestVideoFrameCallback`/s | größter Bildabstand | CPU des QEMU-Prozesses |
+  | --- | --- | --- | --- | --- |
+  | 2, vor der Korrektur | 30,2 (29,3-30,8) | 38,3 (37,8-38,9) | 102 ms (83-133) | 86 % (86-90) |
+  | 2, mit Korrektur | 30,8 (29,3-31,1) | 36,4 (36,2-37,3) | 93 ms (80-134) | 86 % (85-86) |
+  | 4, vor der Korrektur | 51,9 (51,0-52,9) | 54,4 (53,8-55,1) | 51 ms (42-70) | 149 % (143-151) |
+  | 4, mit Korrektur | 51,2 (50,1-52,1) | 54,2 (53,8-54,8) | 48 ms (40-53) | 146 % (142-155) |
 
 - **Kosten im Leerlauf** (leerer Desktop, CPU des QEMU-Prozesses in Prozent eines Kerns): 4 vCPUs vorher 14 bis 15 % (11 Läufe), mit Wert 5 meist 18 bis 20 % (11 von 15 Läufen), in vier Läufen 31 bis 44 %. 2 vCPUs: 12 %, mit Wert 5 13 bis 14 % (je 4 Läufe).
 - **Ursache der vier Ausreißer: Halt-Polling von KVM, keine Mehrarbeit im Gast.** Nach einem `hlt` wartet der KVM-Host bis zu 200 µs aktiv (`halt_poll_ns`), wenn die vCPU zuletzt schnell wieder geweckt wurde. Gemessen über QMP `query-stats` in einem Ausreißer (37 %): Rechenzeit des Gasts wie sonst (13 %), dafür rund 20 Prozentpunkte mehr Systemzeit des Hosts auf drei vCPUs; KVM zählt im selben Fenster 19,6 Prozentpunkte Polling. In den normalen Läufen sind es höchstens 0,6. Der Zustand hielt in einem 60-s-Verlauf durchgehend an. Warum nur manche Starts betroffen sind, ist nicht belegt (Vermutung: Lage der Timer der vCPUs zueinander). Die Gegenprobe mit `halt_poll_ns=0` fehlt, sie ändert eine Einstellung des Hosts.

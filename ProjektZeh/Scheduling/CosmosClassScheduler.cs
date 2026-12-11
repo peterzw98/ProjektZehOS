@@ -23,7 +23,7 @@ internal sealed class CosmosClassScheduler(CpuTopology topology, bool nudgeStall
 
     /// <summary>
     /// Zustand je CPU: Queues, Auswahlspur und Verdraengungen. Nur unter der Queue-Sperre dieser CPU geschrieben; ausgenommen
-    /// TickWatch, die nur diese CPU in ihrem Timer-Interrupt ohne Sperre benutzt.
+    /// TickWatch und MoveProposed, die diese CPU in ihrem Timer-Interrupt auch ohne Sperre benutzt.
     /// </summary>
     private sealed class CpuQueues(ClassRunQueues<SchedulerThread> queues, StalledTickWatch? tickWatch)
     {
