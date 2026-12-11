@@ -218,6 +218,7 @@ internal static partial class LinuxSyscalls
         switch (option)
         {
             case PrSetName:
+                if (p is LinuxUserProcess vp && p.Memory.TryRead(arg, name)) { var vs = ""; foreach (byte vb in name) { if (vb == 0) break; vs += (char)vb; } vp.CurrentThread.VpName = vs; }
                 return p.Memory.TryRead(arg, name[..1]) ? 0 : -EFAULT;
             case PrGetName:
                 name.Clear();

@@ -410,7 +410,7 @@ internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILin
                 return r;
             }
 
-            r = Convert(frame, source);
+            long vpV = ProjektZeh.Graphics.VideoProbe.Now; r = Convert(frame, source); ProjektZeh.Graphics.VideoProbe.Time(ProjektZeh.Graphics.VideoProbe.Convert, vpV);
             if (r != 0)
             {
                 return r;

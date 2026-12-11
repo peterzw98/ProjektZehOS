@@ -2075,6 +2075,29 @@ internal static unsafe class CosmosLinuxRun
     /// </summary>
     private static void BindCpuTime(Bridge b)
     {
+        VpBind(b);
+        ProjektZeh.Graphics.VideoProbe.Threads = VpThreads;
+    }
+
+    private static string VpThreads(long us)
+    {
+        var t = new System.Text.StringBuilder("VIDEOCPU");
+        if (Volatile.Read(ref current) is not Running run) return t.ToString();
+        foreach (Bridge? b in run.Threads)
+        {
+            if (b == null) continue;
+            long cpu = b.Linux.CpuNanos, d = cpu - b.Linux.VpLast;
+            b.Linux.VpLast = cpu;
+            long pm = d / us;
+            if (pm < 15) continue;
+            string e = b.Process.ExePath ?? "?"; int i = e.LastIndexOf('/');
+            t.Append(" | ").Append(i < 0 ? e : e.Substring(i + 1)).Append('/').Append(b.Linux.VpName).Append('#').Append(b.Linux.Tid).Append(' ').Append(pm / 10).Append('%');
+        }
+        return t.ToString();
+    }
+
+    private static void VpBind(Bridge b)
+    {
         SchedulerThread? sched = Volatile.Read(ref b.Sched);
         if (sched == null)
         {
