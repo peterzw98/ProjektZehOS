@@ -415,6 +415,89 @@ public class LinuxPipeTests
         timer.Wait();
     }
 
+    /// <summary>
+    /// #1173: Antwortzeit eines poll, dessen Ereignis nicht vom ersten Deskriptor kommt. Ohne Wecken durch den zweiten schliefe jede Seite
+    /// ihre Scheibe von 10 ms ab (Median je Runde 10 bis 20 ms, im Gast durch den Tick noch mehr).
+    /// </summary>
+    [DataTestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    [Timeout(20000)]
+    public void PollOnSeveralWakesAtOnceOnTheSecond(bool sockets)
+    {
+        var p = new Proc();
+        var q = new Proc();
+        var (idleP, _) = MakePipe(p);
+        var (idleQ, _) = MakePipe(q);
+        ILinuxPollable[] ends;
+        if (sockets)
+        {
+            var (a, b) = LinuxUnixSocket.CreatePair(LinuxUnixSocket.SockStream, true);
+            ends = [a, a, b, b];
+        }
+        else
+        {
+            var (r1, w1) = LinuxPipe.Create(null, true);
+            var (r2, w2) = LinuxPipe.Create(null, true);
+            ends = [r1, w2, r2, w1];
+        }
+
+        ILinuxPollable pIn = ends[0], pOut = ends[1], qIn = ends[2], qOut = ends[3];
+        int fp = p.AddDescriptor(pIn, 3), fq = q.AddDescriptor(qIn, 3);
+        const int Rounds = 41;
+        var echo = Task.Run(() =>
+        {
+            var one = new byte[1];
+            for (int i = 0; i < Rounds; i++)
+            {
+                DoPoll(q, 5000, out _, (idleQ, PollIn), (fq, PollIn));
+                Assert.AreEqual(1L, qIn.ReadAs(one, null));
+                qOut.WriteAs(one, null);
+            }
+        });
+        var times = new List<double>();
+        var got = new byte[1];
+        for (int i = 0; i < Rounds; i++)
+        {
+            Thread.Sleep(2); // das Echo schläft wieder in poll
+            long start = System.Diagnostics.Stopwatch.GetTimestamp();
+            pOut.WriteAs("x"u8, null);
+            DoPoll(p, 5000, out _, (idleP, PollIn), (fp, PollIn));
+            Assert.AreEqual(1L, pIn.ReadAs(got, null));
+            times.Add(System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+        }
+
+        echo.Wait();
+        times.Sort();
+        Assert.IsTrue(times[Rounds / 2] < 5, $"Median {times[Rounds / 2]:F2} ms je Runde");
+    }
+
+    [TestMethod]
+    [Timeout(10000)]
+    public void PollWaiterKeepsAnEarlySignalAndDetaches()
+    {
+        var (r, w) = LinuxPipe.Create(null, true);
+        var ev = new LinuxEventFd(0, false, true);
+        var (a, b) = LinuxUnixSocket.CreatePair(LinuxUnixSocket.SockStream, true);
+        foreach (var (source, fire) in new (object, Action)[]
+        {
+            (r, () => w.Write("x"u8)), (ev, () => ev.Write(BitConverter.GetBytes(1UL))), (a, () => b.Write("x"u8)), (b, () => a.Shutdown(1)),
+            (r, w.Close), (a, b.Close),
+        })
+        {
+            var waiter = new LinuxPollWaiter();
+            Assert.IsTrue(waiter.Attach(source));
+            fire(); // vor dem Warten: das Signal bleibt gemerkt
+            long start = System.Diagnostics.Stopwatch.GetTimestamp();
+            waiter.Wait(5000);
+            Assert.IsTrue(System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds < 4000, source.GetType().Name);
+            waiter.DetachAll();
+            Assert.IsFalse(waiter.Covers(source));
+        }
+
+        Assert.IsFalse(new LinuxPollWaiter().Attach(new LinuxUnixSocket(LinuxUnixSocket.SockStream, false)), "unverbunden weckt niemand");
+    }
+
     [TestMethod]
     [Timeout(10000)]
     public void PollOnSeveralPipesReportsTheSecond()

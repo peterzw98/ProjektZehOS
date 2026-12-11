@@ -255,6 +255,21 @@ internal sealed class LinuxEpoll : ILinuxAnonFile
         return n;
     }
 
+    /// <summary>#1173: meldet <paramref name="waiter"/> bei allen Einträgen an, die wecken können. Außerhalb von <see cref="_gate"/>.</summary>
+    public void Attach(LinuxPollWaiter waiter)
+    {
+        Entry[] snapshot;
+        lock (_gate)
+        {
+            snapshot = _entries.ToArray();
+        }
+
+        foreach (Entry e in snapshot)
+        {
+            waiter.Attach(e.Descriptor);
+        }
+    }
+
     /// <summary>Bereitschaft eines Deskriptors wie in poll (<c>PollScan</c>): Pipes, Sockets, eventfd selbst, Eingaben über InputReady.</summary>
     private static uint Ready(ILinuxDescriptor d, uint events)
     {
@@ -485,40 +500,69 @@ internal static partial class LinuxSyscalls
         long start = Stopwatch.GetTimestamp();
         bool first = true;
         int n;
-        while (true)
+        // #1173: bei mehreren Wartenden weckt jeder, der es kann (wie in poll). Angemeldet wird vor dem ersten Schlaf, danach neu durchsucht.
+        // Ein epoll_ctl aus einem anderen Thread während des Wartens wirkt spätestens nach einer Scheibe, geweckt wird für den neuen Eintrag
+        // aber erst im nächsten Aufruf.
+        LinuxPollWaiter? waiter = null;
+        bool rescan = false;
+        try
         {
-            n = ep.Scan(p, buf, max, out object? waitFor, out uint waitEvents, out int waitables, out bool blind);
-            if (n > 0 || timeoutMs == 0 || LinuxInterrupt.Check(p as ILinuxAbort) || p is ILinuxSignalWake { SignalWaiting: true })
+            while (true)
             {
-                break;
-            }
+                n = ep.Scan(p, buf, max, out object? waitFor, out uint waitEvents, out int waitables, out bool blind);
+                if (n > 0 || timeoutMs == 0 || LinuxInterrupt.Check(p as ILinuxAbort) || p is ILinuxSignalWake { SignalWaiting: true })
+                {
+                    break;
+                }
 
-            // Die erste Scheibe ohne abgezogene Zeit wie in poll (die bis hierher verstrichene gehört nicht zum Warten).
-            long left = timeoutMs < 0 ? -1 : (first ? timeoutMs : timeoutMs - LinuxPipe.ElapsedMs(start));
-            first = false;
-            if (timeoutMs >= 0 && left <= 0)
-            {
-                break;
-            }
+                if (waiter == null && (waitables > 1 || blind))
+                {
+                    waiter = new LinuxPollWaiter();
+                    ep.Attach(waiter);
+                    rescan = true;
+                }
 
-            long cap = waitables == 1 && !blind ? LinuxPipe.SliceMs : PollMultiSliceMs;
-            long slice = left < 0 ? cap : Math.Min(cap, left);
-            if (waitFor is ILinuxPollable pollable)
-            {
-                _ = pollable.WaitPoll((short)(waitEvents & (LinuxEpoll.EpollIn | LinuxEpoll.EpollOut)), slice, p as ILinuxAbort);
+                if (rescan)
+                {
+                    rescan = false;
+                    continue;
+                }
+
+                // Die erste Scheibe ohne abgezogene Zeit wie in poll (die bis hierher verstrichene gehört nicht zum Warten).
+                long left = timeoutMs < 0 ? -1 : (first ? timeoutMs : timeoutMs - LinuxPipe.ElapsedMs(start));
+                first = false;
+                if (timeoutMs >= 0 && left <= 0)
+                {
+                    break;
+                }
+
+                long cap = waitables == 1 && !blind ? LinuxPipe.SliceMs : PollMultiSliceMs;
+                long slice = left < 0 ? cap : Math.Min(cap, left);
+                if (waiter != null && waiter.Covers(waitFor))
+                {
+                    waiter.Wait(slice);
+                }
+                else if (waitFor is ILinuxPollable pollable)
+                {
+                    _ = pollable.WaitPoll((short)(waitEvents & (LinuxEpoll.EpollIn | LinuxEpoll.EpollOut)), slice, p as ILinuxAbort);
+                }
+                else if (waitFor is ILinuxInput input)
+                {
+                    _ = input is ILinuxAbortableInput abortable ? abortable.WaitInputAs(slice, p as ILinuxAbort) : input.WaitInput(slice);
+                }
+                else if (p is ILinuxHost host)
+                {
+                    host.SleepNanos(slice * 1_000_000L);
+                }
+                else
+                {
+                    break; // ohne Host lässt sich nicht schlafen (Ersatzprozesse der Tests): nicht drehen
+                }
             }
-            else if (waitFor is ILinuxInput input)
-            {
-                _ = input is ILinuxAbortableInput abortable ? abortable.WaitInputAs(slice, p as ILinuxAbort) : input.WaitInput(slice);
-            }
-            else if (p is ILinuxHost host)
-            {
-                host.SleepNanos(slice * 1_000_000L);
-            }
-            else
-            {
-                break; // ohne Host lässt sich nicht schlafen (Ersatzprozesse der Tests): nicht drehen
-            }
+        }
+        finally
+        {
+            waiter?.DetachAll();
         }
 
         if (n == 0 && p is ILinuxSignalWake { SignalWaiting: true })
