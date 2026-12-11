@@ -2,7 +2,7 @@
 
 Stand 11. Dezember 2026, agent-second-senior. Quelle: Ladybird `6fba5b78` mit den Patches aus `pkgs/ladybird/patches` (Paketstand r6); Zeilennummern gelten für diesen Stand. Bildgrößen für 1920x1080, 4:2:0, 8 Bit.
 
-**Dieser Teil ist aus dem Quelltext gelesen. Zeiten stehen erst im Abschnitt „Messung“.**
+**Dieser Teil ist aus dem Quelltext gelesen. Zeiten stehen in den Abschnitten „Vergleichstest“ und „Messung“.**
 
 ## Weg eines Videobilds
 
@@ -25,16 +25,36 @@ Stand 11. Dezember 2026, agent-second-senior. Quelle: Ladybird `6fba5b78` mit de
 
 Die Schritte 5 bis 9 laufen auf **einem** Thread. Es gibt keine GPU, also immer den Weg über `frame.to_bitmap()` (`VideoFrameSkia.cpp:366`).
 
-## Was das langsam machen kann
+## Was das langsam macht
 
-1. **Verkleinern über Mipmaps (Verdacht Nr. 1).** Ist das Ziel kleiner als das Video, wählt Ladybird `BilinearMipmap` (`LibWeb/Rust/src/painting/record/paint/background.rs:446`, für Video aus `replaced.rs:361`). Skia baut dann für jedes Videobild eine neue Mipmap-Kette und tastet zwei Stufen ab. Diese Schritte (`mipmap_linear_*`) gibt es in Skia nur als Float-Pipeline (`SkRasterPipelineOpList.h`, `HIGHP_ONLY`). Bei 1:1 (720p auf 1280 Breite) entfällt das; das passt dazu, dass nur 1080p einbricht.
-2. **Kein AVX im Gast.** Der Kernel sichert nur `fxsave` und setzt `CR4.OSXSAVE` nicht. Skia und `yuv` wählen deshalb ihre SSE-Fassungen. Hostzahlen mit AVX2 sind nicht übertragbar.
-3. **Bytefolge.** Das Bild aus Schritt 8 ist RGBA, Skias schneller Weg für skalierte Bilder nimmt auf x86 nur BGRA (`SkImageShader::onMakeContext`).
-4. **Neuer Speicher je Bild** (Schritte 5 und 7): rund 2800 Seitenfehler je Bild.
-5. **Raster.** Dauert ein Bild länger als 16,7 ms, wartet der nächste Versuch auf den folgenden Takt, dazu auf die Freigabe des zweiten Puffers.
+1. **Skias bilineares Abtasten (größter Posten, im Vergleichstest belegt).** Sobald das Video nicht 1:1 gezeichnet wird, läuft jedes Zielpixel durch `bilerp_clamp_8888` aus dem SSE2-Grundbau, rund 20 ns je Pixel. Ladybird wählt beim Verkleinern zwar `BilinearMipmap` (`LibWeb/Rust/src/painting/record/paint/background.rs:446`), Skia verwirft die Mipmaps wegen `kStrict_SrcRectConstraint` aber wieder (`SkCanvas.cpp`, `clean_sampling_for_constraint`); beide Einstellungen kosten gleich viel.
+2. **Kein AVX, weder im Gast noch in Skia.** Der Kernel sichert nur `fxsave` und setzt `CR4.OSXSAVE` nicht. Skias AVX2-Stufe braucht außerdem `SkGraphics::Init`, und einen Aufruf davon gibt es im Compositor nicht. Auch auf einem Rechner mit AVX2 läuft deshalb der SSE2-Weg.
+3. **Neuer Speicher je Bild** (Schritte 5 und 7): rund 2800 Seitenfehler je Bild. Die Kosten unter ZehOS sind noch nicht gemessen.
+4. **Raster (Vermutung).** Dauert ein Bild länger als 16,7 ms, wartet der nächste Versuch auf den folgenden Takt, dazu auf die Freigabe des zweiten Puffers.
 
 Ausgeschlossen: Eine teure Farbraumumrechnung gibt es bei BT.709 nicht, `ColorSpaceSkia.cpp:55` behandelt die Kennlinie als sRGB. Bei BT.601- oder BT.2020-Primärfarben käme sie dazu.
 
-## Messung
+## Vergleichstest außerhalb von ZehOS
+
+Skia im gepinnten Stand und `yuv` 0.8.20 in einem eigenen Programm, gebaut mit dem GCC/musl des Ladybird-Baus. Ryzen 7 9800X3D, KVM mit Linux-Kernel, 1 vCPU, AVX abgeschaltet, 40 Wiederholungen, Median. Auf dem Rechner liefen zeitweise andere Bauten. **Das ist keine Messung in ZehOS**; Seitenfehler, Threadwechsel und Frontend fehlen darin.
+
+| Video → Ziel | bisher | in Zielgröße gerechnet | größte Abweichung je Farbkanal |
+| --- | --- | --- | --- |
+| 1920x1080 → 1280x720 | 20,3 ms | 1,3 ms | 7 von 255 |
+| 1920x1080 → 1600x900 | 30,9 ms | 1,6 ms | 8 |
+| 1920x1080 → 854x480 | 9,4 ms | 0,8 ms | 8 |
+| 1280x720 → 1920x1080 | 43,2 ms | 1,7 ms | 8 |
+| 1920x1080 → 1920x1080 | 3,3 ms | 0,9 ms | 0 |
+| 1280x720 → 1280x720 | 1,6 ms | 0,5 ms | 0 |
+
+Von den 20,3 ms entfallen rund 19 auf Skia und 0,4 auf YUV→RGBA. Kleinere Eingriffe reichen nicht: Skia mit `-march=x86-64-v2` braucht 16 ms, ebenso mit `SK_ENABLE_LEGACY_SHADERCONTEXT`.
+
+## Behebung (`ui-zehos-22`, noch nicht im Gast gemessen)
+
+Ohne GPU skaliert `YUVData::to_scaled_bitmap` die Y-, U- und V-Ebenen bilinear auf die Zielgröße (SSSE3, 7-Bit-Gewichte, Streifen zu 32 Zeilen) und wandelt erst dann nach BGRx; Skia kopiert 1:1. Die Farbe wird dabei ebenfalls interpoliert, bisher wurde sie beim Umrechnen verdoppelt.
+
+Der bisherige Weg bleibt für GPU, HDR, mehr als 8 Bit, RGB-Ebenen, gedrehte, gespiegelte oder verzerrte Videos, `NearestNeighbor` und Ziele über 4096x2304 Pixel.
+
+## Messung in ZehOS
 
 Noch offen; Messpunkte je Stufe stehen bereit, es fehlen Bauplatz und Prüfstand.
