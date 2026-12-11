@@ -417,7 +417,8 @@ public class LinuxPipeTests
 
     /// <summary>
     /// #1173: Antwortzeit eines poll, dessen Ereignis nicht vom ersten Deskriptor kommt. Ohne Wecken durch den zweiten schliefe jede Seite
-    /// ihre Scheibe von 10 ms ab (Median je Runde 10 bis 20 ms, im Gast durch den Tick noch mehr).
+    /// ihre Scheibe von 10 ms ab (je Runde rund 10 bis 20 ms, im Gast durch den Tick noch mehr). Geprüft wird das untere Viertel: Auf einem
+    /// belasteten Rechner verspäten sich einzelne Runden, ohne Wecken dagegen ist keine schnell.
     /// </summary>
     [DataTestMethod]
     [DataRow(false)]
@@ -469,7 +470,29 @@ public class LinuxPipeTests
 
         echo.Wait();
         times.Sort();
-        Assert.IsTrue(times[Rounds / 2] < 5, $"Median {times[Rounds / 2]:F2} ms je Runde");
+        Assert.IsTrue(times[Rounds / 4] < 5, $"unteres Viertel {times[Rounds / 4]:F2} ms, Median {times[Rounds / 2]:F2} ms je Runde");
+    }
+
+    /// <summary>#1173: Frist und Abbruch eines poll, das über den gemeinsamen Wartenden schläft.</summary>
+    [TestMethod]
+    [Timeout(20000)]
+    public void PollOnSeveralKeepsTimeoutAndAbort()
+    {
+        var p = new Proc();
+        var (r1, _) = MakePipe(p);
+        var (r2, _) = MakePipe(p);
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
+        DoPoll(p, 60, out long n, (r1, PollIn), (r2, PollIn));
+        Assert.AreEqual(0L, n);
+        Assert.IsTrue(System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds >= 50, "Frist nicht verkürzt");
+        var abort = Task.Run(() =>
+        {
+            Thread.Sleep(50);
+            p.Abort = true;
+        });
+        DoPoll(p, -1, out n, (r1, PollIn), (r2, PollIn)); // ohne Frist: endet nur durch den Abbruch
+        abort.Wait();
+        Assert.IsTrue(n <= 0, $"Abbruch liefert kein Ereignis: {n}");
     }
 
     [TestMethod]
