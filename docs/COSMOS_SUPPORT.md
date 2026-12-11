@@ -1169,3 +1169,20 @@ Geprüft mit Pin `3.0.97-zehos.6-smp.22`, `-p:ZehOSAudioProbe=true` (`CosmosAudi
 ## Pin `3.0.97-zehos.6-smp.25`: VMware-SVGA-Modi 2560x1440 und 3840x2160 (10. Dezember 2026)
 
 Patch `svga-modes` (Branch `cosmos`, `patches/svga-modes.md`): zwei Einträge in der Modusliste von `VmwareSvgaState`. ZehOS soll beim Start die EDID-Auflösung wählen, wenn der Treiber sie anbietet (nicht im Gast geprüft). Geprüft: QEMU/KVM mit `-vga vmware`, die Protokollzeile `Anzeige …, Modi:` nennt beide Modi. Nicht geprüft: Umschalten im Gast (QEMU-VRAM-Vorgabe 16 MiB reicht für 4K nicht, `vgamem_mb=64` nötig), VMware, EDID-Standardwahl (QEMU liefert mit `-vga vmware` keine EDID).
+
+## Cosmos-Patch `wake-checks`: Schlafende alle 2 ms wecken (#1173, 11. Dezember 2026)
+
+Cosmos weckt schlafende Threads nur im Scheduler-Tick ihrer CPU, also alle 10 ms. Ein Bildtakt von 60 Hz (16,7 ms) geht darin nicht auf: Ladybird zeigte bei 720p60 nur rund 38 Bilder/s, obwohl der Decoder kein Bild verlor. Der Patch (Branch `cosmos`, `patches/wake-checks.md`) bietet `SchedulerManager.WakeChecksPerTick` an. `Kernel.InstallScheduler` setzt den Wert 5: Der LAPIC-Timer löst alle 2 ms aus, vier von fünf Interrupts wecken nur abgelaufene Schläfer. Der Tick bleibt 10 ms lang, Zeitscheiben, Aushungerungsgrenze und Ausgleich zählen unverändert.
+
+- **Wirkung auf vorhandenen Code:** `Thread.Sleep(1)` dauert rund 2 statt 10 ms. Schleifen, die damit warten, laufen bis zu fünfmal so oft, auch die Hauptschleife (`CosmosMainLoopIdle`).
+- **Testkern Threading** (Cosmos, QEMU, 1 und 4 vCPUs): `Sleep(1)` im Mittel 10,0 → 2,0 ms auf jeder CPU, dabei 99 bis 100 Ticks je Sekunde.
+- **Gast, Video** (MSI, QEMU/KVM, 4 vCPUs, 4 GiB, Ladybird r6, VP9 720p60 ohne Netz, Testbau mit Messpunkten, drei Stände im Wechsel, je 5 Läufe, kein zweiter Gast beim Start der Läufe; Median und Spanne):
+
+  | Stand | gezeigte Bilder/s | Abgabe bis Anzeige | CPU des QEMU-Prozesses |
+  | --- | --- | --- | --- |
+  | smp.25 mit poll-Behebung (#1174) | 38,3 (35,5-38,4) | 12,7 ms | 111 % (109-118) |
+  | neuer Cosmos-Stand, Wert 1 | 38,7 (36,7-38,8) | 12,7 ms | 111 % (109-114) |
+  | neuer Cosmos-Stand, Wert 5 | 50,6 (47,2-52,1) | 9,9 ms | 151 % (146-154) |
+
+- **Kosten im Leerlauf** (leerer Desktop, 4 vCPUs, je 5 Läufe im Wechsel, CPU des QEMU-Prozesses in Prozent eines Kerns): vorher 14 bis 15 %, mit Wert 5 in drei Läufen 18 bis 19 %, in zweien 34 und 44 %. **Die Ursache der beiden Ausreißer ist nicht geklärt.**
+- **Nicht geprüft:** VMware, echte Hardware, 2 vCPUs, ARM64 (dort hat der Wert keine Wirkung).
