@@ -192,3 +192,6 @@
 [COSMOS0001]Cosmos.Kernel.Core.Scheduler.ITickObserver
 [COSMOS0001]Cosmos.Kernel.Core.Scheduler.ITickObserver.OnCpuTick(Cosmos.Kernel.Core.Scheduler.PerCpuState! cpuState, Cosmos.Kernel.Core.Scheduler.PerCpuState![]! allCpuStates) -> void
 [COSMOS0001]static Cosmos.Kernel.Core.Scheduler.SchedulerManager.Nudge(uint cpuId) -> void
+[COSMOS0001]const Cosmos.Kernel.Core.Scheduler.SchedulerManager.MaxWakeChecksPerTick = 20 -> uint
+[COSMOS0001]static Cosmos.Kernel.Core.Scheduler.SchedulerManager.WakeChecksPerTick.get -> uint
+[COSMOS0001]static Cosmos.Kernel.Core.Scheduler.SchedulerManager.WakeChecksPerTick.set -> void

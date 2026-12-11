@@ -163,6 +163,42 @@ public static class SchedulerManager
     /// </summary>
     public const uint VoluntaryMoveIntervalTicks = 10;
 
+    // ZehOS patch wake-checks, see PATCHES.md
+    /// <summary>Upper bound of <see cref="WakeChecksPerTick"/> (0.5 ms at a 10 ms tick).</summary>
+    public const uint MaxWakeChecksPerTick = 20;
+
+    private static uint s_wakeChecksPerTick = 1;
+
+    /// <summary>
+    /// How often per scheduler tick each CPU looks for sleepers whose deadline has passed: 1, the
+    /// default, on the tick alone, so a timed wait ends up to a whole tick late; n, n times,
+    /// evenly spaced. The checks between two ticks only wake sleepers, and a woken thread then
+    /// takes the CPU the way any interrupt's wake does: the tick keeps its period, and so does
+    /// everything counted in ticks (<see cref="PerCpuState.TickCount"/>,
+    /// <see cref="IScheduler.OnTick"/>, the periodic balance). The price is n timer interrupts
+    /// per tick on every CPU, idle ones included. Each CPU takes a new value over on its next
+    /// tick. Set from thread context. x64 only: on ARM64 the value is kept and has no effect.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// The value is 0 or above <see cref="MaxWakeChecksPerTick"/>.
+    /// </exception>
+    public static uint WakeChecksPerTick
+    {
+        get => Volatile.Read(ref s_wakeChecksPerTick);
+        set
+        {
+            if (value == 0 || value > MaxWakeChecksPerTick)
+            {
+                throw new ArgumentOutOfRangeException(nameof(value));
+            }
+
+            // Read here once, in thread context: the timer interrupt must not be the one to
+            // run Stopwatch's static constructor.
+            _ = Stopwatch.Frequency;
+            Volatile.Write(ref s_wakeChecksPerTick, value);
+        }
+    }
+
     /// <summary>No CPU: the empty value of <see cref="PerCpuState._voluntaryTarget"/> and <see cref="PerCpuState._pendingTarget"/>.</summary>
     internal const uint NoCpu = uint.MaxValue;
 
@@ -2448,6 +2484,77 @@ public static class SchedulerManager
     /// as <c>SchedulerDiagnostics.TickPeriodNs</c>.
     /// </summary>
     internal static ulong TickPeriodNs => s_tickPeriodNs;
+
+    // ZehOS patch wake-checks, see PATCHES.md
+    /// <summary>
+    /// Whether this timer interrupt falls between two ticks (<see cref="WakeChecksPerTick"/>): then
+    /// it has woken this CPU's expired sleepers, and the caller is done; the interrupt exit serves
+    /// the reschedule a wake asked for. Otherwise the interrupt is a tick. The tick is the n-th
+    /// interrupt, or an earlier one once the tick's time is up: interrupts that expired while
+    /// masked, or that a hypervisor held back, merge into one, and counting alone would stretch
+    /// the tick. In the CPU's own timer interrupt, under no lock.
+    /// </summary>
+    /// <param name="cpuId">Current CPU ID.</param>
+    internal static bool TryTakeWakeCheck(uint cpuId)
+    {
+        if (s_cpuStates is null || cpuId >= s_cpuCount)
+        {
+            return false;
+        }
+
+        PerCpuState state = s_cpuStates[cpuId];
+        if (state._timerDivider <= 1 || ++state._timerPhase >= state._timerDivider || GetTimestamp() >= state._tickDue)
+        {
+            return false;
+        }
+
+        // The conditions OnTimerInterrupt sets before its own walk.
+        if (IsRunning && s_currentScheduler is not null && state.CurrentThread is not null)
+        {
+            CheckSleepingThreads(cpuId);
+        }
+
+        return true;
+    }
+
+    // ZehOS patch wake-checks, see PATCHES.md
+    /// <summary>
+    /// Starts the next tick's period on this CPU, in the timer interrupt that is a tick, and takes
+    /// a changed <see cref="WakeChecksPerTick"/> over.
+    /// </summary>
+    /// <param name="cpuId">Current CPU ID.</param>
+    /// <param name="periodNs">The tick's period.</param>
+    /// <returns>True when the caller has to program the timer for a new <see cref="TimerDivider"/>.</returns>
+    internal static bool BeginTickPeriod(uint cpuId, ulong periodNs)
+    {
+        if (s_cpuStates is null || cpuId >= s_cpuCount)
+        {
+            return false;
+        }
+
+        PerCpuState state = s_cpuStates[cpuId];
+        uint divider = Volatile.Read(ref s_wakeChecksPerTick);
+        bool changed = divider != state._timerDivider;
+        state._timerDivider = divider;
+        state._timerPhase = 0;
+        if (divider > 1)
+        {
+            state._tickDue = GetTimestamp() + (ulong)Stopwatch.Frequency / 1000 * (periodNs / NanosecondsPerMillisecond);
+        }
+
+        return changed;
+    }
+
+    // ZehOS patch wake-checks, see PATCHES.md
+    /// <summary>The timer interrupts per tick the calling CPU's timer is programmed for. Interrupts masked.</summary>
+    internal static uint TimerDivider
+    {
+        get
+        {
+            PerCpuState[]? states = s_cpuStates;
+            return states is null ? 1 : states[GetCurrentCpuId()]._timerDivider;
+        }
+    }
 
     /// <summary>
     /// Called from timer interrupt handler to process scheduling.

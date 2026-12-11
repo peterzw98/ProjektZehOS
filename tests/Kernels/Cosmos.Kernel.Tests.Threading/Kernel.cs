@@ -26,7 +26,7 @@ namespace Cosmos.Kernel.Tests.Threading;
 public class Kernel : Sys.Kernel
 {
     /// <summary>Total number of tests announced to the test runner for this suite.</summary>
-    private const int ExpectedTestCount = 113;
+    private const int ExpectedTestCount = 114;
 
     /// <summary>Size of one per-CPU block, as <c>PerCpuBlock</c> lays it out and the native stubs assume.</summary>
     private const int PerCpuBlockNativeSize = 192;
@@ -308,6 +308,8 @@ public class Kernel : Sys.Kernel
         TR.RunIf(smp, "Monitor_EnterExit_ContendedAcrossCpus", MonitorCrossCpuCells.EnterExitContendedAcrossCpus, OneCpuCell);
         // ZehOS patch tick-observer, see PATCHES.md
         TR.RunIf(smp, "TickObserver_SeesEveryCpu_NudgeKeepsThread", TickObserverCells.SeesEveryCpuAndNudgeKeepsThread, OneCpuCell);
+        // ZehOS patch wake-checks, see PATCHES.md
+        TR.Run("WakeChecks_SleepersWakeSooner_TickKeepsPace", WakeCheckCells.SleepersWakeSoonerTickKeepsPace);
         Sys.Threading.ThreadAffinity.Current = mainSet;
         // Main on a thread of its own (CosmosOS/Cosmos#3344, SMP phase 5b): its stack is not
         // the boot stack, it parks on a contended mutex and in CoreLib's waits, and the

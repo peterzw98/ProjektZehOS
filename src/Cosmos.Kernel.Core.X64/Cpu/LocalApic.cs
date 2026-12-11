@@ -514,7 +514,8 @@ public static class LocalApic
             if (s_timerIntervalMs != 0)
             {
                 Write(LAPIC_TIMER_LVT, TIMER_PERIODIC | TIMER_VECTOR);
-                Write(LAPIC_TIMER_INIT, s_ticksPerMs * s_timerIntervalMs);
+                // ZehOS patch wake-checks, see PATCHES.md
+                Write(LAPIC_TIMER_INIT, s_ticksPerMs * s_timerIntervalMs / SchedulerManager.TimerDivider);
             }
         }
     }
@@ -549,7 +550,8 @@ public static class LocalApic
         Write(LAPIC_TIMER_LVT, TIMER_PERIODIC | TIMER_VECTOR);
 
         // Set initial count to start the timer
-        Write(LAPIC_TIMER_INIT, ticks);
+        // ZehOS patch wake-checks, see PATCHES.md
+        Write(LAPIC_TIMER_INIT, ticks / SchedulerManager.TimerDivider);
     }
 
     /// <summary>
@@ -618,6 +620,20 @@ public static class LocalApic
             Serial.WriteHex((ulong)currentRsp);
             Serial.WriteString("\n");
             return;  // Don't call scheduler with bad RSP
+        }
+
+        // ZehOS patch wake-checks, see PATCHES.md
+        // An interrupt between two ticks only wakes sleepers; Dispatch sends the EOI and
+        // serves the reschedule after it, as for a device interrupt.
+        if (SchedulerManager.TryTakeWakeCheck(cpuId))
+        {
+            return;
+        }
+
+        if (SchedulerManager.BeginTickPeriod(cpuId, s_timerIntervalNs))
+        {
+            // Restarts the count, at the start of a period.
+            Write(LAPIC_TIMER_INIT, s_ticksPerMs * s_timerIntervalMs / SchedulerManager.TimerDivider);
         }
 
         // The boot CPU's ticks alone are counted and logged here: every CPU

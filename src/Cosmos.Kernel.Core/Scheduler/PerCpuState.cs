@@ -54,6 +54,14 @@ public sealed class PerCpuState : SchedulerExtensible
     /// </summary>
     public uint TickCount => Volatile.Read(ref _tickCount);
 
+    // ZehOS patch wake-checks, see PATCHES.md
+    // The timer interrupts per tick this CPU's timer is programmed for (1: every interrupt is a
+    // tick), the wake checks taken since its last tick, and the timestamp the next tick is due
+    // at. Written and read on this CPU alone, in its timer interrupt or with interrupts masked.
+    internal uint _timerDivider = 1;
+    internal uint _timerPhase;
+    internal ulong _tickDue;
+
     // Set by ReadyThread when it wakes a thread (typically an ISR-side
     // InterruptEvent.Signal); consumed by ReschedulePendingFromIrq on
     // hardware-IRQ exit so the woken thread runs immediately instead of
