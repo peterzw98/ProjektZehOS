@@ -1,0 +1,8 @@
+# wake-checks
+
+- **Commit:** Squash des PRs (Hash beim Merge); Basis `cosmos` 92162651
+- **Dateien:** `src/Cosmos.Kernel.Core/Scheduler/SchedulerManager.cs`, `src/Cosmos.Kernel.Core/Scheduler/PerCpuState.cs`, `src/Cosmos.Kernel.Core.X64/Cpu/LocalApic.cs`, `src/Cosmos.Kernel.Core/PublicAPI.Unshipped.txt`, `tests/Kernels/Cosmos.Kernel.Tests.Threading/WakeCheckCells.cs` (neu), `tests/Kernels/Cosmos.Kernel.Tests.Threading/Kernel.cs`
+- **Grund:** Schlafende Threads wachen nur im Tick ihrer CPU auf, also bis zu 10 ms zu spät. Ein Programm, das alle 16,7 ms ein Bild zeigen will, kommt damit nicht aus (ZehOS #1173). Den Tick selbst zu verkürzen, verschiebt alles, was in Ticks gezählt wird (Zeitscheibe der Policy, Ausgleich, freiwilliger Umzug, `TickCount`). Der Patch öffnet eine Schnittstelle, keine Policy: `SchedulerManager.WakeChecksPerTick` (1 bis 20, Standard 1) lässt den LAPIC-Timer jeder CPU n-mal je Tick auslösen. Die Interrupts zwischen zwei Ticks wecken nur abgelaufene Schläfer; den Wechsel macht der vorhandene Weg am Interruptende (`ReschedulePendingFromIrq`). Der n-te Interrupt ist der Tick mit unveränderter Periode. Sind Interrupts verspätet oder zusammengefallen (maskierter Abschnitt, Hypervisor), entscheidet die Uhr: Sobald die Periode um ist, ist der nächste Interrupt der Tick. Jede CPU übernimmt einen neuen Wert an ihrem nächsten Tick selbst.
+- **Grenzen:** Kosten sind n Timer-Interrupts je Tick auf jeder CPU, auch im Leerlauf. Ein Schläfer wacht weiter bis zu eine Tickperiode/n zu spät auf. Nur x64; auf ARM64 bleibt der Wert ohne Wirkung. Mit dem Standard 1 bleibt der Timer wie zuvor programmiert, je Interrupt kommen wenige Vergleiche dazu.
+- **Entfernter ZehOS-Umweg:** keiner.
+- **Prüfung:** siehe PR.
