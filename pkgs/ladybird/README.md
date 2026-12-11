@@ -321,3 +321,12 @@ Der erste Klick in eine neu geöffnete Einstellungsseite (Grenze oben bei der Ga
 - **Ohne Tongerät** (`open` liefert `-ENODEV`) bleibt es beim stummen Abspielen; Videos laufen weiter.
 - **Grenzen:** keine Aufnahme (Mikrofon), keine Geräteauswahl. H.264 und AAC fehlen weiter (Patente); VP8, VP9, AV1, Opus, Vorbis, MP3 und FLAC sind im Paket.
 - **Prüfung:** Patchfolge auf dem Quellarchiv angewendet; `AudioServer` einzeln im Alpine-Builder gebaut und im Gast geprüft (KVM, vier vCPUs, WAV-Aufnahme des Testtons). **Offen:** voller Bau nach `build-headless.sh`, VMware, Gleichlauf nach Gehör. Einzelheiten im [Befund](../../docs/superpowers/plans/2026-12-10-ladybird-video-befund.md).
+
+## Video in Zielgröße (ui-zehos-22, #1173)
+
+`ui-zehos-22-video-zielgroesse.patch` ändert den Weg eines Videobilds im `Compositor`, wenn es keine GPU gibt. Bisher wurde jedes Bild in voller Größe nach RGBA gewandelt und dann von Skia bilinear skaliert; dieser Schritt kostet rund 20 ns je Zielpixel. Jetzt skaliert `Gfx::PlaneScaler` die Y-, U- und V-Ebenen (SSSE3, mit Skalarweg), `YUVData::to_scaled_bitmap` wandelt das Ergebnis streifenweise nach BGRx, und Skia kopiert 1:1.
+
+- **Unverändert bleiben** GPU, HDR, mehr als 8 Bit, RGB-Ebenen, gedrehte, gespiegelte oder verzerrte Videos, `image-rendering: pixelated`, Canvas/WebGL und Ziele über 4096×2304 Pixel.
+- **Bild:** gleiche Abtastpunkte wie Skia, 7-Bit-Gewichte. Farbwerte werden interpoliert statt verdoppelt; bei 1:1 ist das Ergebnis dasselbe wie vorher.
+- **Lage auf halben Pixeln:** Der Bruchteil geht in die Abtastpunkte ein, den Rand glättet Skia wie bisher.
+- **Prüfung:** Hosttest `tests/chrome-draw/test-plane-scaler.cpp`, Ladybird-Tests in `Tests/Compositor/TestYUVData.cpp`. Messung und offene Punkte stehen im [Plan](../../docs/superpowers/plans/2026-12-11-ladybird-compositor-1173.md).

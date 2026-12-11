@@ -49,7 +49,7 @@ Skia im gepinnten Stand und `yuv` 0.8.20 in einem eigenen Programm, gebaut mit d
 
 Von den 20,3 ms entfallen rund 19 auf Skia und 0,4 auf YUV→RGBA. Kleinere Eingriffe reichen nicht: Skia mit `-march=x86-64-v2` braucht 16 ms, ebenso mit `SK_ENABLE_LEGACY_SHADERCONTEXT`.
 
-## Behebung (`ui-zehos-22`, noch nicht im Gast gemessen)
+## Behebung (`ui-zehos-22`)
 
 Ohne GPU skaliert `YUVData::to_scaled_bitmap` die Y-, U- und V-Ebenen bilinear auf die Zielgröße (SSSE3, 7-Bit-Gewichte, Streifen zu 32 Zeilen) und wandelt erst dann nach BGRx; Skia kopiert 1:1. Die Farbe wird dabei ebenfalls interpoliert, bisher wurde sie beim Umrechnen verdoppelt.
 
@@ -57,4 +57,18 @@ Der bisherige Weg bleibt für GPU, HDR, mehr als 8 Bit, RGB-Ebenen, gedrehte, ge
 
 ## Messung in ZehOS
 
-Noch offen; Messpunkte je Stufe stehen bereit, es fehlen Bauplatz und Prüfstand.
+**Stufen (je ein Lauf mit Messpunkten, `-p:ZehOSVideoProbe=true`, Messpunkte aus `task/lb-messpunkte-1173`).** KVM, 4 vCPUs, 4 GB, Ryzen 7 9800X3D, Clip `vp9-1080p60` (20 s) in einem Fenster 1918x867, Video auf 1280x720 gezeichnet. Kernel: `master` 8469cd59 mit dem Diagnose-Umweg für `sysretq` auf AMD (nie mergen, siehe #1173-Blocker von agent-second-senior2), auf beiden Seiten gleich. Lastmittel beim Lauf 4,9 bzw. 6,7: Auf dem Rechner liefen andere Arbeiten, **das ist keine saubere Messung**, die Größenordnung ist aber eindeutig.
+
+| Stufe (Median je Bild) | vorher (r6) | nachher (`ui-zehos-22`) |
+| --- | --- | --- |
+| `comp.yuv_rgba` | 5,97 ms | 3,57 ms (skalieren und wandeln) |
+| `comp.skia_zeichnen` | 20,67 ms | 0,24 ms |
+| `comp.malen_gesamt` | 25,58 ms | 3,30 ms |
+| Bilder vom Compositor abgegeben | 23,8/s | 48,7/s |
+| Bilder im Fenster (`ui.bild_abstand`) | 14,0/s | 22,7/s |
+| `requestVideoFrameCallback` auf der Seite | 36,8/s | 48,7/s |
+| Decoder (`dec.abstand`) | 60,1/s | 60,1/s |
+
+Der größte Posten (Skias bilineares Skalieren, 78 % der Malzeit) ist damit weg. Neuer Engpass: Der Compositor gibt rund 49 Bilder/s ab, das Fenster zeigt nur rund 23/s; `comp.puffer_beim_client` (20 ms Median) zeigt, dass der Compositor auf die Freigabe des Fensterpuffers wartet (Schritte 10 bis 13). Das Frontend selbst braucht nur rund 1 ms je Bild plus 2 ms für `zehos_present`; die Wartezeit liegt im 16-ms-Abfragetakt (`main.cpp:1199`) und im Weg über den Kernel. Das ist ein eigenes Paket.
+
+**Vorher/nachher je fünf Läufe** (ohne Messpunkte, im Wechsel): läuft.
