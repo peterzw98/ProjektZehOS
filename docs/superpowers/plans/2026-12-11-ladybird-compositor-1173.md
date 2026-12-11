@@ -71,4 +71,15 @@ Der bisherige Weg bleibt für GPU, HDR, mehr als 8 Bit, RGB-Ebenen, gedrehte, ge
 
 Der größte Posten (Skias bilineares Skalieren, 78 % der Malzeit) ist damit weg. Neuer Engpass: Der Compositor gibt rund 49 Bilder/s ab, das Fenster zeigt nur rund 23/s; `comp.puffer_beim_client` (20 ms Median) zeigt, dass der Compositor auf die Freigabe des Fensterpuffers wartet (Schritte 10 bis 13). Das Frontend selbst braucht nur rund 1 ms je Bild plus 2 ms für `zehos_present`; die Wartezeit liegt im 16-ms-Abfragetakt (`main.cpp:1199`) und im Weg über den Kernel. Das ist ein eigenes Paket.
 
-**Vorher/nachher je fünf Läufe** (ohne Messpunkte, im Wechsel): läuft.
+**Vorher/nachher je fünf Läufe** (ohne Messpunkte, normales ISO, im Wechsel vorher/nachher, unter `team/messung.lock`). KVM (QEMU 11.1.4), 4 vCPUs, 4 GB, Ryzen 7 9800X3D, gleicher Kernel und gleicher Clip wie oben. Lastmittel beim Start 1,9 bis 2,7 (Teamdienste liefen mit, kein anderer Gast). Werte je Lauf aus der Testseite:
+
+| Lauf | rAF/s vorher | rAF/s nachher | rVFC/s vorher | rVFC/s nachher | rVFC-Abstand p95 vorher | nachher | QEMU-CPU vorher | nachher |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 49,8 | 60,0 | 38,2 | 48,9 | 45,1 ms | 35,7 ms | 107 % | 88 % |
+| 2 | 49,1 | 60,0 | 38,2 | 49,6 | 45,2 ms | 34,4 ms | 106 % | 87 % |
+| 3 | 49,3 | 59,9 | 37,2 | 49,8 | 47,1 ms | 34,6 ms | 111 % | 87 % |
+| 4 | 49,3 | 60,1 | 37,6 | 49,6 | 45,4 ms | 33,9 ms | 105 % | 88 % |
+| 5 | 49,7 | 60,0 | 37,5 | 49,2 | 48,0 ms | 34,4 ms | 111 % | 88 % |
+| **Mittel** | **49,4** | **60,0** | **37,7** | **49,4** | 46,2 ms | 34,6 ms | 108 % | 88 % |
+
+In allen zehn Läufen: 20 s abgespielt, 1203 bis 1205 Bilder dekodiert, 0 verworfen; `mediaStep` p50 17 ms auf beiden Seiten, p95 50 ms vorher, 34 ms nachher. `requestAnimationFrame` erreicht nachher die vollen 60/s, `requestVideoFrameCallback` steigt um 31 % auf rund 49/s, die Gastlast sinkt um rund ein Fünftel. Die Streuung je Seite liegt unter 1/s, die Seiten überlappen nicht. 60 Bilder/s im Fenster erreicht das Paket noch nicht; der Rest liegt im Fensterpuffer-Engpass oben (eigenes Paket). Nicht geprüft: VMware, echte Hardware.
