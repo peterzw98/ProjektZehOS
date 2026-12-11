@@ -341,9 +341,12 @@ class Guest:
     def connect(self) -> None:
         self.qmp = Qmp(self.port)
 
-    def login(self, first: bool, timeout: float = 300) -> None:
+    def login(self, first: bool, timeout: float = 300, textshell: bool = False) -> None:
+        """first = Ersteinrichtung (Name, Kennwort, Wiederholung). Sonst fragt der Desktop-Anmeldebildschirm (nach Start oder Neustart,
+        seit #1031) nur das Kennwort; das einzige Konto ist vorgewaehlt. textshell = Wiederanmeldung nach "logout" in der Textshell:
+        Sie fragt weiter erst nach dem Namen."""
         mark = self.mark()
-        for value in (TEST_USER, TEST_PASSWORD, TEST_PASSWORD) if first else (TEST_USER, TEST_PASSWORD):
+        for value in (TEST_USER, TEST_PASSWORD, TEST_PASSWORD) if first else (TEST_USER, TEST_PASSWORD) if textshell else (TEST_PASSWORD,):
             self.qmp.line(value)
             time.sleep(0.5)
         # Die Ersteinrichtung (PBKDF2) dauert unter TCG unterschiedlich lange.
