@@ -5,7 +5,7 @@ index 00000000..e27f04d8
 +++ b/Libraries/LibGfx/PlaneScaler.h
 @@ -0,0 +1,170 @@
 +/*
-+ * Copyright (c) 2026, the ZehOS contributors.
++ * Copyright (c) 2026, the ZehOS developers.
 + *
 + * SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -608,7 +608,7 @@ index d2c7f5cc..47c520c3 100644
 +            largest_difference = max(largest_difference, max(abs(a.red() - b.red()), max(abs(a.green() - b.green()), abs(a.blue() - b.blue()))));
 +        }
 +    }
-+    EXPECT(largest_difference <= 12);
++    EXPECT(largest_difference <= 8);
 +}
 +
 +TEST_CASE(scaled_bitmap_looks_like_the_full_bitmap_scaled_by_skia)
