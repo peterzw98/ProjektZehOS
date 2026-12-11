@@ -59,4 +59,15 @@ public sealed class BootOptionsTests
     [DataRow("zehos.tlbtimeout=")]
     [DataRow("zehos.tlbtimeout=5s")]
     public void Parse_InvalidTlbTimeout_IsNull(string line) => Assert.IsNull(BootOptions.Parse(line).TlbTimeoutMs);
+
+    [TestMethod]
+    [DataRow("", "Reserved")]
+    [DataRow("zehos.cpu0=aus", "Reserved")]
+    [DataRow("zehos.cpu0=programme", "Programs")]
+    [DataRow("zehos.cpu0=programme-roh", "ProgramsPlain")]
+    [DataRow("zehos.cpu0=alles", "Everything")]
+    [DataRow("zehos.cpu0=Programme", "Reserved")]
+    [DataRow("zehos.cpu0=programme zehos.cpu0=x", "Programs")]
+    [DataRow("zehos.cpu0=programme zehos.cpu0=aus", "Reserved")]
+    public void Parse_Cpu0(string line, string expected) => Assert.AreEqual(expected, BootOptions.Parse(line).Cpu0.ToString());
 }

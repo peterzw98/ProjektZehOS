@@ -1,12 +1,26 @@
 using System;
 namespace ProjektZeh.Runtime;
 
+/// <summary>Versuch #1173: wer bei genau zwei CPUs zusätzlich auf CPU 0 rechnen darf ("zehos.cpu0=").</summary>
+internal enum Cpu0Use
+{
+    /// <summary>Stand E7-A: CPU 0 gehört den Interrupts und den Cosmos-Dienstthreads.</summary>
+    Reserved = 0,
+    /// <summary>"programme": Threads der Linux-Programme dürfen auf CPU 0, die Dienstthreads dort haben Vorrang (Klasse Interaktiv).</summary>
+    Programs,
+    /// <summary>"programme-roh": wie Programs, Dienstthreads bleiben in Klasse Normal (Gegenprobe für den Vorrang).</summary>
+    ProgramsPlain,
+    /// <summary>"alles": auch Hauptschleife und Worker dürfen auf CPU 0 (hebt E7-A auf; nur Vergleichswert).</summary>
+    Everything,
+}
+
 /// <summary>Schalter der Kernel-Kommandozeile (Limine <c>cmdline:</c>), ohne Cosmos-Typen.</summary>
 internal readonly record struct BootOptions(int? Cpus, bool SmtOff)
 {
     private const string CpusPrefix = "zehos.cpus=";
     private const string SmtOffWord = "zehos.smt=off";
     private const string LinuxSmpPrefix = "zehos.linuxsmp=";
+    private const string Cpu0Prefix = "zehos.cpu0=";
     private const string TlbTimeoutPrefix = "zehos.tlbtimeout=";
 
     /// <summary>
@@ -19,6 +33,9 @@ internal readonly record struct BootOptions(int? Cpus, bool SmtOff)
     /// Gespeichert ist das Opt-out, damit auch <c>default(BootOptions)</c> (vor <see cref="Parse"/>) die Vorgabe "an" meldet.
     /// </summary>
     public bool LinuxSmpOff { get; init; }
+
+    /// <summary>Versuch #1173, siehe <see cref="Cpu0Use"/>; ein unbekannter Wert ändert nichts.</summary>
+    public Cpu0Use Cpu0 { get; init; }
 
     /// <summary>N4-S1: "zehos.tlbtimeout=&lt;ms&gt;" (0 = nie) fuer die Panikgrenze des TLB-Abschusses; null laesst die Cosmos-Vorgabe (5000 ms).</summary>
     public int? TlbTimeoutMs { get; init; }
@@ -33,6 +50,7 @@ internal readonly record struct BootOptions(int? Cpus, bool SmtOff)
         bool smtOff = false;
         bool linuxSmpOff = false;
         int? tlbTimeout = null;
+        var cpu0 = Cpu0Use.Reserved;
         if (string.IsNullOrWhiteSpace(commandLine))
             return new BootOptions(null, false);
 
@@ -57,6 +75,17 @@ internal readonly record struct BootOptions(int? Cpus, bool SmtOff)
                 else if (string.Equals(word, LinuxSmpPrefix + "1", StringComparison.Ordinal))
                     linuxSmpOff = false;
             }
+            else if (word.StartsWith(Cpu0Prefix, StringComparison.Ordinal))
+            {
+                cpu0 = word[Cpu0Prefix.Length..] switch
+                {
+                    "aus" => Cpu0Use.Reserved,
+                    "programme" => Cpu0Use.Programs,
+                    "programme-roh" => Cpu0Use.ProgramsPlain,
+                    "alles" => Cpu0Use.Everything,
+                    _ => cpu0,
+                };
+            }
             else if (word.StartsWith(TlbTimeoutPrefix, StringComparison.Ordinal))
             {
                 if (int.TryParse(word.AsSpan(TlbTimeoutPrefix.Length), System.Globalization.NumberStyles.None,
@@ -64,6 +93,6 @@ internal readonly record struct BootOptions(int? Cpus, bool SmtOff)
                     tlbTimeout = ms;
             }
         }
-        return new BootOptions(cpus, smtOff) { LinuxSmpOff = linuxSmpOff, TlbTimeoutMs = tlbTimeout };
+        return new BootOptions(cpus, smtOff) { LinuxSmpOff = linuxSmpOff, TlbTimeoutMs = tlbTimeout, Cpu0 = cpu0 };
     }
 }

@@ -660,7 +660,8 @@ public sealed class Kernel : Sys.Kernel
         };
 #endif
         // #727: VMware stellt Timer-Ticks rechnender CPUs verspaetet zu; nur dort stossen CPUs einander an.
-        scheduler = new CosmosClassScheduler(topology, nudgeStalledTicks: CosmosVmwareClock.TryRead(out _, out _));
+        scheduler = new CosmosClassScheduler(topology, nudgeStalledTicks: CosmosVmwareClock.TryRead(out _, out _),
+            cpu0ServicesFirst: CosmosBootOptions.Cpu0ServicesFirst);
 #if ZEHOS_SMP_PROBE
         CosmosSmpProbe.Topology = topology;
 #endif

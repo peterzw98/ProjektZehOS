@@ -14,8 +14,9 @@ namespace ProjektZeh.Scheduling;
 /// <see cref="ClassRunQueues{T}"/> (hostgetestet); Etappe 5 passt nur diesen Adapter an die neue Schnittstelle an.
 /// Ab Etappe 5 (Upstream 5b) ist die Hauptschleife ein normaler Thread der Klasse Interaktiv; die Policy sieht nie einen Idle-Thread.
 /// </summary>
+/// <param name="cpu0ServicesFirst">Versuch #1173: an CPU 0 gebundene Threads beginnen in Klasse Interaktiv.</param>
 /// <param name="nudgeStalledTicks">#727: CPUs ohne Tick anstossen (<see cref="StalledTickWatch"/>); der Kernel setzt es nur unter VMware.</param>
-internal sealed class CosmosClassScheduler(CpuTopology topology, bool nudgeStalledTicks) : IScheduler, IVoluntaryMove, ITickObserver
+internal sealed class CosmosClassScheduler(CpuTopology topology, bool nudgeStalledTicks, bool cpu0ServicesFirst = false) : IScheduler, IVoluntaryMove, ITickObserver
 {
     // Yielded und PickFailed haben keinen Fehlerweg; die Kapazitaet je Klasse muss die Threadzahl decken (Cosmos kennt kein Mehr).
     private const int CapacityPerClass = SchedulerThread.MaxThreadCount;
@@ -58,7 +59,14 @@ internal sealed class CosmosClassScheduler(CpuTopology topology, bool nudgeStall
     }
 
     // Die Policy sieht nie einen Idle-Thread (Upstream 5b); die Hauptschleife ist ein normaler Thread.
-    public void OnThreadCreate(PerCpuState state, SchedulerThread thread) => thread.SchedulerData = new ClassThreadState();
+    public void OnThreadCreate(PerCpuState state, SchedulerThread thread)
+    {
+        var created = new ClassThreadState();
+        // Versuch #1173: Treiberarbeiter, Alarm und Finalizer bindet Cosmos an CPU 0. Rechnen dort Programme (Normal), warteten sie
+        // bis zu einer ganzen Scheibe (20 ms); als Interaktiv verdraengen sie beim Wecken sofort.
+        if (cpu0ServicesFirst && thread.Affinity.Count == 1 && thread.Affinity.Contains(0)) created.Class = ThreadClass.Interactive;
+        thread.SchedulerData = created;
+    }
 
     public void OnThreadReady(PerCpuState state, SchedulerThread thread)
     {

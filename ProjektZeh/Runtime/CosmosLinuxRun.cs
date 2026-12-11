@@ -1885,6 +1885,12 @@ internal static unsafe class CosmosLinuxRun
             // N4-S2: Seit dem Cosmos-Patch tlb-shootdown (N4-S1) wirken Unmap und Protect auf allen CPUs, bevor ein Frame frei wird;
             // die Threads eines Programms laufen deshalb auf der ganzen Menge (Vorgabe seit Tor N4-Z). Mit zehos.linuxsmp=0 wie vor N4
             // alle Threads auf einer CPU. Kindthreads erben die Menge ihres Erzeugers.
+            // Versuch #1173: auf zwei CPUs darf der Lauf zusaetzlich auf CPU 0; Kindthreads und fork erben die Menge.
+            if (CosmosBootOptions.ProgramCpus != CosmosBootOptions.WorkerCpus)
+            {
+                Cosmos.Kernel.System.Threading.ThreadAffinity.Current = CosmosBootOptions.ProgramCpus;
+            }
+
             var cpus = Cosmos.Kernel.System.Threading.ThreadAffinity.Current;
             bool linuxSmp = CosmosBootOptions.Current.LinuxSmp;
 #if ZEHOS_LINUX_RUN_SMP
