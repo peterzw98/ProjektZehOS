@@ -182,7 +182,7 @@ internal sealed class NativeWindowApp : IApplication, IZehosWindow
         // nahm, also hinter allen rechenbereiten Threads des Programms: Der Desktop stand dann Hunderte Millisekunden bis Sekunden.
         int count = width * height;
         if (buffer is null || buffer.Length < count) buffer = new uint[count];
-        copyPixels(pixels, buffer, count);
+        long vpC = VideoProbe.Now; copyPixels(pixels, buffer, count); VideoProbe.Time(VideoProbe.Copy, vpC);
         lock (gate)
         {
             // Nach dem Schließen gilt das Bild nicht mehr (wie vor der Kopie); der Puffer bleibt für nichts liegen.
@@ -197,6 +197,7 @@ internal sealed class NativeWindowApp : IApplication, IZehosWindow
             frameWidth = width;
             frameHeight = height;
             frameRevision++;
+            ProjektZeh.Graphics.VideoProbe.Presented(width, height);
             return 0;
         }
     }
@@ -319,7 +320,7 @@ internal sealed class NativeWindowApp : IApplication, IZehosWindow
                     drawnRevision = -1;
                 }
 
-                if (drawnRevision != frameRevision) Scale(targetWidth);
+                if (drawnRevision != frameRevision) { long vpS = VideoProbe.Now; Scale(targetWidth); VideoProbe.Time(VideoProbe.Scale, vpS); VideoProbe.Drawn(); }
                 drawnRevision = frameRevision;
                 surface.DrawPixels(scaled, x + (width - targetWidth) / 2, y + (height - targetHeight) / 2, targetWidth, targetHeight);
             }

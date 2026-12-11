@@ -105,9 +105,11 @@ internal sealed class DisplayService
         int pointerX = pointer.PointerX, pointerY = pointer.PointerY;
         var previous = desktop.Render(surface, milliseconds, pointerX, pointerY, pointer.Buttons);
         long composed = ElapsedMicroseconds(started);
+        VideoProbe.Time(VideoProbe.Desktop, started); long vpD = VideoProbe.Now;
         // Canvas.Display() kopiert immer das ganze Bild (Full HD rund 8 MB); bei reiner Zeigerbewegung genuegen beide Zeigerflaechen.
         if (previous is not { } old || !TryPresentPointers(old.X, old.Y, pointerX, pointerY)) canvas.Display();
         long elapsed = ElapsedMicroseconds(started);
+        VideoProbe.Displayed(); VideoProbe.Time(VideoProbe.Display, vpD);
         var profile = FrameProfile.Shared;
         if (profile.Enabled)
         {

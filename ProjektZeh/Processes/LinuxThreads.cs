@@ -14,6 +14,7 @@ internal sealed class LinuxThread
     public LinuxThread(int tid) => Tid = tid;
 
     public int Tid { get; }
+    public string VpName = ""; public long VpLast;
 
     /// <summary>FS-Basis dieses Threads (arch_prctl oder <c>CLONE_SETTLS</c>).</summary>
     public ulong FsBase { get; set; }

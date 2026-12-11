@@ -46,6 +46,7 @@ internal sealed class InteractiveSession(ShellService shell, Func<ShellService> 
         if (startDesktop) ToggleGraphics(input);
         while (true)
         {
+            VideoProbe.Round(); long vpStart = VideoProbe.Now;
             FrameProfile.Shared.RecordLoop(System.Diagnostics.Stopwatch.GetTimestamp());
 #if ZEHOS_LINUX_RUN
             // Review #862, Befund 21: Nach einem Paketlauf mit Home dessen neue Dateien dem Konto zuordnen (sonst zeigt der Dateimanager
@@ -150,6 +151,7 @@ internal sealed class InteractiveSession(ShellService shell, Func<ShellService> 
                 dirty = false;
                 nextFrame = FrameTiming.NextDeadline(now);
             }
+            VideoProbe.Time(VideoProbe.LoopWork, vpStart);
             CosmosMainLoopIdle.Wait();
         }
     }
