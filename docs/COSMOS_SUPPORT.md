@@ -1170,7 +1170,9 @@ Geprüft mit Pin `3.0.97-zehos.6-smp.22`, `-p:ZehOSAudioProbe=true` (`CosmosAudi
 
 Patch `svga-modes` (Branch `cosmos`, `patches/svga-modes.md`): zwei Einträge in der Modusliste von `VmwareSvgaState`. ZehOS soll beim Start die EDID-Auflösung wählen, wenn der Treiber sie anbietet (nicht im Gast geprüft). Geprüft: QEMU/KVM mit `-vga vmware`, die Protokollzeile `Anzeige …, Modi:` nennt beide Modi. Nicht geprüft: Umschalten im Gast (QEMU-VRAM-Vorgabe 16 MiB reicht für 4K nicht, `vgamem_mb=64` nötig), VMware, EDID-Standardwahl (QEMU liefert mit `-vga vmware` keine EDID).
 
-## Cosmos-Patch `wake-checks`: Schlafende alle 2 ms wecken (#1173, 11. Dezember 2026)
+## Pin `3.0.97-zehos.6-smp.26`: Patch `wake-checks`, Schlafende alle 2 ms wecken (#1173, 11. Dezember 2026)
+
+Cosmos-Commit `8aa075ca2` (#1175), einziger neuer Patch gegenüber smp.25. Die Messungen unten liefen mit dem Versuchsbau `3.0.97-zehos.0.g8285f16`; dessen Quellbaum ist mit dem des Squash-Commits identisch (`git diff` leer).
 
 Cosmos weckt schlafende Threads nur im Scheduler-Tick ihrer CPU, also alle 10 ms. Ein Bildtakt von 60 Hz (16,7 ms) geht darin nicht auf: Ladybird zeigte bei 720p60 nur rund 38 Bilder/s, obwohl der Decoder kein Bild verlor. Der Patch (Branch `cosmos`, `patches/wake-checks.md`) bietet `SchedulerManager.WakeChecksPerTick` an. `Kernel.InstallScheduler` setzt den Wert 5: Der LAPIC-Timer löst alle 2 ms aus, vier von fünf Interrupts wecken nur abgelaufene Schläfer. Der Tick bleibt 10 ms lang, der Ausgleich zählt unverändert in Ticks. Zeitscheiben und Aushungerungsgrenze taten das zunächst nicht, siehe „Scheiben und Aushungerung“.
 
