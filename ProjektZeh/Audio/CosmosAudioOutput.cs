@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using Cosmos.Kernel.HAL.Devices.Audio;
 using Cosmos.Kernel.System.Audio;
+using ProjektZeh.Scheduling;
 
 // Die Audio-Schnittstelle ist in Cosmos 3.0.97 experimentell (Befund AUD-0, docs/COSMOS_SUPPORT.md „Audio“).
 #pragma warning disable COSMOS0003
@@ -59,8 +60,17 @@ internal sealed class CosmosAudioOutput : IAudioOutputDevice
         public override uint SampleRate => AudioMixer.OutputRate;
         public override bool Depleted => false;
 
+        private bool prioritized;
+
         public override int Read(Span<byte> destination)
         {
+            // Cosmos legt den Wiedergabethread selbst an (Klasse Normal). Er rechnet je Durchgang kurz und hat hoechstens 64 ms
+            // Vorrat; neben rechnenden Programmen auf zwei CPUs kam er sonst zu spaet an die Reihe (#1156).
+            if (!prioritized)
+            {
+                prioritized = true;
+                ThreadStarter.ApplyClass(ThreadClass.Interactive);
+            }
             for (int offset = 0; offset < destination.Length; offset += ChunkBytes)
                 mixer.Read(destination.Slice(offset, Math.Min(ChunkBytes, destination.Length - offset)));
             return destination.Length;

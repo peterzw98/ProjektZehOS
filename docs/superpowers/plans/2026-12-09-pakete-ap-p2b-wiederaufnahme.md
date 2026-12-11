@@ -4,7 +4,7 @@
 | --- | --- |
 | Phase | [P Paketmanager](2026-12-09-pakete-stufen-phase-p-paketmanager.md) |
 | Modellstufe | mittel (Sonnet 5.5 oder gleichwertig); **nicht** für ein kleines Modell |
-| Braucht | P2a und P4a im Story-Branch gemergt |
+| Braucht | P2a, P4a und P2d im Story-Branch gemergt (P2d vor P2b; beide ändern `PackageStore2`, `PackageService2` und `PACKAGE_FORMAT.md`; `DropPrevious` aus P2d wird hier um den Parkordner erweitert) |
 | Wird gebraucht von | P3 |
 | Story-Branch | `feature/paketmanager` |
 | Paket-Branch | `task/p2b-wiederaufnahme` |
@@ -69,7 +69,7 @@ Fortschritt: `PackageProgress` meldet beim Fortsetzen `Paket fortsetzen` statt `
 
 | Name | Ablauf | Erwartung |
 | --- | --- | --- |
-| `InterruptedStageIsParkedAndResumed` | Paket mit drei Dateien (je 100 000 Bytes); Quelle bricht nach 150 000 Bytes ab; zweiter `Stage` mit heiler Quelle | erster `Stage` scheitert; `v2/.partial/<name>/files` enthält Datei 1 ganz und Datei 2 teilweise; `VersionDirectories` leer; zweiter `Stage` ok; die heile Quelle wurde für Datei 1 **nicht**, für Datei 2 mit `offset = vorhandene Länge` und für Datei 3 mit `offset = 0` gerufen; danach kein `.partial`-Ordner; `Activate` und `VerifyFiles` ok |
+| `InterruptedStageIsParkedAndResumed` | Paket mit drei Dateien (je 100 000 Bytes); Quelle bricht nach 150 000 Bytes ab; zweiter `Stage` mit heiler Quelle | erster `Stage` scheitert; `v2/.partial/<name>/files` enthält Datei 1 ganz und Datei 2 teilweise; `VersionDirectories` leer (der Testhelfer in `PackageStore2Tests.cs` und `PackageService2Tests.cs` listet `v2/*/*` und muss dafür den Ordner `.partial` ausfiltern; das gehört mit in dieses Paket); zweiter `Stage` ok; die heile Quelle wurde für Datei 1 **nicht**, für Datei 2 mit `offset = vorhandene Länge` und für Datei 3 mit `offset = 0` gerufen; danach kein `.partial`-Ordner; `Activate` und `VerifyFiles` ok |
 | `ResumeRejectsOtherManifestAndStartsOver` | wie oben, vor dem zweiten Versuch die Version mit anderem Inhalt neu veröffentlichen (anderer Manifest-Hash) | Parkordner wird gelöscht, alle Dateien von `offset 0` |
 | `ResumeRechecksCompleteFiles` | nach dem Abbruch ein Byte in Datei 1 im Parkordner ändern | zweiter `Stage` lädt Datei 1 neu und gelingt |
 | `ResumeFallsBackWhenServerHasNoRanges` | Quelle antwortet auf `offset > 0` mit Fehlertext `Server liefert keine Teilabrufe (Status 200 statt 206).` | Datei 2 wird einmal von vorn geladen; `Stage` ok |
@@ -94,8 +94,7 @@ startet. Dazu ein Neustart zwischen Abbruch und Wiederholung.
 
 ## Offene Punkte, die der Umsetzer klärt und im PR begründet
 
-- ob `Directory.Move` auf dem Cosmos-FAT- und ext2-Treiber für einen Ordner mit Inhalt zuverlässig ist (in `docs/COSMOS_SUPPORT.md`
-  nachsehen; sonst Dateien einzeln verschieben)
+- ob `Directory.Move` auf dem Cosmos-FAT- und ext2-Treiber für einen Ordner mit Inhalt zuverlässig ist (`docs/COSMOS_SUPPORT.md` enthält dazu nichts: Gastprobe; sonst Dateien einzeln verschieben)
 - ob das Anhängen an eine vorhandene Datei (`FileMode.Append`) im Kernel unterstützt ist; sonst Datei mit `FileMode.Open` öffnen und ans Ende
   setzen
 - Obergrenze für den Parkordner (Vorschlag: keine eigene; `DropPrevious` gibt ihn bei Platzmangel frei)
