@@ -34,6 +34,9 @@ internal sealed class CosmosClassScheduler(CpuTopology topology, bool nudgeStall
         public int TraceCount;
         public ulong Preemptions;
         public ulong BusyNs;
+        // SelectMoveTarget hat dem Laufenden in diesem Tick ein Ziel genannt. Nur diese CPU, in ihrem Timer-Interrupt; die Auswahl
+        // desselben Interrupts verbraucht es.
+        public bool MoveProposed;
     }
 
     // Beginnt mit dem ersten Typzugriff (praktisch die Registrierung des Schedulers), nicht mit dem Boot.
@@ -86,7 +89,11 @@ internal sealed class CosmosClassScheduler(CpuTopology topology, bool nudgeStall
     {
         if (Cpu(state) is not { } cpu) return null;
         var current = state.CurrentThread;
-        var running = current is { State: SchedulerThreadState.Running, IsIdle: false } ? current : null;
+        // Wer die CPU verlassen muss (freiwilliger Umzug, Affinitaet), gilt nicht als Laufender: Behielte ihn die Policy bis zum Ende
+        // seiner Scheibe, fiele die CPU trotz Wartender auf den Idle-Thread.
+        bool leaves = cpu.MoveProposed || current?.Affinity.Contains(state.CpuId) == false;
+        cpu.MoveProposed = false;
+        var running = !leaves && current is { State: SchedulerThreadState.Running, IsIdle: false } ? current : null;
         // Ein Thread, der per Thread.Yield abgibt, kommt hinten wieder an (Cosmos-Patch yield-now, PerCpuState.SwitchIsYield).
         var next = cpu.Queues.Pick(running, state.SwitchIsYield);
         if (next == null || ReferenceEquals(next, running)) return null;
@@ -254,7 +261,9 @@ internal sealed class CosmosClassScheduler(CpuTopology topology, bool nudgeStall
         long sinceMove = own.MovedAt == 0 ? long.MaxValue : now - own.MovedAt;
         int target = ClassPlacement.SelectMoveTarget(Topology, (int)self, allowedByCpu, running, queued, onCpu, sinceMove,
             minOnCpuTicks, minSinceMoveTicks);
-        return target >= 0 ? (uint)target : self;
+        if (target < 0) return self;
+        if (Cpu(state) is { } queues) queues.MoveProposed = true;
+        return (uint)target;
     }
 
     // Nicht gepinnt (mehr als eine CPU erlaubt), das Ziel erlaubt, bereit und schon einmal gelaufen: Einen Thread im Zustand
