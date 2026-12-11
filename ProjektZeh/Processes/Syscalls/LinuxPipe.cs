@@ -109,6 +109,10 @@ internal sealed class LinuxPipe
     private long _inSeq;
     private long _outSeq;
 
+    // #1173: poll/epoll über mehrere Deskriptoren, je Ende getrennt: Lesen weckt nur, wer auf das Schreibende wartet, und umgekehrt.
+    private readonly LinuxPollWaiterList _inWaiters = new();
+    private readonly LinuxPollWaiterList _outWaiters = new();
+
     private LinuxPipe(ILinuxAbort? abort, LinuxBufferBudget? budget)
     {
         _abort = abort;
@@ -170,6 +174,7 @@ internal sealed class LinuxPipe
 
                     _outSeq++;
                     Monitor.PulseAll(_gate); // Platz für wartende Schreiber
+                    _outWaiters.SignalAll();
                     return n;
                 }
 
@@ -229,6 +234,7 @@ internal sealed class LinuxPipe
                     done += take;
                     _inSeq++;
                     Monitor.PulseAll(_gate); // Daten für wartende Leser und poll
+                    _inWaiters.SignalAll();
                     if (done == src.Length)
                     {
                         return done;
@@ -370,6 +376,23 @@ internal sealed class LinuxPipe
         }
     }
 
+    /// <summary>#1173: Anmeldung eines poll/epoll_wait am Ende <paramref name="reader"/>.</summary>
+    public void AddPollWaiter(bool reader, LinuxPollWaiter waiter)
+    {
+        lock (_gate)
+        {
+            (reader ? _inWaiters : _outWaiters).Add(waiter);
+        }
+    }
+
+    public void RemovePollWaiter(bool reader, LinuxPollWaiter waiter)
+    {
+        lock (_gate)
+        {
+            (reader ? _inWaiters : _outWaiters).Remove(waiter);
+        }
+    }
+
     public short PollEvents(bool reader, short events)
     {
         lock (_gate)
@@ -429,12 +452,14 @@ internal sealed class LinuxPipe
             }
 
             Monitor.PulseAll(_gate);
+            _inWaiters.SignalAll();
+            _outWaiters.SignalAll();
         }
     }
 }
 
 /// <summary>Gemeinsames eines Pipe-Endes: Statusflags (O_NONBLOCK) und einmaliges Schließen.</summary>
-internal abstract class LinuxPipeEnd : ILinuxPollable, ILinuxStatusFlags, ILinuxEdgeSource
+internal abstract class LinuxPipeEnd : ILinuxPollable, ILinuxStatusFlags, ILinuxEdgeSource, ILinuxPollNotify
 {
     public const int ONonblock = 0x800;
 
@@ -457,6 +482,14 @@ internal abstract class LinuxPipeEnd : ILinuxPollable, ILinuxStatusFlags, ILinux
     public short PollEvents(short events) => Pipe.PollEvents(IsReader, events);
 
     public long EdgeSeq => Pipe.EdgeSeq(IsReader);
+
+    public bool AddPollWaiter(LinuxPollWaiter waiter)
+    {
+        Pipe.AddPollWaiter(IsReader, waiter);
+        return true;
+    }
+
+    public void RemovePollWaiter(LinuxPollWaiter waiter) => Pipe.RemovePollWaiter(IsReader, waiter);
 
     public bool WaitPoll(short events, long timeoutMs, ILinuxAbort? abort) => Pipe.WaitPoll(IsReader, events, timeoutMs, abort);
 

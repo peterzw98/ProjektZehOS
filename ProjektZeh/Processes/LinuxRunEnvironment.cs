@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
+using ProjektZeh.SystemServices;
 
 namespace ProjektZeh.Processes;
 
@@ -41,11 +42,14 @@ internal static class LinuxRunEnvironment
     /// <summary>
     /// Standardumgebung. Die ersten vier Einträge sind seit V28b unverändert; die drei neuen hängen hinten an, damit Programme, die
     /// nur nach Namen suchen, und der Vergleich mit <c>expected/s1/args_env_auxv.txt</c> stabil bleiben.
+    /// <c>TZ</c> (#1156) nennt die Zone der Desktopuhr. Programme mit eigenen Zonendaten (ICU in Ladybird) rechnen damit in Ortszeit, sonst
+    /// meldet der Browser jeder Seite UTC; musl findet ohne <c>/usr/share/zoneinfo</c> nichts und bleibt bei UTC.
     /// </summary>
     public static readonly string[] Defaults =
     [
         "ZEHOS_ABI=1", "LANG=C", "PATH=/usr/bin:/bin", "HOME=/",
         "TMPDIR=" + TmpDir, "XDG_RUNTIME_DIR=" + RuntimeDir, "XDG_CACHE_HOME=" + CacheDir,
+        "TZ=" + LocalTime.ZoneId,
     ];
 
     /// <summary>
