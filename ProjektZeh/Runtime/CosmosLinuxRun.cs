@@ -2227,7 +2227,15 @@ internal static unsafe class CosmosLinuxRun
     // ---- Handler: auf dem Kernelstack des Programmthreads, Interrupts an, keine Ausnahme darf hinaus ----
 
     [UnmanagedCallersOnly]
+    // Diagnose #1173, nie mergen: Cosmos schreibt STAR[63:48] ohne RPL 3; AMD liefert nach sysretq SS=0x40, und der naechste Interrupt aus
+    // Ring 3 faellt durch UserMode.Prepare. Ungleiches RCX nimmt den iretq-Rueckweg mit dem ganzen Rahmen (RCX ist nach syscall ohnehin zerstoert).
     private static void OnSyscall(UserFrame* frame)
+    {
+        OnSyscallCore(frame);
+        if (frame->Rcx == frame->Rip) frame->Rcx = 0;
+    }
+
+    private static void OnSyscallCore(UserFrame* frame)
     {
         Running? run = Volatile.Read(ref current);
         Bridge? me = run == null ? null : CurrentBridge(run);
