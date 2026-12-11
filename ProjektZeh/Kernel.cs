@@ -1122,6 +1122,9 @@ public sealed class Kernel : Sys.Kernel
         else systemLog.Error("Scheduler", $"{name} nicht gestartet: {started.Message}");
     }
 
+    /// <summary>#1173: Weckpruefungen je Scheduler-Tick (<c>SchedulerManager.WakeChecksPerTick</c>).</summary>
+    private const uint WakeChecksPerTick = 5;
+
     private void InstallScheduler()
     {
         // Klasse des aufrufenden Threads setzen (Hintergrund-Worker rufen das als Erstes in ihrem Thread auf; bis dahin gilt
@@ -1134,10 +1137,13 @@ public sealed class Kernel : Sys.Kernel
                 Cosmos.Kernel.Core.Scheduler.SchedulerManager.SetPriority(current, (long)threadClass);
         };
         Cosmos.Kernel.Core.Scheduler.SchedulerManager.SetScheduler(scheduler);
+        // #1173: Schlafende alle 2 ms wecken statt nur im 10-ms-Tick (Cosmos-Patch wake-checks). Der Tick bleibt 10 ms lang; Zeitscheiben,
+        // Aushungerung und Ausgleich zaehlen weiter in Ticks. Ein Bildtakt von 60 Hz (16,7 ms) kommt mit 10 ms nicht aus.
+        Cosmos.Kernel.Core.Scheduler.SchedulerManager.WakeChecksPerTick = WakeChecksPerTick;
         // Etappe 5: die Hauptschleife ist ein normaler Thread und hat Vorrang vor Normal und Hintergrund.
         ThreadStarter.ApplyClass(ThreadClass.Interactive);
         systemLog.Information("Scheduler", $"{scheduler.Name}; Tick={CosmosClassScheduler.TickNs}ns" +
-            (scheduler.NudgesStalledTicks ? "; Anstoss ohne Tick (VMware)" : ""));
+            $"; Wecken={CosmosClassScheduler.TickNs / WakeChecksPerTick}ns" + (scheduler.NudgesStalledTicks ? "; Anstoss ohne Tick (VMware)" : ""));
     }
 #pragma warning restore COSMOS0001
 

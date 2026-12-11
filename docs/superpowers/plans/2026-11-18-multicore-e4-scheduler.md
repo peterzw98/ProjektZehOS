@@ -166,7 +166,7 @@ internal sealed class ClassRunQueues<T>(int capacityPerClass, Func<T, ClassThrea
     public void Blocked(T thread);                          // aus der Queue, falls enthalten
     public void PickFailed(T thread);                       // zurück an den Anfang seiner Klasse
     public void Yielded(T thread);                          // nach Verdrängung; vorn oder hinten, siehe Regeln
-    public T? Pick(T? running);                             // liefert running zurück = weiterlaufen lassen
+    public T? Pick(T? running, bool yielded = false);       // liefert running zurück = weiterlaufen lassen; yielded: gibt selbst ab
     public bool Tick(T current, ulong elapsedNs);           // true = neu auswählen
     public void SetClass(T thread, ThreadClass threadClass);// zieht einen wartenden Thread in die neue Queue um
     public T? PeekStealable(Func<T, bool> mayMove);         // vorderster verschiebbarer Thread der höchsten Klasse
@@ -184,20 +184,28 @@ internal static class ClassPlacement
 
 **Regeln `ClassRunQueues<T>`** (ein Thread ohne `ClassThreadState` gilt als Normal ohne Zeitscheibe):
 
+Nachgezogen am 11. Dezember 2026 (#1173): `Pick` 3 und 4, `Tick` 2 und 4. Mit dem Cosmos-Patch `wake-checks` gibt es auch zwischen
+zwei Ticks Auswahlen; Scheiben und Aushungerung zählen trotzdem in Ticks. Messung und Folgen: `docs/COSMOS_SUPPORT.md`, „Cosmos-Patch `wake-checks`“.
+
 - `Ready`: schon enthalten → `true` ohne Änderung. Klasse voll → `false`. `RemainingNs` bleibt unberührt: Ein Thread,
   der sich schlafen legt und geweckt wird, ohne die CPU zu verlassen, bekommt dadurch keine neue Zeitscheibe (das war
   die Ursache der Bildzeit-Ausreißer aus #254).
 - `Pick(running)`:
   1. Ausgehungerte Klasse bestimmen: die Klasse mit dem höchsten Vorrang unter Normal und Hintergrund, die nicht leer ist und deren Zähler `StarvationLimit` erreicht hat.
   2. Zu bedienende Klasse `c`: die ausgehungerte, sonst die nicht leere Klasse mit dem höchsten Vorrang. Gibt es keine: `null`.
-  3. Weiterlaufen: Ist `running` nicht `null`, nicht `AlwaysYields`, gibt es keine ausgehungerte Klasse, hat `c` niedrigeren Vorrang als `running` und ist `running.RemainingNs > 0`, dann `running` zurückgeben, ohne etwas zu ändern.
-  4. Sonst den Kopf von `c` entnehmen, den Zähler von `c` auf 0 setzen, den Zähler jeder anderen nicht leeren Klasse mit niedrigerem Vorrang als `c` um 1 erhöhen, bei `RemainingNs == 0` auf `SliceNs(Klasse)` setzen und ihn zurückgeben. Dabei merken, ob `running` vorn wieder einzureihen ist: genau dann, wenn `running` nicht `null` ist, `c` höheren Vorrang als `running` hat und `running.RemainingNs > 0`.
+  3. Weiterlaufen: Ist `running` nicht `null`, nicht `AlwaysYields`, gibt es keine ausgehungerte Klasse und ist `running.RemainingNs > 0`, dann `running` zurückgeben, ohne an Queues und Zählern etwas zu ändern, wenn außerdem einer dieser Fälle zutrifft:
+     - `c` hat niedrigeren Vorrang als `running`.
+     - `c` ist die Klasse von `running`, und `running` gibt nicht selbst ab (`yielded` ist `false`). Ein Geweckter derselben Klasse wartet also bis zum Ende der Scheibe.
+     - `running` wurde wegen Aushungerung gewählt, seitdem gab es keinen Tick, und er gibt nicht selbst ab. Das gilt auch gegen Klassen mit höherem Vorrang.
+
+     Wer die CPU verlassen muss (Umzug, Affinität), wird nicht als `running` übergeben, sondern als `null`.
+  4. Sonst den Kopf von `c` entnehmen, den Zähler von `c` auf 0 setzen, den Zähler jeder anderen nicht leeren Klasse mit niedrigerem Vorrang als `c` um 1 erhöhen (je Klasse höchstens einmal zwischen zwei Ticks, gemeinsam mit `Tick` 4), bei `RemainingNs == 0` auf `SliceNs(Klasse)` setzen und ihn zurückgeben. War `c` ausgehungert, den Gewählten bis zum nächsten Tick als geschützt merken (Regel 3). Dabei merken, ob `running` vorn wieder einzureihen ist: genau dann, wenn `running` nicht `null` ist, nicht selbst abgibt, `c` höheren Vorrang als `running` hat und `running.RemainingNs > 0`.
 - `Yielded(thread)`: Hat das letzte `Pick` für genau diesen Thread „vorn einreihen“ gemerkt, kommt er an den Anfang seiner Klasse und behält `RemainingNs`. Sonst kommt er ans Ende, und `RemainingNs` wird 0 (neue Scheibe bei der nächsten Auswahl). Der Merker gilt einmal.
-- `Tick(current, elapsedNs)`: „Andere“ sind die wartenden Threads ohne `current` selbst, falls er auch in der Queue steht.
+- `Tick(current, elapsedNs)`: „Andere“ sind die wartenden Threads ohne `current` selbst, falls er auch in der Queue steht. Jeder Tick beginnt eine neue Zählperiode der Aushungerung und hebt den Schutz aus `Pick` 4 auf.
   1. `current.AlwaysYields`: Gibt es keine anderen → `false`. Sonst `current`, falls er in der Queue steht, ans Ende seiner Klasse setzen und `true`.
-  2. `RemainingNs` um `elapsedNs` verringern, nicht unter 0. Ist danach `RemainingNs > 0` → `false`.
+  2. `RemainingNs` um `elapsedNs` verringern, nicht unter 0. Ist danach `RemainingNs > 0` → `false`; `true` nur, wenn `current` bis zu diesem Tick geschützt war und eine Klasse mit höherem Vorrang wartet (`Pick` hatte sie abgewiesen).
   3. Wartet ein anderer mit gleichem oder höherem Vorrang → `current`, falls in der Queue, ans Ende; `true`.
-  4. Sonst für jede nicht leere Klasse mit niedrigerem Vorrang den Zähler um 1 erhöhen. Erreicht einer `StarvationLimit` → `true`. Sonst `RemainingNs = SliceNs(Klasse)` und `false`.
+  4. Sonst für jede nicht leere Klasse mit niedrigerem Vorrang den Zähler um 1 erhöhen; eine Auswahl vor dem nächsten Tick zählt dann nicht noch einmal. Erreicht einer `StarvationLimit` → `true`. Sonst `RemainingNs = SliceNs(Klasse)` und `false`.
 - `Waiting`: ein Feld, gelesen mit `Volatile.Read`, geschrieben mit `Volatile.Write(ref waiting, Count)` am Ende jeder
   Methode, die eine Queue ändert (`Ready`, `Blocked`, `PickFailed`, `Yielded`, `Pick`, `Tick`, `SetClass`). Die
   Hauptschleife liest den Wert ohne Sperre, um vor dem Schlafen abzugeben, wenn jemand bereit ist; fehlt er, schläft
@@ -224,13 +232,18 @@ Ist keine CPU erlaubt: `ArgumentException`.
 | `Pick_PrefersHigherClass` | wartend: Normal `n`, Hintergrund `b`, Interaktiv `i` | `Pick(null)` liefert `i`, dann `n`, dann `b` |
 | `Pick_SetsSliceForClass` | Interaktiv `i`, Hintergrund `b` | nach `Pick`: `i.RemainingNs == 10_000_000`, später `b.RemainingNs == 40_000_000` |
 | `Pick_LowerClassWaiting_KeepsRunning` | `n` läuft mit Rest 5 ms, `b` wartet | `Pick(n)` ist `n`; `Count == 1` |
-| `Pick_SameClassWaiting_Switches` | `n1` läuft mit Rest 5 ms, `n2` wartet | `Pick(n1)` ist `n2` |
+| `Pick_SameClassWaitingAfterSliceEnd_Switches` | `n1` läuft mit Rest 0, `n2` wartet | `Pick(n1)` ist `n2` |
+| `Pick_SameClassWokenBeforeSliceEnd_KeepsRunningUntilSliceEnds` | `n1` läuft mit Rest 20 ms, `n2` wartet | `Pick(n1)` ist `n1`, auch nach dem ersten Tick; nach dem zweiten `n2` |
+| `Pick_YieldingThreadWithSameClassWaiting_Switches` | `n1` läuft mit Rest 10 ms und gibt ab, `n2` wartet | `Pick(n1, yielded: true)` ist `n2`; nach `Yielded(n1)` ist `n1.RemainingNs == 0` |
+| `Pick_StarvedThread_KeepsCpuUntilNextTick` | `b` läuft wegen Aushungerung, `i` wird bereit | `Pick(b)` ist `b`; `Tick` ist `true`; danach `Pick(b)` ist `i` |
+| `Starvation_ManyPicksWithinOneTick_CountOnce` | `b` wartet, `i` verdrängt `n` 24-mal ohne Tick | `b` gilt nicht als ausgehungert |
+| `WakeChecks_DoNotChangeSlicesAndStarvation` | Hostmodell über 4 s mit 1 und 5 Weckprüfungen je Tick | mit 5 Prüfungen läuft ein Normal-Thread im Mittel mindestens 15 ms am Stück, und die längste Wartezeit von `b` liegt zwischen 70 und 100 ms; CPU-Anteil von `b` weicht höchstens 2 Prozentpunkte ab |
 | `Yielded_PreemptedByHigherClass_ReturnsToFrontWithRemainder` | `n1` läuft mit Rest 5 ms, `n2` wartet, `i` wird bereit | `Pick(n1)` ist `i`; nach `Yielded(n1)` liefert `Pick(null)` den Thread `n1` mit `RemainingNs == 5_000_000`, erst danach `n2` |
 | `Yielded_AfterSliceEnd_GoesToBackWithFreshSlice` | `n1` verbraucht 20 ms, `n2` und `n3` warten | `Tick` ist `true`; `Pick(n1)` ist `n2`; nach `Yielded(n1)`: `At(0)` ist `n3`, `At(1)` ist `n1`, `n1.RemainingNs == 0` |
 | `Pick_ThreadWokenWhileRunning_DoesNotRefillSlice` | `n1` hat 10 ms verbraucht, steht durch `Ready(n1)` in der Queue; `Pick(null)` liefert `n1` | `n1.RemainingNs == 10_000_000` (nicht 20 ms); nach einem weiteren Tick mit wartendem `n2`: `Tick` ist `true` |
 | `Tick_SliceNotExpired_ReturnsFalse` | Normal, ein Tick von 10 ms | `false`, Rest 10 ms |
 | `Tick_AloneAfterSlice_RefillsAndKeepsCpu` | Normal allein, zwei Ticks | zweites `Tick` ist `false`, Rest 20 ms |
-| `Tick_OnlyLowerClassWaiting_KeepsCpuUntilStarvationLimit` | `n` rechnet dauernd, `b` wartet | die ersten 7 abgelaufenen Scheiben: `Tick` `false`; die 8.: `true`; `Pick(n)` ist `b`; danach beginnt die Zählung neu |
+| `Tick_OnlyLowerClassWaiting_KeepsCpuUntilStarvationLimit` | `n` rechnet dauernd, `b` wartet | die ersten 7 abgelaufenen Scheiben: `Tick` `false`; die 8.: `true`; `Pick(n)` ist `b`; `b` läuft bis zum nächsten Tick, danach beginnt die Zählung neu |
 | `Starvation_NormalBeforeBackground` | `i` rechnet dauernd, `n` und `b` warten | nach 8 Scheiben von `i` läuft `n`, nach dessen Scheibe `b`, danach wieder `i` |
 | `Tick_CurrentAlsoQueued_NotCountedAsWaiterAndMovedToBack` | `n1` läuft und steht in der Queue, `n2` wartet, Scheibe abgelaufen | `Tick` `true`; `At(0)` ist `n2`, `At(1)` ist `n1` |
 | `AlwaysYields_PreemptedAtFirstTickWhenAnyoneWaits` | Thread mit `AlwaysYields`, `n` wartet | `Tick` nach 10 ms ist `true`; ohne Wartende `false` |
