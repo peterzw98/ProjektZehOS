@@ -15,4 +15,6 @@ internal sealed class ClassThreadState
     public long OnCpuSince;
     /// <summary>#674 V2: Stopwatch-Zeitpunkt des letzten Umzugs, 0 = nie.</summary>
     public long MovedAt;
+    /// <summary>Messung #1173: Zeitpunkt des Bereitwerdens, 0 = nicht wartend.</summary>
+    public long ReadyAt;
 }

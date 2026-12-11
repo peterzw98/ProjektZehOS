@@ -70,6 +70,7 @@ internal sealed class CosmosClassScheduler(CpuTopology topology, bool nudgeStall
 
     public void OnThreadReady(PerCpuState state, SchedulerThread thread)
     {
+        if (thread.SchedulerData is ClassThreadState ready) ready.ReadyAt = Stopwatch.GetTimestamp();
         Cpu(state)?.Queues.Ready(thread);
     }
 
@@ -98,6 +99,7 @@ internal sealed class CosmosClassScheduler(CpuTopology topology, bool nudgeStall
         // Ein Thread, der per Thread.Yield abgibt, kommt hinten wieder an (Cosmos-Patch yield-now, PerCpuState.SwitchIsYield).
         var next = cpu.Queues.Pick(running, state.SwitchIsYield);
         if (next == null || ReferenceEquals(next, running)) return null;
+        if (next.SchedulerData is ClassThreadState { ReadyAt: not 0 } woken) RecordWake(next, woken);
         // E6-B: die CPU, auf der er zuletzt lief, ist der Cache-Hinweis fuer ClassPlacement.SelectCpu.
         if (next.SchedulerData is ClassThreadState nextState && nextState.LastCpu != (int)state.CpuId)
         {
@@ -109,6 +111,44 @@ internal sealed class CosmosClassScheduler(CpuTopology topology, bool nudgeStall
         cpu.TraceNext = (cpu.TraceNext + 1) % TraceLength;
         if (cpu.TraceCount < TraceLength) cpu.TraceCount++;
         return next;
+    }
+
+    // Messung #1173: Verzug vom Wecken bis zur Auswahl in us; Gruppe 0 = an CPU 0 gebundene Dienste, 1 = Interaktiv sonst, 2 = Rest.
+    private static readonly long[] wakeCount = new long[3], wakeSum = new long[3], wakeMax = new long[3], wakeLate1 = new long[3], wakeLate10 = new long[3];
+    private static ulong[] loadBusy = [];
+    private static void RecordWake(SchedulerThread thread, ClassThreadState state)
+    {
+        long us = (Stopwatch.GetTimestamp() - state.ReadyAt) * 1_000_000 / Stopwatch.Frequency;
+        state.ReadyAt = 0;
+        int g = thread.Affinity.Count == 1 && thread.Affinity.Contains(0) ? 0 : state.Class == ThreadClass.Interactive ? 1 : 2;
+        System.Threading.Interlocked.Increment(ref wakeCount[g]);
+        System.Threading.Interlocked.Add(ref wakeSum[g], us);
+        if (us > wakeMax[g]) wakeMax[g] = us;
+        if (us >= 1000) System.Threading.Interlocked.Increment(ref wakeLate1[g]);
+        if (us >= 10000) System.Threading.Interlocked.Increment(ref wakeLate10[g]);
+    }
+
+    /// <summary>Messung #1173: Last je CPU und Weckverzug seit dem letzten Aufruf; Thread-Kontext.</summary>
+    public static string MeasureLine(long spanUs)
+    {
+        var t = new System.Text.StringBuilder("CPU0LAST");
+        if (loadBusy.Length != KernelCpus.Count) loadBusy = new ulong[KernelCpus.Count];
+        for (uint c = 0; c < (uint)KernelCpus.Count; c++)
+        {
+            if (Snapshot(c) is not { } s) continue;
+            t.Append(" cpu").Append(c).Append('=').Append((long)(s.BusyNs - loadBusy[c]) / 10 / Math.Max(spanUs, 1)).Append('%');
+            loadBusy[c] = s.BusyNs;
+        }
+        string[] names = ["dienste", "interaktiv", "rest"];
+        for (int g = 0; g < 3; g++)
+        {
+            long n = System.Threading.Interlocked.Exchange(ref wakeCount[g], 0), sum = System.Threading.Interlocked.Exchange(ref wakeSum[g], 0);
+            t.Append(" | ").Append(names[g]).Append(" n=").Append(n).Append(" mittel_us=").Append(n == 0 ? 0 : sum / n)
+                .Append(" max_us=").Append(System.Threading.Interlocked.Exchange(ref wakeMax[g], 0))
+                .Append(" ab1ms=").Append(System.Threading.Interlocked.Exchange(ref wakeLate1[g], 0))
+                .Append(" ab10ms=").Append(System.Threading.Interlocked.Exchange(ref wakeLate10[g], 0));
+        }
+        return t.ToString();
     }
 
     public void OnPickFailed(PerCpuState state, SchedulerThread thread) => Cpu(state)?.Queues.PickFailed(thread);

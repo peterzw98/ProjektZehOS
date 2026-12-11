@@ -2099,7 +2099,7 @@ internal static unsafe class CosmosLinuxRun
             string e = b.Process.ExePath ?? "?"; int i = e.LastIndexOf('/');
             t.Append(" | ").Append(i < 0 ? e : e.Substring(i + 1)).Append('/').Append(b.Linux.VpName).Append('#').Append(b.Linux.Tid).Append(' ').Append(pm / 10).Append('%');
         }
-        return t.ToString();
+        return t.Append('\n').Append(ProjektZeh.Scheduling.CosmosClassScheduler.MeasureLine(us)).ToString();
     }
 
     private static void VpBind(Bridge b)
