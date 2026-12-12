@@ -19,8 +19,8 @@ internal sealed class CosmosHttpsPackageSource(string baseUrl) : IPackageSource
     {
         try
         {
-            return ResultObjectFactory.CreateSuccess(CosmosNetworkService.Download(baseUrl + path, Roots(),
-                stream => HttpUpdateResponse.Read(stream, maximumBytes), cancellation));
+            return ResultObjectFactory.CreateSuccess(NetworkRetry.Run(() => CosmosNetworkService.Download(baseUrl + path, Roots(),
+                stream => HttpUpdateResponse.Read(stream, maximumBytes), cancellation), cancellation));
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -35,11 +35,13 @@ internal sealed class CosmosHttpsPackageSource(string baseUrl) : IPackageSource
         if (offset != 0 && (offset < 0 || offset >= size)) return ResultErr.CreateFailure(ResultCode.InvalidArgument, path + ": Ungueltiger Versatz.");
         try
         {
-            CosmosNetworkService.Download(baseUrl + path, Roots(), stream =>
+            bool wrote = false;
+            NetworkRetry.Run(() => CosmosNetworkService.Download(baseUrl + path, Roots(), stream => NetworkRetry.NoRetryAfterWrite(() =>
             {
+                // Nach dem ersten geschriebenen Byte nicht wiederholen: das Ziel (HashingStream) laesst sich nicht zuruecksetzen.
                 if (offset == 0)
                 {
-                    if (HttpUpdateResponse.ReadLength(stream, size) != size) throw new IOException("Groesse passt nicht zum Manifest.");
+                    if (HttpUpdateResponse.ReadLength(stream, size) != size) throw new InvalidDataException("Groesse passt nicht zum Manifest.");
                 }
                 else HttpUpdateResponse.ReadRangeHeader(stream, offset, size);
                 byte[] buffer = new byte[BufferBytes];
@@ -47,11 +49,12 @@ internal sealed class CosmosHttpsPackageSource(string baseUrl) : IPackageSource
                 {
                     int read = stream.Read(buffer, 0, (int)Math.Min(buffer.Length, left));
                     if (read <= 0) throw new EndOfStreamException("Download unvollstaendig.");
+                    wrote = true;
                     target.Write(buffer, 0, read);
                     left -= read;
                 }
                 return true;
-            }, cancellation, offset);
+            }, () => wrote), cancellation, offset), cancellation);
             return ResultErr.CreateSuccess();
         }
         catch (Exception exception) when (exception is not OperationCanceledException)

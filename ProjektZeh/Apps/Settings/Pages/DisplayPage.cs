@@ -108,6 +108,9 @@ internal sealed class DisplayPage : SettingsPage
                 left, y + modes.Bounds.Y + line, inner, UiPainter.Secondary);
         }
         int top = y + apply.Bounds.Y + apply.Bounds.Height + 20;
+        if (!display.Pending && display.Native is { } native && native != display.Current)
+            painter.Paragraph(surface, $"Der Bildschirm meldet {native} als eigene Auflösung. Bei größerer Auflösung skaliert er das Bild; Standard ist {display.Current}, weil die Zeichnung sonst zu langsam und die Schrift zu klein wird.",
+                left, top + 3 * line, inner, UiPainter.Secondary);
         painter.Text(surface, display.Pending ? "Aktiv: " + display.Current + " - Bestätigung ausstehend" : "Aktiv: " + display.Current,
             left, top, inner, display.Pending ? UiPainter.Warning : UiPainter.Foreground);
         if (display.Pending)

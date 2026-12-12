@@ -16,6 +16,7 @@ public sealed class LinuxRunEnvironmentTests
         [
             "ZEHOS_ABI=1", "LANG=C", "PATH=/usr/bin:/bin", "HOME=/",
             "TMPDIR=/tmp", "XDG_RUNTIME_DIR=/tmp/xdg-runtime", "XDG_CACHE_HOME=/.cache",
+            "TZ=Europe/Berlin",
         ];
         CollectionAssert.AreEqual(expected, LinuxRunEnvironment.Defaults);
     }

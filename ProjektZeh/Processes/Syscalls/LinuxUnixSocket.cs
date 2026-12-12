@@ -130,7 +130,7 @@ internal sealed class LinuxSocketFds
 /// Prozesses, nicht des erzeugenden: Über SCM_RIGHTS und vfork benutzen auch andere Prozesse das Ende, und der Erzeuger darf vorher enden.
 /// </para>
 /// </summary>
-internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILinuxStatusFlags, ILinuxEdgeSource
+internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILinuxStatusFlags, ILinuxEdgeSource, ILinuxPollNotify
 {
     public const int SockStream = 1, SockDgram = 2, SockSeqpacket = 5;
 
@@ -352,6 +352,7 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
                     ch.Seq++;
                     done += take;
                     Monitor.PulseAll(l.Gate); // Daten für wartende Leser und poll
+                    Waiters(l, own: false).SignalAll();
                     if (done == data.Length)
                     {
                         return done;
@@ -408,6 +409,7 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
                     if (!peek)
                     {
                         Monitor.PulseAll(l.Gate); // Platz für wartende Sender
+                        Waiters(l, own: false).SignalAll();
                     }
 
                     if (stop || !waitAll || peek || got == dst.Length)
@@ -569,6 +571,8 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
             }
 
             Monitor.PulseAll(l.Gate);
+            l.WaitersA.SignalAll();
+            l.WaitersB.SignalAll();
         }
 
         return 0;
@@ -630,6 +634,8 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
             incoming.Charged = 0;
             incoming.Held = 0;
             Monitor.PulseAll(l.Gate);
+            l.WaitersA.SignalAll();
+            l.WaitersB.SignalAll();
         }
 
         // Erst der Aufrufer gibt frei (LinuxSocketRelease.Run, außerhalb von Gate, Reihenfolge FileGate vor Gate): Ein freigegebenes Socket
@@ -688,6 +694,40 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
         lock (l.Gate)
         {
             return EventsLocked(l, events);
+        }
+    }
+
+    // #1173: Wartende je Seite, damit eigenes Senden und Empfangen nicht den eigenen poll weckt. Nur unter Link.Gate.
+    private LinuxPollWaiterList Waiters(Link l, bool own) => _sideA == own ? l.WaitersA : l.WaitersB;
+
+    /// <summary>Nur verbundene Sockets wecken; die übrigen fragt poll weiter in Scheiben ab. Ein Link bleibt nach dem Verbinden derselbe.</summary>
+    public bool AddPollWaiter(LinuxPollWaiter waiter)
+    {
+        Link? l = Volatile.Read(ref _link);
+        if (l == null)
+        {
+            return false;
+        }
+
+        lock (l.Gate)
+        {
+            Waiters(l, own: true).Add(waiter);
+        }
+
+        return true;
+    }
+
+    public void RemovePollWaiter(LinuxPollWaiter waiter)
+    {
+        Link? l = Volatile.Read(ref _link);
+        if (l == null)
+        {
+            return;
+        }
+
+        lock (l.Gate)
+        {
+            Waiters(l, own: true).Remove(waiter);
         }
     }
 
@@ -883,5 +923,9 @@ internal sealed partial class LinuxUnixSocket : ILinuxPollable, ILinuxInput, ILi
         public Channel AtoB { get; } = new();
 
         public Channel BtoA { get; } = new();
+
+        public LinuxPollWaiterList WaitersA { get; } = new();
+
+        public LinuxPollWaiterList WaitersB { get; } = new();
     }
 }
