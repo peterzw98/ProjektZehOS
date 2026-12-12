@@ -531,8 +531,8 @@ internal sealed class PackageService2(string root, PackageStore2 store, PackageT
         {
             cancellation.ThrowIfCancellationRequested();
             Step("stufen " + entry.Id);
-            progress?.Invoke(new PackageProgress("Paket laden", entry.Id + " " + entry.Version, 0, 0));
-            var staged = store.Stage(source, new CatalogEntry2Key(entry.Id, entry.Version, entry.ManifestSha256), cancellation);
+            progress?.Invoke(new PackageProgress("Lade", entry.Id + " " + entry.Version, 0, 0));
+            var staged = store.Stage(source, new CatalogEntry2Key(entry.Id, entry.Version, entry.ManifestSha256), cancellation, progress);
             if (!staged.IsOK())
                 return Fail(staged.Status.Code, $"{entry.Id} {entry.Version}: {staged.Status.Message} Der bisherige Bestand gilt.");
         }
