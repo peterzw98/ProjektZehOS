@@ -241,6 +241,10 @@ internal sealed class PackageShellCommands(PackageStore store, PackageService2 n
             string update = available != null && available.Version.CompareTo(package.Version) > 0 ? $", Update {available.Version}" : "";
             lines.Add($"{package.Id} {package.Version} installiert (nativ, {(package.Requested ? "angefordert" : "automatisch")}{update}{notRunnable})");
         }
+        var unreadable = native.ReadUnreadable();
+        if (unreadable.IsOK())
+            foreach (var package in unreadable.Value!)
+                lines.Add($"{package.Id} {package.Version} installiert (nicht lesbar, neueres Format)");
         foreach (var package in installed.Value!)
             lines.Add($"{package.Manifest.Id} {package.Manifest.Version} installiert (Wasm, startet nicht mehr; pkg remove {package.Manifest.Id})");
         if (catalog2 != null)
