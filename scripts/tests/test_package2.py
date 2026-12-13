@@ -617,6 +617,81 @@ exec = ["usr/bin/app"]
         self.assertNotIn(str(self.key), stderr.getvalue())
         self.assertEqual(sorted(p.name for p in self.repo.iterdir()), ['app'])
 
+    # --- Format 3 (P0c-C) ----------------------------------------------------------------------------------------------
+
+    F3_SPEC = BASE_SPEC + 'min-kernel = "0.9.0"\n'
+    SHA = 'a' * 64
+
+    def kernel_fields(self, **extra):
+        return {'id': 'zehos-kernel', 'version': '0.9.9', 'release': 1, 'license': 'MIT', 'runtime': package2.KERNEL_RUNTIME,
+                'min-kernel': '0.9.0', **extra}
+
+    def kernel_files(self, size=10, path='boot/kernel.elf', executable=False):
+        return [(path, size, self.SHA, executable)]
+
+    def test_format2_stays_format2_without_extras(self):
+        self.build(BASE_SPEC + 'capability = ["files"]\n', 'usr/bin/x')
+        self.assertTrue((self.repo / 'app' / '1.0.0-r1' / 'manifest').read_bytes().startswith(b'zehos-package 2\n'))
+
+    def test_spec_format3_extras(self):
+        self.build(self.F3_SPEC + 'entry = "usr/bin/x"\nstart = "boot"\nexec = ["usr/bin/x"]\n'
+                   'capability = ["compositor", "userfiles", "system"]\n', 'usr/bin/x')
+        data = (self.repo / 'app' / '1.0.0-r1' / 'manifest').read_bytes()
+        self.assertTrue(data.startswith(b'zehos-package 3\n'))
+        self.assertIn(b'entry=usr/bin/x\nstart=boot\ncapability=userfiles\ncapability=system\ncapability=compositor\n', data)
+        self.assertEqual(package2.parse_manifest(data).render(), data)
+
+    def test_spec_format3_errors(self):
+        entry = 'entry = "usr/bin/x"\nexec = ["usr/bin/x"]\n'
+        cases = [
+            (BASE_SPEC + entry + 'start = "boot"\n', 'Format 3 verlangt min-kernel'),
+            (self.F3_SPEC + 'start = "boot"\n', 'start ist nur zusammen mit entry'),
+            (self.F3_SPEC + entry + 'start = "immer"\n', 'Ungueltiger Start'),
+            (self.F3_SPEC + 'capability = ["files", "userfiles"]\n', 'files ist in userfiles enthalten'),
+            (self.F3_SPEC + 'packed = []\n', 'packed kommt mit P3'),
+        ]
+        for spec, message in cases:
+            with self.subTest(message=message):
+                result = self.build(spec, 'usr/bin/x', expect=1)
+                self.assertIn(message, result.stderr)
+                self.assert_nothing_written()
+
+    def test_kernel_manifest(self):
+        manifest = package2.Manifest(self.kernel_fields(), self.kernel_files())
+        data = manifest.render()
+        self.assertTrue(data.startswith(b'zehos-package 3\n'))
+        self.assertEqual(package2.parse_manifest(data).render(), data)
+        bad = [
+            (self.kernel_fields(capability=['net']), self.kernel_files(), 'Faehigkeiten sind nicht erlaubt'),
+            (self.kernel_fields(), self.kernel_files(executable=True), 'genau eine file-Zeile'),
+            (self.kernel_fields(), self.kernel_files(path='usr/bin/k'), 'genau eine file-Zeile'),
+            (self.kernel_fields(), self.kernel_files(size=package2.MAX_KERNEL + 1), 'groesser als 64 MiB'),
+            (self.kernel_fields(id='app'), self.kernel_files(), 'Kennung muss zehos-kernel'),
+            (self.kernel_fields(entry='usr/bin/x'), self.kernel_files(), 'name, entry und start'),
+        ]
+        for fields, files, message in bad:
+            with self.subTest(message=message), self.assertRaisesRegex(package2.PackageError, message):
+                package2.Manifest(fields, files)
+        self.assertEqual(len(package2.Manifest(self.kernel_fields(), self.kernel_files(size=package2.MAX_KERNEL)).render()) > 0, True)
+
+    def test_packed_lines_render_and_validate(self):
+        fields = {'id': 'app', 'version': '1.0.0', 'release': 1, 'license': 'MIT', 'runtime': package2.RUNTIME, 'min-kernel': '0.9.0'}
+        files = [('usr/bin/x', 100, self.SHA, False), ('usr/bin/y', 50, self.SHA, False)]
+        data = package2.Manifest({**fields, 'packed': [('usr/bin/y', 20, self.SHA), ('usr/bin/x', 100, self.SHA)]}, files).render()
+        self.assertIn(f'packed=zstd {self.SHA} 100 usr/bin/x\npacked=zstd {self.SHA} 20 usr/bin/y\nend\n'.encode(), data)
+        self.assertEqual(package2.parse_manifest(data).render(), data)
+        for packed, message in [([('usr/bin/z', 1, self.SHA)], 'ohne passende Datei'), ([('usr/bin/x', 101, self.SHA)], 'groesser als die entpackte'),
+                                ([('usr/bin/x', 0, self.SHA)], 'groesser als die entpackte'),
+                                ([('usr/bin/x', 5, self.SHA), ('usr/bin/x', 6, self.SHA)], 'Doppelte packed')]:
+            with self.subTest(message=message), self.assertRaisesRegex(package2.PackageError, message):
+                package2.Manifest({**fields, 'packed': packed}, files)
+
+    def test_format2_header_rejects_format3_extras(self):
+        self.build(self.F3_SPEC + 'capability = ["system"]\n', 'usr/bin/x')
+        data = (self.repo / 'app' / '1.0.0-r1' / 'manifest').read_bytes()
+        with self.assertRaisesRegex(package2.PackageError, 'Nur in Format 3 erlaubt'):
+            package2.parse_manifest(data.replace(b'zehos-package 3', b'zehos-package 2'))
+
 
 if __name__ == '__main__':
     unittest.main()
