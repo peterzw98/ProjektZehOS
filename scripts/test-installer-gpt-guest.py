@@ -389,6 +389,16 @@ def run_g3_g4(args, work: Path, base: Path) -> None:
         print(f"PASS {name.upper()}: Boot normal, ESP als /data, {state}, keine Ersteinrichtung", flush=True)
 
 
+def text_login(qmp, run: Path) -> None:
+    """Anmeldung in der Textshell mit vorhandenem Konto: Benutzername, dann Kennwort."""
+    mark = len(storage.serial_text(run))
+    for value in (storage.tools.TEST_USER, storage.tools.TEST_PASSWORD):
+        qmp.line(value)
+        time.sleep(0.5)
+    # PBKDF2 dauert unter TCG unterschiedlich lange.
+    storage.tools.wait_serial(run, "Benutzer angemeldet.", 300, mark)
+
+
 def run_g5(args, work: Path, account_base: Path) -> None:
     for name, delete, state, parts in (("g5-g3", True, "RootMissing", 1), ("g5-g4", False, "RootDamaged", 2)):
         case = storage.new_work_dir(work / name)
@@ -407,8 +417,9 @@ def run_g5(args, work: Path, account_base: Path) -> None:
                 raise RuntimeError(f"{name}: Identitaet {identity}, erwartet {state} SETUP False")
             storage.tools.wait_serial(run, storage.device_line("sata0", 32 * GIB, parts), 5)
             storage.tools.wait_serial(run, "Datenlaufwerk unter /data eingebunden.", 5)
-            # Die Kontobasis traegt ein Konto: auch die Recovery-Textshell verlangt zuerst die Anmeldung.
-            storage.login(qmp, run, first=False)
+            # Die Kontobasis traegt ein Konto: auch die Recovery-Textshell verlangt zuerst die Anmeldung. Anders als das
+            # Anmeldefenster des Desktops (storage.login) fragt die Textshell erst den Namen, dann das Kennwort (LoginFlow).
+            text_login(qmp, run)
             qmp.line("disk list")
             time.sleep(2)
             qmp.shot(run / "disk-list.png")
