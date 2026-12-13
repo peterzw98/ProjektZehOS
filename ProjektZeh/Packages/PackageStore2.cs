@@ -34,7 +34,7 @@ internal readonly record struct CatalogEntry2Key(string Id, PackageVersion2 Vers
 /// liegen, darf also auch laufen, waehrend Paketprogramme Dateien eines aelteren Stands lesen.
 /// </remarks>
 internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVersion kernel, Func<IDisposable?>? tryBeginWrite = null,
-    bool keepPrevious = false, bool resumeDownloads = false)
+    bool keepPrevious = false, bool resumeDownloads = false, Func<UpdateVersion?>? oldestBootableKernel = null)
 {
     /// <summary>Hoechstens so viele Pakete in der aktiven Menge (wie im Katalog v2).</summary>
     internal const int MaximumPackages = 4096;
@@ -479,6 +479,8 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
         }
         string? conflict = CheckSet(manifests);
         if (conflict != null) return ResultErr.CreateFailure(ResultCode.Failure, conflict);
+        var unreadable = RequireReadableByOtherSlot(manifests);
+        if (unreadable != null) return unreadable;
         byte[] text = Format(lines);
         // P4a: Den bisherigen Stand merken, bevor er ersetzt wird; nur wenn er lesbar war, als Datei vorlag und sich aendert.
         if (keepPrevious && current.IsOK() && StorageLock.Run(() => File.Exists(ActivePath)))
@@ -588,6 +590,8 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
         }
         string? conflict = CheckSet(manifests);
         if (conflict != null) return ResultErr.CreateFailure(ResultCode.Failure, conflict);
+        var unreadable = RequireReadableByOtherSlot(manifests);
+        if (unreadable != null) return unreadable;
         Step("active2 ersetzen");
         StorageLock.Run(() => PackageStore.ReplaceFileStorageLocked(ActivePath, text, MoveStorageLocked, textLine: true));
         // Ab hier gilt der fruehere Stand. Bleibt previous2 liegen, gleicht es active2 und zaehlt als "kein frueherer Stand".
@@ -797,6 +801,19 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
     /// 40 Links und 200 Zeichen ohne Kreis. Innerhalb eines Pakets hat <see cref="PackageManifest2.Parse"/> dasselbe geprueft.
     /// Liefert null oder die Fehlermeldung.
     /// </summary>
+    // P0c-A, Regel 1 der Festlegung (Abschnitt 8): Format 3 nur, wenn kein Startplatz einen Kernel vor P0b traegt. Die Menge ist
+    // nach Kennung sortiert (Activate sortiert; Rollback liest previous2 in Kennungsreihenfolge). null = unbekannt = erfuellt (Regel 2).
+    private ResultErr? RequireReadableByOtherSlot(PackageManifest2[] set)
+    {
+        var oldest = oldestBootableKernel?.Invoke();
+        if (oldest == null || oldest.Value.CompareTo(PackageManifest2.FirstFormat3Kernel) >= 0) return null;
+        foreach (var manifest in set)
+            if (manifest.Format >= 3)
+                return ResultErr.CreateFailure(ResultCode.Failure,
+                    $"{manifest.Id} {manifest.Version} braucht Paketformat 3; im anderen Startplatz liegt noch ZehOS {oldest}, das dieses Format nicht lesen kann. Nach dem naechsten Kernelupdate erneut versuchen.");
+        return null;
+    }
+
     private static string? CheckSet(PackageManifest2[] set)
     {
         var versions = new Dictionary<string, PackageVersion2>(StringComparer.Ordinal);

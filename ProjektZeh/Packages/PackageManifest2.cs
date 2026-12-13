@@ -92,6 +92,8 @@ internal sealed class PackageManifest2
     internal const string KernelId = "zehos-kernel";
     internal const string KernelPath = "boot/kernel.elf";
     internal const int MaximumPacked = 4096;
+    /// <summary>ZehOS-Version, in der P0b erscheint (erste Kernelversion, die Format 3 liest); P0c-A Regel 1. Beim Release der naechsten unveroeffentlichten Version angleichen.</summary>
+    internal static readonly UpdateVersion FirstFormat3Kernel = new(0, 9, 9);
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
     // Rang jedes Schluessels in der festen Reihenfolge. Gleicher Rang nur dort, wo mehrere Zeilen erlaubt sind (exec/file).

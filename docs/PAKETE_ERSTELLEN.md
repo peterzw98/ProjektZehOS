@@ -40,6 +40,10 @@ Stand: 6. Dezember 2026 (N5-K Stufe 2, #867). Apps sind **native Linux-Programme
 
 Den privaten Herausgeberschlüssel nie ins Repository, in Logs oder auf den Server legen. Geht er verloren, lassen sich keine Pakete mehr veröffentlichen. Ein neuer Schlüssel braucht ein Kernelupdate mit neuem `ProjektZeh/Packages/package-key.pub`. Vorschlag für Schutz, Sicherung und Signierablauf: [PAKETSCHLUESSEL.md](PAKETSCHLUESSEL.md).
 
+### Format 3 veröffentlichen
+
+Ein Kernel vor P0b (erste Version mit Format 3: `PackageManifest2.FirstFormat3Kernel`) sperrt den **ganzen** Paketbestand, sobald ein aktives Manifest mit `zehos-package 3` oder neuer vorkommt. Veröffentliche das erste Format-3-Paket deshalb erst, wenn ein Release mit P0b in beiden Startplätzen der Nutzer liegen kann, frühestens nach dem zweiten Kernelrelease ab P0b. Der Kernel schützt zusätzlich: `pkg install` und `pkg rollback` lehnen Format 3 ab, solange der andere Startplatz einen älteren Kernel trägt (Meldung `<id> <version> braucht Paketformat 3; im anderen Startplatz liegt noch ZehOS <kernel>, …`); bis die Abfrage der Startplätze angeschlossen ist (K1b), gilt dieser Schutz noch nicht.
+
 ## Paket auf dem Host bauen
 
 N3-C baut unter Linux oder WSL. Ein Rezeptordner wie `pkgs/hello/` enthält

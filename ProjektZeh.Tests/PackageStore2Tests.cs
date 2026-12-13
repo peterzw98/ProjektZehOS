@@ -32,6 +32,7 @@ public sealed class PackageStore2Tests
         public string[] Provides { get; init; } = [];
         public (string Path, string Target)[] Links { get; init; } = [];
         public string? MinKernel { get; init; }
+        public bool Format3 { get; init; }
         public PackageVersion2 Parsed => PackageVersion2.TryParse(Version, out var value) ? value : throw new AssertFailedException(Version);
     }
 
@@ -55,8 +56,8 @@ public sealed class PackageStore2Tests
     private static byte[] ManifestBytes(Pkg pkg)
     {
         string[] parts = pkg.Version.Split("-r");
-        var text = new StringBuilder($"zehos-package 2\nid={pkg.Id}\nversion={parts[0]}\nrelease={parts[1]}\nruntime=linux-x64-v1\nlicense=MIT\n");
-        if (pkg.MinKernel != null) text.Append("min-kernel=").Append(pkg.MinKernel).Append('\n');
+        var text = new StringBuilder($"zehos-package {(pkg.Format3 ? 3 : 2)}\nid={pkg.Id}\nversion={parts[0]}\nrelease={parts[1]}\nruntime=linux-x64-v1\nlicense=MIT\n");
+        if (pkg.MinKernel != null || pkg.Format3) text.Append("min-kernel=").Append(pkg.MinKernel ?? "0.9.0").Append('\n');
         foreach (string dependency in pkg.Depends.Order(StringComparer.Ordinal)) text.Append("depends=").Append(dependency).Append('\n');
         foreach (string provides in pkg.Provides.Order(StringComparer.Ordinal)) text.Append("provides=").Append(provides).Append('\n');
         foreach (var file in pkg.Files.OrderBy(file => file.Path, StringComparer.Ordinal))
@@ -98,8 +99,8 @@ public sealed class PackageStore2Tests
     private static readonly Pkg Hello = new("hello", "1.0.0-r1", [("usr/bin/hello", [1, 2, 3], true)])
     { Depends = ["musl>=1.2.5-r1"], Links = [("usr/bin/hi", "hello")] };
 
-    private PackageStore2 Store(string? root = null, UpdateVersion? kernel = null, Action<string>? step = null, bool keep = false, bool resume = false) =>
-        new(root ?? Root, Trust, kernel ?? Kernel, null, keep, resume) { FileStep = step };
+    private PackageStore2 Store(string? root = null, UpdateVersion? kernel = null, Action<string>? step = null, bool keep = false, bool resume = false, Func<UpdateVersion?>? oldest = null) =>
+        new(root ?? Root, Trust, kernel ?? Kernel, null, keep, resume, oldest) { FileStep = step };
 
     private DirectoryPackageSource Source() => new(Repo);
 
@@ -1129,4 +1130,54 @@ public sealed class PackageStore2Tests
                 Assert.IsTrue(rolled.IsOK() || rolled.Message == PackageStore2.NoPreviousMessage, rolled.Message);
             },
             oldSet: Describe(MuslR2, Hello), newSet: Describe(MuslR1), minimumSteps: 5, keep: true);
+
+    // P0c-A: Schutz beim Rueckfall (Regel 1 und 2 der Festlegung, Abschnitt 8).
+    private static readonly Pkg Fmt3 = new("fmt3", "1.0.0-r1", [("usr/share/fmt3", [7], false)]) { Format3 = true };
+    private static readonly UpdateVersion BeforeP0b = new(0, 9, 8);
+    private static string ActiveBytes(string root) => File.ReadAllText(Path.Combine(root, "v2", "active2"));
+    private static string ProtectionMessage(UpdateVersion oldest) =>
+        $"fmt3 1.0.0-r1 braucht Paketformat 3; im anderen Startplatz liegt noch ZehOS {oldest}, das dieses Format nicht lesen kann. Nach dem naechsten Kernelupdate erneut versuchen.";
+
+    [TestMethod]
+    [DataRow(null)]
+    [DataRow(0)] // FirstFormat3Kernel selbst
+    public void ActivateFormat3IsAllowedWhenOtherSlotIsUnknownOrReadsIt(int? marker)
+    {
+        var store = Store(oldest: () => marker == null ? null : PackageManifest2.FirstFormat3Kernel);
+        Install(store, Fmt3);
+        Assert.AreEqual("fmt3 1.0.0-r1 requested", Describe(store));
+    }
+
+    [TestMethod]
+    public void ActivateFormat3IsRefusedWhenOtherSlotCannotReadItAndChangesNothing()
+    {
+        var store = Store(oldest: () => BeforeP0b);
+        Install(store, MuslR1);
+        string before = ActiveBytes(Root);
+        Assert.IsTrue(store.Stage(Source(), Publish(Fmt3), CancellationToken.None).IsOK());
+        var activated = store.Activate([Entry(MuslR1), Entry(Fmt3)], CancellationToken.None);
+        Assert.IsFalse(activated.IsOK());
+        Assert.AreEqual(ProtectionMessage(BeforeP0b), activated.Message);
+        Assert.AreEqual(before, ActiveBytes(Root));
+    }
+
+    [TestMethod]
+    public void ActivateFormat2IsAllowedWhenOtherSlotIsOld() =>
+        Install(Store(oldest: () => BeforeP0b), MuslR1);
+
+    [TestMethod]
+    public void RollbackToFormat3IsRefusedWhenOtherSlotCannotReadItAndChangesNothing()
+    {
+        string? slot = null; // erst ohne Wissen installieren, dann den alten Startplatz bekannt machen
+        var store = Store(keep: true, oldest: () => slot == null ? null : BeforeP0b);
+        Install(store, Fmt3);
+        Install(store, MuslR1);
+        slot = "alt";
+        string active = ActiveBytes(Root), previous = File.ReadAllText(PreviousFile);
+        var rolled = store.Rollback(CancellationToken.None);
+        Assert.IsFalse(rolled.IsOK());
+        Assert.AreEqual(ProtectionMessage(BeforeP0b), rolled.Message);
+        Assert.AreEqual(active, ActiveBytes(Root));
+        Assert.AreEqual(previous, File.ReadAllText(PreviousFile));
+    }
 }
