@@ -66,7 +66,7 @@ internal sealed class GptInstallJob : IInstallJob
         marker = new InstallMarker(table.DiskGuid, root.Unique, root.FirstLba, root.LastLba - root.FirstLba + 1).Serialize();
     }
 
-    /// <summary>Platz aller Dateien auf der ESP: Kernel doppelt (.bak), EFI, Version, Limine-Konfiguration und Marker.</summary>
+    /// <summary>Platz aller Dateien auf der ESP: EFI, Kernel doppelt (kernel-a/kernel-b), Zustandsdatei der Startplaetze, Limine-Konfiguration und Marker.</summary>
     public static long EspBytes(byte[] efi, byte[] kernel, string version)
     {
         long total = InstallJob.BootConfig.Length + InstallMarker.MaximumBytes;
