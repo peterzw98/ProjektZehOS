@@ -281,7 +281,7 @@ public sealed class GptInstallTests
     [DataRow("format-esp", "FormattingEsp", "Root noch nicht vorbereitet")]
     [DataRow("format-root", "FormattingRoot", "Root noch nicht vorbereitet")]
     [DataRow("prepare-root", "PreparingRoot", "Root noch nicht vorbereitet")]
-    [DataRow("file /boot/ProjektZeh.elf", "CopyingFiles", "Bootdateien unvollstaendig")]
+    [DataRow("file /boot/kernel-a.elf", "CopyingFiles", "Bootdateien unvollstaendig")]
     [DataRow("file /boot/limine/limine.conf", "WritingBootConfig", "Bootdateien unvollstaendig")]
     [DataRow("write-marker", "WritingMarker", "Installationsmarker eventuell bereits geschrieben")]
     public void Job_FailureInStage_AbortsWithoutMarkerAndNamesState(string failingCall, string stage, string missing)

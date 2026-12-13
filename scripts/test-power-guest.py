@@ -474,6 +474,38 @@ def launch(guest: Guest, name: str) -> None:
     guest.qmp.tap("ret")
 
 
+# Limine-Menue im Standardthema: Titelzeile oben in VGA-Cyan, Countdown-Zeile unten in VGA-Gruen (Probe K1c unter OVMF/KVM,
+# 1280x800). OVMF und der ZehOS-Start zeigen diese Farben in den Randstreifen nicht.
+LIMINE_TITLE, LIMINE_COUNTDOWN = (0, 170, 170), (0, 170, 0)
+
+
+def limine_menu_visible(qmp, run: Path) -> bool:
+    ppm = run / "limine-probe.ppm"
+    qmp.command("screendump", {"filename": str(ppm)})
+    time.sleep(0.05)
+    _, size, _, pixels = ppm.read_bytes().split(b"\n", 3)
+    ppm.unlink()
+    width, height = map(int, size.split())
+
+    def count(rows: range, color: tuple[int, int, int]) -> int:
+        band = pixels[rows.start * width * 3:rows.stop * width * 3]
+        wanted = bytes(color)
+        return sum(1 for i in range(0, len(band) - 2, 3) if band[i:i + 3] == wanted)
+
+    return count(range(0, min(40, height)), LIMINE_TITLE) >= 100 and \
+        count(range(max(0, height - 24), height), LIMINE_COUNTDOWN) >= 100
+
+
+def wait_limine_menu(qmp, run: Path, timeout: float) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if limine_menu_visible(qmp, run):
+            return
+        time.sleep(0.2)
+    qmp.shot(run / "kein-limine-menue.png")
+    raise RuntimeError(f"Limine-Menue nach {timeout:.0f} s nicht erkannt (Bild {run / 'kein-limine-menue.png'})")
+
+
 # Testbuilds haengen eine Kennzeichnung an, etwa " [UPDATE-TESTSCHLUESSEL]".
 BOOT_VERSION = re.compile(r"Boot: ZehOS (\S+)(?: \[[^\]]*\])? startet\.")
 
@@ -537,22 +569,24 @@ def run_update(args, case: Path, spec: dict) -> None:
         guest.kill()
     root_checks(image, case, spec, written)
     esp = extract_sparse(image, find_partition(image, ESP_TYPE), case / "esp-update.img")
-    for name, expected, label in (("/boot/ProjektZeh.elf", hash_b, "B"), ("/boot/ProjektZeh.elf.bak", hash_a, "A")):
+    # K1c: Nach dem Update aus Platz A liegt der neue Kernel in Platz B, der alte bleibt in Platz A.
+    for name, expected, label in (("/boot/kernel-b.elf", hash_b, "B"), ("/boot/kernel-a.elf", hash_a, "A")):
         actual = esp_sha256(esp, name)
         if actual != expected:
             raise RuntimeError(f"{name} auf der ESP ist nicht Kernel {label} ({actual[:12]} statt {expected[:12]})")
         print(f"  ESP {name} = Kernel {label}", flush=True)
 
-    # Rueckfall: im Limine-Menue den Eintrag der vorherigen Version waehlen. Jeder Tastendruck haelt den Zeitablauf an;
-    # Tasten vor dem Menue (OVMF) gehen verloren, deshalb ab dem Start mehrfach. Limine liest die Pfeiltasten ueber
+    # Rueckfall: Nach dem Update ist Platz B (zweiter Eintrag) der Standard; genau einmal "Pfeil hoch" waehlt Platz A.
+    # Limine springt am Listenende um (VMware-Lauf 7. Dezember), deshalb erst senden, wenn das Menue sichtbar ist; Tasten
+    # vor dem Menue (OVMF) gingen verloren. Jeder Tastendruck haelt den Zeitablauf an. Limine liest die Pfeiltasten ueber
     # UEFI ConIn nur mit gehaltener Taste (send-key mit hold-time); ein kurzes input-send-event kommt nicht an.
     run = storage.new_work_dir(case / "rueckfall")
     guest = Guest(args, run, [image], args.iso_normal, from_disk=True, reboot_exits=False)
     try:
         qmp = tools.Qmp(guest.port)
-        for _ in range(16):
-            qmp.command("send-key", {"keys": [{"type": "qcode", "data": "down"}], "hold-time": 150})
-            time.sleep(0.2)
+        wait_limine_menu(qmp, run, timeout=60)
+        qmp.command("send-key", {"keys": [{"type": "qcode", "data": "up"}], "hold-time": 150})
+        time.sleep(0.5)
         qmp.shot(run / "limine-auswahl.png")
         print(f"BILD {spec['id']} Limine-Auswahl vor Enter: Sichtpruefung {run / 'limine-auswahl.png'}", flush=True)
         time.sleep(1)  # direkt nach den Pfeiltasten startete Limine im Lauf den Standardeintrag
@@ -562,10 +596,8 @@ def run_update(args, case: Path, spec: dict) -> None:
         guest.qmp = qmp
         guest.ready(args.timeout, extra=ROOT_READY)
         fallback = booted_version(guest, 0)
-        # Der Rueckfalleintrag startet mit 1024x768 (limine.conf des Installers), der Standardeintrag mit 1920x1080.
-        width, height = guest.qmp.shot(run / "rueckfall-gestartet.png")
-        if (width, height) != (1024, 768):
-            raise RuntimeError(f"Rueckfallstart mit {width}x{height}, erwartet 1024x768 (Eintrag 'vorherige Version')")
+        # K1c: Beide Eintraege starten mit 1920x1080; welcher Platz lief, belegt allein die Version.
+        guest.qmp.shot(run / "rueckfall-gestartet.png")
         if fallback != version_a:
             raise RuntimeError(f"Rueckfalleintrag startet {fallback}, erwartet {version_a}")
         print(f"  Rueckfalleintrag startet {fallback} (Kernel A)", flush=True)
@@ -591,7 +623,7 @@ def main() -> int:
                              "-p:ZehOSPackageKeyPath des Payloads")
     parser.add_argument("--update-dir", type=Path,
                         help="P5: Ordner mit update-manifest.txt, update-manifest.sig und Kernel B (Update-Testschluessel)")
-    parser.add_argument("--kernel-a", type=Path, help="P5: ELF des installierten Kernels A (Vergleich mit .bak)")
+    parser.add_argument("--kernel-a", type=Path, help="P5: ELF des installierten Kernels A (Vergleich mit kernel-a.elf nach dem Update)")
     parser.add_argument("--ovmf-code", type=Path)
     parser.add_argument("--ovmf-vars", type=Path)
     parser.add_argument("--accel", choices=["tcg", "kvm"], default="kvm")
