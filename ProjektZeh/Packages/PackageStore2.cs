@@ -506,16 +506,7 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
         var unreadable = RequireReadableByOtherSlot(manifests);
         if (unreadable != null) return unreadable;
         // P0c-B: Nicht lesbare aktive Pakete (neueres Format) bleiben unveraendert, ausser pkg remove nennt sie ausdruecklich.
-        var written = new List<ActiveLine>(lines);
-        foreach (var line in active)
-        {
-            if (Array.Exists(lines, kept => kept.Id == line.Id) || dropUnreadable?.Contains(line.Id) == true) continue;
-            long ignored = 0;
-            var probe = Load(VersionDirectory(line.Id, line.Version), line.Id, line.Version, line.Sha256, ref ignored);
-            if (!probe.IsOK() && IsNewerFormatFailure(probe.Status)) written.Add(line);
-        }
-        written.Sort(static (left, right) => string.CompareOrdinal(left.Id, right.Id));
-        byte[] text = Format([.. written]);
+        byte[] text = Format(WithUnreadable(lines, active, dropUnreadable));
         // P4a: Den bisherigen Stand merken, bevor er ersetzt wird; nur wenn er lesbar war, als Datei vorlag und sich aendert.
         if (keepPrevious && current.IsOK() && StorageLock.Run(() => File.Exists(ActivePath)))
         {
@@ -592,6 +583,21 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
         finally { End(); }
     }
 
+    /// <summary>P0c-B: haengt aus <paramref name="active"/> die nicht lesbaren Pakete (neueres Format) an, die <paramref name="lines"/> nicht ersetzt und die nicht entfernt werden.</summary>
+    private ActiveLine[] WithUnreadable(ActiveLine[] lines, ActiveLine[] active, IReadOnlySet<string>? drop)
+    {
+        var written = new List<ActiveLine>(lines);
+        foreach (var line in active)
+        {
+            if (Array.Exists(lines, kept => kept.Id == line.Id) || drop?.Contains(line.Id) == true) continue;
+            long ignored = 0;
+            var probe = Load(VersionDirectory(line.Id, line.Version), line.Id, line.Version, line.Sha256, ref ignored);
+            if (!probe.IsOK() && IsNewerFormatFailure(probe.Status)) written.Add(line);
+        }
+        written.Sort(static (left, right) => string.CompareOrdinal(left.Id, right.Id));
+        return [.. written];
+    }
+
     private ResultErr RollbackBegun(CancellationToken cancellation)
     {
         using var writer = BeginWrite();
@@ -603,8 +609,9 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
         });
         var target = ReadPreviousLines();
         if (!target.IsOK()) return target.Status;
-        byte[] text = Format(target.Value!);
         var current = ReadLines();
+        // P0c-B: ein nicht lesbares aktives Paket entfernt nur pkg remove, auch der Rueckfall laesst es stehen.
+        byte[] text = Format(WithUnreadable(target.Value!, current.IsOK() ? current.Value! : [], null));
         if (current.IsOK() && Format(current.Value!).AsSpan().SequenceEqual(text))
             return ResultErr.CreateFailure(ResultCode.Failure, NoPreviousMessage);
         var manifests = new PackageManifest2[target.Value!.Length];

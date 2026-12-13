@@ -1259,6 +1259,19 @@ public sealed class PackageStore2Tests
     }
 
     [TestMethod]
+    public void RollbackKeepsNewerFormatPackage()
+    {
+        var store = Store(keep: true);
+        Install(store, MuslR1);
+        Install(store, MuslR2, Future);
+        MakeNewerFormat(Future);
+        var rolled = store.Rollback(CancellationToken.None);
+        Assert.IsTrue(rolled.IsOK(), rolled.Message);
+        Assert.AreEqual(1, store.ReadActiveAll().Value!.Unreadable.Length);
+        Assert.AreEqual("musl 1.2.5-r1 requested", Describe(store));
+    }
+
+    [TestMethod]
     public void ServiceListsRemovesAndKeepsNewerFormatPackage()
     {
         var store = StoreWithFuture();
