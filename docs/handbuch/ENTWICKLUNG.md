@@ -107,6 +107,9 @@ Der Kernel liest die Limine-Kommandozeile (`cmdline:` in `boot/limine/limine.con
 | --- | --- |
 | `zehos.cpus=<n>` (n ≥ 1) | begrenzt die CPUs für den Wasm-Worker und den Wasm-Netzwerk-Worker auf Indizes kleiner als n |
 | `zehos.smt=off` | beschränkt die Wasm-Worker bei gemessener Topologie auf den jeweils ersten logischen Prozessor je Kern |
+| `zehos.cpu0=aus` | hält CPU 0 frei von Linux-Programmen (Stand vor #1173); `zehos.cpu0=programme` ist die Vorgabe |
+
+**CPU 0 und Programme (#1173).** Bleibt nur eine Worker-CPU außer CPU 0 (zwei CPUs, `zehos.cpus=2`, oder `zehos.smt=off` auf zwei Kernen), rechnen Linux-Programme wie Ladybird auch auf CPU 0. Oberfläche, Hauptschleife und Worker bleiben auf der Worker-CPU, die Eingabe-Interrupts auf CPU 0 (E7-A); die Dienstthreads, die Cosmos an CPU 0 bindet (Treiberarbeiter, Alarm, Finalizer), laufen dann in Klasse Interaktiv vor den Programmen. Mit drei und mehr CPUs und mit `zehos.linuxsmp=0` ändert sich nichts. Die Bootzeile meldet die Lage, zum Beispiel `Oberfläche und Worker auf CPU 1, Programme auf CPU 0,1`.
 
 Der Boot setzt als Erstes die Affinität des Hauptthreads und die Standardaffinität neuer Threads auf CPU 0, bevor ein Thread startet. Die beiden Wasm-Worker wechseln anschließend auf die erlaubten Online-CPUs ab Index 1. Ist keine solche CPU verfügbar oder läuft der Recovery-Build, bleiben sie auf CPU 0. Für einen Versuch die Zeile `cmdline: zehos.cpus=1` unter `path:` in die `limine.conf` einer Kopie des ISO schreiben (`xorriso -dev kopie.iso -boot_image any keep -map limine.conf /boot/limine/limine.conf -commit`).
 

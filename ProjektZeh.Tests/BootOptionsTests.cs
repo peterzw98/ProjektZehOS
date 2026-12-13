@@ -59,4 +59,32 @@ public sealed class BootOptionsTests
     [DataRow("zehos.tlbtimeout=")]
     [DataRow("zehos.tlbtimeout=5s")]
     public void Parse_InvalidTlbTimeout_IsNull(string line) => Assert.IsNull(BootOptions.Parse(line).TlbTimeoutMs);
+
+    [TestMethod]
+    [DataRow(null, false)]
+    [DataRow("", false)]
+    [DataRow("zehos.cpus=2", false)]
+    [DataRow("zehos.cpu0=aus", true)]
+    [DataRow("zehos.cpu0=programme", false)]
+    [DataRow("zehos.cpu0=Aus", false)]
+    [DataRow("zehos.cpu0=alles", false)]
+    [DataRow("zehos.cpu0=aus zehos.cpu0=x", true)]
+    [DataRow("zehos.cpu0=aus zehos.cpu0=programme", false)]
+    [DataRow("zehos.cpu0=programme zehos.cpu0=aus", true)]
+    public void Parse_Cpu0Reserved(string? line, bool expected) => Assert.AreEqual(expected, BootOptions.Parse(line).Cpu0Reserved);
+
+    [TestMethod]
+    public void Default_ProgramsOnCpu0() => Assert.IsFalse(default(BootOptions).Cpu0Reserved);
+
+    [TestMethod]
+    // Eine Worker-CPU, die nicht CPU 0 ist (smp2, zehos.cpus=2, smt=off auf zwei Kernen): Programme rechnen auf CPU 0 mit.
+    [DataRow("", 1, false, true)]
+    [DataRow("zehos.cpu0=aus", 1, false, false)]
+    // Eine CPU oder zehos.cpus=1: CPU 0 ist schon die Worker-CPU.
+    [DataRow("", 1, true, false)]
+    // Drei und mehr CPUs: CPU 0 bleibt den Interrupts und Diensten (E7-A), gemessen ist nur smp2.
+    [DataRow("", 3, false, false)]
+    [DataRow("", 7, false, false)]
+    public void ProgramsOnCpu0(string line, int workerCount, bool workersContainCpu0, bool expected) =>
+        Assert.AreEqual(expected, BootOptions.Parse(line).ProgramsOnCpu0(workerCount, workersContainCpu0));
 }

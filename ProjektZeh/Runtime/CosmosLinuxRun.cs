@@ -1899,6 +1899,14 @@ internal static unsafe class CosmosLinuxRun
                 cpus = Cosmos.Kernel.System.Threading.CpuSet.Single(cpus.First);
                 Cosmos.Kernel.System.Threading.ThreadAffinity.Current = cpus;
             }
+            else if (linuxSmp && CosmosBootOptions.ProgramCpus != CosmosBootOptions.WorkerCpus)
+            {
+                // #1173: Bleibt nur eine Worker-CPU, rechnet der Lauf auch auf CPU 0; Kindthreads und fork erben die Menge. Mit
+                // zehos.linuxsmp=0 bleibt er auf der Worker-CPU: allein an CPU 0 gebunden, hielte der Scheduler seine Kindthreads für
+                // Dienstthreads (Klasse Interaktiv, CosmosClassScheduler.OnThreadCreate). Läufe haben eigene Threads, deshalb kein Zurücksetzen.
+                cpus = CosmosBootOptions.ProgramCpus;
+                Cosmos.Kernel.System.Threading.ThreadAffinity.Current = cpus;
+            }
 
             run.Cpus = cpus;
 
