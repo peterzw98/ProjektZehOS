@@ -39,7 +39,7 @@ Hosttests: `ProjektZeh.Tests/Processes/LinuxSyscallsTests.cs`.
 | 127 | `rt_sigpending` | V23: schreibt anhängige und blockierte Signale (Maske je Prozess); `sigsetsize` > 128 `-EINVAL`, kleiner schneidet ab, Zeiger ungültig `-EFAULT` |
 | 131 | `sigaltstack` | setzen/abfragen/abschalten; Größe < 2048 `-ENOMEM`; ohne Zustellung wirkungslos; SS_AUTODISARM wird nicht gemerkt (Abweichung) |
 | 24 | `sched_yield` | `0`, ruft vorher `Thread.Yield()` auf (gibt die CPU ab) |
-| 7 | `poll` | höchstens 1024 Einträge; offene fd melden POLLOUT, POLLIN nur eine Eingabe mit Bytes, Eingabeende oder Abbruch (sonst nie POLLIN), unbekannte fd POLLNVAL; wartet ein Eintrag auf Eingabe, wartet poll darauf in 50-ms-Scheiben (auch mit Frist -1, Abbruch beendet), warten mehrere (Pipe-Enden, V13), reihum in 10-ms-Scheiben; ohne bereite Einträge und mit Frist > 0 schläft sie die Frist über `ILinuxHost.SleepNanos` ab (ohne Host nicht); Frist -1 (unendlich) schläft nie, Ergebnis 0 |
+| 7 | `poll` | höchstens 1024 Einträge; offene fd melden POLLOUT, POLLIN nur eine Eingabe mit Bytes, Eingabeende oder Abbruch (sonst nie POLLIN), unbekannte fd POLLNVAL; wartet ein Eintrag auf Eingabe, wartet poll darauf in 50-ms-Scheiben (auch mit Frist -1, Abbruch beendet), warten mehrere, weckt seit #1173 jeder Eintrag sofort, der es kann (Pipe-Enden, verbundene Unix-Sockets, eventfd, `/dev/zehos`; ebenso bei `epoll_wait`), die übrigen (TCP nach außen, lauschende Sockets, timerfd, inotify, `/dev/dsp`, Terminal) sieht poll wie vorher nach höchstens einer 10-ms-Scheibe; kann der erste Wartende nicht wecken, gilt das für alle; ohne bereite Einträge und mit Frist > 0 schläft sie die Frist über `ILinuxHost.SleepNanos` ab (ohne Host nicht); Frist -1 (unendlich) schläft nie, Ergebnis 0 |
 | 28 | `madvise` | Hinweise 0-3, 10-17 und 19-21 liefern 0 (ohne Wirkung; Abweichung: nach `MADV_DONTFORK` kopiert `fork` den Bereich trotzdem ins Kind); `MADV_WIPEONFORK` (18) `-EINVAL` wie vor Linux 4.14, weil `fork` den Speicher kopiert und ein Erfolg Bibliotheken ihren eigenen Schutz für Zufallszustand und Schlüssel abschalten ließe; `MADV_DONTNEED`/`MADV_FREE` verwerfen den Inhalt, der Bereich liest sich danach als Nullen (V2c; bei memfd nur der Verweis, V17); Unbekanntes und unausgerichtete Adresse `-EINVAL` |
 | 202 | `futex` | mit Threads siehe V10; ohne Thread-Fähigkeit (Hosttests) wie S1, Einzelthread: WAIT/WAIT_BITSET mit abweichendem Wert `-EAGAIN`, mit Frist `-ETIMEDOUT` (ohne zu schlafen), ohne Frist `-EDEADLK` (Linux hängt; glibc bricht bei diesem unbekannten Fehler ab, musl dreht in einer Schleife); Wert wird vor der Frist gelesen: kaputte Frist bei abweichendem Wert liefert `-EAGAIN` statt `-EFAULT`/`-EINVAL` (Abweichung); WAKE* 0; CMP_REQUEUE prüft den Wert; WAKE_OP `-ENOSYS` |
 | 334 | `rseq` | `-ENOSYS` bewusst (#817): ohne Neuabgleich von `cpu_id` und Abbruch kritischer Abschnitte beim CPU-Wechsel wäre eine Registrierung falsch; glibc und musl fallen zurück. Fuzzer prüft gezielt |
@@ -111,8 +111,17 @@ Grenzen (Review V2, bewusst offen):
   Reserve bedienbar bleibt, ist nicht im Gast geprüft (kein Gastprogramm treibt Tabellen bis dorthin). Die Tabellen in die Grenze je Prozess einzurechnen
   braucht einen Cosmos-Patch.
 - Grenze je Prozess (#973, `LinuxRunLimits.ProcessMaxBytes`, Hosttests `LinuxThreadsTests` und `LinuxOomTests`): private Seiten und die Frames seiner memfds
-  zusammen höchstens die Hälfte des Speichers ohne Kernel-Reserve, mindestens 512 MiB. Das sind 512 MiB bis 1152 MiB nutzbarem Speicher (wie vor #973), 1196 MiB
-  bei 2521, 1964 MiB bei 4056 (QEMU q35 mit 4096 MiB) (gerechnet) und 2988 MiB bei 6103 (mit 6144 MiB, gemessen). Kinder erben den Wert. Ein Seitenfehler darüber endet mit SIGKILL, auch bei freiem Speicher; davor steht einmal je
+  zusammen höchstens die Hälfte des Speichers ohne Kernel-Reserve, seit #1156 darüber bis zu drei Viertel, solange 768 MiB für alles andere bleiben, mindestens
+  512 MiB. Das sind (gerechnet) 512 MiB bis 1152 MiB nutzbarem Speicher (wie vor #973), die Hälfte bis 1536 MiB, dann 768 MiB weniger als der nutzbare Speicher
+  und ab 3072 MiB drei Viertel: 1625 MiB bei 2521 MiB Gesamtspeicher und 2925 MiB bei 4028 (VM mit 4 GiB; bis #1156 1950). Anlass: Mit YouTube erreichte WebContent dort nach etwa
+  7 Minuten 1948 MiB, während 1482 MiB frei waren (Zeile `LINUXRUN LIMIT` im `serial.log` aus Peters VM, VMware, 4 GiB, 10. Dezember 2026; im Auftrag zu #1156 genannt,
+  das Protokoll liegt nicht im Repository). Die höhere Grenze schiebt das Ende nur hinaus, wenn der Prozess weiter wächst.
+  Geprüft mit Ladybird 0.0.0-r6 (10. Dezember 2026, QEMU/KVM, 4 vCPUs, 4096 MiB, Grenze 2945 MiB, ein Gast ohne Neustart dazwischen): Eine Testseite, die Speicher
+  belegt, erreichte die Grenze fünfmal (viermal mit Blöcken von 16 MiB, einmal mit Blöcken von 3000 Byte), dabei waren noch 175 bis 736 MiB frei. Jedes Mal endete nur dieser
+  WebContent. Zweimal hielt daneben ein anderer Tab 2055 MiB: Der freie Speicher fiel auf die Reserve von 128 MiB, der Kernel beendete den zu diesem Zeitpunkt größeren Tab, der
+  wachsende lief bis zu seiner Grenze weiter. Kein Kernelhalt und keine `OutOfMemoryException` im Protokoll; ein Tab mit einer anderen Adresse, der Browser, YouTube (Startseite)
+  und der Desktop liefen danach weiter. Tabs derselben Adresse können sich einen WebContent teilen und enden dann gemeinsam (einmal gesehen). Nicht geprüft: VMware und
+  Wachstum durch Videos bis an die Grenze. Kinder erben den Wert. Ein Seitenfehler darüber endet mit SIGKILL, auch bei freiem Speicher; davor steht einmal je
   Prozess `LINUXRUN LIMIT pid …` mit Prozess, privaten Seiten, memfd-Frames, Grenze und freiem Speicher im seriellen Protokoll. Liegt der Prozess selbst darunter, nennt die
   Zeile den Erzeuger einer fremden memfd als Grund; die Zahlen bleiben die des Anforderers. Schreibt der Kernel in
   einem Aufruf in eine neue Seite, bekommt das Programm an der Grenze stattdessen `-EFAULT`, ohne diese Zeile.
@@ -830,7 +839,7 @@ Plattformunabhängig in `ProjektZeh/Processes/Syscalls/LinuxFileLocks.cs` (Tabel
 - **chmod, link:** siehe Tabelle der Dateiaufrufe (V2): `chmod` ohne Wirkung auf FAT, `link` `-EPERM` wie vfat (fontconfig fällt für seine Sperrdatei auf `mkdir` zurück).
 - **HOME:** `CosmosLinuxRun.Environment` setzt `HOME=/` (Prozesswurzel); `experiments/LinuxAbi/run-linux.py` und `expected/s1/args_env_auxv.txt` mit derselben Umgebung.
 - **Umgebung (V37):** Standardwerte in `ProjektZeh/Processes/LinuxRunEnvironment.cs`: `ZEHOS_ABI=1 LANG=C PATH=/usr/bin:/bin HOME=/ TMPDIR=/tmp
-  XDG_RUNTIME_DIR=/tmp/xdg-runtime XDG_CACHE_HOME=/.cache`. Vor dem Start legt `run` `/tmp` (0777, kein Sticky-Bit), `/tmp/xdg-runtime` (0700) und `/.cache`
+  XDG_RUNTIME_DIR=/tmp/xdg-runtime XDG_CACHE_HOME=/.cache TZ=Europe/Berlin` (`TZ` seit #1156, die feste Zone der Desktopuhr aus `LocalTime.ZoneId`; wirkt nur in Programmen mit eigenen Zonendaten wie ICU, musl bleibt ohne `/usr/share/zoneinfo` bei UTC). Vor dem Start legt `run` `/tmp` (0777, kein Sticky-Bit), `/tmp/xdg-runtime` (0700) und `/.cache`
   (0755) in der Prozesswurzel an, aber nur für Variablen mit Standardwert; scheitert ein `mkdir` außer mit `EEXIST`, gibt `run` nur eine Warnung aus und startet trotzdem. `run NAME=WERT ... <datei>` ersetzt oder ergänzt Einträge wie `env` (Name
   `[A-Za-z_][A-Za-z0-9_]*`, sonst ist das Wort das Programm, etwa `./a=b`); kein Entfernen (`env -u`). Grenzen: 32 Zuweisungen, je 4096 Bytes, ganze Umgebung
   32 KiB, kein NUL; sonst `run:` mit Fehler und ohne Start.

@@ -77,7 +77,7 @@ die Stelle im PR.
 
 ### 1. `DropPrevious` (`ProjektZeh/Packages/PackageStore2.cs`)
 
-Füge direkt **vor** dem Dokumentationskommentar der Methode `Reconcile` (er beginnt mit `/// Beim Einbinden und nach dem Wechsel`; steht dort
+Füge direkt **vor** der Zeile `/// <summary>` des Dokumentationskommentars der Methode `Reconcile` (der Kommentar beginnt mit `/// Beim Einbinden und nach dem Wechsel`; steht dort
 schon `Rollback` aus P4a davor, dann vor dem Kommentar von `Rollback`) ein:
 
 ```csharp
@@ -129,9 +129,9 @@ durch
         if (!space.IsOK())
         {
             // P2d: Der fruehere Stand (pkg rollback) belegt Platz. Reicht es sonst nicht, wird er verworfen und neu gerechnet.
-            Step("frueheren Stand verwerfen");
             var dropped = store.DropPrevious();
             if (!dropped.IsOK() || !dropped.Value) return ResultObjectFactory.CreateFailure<PackageChange2>(space);
+            Step("frueheren Stand verwerfen"); // erst jetzt: ohne früheren Stand läuft der Schritt nicht (Tabelle oben)
             progress?.Invoke(new PackageProgress("Platz schaffen", "frueherer Paketstand verworfen", 0, 0));
             CollectBegun();
             space = CheckSpace(entries);

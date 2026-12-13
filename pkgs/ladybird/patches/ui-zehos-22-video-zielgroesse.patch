@@ -1,0 +1,650 @@
+diff --git a/Libraries/LibGfx/PlaneScaler.h b/Libraries/LibGfx/PlaneScaler.h
+new file mode 100644
+index 00000000..e27f04d8
+--- /dev/null
++++ b/Libraries/LibGfx/PlaneScaler.h
+@@ -0,0 +1,170 @@
++/*
++ * Copyright (c) 2026, the ZehOS developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++#pragma once
++
++#include <math.h>
++#include <stddef.h>
++#include <stdint.h>
++#include <string.h>
++#include <vector>
++
++#if defined(__SSSE3__)
++#    include <tmmintrin.h>
++#endif
++
++namespace Gfx {
++
++// ZehOS patch ui-zehos-22: skaliert eine 8-Bit-Ebene bilinear, fuer Videobilder ohne GPU. Abgetastet wird wie in Skia
++// (Pixelmitten, Rand wiederholt), die Gewichte haben 7 Bit. Nur Standardbibliothek, damit der Vergleichstest die Datei allein bauen kann.
++class PlaneScaler {
++public:
++    // Die Mitte des Zielpixels t liegt in der Quelle bei (t + 0.5) * step + offset.
++    struct Axis {
++        double step;
++        double offset;
++    };
++
++    PlaneScaler(int source_width, int source_height, int target_width, Axis horizontal, Axis vertical)
++        : m_source_width(source_width)
++        , m_source_height(source_height)
++        , m_target_width(target_width)
++        , m_vertical(vertical)
++        , m_columns(static_cast<size_t>(target_width))
++        , m_row(static_cast<size_t>(source_width) + 32)
++    {
++        for (int x = 0; x < target_width; ++x)
++            m_columns[x] = sample_at(x, source_width, horizontal);
++#if defined(__SSSE3__)
++        // Je acht Zielpixel eine Mischmaske. Sie gilt nur, wenn alle Quellpixel der Gruppe in 16 Byte liegen (bis rund 2:1).
++        m_groups.reserve(static_cast<size_t>(target_width) / 8);
++        for (int x = 0; x + 8 <= target_width; x += 8) {
++            Group group {};
++            group.base = m_columns[x].first;
++            if (m_columns[x + 7].second - group.base > 15) {
++                m_groups.clear();
++                break;
++            }
++            for (int i = 0; i < 8; ++i) {
++                auto const& column = m_columns[x + i];
++                group.shuffle[2 * i] = static_cast<uint8_t>(column.first - group.base);
++                group.shuffle[2 * i + 1] = static_cast<uint8_t>(column.second - group.base);
++                group.weights[2 * i] = static_cast<uint8_t>(128 - column.weight);
++                group.weights[2 * i + 1] = column.weight;
++            }
++            m_groups.push_back(group);
++        }
++#endif
++    }
++
++    // Schreibt row_count Zielzeilen ab first_row; target zeigt auf die erste davon.
++    void scale_rows(uint8_t const* source, size_t source_stride, uint8_t* target, size_t target_stride, int first_row, int row_count)
++    {
++        for (int y = 0; y < row_count; ++y) {
++            auto sample = sample_at(first_row + y, m_source_height, m_vertical);
++            auto const* top = source + static_cast<size_t>(sample.first) * source_stride;
++            auto const* bottom = source + static_cast<size_t>(sample.second) * source_stride;
++            // Die Zeile hat 32 Byte Reserve, damit die 16-Byte-Zugriffe am rechten Rand im Puffer bleiben.
++            blend_rows(top, bottom, sample.weight);
++            blend_columns(target + static_cast<size_t>(y) * target_stride);
++        }
++    }
++
++private:
++    struct Sample {
++        int first;
++        int second;
++        uint8_t weight; // Anteil von second in 1/128, hoechstens 127
++    };
++
++#if defined(__SSSE3__)
++    struct Group {
++        alignas(16) uint8_t shuffle[16];
++        alignas(16) uint8_t weights[16];
++        int base;
++    };
++#endif
++
++    static Sample sample_at(int target, int source_size, Axis axis)
++    {
++        auto position = (target + 0.5) * axis.step + axis.offset - 0.5;
++        auto fixed = static_cast<int64_t>(floor(position * 128 + 0.5));
++        auto first = static_cast<int>(fixed >> 7);
++        auto weight = static_cast<uint8_t>(fixed & 127);
++        if (first < 0)
++            return { 0, 0, 0 };
++        if (first >= source_size - 1)
++            return { source_size - 1, source_size - 1, 0 };
++        return { first, first + 1, weight };
++    }
++
++    static uint8_t blend(uint8_t a, uint8_t b, uint8_t weight)
++    {
++        return static_cast<uint8_t>((a * (128 - weight) + b * weight + 64) >> 7);
++    }
++
++#if defined(__SSSE3__)
++    // pmaddubsw braucht einen Faktor mit Vorzeichen: die Pixel um 128 verschieben, dann passt die Summe (Gewichte zusammen 128) in 16 Bit.
++    static __m128i weigh(__m128i pairs, __m128i weights)
++    {
++        auto shifted = _mm_xor_si128(pairs, _mm_set1_epi8(static_cast<char>(0x80)));
++        auto sum = _mm_maddubs_epi16(weights, shifted);
++        return _mm_add_epi16(_mm_srai_epi16(_mm_add_epi16(sum, _mm_set1_epi16(64)), 7), _mm_set1_epi16(128));
++    }
++#endif
++
++    void blend_rows(uint8_t const* top, uint8_t const* bottom, uint8_t weight)
++    {
++        if (weight == 0) {
++            memcpy(m_row.data(), top, static_cast<size_t>(m_source_width));
++            return;
++        }
++        int x = 0;
++#if defined(__SSSE3__)
++        auto weights = _mm_set1_epi16(static_cast<short>((weight << 8) | (128 - weight)));
++        for (; x + 16 <= m_source_width; x += 16) {
++            auto a = _mm_loadu_si128(reinterpret_cast<__m128i const*>(top + x));
++            auto b = _mm_loadu_si128(reinterpret_cast<__m128i const*>(bottom + x));
++            auto low = weigh(_mm_unpacklo_epi8(a, b), weights);
++            auto high = weigh(_mm_unpackhi_epi8(a, b), weights);
++            _mm_storeu_si128(reinterpret_cast<__m128i*>(m_row.data() + x), _mm_packus_epi16(low, high));
++        }
++#endif
++        for (; x < m_source_width; ++x)
++            m_row[x] = blend(top[x], bottom[x], weight);
++    }
++
++    void blend_columns(uint8_t* target) const
++    {
++        auto const* row = m_row.data();
++        int x = 0;
++#if defined(__SSSE3__)
++        for (auto const& group : m_groups) {
++            auto pixels = _mm_loadu_si128(reinterpret_cast<__m128i const*>(row + group.base));
++            auto pairs = _mm_shuffle_epi8(pixels, _mm_load_si128(reinterpret_cast<__m128i const*>(group.shuffle)));
++            auto values = weigh(pairs, _mm_load_si128(reinterpret_cast<__m128i const*>(group.weights)));
++            _mm_storel_epi64(reinterpret_cast<__m128i*>(target + x), _mm_packus_epi16(values, values));
++            x += 8;
++        }
++#endif
++        for (; x < m_target_width; ++x) {
++            auto const& column = m_columns[x];
++            target[x] = blend(row[column.first], row[column.second], column.weight);
++        }
++    }
++
++    int m_source_width;
++    int m_source_height;
++    int m_target_width;
++    Axis m_vertical;
++    std::vector<Sample> m_columns;
++#if defined(__SSSE3__)
++    std::vector<Group> m_groups;
++#endif
++    std::vector<uint8_t> m_row;
++};
++
++}
+diff --git a/Libraries/LibGfx/Rust/src/yuv.rs b/Libraries/LibGfx/Rust/src/yuv.rs
+index bad34c08..9b00a2d6 100644
+--- a/Libraries/LibGfx/Rust/src/yuv.rs
++++ b/Libraries/LibGfx/Rust/src/yuv.rs
+@@ -96,6 +96,54 @@ pub unsafe extern "C" fn yuv_u8_to_rgba(
+     result.is_ok()
+ }
+ 
++/// # Safety
++/// All plane pointers must be valid for the specified dimensions and strides.
++/// `dst` must point to a buffer of at least `dst_stride * height` bytes.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn yuv_u8_to_bgra(
++    y_plane: *const u8,
++    y_stride: u32,
++    u_plane: *const u8,
++    u_stride: u32,
++    v_plane: *const u8,
++    v_stride: u32,
++    width: u32,
++    height: u32,
++    subsampling_x: bool,
++    subsampling_y: bool,
++    dst: *mut u8,
++    dst_stride: u32,
++    range: YUVRange,
++    matrix: YUVMatrix,
++) -> bool {
++    let y_len = y_stride as usize * height as usize;
++    let uv_height = if subsampling_y { height.div_ceil(2) } else { height } as usize;
++    let uv_len = u_stride as usize * uv_height;
++
++    let planar_image = YuvPlanarImage {
++        y_plane: unsafe { ak::slice_from_raw_parts(y_plane, y_len) },
++        y_stride,
++        u_plane: unsafe { ak::slice_from_raw_parts(u_plane, uv_len) },
++        u_stride,
++        v_plane: unsafe { ak::slice_from_raw_parts(v_plane, uv_len) },
++        v_stride,
++        width,
++        height,
++    };
++
++    let dst_len = dst_stride as usize * height as usize;
++    let dst_slice = unsafe { ak::slice_from_raw_parts_mut(dst, dst_len) };
++
++    let result = match (subsampling_x, subsampling_y) {
++        (true, true) => yuv::yuv420_to_bgra(&planar_image, dst_slice, dst_stride, range.into(), matrix.into()),
++        (true, false) => yuv::yuv422_to_bgra(&planar_image, dst_slice, dst_stride, range.into(), matrix.into()),
++        (false, true) => return false,
++        (false, false) => yuv::yuv444_to_bgra(&planar_image, dst_slice, dst_stride, range.into(), matrix.into()),
++    };
++
++    result.is_ok()
++}
++
+ /// # Safety
+ /// All plane pointers must be valid for the specified dimensions and strides.
+ /// `dst` must point to a buffer of at least `dst_stride * height` bytes.
+diff --git a/Libraries/LibGfx/YUVData.cpp b/Libraries/LibGfx/YUVData.cpp
+index 34203009..279e3fe1 100644
+--- a/Libraries/LibGfx/YUVData.cpp
++++ b/Libraries/LibGfx/YUVData.cpp
+@@ -4,8 +4,10 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ 
++#include <AK/ByteBuffer.h>
+ #include <AK/Checked.h>
+ #include <LibGfx/Bitmap.h>
++#include <LibGfx/PlaneScaler.h>
+ #include <LibGfx/YUVData.h>
+ #include <RustFFI.h>
+ 
+@@ -188,6 +190,70 @@ ErrorOr<NonnullRefPtr<Bitmap>> YUVData::to_bitmap() const
+     return bitmap;
+ }
+ 
++bool YUVData::can_convert_to_scaled_bitmap() const
++{
++    if (m_bit_depth != 8 || m_cicp.matrix_coefficients() == Media::MatrixCoefficients::Identity)
++        return false;
++    return m_subsampling.x() || !m_subsampling.y();
++}
++
++ErrorOr<NonnullRefPtr<Bitmap>> YUVData::to_scaled_bitmap(IntSize visible_size, IntSize target_size, FloatRect const& frame_rect) const
++{
++    VERIFY(can_convert_to_scaled_bitmap());
++    VERIFY(!visible_size.is_empty() && visible_size.width() <= m_size.width() && visible_size.height() <= m_size.height());
++    VERIFY(!target_size.is_empty() && !frame_rect.is_empty());
++
++    auto bitmap = TRY(Bitmap::create(BitmapFormat::BGRx8888, AlphaType::Premultiplied, target_size));
++    auto* dst = bitmap->scanline_u8(0);
++    auto dst_stride = static_cast<u32>(bitmap->pitch());
++    auto range = m_cicp.video_full_range_flag() == Media::VideoFullRangeFlag::Full ? FFI::YUVRange::Full : FFI::YUVRange::Limited;
++    auto matrix = yuv_matrix_for_cicp(m_cicp);
++
++    auto y_stride = static_cast<size_t>(m_size.width());
++    auto uv_stride = static_cast<size_t>(m_subsampling.subsampled_size(m_size).width());
++    auto width = target_size.width();
++    auto height = target_size.height();
++
++    if (visible_size == target_size && frame_rect == FloatRect { { 0, 0 }, target_size.to_type<float>() }) {
++        if (!FFI::yuv_u8_to_bgra(
++                m_y_data.data(), y_stride, m_u_data.data(), uv_stride, m_v_data.data(), uv_stride,
++                width, height, m_subsampling.x(), m_subsampling.y(), dst, dst_stride, range, matrix))
++            return Error::from_string_literal("YUV-to-RGB conversion failed");
++        return bitmap;
++    }
++
++    auto axis = [](int source_size, bool subsampled, float start, float length) {
++        auto step = static_cast<double>(source_size) / length / (subsampled ? 2 : 1);
++        return PlaneScaler::Axis { step, -start * step };
++    };
++    auto uv_size = m_subsampling.subsampled_size(visible_size);
++    PlaneScaler y_scaler { visible_size.width(), visible_size.height(), width,
++        axis(visible_size.width(), false, frame_rect.x(), frame_rect.width()), axis(visible_size.height(), false, frame_rect.y(), frame_rect.height()) };
++    PlaneScaler uv_scaler { uv_size.width(), uv_size.height(), width,
++        axis(visible_size.width(), m_subsampling.x(), frame_rect.x(), frame_rect.width()), axis(visible_size.height(), m_subsampling.y(), frame_rect.y(), frame_rect.height()) };
++
++    // In Streifen, damit die Zwischenebenen im Cache bleiben und kein Bild lang eigene Speicherseiten brauchen.
++    static constexpr int strip_height = 32;
++    auto stride = static_cast<size_t>(width);
++    auto strip_size = stride * strip_height;
++    auto planes = TRY(ByteBuffer::create_uninitialized(strip_size * 3));
++    auto* y_strip = planes.data();
++    auto* u_strip = y_strip + strip_size;
++    auto* v_strip = u_strip + strip_size;
++
++    for (int row = 0; row < height; row += strip_height) {
++        auto row_count = min(strip_height, height - row);
++        y_scaler.scale_rows(m_y_data.data(), y_stride, y_strip, stride, row, row_count);
++        uv_scaler.scale_rows(m_u_data.data(), uv_stride, u_strip, stride, row, row_count);
++        uv_scaler.scale_rows(m_v_data.data(), uv_stride, v_strip, stride, row, row_count);
++        if (!FFI::yuv_u8_to_bgra(
++                y_strip, stride, u_strip, stride, v_strip, stride,
++                width, row_count, false, false, dst + static_cast<size_t>(row) * dst_stride, dst_stride, range, matrix))
++            return Error::from_string_literal("YUV-to-RGB conversion failed");
++    }
++    return bitmap;
++}
++
+ ErrorOr<NonnullRefPtr<Bitmap>> biplanar_yuv_to_bitmap(IntSize size, u8 bit_depth, Media::CodingIndependentCodePoints cicp, BiplanarYUVPlane luma, BiplanarYUVPlane chroma)
+ {
+     if (cicp.matrix_coefficients() == Media::MatrixCoefficients::Identity)
+diff --git a/Libraries/LibGfx/YUVData.h b/Libraries/LibGfx/YUVData.h
+index e7251d7c..ba8e49f8 100644
+--- a/Libraries/LibGfx/YUVData.h
++++ b/Libraries/LibGfx/YUVData.h
+@@ -10,6 +10,7 @@
+ #include <AK/NonnullRefPtr.h>
+ #include <AK/Span.h>
+ #include <LibGfx/Forward.h>
++#include <LibGfx/Rect.h>
+ #include <LibGfx/Size.h>
+ #include <LibMediaCodecs/Color/CodingIndependentCodePoints.h>
+ #include <LibMediaCodecs/Subsampling.h>
+@@ -46,6 +47,11 @@ public:
+ 
+     ErrorOr<NonnullRefPtr<Bitmap>> to_bitmap() const;
+ 
++    // ZehOS patch ui-zehos-22: liefert das Bild gleich in der Groesse, in der es gezeichnet wird (BGRx). frame_rect sagt, wo der
++    // sichtbare Teil der Ebenen auf dem Ziel liegt. Skaliert werden die Ebenen, nicht die fertigen Farben.
++    bool can_convert_to_scaled_bitmap() const;
++    ErrorOr<NonnullRefPtr<Bitmap>> to_scaled_bitmap(IntSize visible_size, IntSize target_size, FloatRect const& frame_rect) const;
++
+ private:
+     YUVData(IntSize size, u8 bit_depth, Media::Subsampling, Media::CodingIndependentCodePoints, Bytes y_data, Bytes u_data, Bytes v_data);
+ 
+diff --git a/Services/Compositor/DisplayListPlayerSkia.cpp b/Services/Compositor/DisplayListPlayerSkia.cpp
+index a416e086..e82fcfd6 100644
+--- a/Services/Compositor/DisplayListPlayerSkia.cpp
++++ b/Services/Compositor/DisplayListPlayerSkia.cpp
+@@ -5,6 +5,7 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ 
++#include <AK/Math.h>
+ #include <AK/NeverDestroyed.h>
+ #include <AK/StringHash.h>
+ #include <AK/TemporaryChange.h>
+@@ -40,6 +41,7 @@
+ #include <Compositor/DisplayListRasterCache.h>
+ #include <Compositor/SkiaBackendContext.h>
+ #include <Compositor/SkiaUtils.h>
++#include <Compositor/VideoFrameSkia.h>
+ #include <LibCompositing/DisplayList/DisplayListCommand.h>
+ #include <LibGfx/Bitmap.h>
+ #include <LibGfx/ColorSpace.h>
+@@ -438,6 +440,49 @@ void DisplayListPlayerSkia::play_command(DrawCanvas const& command)
+     canvas.drawImageRect(image.get(), src_rect, dst_rect, to_skia_sampling_options(command.scaling_mode), &paint, SkCanvas::kStrict_SrcRectConstraint);
+ }
+ 
++// ZehOS patch ui-zehos-22: Ohne GPU kostet Skias bilineares Abtasten rund 20 ns je Zielpixel. Solange das Video nur verschoben und
++// gestreckt wird, skaliert es deshalb YUVData, und Skia kopiert 1:1. Liefert false, wenn der normale Weg zeichnen muss.
++static bool draw_video_frame_scaled_in_memory(SkCanvas& canvas, DisplayListRasterCache& raster_cache, DrawVideoFrame const& command, Media::VideoFrame const& frame)
++{
++    // Weit vergroesserte Videos liegen fast ganz ausserhalb der Flaeche; Skia rechnet dort nur den sichtbaren Teil.
++    static constexpr float max_target_pixels = 4096 * 2304;
++
++    if (command.scaling_mode != Gfx::ScalingMode::Bilinear && command.scaling_mode != Gfx::ScalingMode::BilinearMipmap)
++        return false;
++    auto matrix = canvas.getTotalMatrix();
++    if (!matrix.isScaleTranslate() || matrix.getScaleX() <= 0 || matrix.getScaleY() <= 0)
++        return false;
++    if (!can_scale_video_frame_in_memory(frame))
++        return false;
++
++    // Rundungsreste unter 1/256 Pixel sind nicht sichtbar, wuerden aber eine weitere Randspalte ergeben.
++    auto snapped = [](float edge) {
++        auto rounded = roundf(edge);
++        return fabsf(edge - rounded) < 1.0f / 256 ? rounded : edge;
++    };
++    auto device_rect = matrix.mapRect(to_skia_rect(command.dst_rect));
++    device_rect = SkRect::MakeLTRB(snapped(device_rect.left()), snapped(device_rect.top()), snapped(device_rect.right()), snapped(device_rect.bottom()));
++    if (!device_rect.isFinite() || device_rect.isEmpty() || device_rect.width() * device_rect.height() > max_target_pixels)
++        return false;
++    auto target_rect = device_rect.roundOut();
++    if (target_rect.width() > 16384 || target_rect.height() > 16384)
++        return false;
++
++    auto source_rect = device_rect.makeOffset(-target_rect.left(), -target_rect.top());
++    auto image = raster_cache.scaled_image_for_video_sink(command.video_sink_handle, frame,
++        { target_rect.width(), target_rect.height() },
++        { source_rect.x(), source_rect.y(), source_rect.width(), source_rect.height() });
++    if (!image)
++        return false;
++
++    SkPaint paint;
++    paint.setAntiAlias(true);
++    SkAutoCanvasRestore restore { &canvas, true };
++    canvas.resetMatrix();
++    canvas.drawImageRect(image.get(), source_rect, device_rect, SkSamplingOptions(), &paint, SkCanvas::kFast_SrcRectConstraint);
++    return true;
++}
++
+ void DisplayListPlayerSkia::play_command(DrawVideoFrame const& command)
+ {
+     if (!m_current_video_frame)
+@@ -446,6 +491,9 @@ void DisplayListPlayerSkia::play_command(DrawVideoFrame const& command)
+     if (!frame)
+         return;
+ 
++    if (!m_skia_backend_context && draw_video_frame_scaled_in_memory(surface().canvas(), raster_cache(), command, *frame))
++        return;
++
+     Gfx::IntSize visible_size;
+     auto image = raster_cache().image_for_video_sink(command.video_sink_handle, *frame, m_skia_backend_context, visible_size);
+     if (!image)
+diff --git a/Services/Compositor/DisplayListRasterCache.cpp b/Services/Compositor/DisplayListRasterCache.cpp
+index 14af8e2e..96b54140 100644
+--- a/Services/Compositor/DisplayListRasterCache.cpp
++++ b/Services/Compositor/DisplayListRasterCache.cpp
+@@ -106,6 +106,12 @@ struct DisplayListRasterCache::VideoSinkImage {
+     RefPtr<Gfx::SkiaBackendContext> skia_backend_context;
+     sk_sp<SkImage> image;
+     Gfx::IntSize visible_size;
++
++    // Das Bild in Zielgroesse besitzt seine Pixel selbst und haelt den Frame nicht.
++    u64 scaled_frame_id { 0 };
++    sk_sp<SkImage> scaled_image;
++    Gfx::IntSize scaled_target_size;
++    Gfx::FloatRect scaled_frame_rect;
+ };
+ 
+ struct DisplayListRasterCache::RepeatedTileRaster {
+@@ -325,6 +331,29 @@ sk_sp<SkImage> DisplayListRasterCache::image_for_video_sink(Media::VideoSinkHand
+     return image;
+ }
+ 
++sk_sp<SkImage> DisplayListRasterCache::scaled_image_for_video_sink(Media::VideoSinkHandle handle, Media::VideoFrame const& frame, Gfx::IntSize target_size, Gfx::FloatRect const& frame_rect)
++{
++    auto& cached_image = *m_video_sink_images.ensure(handle.value(), [] { return make<VideoSinkImage>(); });
++    if (cached_image.scaled_image && cached_image.scaled_frame_id == frame.id()
++        && cached_image.scaled_target_size == target_size && cached_image.scaled_frame_rect == frame_rect)
++        return cached_image.scaled_image;
++
++    auto image = sk_image_from_scaled_video_frame(frame, target_size, frame_rect);
++    if (!image)
++        return nullptr;
++
++    // Ein Bild in voller Groesse von einem frueheren Frame braucht niemand mehr.
++    if (cached_image.image && cached_image.frame_id != frame.id()) {
++        cached_image.image = nullptr;
++        cached_image.drawn_frame = nullptr;
++    }
++    cached_image.scaled_frame_id = frame.id();
++    cached_image.scaled_image = image;
++    cached_image.scaled_target_size = target_size;
++    cached_image.scaled_frame_rect = frame_rect;
++    return image;
++}
++
+ sk_sp<SkImage> DisplayListRasterCache::repeated_tile_raster(u64 tile_key, Gfx::IntSize tile_size, RefPtr<Gfx::SkiaBackendContext> const& skia_backend_context) const
+ {
+     auto cached_raster = m_repeated_tile_rasters.find(tile_key);
+diff --git a/Services/Compositor/DisplayListRasterCache.h b/Services/Compositor/DisplayListRasterCache.h
+index 4ee9b641..d1b07c26 100644
+--- a/Services/Compositor/DisplayListRasterCache.h
++++ b/Services/Compositor/DisplayListRasterCache.h
+@@ -89,6 +89,8 @@ public:
+     // The image of the frame that the video sink shows. The image can be larger than the frame, whose visible size is
+     // the part of it to draw.
+     sk_sp<SkImage> image_for_video_sink(Media::VideoSinkHandle, Media::VideoFrame const&, RefPtr<Gfx::SkiaBackendContext> const&, Gfx::IntSize& visible_size);
++    // ZehOS patch ui-zehos-22: dasselbe Bild schon in Zielgroesse, fuer Rechner ohne GPU. Null, wenn der Frame das nicht erlaubt.
++    sk_sp<SkImage> scaled_image_for_video_sink(Media::VideoSinkHandle, Media::VideoFrame const&, Gfx::IntSize target_size, Gfx::FloatRect const& frame_rect);
+     sk_sp<SkImage> repeated_tile_raster(u64 tile_key, Gfx::IntSize, RefPtr<Gfx::SkiaBackendContext> const&) const;
+     void add_repeated_tile_raster(u64 tile_key, Gfx::IntSize, RefPtr<Gfx::SkiaBackendContext> const&, sk_sp<SkImage>);
+     sk_sp<SkImage> vector_image_raster(Compositing::DisplayListResourceId, RefPtr<Gfx::SkiaBackendContext> const&, Gfx::IntRect visible_rect_in_recorded_space, Gfx::IntRect& raster_rect_in_recorded_space);
+diff --git a/Services/Compositor/VideoFrameSkia.cpp b/Services/Compositor/VideoFrameSkia.cpp
+index 31f8754b..6d5de614 100644
+--- a/Services/Compositor/VideoFrameSkia.cpp
++++ b/Services/Compositor/VideoFrameSkia.cpp
+@@ -378,6 +378,29 @@ sk_sp<SkImage> sk_image_from_video_frame(Media::VideoFrame const& frame, RefPtr<
+     return in_standard_dynamic_range(frame, move(image), gr_context);
+ }
+ 
++bool can_scale_video_frame_in_memory(Media::VideoFrame const& frame)
++{
++    if (frame.surface() || frame_holds_high_dynamic_range(frame))
++        return false;
++    auto yuv_data = frame.yuv_data();
++    return yuv_data.has_value() && yuv_data->can_convert_to_scaled_bitmap() && !frame.size().is_empty();
++}
++
++sk_sp<SkImage> sk_image_from_scaled_video_frame(Media::VideoFrame const& frame, Gfx::IntSize target_size, Gfx::FloatRect const& frame_rect)
++{
++    if (!can_scale_video_frame_in_memory(frame))
++        return nullptr;
++    auto yuv_data = frame.yuv_data();
++    auto visible_size = frame.size().to_type<int>();
++    visible_size = { min(visible_size.width(), yuv_data->size().width()), min(visible_size.height(), yuv_data->size().height()) };
++    auto bitmap_or_error = yuv_data->to_scaled_bitmap(visible_size, target_size, frame_rect);
++    if (bitmap_or_error.is_error()) {
++        dbgln("Could not scale video frame: {}", bitmap_or_error.release_error());
++        return nullptr;
++    }
++    return Gfx::sk_image_adopting_bitmap(bitmap_or_error.release_value(), color_space_of(frame));
++}
++
+ // Draws the frame's surface on the GPU into a fresh surface and reads its pixels back from there, in sRGB.
+ static ErrorOr<NonnullRefPtr<Gfx::Bitmap>> read_back_video_surface_through_gpu(Media::VideoFrame const& frame, RefPtr<Gfx::SkiaBackendContext> const& skia_backend_context)
+ {
+diff --git a/Services/Compositor/VideoFrameSkia.h b/Services/Compositor/VideoFrameSkia.h
+index 1e5be3e3..b0911efb 100644
+--- a/Services/Compositor/VideoFrameSkia.h
++++ b/Services/Compositor/VideoFrameSkia.h
+@@ -12,6 +12,8 @@
+ #include <LibGfx/Bitmap.h>
+ #include <LibGfx/ColorSpace.h>
+ #include <LibGfx/Forward.h>
++#include <LibGfx/Rect.h>
++#include <LibGfx/Size.h>
+ #include <LibMediaCodecs/Color/CodingIndependentCodePoints.h>
+ #include <LibMediaCodecs/Forward.h>
+ 
+@@ -41,6 +43,11 @@ void video_surface_image_will_show_new_frame(SkImage&);
+ // Makes an image of the frame's pixels, on the GPU when there is a backend context, and in memory otherwise.
+ sk_sp<SkImage> sk_image_from_video_frame(Media::VideoFrame const&, RefPtr<Gfx::SkiaBackendContext> const&);
+ 
++// ZehOS patch ui-zehos-22: macht das Bild ohne GPU gleich in Zielgroesse, damit Skia es nur noch kopiert. Null, wenn der Frame
++// diesen Weg nicht nehmen kann (Surface, HDR, mehr als 8 Bit); dann gilt sk_image_from_video_frame.
++bool can_scale_video_frame_in_memory(Media::VideoFrame const&);
++sk_sp<SkImage> sk_image_from_scaled_video_frame(Media::VideoFrame const&, Gfx::IntSize target_size, Gfx::FloatRect const& frame_rect);
++
+ // Makes an image of the frame's pixels in memory, for a canvas that draws there. The CPU converts the frame where it can
+ // read it, and the GPU, when there is one, reads back a surface that only it can read.
+ sk_sp<SkImage> sk_image_in_memory_from_video_frame(Media::VideoFrame const&, RefPtr<Gfx::SkiaBackendContext> const&);
+diff --git a/Tests/Compositor/TestYUVData.cpp b/Tests/Compositor/TestYUVData.cpp
+index d2c7f5cc..47c520c3 100644
+--- a/Tests/Compositor/TestYUVData.cpp
++++ b/Tests/Compositor/TestYUVData.cpp
+@@ -6,11 +6,15 @@
+ 
+ #include <AK/Array.h>
+ #include <AK/FixedArray.h>
++#include <AK/Math.h>
++#include <Compositor/SkiaUtils.h>
+ #include <Compositor/VideoFrameSkia.h>
+ #include <LibGfx/Bitmap.h>
+ #include <LibGfx/YUVData.h>
+ #include <LibTest/TestCase.h>
+ 
++#include <core/SkCanvas.h>
++#include <core/SkSurface.h>
+ #include <core/SkYUVAPixmaps.h>
+ 
+ struct AllocatedPlanes {
+@@ -107,3 +111,85 @@ TEST_CASE(high_bit_depth_pixmaps_expand_without_mutating_native_samples)
+             EXPECT_EQ(bitmap_after->get_pixel(x, y), bitmap_before->get_pixel(x, y));
+     }
+ }
++
++static void fill_with_smooth_picture(Gfx::YUVData& data)
++{
++    auto fill = [](Bytes plane, Gfx::IntSize size, double x_step, double y_step) {
++        for (int y = 0; y < size.height(); ++y) {
++            for (int x = 0; x < size.width(); ++x)
++                plane[static_cast<size_t>(y) * size.width() + x] = static_cast<u8>(128 + 60 * AK::sin(x * x_step) + 30 * AK::sin(y * y_step));
++        }
++    };
++    auto uv_size = data.subsampling().subsampled_size(data.size());
++    fill(data.y_data(), data.size(), 0.11, 0.07);
++    fill(data.u_data(), uv_size, 0.05, 0.03);
++    fill(data.v_data(), uv_size, 0.02, 0.06);
++}
++
++// ZehOS patch ui-zehos-22: Das gleich in Zielgroesse gerechnete Bild muss aussehen wie das, das Skia aus dem vollen Bild skaliert.
++static void expect_scaled_bitmap_matches_skia(Gfx::IntSize size, Media::Subsampling subsampling, Media::VideoFullRangeFlag range, Gfx::IntSize target_size, Gfx::FloatRect frame_rect)
++{
++    Media::CodingIndependentCodePoints cicp { Media::ColorPrimaries::BT709, Media::TransferCharacteristics::BT709, Media::MatrixCoefficients::BT709, range };
++    auto planes = MUST(allocate_yuv_data(size, 8, subsampling, cicp));
++    fill_with_smooth_picture(planes.data);
++
++    EXPECT(planes.data.can_convert_to_scaled_bitmap());
++    auto scaled = MUST(planes.data.to_scaled_bitmap(size, target_size, frame_rect));
++    EXPECT_EQ(scaled->size(), target_size);
++
++    auto expected = MUST(Gfx::Bitmap::create(Gfx::BitmapFormat::BGRA8888, Gfx::AlphaType::Premultiplied, target_size));
++    auto info = SkImageInfo::Make(target_size.width(), target_size.height(), kBGRA_8888_SkColorType, kPremul_SkAlphaType);
++    auto surface = SkSurfaces::WrapPixels(info, expected->scanline_u8(0), expected->pitch());
++    auto image = Gfx::sk_image_adopting_bitmap(MUST(planes.data.to_bitmap()), {});
++    surface->getCanvas()->drawImageRect(image.get(), SkRect::MakeIWH(size.width(), size.height()), Gfx::to_skia_rect(frame_rect),
++        SkSamplingOptions(SkFilterMode::kLinear), nullptr, SkCanvas::kStrict_SrcRectConstraint);
++
++    // Der Rand bleibt aussen vor: Dort deckt frame_rect die Pixel nur zum Teil.
++    int largest_difference = 0;
++    for (int y = 1; y < target_size.height() - 1; ++y) {
++        for (int x = 1; x < target_size.width() - 1; ++x) {
++            auto a = scaled->get_pixel(x, y);
++            auto b = expected->get_pixel(x, y);
++            largest_difference = max(largest_difference, max(abs(a.red() - b.red()), max(abs(a.green() - b.green()), abs(a.blue() - b.blue()))));
++        }
++    }
++    EXPECT(largest_difference <= 8);
++}
++
++TEST_CASE(scaled_bitmap_looks_like_the_full_bitmap_scaled_by_skia)
++{
++    for (auto subsampling : { Media::Subsampling::yuv420(), Media::Subsampling::yuv422(), Media::Subsampling::yuv444() }) {
++        for (auto range : { Media::VideoFullRangeFlag::Studio, Media::VideoFullRangeFlag::Full }) {
++            expect_scaled_bitmap_matches_skia({ 320, 180 }, subsampling, range, { 320, 180 }, { 0, 0, 320, 180 });
++            expect_scaled_bitmap_matches_skia({ 320, 180 }, subsampling, range, { 213, 120 }, { 0, 0, 213, 120 });
++            expect_scaled_bitmap_matches_skia({ 320, 180 }, subsampling, range, { 480, 270 }, { 0, 0, 480, 270 });
++            expect_scaled_bitmap_matches_skia({ 320, 180 }, subsampling, range, { 101, 57 }, { 0, 0, 101, 57 });
++            expect_scaled_bitmap_matches_skia({ 321, 181 }, subsampling, range, { 214, 122 }, { 0.25f, 0.5f, 213.5f, 120.75f });
++        }
++    }
++}
++
++TEST_CASE(scaled_bitmap_shows_only_the_visible_part)
++{
++    auto planes = MUST(allocate_yuv_data({ 64, 64 }, 8, Media::Subsampling::yuv420(), {}));
++    // Sichtbar sind 48x32 Pixel in Weiss, der Rest der Ebene ist schwarz und darf nicht hineinlaufen.
++    for (int y = 0; y < 64; ++y) {
++        for (int x = 0; x < 64; ++x)
++            planes.data.y_data()[y * 64 + x] = x < 48 && y < 32 ? 235 : 16;
++    }
++    planes.data.u_data().fill(128);
++    planes.data.v_data().fill(128);
++
++    auto bitmap = MUST(planes.data.to_scaled_bitmap({ 48, 32 }, { 100, 70 }, { 0, 0, 100, 70 }));
++    EXPECT(bitmap->get_pixel(99, 69).red() >= 253);
++    EXPECT(bitmap->get_pixel(0, 0).red() >= 253);
++}
++
++TEST_CASE(scaled_bitmap_is_refused_for_deep_and_rgb_planes)
++{
++    auto deep = MUST(allocate_yuv_data({ 8, 8 }, 10, Media::Subsampling::yuv420(), {}));
++    EXPECT(!deep.data.can_convert_to_scaled_bitmap());
++    Media::CodingIndependentCodePoints rgb { Media::ColorPrimaries::BT709, Media::TransferCharacteristics::BT709, Media::MatrixCoefficients::Identity, Media::VideoFullRangeFlag::Full };
++    auto identity = MUST(allocate_yuv_data({ 8, 8 }, 8, Media::Subsampling::yuv444(), rgb));
++    EXPECT(!identity.data.can_convert_to_scaled_bitmap());
++}
