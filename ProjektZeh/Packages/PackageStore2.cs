@@ -34,7 +34,7 @@ internal readonly record struct CatalogEntry2Key(string Id, PackageVersion2 Vers
 /// liegen, darf also auch laufen, waehrend Paketprogramme Dateien eines aelteren Stands lesen.
 /// </remarks>
 internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVersion kernel, Func<IDisposable?>? tryBeginWrite = null,
-    bool keepPrevious = false)
+    bool keepPrevious = false, bool resumeDownloads = false)
 {
     /// <summary>Hoechstens so viele Pakete in der aktiven Menge (wie im Katalog v2).</summary>
     internal const int MaximumPackages = 4096;
@@ -194,28 +194,95 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
             return parsed;
         }
         lock (gate) staged.Remove(key);
+        bool resume = resumeDownloads && TakePartial(manifest, expected.ManifestSha256, target);
         ResultErr written;
-        try { written = WriteVersion(source, prefix, manifest, signature.Value!, target, progress, cancellation); }
+        try { written = WriteVersion(source, prefix, manifest, signature.Value!, target, progress, cancellation, resume); }
         catch (Exception)
         {
-            // Auch bei Abbruch oder Dateifehler keine halbe Stufe liegen lassen; scheitert das, entfernt Reconcile sie.
-            TryDeleteTree(target);
+            // Auch bei Abbruch oder Dateifehler keine halbe Stufe im Versionsordner liegen lassen (parken oder loeschen); scheitert das, entfernt Reconcile sie.
+            if (!Park(manifest, expected.ManifestSha256, target)) TryDeleteTree(target);
             throw;
         }
         if (!written.IsOK())
         {
-            TryDeleteTree(target);
+            // Falsche Pruefsumme (InvalidArgument) wird nie geparkt: Der Inhalt der Quelle ist nicht vertrauenswuerdig.
+            if (written.Code == ResultCode.InvalidArgument || !Park(manifest, expected.ManifestSha256, target)) TryDeleteTree(target);
             return ResultObjectFactory.CreateFailure<PackageManifest2>(written);
         }
         lock (gate) staged[key] = expected.ManifestSha256;
         return parsed;
     }
 
-    private ResultErr WriteVersion(IPackageSource source, string prefix, PackageManifest2 manifest, byte[] signature, string target, Action<PackageProgress>? progress, CancellationToken cancellation)
+    private string PartialDirectory => Path.Combine(Packages, ".partial");
+
+    private static string PartialName(PackageManifest2 manifest) => manifest.Id + "_" + manifest.Version;
+
+    // P2b: Verschiebt den angefangenen Versionsordner in den Parkordner (hoechstens ein Eintrag). Liefert false, wenn nichts
+    // geparkt wurde; der Aufrufer loescht dann wie bisher.
+    private bool Park(PackageManifest2 manifest, string manifestSha, string target)
+    {
+        if (!resumeDownloads) return false;
+        try
+        {
+            if (!StorageLock.Run(() => Directory.Exists(Path.Combine(target, "files")))) return false;
+            TryDeleteTree(PartialDirectory);
+            if (StorageLock.Run(() => Directory.Exists(PartialDirectory))) return false;
+            Step("parken " + manifest.Id);
+            StorageLock.Run(() => FileService.WriteAllBytesCompleteStorageLocked(Path.Combine(target, "resume"), Encoding.ASCII.GetBytes(manifestSha + "\n")));
+            StorageLock.Run(() =>
+            {
+                Directory.CreateDirectory(PartialDirectory);
+                Directory.Move(target, Path.Combine(PartialDirectory, PartialName(manifest)));
+            });
+            return true;
+        }
+        catch (Exception exception) when (FileErrors.IsFileError(exception)) { return false; }
+    }
+
+    // P2b: Holt einen passenden Parkordner an den Platz des Versionsordners zurueck (true = fortsetzen). Passt er nicht, wird er geloescht.
+    private bool TakePartial(PackageManifest2 manifest, string manifestSha, string target)
+    {
+        string partial = PartialDirectory, dir = Path.Combine(partial, PartialName(manifest));
+        if (!StorageLock.Run(() => Directory.Exists(partial))) return false;
+        string resumeFile = Path.Combine(dir, "resume");
+        bool match;
+        try
+        {
+            match = StorageLock.Run(() => Directory.Exists(dir) && File.Exists(resumeFile))
+                && Encoding.ASCII.GetString(ReadSmall(resumeFile, 128)) == manifestSha + "\n";
+        }
+        catch (Exception exception) when (FileErrors.IsFileError(exception)) { match = false; }
+        if (!match)
+        {
+            TryDeleteTree(partial);
+            return false;
+        }
+        try
+        {
+            if (StorageLock.Run(() => Directory.Exists(target))) DeleteTree(target);
+            Step("fortsetzen " + manifest.Id);
+            StorageLock.Run(() =>
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                Directory.Move(dir, target);
+                File.Delete(Path.Combine(target, "resume"));
+                Directory.Delete(partial);
+            });
+            return true;
+        }
+        catch (Exception exception) when (FileErrors.IsFileError(exception))
+        {
+            TryDeleteTree(partial);
+            TryDeleteTree(target);
+            return false;
+        }
+    }
+
+    private ResultErr WriteVersion(IPackageSource source, string prefix, PackageManifest2 manifest, byte[] signature, string target, Action<PackageProgress>? progress, CancellationToken cancellation, bool resume = false)
     {
         // Reste eines abgebrochenen Versuchs derselben Version: nur erreichbar, wenn active2 lesbar ist, sie nicht nennt und kein
         // laufender Prozess sie gebunden hat (oben geprueft); sie waren also nie aktiv oder werden nicht mehr benutzt und werden verworfen.
-        if (StorageLock.Run(() => Directory.Exists(target))) DeleteTree(target);
+        if (!resume && StorageLock.Run(() => Directory.Exists(target))) DeleteTree(target);
         string files = Path.Combine(target, "files");
         Step("Ordner anlegen");
         StorageLock.Run(() => Directory.CreateDirectory(files));
@@ -228,47 +295,27 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
             cancellation.ThrowIfCancellationRequested();
             number++;
             string where = $"{label} ({number}/{manifest.Files.Length} Dateien)";
-            progress?.Invoke(new("Lade", where, completed, total));
+            progress?.Invoke(new(resume ? "Fortsetzen" : "Lade", where, completed, total));
             string path = Path.Combine(files, file.Path.Replace('/', Path.DirectorySeparatorChar));
-            var digest = new Sha256Digest();
-            ResultErr copied;
-            long stored = -1;
-            Step("Datei anlegen " + file.Path);
-            // Die Quelle kann aus dem Netz lesen: nur Oeffnen, jeder Schreibblock und Schliessen sperren (wie PackageStore).
-            var stream = StorageLock.Run(() =>
+            long offset = resume ? PrepareResume(path, file, cancellation) : 0;
+            if (offset == file.Size)
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                return new FileStream(path, FileMode.CreateNew, FileAccess.Write);
-            });
-            var hashing = new HashingStream(stream, digest, count =>
-            {
-                Step("Datei schreiben " + file.Path);
-                completed += count;
-                progress?.Invoke(new("Lade", where, completed, total));
-            });
-            try
-            {
-                // Vor dem ersten (womoeglich haengenden) Netzlesen: sonst zeigt der Schritt noch "Datei anlegen".
-                // Im try: wirft der Schritt (Absturz im Test), muss die Datei trotzdem geschlossen werden (Windows: gesperrt).
-                Step("Datei laden " + file.Path);
-                copied = source.Copy(prefix + "files/" + file.Path, file.Size, hashing, cancellation);
+                completed += file.Size; // schon geladen und geprueft
+                continue;
             }
-            finally
+            long before = completed;
+            completed += offset;
+            var copied = CopyFile(source, prefix, path, file, offset, ref completed, where, total, progress, cancellation, out string hash);
+            if (!copied.IsOK() && offset > 0 && copied.Message.Contains("keine Teilabrufe", StringComparison.Ordinal))
             {
-                // Cosmos kuerzt bei vollem Datentraeger still: die gespeicherte Laenge lesen. Ein Fehler hier darf den Fehler aus
-                // Copy nicht verdecken; stored bleibt dann -1.
-                StorageLock.Run(() =>
-                {
-                    try { stream.Flush(true); stored = stream.Length; }
-                    catch (Exception exception) when (FileErrors.IsFileError(exception)) { }
-                    finally { stream.Dispose(); }
-                });
+                // Server ohne Teilabrufe: Datei einmal von vorn laden.
+                completed = before;
+                Step("loeschen " + path);
+                StorageLock.Run(() => File.Delete(path));
+                copied = CopyFile(source, prefix, path, file, 0, ref completed, where, total, progress, cancellation, out hash);
             }
-            if (copied.IsOK() && stored != file.Size)
-                copied = ResultErr.CreateFailure(ResultCode.Failure, $"{file.Path} ist unvollstaendig gespeichert ({stored} von {file.Size} Bytes); Datentraeger voll?");
-            if (copied.IsOK() && hashing.Written != file.Size) copied = ResultErr.CreateFailure(ResultCode.Failure, file.Path + " ist unvollstaendig.");
             if (!copied.IsOK()) return copied;
-            if (!string.Equals(Finish(digest), file.Sha256, StringComparison.Ordinal))
+            if (!string.Equals(hash, file.Sha256, StringComparison.Ordinal))
                 return ResultErr.CreateFailure(ResultCode.InvalidArgument, "Pruefsumme falsch: " + file.Path);
         }
         // Manifest und Signatur zuletzt: Fehlt eines oder ist es gekuerzt, scheitert jede spaetere Pruefung dieser Stufe.
@@ -277,6 +324,96 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
         Step("Signatur schreiben");
         StorageLock.Run(() => FileService.WriteAllBytesCompleteStorageLocked(Path.Combine(target, "manifest.sig"), signature));
         return ResultErr.CreateSuccess();
+    }
+
+    private ResultErr CopyFile(IPackageSource source, string prefix, string path, PackageFile2 file, long offset, ref long completed, string where, long total,
+        Action<PackageProgress>? progress, CancellationToken cancellation, out string hash)
+    {
+        string phase = offset > 0 ? "Fortsetzen" : "Lade";
+        long done = completed;
+        var digest = new Sha256Digest();
+        ResultErr copied;
+        long stored = -1;
+        Step((offset > 0 ? "Datei fortsetzen " : "Datei anlegen ") + file.Path);
+        // Die Quelle kann aus dem Netz lesen: nur Oeffnen, jeder Schreibblock und Schliessen sperren (wie PackageStore).
+        // Angefangene Datei: vorhandene Bytes in den Hash einlesen, dann ans Ende setzen (FileMode.Append ist im Kernel nicht belegt).
+        if (offset > 0) HashExisting(path, offset, digest);
+        var stream = StorageLock.Run(() =>
+        {
+            if (offset == 0)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                return new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+            }
+            var open = new FileStream(path, FileMode.Open, FileAccess.Write);
+            open.Seek(offset, SeekOrigin.Begin);
+            return open;
+        });
+        var hashing = new HashingStream(stream, digest, count =>
+        {
+            Step("Datei schreiben " + file.Path);
+            done += count;
+            progress?.Invoke(new(phase, where, done, total));
+        });
+        try
+        {
+            // Vor dem ersten (womoeglich haengenden) Netzlesen: sonst zeigt der Schritt noch "Datei anlegen".
+            // Im try: wirft der Schritt (Absturz im Test), muss die Datei trotzdem geschlossen werden (Windows: gesperrt).
+            Step("Datei laden " + file.Path);
+            copied = source.Copy(prefix + "files/" + file.Path, file.Size, hashing, cancellation, offset);
+        }
+        finally
+        {
+            // Cosmos kuerzt bei vollem Datentraeger still: die gespeicherte Laenge lesen. Ein Fehler hier darf den Fehler aus
+            // Copy nicht verdecken; stored bleibt dann -1.
+            StorageLock.Run(() =>
+            {
+                try { stream.Flush(true); stored = stream.Length; }
+                catch (Exception exception) when (FileErrors.IsFileError(exception)) { }
+                finally { stream.Dispose(); }
+            });
+            completed = done;
+        }
+        hash = copied.IsOK() ? Finish(digest) : "";
+        if (copied.IsOK() && stored != file.Size)
+            copied = ResultErr.CreateFailure(ResultCode.Failure, $"{file.Path} ist unvollstaendig gespeichert ({stored} von {file.Size} Bytes); Datentraeger voll?");
+        if (copied.IsOK() && hashing.Written != file.Size - offset) copied = ResultErr.CreateFailure(ResultCode.Failure, file.Path + " ist unvollstaendig.");
+        return copied;
+    }
+
+    // Wiederaufnahme: liefert die Laenge, ab der geladen wird (0 = ganz laden), oder file.Size, wenn die Datei fertig und geprueft ist.
+    private long PrepareResume(string path, PackageFile2 file, CancellationToken cancellation)
+    {
+        long have = StorageLock.Run(() => File.Exists(path) ? new FileInfo(path).Length : -1);
+        if (have < 0) return 0;
+        if (have == file.Size)
+        {
+            Step("Datei pruefen " + file.Path);
+            if (VerifyFile(path, file, cancellation).IsOK()) return have;
+        }
+        if (have > 0 && have < file.Size) return have;
+        Step("loeschen " + path);
+        StorageLock.Run(() => File.Delete(path));
+        return 0;
+    }
+
+    // Wie Intact: Oeffnen, jeder Leseblock und Schliessen sperren einzeln.
+    private static void HashExisting(string path, long length, Sha256Digest digest)
+    {
+        var stream = StorageLock.Run(() => new FileStream(path, FileMode.Open, FileAccess.Read));
+        try
+        {
+            byte[] buffer = new byte[BufferBytes];
+            for (long left = length; left > 0;)
+            {
+                int count = (int)Math.Min(buffer.Length, left);
+                int read = StorageLock.Run(() => stream.Read(buffer, 0, count));
+                if (read <= 0) throw new IOException("Angefangene Datei kuerzer als gemeldet.");
+                digest.BlockUpdate(buffer, 0, read);
+                left -= read;
+            }
+        }
+        finally { StorageLock.Run(() => stream.Dispose()); }
     }
 
     /// <summary>
@@ -370,14 +507,19 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
     /// </summary>
     public ResultObject<bool> DropPrevious()
     {
-        if (!keepPrevious) return ResultObjectFactory.CreateSuccess(false);
+        if (!keepPrevious && !resumeDownloads) return ResultObjectFactory.CreateSuccess(false);
         var begun = Begin();
         if (!begun.IsOK()) return ResultObjectFactory.CreateFailure<bool>(begun);
         try
         {
             using var writer = BeginWrite();
             bool dropped = false;
-            foreach (string suffix in new[] { "", ".wip", ".new", ".old" })
+            if (resumeDownloads && StorageLock.Run(() => Directory.Exists(PartialDirectory)))
+            {
+                DeleteTree(PartialDirectory); // P2b: angefangener Download gibt Platz frei
+                dropped = true;
+            }
+            foreach (string suffix in keepPrevious ? new[] { "", ".wip", ".new", ".old" } : [])
             {
                 string path = PreviousPath + suffix;
                 if (!StorageLock.Run(() => File.Exists(path))) continue;

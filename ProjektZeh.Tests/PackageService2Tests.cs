@@ -118,7 +118,7 @@ public sealed class PackageService2Tests
 
     private static string[] VersionDirectories(string root) =>
         !Directory.Exists(Path.Combine(root, "v2")) ? [] :
-        Directory.GetDirectories(Path.Combine(root, "v2")).SelectMany(Directory.GetDirectories)
+        Directory.GetDirectories(Path.Combine(root, "v2")).Where(path => Path.GetFileName(path) != ".partial").SelectMany(Directory.GetDirectories)
             .Select(path => Path.GetRelativePath(Path.Combine(root, "v2"), path).Replace('\\', '/')).Order(StringComparer.Ordinal).ToArray();
 
     // Gemeinsamer Ausgangsstand: Kette r1 installiert, app angefordert.
