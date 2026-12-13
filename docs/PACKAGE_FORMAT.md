@@ -136,6 +136,8 @@ end
 
 Seit P0b liest der Parser neben `zehos-package 2` auch `zehos-package 3`. Format 3 ist Format 2 mit vier Zusätzen: Kernelpaket (`runtime=zehos-kernel-v1`), Dienstkennzeichen (`start=boot|login`), die Fähigkeiten `userfiles`, `system`, `compositor` und komprimierte Dateien (`packed=zstd …`). Ein Manifest im Format 3 muss `min-kernel` tragen; ein Paket ohne Zusatz bleibt Format 2. Die vollständige Festlegung steht in [specs/2026-12-09-paketformat-3.md](superpowers/specs/2026-12-09-paketformat-3.md). **Noch offen (Spec §8.4):** Ein aktives Manifest mit unbekannter Kopfzeile (Format 4) sperrt vorerst weiterhin den ganzen Bestand; das Auslassen einzelner Pakete (`nicht lesbar (neueres Format)`) kommt in einem späteren Block.
 
+Schutz beim Rückfall (P0c-A, Festlegung §8, Regeln 1 und 2): `PackageStore2` fragt über `oldestBootableKernel` die kleinste Kernelversion der Startplätze ab. Liegt sie unter `PackageManifest2.FirstFormat3Kernel`, lehnen `Activate` und `Rollback` jede Menge mit einem Format-3-Manifest ab (`<id> <version> braucht Paketformat 3; im anderen Startplatz liegt noch ZehOS <kernel>, das dieses Format nicht lesen kann. Nach dem naechsten Kernelupdate erneut versuchen.`); `active2` und `previous2` bleiben unverändert. `null` (Zustand unbekannt) gilt als erfüllt; bis K1b die Abfrage verdrahtet, ist sie `null`.
+
 Stand der Umsetzung: Der Parser liest alle Zusätze. Der Bestand lehnt Kernelpakete ab („Kernelpakete installiert nur das Kernelupdate (update), nicht pkg.“) und lädt noch keine komprimierten Pakete („Komprimierte Pakete kann dieser Kernel noch nicht laden.“). `start` und die neuen Fähigkeiten haben noch keine Wirkung.
 
 ### Katalog
