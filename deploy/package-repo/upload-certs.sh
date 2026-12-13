@@ -135,7 +135,7 @@ revoke)
         [ -f "$pem" ] || continue
         [ "$(openssl x509 -in "$pem" -noout -subject -nameopt multiline | sed -n 's/^ *commonName *= *//p')" = "$name" ] || continue
         serial=$(openssl x509 -in "$pem" -noout -serial | cut -d= -f2)
-        grep -q "^R.*[[:space:]]$serial[[:space:]]" "$dir/index.txt" && continue
+        grep -q "^R.*[[:space:]]${serial}[[:space:]]" "$dir/index.txt" && continue
         if [ -n "${UPLOAD_CA_PASSFILE:-}" ]; then
             openssl ca -batch -config "$cnf" -revoke "$pem" -passin "file:$UPLOAD_CA_PASSFILE"
         else
@@ -158,7 +158,7 @@ list)
         end=$(openssl x509 -in "$pem" -noout -enddate | cut -d= -f2)
         left=$(( ($(date -u -d "$end" +%s) - now) / 86400 ))
         state=gueltig
-        grep -q "^R.*[[:space:]]$serial[[:space:]]" "$dir/index.txt" && state=gesperrt
+        grep -q "^R.*[[:space:]]${serial}[[:space:]]" "$dir/index.txt" && state=gesperrt
         [ "$left" -ge 0 ] || state="$state,abgelaufen"
         echo "$cn Seriennummer=$serial Ablauf=$end Restlaufzeit=${left}d $state"
     done

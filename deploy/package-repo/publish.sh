@@ -9,7 +9,7 @@ set -eu
 usage() { echo 'Aufruf: publish.sh <lokales-repo> <https://upload-url> --cert <datei> --key <datei> --cacert <datei> [--min-bytes <n>] [--dry-run]' >&2; exit 2; }
 [ $# -ge 2 ] || usage
 repo=$1 url=$2; shift 2
-cert= key= cacert= min=52428800 dry=0
+cert="" key="" cacert="" min=52428800 dry=0
 while [ $# -gt 0 ]; do
     case $1 in
         --cert) [ $# -ge 2 ] || usage; cert=$2; shift 2 ;;
