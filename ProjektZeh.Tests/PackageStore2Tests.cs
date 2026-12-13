@@ -9,6 +9,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Org.BouncyCastle.Crypto.Parameters;
 using Org.BouncyCastle.Crypto.Signers;
 using ProjektZeh.Packages;
+using ProjektZeh.Shared;
 using ProjektZeh.Update;
 
 namespace ProjektZeh.Tests;
@@ -97,8 +98,8 @@ public sealed class PackageStore2Tests
     private static readonly Pkg Hello = new("hello", "1.0.0-r1", [("usr/bin/hello", [1, 2, 3], true)])
     { Depends = ["musl>=1.2.5-r1"], Links = [("usr/bin/hi", "hello")] };
 
-    private PackageStore2 Store(string? root = null, UpdateVersion? kernel = null, Action<string>? step = null, bool keep = false) =>
-        new(root ?? Root, Trust, kernel ?? Kernel, null, keep) { FileStep = step };
+    private PackageStore2 Store(string? root = null, UpdateVersion? kernel = null, Action<string>? step = null, bool keep = false, bool resume = false) =>
+        new(root ?? Root, Trust, kernel ?? Kernel, null, keep, resume) { FileStep = step };
 
     private DirectoryPackageSource Source() => new(Repo);
 
@@ -157,7 +158,7 @@ public sealed class PackageStore2Tests
 
     private static string[] VersionDirectories(string root) =>
         !Directory.Exists(Path.Combine(root, "v2")) ? [] :
-        Directory.GetDirectories(Path.Combine(root, "v2")).SelectMany(Directory.GetDirectories)
+        Directory.GetDirectories(Path.Combine(root, "v2")).Where(path => Path.GetFileName(path) != ".partial").SelectMany(Directory.GetDirectories)
             .Select(path => Path.GetRelativePath(Path.Combine(root, "v2"), path).Replace('\\', '/')).Order(StringComparer.Ordinal).ToArray();
 
     // P4a: Versionen, die Reconcile behalten muss: alle aus active2 und, falls vorhanden, aus previous2.
@@ -590,11 +591,11 @@ public sealed class PackageStore2Tests
     // Abnahme: Abbruch (Stromausfall) nach jedem Dateischritt. Der Zustand im Moment des Abbruchs wird kopiert; danach Neustart
     // mit neuer Instanz, Reconcile, Lesen: alte oder neue Menge, nie eine Mischung, nur aktive Versionen auf der Platte, v1 gleich.
     // Zuletzt laeuft die Operation erneut bis zum Ende.
-    private void CrashAfterEveryStep(Action<PackageStore2> prepare, Action<PackageStore2> operation, string oldSet, string newSet, int minimumSteps, bool keep = false)
+    private void CrashAfterEveryStep(Action<PackageStore2> prepare, Action<PackageStore2> operation, string oldSet, string newSet, int minimumSteps, bool keep = false, bool resume = false)
     {
         string baseline = Path.Combine(work, "baseline");
         WriteV1(baseline);
-        prepare(Store(baseline, keep: keep));
+        prepare(Store(baseline, keep: keep, resume: resume));
         string v1 = TreeV1(baseline);
         int crashes = 0;
         for (int crashAt = 1; ; crashAt++)
@@ -607,18 +608,18 @@ public sealed class PackageStore2Tests
                 if (++steps != crashAt) return;
                 CopyTree(live, snapshot);
                 throw new PowerLoss();
-            }, keep: keep);
+            }, keep: keep, resume: resume);
             try { operation(store); }
             catch (PowerLoss) { }
             catch (AssertFailedException) when (Directory.Exists(snapshot)) { /* Operation meldete den Abbruch als Fehlerergebnis. */ }
             if (!Directory.Exists(snapshot))
             {
                 Assert.IsTrue(crashAt - 1 >= minimumSteps, $"Nur {crashAt - 1} Dateischritte.");
-                Assert.AreEqual(newSet, Describe(Store(live, keep: keep)));
+                Assert.AreEqual(newSet, Describe(Store(live, keep: keep, resume: resume)));
                 break;
             }
             crashes++;
-            var rebooted = Store(snapshot, keep: keep);
+            var rebooted = Store(snapshot, keep: keep, resume: resume);
             var reconciled = rebooted.Reconcile();
             Assert.IsTrue(reconciled.IsOK(), $"Schritt {crashAt}: {reconciled.Message}");
             string state = Describe(rebooted);
@@ -628,7 +629,7 @@ public sealed class PackageStore2Tests
             CollectionAssert.AreEqual(KeptVersions(snapshot), VersionDirectories(snapshot), $"Schritt {crashAt}: nur aktive und gemerkte Versionen nach Reconcile");
             Assert.AreEqual(v1, TreeV1(snapshot), $"Schritt {crashAt}: v1 veraendert");
             // Wiederholung nach dem Abbruch.
-            var retry = Store(snapshot, keep: keep);
+            var retry = Store(snapshot, keep: keep, resume: resume);
             operation(retry);
             Assert.AreEqual(newSet, Describe(retry), $"Schritt {crashAt}: Wiederholung");
             Assert.AreEqual(v1, TreeV1(snapshot));
@@ -636,6 +637,162 @@ public sealed class PackageStore2Tests
             Directory.Delete(live, true);
         }
         Assert.IsTrue(crashes >= minimumSteps);
+    }
+
+    // ---- P2b: Wiederaufnahme abgebrochener Downloads ----
+
+    // Beendet Copy nach failAfterBytes geschriebenen Bytes mit IOException (nur einmal je Lebensdauer) und zaehlt die Aufrufe.
+    private sealed class FlakySource(IPackageSource inner, long failAfterBytes, string? noRangesText = null) : IPackageSource
+    {
+        public List<(string Path, long Offset)> Calls { get; } = [];
+        private long written;
+        public bool Broken { get; set; } = true;
+        public ResultObject<byte[]> Read(string path, int maximumBytes, CancellationToken cancellation) => inner.Read(path, maximumBytes, cancellation);
+        public ResultErr Copy(string path, long size, Stream target, CancellationToken cancellation, long offset = 0)
+        {
+            Calls.Add((path, offset));
+            if (noRangesText != null && offset > 0) return ResultErr.CreateFailure(ResultCode.Failure, noRangesText);
+            if (!Broken) return inner.Copy(path, size, target, cancellation, offset);
+            using var buffer = new MemoryStream();
+            var copied = inner.Copy(path, size, buffer, cancellation, offset);
+            long room = failAfterBytes - written;
+            if (buffer.Length <= room) { written += buffer.Length; buffer.WriteTo(target); return copied; }
+            target.Write(buffer.ToArray(), 0, (int)room);
+            written = failAfterBytes;
+            throw new IOException("Verbindung getrennt");
+        }
+    }
+
+    private static Pkg Big(string seed = "a") => new("big", "1.0.0-r1",
+        [("usr/share/big/a.bin", Pattern(100000, seed + "1"), false), ("usr/share/big/b.bin", Pattern(100000, seed + "22"), false), ("usr/share/big/c.bin", Pattern(100000, seed + "333"), false)]);
+
+    private string PartialDirectory => Path.Combine(Root, "v2", ".partial");
+
+    [TestMethod]
+    public void InterruptedStageIsParkedAndResumed()
+    {
+        var key = Publish(Big());
+        var flaky = new FlakySource(Source(), 150000);
+        var store = Store(resume: true);
+        Assert.IsFalse(store.Stage(flaky, key, CancellationToken.None).IsOK());
+        string files = Path.Combine(PartialDirectory, "big_1.0.0-r1", "files");
+        Assert.AreEqual(100000, new FileInfo(Path.Combine(files, "usr", "share", "big", "a.bin")).Length);
+        Assert.AreEqual(50000, new FileInfo(Path.Combine(files, "usr", "share", "big", "b.bin")).Length);
+        Assert.AreEqual(0, VersionDirectories(Root).Length);
+        var good = new FlakySource(Source(), 0) { Broken = false };
+        var seen = new List<PackageProgress>();
+        var staged = store.Stage(good, key, CancellationToken.None, seen.Add);
+        Assert.IsTrue(staged.IsOK(), staged.Status.Message);
+        CollectionAssert.AreEqual(new[] { ("big/1.0.0-r1/files/usr/share/big/b.bin", 50000L), ("big/1.0.0-r1/files/usr/share/big/c.bin", 0L) }, good.Calls.ToArray());
+        Assert.IsTrue(seen.Any(p => p.Phase == "Fortsetzen"));
+        Assert.IsFalse(Directory.Exists(PartialDirectory));
+        Assert.IsTrue(store.Activate([Entry(Big())], CancellationToken.None).IsOK());
+        foreach (var package in store.ReadActive().Value!) Assert.IsTrue(PackageStore2.VerifyFiles(package, CancellationToken.None).IsOK());
+    }
+
+    [TestMethod]
+    public void EmptyFileIsCreatedWithoutResume()
+    {
+        var pkg = new Pkg("leer", "1.0.0-r1", [("usr/share/x/leer", Pattern(0, "e"), false), ("usr/share/x/voll", Pattern(1000, "f"), false)]);
+        var key = Publish(pkg);
+        var store = Store();
+        Assert.IsTrue(store.Stage(Source(), key, CancellationToken.None).IsOK());
+        Assert.IsTrue(store.Activate([Entry(pkg)], CancellationToken.None).IsOK());
+        foreach (var package in store.ReadActive().Value!) Assert.IsTrue(PackageStore2.VerifyFiles(package, CancellationToken.None).IsOK());
+        Assert.IsTrue(Directory.GetFiles(Root, "leer", SearchOption.AllDirectories).Any(f => new FileInfo(f).Length == 0));
+    }
+
+    [TestMethod]
+    public void ResumeRejectsOtherManifestAndStartsOver()
+    {
+        var store = Store(resume: true);
+        Assert.IsFalse(store.Stage(new FlakySource(Source(), 150000), Publish(Big()), CancellationToken.None).IsOK());
+        var key = Publish(Big("zzzz"));
+        var good = new FlakySource(Source(), 0) { Broken = false };
+        Assert.IsTrue(store.Stage(good, key, CancellationToken.None).IsOK());
+        CollectionAssert.AreEqual(new[] { 0L, 0L, 0L }, good.Calls.Select(call => call.Offset).ToArray());
+        Assert.IsFalse(Directory.Exists(PartialDirectory));
+    }
+
+    [TestMethod]
+    public void ResumeRechecksCompleteFiles()
+    {
+        var key = Publish(Big());
+        var store = Store(resume: true);
+        Assert.IsFalse(store.Stage(new FlakySource(Source(), 150000), key, CancellationToken.None).IsOK());
+        string first = Path.Combine(PartialDirectory, "big_1.0.0-r1", "files", "usr", "share", "big", "a.bin");
+        byte[] bytes = File.ReadAllBytes(first);
+        bytes[5] ^= 1;
+        File.WriteAllBytes(first, bytes);
+        var good = new FlakySource(Source(), 0) { Broken = false };
+        var staged = store.Stage(good, key, CancellationToken.None);
+        Assert.IsTrue(staged.IsOK(), staged.Status.Message);
+        Assert.AreEqual(("big/1.0.0-r1/files/usr/share/big/a.bin", 0L), good.Calls[0]);
+    }
+
+    [TestMethod]
+    public void ResumeFallsBackWhenServerHasNoRanges()
+    {
+        var key = Publish(Big());
+        var store = Store(resume: true);
+        Assert.IsFalse(store.Stage(new FlakySource(Source(), 150000), key, CancellationToken.None).IsOK());
+        var noRanges = new FlakySource(Source(), 0, "Server liefert keine Teilabrufe (Status 200 statt 206).") { Broken = false };
+        var staged = store.Stage(noRanges, key, CancellationToken.None);
+        Assert.IsTrue(staged.IsOK(), staged.Status.Message);
+        Assert.AreEqual(1, noRanges.Calls.Count(call => call.Offset > 0), "Teilabruf nur einmal versucht");
+        Assert.IsTrue(store.Activate([Entry(Big())], CancellationToken.None).IsOK());
+    }
+
+    [TestMethod]
+    public void OnlyOnePartialIsKept()
+    {
+        var store = Store(resume: true);
+        var other = new Pkg("other", "1.0.0-r1", [("usr/share/other/x.bin", Pattern(100000, "q"), false)]);
+        Assert.IsFalse(store.Stage(new FlakySource(Source(), 50000), Publish(Big()), CancellationToken.None).IsOK());
+        Assert.IsFalse(store.Stage(new FlakySource(Source(), 50000), Publish(other), CancellationToken.None).IsOK());
+        CollectionAssert.AreEqual(new[] { "other_1.0.0-r1" }, Directory.GetDirectories(PartialDirectory).Select(Path.GetFileName).ToArray());
+    }
+
+    [TestMethod]
+    public void ChecksumFailureIsNotParked()
+    {
+        var key = Publish(Big());
+        File.WriteAllBytes(Path.Combine(Repo, "big", "1.0.0-r1", "files", "usr", "share", "big", "b.bin"), Pattern(100000, "falsch"));
+        var staged = Store(resume: true).Stage(Source(), key, CancellationToken.None);
+        StringAssert.Contains(staged.Status.Message, "Pruefsumme falsch");
+        Assert.AreEqual(0, VersionDirectories(Root).Length);
+        Assert.IsFalse(Directory.Exists(PartialDirectory));
+    }
+
+    [TestMethod]
+    public void WithoutResumeNothingIsParked()
+    {
+        Assert.IsFalse(Store().Stage(new FlakySource(Source(), 150000), Publish(Big()), CancellationToken.None).IsOK());
+        Assert.AreEqual(0, VersionDirectories(Root).Length);
+        Assert.IsFalse(Directory.Exists(PartialDirectory));
+    }
+
+    [TestMethod]
+    public void DropPreviousAlsoDropsPartial()
+    {
+        var store = Store(resume: true);
+        Assert.IsFalse(store.Stage(new FlakySource(Source(), 150000), Publish(Big()), CancellationToken.None).IsOK());
+        Assert.IsTrue(store.DropPrevious().Value);
+        Assert.IsFalse(Directory.Exists(PartialDirectory));
+    }
+
+    [TestMethod]
+    public void CrashDuringResumeKeepsOldOrNewSet()
+    {
+        var small = new Pkg("big", "1.0.0-r2", [("usr/share/big/a.bin", Pattern(3000, "k"), false), ("usr/share/big/b.bin", Pattern(3000, "l"), false)]);
+        CrashAfterEveryStep(
+            prepare: store =>
+            {
+                Install(store, MuslR1);
+                Assert.IsFalse(store.Stage(new FlakySource(Source(), 4000), Publish(small), CancellationToken.None).IsOK());
+            },
+            operation: store => Install(store, small),
+            oldSet: Describe(MuslR1), newSet: Describe(small), minimumSteps: 8, keep: true, resume: true);
     }
 
     [TestMethod]
