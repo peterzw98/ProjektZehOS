@@ -358,6 +358,55 @@ public sealed partial class PackageIndex2Tests
             () => administrator, logged == null ? null : logged.Add, null, nativeRun);
 
     [TestMethod]
+    public void RescueCommandsAllowOnlyListRollbackAndCancel()
+    {
+        foreach (var package in new[] { MuslR1, FooR1, AppR1 }) Publish(package);
+        PublishCatalog(1, MuslR1, FooR1, AppR1);
+        var store = new PackageStore2(Root, Trust, Kernel, null, keepPrevious: true);
+        var service = new PackageService2(Root, store, Trust);
+        var v1 = new PackageStore(Root, Trust, Kernel);
+        var tasks = new Scheduling.BackgroundTaskService();
+        var logged = new List<string>();
+        // Installieren geht nur in einem Kernel mit Linux-Lauf; die Rettungstabelle laeuft danach wie im Recovery-Bau ohne ihn.
+        var setup = Session(v1, service, tasks, null, nativeRun: true);
+        var normal = setup.Commands.Single();
+        var session = Session(v1, service, tasks, logged, nativeRun: false);
+        var rescue = session.RescueCommands.Single();
+        var output = new Output();
+        try
+        {
+            Assert.AreEqual("pkg", rescue.Name);
+            Assert.AreEqual("pkg list|rollback|cancel", rescue.Usage);
+            // Ausgangslage ueber die normale Tabelle: installieren, dann musl aktualisieren.
+            Assert.IsTrue(normal.Execute(["update", "--from", Repo], output).IsOK());
+            Result(setup);
+            Assert.IsTrue(normal.Execute(["install", "--from", Repo, "app"], output).IsOK());
+            Assert.AreEqual("app 1.0.0-r1 installiert (nativ, mit musl 1.2.5-r1, libfoo 1.0.0-r1).", Result(setup));
+            Publish(MuslR2);
+            PublishCatalog(2, MuslR2, FooR1, AppR1);
+            Assert.IsTrue(normal.Execute(["upgrade", "--from", Repo], output).IsOK());
+            Assert.AreEqual("musl 1.2.5-r2 aktualisiert (nativ).", Result(setup));
+
+            foreach (string[] refused in new[] { new[] { "install", "app" }, new[] { "upgrade" }, new[] { "remove", "app" }, new[] { "update" },
+                new[] { "source" }, new[] { "resolve", "/usr/bin/app" }, new[] { "rollback", "x" }, Array.Empty<string>() })
+            {
+                var result = rescue.Execute(refused, output);
+                Assert.AreEqual(ResultCode.InvalidArgument, result.Code, string.Join(" ", refused));
+                Assert.AreEqual("Verwendung: pkg list|rollback|cancel", result.Message);
+            }
+
+            logged.Clear();
+            Assert.IsTrue(rescue.Execute(["list"], output).IsOK());
+            CollectionAssert.Contains(logged, "musl 1.2.5-r2 installiert (nativ, automatisch, startet in diesem Kernel nicht)");
+            Assert.IsTrue(rescue.Execute(["rollback"], output).IsOK());
+            // Recovery kennt kein pkg upgrade; die Meldung verweist deshalb auf das normale System (Review-P3 zu #1186).
+            Assert.AreEqual("Paketstand zurueckgesetzt (nativ): app 1.0.0-r1, libfoo 1.0.0-r1, musl 1.2.5-r1. Im normalen System wuerde "
+                + "pkg upgrade die zurueckgenommenen Versionen erneut installieren.", Result(session));
+        }
+        finally { Assert.IsTrue(tasks.StopAll(2000)); }
+    }
+
+    [TestMethod]
     public void ShellRollbackRestoresPreviousSetForAdministratorsOnly()
     {
         foreach (var package in new[] { MuslR1, FooR1, AppR1 }) Publish(package);
