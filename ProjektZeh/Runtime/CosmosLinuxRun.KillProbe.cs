@@ -41,7 +41,7 @@ internal static unsafe partial class CosmosLinuxRun
             return ResultErr.CreateFailure(ResultCode.InvalidArgument, "Verwendung: lbprobe ps | lbprobe pss | lbprobe kill <name>");
         }
 
-        if (Volatile.Read(ref current) is not Running run || Volatile.Read(ref run.Process) is not LinuxUserProcess first)
+        if (FirstRun() is not Running run || Volatile.Read(ref run.Process) is not LinuxUserProcess first)
         {
             // N6-H2: freie Frames auch ohne Lauf, als Ausgangswert für den Frame-Verbrauch des nächsten Laufs.
             Serial("LBPROBE NORUN" + FreeFrames());

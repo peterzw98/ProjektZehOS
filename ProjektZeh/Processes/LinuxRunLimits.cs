@@ -10,6 +10,13 @@ namespace ProjektZeh.Processes;
 /// </summary>
 internal static class LinuxRunLimits
 {
+    /// <summary>Höchstzahl gleichzeitiger Linux-Läufe. 1 = Verhalten wie bisher; mit <c>-p:ZehOSMultiRun=true</c> (<c>ZEHOS_MULTI_RUN</c>) 4.</summary>
+#if ZEHOS_MULTI_RUN
+    public const int MaxRuns = 4;
+#else
+    public const int MaxRuns = 1;
+#endif
+
     /// <summary>
     /// Einträge des Threadregisters, <c>SchedulerThread.MaxThreadCount</c> ab Pin <c>3.0.97-zehos.6-smp.22</c> (Cosmos-Patch
     /// threadregister-512). Hier als Zahl, weil der Hostbuild Cosmos nicht kennt; <c>CosmosLinuxRun</c> bricht den nativen Bau ab,

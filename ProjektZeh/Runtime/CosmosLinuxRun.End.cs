@@ -106,7 +106,7 @@ internal static unsafe partial class CosmosLinuxRun
             : "run: " + outcome.Detail);
     }
 
-    /// <summary>Gibt <see cref="busy"/> frei, wenn der andere Beteiligte schon fertig ist (oder es keinen Programmthread gab).</summary>
+    /// <summary>Gibt den Laufplatz frei, wenn der andere Beteiligte schon fertig ist (oder es keinen Programmthread gab).</summary>
     private static void Release(Running? run)
     {
         if (run == null || Interlocked.Decrement(ref run.Owners) == 0)
@@ -131,9 +131,9 @@ internal static unsafe partial class CosmosLinuxRun
             }
             finally
             {
-                // Auch wenn das Zurueckschreiben wirft, darf busy nicht stehen bleiben.
+                // Auch wenn das Zurueckschreiben wirft, darf der Laufplatz nicht stehen bleiben.
                 run?.Lease?.Dispose();
-                FreeBusy();
+                FreeRun();
             }
         }
     }

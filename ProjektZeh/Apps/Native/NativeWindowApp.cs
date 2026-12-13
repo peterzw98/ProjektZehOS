@@ -64,6 +64,7 @@ internal sealed class NativeWindowApp : IApplication, IZehosWindow
     private readonly NativeWindowHost host;
     private readonly IZehosWindowSink sink;
     private readonly Stopwatch clock = Stopwatch.StartNew();
+    private readonly Func<long> elapsedMilliseconds;
     private readonly object gate = new();
     private readonly AppInputBuffer input = new();
     private readonly List<AppInputEvent> drained = new();
@@ -86,9 +87,12 @@ internal sealed class NativeWindowApp : IApplication, IZehosWindow
 
     /// <param name="copyPixels">Kopiert ein Bild in den Puffer des Fensters (Quelle, Ziel, Pixel); null = <see cref="Array.Copy(Array, Array, int)"/>.
     /// Nur Tests setzen ihn, um eine Kopie mitten im Lauf anzuhalten.</param>
+    /// <param name="milliseconds">Zeitquelle für Sichtbarkeit und Keep-alive (Millisekunden); null = Stoppuhr des Fensters.
+    /// Nur Tests setzen sie, damit das 250-ms-Fenster von <see cref="Present"/> nicht von der Laufzeit des Tests abhängt.</param>
     internal NativeWindowApp(NativeWindowHost host, string title, int width, int height, IZehosWindowSink sink,
-        Action<uint[], uint[], int>? copyPixels = null)
+        Action<uint[], uint[], int>? copyPixels = null, Func<long>? milliseconds = null)
     {
+        elapsedMilliseconds = milliseconds ?? (() => clock.ElapsedMilliseconds);
         this.host = host;
         this.sink = sink;
         this.copyPixels = copyPixels ?? ((source, target, count) => Array.Copy(source, target, count));
@@ -116,7 +120,7 @@ internal sealed class NativeWindowApp : IApplication, IZehosWindow
         {
             lock (gate)
                 return shown && active && !released && (presentWaiting || drawnRevision != frameRevision
-                    || clock.ElapsedMilliseconds - lastDrawMilliseconds >= KeepAliveMilliseconds);
+                    || elapsedMilliseconds() - lastDrawMilliseconds >= KeepAliveMilliseconds);
         }
     }
 
@@ -135,7 +139,7 @@ internal sealed class NativeWindowApp : IApplication, IZehosWindow
     // Present wartet nicht: gezeigt, aktiv und vor kurzem gezeichnet (sonst ist das Fenster verdeckt, minimiert oder die Textshell aktiv).
     // Nach dem Schließen ebenfalls false; Present liefert dann -EPIPE ohne zu warten, das Gerät meldet POLLHUP.
     private bool ReadyLocked() => Volatile.Read(ref userClosed) == 0 && !released && shown && active
-        && clock.ElapsedMilliseconds - lastDrawMilliseconds <= VisibleTimeoutMilliseconds;
+        && elapsedMilliseconds() - lastDrawMilliseconds <= VisibleTimeoutMilliseconds;
 
     public long Present(uint[] pixels, int width, int height, bool wait, ILinuxAbort? abort)
     {
@@ -156,7 +160,7 @@ internal sealed class NativeWindowApp : IApplication, IZehosWindow
         lock (gate)
         {
             while (Volatile.Read(ref userClosed) == 0 && !released
-                && (!active || clock.ElapsedMilliseconds - lastDrawMilliseconds > VisibleTimeoutMilliseconds))
+                && (!active || elapsedMilliseconds() - lastDrawMilliseconds > VisibleTimeoutMilliseconds))
             {
                 // SDL-K: ohne Warten fällt das Bild weg; das erste hat das Fenster oben schon zum Aufstellen angemeldet.
                 if (!wait) return -11; // EAGAIN
@@ -281,7 +285,7 @@ internal sealed class NativeWindowApp : IApplication, IZehosWindow
             // Reset und Deaktivierung unter derselben Sperre: sonst könnte pointer_capture dazwischen noch einfangen.
             if (active && !isActive) input.Reset();
             active = isActive;
-            lastDrawMilliseconds = clock.ElapsedMilliseconds;
+            lastDrawMilliseconds = elapsedMilliseconds();
             becameReady = !wasReady && ReadyLocked();
             Monitor.PulseAll(gate);
         }
