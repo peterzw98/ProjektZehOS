@@ -186,7 +186,7 @@ public sealed class PackageManifest2Tests
     [TestMethod]
     public void Parse_Header_MustBeFormatTwo()
     {
-        AssertInvalid(Full.Replace("zehos-package 2\n", "zehos-package 3\n", StringComparison.Ordinal));
+        AssertInvalid(Full.Replace("zehos-package 2\n", "zehos-package 4\n", StringComparison.Ordinal));
         AssertInvalid(Full.Replace("zehos-package 2\n", "zehos-package 2 \n", StringComparison.Ordinal));
         AssertInvalid("\uFEFF" + Full);
         AssertInvalid("");

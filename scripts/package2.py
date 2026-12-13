@@ -36,6 +36,10 @@ _build_spec.loader.exec_module(build_package)
 # Grenzen und Regeln wie ProjektZeh/Packages/PackageManifest2.cs und PackageCatalog2.cs; das Werkzeug darf strenger sein,
 # nie weiter, sonst schriebe es Pakete, die der Kernel ablehnt.
 RUNTIME = "linux-x64-v1"
+KERNEL_RUNTIME = "zehos-kernel-v1"      # Format 3: Kernelpaket (PackageManifest2.KernelRuntime)
+KERNEL_PATH = "boot/kernel.elf"
+MAX_KERNEL = 64 * 1024 * 1024
+MAX_PACKED = 4096
 MAX_MANIFEST = 1024 * 1024
 MAX_FILES = 4096
 MAX_LINKS = 4096
@@ -76,8 +80,8 @@ LICENSE = re.compile(r"[A-Za-z0-9.+\-() ]{1,64}")
 SONAME = re.compile(r"[A-Za-z0-9._+-]{1,200}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 SIZE = re.compile(r"0|[1-9][0-9]{0,9}")
-CAPABILITIES = ("net", "storage", "files")
-SPEC_KEYS = ("id", "version", "release", "runtime", "license", "name", "entry", "capability", "memory-mib", "min-kernel",
+CAPABILITIES = ("net", "storage", "files", "userfiles", "system", "compositor")
+SPEC_KEYS = ("id", "version", "release", "runtime", "license", "name", "entry", "start", "packed", "capability", "memory-mib", "min-kernel",
              "depends", "provides", "exec", "link")
 REQUIRED_KEYS = ("id", "version", "release", "runtime", "license")
 
@@ -190,6 +194,10 @@ class Manifest:
         self.license: str = fields["license"]
         self.name: str | None = fields.get("name")
         self.entry: str | None = fields.get("entry")
+        self.runtime: str = fields.get("runtime", RUNTIME)
+        self.start: str | None = fields.get("start")
+        # (Pfad, komprimierte Groesse, sha256 der komprimierten Datei); Algorithmus ist immer zstd.
+        self.packed: list[tuple[str, int, str]] = sorted(fields.get("packed", []))
         self.capabilities: list[str] = [c for c in CAPABILITIES if c in fields.get("capability", [])]
         self.memory_mib: int | None = fields.get("memory-mib")
         self.min_kernel: str | None = fields.get("min-kernel")
@@ -198,6 +206,16 @@ class Manifest:
         self.files = sorted(files)
         self.links: dict[str, str] = dict(sorted(fields.get("link", {}).items()))
         self.validate()
+
+    @property
+    def kernel(self) -> bool:
+        return self.runtime == KERNEL_RUNTIME
+
+    @property
+    def format(self) -> int:
+        """Wird berechnet, nie gesetzt: 3 genau dann, wenn ein Zusatz des Formats 3 vorkommt."""
+        extras = self.kernel or self.start is not None or self.packed or any(c in CAPABILITIES[3:] for c in self.capabilities)
+        return 3 if extras else 2
 
     @property
     def full_version(self) -> str:
@@ -225,6 +243,16 @@ class Manifest:
             raise PackageError("memory-mib: 1 bis 4096 und nur zusammen mit entry.")
         if self.min_kernel is not None and not VERSION.fullmatch(self.min_kernel):
             raise PackageError("Ungueltige Mindest-Kernelversion.")
+        if self.runtime not in (RUNTIME, KERNEL_RUNTIME):
+            raise PackageError("Nicht unterstuetztes Laufzeitprofil.")
+        if self.format >= 3 and self.min_kernel is None:
+            raise PackageError("Format 3 verlangt min-kernel.")
+        if self.start is not None and self.start not in ("boot", "login"):
+            raise PackageError("Ungueltiger Start (boot oder login).")
+        if self.start is not None and self.entry is None:
+            raise PackageError("start ist nur zusammen mit entry erlaubt.")
+        if "files" in self.capabilities and "userfiles" in self.capabilities:
+            raise PackageError("Faehigkeit files ist in userfiles enthalten.")
         if len(self.depends) > MAX_DEPENDS:
             raise PackageError("Mehr als 64 Abhaengigkeiten.")
         seen: set[str] = set()
@@ -250,8 +278,10 @@ class Manifest:
             raise PackageError("Mehr als 4096 Dateien.")
         if len(self.links) > MAX_LINKS:
             raise PackageError("Mehr als 4096 Links.")
+        if self.kernel:
+            self.check_kernel()
         for path, size, digest, _ in self.files:
-            if not valid_path(path):
+            if not (valid_path(path) or (self.kernel and path == KERNEL_PATH)):
                 raise PackageError(f"Ungueltiger Paketpfad: {quote(path)}")
             if not SHA256.fullmatch(digest) or not 0 <= size < 10 ** 10:
                 raise PackageError(f"Ungueltige Dateiangabe: {quote(path)}")
@@ -262,17 +292,50 @@ class Manifest:
                 raise PackageError(f"Ungueltiger Linkpfad: {quote(path)}")
         if self.entry is not None and not any(executable and path == self.entry for path, _, _, executable in self.files):
             raise PackageError("Einstiegspunkt ist keine gelistete exec-Datei.")
+        self.check_packed()
         check_paths([path for path, _, _, _ in self.files], self.links)
         if len(self.render()) > MAX_MANIFEST:
             raise PackageError("Manifest groesser als 1 MiB.")
 
+    def check_kernel(self) -> None:
+        """Regeltabelle des Kernelpakets (PackageManifest2.CheckWhole)."""
+        rule = ("Kennung muss zehos-kernel sein." if self.id != "zehos-kernel"
+                else "name, entry und start sind nicht erlaubt." if self.name or self.entry or self.start
+                else "Faehigkeiten sind nicht erlaubt." if self.capabilities
+                else "memory-mib ist nicht erlaubt." if self.memory_mib is not None
+                else "depends und provides sind nicht erlaubt." if self.depends or self.provides
+                else "link und packed sind nicht erlaubt." if self.links or self.packed
+                else "genau eine file-Zeile boot/kernel.elf." if len(self.files) != 1 or self.files[0][0] != KERNEL_PATH or self.files[0][3]
+                else "Kernel ist groesser als 64 MiB." if self.files[0][1] > MAX_KERNEL
+                else None)
+        if rule:
+            raise PackageError("Kernelpaket: " + rule)
+
+    def check_packed(self) -> None:
+        if len(self.packed) > MAX_PACKED:
+            raise PackageError("Mehr als 4096 packed-Zeilen.")
+        sizes = {path: size for path, size, _, _ in self.files}
+        seen: set[str] = set()
+        for path, size, digest in self.packed:
+            if path in seen:
+                raise PackageError(f"Doppelte packed-Zeile: {quote(path)}")
+            seen.add(path)
+            if not SHA256.fullmatch(digest) or not 0 <= size < 10 ** 10 or not valid_path(path):
+                raise PackageError(f"Ungueltige packed-Zeile: {quote(path)}")
+            if path not in sizes:
+                raise PackageError(f"packed-Zeile ohne passende Datei: {quote(path)}")
+            if not 1 <= size <= sizes[path]:
+                raise PackageError(f"Komprimierte Datei ist groesser als die entpackte: {quote(path)}")
+
     def render(self) -> bytes:
-        lines = ["zehos-package 2", f"id={self.id}", f"version={self.version}", f"release={self.release}", f"runtime={RUNTIME}",
-                 f"license={self.license}"]
+        lines = [f"zehos-package {self.format}", f"id={self.id}", f"version={self.version}", f"release={self.release}",
+                 f"runtime={self.runtime}", f"license={self.license}"]
         if self.name is not None:
             lines.append(f"name={self.name}")
         if self.entry is not None:
             lines.append(f"entry={self.entry}")
+        if self.start is not None:
+            lines.append(f"start={self.start}")
         lines += [f"capability={c}" for c in self.capabilities]
         if self.memory_mib is not None:
             lines.append(f"memory-mib={self.memory_mib}")
@@ -282,6 +345,7 @@ class Manifest:
         lines += [f"provides={p}" for p in self.provides]
         lines += [f"{'exec' if executable else 'file'}={digest} {size} {path}" for path, size, digest, executable in self.files]
         lines += [f"link={path} {target}" for path, target in self.links.items()]
+        lines += [f"packed=zstd {digest} {size} {path}" for path, size, digest in self.packed]
         lines.append("end")
         return ("\n".join(lines) + "\n").encode("utf-8")
 
@@ -295,7 +359,7 @@ def parse_manifest(data: bytes) -> Manifest:
     except UnicodeDecodeError:
         raise PackageError("Manifest enthaelt Nicht-ASCII-Zeichen.") from None
     lines = text.split("\n")
-    if len(lines) < 3 or lines[0] != "zehos-package 2" or lines[-2:] != ["end", ""]:
+    if len(lines) < 3 or lines[0] not in ("zehos-package 2", "zehos-package 3") or lines[-2:] != ["end", ""]:
         raise PackageError("Unbekanntes Manifestformat oder Ende fehlt.")
     fields: dict = {}
     files: list[tuple[str, int, str, bool]] = []
@@ -312,6 +376,11 @@ def parse_manifest(data: bytes) -> Manifest:
         elif key == "link":
             path, _, target = value.partition(" ")
             fields.setdefault("link", {})[path] = target
+        elif key == "packed":
+            algorithm, digest, size, path = (value.split(" ", 3) + ["", "", ""])[:4]
+            if algorithm != "zstd" or not SIZE.fullmatch(size) or not path:
+                raise PackageError(f"Ungueltige packed-Zeile: {quote(value)}")
+            fields.setdefault("packed", []).append((path, int(size), digest))
         elif key in ("capability", "depends", "provides"):
             fields.setdefault(key, []).append(value)
         elif key in ("release", "memory-mib"):
@@ -322,9 +391,11 @@ def parse_manifest(data: bytes) -> Manifest:
             fields[key] = value
         else:
             raise PackageError(f"Unbekannte oder doppelte Zeile: {quote(key)}")
-    if fields.get("runtime") != RUNTIME or any(key not in fields for key in REQUIRED_KEYS):
+    if fields.get("runtime") not in (RUNTIME, KERNEL_RUNTIME) or any(key not in fields for key in REQUIRED_KEYS):
         raise PackageError("Pflichtfeld fehlt oder falsches Laufzeitprofil.")
     manifest = Manifest(fields, files)
+    if lines[0] == "zehos-package 2" and manifest.format == 3:
+        raise PackageError("Nur in Format 3 erlaubt.")
     if manifest.render() != data:
         raise PackageError("Manifest ist nicht kanonisch (Reihenfolge, Sortierung oder Schreibweise).")
     return manifest
@@ -347,7 +418,9 @@ def load_spec(path: Path) -> dict:
     for key in REQUIRED_KEYS:
         if key not in spec:
             raise PackageError(f"Pflichtfeld fehlt in der Spec: {key}")
-    for key in ("id", "version", "runtime", "license", "name", "entry", "min-kernel"):
+    if "packed" in spec:
+        raise PackageError("packed kommt mit P3.")
+    for key in ("id", "version", "runtime", "license", "name", "entry", "start", "min-kernel"):
         if key in spec and not isinstance(spec[key], str):
             raise PackageError(f"{key} muss eine Zeichenkette sein.")
     for key in ("release", "memory-mib"):
@@ -359,8 +432,8 @@ def load_spec(path: Path) -> dict:
             raise PackageError(f"{key} muss eine Liste von Zeichenketten sein.")
     if "link" in spec and (not isinstance(spec["link"], dict) or not all(isinstance(t, str) for t in spec["link"].values())):
         raise PackageError("link muss eine Tabelle Pfad = Ziel sein.")
-    if spec["runtime"] != RUNTIME:
-        raise PackageError(f"runtime muss {RUNTIME} sein.")
+    if spec["runtime"] not in (RUNTIME, KERNEL_RUNTIME):
+        raise PackageError(f"runtime muss {RUNTIME} oder {KERNEL_RUNTIME} sein.")
     for key in ("capability", "depends", "provides", "exec"):
         if len(set(spec.get(key, []))) != len(spec.get(key, [])):
             raise PackageError(f"Doppelter Eintrag in {key}.")

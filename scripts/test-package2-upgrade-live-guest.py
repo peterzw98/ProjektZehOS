@@ -13,7 +13,8 @@ auf r2, resolve zeigt r2, ein zweiter Start wird abgewiesen (ein Programm zur Ze
 "LINUXRUN REFUSED busy", nicht nur durch ausbleibendes LINUXRUN BEGIN). Erwartet:
   1. Das laufende Programm liest nach dem Upgrade noch "text r1" (gebundener alter Indexstand, Dateien von r1 noch auf der Platte).
   2. Der naechste Start sieht r2 ("lang r2 start", "text r2").
-  3. Nach dem Ende und dem naechsten Start (CollectUnused) liegt nur noch der Ordner von r2 auf der Platte. Den Paketordner darf der
+  3. Nach dem Ende und dem naechsten Start (CollectUnused) liegen nur noch die Ordner von r2 (aktiv) und r1 (frueherer Stand previous2, fuer
+     "pkg rollback" aufgehoben) auf der Platte. Den Paketordner darf der
      Testbenutzer im Gast nicht lesen ("Zugriff verweigert"); das Skript faehrt den Gast deshalb mit shutdown sauber herunter (Datenlaufwerk
      ausgehaengt, FAT geschrieben) und liest den Ordner offline aus der Laufplatte (qemu-img und mdir aus mtools; ohne mdir bricht das
      Skript vor dem Gaststart ab). Dass r1 waehrend des Laufs noch da war, belegt Punkt 1: Das alte Programm oeffnet seine Datei erst
@@ -203,10 +204,10 @@ def main() -> int:
         except subprocess.TimeoutExpired as error:
             raise RuntimeError("Gast nicht binnen 120 s heruntergefahren") from error
         versions = stored_versions(mdir, vm_dir / "data.qcow2", work / "data.raw")
-        if versions != ["1.0.0-r2"]:
-            raise RuntimeError(f"Versionsordner nach dem Ende: {versions}, erwartet nur 1.0.0-r2")
+        if versions != ["1.0.0-r1", "1.0.0-r2"]:
+            raise RuntimeError(f"Versionsordner nach dem Ende: {versions}, erwartet 1.0.0-r2 (aktiv) und 1.0.0-r1 (frueherer Stand)")
         else:
-            print("Versionsordner offline: nur 1.0.0-r2", flush=True)
+            print("Versionsordner offline: 1.0.0-r2 aktiv, 1.0.0-r1 als frueherer Stand", flush=True)
         print(f"PACKAGE2_UPGRADE_LIVE PASS; Protokolle: {work}", flush=True)
         return 0
     except (RuntimeError, TimeoutError) as error:

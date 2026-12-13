@@ -291,13 +291,13 @@ internal sealed class CosmosNetworkService : INetworkService
     /// Fuehrt einen einzelnen GET aus und uebergibt den Antwortstrom an <paramref name="read"/>. Fuer Paketdownloads gilt das
     /// Zeitlimit je Datenpaket statt fuer den gesamten Auftrag, damit grosse Dateien nicht am festen 10-s-Limit scheitern.
     /// </summary>
-    internal static T Download<T>(string text, byte[] roots, Func<Stream, T> read, CancellationToken token)
+    internal static T Download<T>(string text, byte[] roots, Func<Stream, T> read, CancellationToken token, long rangeStart = 0)
     {
         while (!Monitor.TryEnter(Gate, 50)) token.ThrowIfCancellationRequested();
         try
         {
             EnsureAddress();
-            return Exchange(text, roots, true, read, token);
+            return Exchange(text, roots, true, read, token, rangeStart);
         }
         finally { Monitor.Exit(Gate); }
     }
@@ -310,7 +310,7 @@ internal sealed class CosmosNetworkService : INetworkService
             throw new IOException("IPv4 ist nicht konfiguriert: net static oder net dhcp verwenden.");
     }
 
-    private static T Exchange<T>(string text, byte[] roots, bool idleDeadline, Func<Stream, T> read, CancellationToken token)
+    private static T Exchange<T>(string text, byte[] roots, bool idleDeadline, Func<Stream, T> read, CancellationToken token, long rangeStart = 0)
     {
         if (!Uri.TryCreate(text, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") || uri.UserInfo.Length != 0 || uri.Fragment.Length != 0)
             throw new ArgumentException("Nur HTTP- und HTTPS-URLs ohne Zugangsdaten oder Fragment werden unterstuetzt.");
@@ -333,7 +333,9 @@ internal sealed class CosmosNetworkService : INetworkService
                 stream = TlsTransport.Open(transport, uri.Host, CosmosSaltSource.Fill, roots, SystemClock.UtcNow, clock);
                 CheckDeadline(clock, token);
             }
-            byte[] request = Encoding.ASCII.GetBytes($"GET {uri.PathAndQuery} HTTP/1.0\r\nHost: {uri.Authority}\r\nConnection: close\r\n\r\n");
+            // P2a: Teilabruf nur auf Wunsch; ohne Range bleibt die Anfrage Byte fuer Byte wie bisher.
+            string range = rangeStart > 0 ? "Range: bytes=" + rangeStart.ToString(System.Globalization.CultureInfo.InvariantCulture) + "-\r\n" : "";
+            byte[] request = Encoding.ASCII.GetBytes($"GET {uri.PathAndQuery} HTTP/1.0\r\nHost: {uri.Authority}\r\n{range}Connection: close\r\n\r\n");
             stream.Write(request, 0, request.Length);
             stream.Flush();
             result = read(stream);

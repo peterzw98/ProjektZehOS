@@ -173,6 +173,17 @@ def run(tools, guest, steps) -> None:
         guest.pkg(command, expected, 300)
 
 
+def relogin(tools, guest) -> None:
+    """Anmeldung nach einem Neustart mit vorhandenem Konto (die Skripte package2 teilen sich diese eine Stelle).
+
+    Der Anmeldebildschirm zeigt den Benutzer dann schon an und will nur das Kennwort; Guest.login(first=False) tippt zuerst den Namen,
+    der im Kennwortfeld landet ("Zugriff verweigert")."""
+    mark = guest.mark()
+    guest.qmp.line(tools.TEST_PASSWORD)
+    guest.wait("Benutzer angemeldet.", 120, mark)
+    time.sleep(1)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--iso", type=Path, required=True)
@@ -209,7 +220,7 @@ def main() -> int:
         guest.qmp.line("reboot")
         guest.wait("Desktop ist bereit", 240, mark)
         time.sleep(1)
-        guest.login(first=False)
+        relogin(tools, guest)
         guest.shell()
         for step in RUN_AFTER_REBOOT:
             start(guest, *step)

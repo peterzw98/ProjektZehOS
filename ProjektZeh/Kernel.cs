@@ -170,7 +170,7 @@ public sealed class Kernel : Sys.Kernel
         // Unter einem .zehos-Verzeichnis, das der normale Dateidienst nicht freigibt; nur PackageStore schreibt dort.
         var packageTrust = PackageTrust.FromBuild();
         packages = new(systemPaths.PackagesDirectory, packageTrust, CurrentVersion, PackageWrites);
-        packageStore2 = new(systemPaths.PackagesDirectory, packageTrust, CurrentVersion, PackageWrites);
+        packageStore2 = new(systemPaths.PackagesDirectory, packageTrust, CurrentVersion, PackageWrites, keepPrevious: true, resumeDownloads: true);
         string packageRoot = systemPaths.PackagesDirectory;
         packages2 = new(packageRoot, packageStore2, packageTrust, () =>
         {
@@ -597,6 +597,9 @@ public sealed class Kernel : Sys.Kernel
 #if ZEHOS_PACKAGES
             // Recovery, Sicherheits-Recovery und Installer verwalten keine App-Pakete (N5-K Stufe 2, ZehOSPackages).
             .. packageCommands.Commands,
+#elif ZEHOS_RECOVERY && !ZEHOS_SECURITY_RECOVERY
+            // P4c: Recovery darf den letzten Paketwechsel zuruecknehmen (pkg list|rollback|cancel), sonst nichts.
+            .. packageCommands.RescueCommands,
 #endif
             .. new TaskShellCommands(tasks, DescribeScheduler).Commands,
             .. new MessageShellCommands(messages).Commands,
