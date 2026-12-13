@@ -30,6 +30,24 @@ public sealed class StorageShellCommandsTests
     }
 
     [TestMethod]
+    public void ExecuteLine_UnmountOnly_AllowsOnlyUnmount()
+    {
+        var storage = new Mock<IStorageService>(MockBehavior.Strict);
+        storage.Setup(target => target.Unmount()).Returns(ResultErr.CreateSuccess());
+        var output = new Mock<ITextOutput>(MockBehavior.Strict);
+        int changed = 0;
+        var shell = new ShellService(new StorageShellCommands(storage.Object, () => false, () => changed++, unmountOnly: true).Commands);
+
+        Assert.IsTrue(shell.ExecuteLine("disk unmount", output.Object).IsOK());
+        Assert.AreEqual(1, changed);
+        foreach (string line in new[] { "disk list", "disk init sata1", "disk use sata1 --yes", "disk mount sata0", "disk mount sata1 --yes", "disk unmount sata0", "disk" })
+            Assert.IsFalse(shell.ExecuteLine(line, output.Object).IsOK(), line);
+        storage.Verify(target => target.Unmount(), Times.Once);
+        storage.VerifyNoOtherCalls();
+        output.VerifyNoOtherCalls();
+    }
+
+    [TestMethod]
     public void ExecuteLine_Initialize_IsExplicitAndPassesFailureToCaller()
     {
         var expected = ResultErr.CreateFailure(ResultCode.Failure, "DiskNotEmpty");

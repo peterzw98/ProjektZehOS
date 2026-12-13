@@ -591,7 +591,15 @@ public sealed class Kernel : Sys.Kernel
 #else
             .. new UpdateShellCommands(updates, () => accounts.IsAdmin(identity)).Commands,
 #endif
+#if ZEHOS_INSTALLER && !ZEHOS_GPT_GUEST_PROBE
+            // Installer: ohne Konto nur disk unmount (Test: StorageShellCommandsTests); alle anderen disk-Unterbefehle bleiben gesperrt.
+            .. new StorageShellCommands(storage, null, OnStorageChanged, text => systemLog.Information("Storage", "Befehl: " + text), unmountOnly: true).Commands,
+#elif ZEHOS_INSTALLER
+            // Gastprobe: volle disk-Befehle ohne Konto, fuer die G6-Mountfaelle (scripts/test-installer-gpt-guest.py).
+            .. new StorageShellCommands(storage, () => true, OnStorageChanged, text => systemLog.Information("Storage", "Befehl: " + text)).Commands,
+#else
             .. new StorageShellCommands(storage, () => SecurityRecovery || accounts.IsAdmin(identity), OnStorageChanged, text => systemLog.Information("Storage", "Befehl: " + text)).Commands,
+#endif
             .. new AccountShellCommands(accounts, identity, files, prepare => shell!.BeginSecretInput(prepare), SecurityRecovery,
                 name => shell!.HasCommand(name)).Commands,
             .. network.Commands,

@@ -595,10 +595,13 @@ def run_g6_targets(args, work: Path) -> None:
         # Belegt zugleich den Installationsmountpunkt /data (Legacy-Profil); das Ziel selbst wird zuerst erkannt.
         mark = storage.send_command(qmp, run, "disk mount sata2 --yes", "Befehl: disk mount sata2 --yes")
         storage.tools.wait_serial(run, "Laufwerksaenderung abgeschlossen.", 60, mark)
-        for disk, reason in (("sata2", "Das Ziellaufwerk ist eingebunden."), ("sata3", "Installations-Mountpunkt belegt.")):
+        for disk, reason in (("sata2", "Das Ziellaufwerk ist eingebunden."), ("sata3", "Installations-Mountpunkt belegt (")):
             mark = len(storage.serial_text(run))
             qmp.line(f"setup install {disk} --layout gpt --erase")
             storage.tools.wait_serial(run, "GPT_TEST RESULT ERROR " + reason, args.timeout, mark)
+        # Der Installer erlaubt genau disk unmount: das belegte /data laesst sich freigeben.
+        mark = storage.send_command(qmp, run, "disk unmount", "Befehl: disk unmount")
+        storage.tools.wait_serial(run, "Laufwerksaenderung abgeschlossen.", 60, mark)
         storage.quit_guest(process, qmp)
         process = None
     finally:
@@ -663,6 +666,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run-g8", action="store_true", help="G8 mit vorbereitetem Recovery-Setup-ISO ausfuehren")
     parser.add_argument("--run-g6-basic", action="store_true", help="G6-Groessengrenzen und --erase pruefen")
+    parser.add_argument("--run-g6-targets", action="store_true", help="nur die G6-Zielfaelle samt disk unmount (nur --iso noetig)")
     parser.add_argument("--run-g1-basic", action="store_true", help="G1-Installation und Offline-Pruefung vorbereiten")
     parser.add_argument("--run-cases", action="store_true", help="G2-G5, G7 und G9 auf Kopien einer 32-GiB-Installation")
     parser.add_argument("--run-rdrand", action="store_true", help="Installer unter TCG ohne RDRAND/RDSEED muss verweigern")
@@ -681,7 +685,7 @@ def main() -> int:
     if not hasattr(os, "SEEK_DATA") or not hasattr(os, "SEEK_HOLE"):
         print("OFFEN: os.SEEK_DATA/SEEK_HOLE fehlen auf dieser Plattform (Linux erforderlich)", flush=True)
         return 2
-    modes = (args.run_g8, args.run_g6_basic, args.run_g1_basic, args.run_cases, args.run_rdrand)
+    modes = (args.run_g8, args.run_g6_basic, args.run_g6_targets, args.run_g1_basic, args.run_cases, args.run_rdrand)
     if not any(modes):
         print("OFFEN: kein Lauf angegeben (--run-g1-basic, --run-g6-basic, --run-g8, --run-cases, --run-rdrand)", flush=True)
         return 2
@@ -724,6 +728,9 @@ def main() -> int:
     args.iso_recovery = args.iso
     if args.run_g6_basic:
         run_g6_basic(args, work)
+        return 2
+    if args.run_g6_targets:
+        run_g6_targets(args, work)
         return 2
     if args.run_g1_basic:
         run_g1_basic(args, work)

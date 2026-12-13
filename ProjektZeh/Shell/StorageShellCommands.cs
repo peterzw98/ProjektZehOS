@@ -13,11 +13,14 @@ internal sealed class StorageShellCommands
     private readonly Func<bool>? isAdministrator;
     private readonly Action? storageChanged;
     private readonly Action<string>? commandLog;
+    // Installer (kein Konto): nur "disk unmount", damit ein eingebundenes Ziel freigegeben werden kann; alles andere bleibt gesperrt.
+    private readonly bool unmountOnly;
 
     public ShellCommand[] Commands { get; }
 
-    public StorageShellCommands(IStorageService storage, Func<bool>? isAdministrator = null, Action? storageChanged = null, Action<string>? commandLog = null)
+    public StorageShellCommands(IStorageService storage, Func<bool>? isAdministrator = null, Action? storageChanged = null, Action<string>? commandLog = null, bool unmountOnly = false)
     {
+        this.unmountOnly = unmountOnly;
         this.storage = storage;
         this.isAdministrator = isAdministrator;
         this.storageChanged = storageChanged;
@@ -40,6 +43,12 @@ internal sealed class StorageShellCommands
 
     private ResultErr Run(string[] arguments, ITextOutput output)
     {
+        if (unmountOnly)
+        {
+            if (arguments is not ["unmount"]) return ResultErr.CreateFailure(ResultCode.Failure, "Im Installer ist nur disk unmount erlaubt.");
+            return Changed(storage.Unmount());
+        }
+
         if (isAdministrator != null && !isAdministrator()) return ResultErr.CreateFailure(ResultCode.Failure, "Laufwerksverwaltung erfordert Administratorrechte.");
         if (arguments.Length == 0)
         {
