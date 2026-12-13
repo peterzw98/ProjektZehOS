@@ -693,11 +693,13 @@ public sealed class PackageStore2Tests
     [TestMethod]
     public void EmptyFileIsCreatedWithoutResume()
     {
-        var key = Publish(Big());
+        var pkg = new Pkg("leer", "1.0.0-r1", [("usr/share/x/leer", Pattern(0, "e"), false), ("usr/share/x/voll", Pattern(1000, "f"), false)]);
+        var key = Publish(pkg);
         var store = Store();
         Assert.IsTrue(store.Stage(Source(), key, CancellationToken.None).IsOK());
-        Assert.IsTrue(store.Activate([Entry(Big())], CancellationToken.None).IsOK());
+        Assert.IsTrue(store.Activate([Entry(pkg)], CancellationToken.None).IsOK());
         foreach (var package in store.ReadActive().Value!) Assert.IsTrue(PackageStore2.VerifyFiles(package, CancellationToken.None).IsOK());
+        Assert.IsTrue(Directory.GetFiles(Root, "leer", SearchOption.AllDirectories).Any(f => new FileInfo(f).Length == 0));
     }
 
     [TestMethod]
