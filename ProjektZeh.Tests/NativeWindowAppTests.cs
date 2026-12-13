@@ -235,13 +235,15 @@ public sealed class NativeWindowAppTests
         var pixels = new int[64 * 64];
         var surface = new PixelSurface(64, 64, pixels);
         var sink = new Sink();
+        // Feste Uhr: Present wartet nur, wenn das letzte Zeichnen länger als 250 ms zurückliegt. Auf einem ausgelasteten Rechner
+        // konnte das zwischen erstem Draw und zweitem Present passieren; dann hing Present auf ein Draw, das erst nach der Kopie kommt.
         var app = new NativeWindowApp(new NativeWindowHost(), "Probe", 4, 2, sink, (source, target, count) =>
         {
             Array.Copy(source, target, count);
             if (Interlocked.Increment(ref copies) != 2) return;
             copying.Set();
             resume.Wait(TimeSpan.FromSeconds(30));
-        });
+        }, () => 0);
         try
         {
             Assert.AreEqual(-11L, app.Present(new uint[8] { 0x112233, 0, 0, 0, 0, 0, 0, 0 }, 4, 2, false, null), "erstes Bild macht sichtbar");
@@ -282,7 +284,7 @@ public sealed class NativeWindowAppTests
             if (Interlocked.Increment(ref copies) != 2) return;
             copying.Set();
             resume.Wait(TimeSpan.FromSeconds(30));
-        });
+        }, () => 0); // feste Uhr wie in DrawDoesNotWaitWhileProgramCopiesFrame: sonst wartet Present, sobald das letzte Draw über 250 ms zurückliegt
         try
         {
             Assert.AreEqual(-11L, app.Present(new uint[8] { 0x112233, 0, 0, 0, 0, 0, 0, 0 }, 4, 2, false, null));
