@@ -40,6 +40,7 @@ einer Hilfsmethode, fehlendes `using`); jedes nennt, wann anzuhalten ist.
 | K3 | [Kernel als Paket aus dem Katalog](2026-12-09-pakete-ap-k3-kernelpaket.md) | mittel | D | K1b, P0b | `feature/kernel-ab` |
 | L0 | [`CosmosLinuxRun.cs` zerlegen](2026-12-09-pakete-ap-l0-linuxrun-zerlegen.md) mit [Skript](2026-12-09-pakete-ap-l0-split_linuxrun.py) | klein | B | kein offener Branch an der Datei | `feature/laufschicht` |
 | L1a | [Laufregister statt Ein-Lauf-Sperre](2026-12-09-pakete-ap-l1a-laufregister.md) | Erkundung/mittel | D | L0, N3 (weich) | `feature/laufschicht` |
+| L1b | [`/data`-Halten je Lauf, Energieaktionen, `finishedHome`](2026-12-09-pakete-ap-l1b-datenhalt-energie.md) | mittel | C | L1a | `feature/laufschicht` |
 | N1 | [C#-Laufzeit auf der ABI](2026-12-09-pakete-ap-n1-csharp-laufzeit.md) | Erkundung | E | – | `experiment/…` |
 | N3 | [Zweiter Lauf gleichzeitig](2026-12-09-pakete-ap-n3-zweiter-lauf.md) | Erkundung | E | – | `experiment/…` |
 | N4 | [Automatischer Rückfall](2026-12-09-pakete-ap-n4-rueckfall-prototyp.md) | Erkundung | E | Vertrag aus K1a | `experiment/…` |
@@ -58,7 +59,7 @@ Tor GK aus N4).
 | Messung | P2c |
 | Server | P1 (Upload mit Clientzertifikat, sicherheitskritisch: zwei Reviewer) |
 | Startplätze | K1a → K1b → K1c; K3 nach K1b und P0b |
-| Laufschicht | L0 → L1a |
+| Laufschicht | L0 → L1a → L1b |
 | Nachweise | N1, N3, N4, N5 |
 
 Dateien, an denen nur ein Paket zur Zeit arbeiten darf:
