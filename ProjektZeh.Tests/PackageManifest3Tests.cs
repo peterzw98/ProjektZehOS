@@ -107,4 +107,16 @@ public sealed class PackageManifest3Tests
     [TestMethod]
     public void UnknownHeaderIsRejected() =>
         Bad("zehos-package 4\n" + Head + F + "end\n", "Unbekanntes Manifestformat.");
+
+    [TestMethod]
+    public void IsNewerFormatReadsOnlyTheFirstLine()
+    {
+        foreach ((string text, bool expected) in new[]
+        {
+            ("zehos-package 2\nx", false), ("zehos-package 3\n", false), ("zehos-package 4\n", true), ("zehos-package 10\nid=", true),
+            ("zehos-package 04\n", false), ("zehos-package 4", false), ("zehos-package x\n", false), ("zehos-package \n", false),
+            ("zehos-pack 4\n", false), ("zehos-package 123456789012\n", false), ("", false),
+        })
+            Assert.AreEqual(expected, PackageManifest2.IsNewerFormat(System.Text.Encoding.ASCII.GetBytes(text)), text);
+    }
 }

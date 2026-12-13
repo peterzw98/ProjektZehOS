@@ -88,6 +88,28 @@ internal sealed class PackageManifest2
     internal const string SonamePrefix = "so:";
     private const string Header = "zehos-package 2";
     private const string Header3 = "zehos-package 3";
+    private const string HeaderPrefix = "zehos-package ";
+
+    /// <summary>
+    /// P0c-B (Regel 4): true, wenn die erste Zeile "zehos-package &lt;n&gt;" mit n &gt; 3 lautet (Zahl ohne fuehrende Null, Zeile hoechstens
+    /// 20 Zeichen, mit LF). Liest nur die erste Zeile; alles andere ergibt false, dann scheitert <see cref="Parse"/> wie bisher.
+    /// </summary>
+    internal static bool IsNewerFormat(ReadOnlySpan<byte> manifest)
+    {
+        int end = manifest.IndexOf((byte)'\n');
+        if (end < 0 || end > 20 || end <= HeaderPrefix.Length) return false;
+        for (int index = 0; index < HeaderPrefix.Length; index++)
+            if (manifest[index] != HeaderPrefix[index]) return false;
+        var digits = manifest[HeaderPrefix.Length..end];
+        if (digits[0] == (byte)'0') return false;
+        int number = 0;
+        foreach (byte digit in digits)
+        {
+            if (digit is < (byte)'0' or > (byte)'9') return false;
+            number = number * 10 + (digit - '0');
+        }
+        return number > 3;
+    }
     internal const string KernelRuntime = "zehos-kernel-v1";
     internal const string KernelId = "zehos-kernel";
     internal const string KernelPath = "boot/kernel.elf";

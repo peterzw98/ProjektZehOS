@@ -17,6 +17,9 @@ internal sealed record ActivePackage2(PackageManifest2 Manifest, bool Requested,
     public string FilesDirectory => Path.Combine(Directory, "files");
 }
 
+/// <summary>P0c-B: aktives Paket, dessen Manifest ein neueres Format hat (Signatur und Hash stimmen); es bleibt unveraendert im Bestand.</summary>
+internal sealed record UnreadablePackage2(string Id, PackageVersion2 Version);
+
 /// <summary>Was der signierte Katalog v2 ueber eine Version zusagt; das gestufte Manifest muss genau diesen Hash haben.</summary>
 internal readonly record struct CatalogEntry2Key(string Id, PackageVersion2 Version, string ManifestSha256);
 
@@ -79,32 +82,51 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
     /// </summary>
     public ResultObject<ActivePackage2[]> ReadActive()
     {
-        if (trust == null) return ResultObjectFactory.CreateFailure<ActivePackage2[]>(NoTrust());
+        var all = ReadActiveAll();
+        return all.IsOK() ? ResultObjectFactory.CreateSuccess(all.Value!.Readable) : ResultObjectFactory.CreateFailure<ActivePackage2[]>(all.Status);
+    }
+
+    /// <summary>
+    /// P0c-B (Regel 4): wie <see cref="ReadActive"/>, nennt aber Pakete mit neuerem Manifestformat (Signatur und Hash stimmen, Kopfzeile
+    /// <c>zehos-package 4</c> oder hoeher) gesondert, statt den Bestand zu sperren. Konflikt- und Abhaengigkeitspruefung sehen nur die
+    /// lesbaren Pakete. Signatur- oder Hashfehler bleiben <c>Damaged</c>.
+    /// </summary>
+    public ResultObject<(ActivePackage2[] Readable, UnreadablePackage2[] Unreadable)> ReadActiveAll()
+    {
+        if (trust == null) return ResultObjectFactory.CreateFailure<(ActivePackage2[], UnreadablePackage2[])>(NoTrust());
         try
         {
             var lines = ReadLines();
-            if (!lines.IsOK()) return ResultObjectFactory.CreateFailure<ActivePackage2[]>(lines.Status);
-            var packages = new ActivePackage2[lines.Value!.Length];
-            var manifests = new PackageManifest2[packages.Length];
+            if (!lines.IsOK()) return ResultObjectFactory.CreateFailure<(ActivePackage2[], UnreadablePackage2[])>(lines.Status);
+            var packages = new List<ActivePackage2>(lines.Value!.Length);
+            var unreadable = new List<UnreadablePackage2>();
+            var manifests = new List<PackageManifest2>(lines.Value.Length);
             long total = 0;
-            for (int index = 0; index < packages.Length; index++)
+            foreach (var line in lines.Value)
             {
-                var line = lines.Value[index];
                 string directory = VersionDirectory(line.Id, line.Version);
                 var loaded = Load(directory, line.Id, line.Version, line.Sha256, ref total);
-                if (!loaded.IsOK()) return ResultObjectFactory.CreateFailure<ActivePackage2[]>(Damaged(loaded.Status.Message));
-                manifests[index] = loaded.Value!;
-                packages[index] = new ActivePackage2(loaded.Value!, line.Requested, directory);
+                if (!loaded.IsOK())
+                {
+                    if (IsNewerFormatFailure(loaded.Status)) unreadable.Add(new UnreadablePackage2(line.Id, line.Version));
+                    else return ResultObjectFactory.CreateFailure<(ActivePackage2[], UnreadablePackage2[])>(Damaged(loaded.Status.Message));
+                    continue;
+                }
+                manifests.Add(loaded.Value!);
+                packages.Add(new ActivePackage2(loaded.Value!, line.Requested, directory));
             }
-            string? conflict = CheckSet(manifests);
-            return conflict != null ? ResultObjectFactory.CreateFailure<ActivePackage2[]>(Damaged(conflict))
-                : ResultObjectFactory.CreateSuccess(packages);
+            string? conflict = CheckSet([.. manifests]);
+            return conflict != null ? ResultObjectFactory.CreateFailure<(ActivePackage2[], UnreadablePackage2[])>(Damaged(conflict))
+                : ResultObjectFactory.CreateSuccess<(ActivePackage2[], UnreadablePackage2[])>(([.. packages], [.. unreadable]));
         }
         catch (Exception exception) when (FileErrors.IsFileError(exception))
         {
-            return ResultObjectFactory.CreateFailure<ActivePackage2[]>(Damaged(exception.Message));
+            return ResultObjectFactory.CreateFailure<(ActivePackage2[], UnreadablePackage2[])>(Damaged(exception.Message));
         }
     }
+
+    // Load meldet "neueres Format" als InvalidArgument; alle anderen Fehler von Load sind Failure.
+    private static bool IsNewerFormatFailure(ResultErr status) => status.Code == ResultCode.InvalidArgument;
 
     /// <summary>
     /// Laedt eine Version aus <paramref name="source"/> (<c>&lt;id&gt;/&lt;version&gt;-r&lt;release&gt;/</c>) in ihren Ordner, ohne
@@ -422,7 +444,8 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
     /// Menge erfuellt, kein Pfad in zwei Paketen, kein <c>provides</c> doppelt, Linkketten ueber Paketgrenzen begrenzt. Danach
     /// wechselt genau eine Datei (active2). Alte Versionen bleiben bis zum naechsten <see cref="Reconcile"/> liegen.
     /// </summary>
-    public ResultErr Activate(IReadOnlyList<(string Id, PackageVersion2 Version, bool Requested)> set, CancellationToken cancellation)
+    public ResultErr Activate(IReadOnlyList<(string Id, PackageVersion2 Version, bool Requested)> set, CancellationToken cancellation,
+        IReadOnlySet<string>? dropUnreadable = null)
     {
         if (trust == null) return NoTrust();
         if (set == null) return ResultErr.CreateFailure(ResultCode.MissingArgument, "Keine Paketmenge.");
@@ -436,7 +459,7 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
                 return ResultErr.CreateFailure(ResultCode.InvalidArgument, $"Paket {sorted[index].Id} steht doppelt in der Menge.");
         var begun = Begin();
         if (!begun.IsOK()) return begun;
-        try { return ActivateBegun(sorted, cancellation); }
+        try { return ActivateBegun(sorted, dropUnreadable, cancellation); }
         catch (OperationCanceledException) { return ResultErr.CreateFailure(ResultCode.Failure, "Aktivieren abgebrochen; der bisherige Bestand gilt."); }
         catch (Exception exception) when (FileErrors.IsFileError(exception))
         {
@@ -445,7 +468,8 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
         finally { End(); }
     }
 
-    private ResultErr ActivateBegun(List<(string Id, PackageVersion2 Version, bool Requested)> set, CancellationToken cancellation)
+    private ResultErr ActivateBegun(List<(string Id, PackageVersion2 Version, bool Requested)> set, IReadOnlySet<string>? dropUnreadable,
+        CancellationToken cancellation)
     {
         using var writer = BeginWrite();
         Step("active2 abschliessen");
@@ -481,7 +505,17 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
         if (conflict != null) return ResultErr.CreateFailure(ResultCode.Failure, conflict);
         var unreadable = RequireReadableByOtherSlot(manifests);
         if (unreadable != null) return unreadable;
-        byte[] text = Format(lines);
+        // P0c-B: Nicht lesbare aktive Pakete (neueres Format) bleiben unveraendert, ausser pkg remove nennt sie ausdruecklich.
+        var written = new List<ActiveLine>(lines);
+        foreach (var line in active)
+        {
+            if (Array.Exists(lines, kept => kept.Id == line.Id) || dropUnreadable?.Contains(line.Id) == true) continue;
+            long ignored = 0;
+            var probe = Load(VersionDirectory(line.Id, line.Version), line.Id, line.Version, line.Sha256, ref ignored);
+            if (!probe.IsOK() && IsNewerFormatFailure(probe.Status)) written.Add(line);
+        }
+        written.Sort(static (left, right) => string.CompareOrdinal(left.Id, right.Id));
+        byte[] text = Format([.. written]);
         // P4a: Den bisherigen Stand merken, bevor er ersetzt wird; nur wenn er lesbar war, als Datei vorlag und sich aendert.
         if (keepPrevious && current.IsOK() && StorageLock.Run(() => File.Exists(ActivePath)))
         {
@@ -789,6 +823,9 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
         if (!trust!.Verify(bytes, signature)) return Failure<PackageManifest2>($"{name}: Paketsignatur ungueltig.");
         if (!string.Equals(PackageTrust.Sha256Hex(bytes), sha256, StringComparison.Ordinal))
             return Failure<PackageManifest2>($"{name}: Manifest wurde seit dem Stufen oder Aktivieren veraendert.");
+        // P0c-B: Signatur und Hash stimmen, nur die Kopfzeile ist neuer als dieser Kernel kennt (InvalidArgument, siehe IsNewerFormatFailure).
+        if (PackageManifest2.IsNewerFormat(bytes))
+            return ResultObjectFactory.CreateFailure<PackageManifest2>(ResultCode.InvalidArgument, $"{name}: nicht lesbar, neueres Paketformat.");
         var parsed = PackageManifest2.Parse(bytes);
         if (!parsed.IsOK()) return Failure<PackageManifest2>($"{name}: " + parsed.Status.Message);
         if (parsed.Value!.Id != id || parsed.Value.Version != version) return Failure<PackageManifest2>($"{name}: Manifest gehoert zu einer anderen Version.");

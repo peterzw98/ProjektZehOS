@@ -1180,4 +1180,83 @@ public sealed class PackageStore2Tests
         Assert.AreEqual(active, ActiveBytes(Root));
         Assert.AreEqual(previous, File.ReadAllText(PreviousFile));
     }
+
+    // P0c-B: aktive Pakete mit neuerem Manifestformat (Regel 4).
+    private static readonly Pkg Future = new("future", "1.0.0-r1", [("usr/share/future", [9], false)]);
+
+    // Ersetzt die Kopfzeile des aktiven Manifests durch "zehos-package 4", signiert neu und passt den Hash in active2 an.
+    private void MakeNewerFormat(Pkg pkg, bool sign = true, bool fixHash = true)
+    {
+        string directory = Path.Combine(Root, "v2", pkg.Id, pkg.Version);
+        byte[] old = File.ReadAllBytes(Path.Combine(directory, "manifest"));
+        byte[] changed = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(old).Replace("zehos-package 2", "zehos-package 4"));
+        File.WriteAllBytes(Path.Combine(directory, "manifest"), changed);
+        File.WriteAllBytes(Path.Combine(directory, "manifest.sig"), sign ? Sign(changed) : new byte[64]);
+        string active = ActiveBytes(Root);
+        if (fixHash) active = active.Replace(PackageTrust.Sha256Hex(old), PackageTrust.Sha256Hex(changed));
+        File.WriteAllText(Path.Combine(Root, "v2", "active2"), active);
+    }
+
+    private PackageStore2 StoreWithFuture()
+    {
+        var store = Store();
+        Install(store, MuslR1, Future);
+        MakeNewerFormat(Future);
+        return store;
+    }
+
+    [TestMethod]
+    public void NewerFormatPackageDoesNotLockTheStore()
+    {
+        var store = StoreWithFuture();
+        var all = store.ReadActiveAll();
+        Assert.IsTrue(all.IsOK(), all.Status.Message);
+        Assert.AreEqual("musl 1.2.5-r1 requested", Describe(store));
+        CollectionAssert.AreEqual(new[] { new UnreadablePackage2("future", Future.Parsed) }, all.Value!.Unreadable);
+    }
+
+    [TestMethod]
+    public void BadSignatureOrHashOfNewerFormatStillLocksTheStore()
+    {
+        var store = Store();
+        Install(store, MuslR1, Future);
+        MakeNewerFormat(Future, sign: false);
+        Assert.IsFalse(store.ReadActive().IsOK());
+        var other = new PackageStore2(Path.Combine(work, "other"), Trust, Kernel);
+        Install(other, MuslR1, Future);
+        string active = File.ReadAllText(Path.Combine(work, "other", "v2", "active2"));
+        string directory = Path.Combine(work, "other", "v2", "future", Future.Version, "manifest");
+        File.WriteAllText(directory, File.ReadAllText(directory).Replace("zehos-package 2", "zehos-package 4")); // Hash und Signatur passen nicht mehr
+        Assert.IsFalse(other.ReadActive().IsOK());
+    }
+
+    [TestMethod]
+    public void ActivateKeepsNewerFormatPackageUnchanged()
+    {
+        var store = StoreWithFuture();
+        string before = ActiveBytes(Root);
+        string futureLine = before.Split('\n').Single(row => row.StartsWith("package=future ", StringComparison.Ordinal));
+        Install(store, MuslR2);
+        string after = ActiveBytes(Root);
+        StringAssert.Contains(after, futureLine);
+        Assert.IsTrue(Directory.Exists(Path.Combine(Root, "v2", "future", Future.Version)));
+        Assert.IsTrue(store.Reconcile().IsOK());
+        Assert.IsTrue(Directory.Exists(Path.Combine(Root, "v2", "future", Future.Version)));
+        Assert.AreEqual("musl 1.2.5-r2 requested", Describe(store));
+    }
+
+    [TestMethod]
+    public void ServiceListsRemovesAndKeepsNewerFormatPackage()
+    {
+        var store = StoreWithFuture();
+        var service = new PackageService2(Root, store, Trust);
+        Assert.IsTrue(service.IsInstalled("future").Value);
+        CollectionAssert.AreEqual(new[] { new UnreadablePackage2("future", Future.Parsed) }, service.ReadUnreadable().Value!);
+        var removed = service.Remove("future", CancellationToken.None);
+        Assert.IsTrue(removed.IsOK(), removed.Status.Message);
+        Assert.AreEqual(0, service.ReadUnreadable().Value!.Length);
+        Assert.AreEqual("musl 1.2.5-r1 requested", Describe(store));
+        Assert.IsTrue(store.Reconcile().IsOK());
+        Assert.IsFalse(Directory.Exists(Path.Combine(Root, "v2", "future", Future.Version)));
+    }
 }
