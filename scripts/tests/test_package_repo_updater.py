@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 
@@ -241,12 +242,22 @@ class PackageRepoIngestTests(unittest.TestCase):
         old, young = self.incoming / 'alt', self.incoming / sha(BIG)
         old.write_bytes(b'x')
         young.write_bytes(BIG)
-        os.utime(old, (1_000_000, 1_000_000))
         # Die jüngere Datei ist noch nicht "ruhig" genug und bleibt liegen.
         self.assertEqual(self.ingest(INGEST_MIN_AGE_SECONDS='3600').returncode, 0)
+        self.assertTrue(old.exists())
+        # Alter zählt nach ctime: Ein Zukunfts-mtime (nginx-dav übernimmt den Date-Header) schützt nicht vor dem Löschen.
+        os.utime(old, (4_102_444_800, 4_102_444_800))
+        time.sleep(1.2)
+        self.assertEqual(self.ingest(INGEST_STALE_SECONDS='0', INGEST_MIN_AGE_SECONDS='3600').returncode, 0)
         self.assertFalse(old.exists())
-        self.assertTrue(young.exists())
+        self.assertFalse(young.exists())
         self.assertEqual(self.blobs(), [])
+
+    def test_ingest_accepts_future_mtime(self):
+        (self.incoming / sha(BIG)).write_bytes(BIG)
+        os.utime(self.incoming / sha(BIG), (4_102_444_800, 4_102_444_800))
+        self.assertEqual(self.ingest().returncode, 0)
+        self.assertEqual(self.blobs(), [sha(BIG)])
 
 
 @unittest.skipUnless(sys.platform.startswith('linux') and shutil.which('openssl'), 'braucht Linux und openssl')
@@ -285,6 +296,15 @@ class PackageRepoUploadClientTests(unittest.TestCase):
         self.assertEqual(self.certs('revoke', 'alice').returncode, 0)
         crl = subprocess.check_output(['openssl', 'crl', '-in', str(self.tmp / 'ca/ca.crl'), '-noout', '-text'], text=True)
         self.assertIn(self.serial(crt), crl)
+
+    def test_certs_refuse_missing_dir_inside_git_repo(self):
+        repo = self.tmp / 'repo'
+        subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+        self.env['UPLOAD_CA_DIR'] = str(repo / 'neu' / 'ca')
+        result = self.certs('ca-init')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Git-Arbeitsverzeichnis', result.stderr)
+        self.assertFalse((repo / 'neu').exists())
 
     def test_certs_list_shows_expiry(self):
         crt = self.issue('bob', '--days', '30')

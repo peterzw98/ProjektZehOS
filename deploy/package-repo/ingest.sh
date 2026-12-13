@@ -21,8 +21,9 @@ blobs=$(cd "$root/blobs" && pwd -P)
 
 log() { echo "ingest: $*" >&2; }
 
-# Alter einer Datei in Sekunden (BusyBox und GNU stat kennen -c %Y).
-age() { echo $(( $(date +%s) - $(stat -c %Y -- "$1") )); }
+# Alter in Sekunden nach ctime (%Z, BusyBox und GNU): Die mtime setzt nginx-dav aus dem Date-Header des Clients, die ctime nicht.
+# Ein negatives Alter (Uhr zurueckgestellt) gilt als sehr alt, damit nichts dauerhaft im RAM-tmpfs liegen bleibt.
+age() { a=$(( $(date +%s) - $(stat -c %Z -- "$1") )); [ "$a" -ge 0 ] || a=$((stale + 1)); echo "$a"; }
 
 take() {
     f=$1 name=$(basename "$1")
@@ -42,7 +43,9 @@ take() {
     if [ "$sum" != "$name" ]; then rm -f -- "$tmp" "$f"; log "Hash passt nicht zum Namen, geloescht: $name"; return 0; fi
     chmod 0444 "$tmp"
     # ln ueberschreibt nie: Ein vorhandener Blob bleibt unberuehrt.
-    if ln "$tmp" "$blobs/$name" 2>/dev/null; then log "uebernommen: $name ($size Bytes)"; else log "Blob war schon da: $name"; fi
+    if ln "$tmp" "$blobs/$name" 2>/dev/null; then log "uebernommen: $name ($size Bytes)"
+    elif [ -f "$blobs/$name" ]; then log "Blob war schon da: $name"
+    else rm -f -- "$tmp"; log "Ablegen fehlgeschlagen, Datei bleibt: $name"; return 1; fi
     rm -f -- "$tmp" "$f"
 }
 

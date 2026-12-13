@@ -51,9 +51,9 @@ services:
       INCOMING_DIR: /incoming
     network_mode: none
     read_only: true
-    # root, aber ohne Faehigkeiten ausser DAC_OVERRIDE (fremde Dateien aus incoming lesen und loeschen).
+    # Wie nginx: Benutzer 101 (gehoert dem Volume incoming und blobs/, das der updater anlegt), keine Faehigkeiten (S10).
+    user: "101:101"
     cap_drop: [ALL]
-    cap_add: [DAC_OVERRIDE]
     security_opt: ["no-new-privileges:true"]
     tmpfs: ["/tmp"]
     volumes:

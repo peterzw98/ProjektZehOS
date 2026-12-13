@@ -55,7 +55,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -su
 
 # Konfigurationen: Pfade und Ports umschreiben, Limit klein, Logs in Dateien.
 sed -e "s|/tmp/nginx.pid|@T@/up.pid|; s|/tmp/|@T@/|g" \
-    -e "s|/srv/incoming|$tmp/incoming|g; s|/srv/zehos-packages/blobs|$tmp/blobs|g; s|/etc/nginx/upload-tls|$tmp/tls|g; s|listen 8443|listen 127.0.0.1:$up_port|; s|1100m|1m|; s|error_log stderr|error_log $tmp/up-error.log|; s|/dev/stdout|$tmp/up-access.log|; s|@T@|$tmp|g" \
+    -e "s|/srv/incoming|$tmp/incoming|g; s|/srv/zehos-packages/blobs|$tmp/blobs|g; s|/etc/nginx/upload-tls|$tmp/tls|g; s|listen 8443|listen 127.0.0.1:$up_port|; s|1127m|1m|; s|error_log stderr|error_log $tmp/up-error.log|; s|/dev/stdout|$tmp/up-access.log|; s|@T@|$tmp|g" \
     "$here/upload-nginx.conf" > "$tmp/upload.conf"
 sed -e "s|/tmp/nginx.pid|$tmp/pub.pid|; s|/srv/zehos-packages/current|$tmp/current|; s|listen 8080|listen 127.0.0.1:$pub_port|" \
     -e "s|error_log stderr|error_log $tmp/pub-error.log|; s|/dev/stdout|$tmp/pub-access.log|" "$here/nginx.conf" > "$tmp/public.conf"

@@ -13,6 +13,8 @@ case "$#:${1:-}" in
 esac
 root=${PACKAGES_ROOT:-/srv/zehos-packages}
 mkdir -p "$root"
+# blobs/ gehoert dem Benutzer 101 von ingest und nginx (Container "upload"); nur der updater legt es als root an.
+mkdir -p "$root/blobs"; chown 101:101 "$root/blobs" 2>/dev/null || true
 root=$(cd "$root" && pwd -P)
 [ "$root" != / ] || { echo 'Ungueltiges Paketverzeichnis: /' >&2; exit 2; }
 clone=$root/.git-clone

@@ -13,7 +13,10 @@ usage() { echo 'Aufruf: upload-certs.sh ca-init [--days n] | issue <name> [--day
 [ $# -ge 1 ] || usage
 cmd=$1; shift
 
-if git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+# Vom naechsten vorhandenen Ordner aus pruefen: Fehlt $dir noch, scheitert git -C sonst und der Schutz greift nicht.
+chk=$dir
+while [ ! -d "$chk" ]; do chk=$(dirname "$chk"); done
+if git -C "$chk" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     echo "Der CA-Ordner $dir liegt in einem Git-Arbeitsverzeichnis; das ist verboten (UPLOAD_CA_DIR aendern)." >&2; exit 1
 fi
 mkdir -p "$dir"
