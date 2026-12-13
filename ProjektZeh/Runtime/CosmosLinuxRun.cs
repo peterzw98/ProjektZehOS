@@ -93,23 +93,31 @@ internal static unsafe partial class CosmosLinuxRun
 
     // Review #862, Befunde 3 und 4: Ein Lauf mit Paketbindung (Paketdateien, /save, Home) oder Datenwurzel hält /data über
     // AppStorageGate (LinuxDataHold.Needed), solange er einen Laufplatz belegt; so lehnen disk unmount und die Energieaktionen ab, statt /data
-    // unter offenen Dateien auszuhängen. Ein Lauf ohne Hold startet nicht. Genommen wird der Platz nur von dem, der
-    // den Laufplatz schon belegt hat: Dann gehört er immer dem laufenden Programm, und FreeRun gibt nie den Platz eines anderen frei.
+    // unter offenen Dateien auszuhängen. Ein Lauf ohne Hold startet nicht. L1b: eine Lease je Lauf, zugeordnet einem Besitzer, den jeder
+    // Start direkt nach runs.TryEnter anlegt (der Running entsteht erst später, beim Menüstart im Startthread) und den der Running
+    // danach trägt (DataOwner). FreeRun gibt nur die Lease dieses Besitzers frei: Ein gescheiterter Start räumt nie die Haltung eines
+    // anderen Laufs ab (N3, A6), und /data bleibt gehalten, bis der letzte Lauf endet (N3, V5).
     private static readonly LinuxDataHold dataHold = new();
 
     /// <summary>Ob ein Lauf /data hält (für die Energieaktion im Root-Profil, die nicht über <see cref="AppStorageGate.TryBlock"/> geht).</summary>
     internal static bool DataHeld => dataHold.Held;
 
-    /// <summary>false, wenn /data gerade gesperrt ist (Aushängen, Migration). Nur mit belegtem Laufplatz rufen.</summary>
-    private static bool TryHoldData() => dataHold.TryTake(() => AppStorageGate.TryBeginWrite("Linux-Programm"));
+    /// <summary>Wie viele Läufe /data halten (Meldungen mit mehreren Läufen).</summary>
+    internal static int DataHolders => dataHold.Count;
 
-    private static void ReleaseDataHold() => dataHold.Release();
+    /// <summary>false, wenn /data gerade gesperrt ist (Aushängen, Migration). Nur mit belegtem Laufplatz und dem Besitzer dieses Starts rufen.</summary>
+    private static bool TryHoldData(object owner) => dataHold.TryTake(owner, () => AppStorageGate.TryBeginWrite("Linux-Programm"));
 
     // Erst /data freigeben, dann den Platz: Der naechste Lauf darf beim Start nicht an der noch gehaltenen Sperre scheitern.
-    // Offen fuer L1b: dataHold ist noch ein Einzelplatz (ein zweiter Lauf mit Paket oder Datenwurzel scheitert an TryHoldData).
-    private static void FreeRun()
+    // owner ist der Besitzer dieses Starts; hat er keine Lease genommen (Lauf ohne Paket und Datenwurzel) oder ist er null, bleibt
+    // dataHold unberührt.
+    private static void FreeRun(object? owner)
     {
-        ReleaseDataHold();
+        if (owner != null)
+        {
+            dataHold.Release(owner);
+        }
+
         runs.Leave();
     }
 
@@ -126,6 +134,9 @@ internal static unsafe partial class CosmosLinuxRun
         /// </summary>
         public ILinuxFileStore? Store;
         public IDisposable? Lease;
+
+        /// <summary>L1b: Besitzer der /data-Lease dieses Laufs (beim Start angelegt, vor dem Running); <see cref="FreeRun"/> gibt nur sie frei.</summary>
+        public required object DataOwner;
 
         /// <summary>Review #862, Befund 21: eingehängtes Home des Laufs; nach dem Ende ordnet die Hauptschleife dessen neue Einträge dem Konto zu.</summary>
         public HomeGrant? Home;

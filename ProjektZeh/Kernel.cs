@@ -334,7 +334,11 @@ public sealed class Kernel : Sys.Kernel
     private string? RenameBlockedReason()
     {
 #if ZEHOS_LINUX_RUN
-        if (CosmosLinuxRun.DataHeld) return "Ein Linux-Programm laeuft.";
+        // L1b: mit mehreren Laufplaetzen nennt die Meldung die Zahl; im Normalbau (MaxRuns 1) der alte Wortlaut.
+        if (CosmosLinuxRun.DataHeld)
+            return ProjektZeh.Processes.LinuxRunLimits.MaxRuns > 1 && CosmosLinuxRun.DataHolders > 1
+                ? "Es laufen " + CosmosLinuxRun.DataHolders + " Linux-Programme."
+                : "Ein Linux-Programm laeuft.";
 #endif
         if (fileTasks != null)
             foreach (var task in fileTasks.Snapshot())

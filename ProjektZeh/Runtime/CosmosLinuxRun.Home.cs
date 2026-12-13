@@ -26,10 +26,10 @@ namespace ProjektZeh.Runtime;
 // Zustand, Typen Running und Bridge und der Ueberblick stehen in CosmosLinuxRun.cs.
 internal static unsafe partial class CosmosLinuxRun
 {
-    // Review #862, Befund 21: Home des zuletzt beendeten Laufs, bis die Hauptschleife es abholt. Ein Platz genügt: Es läuft ein
-    // Programm zur Zeit, und die Zuordnung, die hier ausfiele, holt der nächste Start desselben Kontos nach (LinuxHome.Prepare); die
-    // Rücknahme von Freigaben hängt nicht daran (FileAccessControl.Revoke).
-    private static HomeGrant? finishedHome;
+    // Review #862, Befund 21: Home der beendeten Läufe, bis die Hauptschleife sie abholt. L1b (N3, V4): eine Schlange statt eines
+    // Platzes; enden zwei Läufe verschiedener Konten vor der Abfrage, überschriebe der zweite sonst den ersten. Die Rücknahme von
+    // Freigaben hängt nicht daran (FileAccessControl.Revoke).
+    private static readonly LinuxRunHandoff<HomeGrant> finishedHomes = new();
 
     /// <summary>
     /// Auf der Hauptschleife rufen: Nach einem Paketlauf mit Home ordnet der Kernel die Einträge, die das Programm in <c>~/Downloads</c>
@@ -39,24 +39,26 @@ internal static unsafe partial class CosmosLinuxRun
     public static void PollFinishedHome()
     {
         LinuxHome.PollRevocations?.Invoke(); // Rücknahmen laufen schon während des Programms und ohne Rücksicht auf die Sitzung
-        if (Volatile.Read(ref finishedHome) == null)
+        if (finishedHomes.IsEmpty)
         {
-            return; // der Normalfall, ohne Tausch
+            return; // der Normalfall, ohne Sperre
         }
 
-        HomeGrant? home = Interlocked.Exchange(ref finishedHome, null);
-        if (home == null || LinuxHome.Adopt is not { } adopt)
+        while (finishedHomes.TryTake() is { } home)
         {
-            return;
-        }
+            if (LinuxHome.Adopt is not { } adopt)
+            {
+                continue; // ohne Zuordnung verworfen wie bisher; der nächste Start desselben Kontos holt sie nach (LinuxHome.Prepare)
+            }
 
-        string[] names = new string[home.Folders.Length];
-        for (int i = 0; i < names.Length; i++)
-        {
-            names[i] = home.Folders[i].Name;
-        }
+            string[] names = new string[home.Folders.Length];
+            for (int i = 0; i < names.Length; i++)
+            {
+                names[i] = home.Folders[i].Name;
+            }
 
-        adopt(home.Account, names);
+            adopt(home.Account, names);
+        }
     }
 
     /// <summary>Freigegebenes Home eines Paketlaufs (<see cref="PrepareHome"/>): Konto und die einzuhängenden Ordner.</summary>

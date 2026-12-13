@@ -236,11 +236,13 @@ internal static unsafe partial class CosmosLinuxRun
             return ResultErr.CreateFailure(ResultCode.Failure, "run: " + BusyText("es läuft schon ein Programm"));
         }
 
+        // L1b: Besitzer der /data-Lease dieses Starts (der Running entsteht erst spaeter); FreeRun gibt nur seine frei.
+        object dataOwner = new();
         Running? run = null;
         bool started = false;
         try
         {
-            if (LinuxDataHold.Needed(root != null, lease != null) && !TryHoldData())
+            if (LinuxDataHold.Needed(root != null, lease != null) && !TryHoldData(dataOwner))
             {
                 return ResultErr.CreateFailure(ResultCode.Failure, "run: /data wird gerade ausgehaengt oder gesperrt; spaeter erneut starten.");
             }
@@ -264,6 +266,7 @@ internal static unsafe partial class CosmosLinuxRun
                 Envp = envp,
                 ExePath = exePath,
                 StartPath = StartPathOf(arguments, null, exePath),
+                DataOwner = dataOwner,
 
                 // Nur der Programmthread gibt den Laufplatz frei; die Shell wartet nicht auf ihn.
                 Owners = 1,
@@ -288,7 +291,7 @@ internal static unsafe partial class CosmosLinuxRun
             // Ohne Programmthread gibt es niemanden, der den Laufplatz später freigibt.
             if (!started)
             {
-                FreeRun();
+                FreeRun(dataOwner);
             }
         }
     }
@@ -314,11 +317,13 @@ internal static unsafe partial class CosmosLinuxRun
             return ResultErr.CreateFailure(ResultCode.Failure, "run: " + BusyText("es läuft schon ein Programm"));
         }
 
+        // L1b: Besitzer der /data-Lease dieses Starts (der Running entsteht erst spaeter); FreeRun gibt nur seine frei.
+        object dataOwner = new();
         bool started = false;
         try
         {
             // Die Bindung gehört dem Aufrufer, solange der Start scheitert (RunPackage gibt sie dann frei).
-            if (!TryHoldData())
+            if (!TryHoldData(dataOwner))
             {
                 return ResultErr.CreateFailure(ResultCode.Failure, "run: /data wird gerade ausgehaengt oder gesperrt; spaeter erneut starten.");
             }
@@ -332,6 +337,7 @@ internal static unsafe partial class CosmosLinuxRun
                 SavePlan = save,
                 ExePath = exe,
                 StartPath = StartPathOf(argv, null, exe),
+                DataOwner = dataOwner,
                 Owners = 1,
             };
             session.OnInterrupt = () => Abort(run, Interrupted);
@@ -356,7 +362,7 @@ internal static unsafe partial class CosmosLinuxRun
         {
             if (!started)
             {
-                FreeRun();
+                FreeRun(dataOwner);
             }
         }
     }
@@ -438,7 +444,7 @@ internal static unsafe partial class CosmosLinuxRun
                     }
                     finally
                     {
-                        FreeRun();
+                        FreeRun(run.DataOwner);
                     }
                 }
             }
@@ -460,6 +466,8 @@ internal static unsafe partial class CosmosLinuxRun
             return BusyText("Es laeuft schon ein Programm; zuerst beenden.");
         }
 
+        // L1b: Besitzer der /data-Lease dieses Starts (der Running entsteht erst spaeter); FreeRun gibt nur seine frei.
+        object dataOwner = new();
         ProjektZeh.Packages.PackageIndexLease? lease = null;
         bool started = false;
         try
@@ -488,7 +496,7 @@ internal static unsafe partial class CosmosLinuxRun
 
             // Hier auf der Hauptschleife, damit zwischen Prüfung und Einhängen (im Startthread) kein disk unmount liegt. Ohne /data
             // fehlen dem Lauf Paketdateien und /save; er startet dann nicht (auch nicht ohne Home).
-            if (!TryHoldData())
+            if (!TryHoldData(dataOwner))
             {
                 Serial("LINUXRUN REFUSED data");
                 return "/data wird gerade ausgehaengt oder gesperrt; spaeter erneut starten.";
@@ -501,7 +509,7 @@ internal static unsafe partial class CosmosLinuxRun
             SavePlan? save = PrepareSave(owned, "/" + path, caller);
             // Vor dem Start: danach gehört die Lease dem Lauf, und er belegt schon Speicher.
             notice = JoinNotices(MemoryNotice(owned, "/" + path), notice);
-            new Thread(() => LoadAndRun(owned, path, windows, home, save, packages)).Start();
+            new Thread(() => LoadAndRun(owned, path, windows, home, save, packages, dataOwner)).Start();
             started = true;
             // Das Programm läuft ohne Home trotzdem; ein Text lässt das Menü offen und zeigt ihn in der Statuszeile (Befund 24).
             return notice;
@@ -511,7 +519,7 @@ internal static unsafe partial class CosmosLinuxRun
             if (!started)
             {
                 lease?.Dispose();
-                FreeRun();
+                FreeRun(dataOwner);
             }
         }
     }
@@ -536,7 +544,7 @@ internal static unsafe partial class CosmosLinuxRun
     /// dieser Thread frei, nach dem Start der Lauf selbst (<see cref="Body"/>).
     /// </summary>
     private static void LoadAndRun(ProjektZeh.Packages.PackageIndexLease lease, string path, IZehosWindowHost windows, HomeGrant? home,
-        SavePlan? save, ProjektZeh.Packages.PackageService2 packages)
+        SavePlan? save, ProjektZeh.Packages.PackageService2 packages, object dataOwner)
     {
         bool running = false;
         try
@@ -578,6 +586,7 @@ internal static unsafe partial class CosmosLinuxRun
                 ExePath = exe,
                 StartPath = exe,
                 Hub = new ZehosDeviceHub(windows),
+                DataOwner = dataOwner,
                 Owners = 1,
             };
             Running target = run;
@@ -602,7 +611,7 @@ internal static unsafe partial class CosmosLinuxRun
             if (!running)
             {
                 lease.Dispose();
-                FreeRun();
+                FreeRun(dataOwner);
             }
         }
     }
@@ -675,10 +684,12 @@ internal static unsafe partial class CosmosLinuxRun
             return new Outcome(false, string.Empty, BusyText("es läuft schon ein Programm"));
         }
 
+        // L1b: Besitzer der /data-Lease dieses Starts (der Running entsteht erst spaeter); FreeRun gibt nur seine frei.
+        object dataOwner = new();
         Running? run = null;
         try
         {
-            if (LinuxDataHold.Needed(root != null, lease != null) && !TryHoldData())
+            if (LinuxDataHold.Needed(root != null, lease != null) && !TryHoldData(dataOwner))
             {
                 return new Outcome(false, string.Empty, "/data wird gerade ausgehaengt oder gesperrt");
             }
@@ -689,7 +700,7 @@ internal static unsafe partial class CosmosLinuxRun
                 return new Outcome(false, string.Empty, why);
             }
 
-            var started = new Running(new TerminalDescriptor(output) { Mirror = mirror }) { Root = root, Store = store, Lease = lease, Home = home, SavePlan = save, Envp = envp, StartCwd = cwd, ExePath = exePath, StartPath = StartPathOf(argv, cwd, exePath) };
+            var started = new Running(new TerminalDescriptor(output) { Mirror = mirror }) { Root = root, Store = store, Lease = lease, Home = home, SavePlan = save, Envp = envp, StartCwd = cwd, ExePath = exePath, StartPath = StartPathOf(argv, cwd, exePath), DataOwner = dataOwner };
             var thread = new Thread(() => Body(started, image!, elf));
             thread.Start();
             run = started;
@@ -713,7 +724,7 @@ internal static unsafe partial class CosmosLinuxRun
         }
         finally
         {
-            Release(run);
+            Release(run, dataOwner);
 
             // Ohne Lauf (Prepare gescheitert, schon belegt) gibt niemand sonst die Bindung frei.
             if (run == null)

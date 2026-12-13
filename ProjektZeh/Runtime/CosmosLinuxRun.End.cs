@@ -107,7 +107,8 @@ internal static unsafe partial class CosmosLinuxRun
     }
 
     /// <summary>Gibt den Laufplatz frei, wenn der andere Beteiligte schon fertig ist (oder es keinen Programmthread gab).</summary>
-    private static void Release(Running? run)
+    /// <param name="startOwner">Besitzer der /data-Lease des Starts, für den Fall ohne <paramref name="run"/> (Start vor dem Running gescheitert).</param>
+    private static void Release(Running? run, object? startOwner = null)
     {
         if (run == null || Interlocked.Decrement(ref run.Owners) == 0)
         {
@@ -121,7 +122,7 @@ internal static unsafe partial class CosmosLinuxRun
 
             if (run?.Home is { } finished)
             {
-                Volatile.Write(ref finishedHome, finished); // die Hauptschleife ordnet die neuen Einträge zu (PollFinishedHome)
+                finishedHomes.Post(finished); // die Hauptschleife ordnet die neuen Einträge zu (PollFinishedHome)
             }
 
             // Erst nach dem Ende aller Threads und Destroy: kein Prozess des Laufs liest danach noch Paketdateien dieses Stands.
@@ -133,7 +134,7 @@ internal static unsafe partial class CosmosLinuxRun
             {
                 // Auch wenn das Zurueckschreiben wirft, darf der Laufplatz nicht stehen bleiben.
                 run?.Lease?.Dispose();
-                FreeRun();
+                FreeRun(run?.DataOwner ?? startOwner);
             }
         }
     }
