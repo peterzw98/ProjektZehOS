@@ -796,13 +796,9 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
     }
 
     /// <summary>
-    /// Regeln ueber Paketgrenzen: Abhaengigkeiten in der Menge erfuellt, provides eindeutig, kein Pfad doppelt (ohne
-    /// Gross-/Kleinschreibung, FAT32), kein Pfad Ordner eines Pfads eines anderen Pakets, Linkketten ueber Paketgrenzen hoechstens
-    /// 40 Links und 200 Zeichen ohne Kreis. Innerhalb eines Pakets hat <see cref="PackageManifest2.Parse"/> dasselbe geprueft.
-    /// Liefert null oder die Fehlermeldung.
+    /// P0c-A, Regel 1 der Festlegung (Abschnitt 8): Format 3 nur, wenn kein Startplatz einen Kernel vor P0b traegt. Die Menge ist
+    /// nach Kennung sortiert (Activate sortiert; Rollback liest previous2 in Kennungsreihenfolge). null = unbekannt = erfuellt (Regel 2).
     /// </summary>
-    // P0c-A, Regel 1 der Festlegung (Abschnitt 8): Format 3 nur, wenn kein Startplatz einen Kernel vor P0b traegt. Die Menge ist
-    // nach Kennung sortiert (Activate sortiert; Rollback liest previous2 in Kennungsreihenfolge). null = unbekannt = erfuellt (Regel 2).
     private ResultErr? RequireReadableByOtherSlot(PackageManifest2[] set)
     {
         var oldest = oldestBootableKernel?.Invoke();
@@ -814,6 +810,12 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
         return null;
     }
 
+    /// <summary>
+    /// Regeln ueber Paketgrenzen: Abhaengigkeiten in der Menge erfuellt, provides eindeutig, kein Pfad doppelt (ohne
+    /// Gross-/Kleinschreibung, FAT32), kein Pfad Ordner eines Pfads eines anderen Pakets, Linkketten ueber Paketgrenzen hoechstens
+    /// 40 Links und 200 Zeichen ohne Kreis. Innerhalb eines Pakets hat <see cref="PackageManifest2.Parse"/> dasselbe geprueft.
+    /// Liefert null oder die Fehlermeldung.
+    /// </summary>
     private static string? CheckSet(PackageManifest2[] set)
     {
         var versions = new Dictionary<string, PackageVersion2>(StringComparer.Ordinal);
