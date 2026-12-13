@@ -68,7 +68,7 @@ internal sealed class CosmosClassScheduler(CpuTopology topology, bool nudgeStall
         // #1173: Treiberarbeiter, Alarm und Finalizer bindet Cosmos an CPU 0 (HousekeepingCpus). Rechnen dort Programme (Normal),
         // warteten sie bis zu einer ganzen Scheibe (20 ms); als Interaktiv verdraengen sie beim Wecken sofort. Die Affinitaet ist hier
         // schon gesetzt (SchedulerManager.CreateThread, beim Einsetzen des Schedulers die aktuelle). Keine Allokation ausser dem Zustand.
-        if (cpu0ServicesFirst && thread.Affinity.Count == 1 && thread.Affinity.Contains(0)) created.Class = ThreadClass.Interactive;
+        created.Class = ClassPlacement.InitialClass(cpu0ServicesFirst, thread.Affinity.Count, thread.Affinity.Contains(0));
         thread.SchedulerData = created;
     }
 

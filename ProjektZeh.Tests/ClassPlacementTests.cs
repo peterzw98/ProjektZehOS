@@ -141,4 +141,15 @@ public sealed class ClassPlacementTests
     [TestMethod]
     public void SelectMoveTarget_WrongLengths_Throws() =>
         Assert.ThrowsException<ArgumentException>(() => ClassPlacement.SelectMoveTarget(T2x2, 0, new bool[3], new ThreadClass?[4], new int[4], Long, Long, 100, 100));
+
+    // #1173: Nur allein an CPU 0 gebundene Threads beginnen als Interaktiv, und nur wenn Programme auf CPU 0 mitrechnen.
+    [TestMethod]
+    [DataRow(true, 1, true, true)]
+    [DataRow(false, 1, true, false)]
+    [DataRow(true, 1, false, false)]
+    // Programmlauf auf Worker-CPU und CPU 0 (ProgramCpus) bleibt Normal.
+    [DataRow(true, 2, true, false)]
+    [DataRow(true, 4, true, false)]
+    public void InitialClass_OnlyCpu0BoundServicesFirst(bool cpu0ServicesFirst, int count, bool hasCpu0, bool interactive) =>
+        Assert.AreEqual(interactive ? I : N, ClassPlacement.InitialClass(cpu0ServicesFirst, count, hasCpu0));
 }

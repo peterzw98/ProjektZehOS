@@ -87,4 +87,16 @@ public sealed class BootOptionsTests
     [DataRow("", 7, false, false)]
     public void ProgramsOnCpu0(string line, int workerCount, bool workersContainCpu0, bool expected) =>
         Assert.AreEqual(expected, BootOptions.Parse(line).ProgramsOnCpu0(workerCount, workersContainCpu0));
+
+    [TestMethod]
+    // linuxsmp=1: mit ProgramsOnCpu0 Worker-CPU und CPU 0, sonst die geerbten Worker-CPUs.
+    [DataRow(1, true, true, (int)LinuxRunCpus.ProgramCpus)]
+    [DataRow(1, true, false, (int)LinuxRunCpus.Inherited)]
+    [DataRow(3, true, false, (int)LinuxRunCpus.Inherited)]
+    // linuxsmp=0: nie CPU 0 dazu (allein an CPU 0 hielte der Scheduler den Lauf für Dienstthreads), bei mehreren nur die erste.
+    [DataRow(1, false, true, (int)LinuxRunCpus.Inherited)]
+    [DataRow(3, false, false, (int)LinuxRunCpus.FirstInherited)]
+    [DataRow(3, false, true, (int)LinuxRunCpus.FirstInherited)]
+    public void PlaceLinuxRun(int inheritedCount, bool linuxSmp, bool programsOnCpu0, int expected) =>
+        Assert.AreEqual((LinuxRunCpus)expected, BootOptions.PlaceLinuxRun(inheritedCount, linuxSmp, programsOnCpu0));
 }

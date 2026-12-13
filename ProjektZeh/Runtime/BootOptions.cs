@@ -35,6 +35,14 @@ internal readonly record struct BootOptions(int? Cpus, bool SmtOff)
     /// </summary>
     public bool ProgramsOnCpu0(int workerCount, bool workersContainCpu0) => !Cpu0Reserved && workerCount == 1 && !workersContainCpu0;
 
+    /// <summary>
+    /// #1173: CPU-Menge eines Linux-Laufs aus der geerbten Menge (Worker-CPUs). Mit zehos.linuxsmp=0 nur deren erste CPU, nie CPU 0 allein
+    /// dazu: Der Scheduler hielte seine Threads sonst für Dienstthreads (<see cref="Scheduling.ClassPlacement.InitialClass"/>).
+    /// </summary>
+    public static LinuxRunCpus PlaceLinuxRun(int inheritedCount, bool linuxSmp, bool programsOnCpu0) =>
+        !linuxSmp ? (inheritedCount > 1 ? LinuxRunCpus.FirstInherited : LinuxRunCpus.Inherited)
+        : programsOnCpu0 ? LinuxRunCpus.ProgramCpus : LinuxRunCpus.Inherited;
+
     /// <summary>N4-S1: "zehos.tlbtimeout=&lt;ms&gt;" (0 = nie) fuer die Panikgrenze des TLB-Abschusses; null laesst die Cosmos-Vorgabe (5000 ms).</summary>
     public int? TlbTimeoutMs { get; init; }
 
@@ -89,4 +97,15 @@ internal readonly record struct BootOptions(int? Cpus, bool SmtOff)
         }
         return new BootOptions(cpus, smtOff) { LinuxSmpOff = linuxSmpOff, TlbTimeoutMs = tlbTimeout, Cpu0Reserved = cpu0Reserved };
     }
+}
+
+/// <summary>#1173: Wahl von <see cref="BootOptions.PlaceLinuxRun"/>.</summary>
+internal enum LinuxRunCpus
+{
+    /// <summary>Die geerbte Menge bleibt.</summary>
+    Inherited,
+    /// <summary>zehos.linuxsmp=0: nur die erste CPU der geerbten Menge.</summary>
+    FirstInherited,
+    /// <summary>Worker-CPU und CPU 0 (<see cref="BootOptions.ProgramsOnCpu0"/>).</summary>
+    ProgramCpus,
 }

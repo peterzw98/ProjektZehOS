@@ -1894,18 +1894,19 @@ internal static unsafe class CosmosLinuxRun
             // N4-Z: Testbau -p:ZehOSLinuxRunSmp=false wirkt wie zehos.linuxsmp=0 (test-linux-all.py --linuxsmp 0, Gegenstueck zur Vorgabe).
             linuxSmp = false;
 #endif
-            if (cpus.Count > 1 && !linuxSmp)
+            // #1173: Bleibt nur eine Worker-CPU, rechnet der Lauf auch auf CPU 0; Kindthreads und fork erben die Menge. Mit
+            // zehos.linuxsmp=0 bleibt er auf der Worker-CPU: allein an CPU 0 gebunden, hielte der Scheduler seine Kindthreads für
+            // Dienstthreads (Klasse Interaktiv, ClassPlacement.InitialClass). Läufe haben eigene Threads, deshalb kein Zurücksetzen.
+            switch (BootOptions.PlaceLinuxRun(cpus.Count, linuxSmp, CosmosBootOptions.Cpu0ServicesFirst))
             {
-                cpus = Cosmos.Kernel.System.Threading.CpuSet.Single(cpus.First);
-                Cosmos.Kernel.System.Threading.ThreadAffinity.Current = cpus;
-            }
-            else if (linuxSmp && CosmosBootOptions.ProgramCpus != CosmosBootOptions.WorkerCpus)
-            {
-                // #1173: Bleibt nur eine Worker-CPU, rechnet der Lauf auch auf CPU 0; Kindthreads und fork erben die Menge. Mit
-                // zehos.linuxsmp=0 bleibt er auf der Worker-CPU: allein an CPU 0 gebunden, hielte der Scheduler seine Kindthreads für
-                // Dienstthreads (Klasse Interaktiv, CosmosClassScheduler.OnThreadCreate). Läufe haben eigene Threads, deshalb kein Zurücksetzen.
-                cpus = CosmosBootOptions.ProgramCpus;
-                Cosmos.Kernel.System.Threading.ThreadAffinity.Current = cpus;
+                case LinuxRunCpus.FirstInherited:
+                    cpus = Cosmos.Kernel.System.Threading.CpuSet.Single(cpus.First);
+                    Cosmos.Kernel.System.Threading.ThreadAffinity.Current = cpus;
+                    break;
+                case LinuxRunCpus.ProgramCpus:
+                    cpus = CosmosBootOptions.ProgramCpus;
+                    Cosmos.Kernel.System.Threading.ThreadAffinity.Current = cpus;
+                    break;
             }
 
             run.Cpus = cpus;
