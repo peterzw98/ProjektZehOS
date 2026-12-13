@@ -91,6 +91,17 @@ def make_tls(tls: Path) -> None:
         "-extfile", "san.cnf")
 
 
+def relogin(tools, guest) -> None:
+    """Anmeldung nach einem Neustart mit vorhandenem Konto.
+
+    Der Anmeldebildschirm zeigt den Benutzer dann schon an und will nur das Kennwort; Guest.login(first=False) tippt zuerst den Namen,
+    der im Kennwortfeld landet ("Zugriff verweigert")."""
+    mark = guest.mark()
+    guest.qmp.line(tools.TEST_PASSWORD)
+    guest.wait("Benutzer angemeldet.", 120, mark)
+    time.sleep(1)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--iso", type=Path, required=True)
@@ -136,7 +147,7 @@ def main() -> int:
             guest.qmp.line("reboot")
             guest.wait("Desktop ist bereit", 240, mark)
             time.sleep(5)
-            guest.login(first=False)
+            relogin(tools, guest)
             print("KONTROLLE Anmeldung nach Neustart ok")
             return 0
         mark = guest.mark()
@@ -155,7 +166,7 @@ def main() -> int:
             guest.qmp.line("reboot")
             guest.wait("Desktop ist bereit", 240, mark)
             time.sleep(5)  # Konten und Netz nach dem Start in Ruhe laden lassen
-            guest.login(first=False)
+            relogin(tools, guest)
             guest.shell(f"pkg source {source}")
             guest.dhcp()
         t1 = time.monotonic()
