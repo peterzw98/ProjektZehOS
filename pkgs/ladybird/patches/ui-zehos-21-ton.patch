@@ -1,0 +1,416 @@
+diff --git a/Meta/CMake/audio.cmake b/Meta/CMake/audio.cmake
+index 2fa7982..f060a46 100644
+--- a/Meta/CMake/audio.cmake
++++ b/Meta/CMake/audio.cmake
+@@ -1,7 +1,11 @@
+ include_guard()
+ 
+ # Audio backend -- how we output audio to the speakers.
+-if (APPLE AND NOT IOS)
++if (ENABLE_ZEHOS_FRONTEND)
++    # ZehOS has no sound server, only /dev/dsp with the OSS interface.
++    set(LADYBIRD_AUDIO_BACKEND "OSS")
++    return()
++elseif (APPLE AND NOT IOS)
+     set(LADYBIRD_AUDIO_BACKEND "AUDIO_UNIT")
+     return()
+ elseif (NOT WIN32)
+diff --git a/Services/AudioServer/CMakeLists.txt b/Services/AudioServer/CMakeLists.txt
+index 040ba8b..16205ce 100644
+--- a/Services/AudioServer/CMakeLists.txt
++++ b/Services/AudioServer/CMakeLists.txt
+@@ -58,6 +58,9 @@ elseif (LADYBIRD_AUDIO_BACKEND STREQUAL "WASAPI")
+     target_sources(audioserverservice PRIVATE PlaybackStreamWasapi.cpp)
+     target_compile_definitions(audioserverservice PRIVATE AUDIOSERVER_PLAYBACK_BACKEND=1)
+     target_link_libraries(audioserverservice PRIVATE ole32 avrt winmm)
++elseif (LADYBIRD_AUDIO_BACKEND STREQUAL "OSS")
++    target_sources(audioserverservice PRIVATE PlaybackStreamOss.cpp)
++    target_compile_definitions(audioserverservice PRIVATE AUDIOSERVER_PLAYBACK_BACKEND=1)
+ elseif (DEFINED LADYBIRD_AUDIO_BACKEND)
+     message(FATAL_ERROR "Please update ${CMAKE_CURRENT_LIST_FILE} for audio backend ${LADYBIRD_AUDIO_BACKEND}")
+ endif()
+diff --git a/Services/AudioServer/PlaybackStreamOss.cpp b/Services/AudioServer/PlaybackStreamOss.cpp
+new file mode 100644
+index 0000000..4673670
+--- /dev/null
++++ b/Services/AudioServer/PlaybackStreamOss.cpp
+@@ -0,0 +1,294 @@
++/*
++ * Copyright (c) 2026, the ZehOS developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++#include <AK/Array.h>
++#include <AK/Format.h>
++#include <AK/Math.h>
++#include <AK/Optional.h>
++#include <AK/Time.h>
++#include <AudioServer/PlatformAudio.h>
++#include <AudioServer/PlaybackStreamOss.h>
++#include <LibAudio/ChannelMap.h>
++#include <LibCore/ThreadedPromise.h>
++#include <LibThreading/Thread.h>
++
++#include <errno.h>
++#include <fcntl.h>
++#include <sys/ioctl.h>
++#include <sys/soundcard.h>
++#include <unistd.h>
++
++namespace Audio {
++
++static constexpr int SAMPLE_RATE = 48000;
++static constexpr int CHANNELS = 2;
++static constexpr int BYTES_PER_FRAME = CHANNELS * sizeof(i16);
++static constexpr size_t PERIOD_FRAMES = SAMPLE_RATE / 100;
++
++// The ZehOS mixer takes 1024 frames (21 ms) at a time. Four of them are kept queued so that a late wakeup of this thread
++// is not heard.
++static constexpr u32 MINIMUM_LATENCY_MS = 85;
++
++// SNDCTL_DSP_GETODELAY leaves out what the mixer already handed to the sound card, whose ring holds four periods of 21 ms and
++// is kept full. The video clock follows the reported time, so the picture would run ahead of the sound by as much.
++static constexpr auto DEVICE_RING_LATENCY = AK::Duration::from_milliseconds(75);
++
++static constexpr auto POLL_INTERVAL = AK::Duration::from_milliseconds(10);
++
++static AK::Duration duration_of(int bytes)
++{
++    return AK::Duration::from_time_units(bytes / BYTES_PER_FRAME, 1, SAMPLE_RATE);
++}
++
++static ErrorOr<void> set_parameter(int fd, unsigned long request, int value)
++{
++    int result = value;
++    if (ioctl(fd, request, &result) < 0)
++        return Error::from_errno(errno);
++    if (result != value)
++        return Error::from_string_literal("The OSS device does not support 48 kHz stereo with 16 bits");
++    return {};
++}
++
++static ErrorOr<int> open_device()
++{
++    int fd = open("/dev/dsp", O_WRONLY | O_CLOEXEC);
++    if (fd < 0)
++        return Error::from_errno(errno);
++    auto configure = [&] -> ErrorOr<void> {
++        TRY(set_parameter(fd, SNDCTL_DSP_SETFMT, AFMT_S16_LE));
++        TRY(set_parameter(fd, SNDCTL_DSP_CHANNELS, CHANNELS));
++        return set_parameter(fd, SNDCTL_DSP_SPEED, SAMPLE_RATE);
++    };
++    if (auto result = configure(); result.is_error()) {
++        close(fd);
++        return result.release_error();
++    }
++    return fd;
++}
++
++NonnullRefPtr<PlaybackStream::CreatePromise> create_platform_playback_stream(OutputState initial_output_state, u32 target_latency_ms, PlaybackStream::AudioDataRequestCallback data_request_callback)
++{
++    return PlaybackStreamOss::create(initial_output_state, target_latency_ms, move(data_request_callback));
++}
++
++NonnullRefPtr<PlaybackStream::CreatePromise> PlaybackStreamOss::create(OutputState initial_output_state, u32 target_latency_ms, AudioDataRequestCallback&& data_request_callback)
++{
++    VERIFY(data_request_callback);
++
++    // Opening does not block: the kernel only adds a stream to its mixer.
++    auto fd = open_device();
++    if (fd.is_error())
++        return CreatePromise::rejected(fd.release_error());
++
++    auto state = adopt_ref(*new State(fd.value(), initial_output_state, target_latency_ms, move(data_request_callback)));
++    auto thread = Threading::Thread::try_create("Audio Output"sv, [state] { return state->thread_loop(); });
++    if (thread.is_error())
++        return CreatePromise::rejected(thread.release_error());
++    if (auto result = thread.value()->try_start(); result.is_error())
++        return CreatePromise::rejected(result.release_error());
++    thread.value()->detach();
++
++    NonnullRefPtr<PlaybackStream> stream = adopt_ref(*new PlaybackStreamOss(move(state)));
++    return CreatePromise::resolved(move(stream));
++}
++
++PlaybackStreamOss::PlaybackStreamOss(NonnullRefPtr<State> state)
++    : m_state(move(state))
++{
++}
++
++PlaybackStreamOss::~PlaybackStreamOss()
++{
++    m_state->exit();
++}
++
++SampleSpecification PlaybackStreamOss::sample_specification() const
++{
++    return { SAMPLE_RATE, ChannelMap::stereo() };
++}
++
++NonnullRefPtr<Core::ThreadedPromise<void>> PlaybackStreamOss::resume()
++{
++    return m_state->enqueue([&state = *m_state] { return state.resume(); });
++}
++
++NonnullRefPtr<Core::ThreadedPromise<void>> PlaybackStreamOss::drain_buffer_and_suspend()
++{
++    return m_state->enqueue([&state = *m_state] { return state.drain_and_suspend(); });
++}
++
++NonnullRefPtr<Core::ThreadedPromise<void>> PlaybackStreamOss::discard_buffer_and_suspend()
++{
++    return m_state->enqueue([&state = *m_state] { return state.discard_and_suspend(); });
++}
++
++void PlaybackStreamOss::notify_data_available()
++{
++    m_state->notify_data_available();
++}
++
++NonnullRefPtr<Core::ThreadedPromise<void>> PlaybackStreamOss::set_volume(double volume)
++{
++    return m_state->enqueue([&state = *m_state, volume] { return state.set_volume(volume); });
++}
++
++PlaybackStreamOss::State::State(int fd, OutputState initial_output_state, u32 target_latency_ms, AudioDataRequestCallback&& data_request_callback)
++    : m_fd(fd)
++    , m_target_bytes(static_cast<int>(max(target_latency_ms, MINIMUM_LATENCY_MS)) * SAMPLE_RATE / 1000 * BYTES_PER_FRAME)
++    , m_data_request_callback(move(data_request_callback))
++    , m_playing(initial_output_state == OutputState::Playing)
++{
++}
++
++PlaybackStreamOss::State::~State()
++{
++    close(m_fd);
++}
++
++NonnullRefPtr<Core::ThreadedPromise<void>> PlaybackStreamOss::State::enqueue(Function<ErrorOr<void>()>&& action)
++{
++    auto promise = Core::ThreadedPromise<void>::create();
++    {
++        MutexLocker locker { m_mutex };
++        if (!m_exit) {
++            m_tasks.enqueue({ move(action), promise });
++            m_wake_condition.signal();
++            return promise;
++        }
++    }
++    promise->reject(Error::from_string_literal("The OSS output has stopped"));
++    return promise;
++}
++
++void PlaybackStreamOss::State::notify_data_available()
++{
++    MutexLocker locker { m_mutex };
++    m_waiting_for_data = false;
++    m_wake_condition.signal();
++}
++
++void PlaybackStreamOss::State::exit()
++{
++    MutexLocker locker { m_mutex };
++    m_exit = true;
++    m_wake_condition.signal();
++}
++
++ErrorOr<void> PlaybackStreamOss::State::resume()
++{
++    m_playing = true;
++    MutexLocker locker { m_mutex };
++    m_waiting_for_data = false;
++    return {};
++}
++
++ErrorOr<void> PlaybackStreamOss::State::drain_and_suspend()
++{
++    m_playing = false;
++    while (ioctl(m_fd, SNDCTL_DSP_SYNC, nullptr) < 0) {
++        if (errno != EINTR)
++            return Error::from_errno(errno);
++    }
++    return {};
++}
++
++ErrorOr<void> PlaybackStreamOss::State::discard_and_suspend()
++{
++    m_playing = false;
++    if (ioctl(m_fd, SNDCTL_DSP_RESET, nullptr) < 0)
++        return Error::from_errno(errno);
++    return {};
++}
++
++ErrorOr<void> PlaybackStreamOss::State::set_volume(double volume)
++{
++    m_volume = static_cast<float>(clamp(volume, 0.0, 1.0));
++    return {};
++}
++
++ErrorOr<void> PlaybackStreamOss::State::fill_device()
++{
++    int queued_bytes = 0;
++    if (ioctl(m_fd, SNDCTL_DSP_GETODELAY, &queued_bytes) < 0)
++        return Error::from_errno(errno);
++
++    while (queued_bytes < m_target_bytes) {
++        // Set before asking: data that arrives while the callback runs must not be missed.
++        {
++            MutexLocker locker { m_mutex };
++            m_waiting_for_data = true;
++        }
++        Array<float, PERIOD_FRAMES * CHANNELS> samples;
++        auto written = m_data_request_callback(samples.span(), MonotonicTime::now() + duration_of(queued_bytes) + DEVICE_RING_LATENCY);
++        if (written.is_empty())
++            return {};
++        {
++            MutexLocker locker { m_mutex };
++            m_waiting_for_data = false;
++        }
++
++        Array<i16, PERIOD_FRAMES * CHANNELS> output;
++        VERIFY(written.size() <= output.size() && written.size() % CHANNELS == 0);
++        for (size_t i = 0; i < written.size(); ++i)
++            output[i] = static_cast<i16>(lrintf(clamp(written[i] * m_volume, -1.0f, 1.0f) * 32767.0f));
++
++        auto remaining = ReadonlyBytes { output.data(), written.size() * sizeof(i16) };
++        queued_bytes += static_cast<int>(remaining.size());
++        while (!remaining.is_empty()) {
++            auto count = write(m_fd, remaining.data(), remaining.size());
++            if (count < 0) {
++                if (errno == EINTR)
++                    continue;
++                return Error::from_errno(errno);
++            }
++            remaining = remaining.slice(count);
++        }
++    }
++    return {};
++}
++
++intptr_t PlaybackStreamOss::State::thread_loop()
++{
++    while (true) {
++        Optional<Task> task;
++        {
++            MutexLocker locker { m_mutex };
++            while (m_tasks.is_empty() && !m_exit && (!m_playing || m_waiting_for_data))
++                m_wake_condition.wait();
++            if (m_tasks.is_empty() && !m_exit)
++                (void)m_wake_condition.wait_for(POLL_INTERVAL);
++            if (m_exit)
++                break;
++            if (!m_tasks.is_empty())
++                task = m_tasks.dequeue();
++        }
++        if (task.has_value()) {
++            if (auto result = task->action(); result.is_error())
++                task->promise->reject(result.release_error());
++            else
++                task->promise->resolve();
++        }
++        if (!m_playing)
++            continue;
++        if (auto result = fill_device(); result.is_error()) {
++            warnln("Writing to the OSS device failed: {}", result.error());
++            break;
++        }
++    }
++
++    // Nobody runs the remaining tasks any more, and enqueue() adds none once m_exit is set. Their promises are settled without
++    // the lock, as their handlers may call back.
++    {
++        MutexLocker locker { m_mutex };
++        m_exit = true;
++    }
++    while (!m_tasks.is_empty())
++        m_tasks.dequeue().promise->reject(Error::from_string_literal("The OSS output has stopped"));
++    return 0;
++}
++
++}
+diff --git a/Services/AudioServer/PlaybackStreamOss.h b/Services/AudioServer/PlaybackStreamOss.h
+new file mode 100644
+index 0000000..1283c21
+--- /dev/null
++++ b/Services/AudioServer/PlaybackStreamOss.h
+@@ -0,0 +1,79 @@
++/*
++ * Copyright (c) 2026, the ZehOS developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++#pragma once
++
++#include <AK/AtomicRefCounted.h>
++#include <AK/ConditionVariable.h>
++#include <AK/Mutex.h>
++#include <AK/Queue.h>
++#include <LibAudio/PlaybackStream.h>
++
++namespace Audio {
++
++// Plays through an OSS device (/dev/dsp). One thread owns the device: it keeps a fixed amount of audio queued and runs the
++// control functions between two writes.
++class PlaybackStreamOss final : public PlaybackStream {
++public:
++    static NonnullRefPtr<CreatePromise> create(OutputState, u32 target_latency_ms, AudioDataRequestCallback&&);
++
++    virtual SampleSpecification sample_specification() const override;
++
++    virtual NonnullRefPtr<Core::ThreadedPromise<void>> resume() override;
++    virtual NonnullRefPtr<Core::ThreadedPromise<void>> drain_buffer_and_suspend() override;
++    virtual NonnullRefPtr<Core::ThreadedPromise<void>> discard_buffer_and_suspend() override;
++
++    virtual void notify_data_available() override;
++
++    virtual NonnullRefPtr<Core::ThreadedPromise<void>> set_volume(double) override;
++
++private:
++    // Kept alive by the thread, so that destroying the stream never waits for the device.
++    class State final : public AtomicRefCounted<State> {
++    public:
++        State(int fd, OutputState, u32 target_latency_ms, AudioDataRequestCallback&&);
++        ~State();
++
++        NonnullRefPtr<Core::ThreadedPromise<void>> enqueue(Function<ErrorOr<void>()>&&);
++        void notify_data_available();
++        void exit();
++        intptr_t thread_loop();
++
++        ErrorOr<void> resume();
++        ErrorOr<void> drain_and_suspend();
++        ErrorOr<void> discard_and_suspend();
++        ErrorOr<void> set_volume(double);
++
++    private:
++        struct Task {
++            Function<ErrorOr<void>()> action;
++            NonnullRefPtr<Core::ThreadedPromise<void>> promise;
++        };
++
++        ErrorOr<void> fill_device();
++
++        int const m_fd;
++        int const m_target_bytes;
++        AudioDataRequestCallback const m_data_request_callback;
++
++        // Only used on the thread.
++        bool m_playing { false };
++        float m_volume { 1.0f };
++
++        Mutex m_mutex;
++        ConditionVariable m_wake_condition { m_mutex };
++        Queue<Task> m_tasks;
++        bool m_waiting_for_data { false };
++        bool m_exit { false };
++    };
++
++    explicit PlaybackStreamOss(NonnullRefPtr<State>);
++    virtual ~PlaybackStreamOss() override;
++
++    NonnullRefPtr<State> m_state;
++};
++
++}

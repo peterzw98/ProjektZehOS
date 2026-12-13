@@ -29,20 +29,33 @@ internal sealed class DisplayService
     public DisplayService(Func<ShellService> createShell, Func<FileService> createFiles, InputService input,
         TaskManagerSection[] sections, DesktopSession session, Func<Apps.ExternalApplication[]>? listExternal = null,
         Func<NetworkStatus>? getNetwork = null, BackgroundTaskService? fileTasks = null,
-        ProjektZeh.Audio.AudioService? audio = null, Apps.Settings.SettingsServices? settings = null)
+        ProjektZeh.Audio.AudioService? audio = null, Apps.Settings.SettingsServices? settings = null, DeferredSave? deferredSave = null)
     {
         this.input = input;
         canvas = Canvas.GetFullScreen();
-        if (canvas.Mode.ColorDepth != ColorDepth.ColorDepth32 || !DisplayMode.IsSupportedSize(canvas.Width, canvas.Height))
+        if (canvas.Mode.ColorDepth != ColorDepth.ColorDepth32 || !DisplayMode.CanStartWith(canvas.Width, canvas.Height))
             throw new InvalidOperationException(
-                $"Der Desktop benoetigt 1024x720 bis 1920x1080 mit 32 Bit, gemeldet: {canvas.Width}x{canvas.Height}.");
+                $"Der Desktop benoetigt 1024x720 bis 3840x2400 mit 32 Bit, gemeldet: {canvas.Width}x{canvas.Height}.");
+        // Standardwahl: die EDID-Aufloesung des Bildschirms, wenn der Treiber sie anbietet (sonst bleibt, was Limine lieferte).
+        if (CosmosScreenEdid.Native() is { } native && (native.Width != canvas.Width || native.Height != canvas.Height)
+            && DisplayMode.CanStartWith(native.Width, native.Height) && Array.IndexOf(ReadModes(new(canvas.Width, canvas.Height)), native) >= 0)
+        {
+            var first = canvas;
+            try { canvas = Canvas.GetFullScreen(new Mode(native.Width, native.Height, ColorDepth.ColorDepth32)); }
+            catch (ArgumentOutOfRangeException) { canvas = first; }
+            if (canvas.Width != native.Width || canvas.Height != native.Height)
+                try { canvas = Canvas.GetFullScreen(new Mode(first.Width, first.Height, ColorDepth.ColorDepth32)); } catch (ArgumentOutOfRangeException) { }
+            // Scheiterte auch die Wiederherstellung, gilt die Startpruefung erneut.
+            if (!DisplayMode.CanStartWith(canvas.Width, canvas.Height))
+                throw new InvalidOperationException($"Der Desktop benoetigt 1024x720 bis 3840x2400, gemeldet: {canvas.Width}x{canvas.Height}.");
+        }
         surface = CreateSurface();
         var current = new DisplayMode(canvas.Width, canvas.Height);
-        Display = new DisplaySettings(current, ReadModes(current), SetMode, () => new(canvas.Width, canvas.Height));
+        Display = new DisplaySettings(current, ReadModes(current), SetMode, () => new(canvas.Width, canvas.Height), CosmosScreenEdid.Native());
         var font = CosmosGermanFont.Default;
         desktop = new Desktop(canvas.Width, canvas.Height, font.Data, font.Width, font.Height, createShell, createFiles,
             Display, sections, session, listExternal, getNetwork, fileTasks: fileTasks, audio: audio, settings: settings,
-            introduce: Introduce);
+            introduce: Introduce, deferredSave: deferredSave);
         SyncInput();
     }
 

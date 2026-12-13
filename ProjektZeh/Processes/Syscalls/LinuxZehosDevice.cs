@@ -165,7 +165,7 @@ internal sealed class ZehosDeviceHub
 /// SDL-K: <c>ZEHOS_IOC_PRESENT_NOWAIT</c> liefert -EAGAIN statt zu warten; POLLOUT meldet, wann ein Bild ohne Warten übernommen würde.
 /// </para>
 /// </summary>
-internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILinuxInput, ILinuxAnonFile, ILinuxEdgeSource, IZehosWindowSink
+internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILinuxInput, ILinuxAnonFile, ILinuxEdgeSource, ILinuxPollNotify, IZehosWindowSink
 {
     /// <summary>Höchstens so viele ungelesene Ereignisse; darüber fällt das älteste weg (ein Programm, das nicht liest, hält den Desktop nicht auf),
     /// eine Bildbestätigung aber nur, wenn direkt eine neuere folgt.</summary>
@@ -183,6 +183,7 @@ internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILin
     private bool _presenting, _outWanted, _windowShown;
     private int _closed;
     private long _seq;
+    private readonly LinuxPollWaiterList _pollWaiters = new(); // #1173, unter _gate
 
     // Puffer für PRESENT, wächst mit dem größten Bild; ein PRESENT gleichzeitig (_presentGate), damit zwei Threads nicht denselben Puffer füllen.
     private readonly object _presentGate = new();
@@ -439,6 +440,7 @@ internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILin
                     _outWanted = false;
                     _seq++;
                     Monitor.PulseAll(_gate);
+                    _pollWaiters.SignalAll();
                 }
             }
 
@@ -626,6 +628,7 @@ internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILin
             _events.Enqueue((type, code, x, y));
             _seq++;
             Monitor.PulseAll(_gate);
+            _pollWaiters.SignalAll();
         }
     }
 
@@ -663,6 +666,7 @@ internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILin
             _hangup = true;
             _seq++;
             Monitor.PulseAll(_gate);
+            _pollWaiters.SignalAll();
         }
 
         if (Volatile.Read(ref _closed) == 0)
@@ -689,6 +693,7 @@ internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILin
 
             _seq++;
             Monitor.PulseAll(_gate);
+            _pollWaiters.SignalAll();
         }
     }
 
@@ -745,6 +750,24 @@ internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILin
     public bool InputReady => PollEvents(LinuxPipe.PollIn) != 0;
 
     public bool WaitInput(long timeoutMs) => WaitPoll(LinuxPipe.PollIn, timeoutMs, null);
+
+    public bool AddPollWaiter(LinuxPollWaiter waiter)
+    {
+        lock (_gate)
+        {
+            _pollWaiters.Add(waiter);
+        }
+
+        return true;
+    }
+
+    public void RemovePollWaiter(LinuxPollWaiter waiter)
+    {
+        lock (_gate)
+        {
+            _pollWaiters.Remove(waiter);
+        }
+    }
 
     public short PollEvents(short events)
     {
@@ -815,6 +838,7 @@ internal sealed class LinuxZehosDevice : ILinuxPollable, ILinuxStatusFlags, ILin
             _window = null;
             _events.Clear();
             Monitor.PulseAll(_gate);
+            _pollWaiters.SignalAll();
         }
 
         window?.Dispose();

@@ -115,6 +115,17 @@ public sealed class PackageStore2Tests
         Assert.IsTrue(activated.IsOK(), activated.Message);
     }
 
+    [TestMethod]
+    public void Stage_ReportsDownloadProgressWithBytes()
+    {
+        var seen = new List<PackageProgress>();
+        var staged = Store().Stage(Source(), Publish(Hello), CancellationToken.None, seen.Add);
+        Assert.IsTrue(staged.IsOK(), staged.Status.Message);
+        var last = seen.Last();
+        Assert.AreEqual("Lade", last.Phase);
+        Assert.IsTrue(last.TotalBytes > 0 && last.CompletedBytes == last.TotalBytes);
+    }
+
     private static string Describe(PackageStore2 store)
     {
         var active = store.ReadActive();

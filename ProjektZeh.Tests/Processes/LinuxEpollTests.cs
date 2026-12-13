@@ -305,6 +305,57 @@ public sealed class LinuxEpollTests
         Assert.AreEqual(1, writer.Result);
     }
 
+    /// <summary>
+    /// #1173: epoll_wait über mehrere Deskriptoren wird auch vom zweiten geweckt; ohne das schliefe es seine Scheibe von 10 ms ab. Gemessen
+    /// wird ab dem Schreiben, geprüft das untere Viertel (ein belasteter Rechner verspätet einzelne Runden).
+    /// </summary>
+    [TestMethod]
+    [Timeout(20000)]
+    public void WaitUeberMehrereWirdVomZweitenGeweckt()
+    {
+        int ep = (int)Call(EpollCreate1, 0);
+        var (idle, _) = MakePipe();
+        Assert.AreEqual(0, Ctl(ep, Add, idle, In, 1));
+        var (r, w) = LinuxPipe.Create(null, true);
+        Assert.AreEqual(0, Ctl(ep, Add, _p.AddDescriptor(r, 3), In, 2));
+        const int Rounds = 41;
+        var one = new byte[1];
+        var times = new List<double>();
+        for (int i = 0; i < Rounds; i++)
+        {
+            long written = 0;
+            var writer = Task.Run(() =>
+            {
+                System.Threading.Thread.Sleep(2); // epoll_wait schläft schon
+                System.Threading.Volatile.Write(ref written, System.Diagnostics.Stopwatch.GetTimestamp());
+                w.Write("x"u8);
+            });
+            Assert.AreEqual(1, WaitEp(ep, 4, 5000, out var got));
+            times.Add(System.Diagnostics.Stopwatch.GetElapsedTime(System.Threading.Volatile.Read(ref written)).TotalMilliseconds);
+            Assert.AreEqual((In, 2UL), got[0]);
+            writer.Wait();
+            Assert.AreEqual(1L, r.ReadAs(one, null));
+        }
+
+        times.Sort();
+        Assert.IsTrue(times[Rounds / 4] < 3, $"unteres Viertel {times[Rounds / 4]:F2} ms, Median {times[Rounds / 2]:F2} ms nach dem Schreiben");
+    }
+
+    /// <summary>#1173: Auch mit gemeinsamem Wartenden läuft die Frist ab, und alle Anmeldungen sind danach zurückgenommen.</summary>
+    [TestMethod]
+    [Timeout(20000)]
+    public void FristUeberMehrereLaeuftAb()
+    {
+        int ep = (int)Call(EpollCreate1, 0);
+        var (r1, _) = MakePipe();
+        var (r2, _) = MakePipe();
+        Assert.AreEqual(0, Ctl(ep, Add, r1, In, 1));
+        Assert.AreEqual(0, Ctl(ep, Add, r2, In, 2));
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        Assert.AreEqual(0, WaitEp(ep, 4, 60, out _));
+        Assert.IsTrue(sw.ElapsedMilliseconds >= 50, "Frist abgewartet: " + sw.ElapsedMilliseconds);
+    }
+
     [TestMethod]
     public void FristLaeuftAbUndPwait2()
     {

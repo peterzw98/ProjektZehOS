@@ -9,7 +9,7 @@
 | Story-Branch | `feature/laufschicht` |
 | Paket-Branch | `task/l1a-laufregister` |
 | Regeln | [00-regeln](2026-12-09-pakete-ap-00-regeln.md) zuerst lesen |
-| Prüfstand | **Entwurf.** Dieses Paket lässt sich vor N3 nicht bis auf die Zeile festlegen: Welche Stellen brechen, zeigt erst der Versuch. Festgelegt sind Vertrag, Grenzen und Abnahme |
+| Prüfstand | **Entwurf.** Dieses Paket lässt sich vor N3 nicht bis auf die Zeile festlegen: Welche Stellen brechen, zeigt erst der Versuch. Festgelegt sind Vertrag, Grenzen und Abnahme. Vorprüfung (nur gelesen) gegen `feature/laufschicht` @ `2ab38068d` (L0 drin): Stellen und Meldungstexte unten nachgeführt; `MaxRuns`, `ZehOSMultiRun` und `RunsGate` gibt es noch nicht (Teil dieses Pakets) |
 
 ## Ziel
 
@@ -60,21 +60,26 @@ internal static bool AnyRunning { get; }
 | Zuordnung Thread zu Lauf | jeder `Running` kennt seine Threads (`Threads`, `Bridge.Sched`). `Current()` vergleicht den aktuellen Scheduler-Thread damit, so wie `CurrentBridge` es innerhalb eines Laufs schon tut. Kein Allokieren und kein Sperren im Handlerweg (`OnSyscall`, `OnReturnWork`, `OnFault` laufen mit `UnmanagedCallersOnly`) |
 | Aufrufer außerhalb von Programmthreads | Stellen, die `current` vom Shell- oder Desktopthread aus lasen (Fristen, Abbruch, `PollFinishedHome`, Energie), bekommen ihren `Running` ausdrücklich übergeben oder laufen über alle Plätze. Welche das sind, listet der Umsetzer vollständig auf (siehe Schritt 1) |
 | PID | jeder Lauf behält seinen eigenen PID-Raum mit erstem Prozess 1 |
-| globale Handler | die Zeiger `UserMode.SyscallHandler` und weitere bleiben global; sie rufen `Current()` |
+| globale Handler | die Zeiger `UserMode.SyscallHandler` und weitere bleiben global; sie rufen `Current()` (die direkten `Volatile.Read(ref current)` in `Handlers.cs` werden darauf umgestellt) |
+| Sperre je Sitzung | `shell.HasForeground` (`Start.cs` Z. 228/306, Meldung in `ShellForeground.cs` Z. 58 „In dieser Sitzung läuft…“, serielle Zeile `REFUSED session`) bleibt **je Sitzung** bestehen: für zwei Terminals ausreichend, ändert sich hier nicht |
+| Meldungen | alle vier Stellen mit der Ein-Lauf-Meldung ändern sich bei `MaxRuns > 1`: `run: es laeuft schon ein Programm` (`Start.cs` Z. 236, 314), `Es laeuft schon ein Programm; zuerst beenden.` (Z. 460), `es laeuft schon ein Programm` (Z. 675); der Wortlaut im Vertrag oben meint sie alle |
+| Einzelstellen | `dataHold` (`LinuxDataHold`, ein Platz) und `finishedHome` sind Einzelwerte: Beim zweiten Lauf scheitert `TryHoldData`, ein zweiter Lauf mit Paket oder Datenwurzel startet dann nicht. **Vor Umsetzung entscheiden:** L1a macht `LinuxDataHold` mindestens zu einem Zähler (sonst ist „zwei Terminals, `run bin/tick`“ nur ohne `/data`-Halten erfüllbar), der Rest bleibt L1b. Ebenso Einzelwert: `RunningAppReason`/`PackageStore.RunningPackage` (`Kernel.cs` Z. 1054); als offen für L1b notieren |
 
 ## Schritte
 
 1. **Inventur.** Liste jede Stelle, die `busy`, `current`, `Current()`, `FreeBusy` oder `LinuxRunGate.TryEnter` benutzt, mit Datei (nach L0),
-   Methode und dem Thread, auf dem sie läuft (Programmthread, Shell, Desktop, Zeitgeber). Ausgang auf `master` @ `96ac5bc6e` in der
-   unzerlegten Datei: `busy` in Z. 78, 131, 578, 656, 810, 1384; `current` in Z. 137, 1276, 1914, 1940, 2171, 2203, 2308, 2795. Die Liste
-   kommt in den PR.
+   Methode und dem Thread, auf dem sie läuft (Programmthread, Shell, Desktop, Zeitgeber). Ausgang auf `feature/laufschicht` @ `2ab38068d`
+   (nach L0-Split; die Zeilen der unzerlegten Datei auf `master` @ `96ac5bc6e` sind veraltet):
+   `busy` in `Runtime/CosmosLinuxRun.cs` Z. 67, 84-87; `Start.cs` Z. 233, 311, 457, 673 (`TryEnter`), `FreeBusy` Z. 291, 359, 441, 514, 605; `End.cs` Z. 136.
+   `current`: `CosmosLinuxRun.cs` Z. 91 und 275 (`Current()`); `Handlers.cs` Z. 165, 270, 757 (lesen `Volatile.Read(ref current)` direkt, nicht über `Current()`);
+   `KillProbe.cs` Z. 44; `Start.cs` Z. 851 und 877 (Schreiben). Die Liste kommt in den PR.
 2. **Schalter** in `ProjektZeh/ProjektZeh.csproj` (neben `ZehOSLinuxRun`) und `LinuxRunLimits.MaxRuns`.
 3. **Register** mit `TryTakeRun`, `FreeRun`, `AnyRunning`; `LinuxRunGate.TryEnter` bleibt als Baustein für die Übergabe der Paketbindung
    (`handedOver` wird freigegeben, wenn kein Platz frei ist), arbeitet aber auf dem Register.
 4. **`Current()`** nach der Regel oben; jede Stelle aus der Inventur umstellen.
-5. **Hosttests** für alles, was ohne Cosmos prüfbar ist: Der Kern des Registers (Belegen, Freigeben, Grenze, Freigabe der übergebenen
+5. **Hosttests** für alles, was ohne Cosmos prüfbar ist (der Test `LinuxRunGate` in `PackageRootStoreTests.cs` Z. 62-72 und der Eintrag in `ProjektZeh.Tests.csproj` Z. 73 wandern mit der neuen `TryEnter`-Signatur mit): Der Kern des Registers (Belegen, Freigeben, Grenze, Freigabe der übergebenen
    Bindung) kommt als plattformunabhängige Klasse nach `ProjektZeh/Processes/` (wie `LinuxRunGate`), damit das Testprojekt ihn einbindet.
-6. **Doku:** `docs/LINUX_ABI.md` (Abschnitte, die „ein Programm zur Zeit“ sagen) bekommt den Zusatz „im Normalbau; mit `ZehOSMultiRun`
+6. **Doku:** `docs/LINUX_ABI.md` (es gibt keinen wörtlichen Satz „ein Programm zur Zeit“; die Stelle ist Z. 188 „ein Programm zugleich“) bekommt den Zusatz „im Normalbau; mit `ZehOSMultiRun`
    bis zu vier, noch ohne die Punkte aus L1b bis L1f“.
 
 ## Abnahme

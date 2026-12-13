@@ -245,4 +245,20 @@ public sealed class DesktopNoticesTests
         Assert.IsFalse(desktop.VolumeOpen, "Rechtsklick ins Tonfeld");
         Assert.AreEqual(volume, desktop.Preferences.Settings.Volume, "Rechtsklick verstellt nichts");
     }
+
+    [TestMethod]
+    public void ProgramEndedByMemory_NotifiesOnce()
+    {
+        _ = ProjektZeh.Processes.LinuxMemoryNotice.TakeEnded();
+        var desktop = Create(() => new NetworkStatus(true, true, "10.0.2.15"));
+        desktop.Update(0);
+        Assert.AreEqual(0, desktop.NoticeCount);
+        ProjektZeh.Processes.LinuxMemoryNotice.ReportEnded();
+        ProjektZeh.Processes.LinuxMemoryNotice.ReportEnded(); // zwei Enden vor dem Abholen: eine Meldung
+        desktop.Update(500);
+        Assert.AreEqual(ProjektZeh.Processes.LinuxMemoryNotice.EndedText, desktop.LastNotice);
+        desktop.Update(1000);
+        Assert.AreEqual(1, desktop.NoticeCount);
+        Assert.IsTrue(ProjektZeh.Processes.LinuxMemoryNotice.EndedText.Length <= DesktopNotices.MaximumLength);
+    }
 }

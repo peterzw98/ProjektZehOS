@@ -782,6 +782,50 @@ namespace ProjektZeh.Tests
             Assert.AreEqual(0, handle);
         }
 
+        // #1156: Ein Block von 4096 Byte je Runde begrenzte jede Verbindung auf rund 200 KiB/s.
+        [TestMethod]
+        public void WorkerTakesAllWaitingDataInOneRoundUpToTheQuota()
+        {
+            const int Quota = 32 * 1024;
+            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            byte[] response = new byte[Quota + 5000];
+            for (int i = 0; i < response.Length; i++) response[i] = (byte)(i * 7 + i / 256);
+            using var sent = new ManualResetEventSlim();
+            int rounds = 0;
+            CosmosAppNetworkConnector.BeforeTransfer = () => { sent.Wait(10000); Interlocked.Increment(ref rounds); };
+            IAppNetworkConnection connection = new CosmosAppNetworkConnector(new AppNetworkQuota(1, Quota)).Open("127.0.0.1", port, false);
+            try
+            {
+                using Socket peer = listener.AcceptSocket();
+                Assert.AreEqual(response.Length, peer.Send(response));
+                peer.Shutdown(SocketShutdown.Send);
+                // Erst freigeben, wenn alles beim Empfaenger liegt; sonst zaehlte der Test Runden des Absenders.
+                Thread.Sleep(200);
+                sent.Set();
+                WaitFor(() => Volatile.Read(ref rounds) >= 3);
+                var received = new byte[response.Length + 1];
+                Assert.AreEqual(AppNetworkError.Success, connection.Receive(received, out int total));
+                Assert.AreEqual(Quota, total, "Drei Runden fuellen den Puffer bis zur Grenze, nicht darueber.");
+                WaitFor(() =>
+                {
+                    int result = connection.Receive(received.AsSpan(total), out int count);
+                    total += count;
+                    return result == AppNetworkError.Success && count == 0;
+                });
+                Assert.AreEqual(response.Length, total);
+                CollectionAssert.AreEqual(response, received[..total]);
+            }
+            finally
+            {
+                sent.Set();
+                CosmosAppNetworkConnector.BeforeTransfer = null;
+                connection.Close();
+            }
+            WaitFor(() => CosmosAppNetworkConnector.OpenConnections == 0);
+        }
+
         [TestMethod]
         public void WorkerConnectsTransfersFragmentedDataAndCloses()
         {

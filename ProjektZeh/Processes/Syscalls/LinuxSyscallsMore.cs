@@ -526,26 +526,54 @@ internal static partial class LinuxSyscalls
         if (ready == 0 && timeoutMs != 0 && waitFor != null)
         {
             // Wartet poll auf Terminaleingabe (V3 stdin) oder eine Pipe (V13), wartet der Deskriptor selbst (in Scheiben, mit Abbruch),
-            // auch ohne Frist. Bei einem Wartenden die ganze Frist; bei mehreren reihum in kurzen Scheiben auf den ersten, dann neu
-            // durchsuchen, damit ein anderer (etwa die Weckpipe neben fd 0) höchstens eine Scheibe zu spät gemeldet wird. Die Frist läuft
+            // auch ohne Frist. Bei einem Wartenden die ganze Frist. Bei mehreren weckt jeder, der es kann (#1173, LinuxPollWaiter: Pipes,
+            // verbundene Sockets, eventfd, /dev/zehos); die kurzen Scheiben bleiben für die übrigen (TCP nach außen, Terminal), für Signale und
+            // für den Abbruch. Kann der erste nicht wecken, wartet poll wie bisher auf ihn selbst. Die Frist läuft
             // nach der Stopwatch, nicht nach der Uhr des Prozesses (Ersatzprozesse in den Tests haben eine stehende) und nicht nach der
             // nominalen Scheibe: Eine Pipe kehrt bei jedem fremden Puls früh zurück, gezählte Scheiben verkürzten die Frist (V13-Review P2-1).
             // Die erste Scheibe bekommt die volle Frist: Die bis hierher verstrichene Zeit (Einlesen, JIT) gehört nicht zum Warten, und
             // ein abgerundeter Stopwatch-Wert verkürzte bei einem Wartenden die ganze Frist um 1 ms (V13-Delta-Review, Test flackerte).
             long start = Stopwatch.GetTimestamp();
             bool first = true;
-            while (true)
+            LinuxPollWaiter? waiter = waitables > 1 ? new LinuxPollWaiter() : null;
+            try
             {
-                long left = timeoutMs < 0 ? -1 : (first ? timeoutMs : Math.Max(0, timeoutMs - LinuxPipe.ElapsedMs(start)));
-                first = false;
-                long slice = waitables == 1 || left == 0 ? left : (left < 0 ? PollMultiSliceMs : Math.Min(PollMultiSliceMs, left));
-                // V16: Pipes und Sockets warten mit dem Abbruch des Aufrufers (sie gehören oft einem anderen Prozess, der vorher enden darf).
-                _ = waitFor is ILinuxPollable pollable ? pollable.WaitPoll(waitEvents, slice, p as ILinuxAbort) : waitFor is ILinuxAbortableInput abortable ? abortable.WaitInputAs(slice, p as ILinuxAbort) : ((ILinuxInput)waitFor).WaitInput(slice);
-                ready = PollScan(p, b, (int)nfds, out _, out _, out _);
-                if (ready > 0 || LinuxInterrupt.Check(p as ILinuxAbort) || waitables == 1 || (timeoutMs >= 0 && LinuxPipe.ElapsedMs(start) >= timeoutMs))
+                bool attached = waiter != null && AttachPoll(p, b, (int)nfds, waiter, waitFor);
+                if (attached)
                 {
-                    break;
+                    // Nach der Anmeldung neu durchsuchen: Was seit dem ersten Durchgang kam, hat noch niemanden geweckt.
+                    ready = PollScan(p, b, (int)nfds, out _, out _, out _);
                 }
+
+                while (ready == 0)
+                {
+                    long left = timeoutMs < 0 ? -1 : (first ? timeoutMs : Math.Max(0, timeoutMs - LinuxPipe.ElapsedMs(start)));
+                    first = false;
+                    long slice = waitables == 1 || left == 0 ? left : (left < 0 ? PollMultiSliceMs : Math.Min(PollMultiSliceMs, left));
+                    // V16: Pipes und Sockets warten mit dem Abbruch des Aufrufers (sie gehören oft einem anderen Prozess, der vorher enden darf).
+                    if (attached)
+                    {
+                        // Ein schon anstehendes Signal weckt niemanden mehr: wie WaitPoll vorher prüfen.
+                        if (!LinuxInterrupt.Check(p as ILinuxAbort))
+                        {
+                            waiter!.Wait(slice);
+                        }
+                    }
+                    else
+                    {
+                        _ = waitFor is ILinuxPollable pollable ? pollable.WaitPoll(waitEvents, slice, p as ILinuxAbort) : waitFor is ILinuxAbortableInput abortable ? abortable.WaitInputAs(slice, p as ILinuxAbort) : ((ILinuxInput)waitFor).WaitInput(slice);
+                    }
+
+                    ready = PollScan(p, b, (int)nfds, out _, out _, out _);
+                    if (ready > 0 || LinuxInterrupt.Check(p as ILinuxAbort) || waitables == 1 || (timeoutMs >= 0 && LinuxPipe.ElapsedMs(start) >= timeoutMs))
+                    {
+                        break;
+                    }
+                }
+            }
+            finally
+            {
+                waiter?.DetachAll();
             }
         }
         else if (ready == 0 && timeoutMs > 0 && waitFor == null && p is ILinuxHost host)
@@ -574,6 +602,25 @@ internal static partial class LinuxSyscalls
         }
 
         return ready;
+    }
+
+    /// <summary>
+    /// #1173: meldet <paramref name="waiter"/> bei allen Einträgen an, die wecken können; liefert, ob <paramref name="waitFor"/> (der erste
+    /// Wartende) darunter ist. Nur dann darf poll auf dem Wartenden statt auf diesem Deskriptor schlafen.
+    /// </summary>
+    private static bool AttachPoll(ILinuxProcess p, byte[] b, int nfds, LinuxPollWaiter waiter, object waitFor)
+    {
+        bool attached = false;
+        for (int i = 0; i < nfds; i++)
+        {
+            int fd = BitConverter.ToInt32(b, i * 8);
+            if (fd >= 0 && p.GetDescriptor(fd) is ILinuxPollNotify source && waiter.Attach(source))
+            {
+                attached |= ReferenceEquals(source, waitFor);
+            }
+        }
+
+        return attached;
     }
 
     /// <summary>

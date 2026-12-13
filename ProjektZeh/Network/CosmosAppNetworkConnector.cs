@@ -156,8 +156,8 @@ internal sealed class CosmosAppNetworkConnector(AppNetworkQuota quota, Func<stri
     {
         private readonly int limit = quota.MaximumBufferedBytes;
         private readonly object gate = new();
-        private readonly Queue<byte> input = new();
-        private readonly Queue<byte> output = new();
+        private readonly ByteRing input = new(quota.MaximumBufferedBytes);
+        private readonly ByteRing output = new(quota.MaximumBufferedBytes);
         private readonly byte[] scratch = new byte[4096];
         private readonly byte[] cipherOut = new byte[4096];
         private readonly byte[] cipherIn = new byte[4096];
@@ -193,11 +193,8 @@ internal sealed class CosmosAppNetworkConnector(AppNetworkQuota quota, Func<stri
             {
                 written = 0;
                 if (error != AppNetworkError.Success) return error;
-                int count = Math.Min(data.Length, limit - output.Count);
-                if (count == 0 && data.Length != 0) return AppNetworkError.Again;
-                for (int i = 0; i < count; i++) output.Enqueue(data[i]);
-                written = count;
-                return AppNetworkError.Success;
+                written = output.Write(data);
+                return written == 0 && data.Length != 0 ? AppNetworkError.Again : AppNetworkError.Success;
             }
         }
 
@@ -205,8 +202,7 @@ internal sealed class CosmosAppNetworkConnector(AppNetworkQuota quota, Func<stri
         {
             lock (gate)
             {
-                read = 0;
-                while (read < data.Length && input.Count > 0) data[read++] = input.Dequeue();
+                read = input.Read(data);
                 if (read > 0 || data.Length == 0 || eof) return AppNetworkError.Success;
                 return error == AppNetworkError.Success ? AppNetworkError.Again : error;
             }
@@ -355,8 +351,8 @@ internal sealed class CosmosAppNetworkConnector(AppNetworkQuota quota, Func<stri
         {
             if (protocol.IsConnected && cipherOutCount == 0 && protocol.GetAvailableOutputBytes() == 0)
             {
-                int count = 0;
-                lock (gate) while (count < scratch.Length && output.Count > 0) scratch[count++] = output.Dequeue();
+                int count;
+                lock (gate) count = output.Read(scratch);
                 if (count > 0) protocol.WriteApplicationData(scratch, 0, count);
             }
             if (cipherOutCount < cipherOut.Length)
@@ -392,12 +388,12 @@ internal sealed class CosmosAppNetworkConnector(AppNetworkQuota quota, Func<stri
                 cipherInCount = 0;
             }
             int count;
-            lock (gate) count = Math.Min(scratch.Length, limit - input.Count);
+            lock (gate) count = Math.Min(scratch.Length, input.Free);
             count = Math.Min(count, protocol.GetAvailableInputBytes());
             if (count > 0)
             {
                 protocol.ReadInput(scratch, 0, count);
-                lock (gate) for (int i = 0; i < count; i++) input.Enqueue(scratch[i]);
+                lock (gate) input.Write(scratch.AsSpan(0, count));
             }
             // Erst wenn aller Klartext abgeholt ist: Endet TCP ohne close_notify, im Handshake oder mitten in einem Record,
             // ist das ein Abbruch (ECONNRESET) und kein Protokollfehler.
@@ -419,30 +415,30 @@ internal sealed class CosmosAppNetworkConnector(AppNetworkQuota quota, Func<stri
         private void Transfer()
         {
             Socket current = socket!;
-            int count = 0;
-            lock (gate)
-            {
-                foreach (byte value in output)
-                {
-                    scratch[count++] = value;
-                    if (count == scratch.Length) break;
-                }
-            }
+            int count;
+            lock (gate) count = output.Peek(scratch);
+            // Ein Block je Runde: Ob Cosmos beim Senden das Fenster der Gegenstelle einhaelt, ist nicht geprueft.
             if (count > 0 && current.Poll(0, SelectMode.SelectWrite))
             {
                 int sent = current.Send(scratch, 0, count, SocketFlags.None);
                 if (sent <= 0) throw new SocketException();
-                lock (gate) for (int i = 0; i < sent; i++) output.Dequeue();
+                lock (gate) output.Skip(sent);
             }
-            lock (gate) count = eof ? 0 : Math.Min(scratch.Length, limit - input.Count);
-            if (count > 0 && current.Poll(0, SelectMode.SelectRead))
+            // Alles abholen, was schon da ist und in den App-Puffer passt: Mit einem Block je Runde lag die Grenze bei 4096 Byte je
+            // 10 ms, also rund 400 KB/s je Verbindung, gemessen 200 KiB/s (#1156). Der App-Puffer begrenzt die Schleife, auch wenn die
+            // App nebenher liest; sonst hielte eine schnelle Verbindung CosmosNetworkService.Gate beliebig lange.
+            int budget = limit;
+            while (budget > 0)
             {
+                lock (gate) count = eof ? 0 : Math.Min(Math.Min(scratch.Length, budget), input.Free);
+                if (count == 0 || !current.Poll(0, SelectMode.SelectRead)) return;
                 int received = current.Receive(scratch, 0, count, SocketFlags.None);
                 lock (gate)
                 {
                     if (received == 0) eof = true;
-                    for (int i = 0; i < received; i++) input.Enqueue(scratch[i]);
+                    else input.Write(scratch.AsSpan(0, received));
                 }
+                budget -= received;
             }
         }
 

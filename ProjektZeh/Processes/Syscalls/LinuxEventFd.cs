@@ -23,7 +23,7 @@ internal interface ILinuxAnonFile : ILinuxDescriptor
 /// Wartende schlafen in Scheiben von <see cref="LinuxPipe.SliceMs"/>, damit ein Abbruch jeden erreicht.
 /// </para>
 /// </summary>
-internal sealed class LinuxEventFd : ILinuxPollable, ILinuxStatusFlags, ILinuxInput, ILinuxAnonFile, ILinuxEdgeSource
+internal sealed class LinuxEventFd : ILinuxPollable, ILinuxStatusFlags, ILinuxInput, ILinuxAnonFile, ILinuxEdgeSource, ILinuxPollNotify
 {
     public const int EfdSemaphore = 1;
 
@@ -39,6 +39,7 @@ internal sealed class LinuxEventFd : ILinuxPollable, ILinuxStatusFlags, ILinuxIn
 
     // V22: steigt bei jedem write (EPOLLET meldet dann erneut, wie Linux' eventfd_write mit EPOLLIN weckt).
     private long _seq;
+    private readonly LinuxPollWaiterList _pollWaiters = new(); // #1173, unter _gate
 
     public LinuxEventFd(uint initial, bool semaphore, bool nonBlocking)
     {
@@ -113,6 +114,7 @@ internal sealed class LinuxEventFd : ILinuxPollable, ILinuxStatusFlags, ILinuxIn
             if (add != 0)
             {
                 Monitor.PulseAll(_gate);
+                _pollWaiters.SignalAll();
             }
         }
 
@@ -147,6 +149,7 @@ internal sealed class LinuxEventFd : ILinuxPollable, ILinuxStatusFlags, ILinuxIn
             value = _semaphore ? 1 : _count;
             _count -= value;
             Monitor.PulseAll(_gate); // wartende write haben jetzt Platz
+            _pollWaiters.SignalAll();
         }
 
         BitConverter.TryWriteBytes(dst.Slice(0, 8), value);
@@ -158,6 +161,24 @@ internal sealed class LinuxEventFd : ILinuxPollable, ILinuxStatusFlags, ILinuxIn
     public bool InputReady => PollEvents(LinuxPipe.PollIn) != 0;
 
     public bool WaitInput(long timeoutMs) => WaitPoll(LinuxPipe.PollIn, timeoutMs, null);
+
+    public bool AddPollWaiter(LinuxPollWaiter waiter)
+    {
+        lock (_gate)
+        {
+            _pollWaiters.Add(waiter);
+        }
+
+        return true;
+    }
+
+    public void RemovePollWaiter(LinuxPollWaiter waiter)
+    {
+        lock (_gate)
+        {
+            _pollWaiters.Remove(waiter);
+        }
+    }
 
     public short PollEvents(short events)
     {

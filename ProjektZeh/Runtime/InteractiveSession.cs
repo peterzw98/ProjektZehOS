@@ -18,7 +18,7 @@ internal sealed class InteractiveSession(ShellService shell, Func<ShellService> 
     Func<long> getElapsedMilliseconds, SystemLog systemLog, AccountService accounts, UserSession identity,
     TaskManagerSection[] sections, Func<Apps.ExternalApplication[]>? listExternal = null, Func<NetworkStatus>? getNetwork = null,
     BackgroundTaskService? fileTasks = null, ProjektZeh.Audio.AudioService? audio = null, Func<ProjektZeh.Shared.ResultErr>? shutdown = null, Action<byte[]>? fillRandom = null,
-    Apps.Settings.SettingsServices? settings = null)
+    Apps.Settings.SettingsServices? settings = null, DeferredSave? deferredSave = null)
 {
     private readonly CosmosInputService devices = new();
     private readonly LoginFlow login = new(accounts, shell, output);
@@ -181,12 +181,12 @@ internal sealed class InteractiveSession(ShellService shell, Func<ShellService> 
         if (graphics) { LeaveGraphics(); return; }
         try
         {
-            display ??= new DisplayService(createShell, createFiles, input, sections, new DesktopSession(accounts, shell, identity, shutdown, fillRandom), listExternal, getNetwork, fileTasks, audio, settings);
+            display ??= new DisplayService(createShell, createFiles, input, sections, new DesktopSession(accounts, shell, identity, shutdown, fillRandom), listExternal, getNetwork, fileTasks, audio, settings, deferredSave);
             Console.CursorVisible = false;
             graphics = true;
             systemLog.Information("Desktop", "Desktop ist bereit.");
             // Zeigt seriell, ob der Treiber einen Laufzeitwechsel der Aufloesung erlaubt (nur bei mehreren Modi).
-            systemLog.Information("Desktop", $"Anzeige {display.Display.Current}, Modi: {string.Join(", ", display.Display.Modes)}");
+            systemLog.Information("Desktop", $"Anzeige {display.Display.Current}, Modi: {string.Join(", ", display.Display.Modes)}, Bildschirm (EDID): {(display.Display.Native is { } native ? native.ToString() : "unbekannt, " + CosmosScreenEdid.Detail)}");
         }
         catch (Exception exception)
         {

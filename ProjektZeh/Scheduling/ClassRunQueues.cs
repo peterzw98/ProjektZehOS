@@ -16,8 +16,13 @@ internal sealed class ClassRunQueues<T>(int capacityPerClass, Func<T, ClassThrea
 
     private readonly T?[][] items = [new T[capacityPerClass], new T[capacityPerClass], new T[capacityPerClass]];
     private readonly int[] counts = new int[ClassCount];
-    // Abgelaufene Scheiben höherer Klassen, während diese Klasse wartet (Index = Klasse; Interactive bleibt 0).
+    // Auswahlen und abgelaufene Scheiben höherer Klassen, während diese Klasse wartet, je Tick höchstens eine (Index = Klasse;
+    // Interactive bleibt 0). Auswahlen gibt es auch zwischen zwei Ticks beliebig oft: jedes Wecken im Interrupt löst eine aus (#1173).
     private readonly int[] starvation = new int[ClassCount];
+    // Bit je Klasse, deren Zähler seit dem letzten Tick schon gestiegen ist.
+    private int countedSinceTick;
+    // Wegen Aushungerung gewählt: behält die CPU bis zum nächsten Tick, sonst nähme ihm das nächste Wecken sie sofort wieder.
+    private T? relieved;
     // Von Pick gemerkt: dieser Thread wurde verdrängt, ohne seine Scheibe verbraucht zu haben, und kommt vorn zurück.
     private T? requeueFront;
     private int waiting;
@@ -92,7 +97,8 @@ internal sealed class ClassRunQueues<T>(int capacityPerClass, Func<T, ClassThrea
 
     /// <summary>
     /// Liefert running zurück, wenn er weiterlaufen soll; null, wenn nichts wartet. yielded: running gibt die CPU selbst ab
-    /// (Thread.Yield), statt verdrängt zu werden; er kommt dann nicht vorn mit dem Rest seiner Scheibe zurück.
+    /// (Thread.Yield), statt verdrängt zu werden; er kommt dann nicht vorn mit dem Rest seiner Scheibe zurück. Wer die CPU verlassen
+    /// muss (Umzug, Affinität), darf nicht als running übergeben werden: Er bekäme sie bis zum Ende seiner Scheibe zurück.
     /// </summary>
     public T? Pick(T? running, bool yielded = false)
     {
@@ -109,15 +115,20 @@ internal sealed class ClassRunQueues<T>(int capacityPerClass, Func<T, ClassThrea
         if (serve < 0) return null;
         var runningState = running == null ? null : stateOf(running);
         int runningClass = running == null ? 0 : ClassOf(running);
-        bool preempted = running != null && serve < runningClass && (runningState?.RemainingNs ?? 0) > 0;
-        if (running != null && starved < 0 && serve > runningClass && (runningState?.RemainingNs ?? 0) > 0)
+        bool hasSlice = (runningState?.RemainingNs ?? 0) > 0;
+        bool preempted = running != null && serve < runningClass && hasSlice;
+        // Ein Geweckter derselben Klasse wartet, bis die Scheibe des Laufenden abgelaufen ist (#1173): Bei Weckprüfungen alle 2 ms
+        // wären Scheiben sonst nur noch 2 ms lang. Gibt der Laufende selbst ab, ist die eigene Klasse dran.
+        if (running != null && starved < 0 && hasSlice
+            && (serve > runningClass || (!yielded && (serve == runningClass || ReferenceEquals(relieved, running)))))
         {
             return running;
         }
         T? thread = items[serve][0];
         RemoveAt(serve, 0);
         starvation[serve] = 0;
-        for (int c = serve + 1; c < ClassCount; c++) if (counts[c] > 0) starvation[c]++;
+        relieved = starved >= 0 ? thread : null;
+        for (int c = serve + 1; c < ClassCount; c++) if (counts[c] > 0) CountWait(c);
         if (stateOf(thread!) is { RemainingNs: 0 } state) state.RemainingNs = SliceNs((ThreadClass)serve);
         // Ein Yield wechselt sofort, bevor ein Tick die Scheibe belastet hat: Käme der Thread wie ein verdrängter vorn zurück,
         // bekäme er jede Runde seiner Klasse und die Threads hinter ihm nie eine (smp1-Hänger der Story, Cosmos yield-now).
@@ -135,12 +146,16 @@ internal sealed class ClassRunQueues<T>(int capacityPerClass, Func<T, ClassThrea
 
     private bool TickCore(T current, ulong elapsedNs)
     {
+        countedSinceTick = 0;
+        bool wasRelieved = ReferenceEquals(relieved, current);
+        relieved = null;
         var state = stateOf(current);
         int own = ClassOf(current);
         bool queued = Find(current, out _, out _);
         ulong remaining = state == null ? 0 : (elapsedNs >= state.RemainingNs ? 0 : state.RemainingNs - elapsedNs);
         if (state != null) state.RemainingNs = remaining;
-        if (remaining > 0) return false;
+        // Solange er geschützt war, hat Pick die Geweckten höherer Klassen abgewiesen; jetzt holt der Tick deren Auswahl nach.
+        if (remaining > 0) return wasRelieved && FirstNonEmpty() is >= 0 and var first && first < own;
         int waitingSameOrHigher = 0;
         for (int c = 0; c <= own; c++) waitingSameOrHigher += counts[c];
         if (waitingSameOrHigher - (queued ? 1 : 0) > 0)
@@ -152,7 +167,8 @@ internal sealed class ClassRunQueues<T>(int capacityPerClass, Func<T, ClassThrea
         for (int c = own + 1; c < ClassCount; c++)
         {
             if (counts[c] == 0) continue;
-            if (++starvation[c] >= StarvationLimit) starving = true;
+            CountWait(c);
+            if (starvation[c] >= StarvationLimit) starving = true;
         }
         if (starving) return true;
         if (state != null) state.RemainingNs = SliceNs((ThreadClass)own);
@@ -195,6 +211,14 @@ internal sealed class ClassRunQueues<T>(int capacityPerClass, Func<T, ClassThrea
     private void Publish() => Volatile.Write(ref waiting, Count);
 
     private int ClassOf(T thread) => (int)(stateOf(thread)?.Class ?? ThreadClass.Normal);
+
+    private void CountWait(int threadClass)
+    {
+        int bit = 1 << threadClass;
+        if ((countedSinceTick & bit) != 0) return;
+        countedSinceTick |= bit;
+        starvation[threadClass]++;
+    }
 
     // Die höchste Klasse unter Normal und Hintergrund, die wartet und das Limit erreicht hat; sonst -1.
     private int StarvedClass()
