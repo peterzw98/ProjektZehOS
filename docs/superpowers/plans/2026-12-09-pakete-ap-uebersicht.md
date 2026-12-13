@@ -88,7 +88,7 @@ Dateien, an denen nur ein Paket zur Zeit arbeiten darf:
 | K1b | neue Schnittstelle des Updateziels | Logik nur in `FileUpdateTarget` | `UpdateService` und seine Tests bleiben unverändert |
 | Ladybird und L0 | Kollision | kein Branch der letzten zehn Tage ändert `CosmosLinuxRun.cs` | L0 prüft das trotzdem in seiner Vorprüfung |
 
-## Entscheidungen des Planers, die Peter noch nicht bestätigt hat
+## Entscheidungen des Planers, von Peter bestätigt (13.12.)
 
 | Paket | Entscheidung |
 | --- | --- |
