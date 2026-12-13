@@ -54,3 +54,9 @@ mkdir -p "$tmp/include/zehos"
 cp "$here/../../../libzehos/zehos.h" "$tmp/include/zehos/zehos.h"
 "$cxx" -std=c++20 -O2 -Wall -Wextra -Werror -I"$tmp/UI/ZehOS" -I"$tmp/include" "$here/test-input.cpp" -o "$tmp/test-input"
 "$tmp/test-input"
+# #1173: Skalierung der Videoebenen (PlaneScaler.h aus Patch 22), mit und ohne SSSE3 dieselbe Pruefsumme.
+git -C "$tmp" apply --include='Libraries/LibGfx/PlaneScaler.h' "$here/../../patches/ui-zehos-22-video-zielgroesse.patch"
+for arch in x86-64 x86-64-v2; do
+  "$cxx" -std=c++20 -O2 -march=$arch -Wall -Wextra -Werror -I"$tmp/Libraries/LibGfx" "$here/test-plane-scaler.cpp" -o "$tmp/test-plane-scaler"
+  "$tmp/test-plane-scaler"
+done
