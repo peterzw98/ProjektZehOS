@@ -55,7 +55,7 @@ end
 Gültigkeitsregeln (jede Verletzung macht die Datei ungültig):
 
 - der Platz in `active` hat eine Version (nicht `empty`)
-- steht in `trial` ein Platz, hat er eine Version und `tries` ist 0 bis 9; bei `trial=none` ist `tries=0`
+- steht in `trial` ein Platz, unterscheidet er sich von `active`, hat er eine Version und `tries` ist 0 bis 9; bei `trial=none` ist `tries=0`
 - Versionen müssen `UpdateVersion.TryParse` bestehen
 
 **Abweichung nach Lead1-Entscheidung (9.12.2026):** `trial` mit `tries=0` ist gültig. Der Loader zieht den Versuch vor dem Kernelstart ab; nach dem letzten Abzug muss der gestartete Kernel noch `good` markieren können. Bei `trial=none` bleibt `tries=0` vorgeschrieben.
@@ -205,6 +205,7 @@ internal sealed record BootSlots(char Active, string? VersionA, string? VersionB
         char? trialSlot = trial == "none" ? null : trial[0];
         var slots = new BootSlots(active[0], versionA, versionB, trialSlot, left, versionRejected);
         if (slots.VersionOf(slots.Active) == null) return Invalid("aktiver Platz ist leer");
+        if (trialSlot == slots.Active) return Invalid("trial darf nicht active sein");
         if (trialSlot is { } probe ? slots.VersionOf(probe) == null : left != 0) return Invalid("trial und tries passen nicht");
         return ResultObjectFactory.CreateSuccess(slots);
     }
@@ -321,9 +322,9 @@ public sealed class BootSlotsTests
         Assert.AreEqual(new BootSlots('a', "0.9.3", "0.9.2", null, 0, null), parsed.Value);
         Assert.AreEqual(Valid, Encoding.ASCII.GetString(parsed.Value!.Format()));
 
-        var trial = new BootSlots('b', "0.9.3", "0.10.0", 'b', 3, "0.9.4");
+        var trial = new BootSlots('a', "0.9.3", "0.10.0", 'b', 3, "0.9.4");
         string text = Encoding.ASCII.GetString(trial.Format());
-        Assert.AreEqual("zehos-slots 1\nactive=b\na=0.9.3\nb=0.10.0\ntrial=b\ntries=3\nrejected=0.9.4\nend\n", text);
+        Assert.AreEqual("zehos-slots 1\nactive=a\na=0.9.3\nb=0.10.0\ntrial=b\ntries=3\nrejected=0.9.4\nend\n", text);
         Assert.AreEqual(trial, BootSlots.Parse(Bytes(text)).Value);
 
         var single = new BootSlots('a', "1.0.0", null, null, 0, null);
@@ -369,6 +370,7 @@ public sealed class BootSlotsTests
             Valid.Replace("a=0.9.3", "a=01.9.3"),
             Valid.Replace("a=0.9.3", "a="),
             Valid.Replace("trial=none", "trial=c"),
+            Valid.Replace("trial=none", "trial=a"),                      // Probe darf nicht zugleich Standardplatz sein
             Valid.Replace("tries=0", "tries=1"),                     // Versuche ohne Probe
             Valid.Replace("trial=none", "trial=b").Replace("tries=0", "tries=3").Replace("b=0.9.2", "b=empty"),   // Probe auf leerem Platz
             Valid.Replace("tries=0", "tries=10"),

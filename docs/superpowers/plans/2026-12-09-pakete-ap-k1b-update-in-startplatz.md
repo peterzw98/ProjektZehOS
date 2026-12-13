@@ -485,3 +485,12 @@ wird der Story-Branch erst danach.
 - Gastproben, die `update install` beim Start vom ISO mit Datenplatte fahren, sehen das alte Verhalten (kein installiertes System). Geprüft
   wurde per Suche in `ProjektZeh/`, `scripts/` und `.github/`: Außer Installer, Updateziel und den zwei Gastskripten aus K1c nennt nur der
   Hostbau der Installer-Payload die Datei `ProjektZeh.elf`; das bleibt.
+
+## Nachträge aus der K1b-Umsetzung
+
+- `BootSlots.Parse` weist `trial == active` zurück. Ein vorhandener `trial`-Platz mit `tries=0` bleibt gültig, solange er nicht `active` ist.
+- Der ISO-Fallback gilt nur, wenn der gewählte alte Kernel und der jeweils andere Legacy-Kernel `NotFound` liefern und keine Zustandsdatei vorliegt. Pfadschutz-, Zugriffs- und andere I/O-Fehler sowie ein fehlender Kernel bei vorhandenem Slotzustand sperren das Update.
+- Nach jedem erfolgreichen Datei-Schreibschritt im Slotpfad ruft das Ziel den vorhandenen ESP-`persist`-Callback auf und bricht bei dessen Fehler ab. Legacy- und ISO-Direktpfade bleiben unverändert. Hosttests prüfen die Abbruchreihenfolge, nicht das Verhalten bei Stromausfall im Gast.
+- Vor jedem Slottausch setzt das Ziel Limine erneut auf den laufenden Platz, auch wenn `active` im Zustand bereits mit ihm übereinstimmt. So wird eine beim vorherigen Update vor dem abschließenden Zustandschreiben abgebrochene Umschaltung repariert; auch diese Konfigurationsänderung wird vor dem Kernelziel synchronisiert.
+- Wenn bei einem Wiederholungsversuch der Legacy-Migration kein `zehos.slot` übergeben wurde, bleibt ein vorhandener Legacy-Versionsmarker maßgeblich, auch wenn bereits ein gültiger Slotzustand geschrieben wurde. Das Lesen des Markers gibt echte Fehler weiter; nur bei fehlendem Marker gilt die aktive Slotversion.
+- K1b ändert beim Update weiter `trial=none` und den Limine-Standardeintrag; ein Probeversuch und automatischer Rückfall gehören zu K2.
