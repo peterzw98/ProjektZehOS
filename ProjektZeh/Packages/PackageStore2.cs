@@ -298,7 +298,7 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
             progress?.Invoke(new(resume ? "Fortsetzen" : "Lade", where, completed, total));
             string path = Path.Combine(files, file.Path.Replace('/', Path.DirectorySeparatorChar));
             long offset = resume ? PrepareResume(path, file, cancellation) : 0;
-            if (offset == file.Size)
+            if (resume && offset == file.Size)
             {
                 completed += file.Size; // schon geladen und geprueft
                 continue;

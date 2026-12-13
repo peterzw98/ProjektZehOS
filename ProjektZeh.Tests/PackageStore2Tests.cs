@@ -691,6 +691,16 @@ public sealed class PackageStore2Tests
     }
 
     [TestMethod]
+    public void EmptyFileIsCreatedWithoutResume()
+    {
+        var key = Publish(Big());
+        var store = Store();
+        Assert.IsTrue(store.Stage(Source(), key, CancellationToken.None).IsOK());
+        Assert.IsTrue(store.Activate([Entry(Big())], CancellationToken.None).IsOK());
+        foreach (var package in store.ReadActive().Value!) Assert.IsTrue(PackageStore2.VerifyFiles(package, CancellationToken.None).IsOK());
+    }
+
+    [TestMethod]
     public void ResumeRejectsOtherManifestAndStartsOver()
     {
         var store = Store(resume: true);
