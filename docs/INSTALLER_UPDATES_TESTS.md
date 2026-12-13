@@ -168,9 +168,9 @@ Block #925, `master` `5f8312cc8` (Cosmos `3.0.97-zehos.6-smp.22`), VMware Workst
 
 Ein erster P5-Lauf mit 2 vCPUs scheiterte erst an der Menüauswahl: Das Skript drückt 16-mal „Pfeil runter“; unter VMware nimmt Limine jeden Druck an und springt am Ende um, sodass wieder der erste Eintrag gewählt war. Mit genau einem Druck bestand P5. Die Fehler vom 15. November (falsche Zeitkalibrierung, hängendes `shutdown`) traten in diesen Läufen nicht auf.
 
-## Zwei Startplätze (K1b, noch nicht im Gast geprüft)
+## Zwei Startplätze (K1b, QEMU/KVM geprüft, VMware offen)
 
-Geplante Gastprüfungen, jeweils auf isolierten Image-Kopien in QEMU (OVMF) und VMware:
+Gastprüfung am 13. Dezember 2026 (QEMU/KVM, OVMF, Root-Platte GPT/ext2, Kernel mit Update-Testschlüssel, Stand `d63781531`, isolierte Image-Kopien; offline mit `mtype`/`mdir`, `fsck.fat`, `e2fsck`). VMware ist nicht geprüft. Die Fälle:
 
 | Fall | Erwartung |
 | --- | --- |
@@ -178,3 +178,5 @@ Geplante Gastprüfungen, jeweils auf isolierten Image-Kopien in QEMU (OVMF) und 
 | Zweites Update | Platz A wird geschrieben und startet danach |
 | Anderen Platz manuell starten, dann aktualisieren | das Update ersetzt den nicht gestarteten Platz; `update check` verlangt keine Version unter der des aktiven Platzes |
 | QEMU an drei Schreibgrenzen beenden | prüfen, ob das System startet und ein weiteres Update möglich ist; dies ist eine Prüferwartung, keine Garantie |
+
+Ergebnisse: Fall 1 bestanden (`kernel-a` = alter Kernel, `kernel-b` = neu, `active=b`, Standardeintrag 2; `ProjektZeh.elf`, `.bak` und `zehos-version.txt` weg; Neustart 0.9.902). Fall 2 bestanden (`a` = 0.9.903, `active=a`, Standardeintrag 1, Neustart 0.9.903). Fall 3 bestanden (Platz A im Limine-Menü gewählt, das Update schreibt B, A bleibt unverändert, `active=b`, Neustart 0.9.903). Fall 4: Beenden mit SIGKILL 2, 3, 4, 5 und 8 s nach `update install` traf drei Zustände: Platz A als leer markiert und alte Datei noch da (2 bis 4 s), neue Datei geschrieben aber Zustand noch `a=empty` (5 s), fertig (8 s). In allen fünf Läufen startete danach Platz B unverändert, und das folgende Update gelang (Neustart 0.9.903). Grenzen: SIGKILL verliert keine vom Gast schon abgesetzten Schreibzugriffe, anders als ein echter Stromausfall. Die ext2-Root war nach dem Abbruch unsauber und wurde vor dem Neustart mit `e2fsck -fy` repariert. `fsck.fat` meldet nach dem Abbruch verwaiste Cluster (bis 25 MB aus der abgebrochenen Datei), keine beschädigte Struktur; sie werden nicht freigegeben.
