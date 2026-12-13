@@ -18,6 +18,53 @@ root=$(cd "$root" && pwd -P)
 clone=$root/.git-clone
 releases=$root/releases
 
+# Ergaenzt fehlende grosse Dateien aus blobs/<sha256> (siehe docs/PACKAGE_FORMAT.md, "Server und Prüfstand").
+# Die Pfade stehen in Manifesten, die der Updater nicht prueft: Nur relative Pfade ohne "." und ".." sind erlaubt.
+blob_path_ok() {
+    case $1 in
+        ''|/*|*//*|.|..|./*|../*|*/.|*/..|*/./*|*/../*) return 1 ;;
+    esac
+}
+
+# Aufruf: add_blob <basis> <sha256> <bytes> <relativer-pfad>. Eine Datei, die der Branch enthaelt, gilt immer.
+add_blob() (
+    base=$1 sha=$2 bytes=$3 rel=$4
+    if ! blob_path_ok "$rel"; then echo "Ungueltiger Pfad im Manifest: $rel" >&2; exit 1; fi
+    case $sha in *[!0-9a-f]*) sha= ;; esac
+    case $bytes in ''|*[!0-9]*) sha= ;; esac
+    if [ ${#sha} -ne 64 ]; then echo "Ungueltige Blob-Zeile fuer $rel" >&2; exit 1; fi
+    dest=$base/$rel
+    if [ -e "$dest" ] || [ -L "$dest" ]; then exit 0; fi
+    blob=$root/blobs/$sha
+    if [ ! -f "$blob" ] || [ -L "$blob" ]; then echo "Blob fehlt: $sha ($rel)" >&2; exit 1; fi
+    size=$(wc -c < "$blob") || exit 1
+    if [ "$size" -ne "$bytes" ]; then echo "Blob $sha hat $size statt $bytes Bytes ($rel)" >&2; exit 1; fi
+    mkdir -p "$(dirname "$dest")" || exit 1
+    # Ein Symlink im ausgepackten Branch darf die Datei nicht aus dem Stand hinausleiten.
+    real=$(cd "$(dirname "$dest")" && pwd -P) && realbase=$(cd "$base" && pwd -P) || exit 1
+    case $real/ in "$realbase"/*) ;; *) echo "Pfad verlaesst den Stand: $rel" >&2; exit 1 ;; esac
+    # Harter Link (gleiches Volume); sonst Kopie.
+    ln "$blob" "$dest" 2>/dev/null || cp "$blob" "$dest" || exit 1
+)
+
+complete_blobs() {
+    stage=$1 list=$2
+    find "$stage" -mindepth 3 -maxdepth 3 -type f -name manifest ! -path "$stage/sources/*" > "$list" || return 1
+    while IFS= read -r manifest; do
+        while IFS=' ' read -r first bytes rel; do
+            case $first in exec=*|file=*) add_blob "$(dirname "$manifest")/files" "${first#*=}" "$bytes" "$rel" || return 1 ;; esac
+        done < "$manifest"
+    done < "$list"
+    [ -d "$stage/sources" ] || return 0
+    find "$stage/sources" -mindepth 2 -maxdepth 2 -type f -name BLOBS > "$list" || return 1
+    while IFS= read -r blobs; do
+        while IFS=' ' read -r sha bytes rel; do
+            [ -n "$sha" ] || continue
+            add_blob "$(dirname "$blobs")" "$sha" "$bytes" "$rel" || return 1
+        done < "$blobs"
+    done < "$list"
+}
+
 publish_release() (
     commit=$1
     staging=$(mktemp -d "$root/.publish.XXXXXX") || exit 1
@@ -39,6 +86,7 @@ publish_release() (
         echo 'Ein aktiver v2-Katalog darf nicht durch einen reinen v1-Stand ersetzt werden.' >&2
         exit 1
     fi
+    complete_blobs "$staging/release" "$staging/blobs.list" || exit 1
     target=$releases/$commit
     [ -d "$target" ] || mv -T "$staging/release" "$target" || exit 1
     previous=$(readlink "$root/current" 2>/dev/null || true)

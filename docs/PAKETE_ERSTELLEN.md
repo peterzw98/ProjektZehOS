@@ -35,6 +35,8 @@ Stand: 6. Dezember 2026 (N5-K Stufe 2, #867). Apps sind **native Linux-Programme
    python3 scripts/package2.py catalog --key <privater-Schlüssel.pem> --repo <packages-Worktree> --generation <n+1>
    ```
 
+   **Dateien ab 50 MiB** gehen nicht in den Branch (GitHub lehnt über 100 MB ab): `deploy/package-repo/publish.sh <packages-Worktree> https://upload.<domain> --cert … --key … --cacert …` lädt sie auf den Server (nur mit einem Clientzertifikat, das Peter oder Lars ausgestellt haben; Einzelheiten in `deploy/package-repo/README.md`). Danach die Pfade aus `.uploaded` nicht committen (`git rm --cached`); `sources/<name>/BLOBS` kommt in den Branch. Erst signieren, dann hochladen: Das Manifest nennt Hash und Größe, der Server prüft den Hash.
+
 4. Den Arbeitsbranch committen, pushen und per Pull Request nach `packages` bringen; direkte Pushes auf `packages` lehnt GitHub ab. Nach dem Merge übernimmt der Server (`deploy/package-repo`) den Stand innerhalb von 5 Minuten und schaltet ihn als Ganzes um.
 5. In ZehOS: `pkg install <id>` oder `pkg upgrade`; beide laden den signierten Katalog (`catalog2`) automatisch. `pkg update` bleibt als freiwilliger Einzelabruf verfügbar.
 

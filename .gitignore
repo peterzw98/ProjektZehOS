@@ -377,3 +377,8 @@ output-*/
 
 # Lokal gebauter Cosmos-NuGet-Feed (scripts/build-cosmos.sh)
 deploy/cosmos/feed/
+
+# Upload-CA und Zertifikate des Paketservers (nie ins Repository)
+.zehos-upload-ca/
+deploy/package-repo/upload-tls/
+.uploaded
