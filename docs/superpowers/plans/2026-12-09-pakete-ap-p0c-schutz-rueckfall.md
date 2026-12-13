@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Phase | [P Paketmanager](2026-12-09-pakete-stufen-phase-p-paketmanager.md) |
-| Modellstufe | mittel (Teil A, C) bis groß (Teil B: Bestandslogik an zwei Stellen); Teil B nach der Entscheidung in „Offene Entscheidung“ |
+| Modellstufe | mittel (Teil A, C) bis groß (Teil B: Bestandslogik an zwei Stellen); Teil B nach der Entscheidung („Entscheidung“, 13.12. getroffen) |
 | Braucht | **P0b gemergt** (Parser, `Format`, `IsKernel`, `PackagePacked`); Festlegung [Paketformat 3](../specs/2026-12-09-paketformat-3.md), Abschnitte 8 und 9 |
 | Wird gebraucht von | K3 (Werkzeugteil), K1b (verdrahtet die Abfrage), P3, L2c, L3a, L4d, S2 (jedes Format-3-Paket); **vor** dem ersten veröffentlichten Format-3-Paket |
 | Story-Branch | `feature/paketmanager` |
@@ -27,13 +27,12 @@ Regel 3 (Betrieb) ist reine Doku und gehört in Teil A: Hinweis in `docs/PAKETE_
 **Nicht in diesem Paket:** die Verdrahtung der Abfrage mit den Startplätzen (K1b; bis dahin `null` = Regel erfüllt, Regel 2), ein Unterbefehl für Kernelpakete und
 `update.sig` (K3), das Erzeugen der `.zst`-Dateien und die `packed`-Eingabe der Werkzeuge (P3), Auswertung von `start` und der neuen Fähigkeiten.
 
-## Offene Entscheidung (vor Teil B beim Lead klären, `[FRAGE]`)
+## Entscheidung (Peter, 13.12.2026): Mitnehmen
 
 Teil B lässt ein nicht lesbares Paket aus `ReadActive` weg. Der Dienst (`PackageService2`) berechnet jede neue Menge aus `ReadActive`; ein weggelassenes
-Paket würde beim nächsten `install` aus `active2` verschwinden und bei `Reconcile` von der Platte. Empfehlung: **Mitnehmen.** `PackageStore2.Activate`
+Paket würde beim nächsten `install` aus `active2` verschwinden und bei `Reconcile` von der Platte. **Entschieden: Mitnehmen.** `PackageStore2.Activate`
 übernimmt jede aktive Zeile, deren Paket nicht lesbar ist und deren Kennung nicht in der übergebenen Menge steht, unverändert in die neue `active2`
-(Hash und Signatur unverändert); entfernen lässt sich ein solches Paket nur mit `pkg remove <id>` (der Dienst nennt die Kennung ausdrücklich). Ohne
-Entscheidung nur Teil A und C starten.
+(Hash und Signatur unverändert); entfernen lässt sich ein solches Paket nur mit `pkg remove <id>` (der Dienst nennt die Kennung ausdrücklich). Teil B ist damit freigegeben.
 
 ## Vertrag
 
