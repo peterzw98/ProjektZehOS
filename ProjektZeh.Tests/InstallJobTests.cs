@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ProjektZeh.Installer;
@@ -24,12 +25,13 @@ public sealed class InstallJobTests
         }
         Assert.AreEqual(100, job.Percent);
         Assert.AreEqual(3, target.KernelChunks);
-        StringAssert.Contains(target.Config!, "/ZehOS (vorherige Version)");
-        StringAssert.StartsWith(target.Config!, "timeout: 3\n");
-        CollectionAssert.AreEqual(new[] { "/ZehOS", "/ZehOS (vorherige Version)" },
+        Assert.AreEqual(Encoding.UTF8.GetString(Update.BootSlotConfig.Text('a')), target.Config);
+        StringAssert.StartsWith(target.Config!, "timeout: 3\ndefault_entry: 1\n");
+        CollectionAssert.AreEqual(new[] { "/ZehOS (Platz A)", "/ZehOS (Platz B)" },
             Array.FindAll(target.Config!.Split('\n'), line => line.StartsWith('/')));
-        StringAssert.Contains(target.Config!, "resolution: 1920x1080x32");
-        StringAssert.Contains(target.Config!, "ProjektZeh.elf.bak");
+        CollectionAssert.AreEqual(new[] { "/EFI/BOOT/BOOTX64.EFI", "/boot/kernel-a.elf", "/boot/kernel-b.elf", "/boot/zehos-slots.txt" },
+            target.Paths.Distinct().Take(4).ToArray());
+        Assert.AreEqual("zehos-slots 1\nactive=a\na=0.1.0\nb=0.1.0\ntrial=none\ntries=0\nrejected=none\nend\n", target.State);
         Assert.AreEqual("/boot/limine/limine.conf", target.Paths[^1]);
     }
 
@@ -50,6 +52,7 @@ public sealed class InstallJobTests
         public bool FailFormat { get; init; }
         public int KernelChunks { get; private set; }
         public string? Config { get; private set; }
+        public string? State { get; private set; }
         public List<string> Paths { get; } = [];
         public ResultErr Abort() => ResultErr.CreateSuccess();
         public ResultErr Complete() => ResultErr.CreateSuccess();
@@ -63,7 +66,8 @@ public sealed class InstallJobTests
         public ResultErr WriteFileChunk(string path, byte[] data, int offset, int count, bool first, bool last)
         {
             Paths.Add(path);
-            if (path == "/boot/ProjektZeh.elf") KernelChunks++;
+            if (path == "/boot/kernel-a.elf") KernelChunks++;
+            if (path == "/boot/zehos-slots.txt") State = Encoding.UTF8.GetString(data, offset, count);
             if (path == "/boot/limine/limine.conf") Config = Encoding.UTF8.GetString(data, offset, count);
             Assert.IsTrue(count <= 65536);
             return ResultErr.CreateSuccess();

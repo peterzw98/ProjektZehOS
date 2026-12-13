@@ -148,9 +148,10 @@ def inspect_image(image: Path, work: Path, payload: Path, version: str, config: 
     check_fat(esp_image)
     check_ext2(root_image)
     expected = {"/EFI/BOOT/BOOTX64.EFI": (payload / "BOOTX64.EFI").read_bytes(),
-                "/boot/ProjektZeh.elf": (payload / "ProjektZeh.elf").read_bytes(),
-                "/boot/ProjektZeh.elf.bak": (payload / "ProjektZeh.elf").read_bytes(),
-                "/boot/zehos-version.txt": (version + "\n").encode(),
+                "/boot/kernel-a.elf": (payload / "ProjektZeh.elf").read_bytes(),
+                "/boot/kernel-b.elf": (payload / "ProjektZeh.elf").read_bytes(),
+                "/boot/zehos-slots.txt":
+                    f"zehos-slots 1\nactive=a\na={version}\nb={version}\ntrial=none\ntries=0\nrejected=none\nend\n".encode(),
                 "/boot/limine/limine.conf": config.read_bytes()}
     for path, contents in expected.items():
         result = subprocess.run(["mcopy", "-i", str(esp_image), "::" + path, "-"], capture_output=True, check=True)
@@ -360,21 +361,17 @@ def run_g2(args, work: Path, base: Path) -> None:
     copy_sparse(base, image)
     _, esp, _ = layout(image)
     config = esp_tool(image, esp, "mcopy", "::/boot/limine/limine.conf", "-")
-    if b"default_entry" in config:
-        raise ValueError("limine.conf setzt bereits default_entry")
-    # Nummer des Eintrags mit dem .bak-Kernel (Zaehlung ab 1 ueber die "/"-Zeilen), unabhaengig von der Menuegestaltung;
-    # ohne Hauptkernel kann nur er starten (keine Menuetasten noetig).
-    entries = [line for line in config.decode().splitlines() if line.startswith("/")]
-    paths = [section for section in config.decode().split("\n/")[1:]]
-    fallback = [index for index, section in enumerate(paths, 1) if "path: boot():/boot/ProjektZeh.elf.bak" in section]
-    if len(entries) != len(paths) or len(fallback) != 1:
-        raise ValueError("limine.conf hat nicht genau einen Rueckfalleintrag mit ProjektZeh.elf.bak")
+    # K1c: Der Installer setzt Platz A (Eintrag 1) als Standard. Platz B wird Standard und Platz A geloescht;
+    # ohne kernel-a.elf kann nur Platz B starten (keine Menuetasten noetig).
+    lines = config.decode().split("\n")
+    if lines.count("default_entry: 1") != 1 or any(line.startswith("default_entry:") and line != "default_entry: 1" for line in lines):
+        raise ValueError("limine.conf setzt nicht genau default_entry: 1")
     changed = case / "limine.conf"
-    changed.write_bytes(f"default_entry: {fallback[0]}\n".encode() + config)
+    changed.write_bytes("\n".join("default_entry: 2" if line == "default_entry: 1" else line for line in lines).encode())
     esp_tool(image, esp, "mcopy", "-o", str(changed), "::/boot/limine/limine.conf")
-    esp_tool(image, esp, "mdel", "::/boot/ProjektZeh.elf")
+    esp_tool(image, esp, "mdel", "::/boot/kernel-a.elf")
     boot_installed(args, case, [image])
-    print("PASS G2 Teil: Rueckfalleintrag .bak startet ohne Hauptkernel bis zum Desktop, Identitaet Healthy", flush=True)
+    print("PASS G2 Teil: Platz B startet ohne Platz A bis zum Desktop, Identitaet Healthy", flush=True)
     print("OFFEN G2: update-Regression (7b) und Auswahl per Menue", flush=True)
 
 

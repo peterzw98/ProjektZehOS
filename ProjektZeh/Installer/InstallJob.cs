@@ -1,6 +1,7 @@
 using System;
 using System.Text;
 using ProjektZeh.Shared;
+using ProjektZeh.Update;
 
 namespace ProjektZeh.Installer;
 
@@ -17,17 +18,16 @@ internal sealed class InstallJob : IInstallJob
 {
     private const int ChunkSize = 64 * 1024;
     private readonly IInstallTarget target;
-    // Die .bak-Kopie macht den Rueckfalleintrag schon vor dem ersten Update startfaehig.
-    internal static readonly string[] Paths = ["/EFI/BOOT/BOOTX64.EFI", "/boot/ProjektZeh.elf", "/boot/ProjektZeh.elf.bak", "/boot/zehos-version.txt"];
+    // K1c: Beide Startplaetze bekommen denselben Kernel, damit der zweite Menueeintrag schon vor dem ersten Update startet.
+    internal static readonly string[] Paths =
+        ["/EFI/BOOT/BOOTX64.EFI", "/" + BootSlots.KernelPath('a'), "/" + BootSlots.KernelPath('b'), "/" + BootSlots.StatePath];
     private readonly string[] paths = Paths;
     private readonly byte[][] files;
     private int fileIndex;
     private int fileOffset;
     private ResultErr? failure;
-    internal static readonly byte[] BootConfig = Encoding.UTF8.GetBytes(
-        // Die Auswahlpause bleibt fuer den Rueckfall auf den vorherigen Kernel erhalten.
-        "timeout: 3\n\n/ZehOS\n    protocol: limine\n    path: boot():/boot/ProjektZeh.elf\n    resolution: 1920x1080x32\n\n" +
-        "/ZehOS (vorherige Version)\n    protocol: limine\n    path: boot():/boot/ProjektZeh.elf.bak\n    resolution: 1024x768x32\n");
+    // K1c: zwei gleichwertige Eintraege, Platz A ist der Standard; die Auswahlpause bleibt fuer die Wahl von Hand.
+    internal static readonly byte[] BootConfig = BootSlotConfig.Text('a');
 
     public InstallJob(IInstallTarget target, byte[] efi, byte[] kernel, string version)
     {
@@ -36,7 +36,8 @@ internal sealed class InstallJob : IInstallJob
     }
 
     /// <summary>Dateiinhalte in der Reihenfolge von <see cref="Paths"/>; auch der GPT-Weg kopiert genau diese.</summary>
-    internal static byte[][] Files(byte[] efi, byte[] kernel, string version) => [efi, kernel, kernel, Encoding.UTF8.GetBytes(version + "\n")];
+    internal static byte[][] Files(byte[] efi, byte[] kernel, string version) =>
+        [efi, kernel, kernel, new BootSlots('a', version, version, null, 0, null).Format()];
 
     public InstallStage Stage { get; private set; } = InstallStage.Partitioning;
     public int Percent => Stage switch
