@@ -1,3 +1,4 @@
+using System;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ProjektZeh.Scheduling;
 
@@ -84,10 +85,10 @@ public sealed class ClassRunQueuesTests
     }
 
     [TestMethod]
-    public void Pick_SameClassWaiting_Switches()
+    public void Pick_SameClassWaitingAfterSliceEnd_Switches()
     {
         var queues = Queues();
-        FakeThread n1 = Make("n1", remaining: 5_000_000), n2 = Make("n2");
+        FakeThread n1 = Make("n1"), n2 = Make("n2");
         queues.Ready(n2);
         Assert.AreSame(n2, queues.Pick(n1));
     }
@@ -193,7 +194,8 @@ public sealed class ClassRunQueuesTests
         Assert.IsTrue(queues.Tick(n, n.State.RemainingNs));
         Assert.AreSame(b, queues.Pick(n));
         queues.Yielded(n);
-        // Die Zählung beginnt neu: b läuft, n wartet, danach hungert nichts.
+        // Die Zählung beginnt neu: b läuft bis zum nächsten Tick, n wartet, danach hungert nichts.
+        Assert.IsTrue(queues.Tick(b, Tick));
         Assert.AreSame(n, queues.Pick(b));
     }
 
@@ -391,5 +393,117 @@ public sealed class ClassRunQueuesTests
         queues.Ready(b2);
         // b2 ist neu bereit und erbt die sieben Scheiben von b1 nicht.
         Assert.IsFalse(queues.Tick(n, n.State.RemainingNs));
+    }
+
+    // #1173: Weckpruefungen zwischen zwei Ticks (Cosmos-Patch wake-checks) loesen zusaetzliche Auswahlen aus. Die folgenden Tests
+    // halten fest, dass Aushungerung und Zeitscheiben trotzdem in Ticks zaehlen.
+    [TestMethod]
+    public void Starvation_ManyPicksWithinOneTick_CountOnce()
+    {
+        var queues = Queues();
+        FakeThread i = Make("i", ThreadClass.Interactive), n = Make("n", remaining: 2 * Tick), b = Make("b", ThreadClass.Background);
+        queues.Ready(b);
+        for (int round = 0; round < 3 * ClassRunQueues<FakeThread>.StarvationLimit; round++)
+        {
+            queues.Ready(i);
+            Assert.AreSame(i, queues.Pick(n), $"Runde {round}");
+            queues.Yielded(n);
+            queues.Blocked(i);
+            Assert.AreSame(n, queues.Pick(null), $"Runde {round}");
+        }
+    }
+
+    [TestMethod]
+    public void Pick_SameClassWokenBeforeSliceEnd_KeepsRunningUntilSliceEnds()
+    {
+        var queues = Queues();
+        FakeThread n1 = Make("n1", remaining: 2 * Tick), n2 = Make("n2");
+        queues.Ready(n2);
+        Assert.AreSame(n1, queues.Pick(n1));
+        Assert.AreEqual(2 * Tick, n1.State.RemainingNs);
+        Assert.IsFalse(queues.Tick(n1, Tick));
+        Assert.AreSame(n1, queues.Pick(n1));
+        Assert.IsTrue(queues.Tick(n1, Tick));
+        Assert.AreSame(n2, queues.Pick(n1));
+    }
+
+    [TestMethod]
+    public void Pick_YieldingThreadWithSameClassWaiting_Switches()
+    {
+        var queues = Queues();
+        FakeThread n1 = Make("n1", remaining: Tick), n2 = Make("n2");
+        queues.Ready(n2);
+        Assert.AreSame(n2, queues.Pick(n1, yielded: true));
+        queues.Yielded(n1);
+        Assert.AreEqual(0UL, n1.State.RemainingNs);
+    }
+
+    [TestMethod]
+    public void Pick_StarvedThread_KeepsCpuUntilNextTick()
+    {
+        var queues = Queues();
+        FakeThread n = Make("n", remaining: Tick), b = Make("b", ThreadClass.Background), i = Make("i", ThreadClass.Interactive);
+        queues.Ready(b);
+        for (int slice = 1; slice < ClassRunQueues<FakeThread>.StarvationLimit; slice++) queues.Tick(n, n.State.RemainingNs);
+        Assert.IsTrue(queues.Tick(n, n.State.RemainingNs));
+        Assert.AreSame(b, queues.Pick(n));
+        queues.Yielded(n);
+        queues.Ready(i);
+        Assert.AreSame(b, queues.Pick(b), "Wecken vor dem Tick nimmt ihm die CPU nicht");
+        Assert.IsTrue(queues.Tick(b, Tick), "der Tick holt die abgewiesene Auswahl nach");
+        Assert.AreSame(i, queues.Pick(b), "nach dem Tick gilt wieder der Vorrang");
+    }
+
+    /// <summary>
+    /// Eine CPU ueber 4 s: ein Interaktiv-Thread schlaeft bis zur naechsten Weckpruefung und rechnet je 0,5 ms, dazu zwei rechnende
+    /// Normal-Threads und ein rechnender Hintergrund-Thread. Schritt 0,5 ms; Tick alle 10 ms, dazwischen gleichmaessig Weckpruefungen.
+    /// </summary>
+    private static (double NormalRunMs, double BackgroundPercent, double BackgroundGapMs) Simulate(int wakeChecks)
+    {
+        const int stepsPerTick = 20, ticks = 400;
+        var queues = Queues();
+        FakeThread i = Make("i", ThreadClass.Interactive), n1 = Make("n1"), n2 = Make("n2"), b = Make("b", ThreadClass.Background);
+        foreach (var thread in new[] { i, n1, n2, b }) queues.Ready(thread);
+        var running = queues.Pick(null)!;
+        bool asleep = false;
+        int background = 0, gap = 0, maxGap = 0, normalTurns = 0, normalSteps = 0;
+        FakeThread? lastNormal = null;
+
+        void Switch(FakeThread? current)
+        {
+            var next = queues.Pick(current);
+            if (next == null || ReferenceEquals(next, current)) return;
+            if (current != null) queues.Yielded(current);
+            running = next;
+        }
+
+        for (int step = 1; step <= ticks * stepsPerTick; step++)
+        {
+            if (ReferenceEquals(running, b)) { background++; gap = 0; } else maxGap = Math.Max(maxGap, ++gap);
+            if (running.State.Class == ThreadClass.Normal)
+            {
+                normalSteps++;
+                if (!ReferenceEquals(running, lastNormal)) { normalTurns++; lastNormal = running; }
+            }
+            if (ReferenceEquals(running, i)) { asleep = true; queues.Blocked(i); Switch(null); }
+            bool tick = step % stepsPerTick == 0;
+            bool woken = asleep && step % (stepsPerTick / wakeChecks) == 0;
+            if (woken) { asleep = false; queues.Ready(i); }
+            if ((tick && queues.Tick(running, Tick)) || woken) Switch(running);
+        }
+        return (normalSteps * 0.5 / normalTurns, 100.0 * background / (ticks * stepsPerTick), maxGap * 0.5);
+    }
+
+    [TestMethod]
+    public void WakeChecks_DoNotChangeSlicesAndStarvation()
+    {
+        var once = Simulate(1);
+        var five = Simulate(5);
+        string text = $"1 Pruefung je Tick: {once}; 5 Pruefungen: {five}";
+        Console.WriteLine(text);
+        Assert.IsTrue(five.NormalRunMs >= 15, text); // 20 ms Scheibe, davon rechnet der Interaktiv-Thread 5 ms
+        Assert.IsTrue(five.BackgroundGapMs > 70, text);
+        Assert.IsTrue(five.BackgroundGapMs < 100, text);
+        Assert.AreEqual(once.BackgroundPercent, five.BackgroundPercent, 2.0, text);
     }
 }

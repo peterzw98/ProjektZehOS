@@ -34,13 +34,24 @@ internal static class LinuxRunLimits
     public const ulong MinProcessBytes = 512UL << 20;
 
     /// <summary>
-    /// #973: Speichergrenze je Prozess (private Seiten und seine memfds): die Hälfte des Speichers ohne Kernel-Reserve, mindestens
-    /// <see cref="MinProcessBytes"/>. Reserve und Opferauswahl (LinuxOom.cs) ersetzen sie nicht: Die Auswahl zählt keine memfds und nimmt
-    /// nie den ersten Prozess, beide könnten also erst alle anderen Prozesse des Laufs verdrängen. Außerdem führt der Kernel je Seite
-    /// Einträge auf seinem Heap. Unter etwa 1,1 GiB ist die Grenze dieselbe wie vorher.
+    /// #1156: So viel lässt die Grenze oberhalb der Hälfte für alles andere frei: Desktop, Browser und die übrigen Dienste. In einer VM mit
+    /// 4 GiB belegten sie beim Erreichen der alten Grenze rund 600 MiB (mit dem Kernel).
     /// </summary>
-    public static ulong ProcessMaxBytes(ulong totalBytes, ulong reservedBytes) =>
-        Math.Max(MinProcessBytes, totalBytes > reservedBytes ? (totalBytes - reservedBytes) / 2 : 0);
+    public const ulong OthersBytes = 768UL << 20;
+
+    /// <summary>
+    /// #973, #1156: Speichergrenze je Prozess (private Seiten und seine memfds), aus dem Speicher ohne Kernel-Reserve: die Hälfte, darüber
+    /// bis zu drei Viertel, solange <see cref="OthersBytes"/> frei bleiben (also erst ab 1536 MiB), mindestens <see cref="MinProcessBytes"/>.
+    /// Reserve und Opferauswahl (LinuxOom.cs) ersetzen sie nicht: Die Auswahl zählt keine memfds und nimmt nie den ersten Prozess, beide
+    /// könnten also erst alle anderen Prozesse des Laufs verdrängen. Außerdem führt der Kernel je Seite Einträge auf seinem Heap.
+    /// </summary>
+    public static ulong ProcessMaxBytes(ulong totalBytes, ulong reservedBytes)
+    {
+        ulong usable = totalBytes > reservedBytes ? totalBytes - reservedBytes : 0;
+        ulong beside = usable > OthersBytes ? usable - OthersBytes : 0;
+        ulong limit = Math.Max(MinProcessBytes, Math.Max(usable / 2, Math.Min(usable - usable / 4, beside)));
+        return Math.Min(limit, long.MaxValue); // LinuxMemFile führt die Grenze als long
+    }
 
     /// <summary>
     /// Trägt <paramref name="item"/> in den ersten freien Platz ein; -1, wenn alle belegt sind (clone, fork und posix_spawn melden dann

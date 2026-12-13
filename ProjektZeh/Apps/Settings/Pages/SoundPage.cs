@@ -75,8 +75,9 @@ internal sealed class SoundPage : SettingsPage
     private void SaveSound()
     {
         soundDirty = false;
-        var result = preferences.Apply(preferences.Settings with { Volume = volume.Value, Muted = mute.Selected });
-        soundError = !result.IsOK();
+        // Ein Fehler steht danach in preferences.Status.
+        preferences.ApplyDeferred(preferences.Settings with { Volume = volume.Value, Muted = mute.Selected });
+        soundError = false;
         soundStatus = "";
     }
 

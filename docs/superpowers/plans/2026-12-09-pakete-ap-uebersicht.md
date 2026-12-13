@@ -32,7 +32,7 @@ einer Hilfsmethode, fehlendes `using`); jedes nennt, wann anzuhalten ist.
 | P2d | [Platzprüfung und früherer Stand](2026-12-09-pakete-ap-p2d-platz-und-frueherer-stand.md) | klein | C | P4a | `feature/paketmanager` |
 | P0 | [Festlegung Paketformat 3](../specs/2026-12-09-paketformat-3.md) | – | erledigt (Doku) | – | – |
 | P0b | [Parser für Format 3](2026-12-09-pakete-ap-p0b-parser-format-3.md) | mittel | C | – | `feature/paketmanager` |
-| P1 | [Große Dateien direkt auf den Server](2026-12-09-pakete-ap-p1-grosse-dateien-server.md) | mittel | D | Hosting und Zugang (E3) | `feature/paketmanager` |
+| P1 | [Große Dateien direkt auf den Server](2026-12-09-pakete-ap-p1-grosse-dateien-server.md) | mittel | D | Hosting und Zugang entschieden (10.12.: HTTPS-Upload mit Clientzertifikat); Einrichtung nur durch Peter oder Lars | `feature/paketmanager` |
 | K1a | [Zustand der Startplätze, Slot-Option, Bootkonfiguration](2026-12-09-pakete-ap-k1a-startplatz-zustand.md) | klein | A | – | `feature/kernel-ab` |
 | K1b | [Update schreibt in den inaktiven Startplatz](2026-12-09-pakete-ap-k1b-update-in-startplatz.md) | mittel | C | K1a | `feature/kernel-ab` |
 | K1c | [Installer legt beide Startplätze an](2026-12-09-pakete-ap-k1c-installer-startplaetze.md) | mittel | C (Teil B: D) | K1a, K1b | `feature/kernel-ab` |
@@ -55,7 +55,7 @@ Tor GK aus N4).
 | Paketquelle | P2a → P2b (P2b braucht auch P4a) |
 | Format | P0b |
 | Messung | P2c |
-| Server | P1, sobald Hosting und Zugang geklärt sind |
+| Server | P1 (Upload mit Clientzertifikat, sicherheitskritisch: zwei Reviewer) |
 | Startplätze | K1a → K1b → K1c; K3 nach K1b und P0b |
 | Laufschicht | L0 → L1a |
 | Nachweise | N1, N3, N4, N5 |
