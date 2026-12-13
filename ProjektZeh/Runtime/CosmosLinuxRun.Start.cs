@@ -848,7 +848,12 @@ internal static unsafe partial class CosmosLinuxRun
 
             table.BindToCurrentThread();
             bound = true;
-            runs.Publish(run); // L1a: ab hier finden die Handler den Lauf über den Thread
+            // L1a: ab hier finden die Handler den Lauf über den Thread. Ohne Eintrag liefe das Programm mit ENOSYS auf jedem Aufruf.
+            if (!runs.Publish(run))
+            {
+                run.Error = "kein Eintrag im Laufregister frei";
+                return;
+            }
 
             // Gegenstück zur Sperre in Run: Thread schreiben, dann Cancelled lesen. Sah Run den Thread noch nicht, sieht dieser
             // Thread hier das Zeitlimit und betritt den Ring 3 nicht.
