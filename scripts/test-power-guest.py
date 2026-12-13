@@ -474,6 +474,38 @@ def launch(guest: Guest, name: str) -> None:
     guest.qmp.tap("ret")
 
 
+# Limine-Menue im Standardthema: Titelzeile oben in VGA-Cyan, Countdown-Zeile unten in VGA-Gruen (Probe K1c unter OVMF/KVM,
+# 1280x800). OVMF und der ZehOS-Start zeigen diese Farben in den Randstreifen nicht.
+LIMINE_TITLE, LIMINE_COUNTDOWN = (0, 170, 170), (0, 170, 0)
+
+
+def limine_menu_visible(qmp, run: Path) -> bool:
+    ppm = run / "limine-probe.ppm"
+    qmp.command("screendump", {"filename": str(ppm)})
+    time.sleep(0.05)
+    _, size, _, pixels = ppm.read_bytes().split(b"\n", 3)
+    ppm.unlink()
+    width, height = map(int, size.split())
+
+    def count(rows: range, color: tuple[int, int, int]) -> int:
+        band = pixels[rows.start * width * 3:rows.stop * width * 3]
+        wanted = bytes(color)
+        return sum(1 for i in range(0, len(band) - 2, 3) if band[i:i + 3] == wanted)
+
+    return count(range(0, min(40, height)), LIMINE_TITLE) >= 100 and \
+        count(range(max(0, height - 24), height), LIMINE_COUNTDOWN) >= 100
+
+
+def wait_limine_menu(qmp, run: Path, timeout: float) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if limine_menu_visible(qmp, run):
+            return
+        time.sleep(0.2)
+    qmp.shot(run / "kein-limine-menue.png")
+    raise RuntimeError(f"Limine-Menue nach {timeout:.0f} s nicht erkannt (Bild {run / 'kein-limine-menue.png'})")
+
+
 # Testbuilds haengen eine Kennzeichnung an, etwa " [UPDATE-TESTSCHLUESSEL]".
 BOOT_VERSION = re.compile(r"Boot: ZehOS (\S+)(?: \[[^\]]*\])? startet\.")
 
@@ -544,17 +576,17 @@ def run_update(args, case: Path, spec: dict) -> None:
             raise RuntimeError(f"{name} auf der ESP ist nicht Kernel {label} ({actual[:12]} statt {expected[:12]})")
         print(f"  ESP {name} = Kernel {label}", flush=True)
 
-    # Rueckfall: Nach dem Update ist Platz B der Standardeintrag; im Limine-Menue den ersten Eintrag (Platz A) waehlen.
-    # Jeder Tastendruck haelt den Zeitablauf an; Tasten vor dem Menue (OVMF) gehen verloren, deshalb ab dem Start mehrfach
-    # (am ersten Eintrag bleibt die Auswahl stehen, wie zuvor die Pfeil-nach-unten-Folge am letzten). Limine liest die Pfeiltasten ueber
+    # Rueckfall: Nach dem Update ist Platz B (zweiter Eintrag) der Standard; genau einmal "Pfeil hoch" waehlt Platz A.
+    # Limine springt am Listenende um (VMware-Lauf 7. Dezember), deshalb erst senden, wenn das Menue sichtbar ist; Tasten
+    # vor dem Menue (OVMF) gingen verloren. Jeder Tastendruck haelt den Zeitablauf an. Limine liest die Pfeiltasten ueber
     # UEFI ConIn nur mit gehaltener Taste (send-key mit hold-time); ein kurzes input-send-event kommt nicht an.
     run = storage.new_work_dir(case / "rueckfall")
     guest = Guest(args, run, [image], args.iso_normal, from_disk=True, reboot_exits=False)
     try:
         qmp = tools.Qmp(guest.port)
-        for _ in range(16):
-            qmp.command("send-key", {"keys": [{"type": "qcode", "data": "up"}], "hold-time": 150})
-            time.sleep(0.2)
+        wait_limine_menu(qmp, run, timeout=60)
+        qmp.command("send-key", {"keys": [{"type": "qcode", "data": "up"}], "hold-time": 150})
+        time.sleep(0.5)
         qmp.shot(run / "limine-auswahl.png")
         print(f"BILD {spec['id']} Limine-Auswahl vor Enter: Sichtpruefung {run / 'limine-auswahl.png'}", flush=True)
         time.sleep(1)  # direkt nach den Pfeiltasten startete Limine im Lauf den Standardeintrag
