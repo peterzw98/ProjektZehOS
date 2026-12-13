@@ -284,7 +284,7 @@ public sealed class NativeWindowAppTests
             if (Interlocked.Increment(ref copies) != 2) return;
             copying.Set();
             resume.Wait(TimeSpan.FromSeconds(30));
-        });
+        }, () => 0); // feste Uhr wie in DrawDoesNotWaitWhileProgramCopiesFrame: sonst wartet Present, sobald das letzte Draw über 250 ms zurückliegt
         try
         {
             Assert.AreEqual(-11L, app.Present(new uint[8] { 0x112233, 0, 0, 0, 0, 0, 0, 0 }, 4, 2, false, null));
