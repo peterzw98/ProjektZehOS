@@ -10,6 +10,9 @@ namespace ProjektZeh.SystemServices;
 /// </remarks>
 internal static class LocalTime
 {
+    /// <summary>Name der Zone in der IANA-Datenbank, für Programme mit eigenen Zonendaten (<c>TZ</c>).</summary>
+    public const string ZoneId = "Europe/Berlin";
+
     public static (DateTime Time, string Zone) FromUtc(DateTime utc)
     {
         // Die EU wechselt am letzten Sonntag im März und Oktober jeweils um 01:00 UTC.
