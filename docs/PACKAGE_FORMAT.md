@@ -49,7 +49,9 @@ pkg resolve <pfad>                         Pfad im Paketindex nachschlagen (Diag
 pkg cancel                                 Abbruch des laufenden Auftrags dieser Sitzung anfordern
 ```
 
-IPv4 wird beim Boot automatisch per DHCP konfiguriert; ohne DHCP-Server ist `net static` nötig. `install` und `upgrade` laden zuerst den signierten Katalog und brechen bei einem Abruffehler ab. Während des Auftrags erscheint in der aufrufenden Shell eine laufend ersetzte Statuszeile; `pkg cancel` bricht ab. `pkg install` und `pkg upgrade` laden den Katalog selbst. Native Pakete startet der Standardkernel (seit #932); ein Bau mit `-p:ZehOSLinuxRun=false` zeigt `pkg list` verfügbare Pakete mit „startet in diesem Kernel nicht“, installiert aber keine. Ergebniszeilen nennen die Version samt Revision, etwa `doom 2.0.0-r1 installiert (mit musl 1.2.6-r3).` Recovery, Sicherheits-Recovery und Installer bieten keinen `pkg`-Befehl. Ein laufendes Paket lässt sich weder entfernen noch aktualisieren. Die Standardquelle ist `https://packages.pjoter.de/`.
+Im Recovery-Bau (`-p:ZehOSRecovery=true`, nicht im Sicherheits-Recovery und nicht im Installer) gibt es `pkg` nur als Rettungsbefehl mit `pkg list`, `pkg rollback` und `pkg cancel`. Er braucht kein Netz und startet keine Programme.
+
+IPv4 wird beim Boot automatisch per DHCP konfiguriert; ohne DHCP-Server ist `net static` nötig. `install` und `upgrade` laden zuerst den signierten Katalog und brechen bei einem Abruffehler ab. Während des Auftrags erscheint in der aufrufenden Shell eine laufend ersetzte Statuszeile; `pkg cancel` bricht ab. `pkg install` und `pkg upgrade` laden den Katalog selbst. Native Pakete startet der Standardkernel (seit #932); ein Bau mit `-p:ZehOSLinuxRun=false` zeigt `pkg list` verfügbare Pakete mit „startet in diesem Kernel nicht“, installiert aber keine. Ergebniszeilen nennen die Version samt Revision, etwa `doom 2.0.0-r1 installiert (mit musl 1.2.6-r3).` Sicherheits-Recovery und Installer bieten keinen `pkg`-Befehl. Ein laufendes Paket lässt sich weder entfernen noch aktualisieren. Die Standardquelle ist `https://packages.pjoter.de/`.
 
 ## Paket bauen
 

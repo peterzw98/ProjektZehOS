@@ -80,6 +80,21 @@ internal sealed class PackageShellCommands(PackageStore store, PackageService2 n
     public ShellCommand[] Commands => [new("pkg", Usage,
         "Installiert und verwaltet signierte native App-Pakete (Format 2); alte Wasm-Pakete zeigt list, remove entfernt sie.", true, Execute)];
 
+    private const string RescueUsage = "pkg list|rollback|cancel";
+
+    /// <summary>
+    /// P4c: Befehlstabelle fuer Bauten ohne Paketverwaltung (Recovery). Nur ansehen und den letzten Wechsel zuruecknehmen; installiert,
+    /// aktualisiert und entfernt wird dort nichts, und kein Unterbefehl braucht das Netz.
+    /// </summary>
+    public ShellCommand[] RescueCommands => [new("pkg", RescueUsage,
+        "Rettungsmodus: zeigt native Pakete und nimmt den letzten Paketwechsel zurueck.", true, ExecuteRescue)];
+
+    private ResultErr ExecuteRescue(string[] arguments, ITextOutput output)
+    {
+        if (arguments.Length == 1 && (arguments[0] is "list" or "rollback" or "cancel")) return Execute(arguments, output);
+        return ResultErr.CreateFailure(ResultCode.InvalidArgument, "Verwendung: " + RescueUsage);
+    }
+
     private ResultErr Execute(string[] arguments, ITextOutput output)
     {
         string command = arguments.Length > 0 ? arguments[0] : "";
