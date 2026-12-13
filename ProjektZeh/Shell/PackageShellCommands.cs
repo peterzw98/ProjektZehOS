@@ -91,11 +91,13 @@ internal sealed class PackageShellCommands(PackageStore store, PackageService2 n
 
     private ResultErr ExecuteRescue(string[] arguments, ITextOutput output)
     {
-        if (arguments.Length == 1 && (arguments[0] is "list" or "rollback" or "cancel")) return Execute(arguments, output);
+        if (arguments.Length == 1 && (arguments[0] is "list" or "rollback" or "cancel")) return Execute(arguments, output, rescue: true);
         return ResultErr.CreateFailure(ResultCode.InvalidArgument, "Verwendung: " + RescueUsage);
     }
 
-    private ResultErr Execute(string[] arguments, ITextOutput output)
+    private ResultErr Execute(string[] arguments, ITextOutput output) => Execute(arguments, output, rescue: false);
+
+    private ResultErr Execute(string[] arguments, ITextOutput output, bool rescue)
     {
         string command = arguments.Length > 0 ? arguments[0] : "";
         var rest = new List<string>(arguments.Length);
@@ -143,7 +145,7 @@ internal sealed class PackageShellCommands(PackageStore store, PackageService2 n
             case "remove":
                 return Remove(argument, output);
             case "rollback":
-                return Start(output, token => Text(Operations.Rollback(token)));
+                return Start(output, token => Text(Operations.Rollback(token, rescue)));
         }
         var opened = OpenSource(from);
         if (!opened.IsOK()) return opened.Status;

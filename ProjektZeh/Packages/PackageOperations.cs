@@ -148,13 +148,17 @@ internal sealed class PackageOperations(PackageStore store, PackageService2 nati
     private static ResultObject<string> Describe(ResultObject<PackageChange2> change, string verb, List<string> requested) =>
         change.IsOK() ? ResultObjectFactory.CreateSuccess(DescribeChange(change.Value!, verb, requested)) : ResultObjectFactory.CreateFailure<string>(change.Status);
 
-    /// <summary>Wie pkg rollback: nimmt den letzten Wechsel des nativen Bestands zurueck und liefert den Meldungstext der Shell.</summary>
-    public ResultObject<string> Rollback(CancellationToken token)
+    /// <summary>
+    /// Wie pkg rollback: nimmt den letzten Wechsel des nativen Bestands zurueck und liefert den Meldungstext der Shell. rescue: Aufruf aus
+    /// dem Recovery-Bau (P4c), der kein pkg upgrade hat; der Hinweis nennt dann das normale System.
+    /// </summary>
+    public ResultObject<string> Rollback(CancellationToken token, bool rescue = false)
     {
         var rolled = native.Rollback(token);
         if (!rolled.IsOK()) return ResultObjectFactory.CreateFailure<string>(rolled.Status);
         string state = rolled.Value!.Length == 0 ? "keine Pakete aktiv" : string.Join(", ", rolled.Value);
-        return ResultObjectFactory.CreateSuccess($"Paketstand zurueckgesetzt (nativ): {state}. pkg upgrade wuerde die zurueckgenommenen Versionen erneut installieren.");
+        string hint = rescue ? "Im normalen System wuerde pkg upgrade" : "pkg upgrade wuerde";
+        return ResultObjectFactory.CreateSuccess($"Paketstand zurueckgesetzt (nativ): {state}. {hint} die zurueckgenommenen Versionen erneut installieren.");
     }
 
     internal bool IsWasmInstalled(string id) => store.ReadActive(id) is { } active && active.IsOK() && active.Value != null;

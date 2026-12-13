@@ -357,7 +357,7 @@ public sealed partial class PackageIndex2Tests
         new(v1, service, _ => throw new InvalidOperationException("keine HTTPS-Quelle im Test"), path => ResultObjectFactory.CreateSuccess(path), tasks,
             () => administrator, logged == null ? null : logged.Add, null, nativeRun);
 
-        [TestMethod]
+    [TestMethod]
     public void RescueCommandsAllowOnlyListRollbackAndCancel()
     {
         foreach (var package in new[] { MuslR1, FooR1, AppR1 }) Publish(package);
@@ -399,7 +399,9 @@ public sealed partial class PackageIndex2Tests
             Assert.IsTrue(rescue.Execute(["list"], output).IsOK());
             CollectionAssert.Contains(logged, "musl 1.2.5-r2 installiert (nativ, automatisch, startet in diesem Kernel nicht)");
             Assert.IsTrue(rescue.Execute(["rollback"], output).IsOK());
-            StringAssert.StartsWith(Result(session), "Paketstand zurueckgesetzt (nativ): app 1.0.0-r1, libfoo 1.0.0-r1, musl 1.2.5-r1.");
+            // Recovery kennt kein pkg upgrade; die Meldung verweist deshalb auf das normale System (Review-P3 zu #1186).
+            Assert.AreEqual("Paketstand zurueckgesetzt (nativ): app 1.0.0-r1, libfoo 1.0.0-r1, musl 1.2.5-r1. Im normalen System wuerde "
+                + "pkg upgrade die zurueckgenommenen Versionen erneut installieren.", Result(session));
         }
         finally { Assert.IsTrue(tasks.StopAll(2000)); }
     }
