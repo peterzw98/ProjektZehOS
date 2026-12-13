@@ -17,6 +17,9 @@ internal sealed record ActivePackage2(PackageManifest2 Manifest, bool Requested,
     public string FilesDirectory => Path.Combine(Directory, "files");
 }
 
+/// <summary>P0c-B: aktives Paket, dessen Manifest ein neueres Format hat (Signatur und Hash stimmen); es bleibt unveraendert im Bestand.</summary>
+internal sealed record UnreadablePackage2(string Id, PackageVersion2 Version);
+
 /// <summary>Was der signierte Katalog v2 ueber eine Version zusagt; das gestufte Manifest muss genau diesen Hash haben.</summary>
 internal readonly record struct CatalogEntry2Key(string Id, PackageVersion2 Version, string ManifestSha256);
 
@@ -33,7 +36,8 @@ internal readonly record struct CatalogEntry2Key(string Id, PackageVersion2 Vers
 /// aus; nicht aktive Versionen entfernt nur <see cref="Reconcile"/>. Es laesst Versionen mit Nutzern (<see cref="Acquire"/>, N3-B3)
 /// liegen, darf also auch laufen, waehrend Paketprogramme Dateien eines aelteren Stands lesen.
 /// </remarks>
-internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVersion kernel, Func<IDisposable?>? tryBeginWrite = null)
+internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVersion kernel, Func<IDisposable?>? tryBeginWrite = null,
+    bool keepPrevious = false, bool resumeDownloads = false, Func<UpdateVersion?>? oldestBootableKernel = null)
 {
     /// <summary>Hoechstens so viele Pakete in der aktiven Menge (wie im Katalog v2).</summary>
     internal const int MaximumPackages = 4096;
@@ -61,6 +65,11 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
 
     private string Packages => Path.Combine(root, "v2");
     private string ActivePath => Path.Combine(Packages, "active2");
+    private string PreviousPath => Path.Combine(Packages, "previous2");
+    private string InitializedPath => Path.Combine(Packages, "initialized2");
+    private const string InitializedText = "zehos-initialized 2\n";
+    /// <summary>Meldung von <see cref="Rollback"/>, wenn es keinen frueheren Stand gibt (auch: previous2 gleicht active2).</summary>
+    internal const string NoPreviousMessage = "Kein frueherer Paketstand vorhanden.";
 
     private sealed record ActiveLine(string Id, PackageVersion2 Version, bool Requested, string Sha256);
 
@@ -73,32 +82,51 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
     /// </summary>
     public ResultObject<ActivePackage2[]> ReadActive()
     {
-        if (trust == null) return ResultObjectFactory.CreateFailure<ActivePackage2[]>(NoTrust());
+        var all = ReadActiveAll();
+        return all.IsOK() ? ResultObjectFactory.CreateSuccess(all.Value!.Readable) : ResultObjectFactory.CreateFailure<ActivePackage2[]>(all.Status);
+    }
+
+    /// <summary>
+    /// P0c-B (Regel 4): wie <see cref="ReadActive"/>, nennt aber Pakete mit neuerem Manifestformat (Signatur und Hash stimmen, Kopfzeile
+    /// <c>zehos-package 4</c> oder hoeher) gesondert, statt den Bestand zu sperren. Konflikt- und Abhaengigkeitspruefung sehen nur die
+    /// lesbaren Pakete. Signatur- oder Hashfehler bleiben <c>Damaged</c>.
+    /// </summary>
+    public ResultObject<(ActivePackage2[] Readable, UnreadablePackage2[] Unreadable)> ReadActiveAll()
+    {
+        if (trust == null) return ResultObjectFactory.CreateFailure<(ActivePackage2[], UnreadablePackage2[])>(NoTrust());
         try
         {
             var lines = ReadLines();
-            if (!lines.IsOK()) return ResultObjectFactory.CreateFailure<ActivePackage2[]>(lines.Status);
-            var packages = new ActivePackage2[lines.Value!.Length];
-            var manifests = new PackageManifest2[packages.Length];
+            if (!lines.IsOK()) return ResultObjectFactory.CreateFailure<(ActivePackage2[], UnreadablePackage2[])>(lines.Status);
+            var packages = new List<ActivePackage2>(lines.Value!.Length);
+            var unreadable = new List<UnreadablePackage2>();
+            var manifests = new List<PackageManifest2>(lines.Value.Length);
             long total = 0;
-            for (int index = 0; index < packages.Length; index++)
+            foreach (var line in lines.Value)
             {
-                var line = lines.Value[index];
                 string directory = VersionDirectory(line.Id, line.Version);
                 var loaded = Load(directory, line.Id, line.Version, line.Sha256, ref total);
-                if (!loaded.IsOK()) return ResultObjectFactory.CreateFailure<ActivePackage2[]>(Damaged(loaded.Status.Message));
-                manifests[index] = loaded.Value!;
-                packages[index] = new ActivePackage2(loaded.Value!, line.Requested, directory);
+                if (!loaded.IsOK())
+                {
+                    if (IsNewerFormatFailure(loaded.Status)) unreadable.Add(new UnreadablePackage2(line.Id, line.Version));
+                    else return ResultObjectFactory.CreateFailure<(ActivePackage2[], UnreadablePackage2[])>(Damaged(loaded.Status.Message));
+                    continue;
+                }
+                manifests.Add(loaded.Value!);
+                packages.Add(new ActivePackage2(loaded.Value!, line.Requested, directory));
             }
-            string? conflict = CheckSet(manifests);
-            return conflict != null ? ResultObjectFactory.CreateFailure<ActivePackage2[]>(Damaged(conflict))
-                : ResultObjectFactory.CreateSuccess(packages);
+            string? conflict = CheckSet([.. manifests], unreadable);
+            return conflict != null ? ResultObjectFactory.CreateFailure<(ActivePackage2[], UnreadablePackage2[])>(Damaged(conflict))
+                : ResultObjectFactory.CreateSuccess<(ActivePackage2[], UnreadablePackage2[])>(([.. packages], [.. unreadable]));
         }
         catch (Exception exception) when (FileErrors.IsFileError(exception))
         {
-            return ResultObjectFactory.CreateFailure<ActivePackage2[]>(Damaged(exception.Message));
+            return ResultObjectFactory.CreateFailure<(ActivePackage2[], UnreadablePackage2[])>(Damaged(exception.Message));
         }
     }
+
+    // Load meldet "neueres Format" als InvalidArgument; alle anderen Fehler von Load sind Failure.
+    private static bool IsNewerFormatFailure(ResultErr status) => status.Code == ResultCode.InvalidArgument;
 
     /// <summary>
     /// Laedt eine Version aus <paramref name="source"/> (<c>&lt;id&gt;/&lt;version&gt;-r&lt;release&gt;/</c>) in ihren Ordner, ohne
@@ -136,6 +164,10 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
         var manifest = parsed.Value!;
         if (manifest.Id != expected.Id || manifest.Version != expected.Version)
             return ResultObjectFactory.CreateFailure<PackageManifest2>(ResultCode.InvalidArgument, "Manifest nennt eine andere Kennung oder Version als der Katalog.");
+        if (manifest.IsKernel)
+            return ResultObjectFactory.CreateFailure<PackageManifest2>(ResultCode.InvalidArgument, "Kernelpakete installiert nur das Kernelupdate (update), nicht pkg.");
+        if (manifest.Packed.Length > 0)
+            return ResultObjectFactory.CreateFailure<PackageManifest2>(ResultCode.Failure, "Komprimierte Pakete kann dieser Kernel noch nicht laden.");
         // Vor jedem Dateizugriff: Eine Version, die dieser Kernel nicht aktivieren wuerde, laedt nichts.
         var supported = RequireKernel(manifest);
         if (!supported.IsOK()) return ResultObjectFactory.CreateFailure<PackageManifest2>(supported);
@@ -184,28 +216,95 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
             return parsed;
         }
         lock (gate) staged.Remove(key);
+        bool resume = resumeDownloads && TakePartial(manifest, expected.ManifestSha256, target);
         ResultErr written;
-        try { written = WriteVersion(source, prefix, manifest, signature.Value!, target, progress, cancellation); }
+        try { written = WriteVersion(source, prefix, manifest, signature.Value!, target, progress, cancellation, resume); }
         catch (Exception)
         {
-            // Auch bei Abbruch oder Dateifehler keine halbe Stufe liegen lassen; scheitert das, entfernt Reconcile sie.
-            TryDeleteTree(target);
+            // Auch bei Abbruch oder Dateifehler keine halbe Stufe im Versionsordner liegen lassen (parken oder loeschen); scheitert das, entfernt Reconcile sie.
+            if (!Park(manifest, expected.ManifestSha256, target)) TryDeleteTree(target);
             throw;
         }
         if (!written.IsOK())
         {
-            TryDeleteTree(target);
+            // Falsche Pruefsumme (InvalidArgument) wird nie geparkt: Der Inhalt der Quelle ist nicht vertrauenswuerdig.
+            if (written.Code == ResultCode.InvalidArgument || !Park(manifest, expected.ManifestSha256, target)) TryDeleteTree(target);
             return ResultObjectFactory.CreateFailure<PackageManifest2>(written);
         }
         lock (gate) staged[key] = expected.ManifestSha256;
         return parsed;
     }
 
-    private ResultErr WriteVersion(IPackageSource source, string prefix, PackageManifest2 manifest, byte[] signature, string target, Action<PackageProgress>? progress, CancellationToken cancellation)
+    private string PartialDirectory => Path.Combine(Packages, ".partial");
+
+    private static string PartialName(PackageManifest2 manifest) => manifest.Id + "_" + manifest.Version;
+
+    // P2b: Verschiebt den angefangenen Versionsordner in den Parkordner (hoechstens ein Eintrag). Liefert false, wenn nichts
+    // geparkt wurde; der Aufrufer loescht dann wie bisher.
+    private bool Park(PackageManifest2 manifest, string manifestSha, string target)
+    {
+        if (!resumeDownloads) return false;
+        try
+        {
+            if (!StorageLock.Run(() => Directory.Exists(Path.Combine(target, "files")))) return false;
+            TryDeleteTree(PartialDirectory);
+            if (StorageLock.Run(() => Directory.Exists(PartialDirectory))) return false;
+            Step("parken " + manifest.Id);
+            StorageLock.Run(() => FileService.WriteAllBytesCompleteStorageLocked(Path.Combine(target, "resume"), Encoding.ASCII.GetBytes(manifestSha + "\n")));
+            StorageLock.Run(() =>
+            {
+                Directory.CreateDirectory(PartialDirectory);
+                Directory.Move(target, Path.Combine(PartialDirectory, PartialName(manifest)));
+            });
+            return true;
+        }
+        catch (Exception exception) when (FileErrors.IsFileError(exception)) { return false; }
+    }
+
+    // P2b: Holt einen passenden Parkordner an den Platz des Versionsordners zurueck (true = fortsetzen). Passt er nicht, wird er geloescht.
+    private bool TakePartial(PackageManifest2 manifest, string manifestSha, string target)
+    {
+        string partial = PartialDirectory, dir = Path.Combine(partial, PartialName(manifest));
+        if (!StorageLock.Run(() => Directory.Exists(partial))) return false;
+        string resumeFile = Path.Combine(dir, "resume");
+        bool match;
+        try
+        {
+            match = StorageLock.Run(() => Directory.Exists(dir) && File.Exists(resumeFile))
+                && Encoding.ASCII.GetString(ReadSmall(resumeFile, 128)) == manifestSha + "\n";
+        }
+        catch (Exception exception) when (FileErrors.IsFileError(exception)) { match = false; }
+        if (!match)
+        {
+            TryDeleteTree(partial);
+            return false;
+        }
+        try
+        {
+            if (StorageLock.Run(() => Directory.Exists(target))) DeleteTree(target);
+            Step("fortsetzen " + manifest.Id);
+            StorageLock.Run(() =>
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                Directory.Move(dir, target);
+                File.Delete(Path.Combine(target, "resume"));
+                Directory.Delete(partial);
+            });
+            return true;
+        }
+        catch (Exception exception) when (FileErrors.IsFileError(exception))
+        {
+            TryDeleteTree(partial);
+            TryDeleteTree(target);
+            return false;
+        }
+    }
+
+    private ResultErr WriteVersion(IPackageSource source, string prefix, PackageManifest2 manifest, byte[] signature, string target, Action<PackageProgress>? progress, CancellationToken cancellation, bool resume = false)
     {
         // Reste eines abgebrochenen Versuchs derselben Version: nur erreichbar, wenn active2 lesbar ist, sie nicht nennt und kein
         // laufender Prozess sie gebunden hat (oben geprueft); sie waren also nie aktiv oder werden nicht mehr benutzt und werden verworfen.
-        if (StorageLock.Run(() => Directory.Exists(target))) DeleteTree(target);
+        if (!resume && StorageLock.Run(() => Directory.Exists(target))) DeleteTree(target);
         string files = Path.Combine(target, "files");
         Step("Ordner anlegen");
         StorageLock.Run(() => Directory.CreateDirectory(files));
@@ -218,47 +317,27 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
             cancellation.ThrowIfCancellationRequested();
             number++;
             string where = $"{label} ({number}/{manifest.Files.Length} Dateien)";
-            progress?.Invoke(new("Lade", where, completed, total));
+            progress?.Invoke(new(resume ? "Fortsetzen" : "Lade", where, completed, total));
             string path = Path.Combine(files, file.Path.Replace('/', Path.DirectorySeparatorChar));
-            var digest = new Sha256Digest();
-            ResultErr copied;
-            long stored = -1;
-            Step("Datei anlegen " + file.Path);
-            // Die Quelle kann aus dem Netz lesen: nur Oeffnen, jeder Schreibblock und Schliessen sperren (wie PackageStore).
-            var stream = StorageLock.Run(() =>
+            long offset = resume ? PrepareResume(path, file, cancellation) : 0;
+            if (resume && offset == file.Size)
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                return new FileStream(path, FileMode.CreateNew, FileAccess.Write);
-            });
-            var hashing = new HashingStream(stream, digest, count =>
-            {
-                Step("Datei schreiben " + file.Path);
-                completed += count;
-                progress?.Invoke(new("Lade", where, completed, total));
-            });
-            try
-            {
-                // Vor dem ersten (womoeglich haengenden) Netzlesen: sonst zeigt der Schritt noch "Datei anlegen".
-                // Im try: wirft der Schritt (Absturz im Test), muss die Datei trotzdem geschlossen werden (Windows: gesperrt).
-                Step("Datei laden " + file.Path);
-                copied = source.Copy(prefix + "files/" + file.Path, file.Size, hashing, cancellation);
+                completed += file.Size; // schon geladen und geprueft
+                continue;
             }
-            finally
+            long before = completed;
+            completed += offset;
+            var copied = CopyFile(source, prefix, path, file, offset, ref completed, where, total, progress, cancellation, out string hash);
+            if (!copied.IsOK() && offset > 0 && copied.Message.Contains("keine Teilabrufe", StringComparison.Ordinal))
             {
-                // Cosmos kuerzt bei vollem Datentraeger still: die gespeicherte Laenge lesen. Ein Fehler hier darf den Fehler aus
-                // Copy nicht verdecken; stored bleibt dann -1.
-                StorageLock.Run(() =>
-                {
-                    try { stream.Flush(true); stored = stream.Length; }
-                    catch (Exception exception) when (FileErrors.IsFileError(exception)) { }
-                    finally { stream.Dispose(); }
-                });
+                // Server ohne Teilabrufe: Datei einmal von vorn laden.
+                completed = before;
+                Step("loeschen " + path);
+                StorageLock.Run(() => File.Delete(path));
+                copied = CopyFile(source, prefix, path, file, 0, ref completed, where, total, progress, cancellation, out hash);
             }
-            if (copied.IsOK() && stored != file.Size)
-                copied = ResultErr.CreateFailure(ResultCode.Failure, $"{file.Path} ist unvollstaendig gespeichert ({stored} von {file.Size} Bytes); Datentraeger voll?");
-            if (copied.IsOK() && hashing.Written != file.Size) copied = ResultErr.CreateFailure(ResultCode.Failure, file.Path + " ist unvollstaendig.");
             if (!copied.IsOK()) return copied;
-            if (!string.Equals(Finish(digest), file.Sha256, StringComparison.Ordinal))
+            if (!string.Equals(hash, file.Sha256, StringComparison.Ordinal))
                 return ResultErr.CreateFailure(ResultCode.InvalidArgument, "Pruefsumme falsch: " + file.Path);
         }
         // Manifest und Signatur zuletzt: Fehlt eines oder ist es gekuerzt, scheitert jede spaetere Pruefung dieser Stufe.
@@ -269,13 +348,104 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
         return ResultErr.CreateSuccess();
     }
 
+    private ResultErr CopyFile(IPackageSource source, string prefix, string path, PackageFile2 file, long offset, ref long completed, string where, long total,
+        Action<PackageProgress>? progress, CancellationToken cancellation, out string hash)
+    {
+        string phase = offset > 0 ? "Fortsetzen" : "Lade";
+        long done = completed;
+        var digest = new Sha256Digest();
+        ResultErr copied;
+        long stored = -1;
+        Step((offset > 0 ? "Datei fortsetzen " : "Datei anlegen ") + file.Path);
+        // Die Quelle kann aus dem Netz lesen: nur Oeffnen, jeder Schreibblock und Schliessen sperren (wie PackageStore).
+        // Angefangene Datei: vorhandene Bytes in den Hash einlesen, dann ans Ende setzen (FileMode.Append ist im Kernel nicht belegt).
+        if (offset > 0) HashExisting(path, offset, digest);
+        var stream = StorageLock.Run(() =>
+        {
+            if (offset == 0)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                return new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+            }
+            var open = new FileStream(path, FileMode.Open, FileAccess.Write);
+            open.Seek(offset, SeekOrigin.Begin);
+            return open;
+        });
+        var hashing = new HashingStream(stream, digest, count =>
+        {
+            Step("Datei schreiben " + file.Path);
+            done += count;
+            progress?.Invoke(new(phase, where, done, total));
+        });
+        try
+        {
+            // Vor dem ersten (womoeglich haengenden) Netzlesen: sonst zeigt der Schritt noch "Datei anlegen".
+            // Im try: wirft der Schritt (Absturz im Test), muss die Datei trotzdem geschlossen werden (Windows: gesperrt).
+            Step("Datei laden " + file.Path);
+            copied = source.Copy(prefix + "files/" + file.Path, file.Size, hashing, cancellation, offset);
+        }
+        finally
+        {
+            // Cosmos kuerzt bei vollem Datentraeger still: die gespeicherte Laenge lesen. Ein Fehler hier darf den Fehler aus
+            // Copy nicht verdecken; stored bleibt dann -1.
+            StorageLock.Run(() =>
+            {
+                try { stream.Flush(true); stored = stream.Length; }
+                catch (Exception exception) when (FileErrors.IsFileError(exception)) { }
+                finally { stream.Dispose(); }
+            });
+            completed = done;
+        }
+        hash = copied.IsOK() ? Finish(digest) : "";
+        if (copied.IsOK() && stored != file.Size)
+            copied = ResultErr.CreateFailure(ResultCode.Failure, $"{file.Path} ist unvollstaendig gespeichert ({stored} von {file.Size} Bytes); Datentraeger voll?");
+        if (copied.IsOK() && hashing.Written != file.Size - offset) copied = ResultErr.CreateFailure(ResultCode.Failure, file.Path + " ist unvollstaendig.");
+        return copied;
+    }
+
+    // Wiederaufnahme: liefert die Laenge, ab der geladen wird (0 = ganz laden), oder file.Size, wenn die Datei fertig und geprueft ist.
+    private long PrepareResume(string path, PackageFile2 file, CancellationToken cancellation)
+    {
+        long have = StorageLock.Run(() => File.Exists(path) ? new FileInfo(path).Length : -1);
+        if (have < 0) return 0;
+        if (have == file.Size)
+        {
+            Step("Datei pruefen " + file.Path);
+            if (VerifyFile(path, file, cancellation).IsOK()) return have;
+        }
+        if (have > 0 && have < file.Size) return have;
+        Step("loeschen " + path);
+        StorageLock.Run(() => File.Delete(path));
+        return 0;
+    }
+
+    // Wie Intact: Oeffnen, jeder Leseblock und Schliessen sperren einzeln.
+    private static void HashExisting(string path, long length, Sha256Digest digest)
+    {
+        var stream = StorageLock.Run(() => new FileStream(path, FileMode.Open, FileAccess.Read));
+        try
+        {
+            byte[] buffer = new byte[BufferBytes];
+            for (long left = length; left > 0;)
+            {
+                int count = (int)Math.Min(buffer.Length, left);
+                int read = StorageLock.Run(() => stream.Read(buffer, 0, count));
+                if (read <= 0) throw new IOException("Angefangene Datei kuerzer als gemeldet.");
+                digest.BlockUpdate(buffer, 0, read);
+                left -= read;
+            }
+        }
+        finally { StorageLock.Run(() => stream.Dispose()); }
+    }
+
     /// <summary>
     /// Macht <paramref name="set"/> zur aktiven Menge. Vor dem Wechsel: jede Version in dieser Instanz gestuft oder schon aktiv,
     /// Signatur (vor dem Parsen) und Manifesthash unveraendert, keine Rueckstufung, <c>min-kernel</c>, alle <c>depends</c> in der
     /// Menge erfuellt, kein Pfad in zwei Paketen, kein <c>provides</c> doppelt, Linkketten ueber Paketgrenzen begrenzt. Danach
     /// wechselt genau eine Datei (active2). Alte Versionen bleiben bis zum naechsten <see cref="Reconcile"/> liegen.
     /// </summary>
-    public ResultErr Activate(IReadOnlyList<(string Id, PackageVersion2 Version, bool Requested)> set, CancellationToken cancellation)
+    public ResultErr Activate(IReadOnlyList<(string Id, PackageVersion2 Version, bool Requested)> set, CancellationToken cancellation,
+        IReadOnlySet<string>? dropUnreadable = null)
     {
         if (trust == null) return NoTrust();
         if (set == null) return ResultErr.CreateFailure(ResultCode.MissingArgument, "Keine Paketmenge.");
@@ -289,7 +459,7 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
                 return ResultErr.CreateFailure(ResultCode.InvalidArgument, $"Paket {sorted[index].Id} steht doppelt in der Menge.");
         var begun = Begin();
         if (!begun.IsOK()) return begun;
-        try { return ActivateBegun(sorted, cancellation); }
+        try { return ActivateBegun(sorted, dropUnreadable, cancellation); }
         catch (OperationCanceledException) { return ResultErr.CreateFailure(ResultCode.Failure, "Aktivieren abgebrochen; der bisherige Bestand gilt."); }
         catch (Exception exception) when (FileErrors.IsFileError(exception))
         {
@@ -298,7 +468,8 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
         finally { End(); }
     }
 
-    private ResultErr ActivateBegun(List<(string Id, PackageVersion2 Version, bool Requested)> set, CancellationToken cancellation)
+    private ResultErr ActivateBegun(List<(string Id, PackageVersion2 Version, bool Requested)> set, IReadOnlySet<string>? dropUnreadable,
+        CancellationToken cancellation)
     {
         using var writer = BeginWrite();
         Step("active2 abschliessen");
@@ -323,6 +494,8 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
             if (sha == null) return ResultErr.CreateFailure(ResultCode.Failure, $"{id} {version} ist nicht gestuft.");
             var loaded = Load(VersionDirectory(id, version), id, version, sha, ref total);
             if (!loaded.IsOK()) return loaded.Status;
+            if (loaded.Value!.IsKernel)
+                return ResultErr.CreateFailure(ResultCode.InvalidArgument, "Kernelpakete installiert nur das Kernelupdate (update), nicht pkg.");
             var supported = RequireKernel(loaded.Value!);
             if (!supported.IsOK()) return supported;
             manifests[index] = loaded.Value!;
@@ -330,7 +503,20 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
         }
         string? conflict = CheckSet(manifests);
         if (conflict != null) return ResultErr.CreateFailure(ResultCode.Failure, conflict);
-        byte[] text = Format(lines);
+        var unreadable = RequireReadableByOtherSlot(manifests);
+        if (unreadable != null) return unreadable;
+        // P0c-B: Nicht lesbare aktive Pakete (neueres Format) bleiben unveraendert, ausser pkg remove nennt sie ausdruecklich.
+        byte[] text = Format(WithUnreadable(lines, active, dropUnreadable));
+        // P4a: Den bisherigen Stand merken, bevor er ersetzt wird; nur wenn er lesbar war, als Datei vorlag und sich aendert.
+        if (keepPrevious && current.IsOK() && StorageLock.Run(() => File.Exists(ActivePath)))
+        {
+            byte[] before = Format(active);
+            if (!before.AsSpan().SequenceEqual(text))
+            {
+                Step("previous2 ersetzen");
+                StorageLock.Run(() => PackageStore.ReplaceFileStorageLocked(PreviousPath, before, MoveStorageLocked, textLine: true));
+            }
+        }
         Step("active2 ersetzen");
         StorageLock.Run(() =>
         {
@@ -338,6 +524,124 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
             PackageStore.ReplaceFileStorageLocked(ActivePath, text, MoveStorageLocked, textLine: true);
         });
         lock (gate) foreach (var line in lines) staged.Remove(Key(line.Id, line.Version));
+        EnsureInitialized();
+        return ResultErr.CreateSuccess();
+    }
+
+    /// <summary>
+    /// P2d: Verwirft den frueheren Stand (previous2 samt Zwischenfassungen), damit <see cref="Reconcile"/> dessen Versionen entfernen
+    /// kann. Liefert true, wenn etwas geloescht wurde. Der aktive Stand bleibt unberuehrt.
+    /// </summary>
+    public ResultObject<bool> DropPrevious()
+    {
+        if (!keepPrevious && !resumeDownloads) return ResultObjectFactory.CreateSuccess(false);
+        var begun = Begin();
+        if (!begun.IsOK()) return ResultObjectFactory.CreateFailure<bool>(begun);
+        try
+        {
+            using var writer = BeginWrite();
+            bool dropped = false;
+            if (resumeDownloads && StorageLock.Run(() => Directory.Exists(PartialDirectory)))
+            {
+                DeleteTree(PartialDirectory); // P2b: angefangener Download gibt Platz frei
+                dropped = true;
+            }
+            foreach (string suffix in keepPrevious ? new[] { "", ".wip", ".new", ".old" } : [])
+            {
+                string path = PreviousPath + suffix;
+                if (!StorageLock.Run(() => File.Exists(path))) continue;
+                Step("previous2 entfernen" + suffix);
+                StorageLock.Run(() => File.Delete(path));
+                dropped = true;
+            }
+            return ResultObjectFactory.CreateSuccess(dropped);
+        }
+        catch (Exception exception) when (FileErrors.IsFileError(exception))
+        {
+            return ResultObjectFactory.CreateFailure<bool>(ResultCode.Failure, "Frueherer Paketstand nicht verworfen: " + exception.Message);
+        }
+        finally { End(); }
+    }
+
+    /// <summary>
+    /// P4a: Macht den Stand aus previous2 wieder aktiv (genau ein frueherer Stand). Geprueft wird wie beim Aktivieren (Signatur,
+    /// Manifesthash, min-kernel, Regeln ueber Paketgrenzen), aber ohne Rueckstufungsverbot: previous2 schreibt nur
+    /// <see cref="Activate"/>, es nennt also nur Staende, die hier schon aktiv waren. Funktioniert auch, wenn active2 fehlt.
+    /// </summary>
+    public ResultErr Rollback(CancellationToken cancellation)
+    {
+        if (trust == null) return NoTrust();
+        if (!keepPrevious) return ResultErr.CreateFailure(ResultCode.Failure, "Rollback ist in diesem Bestand nicht eingeschaltet.");
+        var begun = Begin();
+        if (!begun.IsOK()) return begun;
+        try { return RollbackBegun(cancellation); }
+        catch (OperationCanceledException) { return ResultErr.CreateFailure(ResultCode.Failure, "Rollback abgebrochen; der bisherige Bestand gilt."); }
+        catch (Exception exception) when (FileErrors.IsFileError(exception))
+        {
+            return ResultErr.CreateFailure(ResultCode.Failure, "Rollback gescheitert; der bisherige Bestand gilt: " + exception.Message);
+        }
+        finally { End(); }
+    }
+
+    /// <summary>P0c-B: haengt aus <paramref name="active"/> die nicht lesbaren Pakete (neueres Format) an, die <paramref name="lines"/> nicht ersetzt und die nicht entfernt werden.</summary>
+    private ActiveLine[] WithUnreadable(ActiveLine[] lines, ActiveLine[] active, IReadOnlySet<string>? drop)
+    {
+        var written = new List<ActiveLine>(lines);
+        foreach (var line in active)
+        {
+            if (Array.Exists(lines, kept => kept.Id == line.Id) || drop?.Contains(line.Id) == true) continue;
+            long ignored = 0;
+            var probe = Load(VersionDirectory(line.Id, line.Version), line.Id, line.Version, line.Sha256, ref ignored);
+            if (!probe.IsOK() && IsNewerFormatFailure(probe.Status)) written.Add(line);
+        }
+        written.Sort(static (left, right) => string.CompareOrdinal(left.Id, right.Id));
+        return [.. written];
+    }
+
+    private ResultErr RollbackBegun(CancellationToken cancellation)
+    {
+        using var writer = BeginWrite();
+        Step("active2 abschliessen");
+        StorageLock.Run(() =>
+        {
+            PackageStore.RestorePendingStorageLocked(ActivePath, true);
+            PackageStore.RestorePendingStorageLocked(PreviousPath, true);
+        });
+        var target = ReadPreviousLines();
+        if (!target.IsOK()) return target.Status;
+        var current = ReadLines();
+        // P0c-B: ein nicht lesbares aktives Paket entfernt nur pkg remove, auch der Rueckfall laesst es stehen.
+        byte[] text = Format(WithUnreadable(target.Value!, current.IsOK() ? current.Value! : [], null));
+        if (current.IsOK() && Format(current.Value!).AsSpan().SequenceEqual(text))
+            return ResultErr.CreateFailure(ResultCode.Failure, NoPreviousMessage);
+        var manifests = new PackageManifest2[target.Value!.Length];
+        long total = 0;
+        for (int index = 0; index < manifests.Length; index++)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            var line = target.Value[index];
+            var loaded = Load(VersionDirectory(line.Id, line.Version), line.Id, line.Version, line.Sha256, ref total);
+            if (!loaded.IsOK())
+                return ResultErr.CreateFailure(ResultCode.Failure, "Frueherer Paketstand ist nicht mehr vollstaendig: " + loaded.Status.Message);
+            if (loaded.Value!.IsKernel)
+                return ResultErr.CreateFailure(ResultCode.InvalidArgument, "Kernelpakete installiert nur das Kernelupdate (update), nicht pkg.");
+            var supported = RequireKernel(loaded.Value!);
+            if (!supported.IsOK()) return supported;
+            manifests[index] = loaded.Value!;
+        }
+        string? conflict = CheckSet(manifests);
+        if (conflict != null) return ResultErr.CreateFailure(ResultCode.Failure, conflict);
+        var unreadable = RequireReadableByOtherSlot(manifests);
+        if (unreadable != null) return unreadable;
+        Step("active2 ersetzen");
+        StorageLock.Run(() => PackageStore.ReplaceFileStorageLocked(ActivePath, text, MoveStorageLocked, textLine: true));
+        // Ab hier gilt der fruehere Stand. Bleibt previous2 liegen, gleicht es active2 und zaehlt als "kein frueherer Stand".
+        try
+        {
+            Step("previous2 entfernen");
+            StorageLock.Run(() => File.Delete(PreviousPath));
+        }
+        catch (Exception exception) when (FileErrors.IsFileError(exception)) { /* siehe Kommentar darueber */ }
         return ResultErr.CreateSuccess();
     }
 
@@ -361,12 +665,22 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
             using var writer = BeginWrite();
             Step("active2 abschliessen");
             StorageLock.Run(() => PackageStore.RestorePendingStorageLocked(ActivePath, true));
+            if (keepPrevious) StorageLock.Run(() => PackageStore.RestorePendingStorageLocked(PreviousPath, true));
             string[]? directories = StorageLock.Run(() => Directory.Exists(Packages) ? Directory.GetDirectories(Packages) : null);
             if (directories == null) return ResultErr.CreateSuccess();
             var lines = ReadLines();
             if (!lines.IsOK()) return ResultErr.CreateFailure(ResultCode.Failure, lines.Status.Message + " Nichts aufgeraeumt.");
+            if (StorageLock.Run(() => File.Exists(ActivePath))) EnsureInitialized();
             var keep = new HashSet<string>(StringComparer.Ordinal);
             foreach (var line in lines.Value!) keep.Add(Key(line.Id, line.Version));
+            if (keepPrevious)
+            {
+                var kept = ReadPreviousLines();
+                // Lesefehler (IO) ist kein Beweis, dass previous2 wertlos ist: nichts loeschen. Nur Parse-Schaden oder Fehlen wird ignoriert.
+                if (!kept.IsOK() && kept.Status.Message.StartsWith("previous2 nicht lesbar", StringComparison.Ordinal))
+                    return ResultErr.CreateFailure(ResultCode.Failure, kept.Status.Message + " Nichts aufgeraeumt.");
+                if (kept.IsOK()) foreach (var line in kept.Value!) keep.Add(Key(line.Id, line.Version));
+            }
             lock (gate)
             {
                 foreach (string key in staged.Keys) keep.Add(key);
@@ -516,19 +830,36 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
         if (!trust!.Verify(bytes, signature)) return Failure<PackageManifest2>($"{name}: Paketsignatur ungueltig.");
         if (!string.Equals(PackageTrust.Sha256Hex(bytes), sha256, StringComparison.Ordinal))
             return Failure<PackageManifest2>($"{name}: Manifest wurde seit dem Stufen oder Aktivieren veraendert.");
+        // P0c-B: Signatur und Hash stimmen, nur die Kopfzeile ist neuer als dieser Kernel kennt (InvalidArgument, siehe IsNewerFormatFailure).
+        if (PackageManifest2.IsNewerFormat(bytes))
+            return ResultObjectFactory.CreateFailure<PackageManifest2>(ResultCode.InvalidArgument, $"{name}: nicht lesbar, neueres Paketformat.");
         var parsed = PackageManifest2.Parse(bytes);
         if (!parsed.IsOK()) return Failure<PackageManifest2>($"{name}: " + parsed.Status.Message);
         if (parsed.Value!.Id != id || parsed.Value.Version != version) return Failure<PackageManifest2>($"{name}: Manifest gehoert zu einer anderen Version.");
         return parsed;
     }
 
+    // P0c-A, Regel 1 der Festlegung (Abschnitt 8): Format 3 nur, wenn kein Startplatz einen Kernel vor P0b traegt. Die Menge ist
+    // nach Kennung sortiert (Activate sortiert; Rollback liest previous2 in Kennungsreihenfolge). null = unbekannt = erfuellt (Regel 2).
+    private ResultErr? RequireReadableByOtherSlot(PackageManifest2[] set)
+    {
+        var oldest = oldestBootableKernel?.Invoke();
+        if (oldest == null || oldest.Value.CompareTo(PackageManifest2.FirstFormat3Kernel) >= 0) return null;
+        foreach (var manifest in set)
+            if (manifest.Format >= 3)
+                return ResultErr.CreateFailure(ResultCode.Failure,
+                    $"{manifest.Id} {manifest.Version} braucht Paketformat 3; im anderen Startplatz liegt noch ZehOS {oldest}, das dieses Format nicht lesen kann. Nach dem naechsten Kernelupdate erneut versuchen.");
+        return null;
+    }
+
     /// <summary>
     /// Regeln ueber Paketgrenzen: Abhaengigkeiten in der Menge erfuellt, provides eindeutig, kein Pfad doppelt (ohne
     /// Gross-/Kleinschreibung, FAT32), kein Pfad Ordner eines Pfads eines anderen Pakets, Linkketten ueber Paketgrenzen hoechstens
     /// 40 Links und 200 Zeichen ohne Kreis. Innerhalb eines Pakets hat <see cref="PackageManifest2.Parse"/> dasselbe geprueft.
-    /// Liefert null oder die Fehlermeldung.
+    /// Liefert null oder die Fehlermeldung. <paramref name="unreadable"/>: Kennungen nicht lesbarer Pakete (Format 4+); Abhaengigkeiten
+    /// darauf gelten als erfuellt (Regel 4).
     /// </summary>
-    private static string? CheckSet(PackageManifest2[] set)
+    private static string? CheckSet(PackageManifest2[] set, List<UnreadablePackage2>? unreadable = null)
     {
         var versions = new Dictionary<string, PackageVersion2>(StringComparer.Ordinal);
         foreach (var manifest in set) versions[manifest.Id] = manifest.Version;
@@ -539,7 +870,10 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
             foreach (var dependency in manifest.Dependencies)
             {
                 if (!versions.TryGetValue(dependency.Id, out var present))
+                {
+                    if (unreadable?.Exists(other => other.Id == dependency.Id) == true) continue;
                     return $"{manifest.Id} braucht {dependency.Id}, das nicht in der Menge ist.";
+                }
                 if (present.CompareTo(dependency.Minimum) < 0)
                     return $"{manifest.Id} braucht {dependency}, in der Menge ist {dependency.Id} {present}.";
             }
@@ -749,7 +1083,7 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
         {
             bytes = StorageLock.Run(() =>
             {
-                string? path = EffectiveActivePathStorageLocked();
+                string? path = EffectivePathStorageLocked(ActivePath);
                 return path == null ? null : ReadSmallStorageLocked(path, MaximumActiveBytes);
             });
         }
@@ -757,15 +1091,52 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
         {
             return Failure<ActiveLine[]>("active2 nicht lesbar: " + exception.Message);
         }
-        if (bytes == null) return ResultObjectFactory.CreateSuccess<ActiveLine[]>([]);
+        // P4a: Ohne Marker war der Bestand nie aktiv und ist leer. Mit Marker ist ein fehlendes active2 ein Schaden.
+        if (bytes == null)
+            return StorageLock.Run(() => File.Exists(InitializedPath))
+                ? Failure<ActiveLine[]>("active2 fehlt, obwohl der Bestand eingerichtet ist.")
+                : ResultObjectFactory.CreateSuccess<ActiveLine[]>([]);
         return Parse(bytes);
     }
 
-    // Welche Fassung RestorePendingStorageLocked(textLine: true) uebernehmen wuerde, ohne etwas zu veraendern.
-    private string? EffectiveActivePathStorageLocked()
+    // P4a: Zeilen von previous2 (gleiches Format wie active2). Fehlt die Datei, ist das NoPreviousMessage.
+    private ResultObject<ActiveLine[]> ReadPreviousLines()
     {
-        string old = ActivePath + ".old", temporary = ActivePath + ".new";
-        if (File.Exists(ActivePath)) return ActivePath;
+        byte[]? bytes;
+        try
+        {
+            bytes = StorageLock.Run(() =>
+            {
+                string? path = EffectivePathStorageLocked(PreviousPath);
+                return path == null ? null : ReadSmallStorageLocked(path, MaximumActiveBytes);
+            });
+        }
+        catch (Exception exception) when (FileErrors.IsFileError(exception))
+        {
+            return Failure<ActiveLine[]>("previous2 nicht lesbar: " + exception.Message);
+        }
+        if (bytes == null) return Failure<ActiveLine[]>(NoPreviousMessage);
+        var parsed = Parse(bytes);
+        return parsed.IsOK() ? parsed : Failure<ActiveLine[]>("previous2 ist beschaedigt: " + parsed.Status.Message);
+    }
+
+    // P4a: Marker "Bestand war schon einmal aktiv". Ein Fehler hier aendert kein Ergebnis; Reconcile schreibt ihn nach.
+    private void EnsureInitialized()
+    {
+        try
+        {
+            if (StorageLock.Run(() => File.Exists(InitializedPath))) return;
+            Step("initialized2 schreiben");
+            StorageLock.Run(() => FileService.WriteAllBytesCompleteStorageLocked(InitializedPath, Encoding.ASCII.GetBytes(InitializedText)));
+        }
+        catch (Exception exception) when (FileErrors.IsFileError(exception)) { /* Reconcile schreibt den Marker beim naechsten Einbinden. */ }
+    }
+
+    // Welche Fassung RestorePendingStorageLocked(textLine: true) uebernehmen wuerde, ohne etwas zu veraendern.
+    private static string? EffectivePathStorageLocked(string path)
+    {
+        string old = path + ".old", temporary = path + ".new";
+        if (File.Exists(path)) return path;
         if (File.Exists(old)) return old;
         if (!File.Exists(temporary)) return null;
         using var stream = new FileStream(temporary, FileMode.Open, FileAccess.Read);

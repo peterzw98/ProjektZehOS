@@ -22,7 +22,7 @@ internal sealed class PackageShellCommands(PackageStore store, PackageService2 n
     Action<string>? log = null, Func<int>? getSessionGeneration = null, bool? nativeRunBuiltIn = null)
 {
     private const string Usage = "pkg list|source [<https-URL>]|update [--from <Verzeichnis>]|install [--from <Verzeichnis>] <id>..."
-        + "|upgrade [--from <Verzeichnis>] [<id>]|remove <id>|remove --unused|resolve <pfad>|cancel";
+        + "|upgrade [--from <Verzeichnis>] [<id>]|remove <id>|remove --unused|rollback|resolve <pfad>|cancel";
 
     // Native Pakete startet nur ein Bau mit ZEHOS_LINUX_RUN (seit #932 Standard). Testnaht: Der Hostbuild hat kein ZEHOS_LINUX_RUN
     // (wie -p:ZehOSLinuxRun=false), die Tests pruefen beide Kernelvarianten.
@@ -80,7 +80,24 @@ internal sealed class PackageShellCommands(PackageStore store, PackageService2 n
     public ShellCommand[] Commands => [new("pkg", Usage,
         "Installiert und verwaltet signierte native App-Pakete (Format 2); alte Wasm-Pakete zeigt list, remove entfernt sie.", true, Execute)];
 
-    private ResultErr Execute(string[] arguments, ITextOutput output)
+    private const string RescueUsage = "pkg list|rollback|cancel";
+
+    /// <summary>
+    /// P4c: Befehlstabelle fuer Bauten ohne Paketverwaltung (Recovery). Nur ansehen und den letzten Wechsel zuruecknehmen; installiert,
+    /// aktualisiert und entfernt wird dort nichts, und kein Unterbefehl braucht das Netz.
+    /// </summary>
+    public ShellCommand[] RescueCommands => [new("pkg", RescueUsage,
+        "Rettungsmodus: zeigt native Pakete und nimmt den letzten Paketwechsel zurueck.", true, ExecuteRescue)];
+
+    private ResultErr ExecuteRescue(string[] arguments, ITextOutput output)
+    {
+        if (arguments.Length == 1 && (arguments[0] is "list" or "rollback" or "cancel")) return Execute(arguments, output, rescue: true);
+        return ResultErr.CreateFailure(ResultCode.InvalidArgument, "Verwendung: " + RescueUsage);
+    }
+
+    private ResultErr Execute(string[] arguments, ITextOutput output) => Execute(arguments, output, rescue: false);
+
+    private ResultErr Execute(string[] arguments, ITextOutput output, bool rescue)
     {
         string command = arguments.Length > 0 ? arguments[0] : "";
         var rest = new List<string>(arguments.Length);
@@ -108,6 +125,7 @@ internal sealed class PackageShellCommands(PackageStore store, PackageService2 n
         {
             "source" => rest.Count == 1,
             "remove" => rest.Count == 1,
+            "rollback" => rest.Count == 0,
             "install" => rest.Count >= 1,
             "update" => rest.Count == 0,
             "upgrade" => rest.Count <= 1,
@@ -126,6 +144,8 @@ internal sealed class PackageShellCommands(PackageStore store, PackageService2 n
                 return written;
             case "remove":
                 return Remove(argument, output);
+            case "rollback":
+                return Start(output, token => Text(Operations.Rollback(token, rescue)));
         }
         var opened = OpenSource(from);
         if (!opened.IsOK()) return opened.Status;
@@ -221,6 +241,10 @@ internal sealed class PackageShellCommands(PackageStore store, PackageService2 n
             string update = available != null && available.Version.CompareTo(package.Version) > 0 ? $", Update {available.Version}" : "";
             lines.Add($"{package.Id} {package.Version} installiert (nativ, {(package.Requested ? "angefordert" : "automatisch")}{update}{notRunnable})");
         }
+        var unreadable = native.ReadUnreadable();
+        if (unreadable.IsOK())
+            foreach (var package in unreadable.Value!)
+                lines.Add($"{package.Id} {package.Version} installiert (nicht lesbar, neueres Format)");
         foreach (var package in installed.Value!)
             lines.Add($"{package.Manifest.Id} {package.Manifest.Version} installiert (Wasm, startet nicht mehr; pkg remove {package.Manifest.Id})");
         if (catalog2 != null)

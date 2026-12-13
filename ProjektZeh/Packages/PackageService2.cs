@@ -469,22 +469,35 @@ internal sealed class PackageService2(string root, PackageStore2 store, PackageT
     public ResultObject<bool> IsInstalled(string id)
     {
         if (trust == null) return ResultObjectFactory.CreateFailure<bool>(NoTrust());
-        var active = store.ReadActive();
+        var active = store.ReadActiveAll();
         if (!active.IsOK()) return ResultObjectFactory.CreateFailure<bool>(active.Status);
-        return ResultObjectFactory.CreateSuccess(Array.FindIndex(active.Value!, package => package.Manifest.Id == id) >= 0);
+        return ResultObjectFactory.CreateSuccess(Array.FindIndex(active.Value!.Readable, package => package.Manifest.Id == id) >= 0
+            || Array.FindIndex(active.Value.Unreadable, package => package.Id == id) >= 0);
     }
 
-    /// <summary><c>pkg remove</c>: entfernt ein Paket aus der aktiven Menge, wenn kein anderes aktives Paket davon abhaengt.</summary>
+    /// <summary>P0c-B: aktive Pakete mit neuerem Manifestformat (nicht lesbar, bleiben unveraendert im Bestand); fuer <c>pkg list</c>.</summary>
+    public ResultObject<UnreadablePackage2[]> ReadUnreadable()
+    {
+        if (trust == null) return ResultObjectFactory.CreateFailure<UnreadablePackage2[]>(NoTrust());
+        var all = store.ReadActiveAll();
+        return all.IsOK() ? ResultObjectFactory.CreateSuccess(all.Value!.Unreadable) : ResultObjectFactory.CreateFailure<UnreadablePackage2[]>(all.Status);
+    }
+
+    /// <summary>
+    /// <c>pkg remove</c>: entfernt ein Paket aus der aktiven Menge, wenn kein anderes aktives Paket davon abhaengt. Ein nicht lesbares
+    /// Paket (neueres Format) entfernt nur dieser Befehl (P0c-B).
+    /// </summary>
     public ResultObject<PackageChange2> Remove(string id, CancellationToken cancellation) =>
-        Shrink(installed =>
+        Shrink((installed, unreadable) =>
         {
+            if (unreadable.Contains(id)) return ResultObjectFactory.CreateSuccess(new[] { id });
             var allowed = PackageResolver.CheckRemove(installed, id);
             return allowed.IsOK() ? ResultObjectFactory.CreateSuccess(new[] { id }) : ResultObjectFactory.CreateFailure<string[]>(allowed);
         }, cancellation);
 
     /// <summary><c>pkg remove --unused</c>: entfernt alle automatisch installierten Pakete, die kein angefordertes Paket mehr braucht, in einem Wechsel.</summary>
     public ResultObject<PackageChange2> RemoveUnused(CancellationToken cancellation) =>
-        Shrink(installed => ResultObjectFactory.CreateSuccess(PackageResolver.Unused(installed)), cancellation);
+        Shrink((installed, _) => ResultObjectFactory.CreateSuccess(PackageResolver.Unused(installed)), cancellation);
 
     private ResultObject<PackageChange2> Run(IPackageSource source, Action<PackageProgress>? progress,
         Func<PackageCatalog2, IReadOnlyList<InstalledPackage2>, ResultObject<CatalogEntry2[]>> plan, IReadOnlyList<string> requested, CancellationToken cancellation)
@@ -526,7 +539,18 @@ internal sealed class PackageService2(string root, PackageStore2 store, PackageT
         if (entries.Length == 0 && !flagged) return ResultObjectFactory.CreateSuccess(new PackageChange2([], [], false));
 
         var space = CheckSpace(entries);
-        if (!space.IsOK()) return ResultObjectFactory.CreateFailure<PackageChange2>(space);
+        if (!space.IsOK())
+        {
+            // P2d: Der fruehere Stand (pkg rollback) belegt Platz. Reicht es sonst nicht, wird er verworfen und neu gerechnet.
+            var dropped = store.DropPrevious();
+            if (!dropped.IsOK() || !dropped.Value) return ResultObjectFactory.CreateFailure<PackageChange2>(space);
+            Step("frueheren Stand verwerfen"); // erst jetzt: ohne früheren Stand läuft der Schritt nicht (Tabelle oben)
+            progress?.Invoke(new PackageProgress("Platz schaffen", "frueherer Paketstand verworfen", 0, 0));
+            CollectBegun();
+            space = CheckSpace(entries);
+            if (!space.IsOK())
+                return Fail(space.Code, space.Message + " Der fruehere Paketstand wurde dafuer schon verworfen.");
+        }
         foreach (var entry in entries)
         {
             cancellation.ThrowIfCancellationRequested();
@@ -544,17 +568,51 @@ internal sealed class PackageService2(string root, PackageStore2 store, PackageT
         return Switched(new PackageChange2(entries, [], true));
     }
 
-    private ResultObject<PackageChange2> Shrink(Func<IReadOnlyList<InstalledPackage2>, ResultObject<string[]>> select, CancellationToken cancellation)
+    /// <summary>
+    /// <c>pkg rollback</c> (P4b): macht den Stand vor dem letzten Wechsel wieder aktiv (<see cref="PackageStore2.Rollback"/>), baut
+    /// den Index neu und raeumt auf. Liefert die jetzt aktiven Pakete als "id version", nach id sortiert. Der Katalog bleibt, wie er
+    /// ist: Ein spaeteres pkg upgrade bietet die zurueckgenommenen Versionen wieder an.
+    /// </summary>
+    public ResultObject<string[]> Rollback(CancellationToken cancellation)
+    {
+        if (trust == null) return ResultObjectFactory.CreateFailure<string[]>(NoTrust());
+        var begun = Begin();
+        if (!begun.IsOK()) return ResultObjectFactory.CreateFailure<string[]>(begun);
+        try
+        {
+            cancellation.ThrowIfCancellationRequested();
+            Step("zuruecksetzen");
+            var rolled = store.Rollback(cancellation);
+            if (!rolled.IsOK()) return ResultObjectFactory.CreateFailure<string[]>(rolled);
+            var switched = Switched(new PackageChange2([], [], true));
+            if (!switched.IsOK()) return ResultObjectFactory.CreateFailure<string[]>(switched.Status);
+            var active = store.ReadActive();
+            if (!active.IsOK()) return ResultObjectFactory.CreateFailure<string[]>(active.Status);
+            var names = new string[active.Value!.Length];
+            for (int index = 0; index < names.Length; index++)
+                names[index] = active.Value[index].Manifest.Id + " " + active.Value[index].Manifest.Version;
+            return ResultObjectFactory.CreateSuccess(names);
+        }
+        catch (OperationCanceledException)
+        {
+            return ResultObjectFactory.CreateFailure<string[]>(ResultCode.Failure, "Paketauftrag abgebrochen; der bisherige Bestand gilt.");
+        }
+        finally { End(); }
+    }
+
+    private ResultObject<PackageChange2> Shrink(Func<IReadOnlyList<InstalledPackage2>, HashSet<string>, ResultObject<string[]>> select, CancellationToken cancellation)
     {
         if (trust == null) return ResultObjectFactory.CreateFailure<PackageChange2>(NoTrust());
         var begun = Begin();
         if (!begun.IsOK()) return ResultObjectFactory.CreateFailure<PackageChange2>(begun);
         try
         {
-            var active = store.ReadActive();
-            if (!active.IsOK()) return ResultObjectFactory.CreateFailure<PackageChange2>(active.Status);
-            var installed = Installed(active.Value!);
-            var selected = select(installed);
+            var all = store.ReadActiveAll();
+            if (!all.IsOK()) return ResultObjectFactory.CreateFailure<PackageChange2>(all.Status);
+            var installed = Installed(all.Value!.Readable);
+            var unreadable = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var package in all.Value.Unreadable) unreadable.Add(package.Id);
+            var selected = select(installed, unreadable);
             if (!selected.IsOK()) return ResultObjectFactory.CreateFailure<PackageChange2>(selected.Status);
             var removed = new HashSet<string>(selected.Value!, StringComparer.Ordinal);
             if (removed.Count == 0) return ResultObjectFactory.CreateSuccess(new PackageChange2([], [], false));
@@ -564,7 +622,7 @@ internal sealed class PackageService2(string root, PackageStore2 store, PackageT
             cancellation.ThrowIfCancellationRequested();
             Step("aktivieren");
             // Ein einziger Wechsel entfernt die ganze Auswahl; Activate prueft die Abhaengigkeiten der Restmenge noch einmal.
-            var activated = store.Activate(ToSet(target), cancellation);
+            var activated = store.Activate(ToSet(target), cancellation, removed);
             if (!activated.IsOK()) return ResultObjectFactory.CreateFailure<PackageChange2>(activated);
             string[] names = [.. removed];
             Array.Sort(names, StringComparer.Ordinal);

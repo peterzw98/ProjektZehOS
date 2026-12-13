@@ -15,8 +15,11 @@ internal interface IPackageSource
     /// <summary>Liest eine kleine Datei vollstaendig; groessere als <paramref name="maximumBytes"/> sind ein Fehler.</summary>
     ResultObject<byte[]> Read(string path, int maximumBytes, CancellationToken cancellation);
 
-    /// <summary>Kopiert genau <paramref name="size"/> Bytes nach <paramref name="target"/>, ohne sie im Speicher zu sammeln.</summary>
-    ResultErr Copy(string path, long size, Stream target, CancellationToken cancellation);
+    /// <summary>
+    /// Kopiert die Bytes [offset, size) der Datei nach <paramref name="target"/>, ohne sie im Speicher zu sammeln. size ist immer
+    /// die ganze Dateilaenge laut Manifest; offset ist die Zahl der Bytes, die das Ziel schon hat (0 = ganze Datei).
+    /// </summary>
+    ResultErr Copy(string path, long size, Stream target, CancellationToken cancellation, long offset = 0);
 }
 
 internal sealed class DirectoryPackageSource(string directory) : IPackageSource
@@ -48,15 +51,17 @@ internal sealed class DirectoryPackageSource(string directory) : IPackageSource
         return ResultObjectFactory.CreateSuccess(bytes);
     }
 
-    public ResultErr Copy(string path, long size, Stream target, CancellationToken cancellation)
+    public ResultErr Copy(string path, long size, Stream target, CancellationToken cancellation, long offset = 0)
     {
+        if (offset != 0 && (offset < 0 || offset >= size)) return ResultErr.CreateFailure(ResultCode.InvalidArgument, path + ": Ungueltiger Versatz.");
         try
         {
             // Paketdateien koennen gross sein: Oeffnen, jeder Leseblock und Schliessen sperren einzeln (siehe CopyExactly).
             var stream = StorageLock.Run(() => new FileStream(Path.Combine(directory, path), FileMode.Open, FileAccess.Read));
             try
             {
-                return StorageLock.Run(() => stream.Length) == size ? CopyExactly(stream, path, size, target, cancellation)
+                return StorageLock.Run(() => { stream.Seek(offset, SeekOrigin.Begin); return stream.Length; }) == size
+                    ? CopyExactly(stream, path, size - offset, target, cancellation)
                     : ResultErr.CreateFailure(ResultCode.InvalidArgument, path + ": Groesse passt nicht zum Manifest.");
             }
             finally { StorageLock.Run(() => stream.Dispose()); }

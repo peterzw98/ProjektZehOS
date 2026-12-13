@@ -9,6 +9,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Org.BouncyCastle.Crypto.Parameters;
 using Org.BouncyCastle.Crypto.Signers;
 using ProjektZeh.Packages;
+using ProjektZeh.Shared;
 using ProjektZeh.Update;
 
 namespace ProjektZeh.Tests;
@@ -31,6 +32,7 @@ public sealed class PackageStore2Tests
         public string[] Provides { get; init; } = [];
         public (string Path, string Target)[] Links { get; init; } = [];
         public string? MinKernel { get; init; }
+        public bool Format3 { get; init; }
         public PackageVersion2 Parsed => PackageVersion2.TryParse(Version, out var value) ? value : throw new AssertFailedException(Version);
     }
 
@@ -54,8 +56,8 @@ public sealed class PackageStore2Tests
     private static byte[] ManifestBytes(Pkg pkg)
     {
         string[] parts = pkg.Version.Split("-r");
-        var text = new StringBuilder($"zehos-package 2\nid={pkg.Id}\nversion={parts[0]}\nrelease={parts[1]}\nruntime=linux-x64-v1\nlicense=MIT\n");
-        if (pkg.MinKernel != null) text.Append("min-kernel=").Append(pkg.MinKernel).Append('\n');
+        var text = new StringBuilder($"zehos-package {(pkg.Format3 ? 3 : 2)}\nid={pkg.Id}\nversion={parts[0]}\nrelease={parts[1]}\nruntime=linux-x64-v1\nlicense=MIT\n");
+        if (pkg.MinKernel != null || pkg.Format3) text.Append("min-kernel=").Append(pkg.MinKernel ?? "0.9.0").Append('\n');
         foreach (string dependency in pkg.Depends.Order(StringComparer.Ordinal)) text.Append("depends=").Append(dependency).Append('\n');
         foreach (string provides in pkg.Provides.Order(StringComparer.Ordinal)) text.Append("provides=").Append(provides).Append('\n');
         foreach (var file in pkg.Files.OrderBy(file => file.Path, StringComparer.Ordinal))
@@ -97,8 +99,8 @@ public sealed class PackageStore2Tests
     private static readonly Pkg Hello = new("hello", "1.0.0-r1", [("usr/bin/hello", [1, 2, 3], true)])
     { Depends = ["musl>=1.2.5-r1"], Links = [("usr/bin/hi", "hello")] };
 
-    private PackageStore2 Store(string? root = null, UpdateVersion? kernel = null, Action<string>? step = null) =>
-        new(root ?? Root, Trust, kernel ?? Kernel) { FileStep = step };
+    private PackageStore2 Store(string? root = null, UpdateVersion? kernel = null, Action<string>? step = null, bool keep = false, bool resume = false, Func<UpdateVersion?>? oldest = null) =>
+        new(root ?? Root, Trust, kernel ?? Kernel, null, keep, resume, oldest) { FileStep = step };
 
     private DirectoryPackageSource Source() => new(Repo);
 
@@ -157,8 +159,28 @@ public sealed class PackageStore2Tests
 
     private static string[] VersionDirectories(string root) =>
         !Directory.Exists(Path.Combine(root, "v2")) ? [] :
-        Directory.GetDirectories(Path.Combine(root, "v2")).SelectMany(Directory.GetDirectories)
+        Directory.GetDirectories(Path.Combine(root, "v2")).Where(path => Path.GetFileName(path) != ".partial").SelectMany(Directory.GetDirectories)
             .Select(path => Path.GetRelativePath(Path.Combine(root, "v2"), path).Replace('\\', '/')).Order(StringComparer.Ordinal).ToArray();
+
+    // P4a: Versionen, die Reconcile behalten muss: alle aus active2 und, falls vorhanden, aus previous2.
+    private static string[] KeptVersions(string root)
+    {
+        var kept = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (string name in new[] { "active2", "previous2" })
+        {
+            string path = Path.Combine(root, "v2", name);
+            if (!File.Exists(path)) continue;
+            foreach (string line in File.ReadAllLines(path))
+                if (line.StartsWith("package=", StringComparison.Ordinal))
+                {
+                    string[] parts = line["package=".Length..].Split(' ');
+                    kept.Add(parts[0] + "/" + parts[1]);
+                }
+        }
+        return [.. kept];
+    }
+
+    private string PreviousFile => Path.Combine(Root, "v2", "previous2");
 
     private static void CopyTree(string from, string to)
     {
@@ -314,6 +336,29 @@ public sealed class PackageStore2Tests
         string message = Store().ReadActive().Status.Message;
         StringAssert.Contains(message, "Paketsignatur ungueltig");
         Assert.IsFalse(message.Contains("Ungueltiges Paketmanifest", StringComparison.Ordinal), message);
+    }
+
+    [TestMethod]
+    public void StageRejectsKernelAndPackedPackagesBeforeWriting()
+    {
+        const string h = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        foreach (var (id, runtime, path, extra, expected) in new[]
+        {
+            ("zehos-kernel", "zehos-kernel-v1", "boot/kernel.elf", "", "Kernelpakete"),
+            ("musl", "linux-x64-v1", "usr/bin/x", $"packed=zstd {h} 2 usr/bin/x\n", "Komprimierte Pakete"),
+        })
+        {
+            byte[] manifest = Encoding.UTF8.GetBytes($"zehos-package 3\nid={id}\nversion=1.2.5\nrelease=1\nruntime={runtime}\nlicense=MIT\nmin-kernel=0.9.0\nfile={h} 3 {path}\n{extra}end\n");
+            string directory = Path.Combine(Repo, id, "1.2.5-r1");
+            Directory.CreateDirectory(directory);
+            File.WriteAllBytes(Path.Combine(directory, "manifest"), manifest);
+            File.WriteAllBytes(Path.Combine(directory, "manifest.sig"), Sign(manifest));
+            var key = new CatalogEntry2Key(id, MuslR1.Parsed, PackageTrust.Sha256Hex(manifest));
+            var staged = Store().Stage(Source(), key, CancellationToken.None);
+            Assert.IsFalse(staged.IsOK());
+            StringAssert.Contains(staged.Status.Message, expected);
+            Assert.IsFalse(Directory.Exists(Path.Combine(Root, "v2", id, "1.2.5-r1")));
+        }
     }
 
     [TestMethod]
@@ -534,7 +579,10 @@ public sealed class PackageStore2Tests
         Assert.AreEqual(Describe(MuslR2), Describe(Store()));
         // Gekuerzte .new ohne Zeilenende wuerde Restore verwerfen.
         File.WriteAllText(active + ".new", r2[..^1]);
-        Assert.AreEqual("", Describe(Store()));
+        // P4a: Der Bestand war schon aktiv (Marker), also ist ein fehlendes active2 ein Fehler und kein leerer Bestand.
+        var lost = Store().ReadActive();
+        Assert.IsFalse(lost.IsOK());
+        StringAssert.Contains(lost.Status.Message, "obwohl der Bestand eingerichtet ist");
         File.WriteAllText(active + ".new", r2);
         Assert.IsTrue(Store().Reconcile().IsOK());
         Assert.AreEqual(r2, File.ReadAllText(active));
@@ -544,11 +592,11 @@ public sealed class PackageStore2Tests
     // Abnahme: Abbruch (Stromausfall) nach jedem Dateischritt. Der Zustand im Moment des Abbruchs wird kopiert; danach Neustart
     // mit neuer Instanz, Reconcile, Lesen: alte oder neue Menge, nie eine Mischung, nur aktive Versionen auf der Platte, v1 gleich.
     // Zuletzt laeuft die Operation erneut bis zum Ende.
-    private void CrashAfterEveryStep(Action<PackageStore2> prepare, Action<PackageStore2> operation, string oldSet, string newSet, int minimumSteps)
+    private void CrashAfterEveryStep(Action<PackageStore2> prepare, Action<PackageStore2> operation, string oldSet, string newSet, int minimumSteps, bool keep = false, bool resume = false)
     {
         string baseline = Path.Combine(work, "baseline");
         WriteV1(baseline);
-        prepare(Store(baseline));
+        prepare(Store(baseline, keep: keep, resume: resume));
         string v1 = TreeV1(baseline);
         int crashes = 0;
         for (int crashAt = 1; ; crashAt++)
@@ -561,29 +609,28 @@ public sealed class PackageStore2Tests
                 if (++steps != crashAt) return;
                 CopyTree(live, snapshot);
                 throw new PowerLoss();
-            });
+            }, keep: keep, resume: resume);
             try { operation(store); }
             catch (PowerLoss) { }
             catch (AssertFailedException) when (Directory.Exists(snapshot)) { /* Operation meldete den Abbruch als Fehlerergebnis. */ }
             if (!Directory.Exists(snapshot))
             {
                 Assert.IsTrue(crashAt - 1 >= minimumSteps, $"Nur {crashAt - 1} Dateischritte.");
-                Assert.AreEqual(newSet, Describe(Store(live)));
+                Assert.AreEqual(newSet, Describe(Store(live, keep: keep, resume: resume)));
                 break;
             }
             crashes++;
-            var rebooted = Store(snapshot);
+            var rebooted = Store(snapshot, keep: keep, resume: resume);
             var reconciled = rebooted.Reconcile();
             Assert.IsTrue(reconciled.IsOK(), $"Schritt {crashAt}: {reconciled.Message}");
             string state = Describe(rebooted);
             Assert.IsTrue(state == oldSet || state == newSet, $"Schritt {crashAt}: Mischzustand {state}");
             var active = rebooted.ReadActive().Value!;
             foreach (var package in active) Assert.IsTrue(PackageStore2.VerifyFiles(package, CancellationToken.None).IsOK(), $"Schritt {crashAt}");
-            CollectionAssert.AreEqual(active.Select(package => package.Manifest.Id + "/" + package.Manifest.Version).Order(StringComparer.Ordinal).ToArray(),
-                VersionDirectories(snapshot), $"Schritt {crashAt}: nur aktive Versionen nach Reconcile");
+            CollectionAssert.AreEqual(KeptVersions(snapshot), VersionDirectories(snapshot), $"Schritt {crashAt}: nur aktive und gemerkte Versionen nach Reconcile");
             Assert.AreEqual(v1, TreeV1(snapshot), $"Schritt {crashAt}: v1 veraendert");
             // Wiederholung nach dem Abbruch.
-            var retry = Store(snapshot);
+            var retry = Store(snapshot, keep: keep, resume: resume);
             operation(retry);
             Assert.AreEqual(newSet, Describe(retry), $"Schritt {crashAt}: Wiederholung");
             Assert.AreEqual(v1, TreeV1(snapshot));
@@ -591,6 +638,162 @@ public sealed class PackageStore2Tests
             Directory.Delete(live, true);
         }
         Assert.IsTrue(crashes >= minimumSteps);
+    }
+
+    // ---- P2b: Wiederaufnahme abgebrochener Downloads ----
+
+    // Beendet Copy nach failAfterBytes geschriebenen Bytes mit IOException (nur einmal je Lebensdauer) und zaehlt die Aufrufe.
+    private sealed class FlakySource(IPackageSource inner, long failAfterBytes, string? noRangesText = null) : IPackageSource
+    {
+        public List<(string Path, long Offset)> Calls { get; } = [];
+        private long written;
+        public bool Broken { get; set; } = true;
+        public ResultObject<byte[]> Read(string path, int maximumBytes, CancellationToken cancellation) => inner.Read(path, maximumBytes, cancellation);
+        public ResultErr Copy(string path, long size, Stream target, CancellationToken cancellation, long offset = 0)
+        {
+            Calls.Add((path, offset));
+            if (noRangesText != null && offset > 0) return ResultErr.CreateFailure(ResultCode.Failure, noRangesText);
+            if (!Broken) return inner.Copy(path, size, target, cancellation, offset);
+            using var buffer = new MemoryStream();
+            var copied = inner.Copy(path, size, buffer, cancellation, offset);
+            long room = failAfterBytes - written;
+            if (buffer.Length <= room) { written += buffer.Length; buffer.WriteTo(target); return copied; }
+            target.Write(buffer.ToArray(), 0, (int)room);
+            written = failAfterBytes;
+            throw new IOException("Verbindung getrennt");
+        }
+    }
+
+    private static Pkg Big(string seed = "a") => new("big", "1.0.0-r1",
+        [("usr/share/big/a.bin", Pattern(100000, seed + "1"), false), ("usr/share/big/b.bin", Pattern(100000, seed + "22"), false), ("usr/share/big/c.bin", Pattern(100000, seed + "333"), false)]);
+
+    private string PartialDirectory => Path.Combine(Root, "v2", ".partial");
+
+    [TestMethod]
+    public void InterruptedStageIsParkedAndResumed()
+    {
+        var key = Publish(Big());
+        var flaky = new FlakySource(Source(), 150000);
+        var store = Store(resume: true);
+        Assert.IsFalse(store.Stage(flaky, key, CancellationToken.None).IsOK());
+        string files = Path.Combine(PartialDirectory, "big_1.0.0-r1", "files");
+        Assert.AreEqual(100000, new FileInfo(Path.Combine(files, "usr", "share", "big", "a.bin")).Length);
+        Assert.AreEqual(50000, new FileInfo(Path.Combine(files, "usr", "share", "big", "b.bin")).Length);
+        Assert.AreEqual(0, VersionDirectories(Root).Length);
+        var good = new FlakySource(Source(), 0) { Broken = false };
+        var seen = new List<PackageProgress>();
+        var staged = store.Stage(good, key, CancellationToken.None, seen.Add);
+        Assert.IsTrue(staged.IsOK(), staged.Status.Message);
+        CollectionAssert.AreEqual(new[] { ("big/1.0.0-r1/files/usr/share/big/b.bin", 50000L), ("big/1.0.0-r1/files/usr/share/big/c.bin", 0L) }, good.Calls.ToArray());
+        Assert.IsTrue(seen.Any(p => p.Phase == "Fortsetzen"));
+        Assert.IsFalse(Directory.Exists(PartialDirectory));
+        Assert.IsTrue(store.Activate([Entry(Big())], CancellationToken.None).IsOK());
+        foreach (var package in store.ReadActive().Value!) Assert.IsTrue(PackageStore2.VerifyFiles(package, CancellationToken.None).IsOK());
+    }
+
+    [TestMethod]
+    public void EmptyFileIsCreatedWithoutResume()
+    {
+        var pkg = new Pkg("leer", "1.0.0-r1", [("usr/share/x/leer", Pattern(0, "e"), false), ("usr/share/x/voll", Pattern(1000, "f"), false)]);
+        var key = Publish(pkg);
+        var store = Store();
+        Assert.IsTrue(store.Stage(Source(), key, CancellationToken.None).IsOK());
+        Assert.IsTrue(store.Activate([Entry(pkg)], CancellationToken.None).IsOK());
+        foreach (var package in store.ReadActive().Value!) Assert.IsTrue(PackageStore2.VerifyFiles(package, CancellationToken.None).IsOK());
+        Assert.IsTrue(Directory.GetFiles(Root, "leer", SearchOption.AllDirectories).Any(f => new FileInfo(f).Length == 0));
+    }
+
+    [TestMethod]
+    public void ResumeRejectsOtherManifestAndStartsOver()
+    {
+        var store = Store(resume: true);
+        Assert.IsFalse(store.Stage(new FlakySource(Source(), 150000), Publish(Big()), CancellationToken.None).IsOK());
+        var key = Publish(Big("zzzz"));
+        var good = new FlakySource(Source(), 0) { Broken = false };
+        Assert.IsTrue(store.Stage(good, key, CancellationToken.None).IsOK());
+        CollectionAssert.AreEqual(new[] { 0L, 0L, 0L }, good.Calls.Select(call => call.Offset).ToArray());
+        Assert.IsFalse(Directory.Exists(PartialDirectory));
+    }
+
+    [TestMethod]
+    public void ResumeRechecksCompleteFiles()
+    {
+        var key = Publish(Big());
+        var store = Store(resume: true);
+        Assert.IsFalse(store.Stage(new FlakySource(Source(), 150000), key, CancellationToken.None).IsOK());
+        string first = Path.Combine(PartialDirectory, "big_1.0.0-r1", "files", "usr", "share", "big", "a.bin");
+        byte[] bytes = File.ReadAllBytes(first);
+        bytes[5] ^= 1;
+        File.WriteAllBytes(first, bytes);
+        var good = new FlakySource(Source(), 0) { Broken = false };
+        var staged = store.Stage(good, key, CancellationToken.None);
+        Assert.IsTrue(staged.IsOK(), staged.Status.Message);
+        Assert.AreEqual(("big/1.0.0-r1/files/usr/share/big/a.bin", 0L), good.Calls[0]);
+    }
+
+    [TestMethod]
+    public void ResumeFallsBackWhenServerHasNoRanges()
+    {
+        var key = Publish(Big());
+        var store = Store(resume: true);
+        Assert.IsFalse(store.Stage(new FlakySource(Source(), 150000), key, CancellationToken.None).IsOK());
+        var noRanges = new FlakySource(Source(), 0, "Server liefert keine Teilabrufe (Status 200 statt 206).") { Broken = false };
+        var staged = store.Stage(noRanges, key, CancellationToken.None);
+        Assert.IsTrue(staged.IsOK(), staged.Status.Message);
+        Assert.AreEqual(1, noRanges.Calls.Count(call => call.Offset > 0), "Teilabruf nur einmal versucht");
+        Assert.IsTrue(store.Activate([Entry(Big())], CancellationToken.None).IsOK());
+    }
+
+    [TestMethod]
+    public void OnlyOnePartialIsKept()
+    {
+        var store = Store(resume: true);
+        var other = new Pkg("other", "1.0.0-r1", [("usr/share/other/x.bin", Pattern(100000, "q"), false)]);
+        Assert.IsFalse(store.Stage(new FlakySource(Source(), 50000), Publish(Big()), CancellationToken.None).IsOK());
+        Assert.IsFalse(store.Stage(new FlakySource(Source(), 50000), Publish(other), CancellationToken.None).IsOK());
+        CollectionAssert.AreEqual(new[] { "other_1.0.0-r1" }, Directory.GetDirectories(PartialDirectory).Select(Path.GetFileName).ToArray());
+    }
+
+    [TestMethod]
+    public void ChecksumFailureIsNotParked()
+    {
+        var key = Publish(Big());
+        File.WriteAllBytes(Path.Combine(Repo, "big", "1.0.0-r1", "files", "usr", "share", "big", "b.bin"), Pattern(100000, "falsch"));
+        var staged = Store(resume: true).Stage(Source(), key, CancellationToken.None);
+        StringAssert.Contains(staged.Status.Message, "Pruefsumme falsch");
+        Assert.AreEqual(0, VersionDirectories(Root).Length);
+        Assert.IsFalse(Directory.Exists(PartialDirectory));
+    }
+
+    [TestMethod]
+    public void WithoutResumeNothingIsParked()
+    {
+        Assert.IsFalse(Store().Stage(new FlakySource(Source(), 150000), Publish(Big()), CancellationToken.None).IsOK());
+        Assert.AreEqual(0, VersionDirectories(Root).Length);
+        Assert.IsFalse(Directory.Exists(PartialDirectory));
+    }
+
+    [TestMethod]
+    public void DropPreviousAlsoDropsPartial()
+    {
+        var store = Store(resume: true);
+        Assert.IsFalse(store.Stage(new FlakySource(Source(), 150000), Publish(Big()), CancellationToken.None).IsOK());
+        Assert.IsTrue(store.DropPrevious().Value);
+        Assert.IsFalse(Directory.Exists(PartialDirectory));
+    }
+
+    [TestMethod]
+    public void CrashDuringResumeKeepsOldOrNewSet()
+    {
+        var small = new Pkg("big", "1.0.0-r2", [("usr/share/big/a.bin", Pattern(3000, "k"), false), ("usr/share/big/b.bin", Pattern(3000, "l"), false)]);
+        CrashAfterEveryStep(
+            prepare: store =>
+            {
+                Install(store, MuslR1);
+                Assert.IsFalse(store.Stage(new FlakySource(Source(), 4000), Publish(small), CancellationToken.None).IsOK());
+            },
+            operation: store => Install(store, small),
+            oldSet: Describe(MuslR1), newSet: Describe(small), minimumSteps: 8, keep: true, resume: true);
     }
 
     [TestMethod]
@@ -779,5 +982,307 @@ public sealed class PackageStore2Tests
         Assert.IsFalse(store.Stage(Source(), Publish(MuslR1), CancellationToken.None).IsOK());
         Assert.IsFalse(store.Reconcile().IsOK());
         Assert.IsFalse(Directory.Exists(Path.Combine(Root, "v2", "musl")));
+    }
+
+    private static readonly string[] BothMusl = ["musl/1.2.5-r1", "musl/1.2.5-r2"];
+
+    [TestMethod]
+    public void RollbackRestoresPreviousSetAndKeepsItsVersions()
+    {
+        var store = Store(keep: true);
+        Install(store, MuslR1);
+        Install(store, MuslR2, Hello);
+        Assert.IsTrue(store.Reconcile().IsOK());
+        CollectionAssert.AreEqual(new[] { "hello/1.0.0-r1", "musl/1.2.5-r1", "musl/1.2.5-r2" }, VersionDirectories(Root));
+        Assert.AreEqual("zehos-active 2\n" + $"package=musl 1.2.5-r1 requested {PackageTrust.Sha256Hex(ManifestBytes(MuslR1))}\n" + "end\n",
+            File.ReadAllText(PreviousFile));
+        var rolled = store.Rollback(CancellationToken.None);
+        Assert.IsTrue(rolled.IsOK(), rolled.Message);
+        Assert.AreEqual(Describe(MuslR1), Describe(store));
+        Assert.IsFalse(File.Exists(PreviousFile));
+        Assert.IsTrue(store.Reconcile().IsOK());
+        CollectionAssert.AreEqual(new[] { "musl/1.2.5-r1" }, VersionDirectories(Root));
+        var again = store.Rollback(CancellationToken.None);
+        Assert.IsFalse(again.IsOK());
+        Assert.AreEqual(PackageStore2.NoPreviousMessage, again.Message);
+    }
+
+    [TestMethod]
+    public void FirstActivationWritesNoPreviousState()
+    {
+        var store = Store(keep: true);
+        Install(store, MuslR1);
+        Assert.IsFalse(File.Exists(PreviousFile));
+        var rolled = store.Rollback(CancellationToken.None);
+        Assert.IsFalse(rolled.IsOK());
+        Assert.AreEqual(PackageStore2.NoPreviousMessage, rolled.Message);
+        Assert.AreEqual(Describe(MuslR1), Describe(store));
+    }
+
+    [TestMethod]
+    public void ActivatingTheSameSetKeepsPreviousState()
+    {
+        var store = Store(keep: true);
+        Install(store, MuslR1);
+        Install(store, MuslR2);
+        string before = File.ReadAllText(PreviousFile);
+        Assert.IsTrue(store.Activate([Entry(MuslR2)], CancellationToken.None).IsOK());
+        Assert.AreEqual(before, File.ReadAllText(PreviousFile));
+    }
+
+    [TestMethod]
+    public void RollbackFailsWhenPreviousVersionChangedAndChangesNothing()
+    {
+        var store = Store(keep: true);
+        Install(store, MuslR1);
+        Install(store, MuslR2);
+        File.AppendAllText(Path.Combine(Root, "v2", "musl", "1.2.5-r1", "manifest"), "x");
+        var rolled = store.Rollback(CancellationToken.None);
+        Assert.IsFalse(rolled.IsOK());
+        Assert.IsTrue(rolled.Message.StartsWith("Frueherer Paketstand ist nicht mehr vollstaendig: ", StringComparison.Ordinal), rolled.Message);
+        StringAssert.Contains(rolled.Message, "Paketsignatur ungueltig");
+        Assert.AreEqual(Describe(MuslR2), Describe(store));
+        Assert.IsTrue(File.Exists(PreviousFile));
+    }
+
+    [TestMethod]
+    public void RollbackRepairsLostActiveFile()
+    {
+        var store = Store(keep: true);
+        Install(store, MuslR1);
+        Install(store, MuslR2);
+        File.Delete(Path.Combine(Root, "v2", "active2"));
+        var read = store.ReadActive();
+        Assert.IsFalse(read.IsOK());
+        StringAssert.Contains(read.Status.Message, "obwohl der Bestand eingerichtet ist");
+        Assert.IsFalse(store.Reconcile().IsOK());
+        CollectionAssert.AreEqual(BothMusl, VersionDirectories(Root));
+        var rolled = store.Rollback(CancellationToken.None);
+        Assert.IsTrue(rolled.IsOK(), rolled.Message);
+        Assert.AreEqual(Describe(MuslR1), Describe(store));
+    }
+
+    [TestMethod]
+    public void WithoutKeepPreviousNothingIsRemembered()
+    {
+        var store = Store();
+        Install(store, MuslR1);
+        Install(store, MuslR2);
+        Assert.IsFalse(File.Exists(PreviousFile));
+        var rolled = store.Rollback(CancellationToken.None);
+        Assert.IsFalse(rolled.IsOK());
+        Assert.AreEqual("Rollback ist in diesem Bestand nicht eingeschaltet.", rolled.Message);
+    }
+
+    [TestMethod]
+    public void MarkerIsWrittenOnFirstActivationAndRestoredByReconcile()
+    {
+        var store = Store();
+        string marker = Path.Combine(Root, "v2", "initialized2");
+        Assert.IsFalse(File.Exists(marker));
+        Install(store, MuslR1);
+        Assert.AreEqual("zehos-initialized 2\n", File.ReadAllText(marker));
+        File.Delete(marker);
+        Assert.IsTrue(Store().Reconcile().IsOK());
+        Assert.AreEqual("zehos-initialized 2\n", File.ReadAllText(marker));
+    }
+
+    [TestMethod]
+    public void UnreadablePreviousFileIsIgnoredByReconcile()
+    {
+        var store = Store(keep: true);
+        Install(store, MuslR1);
+        Install(store, MuslR2);
+        File.WriteAllText(PreviousFile, "kaputt\n");
+        Assert.IsTrue(Store(keep: true).Reconcile().IsOK());
+        CollectionAssert.AreEqual(new[] { "musl/1.2.5-r2" }, VersionDirectories(Root));
+        var rolled = Store(keep: true).Rollback(CancellationToken.None);
+        Assert.IsFalse(rolled.IsOK());
+        Assert.IsTrue(rolled.Message.StartsWith("previous2 ist beschaedigt: ", StringComparison.Ordinal), rolled.Message);
+    }
+
+    [TestMethod]
+    public void IoErrorOnPreviousFileMakesReconcileDeleteNothing()
+    {
+        var store = Store(keep: true);
+        Install(store, MuslR1);
+        Install(store, MuslR2);
+        File.WriteAllBytes(PreviousFile, new byte[PackageStore2.MaximumActiveBytes + 1]); // Lesen wirft IOException (zu gross), kein Parse-Schaden
+        var result = Store(keep: true).Reconcile();
+        Assert.IsFalse(result.IsOK());
+        Assert.IsTrue(result.Message.Contains("previous2 nicht lesbar"), result.Message);
+        CollectionAssert.AreEqual(new[] { "musl/1.2.5-r1", "musl/1.2.5-r2" }, VersionDirectories(Root));
+    }
+
+    [TestMethod]
+    public void CrashDuringActivateWithPreviousKeepsOldOrNewSet() =>
+        CrashAfterEveryStep(prepare: store => Install(store, MuslR1), operation: store => Install(store, MuslR2, Hello),
+            oldSet: Describe(MuslR1), newSet: Describe(MuslR2, Hello), minimumSteps: 15, keep: true);
+
+    [TestMethod]
+    public void CrashDuringRollbackKeepsOldOrNewSet() =>
+        CrashAfterEveryStep(
+            prepare: store => { Install(store, MuslR1); Install(store, MuslR2, Hello); },
+            operation: store =>
+            {
+                // Nach einem Abbruch hinter dem Wechsel gleicht previous2 schon active2; die Wiederholung meldet dann "kein frueherer Stand".
+                var rolled = store.Rollback(CancellationToken.None);
+                Assert.IsTrue(rolled.IsOK() || rolled.Message == PackageStore2.NoPreviousMessage, rolled.Message);
+            },
+            oldSet: Describe(MuslR2, Hello), newSet: Describe(MuslR1), minimumSteps: 5, keep: true);
+
+    // P0c-A: Schutz beim Rueckfall (Regel 1 und 2 der Festlegung, Abschnitt 8).
+    private static readonly Pkg Fmt3 = new("fmt3", "1.0.0-r1", [("usr/share/fmt3", [7], false)]) { Format3 = true };
+    private static readonly UpdateVersion BeforeP0b = new(0, 9, 8);
+    private static string ActiveBytes(string root) => File.ReadAllText(Path.Combine(root, "v2", "active2"));
+    private static string ProtectionMessage(UpdateVersion oldest) =>
+        $"fmt3 1.0.0-r1 braucht Paketformat 3; im anderen Startplatz liegt noch ZehOS {oldest}, das dieses Format nicht lesen kann. Nach dem naechsten Kernelupdate erneut versuchen.";
+
+    [TestMethod]
+    [DataRow(null)]
+    [DataRow(0)] // FirstFormat3Kernel selbst
+    public void ActivateFormat3IsAllowedWhenOtherSlotIsUnknownOrReadsIt(int? marker)
+    {
+        var store = Store(oldest: () => marker == null ? null : PackageManifest2.FirstFormat3Kernel);
+        Install(store, Fmt3);
+        Assert.AreEqual("fmt3 1.0.0-r1 requested", Describe(store));
+    }
+
+    [TestMethod]
+    public void ActivateFormat3IsRefusedWhenOtherSlotCannotReadItAndChangesNothing()
+    {
+        var store = Store(oldest: () => BeforeP0b);
+        Install(store, MuslR1);
+        string before = ActiveBytes(Root);
+        Assert.IsTrue(store.Stage(Source(), Publish(Fmt3), CancellationToken.None).IsOK());
+        var activated = store.Activate([Entry(MuslR1), Entry(Fmt3)], CancellationToken.None);
+        Assert.IsFalse(activated.IsOK());
+        Assert.AreEqual(ProtectionMessage(BeforeP0b), activated.Message);
+        Assert.AreEqual(before, ActiveBytes(Root));
+    }
+
+    [TestMethod]
+    public void ActivateFormat2IsAllowedWhenOtherSlotIsOld() =>
+        Install(Store(oldest: () => BeforeP0b), MuslR1);
+
+    [TestMethod]
+    public void RollbackToFormat3IsRefusedWhenOtherSlotCannotReadItAndChangesNothing()
+    {
+        string? slot = null; // erst ohne Wissen installieren, dann den alten Startplatz bekannt machen
+        var store = Store(keep: true, oldest: () => slot == null ? null : BeforeP0b);
+        Install(store, Fmt3);
+        Install(store, MuslR1);
+        slot = "alt";
+        string active = ActiveBytes(Root), previous = File.ReadAllText(PreviousFile);
+        var rolled = store.Rollback(CancellationToken.None);
+        Assert.IsFalse(rolled.IsOK());
+        Assert.AreEqual(ProtectionMessage(BeforeP0b), rolled.Message);
+        Assert.AreEqual(active, ActiveBytes(Root));
+        Assert.AreEqual(previous, File.ReadAllText(PreviousFile));
+    }
+
+    // P0c-B: aktive Pakete mit neuerem Manifestformat (Regel 4).
+    private static readonly Pkg Future = new("future", "1.0.0-r1", [("usr/share/future", [9], false)]);
+
+    // Ersetzt die Kopfzeile des aktiven Manifests durch "zehos-package 4", signiert neu und passt den Hash in active2 an.
+    private void MakeNewerFormat(Pkg pkg, bool sign = true, bool fixHash = true)
+    {
+        string directory = Path.Combine(Root, "v2", pkg.Id, pkg.Version);
+        byte[] old = File.ReadAllBytes(Path.Combine(directory, "manifest"));
+        byte[] changed = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(old).Replace("zehos-package 2", "zehos-package 4"));
+        File.WriteAllBytes(Path.Combine(directory, "manifest"), changed);
+        File.WriteAllBytes(Path.Combine(directory, "manifest.sig"), sign ? Sign(changed) : new byte[64]);
+        string active = ActiveBytes(Root);
+        if (fixHash) active = active.Replace(PackageTrust.Sha256Hex(old), PackageTrust.Sha256Hex(changed));
+        File.WriteAllText(Path.Combine(Root, "v2", "active2"), active);
+    }
+
+    private PackageStore2 StoreWithFuture()
+    {
+        var store = Store();
+        Install(store, MuslR1, Future);
+        MakeNewerFormat(Future);
+        return store;
+    }
+
+    [TestMethod]
+    public void NewerFormatPackageDoesNotLockTheStore()
+    {
+        var store = StoreWithFuture();
+        var all = store.ReadActiveAll();
+        Assert.IsTrue(all.IsOK(), all.Status.Message);
+        Assert.AreEqual("musl 1.2.5-r1 requested", Describe(store));
+        CollectionAssert.AreEqual(new[] { new UnreadablePackage2("future", Future.Parsed) }, all.Value!.Unreadable);
+    }
+
+    [TestMethod]
+    public void ReadablePackageDependingOnNewerFormatPackageDoesNotLockTheStore()
+    {
+        var store = Store();
+        var user = new Pkg("user", "1.0.0-r1", [("usr/share/user", [1], false)]) { Depends = ["future>=1.0.0-r1"] };
+        Install(store, user, Future);
+        MakeNewerFormat(Future);
+        var all = store.ReadActiveAll();
+        Assert.IsTrue(all.IsOK(), all.Status.Message);
+        Assert.AreEqual(1, all.Value!.Readable.Length);
+        Assert.AreEqual(1, all.Value.Unreadable.Length);
+    }
+
+    [TestMethod]
+    public void BadSignatureOrHashOfNewerFormatStillLocksTheStore()
+    {
+        var store = Store();
+        Install(store, MuslR1, Future);
+        MakeNewerFormat(Future, sign: false);
+        Assert.IsFalse(store.ReadActive().IsOK());
+        var other = new PackageStore2(Path.Combine(work, "other"), Trust, Kernel);
+        Install(other, MuslR1, Future);
+        string active = File.ReadAllText(Path.Combine(work, "other", "v2", "active2"));
+        string directory = Path.Combine(work, "other", "v2", "future", Future.Version, "manifest");
+        File.WriteAllText(directory, File.ReadAllText(directory).Replace("zehos-package 2", "zehos-package 4")); // Hash und Signatur passen nicht mehr
+        Assert.IsFalse(other.ReadActive().IsOK());
+    }
+
+    [TestMethod]
+    public void ActivateKeepsNewerFormatPackageUnchanged()
+    {
+        var store = StoreWithFuture();
+        string before = ActiveBytes(Root);
+        string futureLine = before.Split('\n').Single(row => row.StartsWith("package=future ", StringComparison.Ordinal));
+        Install(store, MuslR2);
+        string after = ActiveBytes(Root);
+        StringAssert.Contains(after, futureLine);
+        Assert.IsTrue(Directory.Exists(Path.Combine(Root, "v2", "future", Future.Version)));
+        Assert.IsTrue(store.Reconcile().IsOK());
+        Assert.IsTrue(Directory.Exists(Path.Combine(Root, "v2", "future", Future.Version)));
+        Assert.AreEqual("musl 1.2.5-r2 requested", Describe(store));
+    }
+
+    [TestMethod]
+    public void RollbackKeepsNewerFormatPackage()
+    {
+        var store = Store(keep: true);
+        Install(store, MuslR1);
+        Install(store, MuslR2, Future);
+        MakeNewerFormat(Future);
+        var rolled = store.Rollback(CancellationToken.None);
+        Assert.IsTrue(rolled.IsOK(), rolled.Message);
+        Assert.AreEqual(1, store.ReadActiveAll().Value!.Unreadable.Length);
+        Assert.AreEqual("musl 1.2.5-r1 requested", Describe(store));
+    }
+
+    [TestMethod]
+    public void ServiceListsRemovesAndKeepsNewerFormatPackage()
+    {
+        var store = StoreWithFuture();
+        var service = new PackageService2(Root, store, Trust);
+        Assert.IsTrue(service.IsInstalled("future").Value);
+        CollectionAssert.AreEqual(new[] { new UnreadablePackage2("future", Future.Parsed) }, service.ReadUnreadable().Value!);
+        var removed = service.Remove("future", CancellationToken.None);
+        Assert.IsTrue(removed.IsOK(), removed.Status.Message);
+        Assert.AreEqual(0, service.ReadUnreadable().Value!.Length);
+        Assert.AreEqual("musl 1.2.5-r1 requested", Describe(store));
+        Assert.IsTrue(store.Reconcile().IsOK());
+        Assert.IsFalse(Directory.Exists(Path.Combine(Root, "v2", "future", Future.Version)));
     }
 }

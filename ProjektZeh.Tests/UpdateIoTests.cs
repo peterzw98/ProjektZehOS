@@ -89,6 +89,45 @@ public sealed class UpdateIoTests
     }
 
     [TestMethod]
+    public void HttpRangeResponse_AcceptsOnlyTheRequestedTail()
+    {
+        static MemoryStream Response(string head, string body) => new(Encoding.ASCII.GetBytes(head + "\r\n\r\n" + body));
+
+        var valid = Response("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 2-4/5\r\nContent-Length: 3", "cde");
+        HttpUpdateResponse.ReadRangeHeader(valid, 2, 5);
+        Assert.AreEqual('c', valid.ReadByte(), "Der Body bleibt im Strom.");
+
+        var full = Response("HTTP/1.1 200 OK\r\nContent-Length: 5", "abcde");
+        StringAssert.Contains(Assert.ThrowsException<IOException>(() => HttpUpdateResponse.ReadRangeHeader(full, 2, 5)).Message, "keine Teilabrufe");
+
+        foreach (string head in new[]
+        {
+            "HTTP/1.1 206 Partial Content\r\nContent-Length: 3",
+            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 1-4/5\r\nContent-Length: 3",
+            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 2-3/5\r\nContent-Length: 3",
+            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 2-4/6\r\nContent-Length: 3",
+            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 2-4/*\r\nContent-Length: 3",
+        })
+            StringAssert.Contains(Assert.ThrowsException<IOException>(() => HttpUpdateResponse.ReadRangeHeader(Response(head, "cde"), 2, 5)).Message,
+                "Content-Range passt nicht", head);
+
+        var wrongLength = Response("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 2-4/5\r\nContent-Length: 2", "cd");
+        StringAssert.Contains(Assert.ThrowsException<IOException>(() => HttpUpdateResponse.ReadRangeHeader(wrongLength, 2, 5)).Message, "Laenge des Teilabrufs");
+
+        var missing = Response("HTTP/1.1 404 Not Found\r\nContent-Length: 0", "");
+        Assert.ThrowsException<FileNotFoundException>(() => HttpUpdateResponse.ReadRangeHeader(missing, 2, 5));
+        var rangeError = Response("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0", "");
+        StringAssert.Contains(Assert.ThrowsException<IOException>(() => HttpUpdateResponse.ReadRangeHeader(rangeError, 2, 5)).Message, "HTTP-Download abgelehnt");
+
+        Assert.ThrowsException<ArgumentOutOfRangeException>(() => HttpUpdateResponse.ReadRangeHeader(new MemoryStream(), 0, 5));
+        Assert.ThrowsException<ArgumentOutOfRangeException>(() => HttpUpdateResponse.ReadRangeHeader(new MemoryStream(), 5, 5));
+
+        // Ohne Range bleibt alles beim Alten: 206 ist dann ein Fehler.
+        var unexpected = Response("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 2-4/5\r\nContent-Length: 3", "cde");
+        Assert.ThrowsException<IOException>(() => HttpUpdateResponse.Read(unexpected, 5));
+    }
+
+    [TestMethod]
     public void Endpoint_RejectsRequestsAndInvalidPorts()
     {
         Assert.IsTrue(UpdateEndpoint.TryParse("mirror.example:8080", out var endpoint));
