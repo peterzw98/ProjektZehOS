@@ -70,9 +70,12 @@ internal static unsafe partial class CosmosLinuxRun
     /// <summary>true, wenn irgendein Lauf einen Platz hält.</summary>
     internal static bool AnyRunning => runs.Any;
 
-    // Meldung an der Grenze: im Normalbau der alte Wortlaut, mit mehreren Plätzen die Zahl.
+    // Meldung an der Grenze: im Normalbau der alte Wortlaut, mit mehreren Plätzen die Zahl. Großschreibung wie der alte Wortlaut
+    // (nach "run: " klein, im Menü als Satzanfang groß).
     private static string BusyText(string single) =>
-        LinuxRunLimits.MaxRuns > 1 ? "Es laufen schon " + runs.Count + " Programme; mehr gehen nicht gleichzeitig." : single;
+        LinuxRunLimits.MaxRuns > 1
+            ? (single[0] == 'E' ? "Es" : "es") + " laufen schon " + runs.Count + " Programme; mehr gehen nicht gleichzeitig."
+            : single;
 
     // Der erste veröffentlichte Lauf (für Shellbefehle ohne Programmthread, etwa lbprobe).
     private static Running? FirstRun()

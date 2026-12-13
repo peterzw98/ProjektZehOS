@@ -285,7 +285,7 @@ internal static unsafe partial class CosmosLinuxRun
         }
         finally
         {
-            // Ohne Programmthread gibt es niemanden, der Laufplatz später freigibt.
+            // Ohne Programmthread gibt es niemanden, der den Laufplatz später freigibt.
             if (!started)
             {
                 FreeRun();
@@ -497,7 +497,7 @@ internal static unsafe partial class CosmosLinuxRun
             HomeGrant? home = PrepareHome(lease, "/" + path, caller, out string? notice); // N7-home: hier auf der Hauptschleife, nicht im Startthread
 
             // Auch der /save-Pfad des Aufrufers hier auf der Hauptschleife: Konto und Einhängezustand ändern sich nur dort. Im Lambda
-            // liefe PrepareSave erst im Thread des Laufs, und eine Ausnahme dort ließe Laufplatz und die Bindung belegt.
+            // liefe PrepareSave erst im Thread des Laufs, und eine Ausnahme dort ließe den Laufplatz und die Bindung belegt.
             SavePlan? save = PrepareSave(owned, "/" + path, caller);
             // Vor dem Start: danach gehört die Lease dem Lauf, und er belegt schon Speicher.
             notice = JoinNotices(MemoryNotice(owned, "/" + path), notice);
