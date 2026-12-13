@@ -40,9 +40,14 @@ def serial_since(guest, mark: int) -> str:
     return (guest.work / "serial.log").read_text(encoding="utf-8", errors="replace")[mark:]
 
 
+def seen_since(guest, mark: int) -> str:
+    """Serielle Zeilen und dahinter die Programmausgabe beider Läufe (LINUXRUN OUT ist hexkodiert, je write ein Stück)."""
+    return serial_since(guest, mark) + "\n" + live.output_since(guest, mark)[0]
+
+
 def wait_count(guest, mark: int, text: str, count: int, timeout: float) -> None:
     deadline = time.monotonic() + timeout
-    while serial_since(guest, mark).count(text) < count:
+    while seen_since(guest, mark).count(text) < count:
         if time.monotonic() > deadline:
             raise TimeoutError(f"{count}x {text!r} nicht binnen {timeout:.0f} s")
         time.sleep(0.5)
@@ -65,6 +70,7 @@ def main() -> int:
     parser.add_argument("--key", type=Path, required=True, help="privater Testschluessel (PEM), oeffentlicher Teil im ISO")
     parser.add_argument("--accel", choices=["tcg", "whpx", "kvm"], default="kvm")
     parser.add_argument("--sleep", type=int, default=120, help="Schlafdauer je Programm; muss Start von B und den ersten Versuch ueberdauern")
+    parser.add_argument("--gap", type=int, default=40, help="Sekunden zwischen dem Start von A und dem von B")
     args = parser.parse_args()
     tools = base.load_tools()
     work = ROOT / ".tools/package2-guest" / ("l1b-" + uuid.uuid4().hex[:12])
@@ -90,6 +96,8 @@ def main() -> int:
         guest.qmp.line("run --pkg /usr/bin/lang")
         wait_count(guest, start, "LINUXRUN BEGIN /usr/bin/lang", 1, 120)
         wait_count(guest, start, "lang r1 start", 1, 60)
+        # B deutlich später als A, damit zwischen dem Ende von A und dem von B Zeit für den zweiten Versuch bleibt.
+        time.sleep(args.gap)
         guest.desktop()
         guest.launch("Terminal")
         time.sleep(4)
@@ -119,7 +127,7 @@ def main() -> int:
 
         # 4. B endet; erst jetzt gelingt das Aushängen.
         wait_count(guest, start, "LINUXRUN END", 2, args.sleep + 120)
-        text = serial_since(guest, start)
+        text = seen_since(guest, start)
         if text.count("LINUXRUN END exit 0") != 2 or "lang lesen fehlgeschlagen" in text or text.count("text r1") < 2:
             raise RuntimeError("ein Lauf las nicht von /data oder endete nicht mit exit 0")
         print("Lauf B: exit 0; beide lasen nach den Aushaengeversuchen von /data (2x text r1)", flush=True)
