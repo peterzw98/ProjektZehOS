@@ -115,7 +115,7 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
                 manifests.Add(loaded.Value!);
                 packages.Add(new ActivePackage2(loaded.Value!, line.Requested, directory));
             }
-            string? conflict = CheckSet([.. manifests]);
+            string? conflict = CheckSet([.. manifests], unreadable);
             return conflict != null ? ResultObjectFactory.CreateFailure<(ActivePackage2[], UnreadablePackage2[])>(Damaged(conflict))
                 : ResultObjectFactory.CreateSuccess<(ActivePackage2[], UnreadablePackage2[])>(([.. packages], [.. unreadable]));
         }
@@ -832,12 +832,6 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
         return parsed;
     }
 
-    /// <summary>
-    /// Regeln ueber Paketgrenzen: Abhaengigkeiten in der Menge erfuellt, provides eindeutig, kein Pfad doppelt (ohne
-    /// Gross-/Kleinschreibung, FAT32), kein Pfad Ordner eines Pfads eines anderen Pakets, Linkketten ueber Paketgrenzen hoechstens
-    /// 40 Links und 200 Zeichen ohne Kreis. Innerhalb eines Pakets hat <see cref="PackageManifest2.Parse"/> dasselbe geprueft.
-    /// Liefert null oder die Fehlermeldung.
-    /// </summary>
     // P0c-A, Regel 1 der Festlegung (Abschnitt 8): Format 3 nur, wenn kein Startplatz einen Kernel vor P0b traegt. Die Menge ist
     // nach Kennung sortiert (Activate sortiert; Rollback liest previous2 in Kennungsreihenfolge). null = unbekannt = erfuellt (Regel 2).
     private ResultErr? RequireReadableByOtherSlot(PackageManifest2[] set)
@@ -851,7 +845,14 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
         return null;
     }
 
-    private static string? CheckSet(PackageManifest2[] set)
+    /// <summary>
+    /// Regeln ueber Paketgrenzen: Abhaengigkeiten in der Menge erfuellt, provides eindeutig, kein Pfad doppelt (ohne
+    /// Gross-/Kleinschreibung, FAT32), kein Pfad Ordner eines Pfads eines anderen Pakets, Linkketten ueber Paketgrenzen hoechstens
+    /// 40 Links und 200 Zeichen ohne Kreis. Innerhalb eines Pakets hat <see cref="PackageManifest2.Parse"/> dasselbe geprueft.
+    /// Liefert null oder die Fehlermeldung. <paramref name="unreadable"/>: Kennungen nicht lesbarer Pakete (Format 4+); Abhaengigkeiten
+    /// darauf gelten als erfuellt (Regel 4).
+    /// </summary>
+    private static string? CheckSet(PackageManifest2[] set, List<UnreadablePackage2>? unreadable = null)
     {
         var versions = new Dictionary<string, PackageVersion2>(StringComparer.Ordinal);
         foreach (var manifest in set) versions[manifest.Id] = manifest.Version;
@@ -862,7 +863,10 @@ internal sealed class PackageStore2(string root, PackageTrust? trust, UpdateVers
             foreach (var dependency in manifest.Dependencies)
             {
                 if (!versions.TryGetValue(dependency.Id, out var present))
+                {
+                    if (unreadable?.Exists(other => other.Id == dependency.Id) == true) continue;
                     return $"{manifest.Id} braucht {dependency.Id}, das nicht in der Menge ist.";
+                }
                 if (present.CompareTo(dependency.Minimum) < 0)
                     return $"{manifest.Id} braucht {dependency}, in der Menge ist {dependency.Id} {present}.";
             }

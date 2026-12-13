@@ -1216,6 +1216,19 @@ public sealed class PackageStore2Tests
     }
 
     [TestMethod]
+    public void ReadablePackageDependingOnNewerFormatPackageDoesNotLockTheStore()
+    {
+        var store = Store();
+        var user = new Pkg("user", "1.0.0-r1", [("usr/share/user", [1], false)]) { Depends = ["future>=1.0.0-r1"] };
+        Install(store, user, Future);
+        MakeNewerFormat(Future);
+        var all = store.ReadActiveAll();
+        Assert.IsTrue(all.IsOK(), all.Status.Message);
+        Assert.AreEqual(1, all.Value!.Readable.Length);
+        Assert.AreEqual(1, all.Value.Unreadable.Length);
+    }
+
+    [TestMethod]
     public void BadSignatureOrHashOfNewerFormatStillLocksTheStore()
     {
         var store = Store();
