@@ -6,6 +6,14 @@ namespace ProjektZeh.Scheduling;
 internal static class ClassPlacement
 {
     /// <summary>
+    /// #1173: Anfangsklasse eines neuen Threads. Rechnen Programme auf CPU 0 mit, beginnen allein an CPU 0 gebundene Threads (Treiberarbeiter,
+    /// Alarm, Finalizer) in Klasse Interaktiv. Ein Linux-Programmthread kommt nie allein auf CPU 0: Läufe binden an ihre ganze Menge oder
+    /// an eine Worker-CPU (<see cref="Runtime.BootOptions.PlaceLinuxRun"/>), sched_setaffinity gibt es nicht (-ENOSYS).
+    /// </summary>
+    public static ThreadClass InitialClass(bool cpu0ServicesFirst, int affinityCount, bool affinityHasCpu0) =>
+        cpu0ServicesFirst && affinityCount == 1 && affinityHasCpu0 ? ThreadClass.Interactive : ThreadClass.Normal;
+
+    /// <summary>
     /// running[cpu]: Klasse des dort laufenden Threads, null = CPU frei. queued[cpu]: wartende Threads dort.
     /// Die erste zutreffende Regel gilt, bei mehreren Treffern die kleinste CPU.
     /// </summary>

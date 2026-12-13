@@ -127,4 +127,13 @@ public sealed class LinuxCpusTests
         Assert.IsTrue(one.Contains("siblings\t: 1\ncore id\t\t: 0\ncpu cores\t: 1\napicid\t\t: 0\n", StringComparison.Ordinal));
         Assert.AreEqual(1, one.Split("processor\t:").Length - 1);
     }
+
+    // #1173: Programme können ihre Affinität nicht ändern; sonst käme ein Programmthread allein auf CPU 0 und begänne als Interaktiv
+    // (ClassPlacement.InitialClass). Wer sched_setaffinity einbaut, muss CPU 0 allein dort ausschließen.
+    [TestMethod]
+    public void SetAffinitaetNichtUnterstuetzt()
+    {
+        var (p, mem) = Start(new CpuHost(2, 0));
+        Assert.AreEqual(-38L, Call(p, 203, 0, 8, mem));
+    }
 }

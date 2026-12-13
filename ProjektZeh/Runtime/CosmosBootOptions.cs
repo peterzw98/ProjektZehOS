@@ -12,6 +12,19 @@ internal static unsafe class CosmosBootOptions
 
     public static CpuSet WorkerCpus { get; private set; } = CpuSet.Single(0);
 
+    /// <summary>
+    /// #1173: CPUs der Linux-Programme, sonst <see cref="WorkerCpus"/>. Bleibt nur eine Worker-CPU außer CPU 0
+    /// (<see cref="BootOptions.ProgramsOnCpu0"/>), kommt CPU 0 dazu; "zehos.cpu0=aus" schaltet das ab. Hauptschleife und Worker bleiben
+    /// auf <see cref="WorkerCpus"/>, weg von den Eingabe-Interrupts (E7-A). Einmal im Boot gesetzt, danach nur gelesen (SMP_AUDIT).
+    /// </summary>
+    public static CpuSet ProgramCpus { get; private set; } = CpuSet.Single(0);
+
+    /// <summary>
+    /// #1173: Programme rechnen auf CPU 0 mit; die Dienstthreads, die Cosmos an CPU 0 bindet, laufen dann in Klasse Interaktiv vor ihnen
+    /// (<see cref="Scheduling.CosmosClassScheduler"/>). Einmal im Boot gesetzt, vor dem Erzeugen des Schedulers.
+    /// </summary>
+    public static bool Cpu0ServicesFirst { get; private set; }
+
     public static string ConfigureWorkerCpus(CpuTopology topology)
     {
         bool[] selected = CpuSelection.Workers(topology, Current.Cpus, Current.SmtOff);
@@ -21,6 +34,8 @@ internal static unsafe class CosmosBootOptions
 
         mask = mask.Intersect(KernelCpus.Online);
         WorkerCpus = mask.IsEmpty ? CpuSet.Single(0) : mask;
+        Cpu0ServicesFirst = Current.ProgramsOnCpu0(WorkerCpus.Count, WorkerCpus.Contains(0));
+        ProgramCpus = Cpu0ServicesFirst ? WorkerCpus.With(0) : WorkerCpus;
 
         if (!topology.Measured) return "Hyperthreading: unbekannt";
         if (topology.CpuCount == topology.CoreCount) return "Hyperthreading: nicht vorhanden";
@@ -74,7 +89,7 @@ internal static unsafe class CosmosBootOptions
             // Der Wechsel wartet auf die Umschaltung; danach läuft die Hauptschleife nicht mehr dort, wo die Tastatur-,
             // Maus- und Tablet-Interrupts ankommen. Die Eingabepuffer sind dafür seit E4-D mit echten Sperren geschützt.
             ThreadAffinity.Current = workers;
-            return $"CPUs online={KernelCpus.Online.Count}, Oberfläche und Worker auf {Describe(workers)}";
+            return $"CPUs online={KernelCpus.Online.Count}, Oberfläche und Worker auf {Describe(workers)}, Programme auf {Describe(ProgramCpus)}";
         }
         catch (InvalidOperationException exception)
         {

@@ -7,6 +7,7 @@ internal readonly record struct BootOptions(int? Cpus, bool SmtOff)
     private const string CpusPrefix = "zehos.cpus=";
     private const string SmtOffWord = "zehos.smt=off";
     private const string LinuxSmpPrefix = "zehos.linuxsmp=";
+    private const string Cpu0Prefix = "zehos.cpu0=";
     private const string TlbTimeoutPrefix = "zehos.tlbtimeout=";
 
     /// <summary>
@@ -19,6 +20,28 @@ internal readonly record struct BootOptions(int? Cpus, bool SmtOff)
     /// Gespeichert ist das Opt-out, damit auch <c>default(BootOptions)</c> (vor <see cref="Parse"/>) die Vorgabe "an" meldet.
     /// </summary>
     public bool LinuxSmpOff { get; init; }
+
+    /// <summary>
+    /// #1173: "zehos.cpu0=aus" hält CPU 0 wie seit E7-A frei von Linux-Programmen, "zehos.cpu0=programme" ist die Vorgabe; die letzte
+    /// gültige Angabe gilt, ein anderer Wert ändert nichts. Gespeichert ist das Opt-out, damit <c>default(BootOptions)</c> die Vorgabe meldet.
+    /// </summary>
+    public bool Cpu0Reserved { get; init; }
+
+    /// <summary>
+    /// #1173: Linux-Programme rechnen zusätzlich auf CPU 0, wenn genau eine Worker-CPU bleibt und sie nicht CPU 0 ist (zwei CPUs,
+    /// "zehos.cpus=2", Hyperthreading aus auf zwei Kernen). Dort teilten sich sonst Oberfläche, Browser und Decoder eine CPU, während CPU 0
+    /// fast leer lief (smp2, 720p60 rund 45 gegen 60 Bilder/s). Ab zwei Worker-CPUs bleibt CPU 0 den Interrupts und Diensten (E7-A);
+    /// dafür gibt es keine Messung.
+    /// </summary>
+    public bool ProgramsOnCpu0(int workerCount, bool workersContainCpu0) => !Cpu0Reserved && workerCount == 1 && !workersContainCpu0;
+
+    /// <summary>
+    /// #1173: CPU-Menge eines Linux-Laufs aus der geerbten Menge (Worker-CPUs). Mit zehos.linuxsmp=0 nur deren erste CPU, nie CPU 0 allein
+    /// dazu: Der Scheduler hielte seine Threads sonst für Dienstthreads (<see cref="Scheduling.ClassPlacement.InitialClass"/>).
+    /// </summary>
+    public static LinuxRunCpus PlaceLinuxRun(int inheritedCount, bool linuxSmp, bool programsOnCpu0) =>
+        !linuxSmp ? (inheritedCount > 1 ? LinuxRunCpus.FirstInherited : LinuxRunCpus.Inherited)
+        : programsOnCpu0 ? LinuxRunCpus.ProgramCpus : LinuxRunCpus.Inherited;
 
     /// <summary>N4-S1: "zehos.tlbtimeout=&lt;ms&gt;" (0 = nie) fuer die Panikgrenze des TLB-Abschusses; null laesst die Cosmos-Vorgabe (5000 ms).</summary>
     public int? TlbTimeoutMs { get; init; }
@@ -33,6 +56,7 @@ internal readonly record struct BootOptions(int? Cpus, bool SmtOff)
         bool smtOff = false;
         bool linuxSmpOff = false;
         int? tlbTimeout = null;
+        bool cpu0Reserved = false;
         if (string.IsNullOrWhiteSpace(commandLine))
             return new BootOptions(null, false);
 
@@ -57,6 +81,13 @@ internal readonly record struct BootOptions(int? Cpus, bool SmtOff)
                 else if (string.Equals(word, LinuxSmpPrefix + "1", StringComparison.Ordinal))
                     linuxSmpOff = false;
             }
+            else if (word.StartsWith(Cpu0Prefix, StringComparison.Ordinal))
+            {
+                if (string.Equals(word, Cpu0Prefix + "aus", StringComparison.Ordinal))
+                    cpu0Reserved = true;
+                else if (string.Equals(word, Cpu0Prefix + "programme", StringComparison.Ordinal))
+                    cpu0Reserved = false;
+            }
             else if (word.StartsWith(TlbTimeoutPrefix, StringComparison.Ordinal))
             {
                 if (int.TryParse(word.AsSpan(TlbTimeoutPrefix.Length), System.Globalization.NumberStyles.None,
@@ -64,6 +95,17 @@ internal readonly record struct BootOptions(int? Cpus, bool SmtOff)
                     tlbTimeout = ms;
             }
         }
-        return new BootOptions(cpus, smtOff) { LinuxSmpOff = linuxSmpOff, TlbTimeoutMs = tlbTimeout };
+        return new BootOptions(cpus, smtOff) { LinuxSmpOff = linuxSmpOff, TlbTimeoutMs = tlbTimeout, Cpu0Reserved = cpu0Reserved };
     }
+}
+
+/// <summary>#1173: Wahl von <see cref="BootOptions.PlaceLinuxRun"/>.</summary>
+internal enum LinuxRunCpus
+{
+    /// <summary>Die geerbte Menge bleibt.</summary>
+    Inherited,
+    /// <summary>zehos.linuxsmp=0: nur die erste CPU der geerbten Menge.</summary>
+    FirstInherited,
+    /// <summary>Worker-CPU und CPU 0 (<see cref="BootOptions.ProgramsOnCpu0"/>).</summary>
+    ProgramCpus,
 }
