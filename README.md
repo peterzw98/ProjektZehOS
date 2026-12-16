@@ -1,5 +1,7 @@
 # ProjektZeh
 
+> **Projekt abgeschlossen.** ZehOS war ein Projekt für die Duale Hochschule Gera-Eisenach (DHGE). Es wird nicht weiterentwickelt: keine Änderungen, Releases oder Unterstützung mehr.
+
 [![Build and tests](https://github.com/peterzw98/ProjektZehOS/actions/workflows/ci.yml/badge.svg)](https://github.com/peterzw98/ProjektZehOS/actions/workflows/ci.yml)
 
 ProjektZeh ist ein Cosmos-Gen3-Kernel für x64 mit einem grafischen Desktop und einer kleinen Shell in unabhängigen Terminalfenstern. Der Taskmanager zeigt die CPU-Topologie.
